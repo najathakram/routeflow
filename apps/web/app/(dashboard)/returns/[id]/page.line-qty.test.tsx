@@ -46,6 +46,50 @@ const item = (over: Record<string, unknown>) => ({
   ...over,
 });
 
+describe("W-3365: a change that already put the goods back", () => {
+  const cutAt = "2026-12-28T18:00:00.000Z";
+  const sentences = (over: Record<string, unknown>) => {
+    mockReturn = {
+      ...base,
+      items: [item({ id: "i1" }), item({ id: "i2" })],
+      putBack: [
+        { orderId: "o1", productId: "p-1", cutAt },
+        { orderId: "o1", productId: "p-9", cutAt },
+      ],
+      ...over,
+    } as unknown as Return;
+    const { unmount } = renderWithProviders(<ReturnDetailPage />);
+    const said = screen.queryAllByText(/changed after delivery/).map((n) => n.textContent);
+    unmount();
+    return said;
+  };
+  const note = (sale: string) =>
+    `${sale} was changed after delivery. Pieces that came back with that change already went back on the shelf. If they are in this return, reject or cancel it and record only the others.`;
+
+  it.each(["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"])(
+    "%s: said once per product, with what to do here",
+    (status) => expect(sentences({ status })).toEqual([note("This order")]),
+  );
+
+  it("a driver's held return whose goods are from another order", () =>
+    expect(
+      sentences({
+        kind: "INLINE",
+        status: "RECEIVED",
+        holdReason: "DRIVER_CAP",
+        putBack: [{ orderId: "o-other", productId: "p-1", cutAt }],
+      }),
+    ).toEqual([note("Another order")]));
+
+  it.each([
+    ["refunded", { status: "REFUNDED" }],
+    ["rejected", { status: "REJECTED" }],
+    ["cancelled", { status: "CANCELLED" }],
+    ["received and not held", { status: "RECEIVED", kind: "INLINE" }],
+    ["a buyer's read, or an older server", { status: "PENDING", putBack: undefined }],
+  ])("%s: nothing", (_n, over) => expect(sentences(over)).toEqual([]));
+});
+
 describe("return detail: what each returned line counts (SA-1042 B9c)", () => {
   it("G-w4: a line item reads in the line's own unit, a pooled item with pcs", () => {
     mockReturn = {

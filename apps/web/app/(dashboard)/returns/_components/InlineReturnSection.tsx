@@ -426,11 +426,8 @@ export function InlineReturnSection({
   const flaggedIds = new Set<string>(
     detailQuote ? detailQuote.chunks.filter((c) => c.alreadyReturned).map((c) => c.productId) : [],
   );
-  // W-3365: the entry order's lines and the quote's (every matched sale), each sale's product once
-  const quoted = detailQuote?.putBack ?? [];
-  const putBack = (entryOrder?.putBack ?? [])
-    .filter((l) => !quoted.some((q) => q.orderId === l.orderId && q.productId === l.productId))
-    .concat(quoted);
+  // W-3365: the entry order's changes and the quote's (every matched sale); the note says each once
+  const putBack = [...(entryOrder?.putBack ?? []), ...(detailQuote?.putBack ?? [])];
   const pending = quoteStatus === "pending";
   const current = quoteStatus === "current" && !!quote;
 
@@ -519,7 +516,7 @@ export function InlineReturnSection({
                     lines.findIndex((l) => l.productId === line.productId) === lineIndex && (
                       <PutBackNote
                         lines={putBack.filter((l) => l.productId === line.productId)}
-                        orderId={entryOrderId}
+                        orderId={entryOrderId ?? sourceOrderId}
                       />
                     )
                   }

@@ -26,6 +26,7 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
+import { ReturnsService } from "../returns/returns.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -398,60 +399,150 @@ describeDb(
     }, 120_000);
 
     // W-3365: a cut puts the goods back on the shelf, so the return form must say so before they are counted again.
-    describe("W-3365: what a correction already put back", () => {
+    describe("W-3365: the changes that already put goods back", () => {
       const shelf = async (f: F) =>
         Number((await raw.product.findUniqueOrThrow({ where: { id: f.x } })).currentStock);
-      const readOrder = (f: F, who = admin()): Promise<any> =>
-        tenantCtx.run(tenantId, () => orders.findOne(f.orderId, who));
-      /** The figures the quote and the order read send for X, and nothing else. */
-      const said = async (f: F) => ({
-        quote: ((await quote(f, 3)) as any).putBack?.map((l: any) => [l.productId, l.pieces]),
-        order: (await readOrder(f)).putBack?.map((l: any) => [l.productId, l.pieces]),
-      });
+      const corrections = (f: F) =>
+        raw.auditLog.findMany({
+          where: { entityId: f.orderId, action: "order.line-corrected" },
+          orderBy: { createdAt: "asc" },
+        });
+      /** What the order read and the quote for X send: product and day. */
+      const said = async (f: F) => {
+        const short = (r: any) =>
+          (r.putBack ?? []).map((l: any) => [l.productId, l.cutAt.slice(0, 10)]);
+        return {
+          order: short(await tenantCtx.run(tenantId, () => orders.findOne(f.orderId, admin()))),
+          quote: short(await quote(f, 3)),
+        };
+      };
+      const both = (lines: string[][]) => ({ order: lines, quote: lines });
+      const today = async (f: F) =>
+        (await corrections(f)).pop()!.createdAt.toISOString().slice(0, 10);
       /** The fixture's sale with its 10 pieces really off the shelf: 1000 before it, 990 after. */
       const sold = async (tag: string) => {
         const f = await fixture(tag);
         await raw.product.update({ where: { id: f.x }, data: { currentStock: "990" } });
         return f;
       };
-      const cutTo = (f: F, qty: number) => correct(f, { id: f.lineX, qty, correctDelivered: true });
+      const cutTo = (f: F, qty: number, id = f.lineX) =>
+        correct(f, { id, qty, correctDelivered: true });
+      /** The change just made, as one of an earlier day. */
+      const backdate = async (f: F, day: string) => {
+        const data = { createdAt: new Date(`${day}T18:00:00.000Z`) };
+        await raw.auditLog.updateMany({ where: { entityId: f.orderId }, data });
+        await raw.stockMovement.updateMany({ where: { productId: f.x }, data });
+      };
 
-      it("cut 10 to 7: the shelf is right at 993 and both reads say 3 with the day; a return of 3 still saves (996: the double count the line warns of)", async () => {
+      it("cut 10 to 7: the shelf is right at 993 and both reads name the change, without a figure; a return of 3 still saves (996: the double count the note warns of)", async () => {
         const f = await sold("w3365-cut");
-        expect(await said(f)).toEqual({ quote: undefined, order: undefined }); // never corrected: nothing
+        expect(await said(f)).toEqual(both([])); // never corrected: nothing
         await cutTo(f, 7);
-        const row = await raw.stockMovement.findFirstOrThrow({
-          where: { productId: f.x, type: "SALE", quantity: 3 },
-        });
-        const walk = {
-          cut: await shelf(f),
-          said: await said(f),
-          day: (await readOrder(f)).putBack?.[0].cutAt,
-          returned: (await capture(f, 3, `w3365-cut-${run}`), await shelf(f)),
-        };
-        expect(walk).toEqual({
-          cut: 993,
-          said: { quote: [[f.x, 3]], order: [[f.x, 3]] }, // master: undefined in both
-          day: row.createdAt.toISOString(),
-          returned: 996, // no figure and no limit moved: the line only warns
-        });
+        expect(await shelf(f)).toBe(993);
+        const read: any = await tenantCtx.run(tenantId, () => orders.findOne(f.orderId, admin()));
+        const cutAt = (await corrections(f))[0].createdAt.toISOString();
+        expect(read.putBack).toEqual([{ orderId: f.orderId, productId: f.x, cutAt }]);
+        expect(((await quote(f, 3)) as any).putBack).toEqual(read.putBack);
+        await capture(f, 3, `w3365-cut-${run}`);
+        expect(await shelf(f)).toBe(996); // no figure and no limit moved: the note only warns
       }, 120_000);
 
-      it("cut to 7 and set to 8: 2; set back to 10: nothing", async () => {
-        const f = await sold("w3365-back");
+      it("the return's own page reads it for the sale the goods are from; its buyer doesn't", async () => {
+        const f = await sold("w3365-return");
         await cutTo(f, 7);
-        await cutTo(f, 8);
-        expect(await said(f)).toEqual({ quote: [[f.x, 2]], order: [[f.x, 2]] });
+        await capture(f, 3, `w3365-return-${run}`);
+        const ret = await raw.return.findFirstOrThrow({ where: { customerId: f.customerId } });
+        expect(ret.orderId).toBe(f.carrierId); // the goods are from the other order
+        const returns = Object.assign(Object.create(ReturnsService.prototype), { prisma });
+        const { userId } = await raw.customer.findUniqueOrThrow({ where: { id: f.customerId } });
+        const [office, buyer] = await tenantCtx.run(tenantId, async () => [
+          await returns.findOneForUser(ret.id, admin()),
+          await returns.findOneForUser(ret.id, principal("CUSTOMER", userId!)),
+        ]);
+        const cutAt = (await corrections(f))[0].createdAt.toISOString();
+        expect(office.putBack).toEqual([{ orderId: f.orderId, productId: f.x, cutAt }]);
+        expect(buyer).not.toHaveProperty("putBack");
+      }, 120_000);
+
+      it("another product added and cut before it was delivered says nothing", async () => {
+        const f = await sold("w3365-added");
+        await cutTo(f, 7);
+        const q = (await fixture("w3365-added-q")).x;
+        await correct(f, { productId: q, qty: 5 });
+        const line = await raw.orderItem.findFirstOrThrow({
+          where: { orderId: f.orderId, productId: q },
+        });
+        await correct(f, { id: line.id, qty: 3 });
+        const rows = await raw.stockMovement.findMany({
+          where: { productId: q, type: "SALE" },
+          orderBy: { createdAt: "asc" },
+        });
+        expect(rows.map((r) => Number(r.quantity))).toEqual([-5, 2]); // 2 went up, and they never left
+        expect(await said(f)).toEqual(both([[f.x, await today(f)]]));
+      }, 120_000);
+
+      it("a cut of X, then Never left on Y: X only", async () => {
+        const f = await sold("w3365-never");
+        const y = await raw.orderItem.findFirstOrThrow({
+          where: { orderId: f.orderId, productId: f.y },
+        });
+        await raw.orderItem.update({ where: { id: y.id }, data: { deliveredQty: 7 } });
+        await raw.deliveryMutation.deleteMany({ where: { orderItemId: y.id } });
+        await cutTo(f, 7);
+        await correct(f, {
+          id: y.id,
+          deliveredTo: 5,
+          correctDelivered: true,
+          deliveredReason: "Counted",
+        });
+        expect((await corrections(f)).map((r) => (r.meta as any).stampedAnswer)).toEqual([
+          undefined,
+          "NEVER_LEFT",
+        ]);
+        expect(await said(f)).toEqual(both([[f.x, await today(f)]]));
+      }, 120_000);
+
+      it("12 on the line, 10 delivered, cut to 10: 2 go up that never left, so nothing", async () => {
+        const f = await sold("w3365-short");
+        await raw.orderItem.update({
+          where: { id: f.lineX },
+          data: { qty: 12, subtotal: "120.00" },
+        });
+        await raw.product.update({ where: { id: f.x }, data: { currentStock: "988" } });
         await cutTo(f, 10);
         expect(await shelf(f)).toBe(990);
-        expect(await said(f)).toEqual({ quote: undefined, order: undefined });
+        expect(await said(f)).toEqual(both([]));
       }, 120_000);
 
-      it("the whole line taken off: 10 (T-25)", async () => {
+      it("two cuts on two days: each its own day, newest first", async () => {
+        const f = await sold("w3365-days");
+        await cutTo(f, 7);
+        await backdate(f, "2026-12-20");
+        await cutTo(f, 5);
+        expect(await said(f)).toEqual(
+          both([
+            [f.x, await today(f)],
+            [f.x, "2026-12-20"],
+          ]),
+        );
+      }, 120_000);
+
+      it("100 typed by mistake and put right: one change, no figure", async () => {
+        const f = await sold("w3365-typo");
+        await cutTo(f, 100);
+        await cutTo(f, 10);
+        expect(await shelf(f)).toBe(990);
+        const read: any = await tenantCtx.run(tenantId, () => orders.findOne(f.orderId, admin()));
+        expect(read.putBack).toEqual([
+          { orderId: f.orderId, productId: f.x, cutAt: expect.any(String) },
+        ]);
+      }, 120_000);
+
+      it("the whole line taken off is named too", async () => {
         const f = await sold("w3365-off");
         await correct(f, { id: f.lineX, action: "CANCEL", deliveredTo: 0 });
         expect(await shelf(f)).toBe(1000);
-        expect((await said(f)).order).toEqual([[f.x, 10]]);
+        expect((await said(f)).order).toEqual([[f.x, await today(f)]]);
       }, 120_000);
     });
   },

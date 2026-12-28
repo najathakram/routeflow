@@ -220,12 +220,7 @@ export class InlineReturnsQuoteService {
         db,
         priced.chunks.map((c) => c.sourceInvoiceItemId),
       ),
-      putBackLines(
-        db,
-        saleOrderIds,
-        user,
-        dto.items.map((i) => i.productId),
-      ),
+      putBackLines(db, saleOrderIds, user),
     ]);
     return {
       ...priced,

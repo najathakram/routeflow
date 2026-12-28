@@ -377,6 +377,33 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     120_000,
   );
 
+  /** Voids the first invoice's sale; every delivered line came back. */
+  const voidAll = async (s: Sale) => {
+    const voider = new InvoiceSaleVoider(
+      h.prisma,
+      h.invoicesService,
+      h.orders,
+      (h.orders as any).featureConfig,
+      { emitOrderStatusChanged: jest.fn() } as any,
+      new IdempotencyService(),
+    );
+    const cuts = (await s.order()).lineItems
+      .filter((l: any) => Number(l.deliveredQty) > 0)
+      .map((l: any) => ({ orderItemId: l.id, answer: "CAME_BACK" }));
+    const current = await s.invoice();
+    await s.inTenant(() =>
+      voider.voidSale(
+        s.first.id,
+        {
+          shippedLines: cuts,
+          takeBack: true,
+          expectedUpdatedAt: current.updatedAt.toISOString(),
+        } as never,
+        s.principal,
+      ),
+    );
+  };
+
   it("then a second plain save, a payment, a removal that came back, and a void all go through", async () => {
     const s = await sell();
     await pay(s, 30);
@@ -406,29 +433,7 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     await s.save(await s.bodyOf([s.CASES(1)]));
     expect(await s.stock()).toBe(88);
 
-    const voider = new InvoiceSaleVoider(
-      h.prisma,
-      h.invoicesService,
-      h.orders,
-      (h.orders as any).featureConfig,
-      { emitOrderStatusChanged: jest.fn() } as any,
-      new IdempotencyService(),
-    );
-    const cuts = (await s.order()).lineItems
-      .filter((l: any) => Number(l.deliveredQty) > 0)
-      .map((l: any) => ({ orderItemId: l.id, answer: "CAME_BACK" }));
-    const current = await s.invoice();
-    await s.inTenant(() =>
-      voider.voidSale(
-        s.first.id,
-        {
-          shippedLines: cuts,
-          takeBack: true,
-          expectedUpdatedAt: current.updatedAt.toISOString(),
-        } as never,
-        s.principal,
-      ),
-    );
+    await voidAll(s);
     expect((await s.money()).status).toBe("VOID");
     expect(await s.stock()).toBe(100);
   }, 180_000);
@@ -987,15 +992,15 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     await saves(s, await sold(s, "Case", 5, 19.2), { total: 196, stock: 40, line });
   }, 120_000);
 
-  // W-3365: what the return forms say went back on the shelf, after one save that moves goods between lines or units.
+  // W-3365: the products whose change the return forms name, after a save that moves goods between lines or units.
   const wentBack = async (s: Sale) =>
     (
       await s.inTenant(async () =>
         putBackLines((h.prisma as any).forTenant(), [(await s.order()).id], s.principal),
       )
-    ).map((l) => [l.productId, l.pieces]);
+    ).map((l) => l.productId);
 
-  it("W-3365: 10 split into 7 and 3 at another price in one save: nothing went back", async () => {
+  it("W-3365: 10 split into 7 and 3 at another price in one save: the change is named", async () => {
     const s = await sell();
     const plainId = (await s.invoice()).items[0].productId;
     const shelf = async () =>
@@ -1009,23 +1014,23 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     await s.save(await answered(s, dto, "CAME_BACK"));
     expect((await s.invoice()).items.map((r: any) => Number(r.qty)).sort()).toEqual([3, 7]);
     expect(await shelf()).toBe(90);
-    expect(await wentBack(s)).toEqual([]);
+    expect(await wentBack(s)).toEqual([plainId]);
   }, 120_000);
 
-  it("W-3365: 2 Cases billed as 1: nothing while the customer kept the other, 12 pieces when it came back", async () => {
-    for (const [answer, shelf, back] of [
-      ["KEPT", 76, []],
-      ["CAME_BACK", 88, [12]],
+  it("W-3365: 2 Cases billed as 1: nothing while the customer kept the other, named when it came back", async () => {
+    for (const [answer, shelf, named] of [
+      ["KEPT", 76, false],
+      ["CAME_BACK", 88, true],
     ] as const) {
       const s = await caseSale();
       await s.save(await sold(s, "Case", 2, 24));
       await s.save(await answered(s, await sold(s, "Case", 1, 24), answer));
       expect(await s.stock()).toBe(shelf);
-      expect((await wentBack(s)).map(([, pieces]) => pieces)).toEqual(back);
+      expect(await wentBack(s)).toEqual(named ? [s.cased.id] : []);
     }
   }, 120_000);
 
-  it("W-3365: an old line of 10 boxes without a unit becomes 9 Cases in one save: 12 pieces went back", async () => {
+  it("W-3365: an old line of 10 boxes without a unit becomes 9 Cases in one save: the change is named", async () => {
     const prisma: any = h.prisma;
     const s = await caseSale({ boxed: true });
     await prisma.product.update({ where: { id: s.cased.id }, data: { currentStock: 1088 } });
@@ -1038,7 +1043,22 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     expect(await s.stock()).toBe(980);
     await s.save(await answered(s, await sold(s, "Case", 9, 24), "CAME_BACK"));
     expect(await s.stock()).toBe(992);
-    expect(await wentBack(s)).toEqual([[s.cased.id, 12]]);
+    expect(await wentBack(s)).toEqual([s.cased.id]);
+  }, 120_000);
+
+  it("W-3365: a cut, the sale voided and its order reopened: the cut's own time, and once", async () => {
+    const s = await sell();
+    const dto = await s.bodyOf([], { change: (r: any) => ({ ...r, qty: 7 }) });
+    await s.save(await answered(s, dto, "CAME_BACK"));
+    const read = async () =>
+      s.inTenant(async () =>
+        putBackLines((h.prisma as any).forTenant(), [(await s.order()).id], s.principal),
+      );
+    const before = await read();
+    expect(before).toHaveLength(1);
+    await voidAll(s);
+    await s.inTenant(async () => h.orders.reopenOrder((await s.order()).id, s.principal));
+    expect(await read()).toEqual(before);
   }, 120_000);
 
   // R-4757 2: pieces the customer kept are never taken off the shelf again.

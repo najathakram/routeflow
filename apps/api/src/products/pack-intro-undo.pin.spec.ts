@@ -111,12 +111,6 @@ const ANSWER_READS: Record<string, () => void> = {
   // The one caller of reversePoReceipts locks the PO's products first.
   "inventory/inventory.service.ts | const intros = await boxIntrosOf(tx, productId);": () =>
     before("inventory/inventory.service.ts", "lockProducts(", "this.reversePoReceipts(", 300),
-  // W-3365: words beside a return form. No lock: it books nothing, and an answer still open is said on the next read.
-  "orders/put-back.ts | await Promise.all(products.map(async (id) => [id, await boxIntrosOf(db, id)] as const)),":
-    () =>
-      expect(fs.readFileSync(path.join(SRC, "orders/put-back.ts"), "utf8")).not.toMatch(
-        /\.(create|update|upsert|delete)\w*\(|\$(execute|query|transaction)/,
-      ),
 };
 
 describe("reads of the Boxes answers (SA-1093 G5)", () => {

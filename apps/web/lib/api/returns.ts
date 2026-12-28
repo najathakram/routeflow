@@ -8,6 +8,7 @@ import type {
   CreateReturnLineItemDto,
   FiledPeriod,
   InlineRefundTender,
+  PutBackLine,
   ReturnKind,
   RefundCreditApplied,
   UnbilledReturnItem,
@@ -95,6 +96,8 @@ export interface Return {
   refundedAt?: string | null;
   /** Row 257: the user who made the refund (the stored refund actor), staff reads only; null when unknown or removed. */
   refundedBy?: string | null;
+  /** W-3365: the changes that already put goods of its sales back in stock (staff reads only). */
+  putBack?: PutBackLine[];
   /**
    * Server-computed Σ qty × (subtotal/qty) across the return's items — the same
    * box-price-safe figure processRefund would mint/record. Always present so the

@@ -1,120 +1,101 @@
-/** W-3365: which pieces the return forms call "back on the shelf", read from an order's corrections and its stock log. */
+/** W-3365: which changes of a delivered sale the return forms name, read from the order's correction rows. */
 import { putBackLines } from "./put-back";
 
-const at = (minute: number, ms = 0) => new Date(Date.UTC(2026, 11, 28, 18, minute, 0, ms));
-type Row = { reference?: string; entityId?: string; productId?: string } & Record<string, unknown>;
-/** A stock row of order A (or B): `pieces` back on the shelf, or out when negative. It follows its save's correction row. */
-const s = (minute: number, pieces: number, productId = "P", order = "A"): Row => ({
-  reference: `ORDER:${order}`,
-  productId,
-  quantity: String(pieces),
-  createdAt: at(minute, 20),
-});
-/** A correction's audit row, with the pieces it says went back. */
-const c = (minute: number, back: number, meta = {}, order = "A"): Row => ({
+const at = (day: number) => new Date(Date.UTC(2026, 11, day, 18));
+type Row = { entityId: string; meta: Record<string, unknown> | null; createdAt: Date };
+/** A correction's audit row on a line of product P: `back` pieces of stock, the delivered figure from `before` to `after`. */
+const c = (day: number, back: number, before: number, after: number, more = {}, order = "A") => ({
   entityId: order,
-  meta: { stockDeltaPieces: back, ...meta },
-  createdAt: at(minute),
-});
-/** The answer "Boxes" (or "Pieces") when product P got its pack size. */
-const pack = (minute: number, to: number, reading = "box"): Row => ({
-  introduced: "P",
-  meta: { reading, to },
-  createdAt: at(minute),
+  meta: {
+    lineId: "line-P",
+    stockDeltaPieces: back,
+    deliveredQty: { before, after },
+    ...more,
+  },
+  createdAt: at(day),
 });
 const db = (rows: Row[]) => ({
   auditLog: {
     findMany: jest.fn(async ({ where }: any) =>
-      rows.filter((r) =>
-        where.entityType === "Product"
-          ? r.introduced === where.entityId
-          : r.entityId && where.entityId.in.includes(r.entityId),
-      ),
+      rows
+        .filter((r) => where.entityId.in.includes(r.entityId))
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
     ),
   },
-  stockMovement: {
+  orderItem: {
     findMany: jest.fn(async ({ where }: any) =>
-      rows.filter(
-        (r) =>
-          r.reference &&
-          where.reference.in.includes(r.reference) &&
-          (!where.productId || where.productId.in.includes(r.productId)),
-      ),
+      [...new Set<string>(where.id.in)]
+        .filter((id) => id.startsWith("line-"))
+        .map((id) => ({ id, productId: id.slice(5) })),
     ),
   },
 });
 const staff = { role: "OPERATOR" };
-const read = async (rows: Row[], products?: string[]) =>
-  (await putBackLines(db(rows), ["A", "B"], staff, products))
-    .map((l) => `${l.orderId} ${l.productId} ${l.pieces}`)
-    .join(", ");
-
-const sold = s(0, -10);
-const cut = [sold, c(1, 3), s(1, 3)];
-const off = { taken_off: true };
-const never = { stampedAnswer: "NEVER_LEFT" };
+const Q = { lineId: "line-Q" };
+const cut = c(20, 3, 10, 7);
 
 describe("putBackLines (W-3365)", () => {
   it.each<[string, Row[], string]>([
-    ["10 to 7", cut, "A P 3"],
-    ["7, then a plain raise to 8", [...cut, s(2, -1)], "A P 2"],
-    ["7, then 10 again: raised, or 3 on a new line", [...cut, s(2, -3)], ""],
-    ["7, up to 12, then 11", [...cut, s(2, -5), c(3, 1), s(3, 1)], "A P 1"],
-    ["7, back to 10, then 6", [...cut, s(2, -3), c(3, 4), s(3, 4)], "A P 4"],
-    ["split over two prices in one save", [sold, c(1, 3)], ""],
-    ["the whole line taken off", [sold, c(1, 10, off), s(1, 10)], "A P 10"],
-    ["taken off, then added again", [sold, c(1, 10, off), s(1, 10), s(2, -10)], ""],
-    ["a Case taken off and a Box of 6 added", [s(0, -12), c(1, 12, off), s(1, 6)], "A P 6"],
-    ["10 boxes without a unit to 9 Cases", [s(0, -120), c(1, 12), s(1, 12)], "A P 12"],
-    ["a new unit for the same pieces", [s(0, -120), c(1, 0)], ""],
-    ["cut on the bill, the customer kept them", [sold], ""],
-    ["cut before the goods left", [sold, s(1, 3)], ""],
-    ["cut before, then after delivery", [sold, s(1, 3), c(2, 2), s(2, 2)], "A P 2"],
-    ["the Never left answer", [s(0, -12), c(1, 2, never), s(1, 2)], ""],
-    ["Never left, then 10 to 7", [s(0, -12), c(1, 2, never), s(1, 2), c(2, 3), s(2, 3)], "A P 3"],
-    ["two lines of one product", [...cut, c(2, 2), s(2, 2)], "A P 5"],
-    ["another product instead", [sold, c(1, 10, off), s(1, 10), s(1, -10, "Q")], "A P 10"],
-    ["3 boxes back, then the product gets 12 as Boxes", [...cut, pack(2, 12)], "A P 36"],
-    ["the same, then a piece sold again", [...cut, pack(2, 12), s(3, -1)], "A P 35"],
+    ["10 to 7", [cut], "A P 20"],
+    ["7, then raised", [cut, c(22, -1, 7, 8)], "A P 20"],
+    ["cut on two days", [cut, c(28, 2, 7, 5)], "A P 28, A P 20"],
+    ["100 typed by mistake and put right", [c(20, -90, 10, 100), c(21, 90, 100, 10)], "A P 21"],
+    ["the whole line taken off", [c(20, 10, 10, 0, { taken_off: true })], "A P 20"],
+    ["12 on the line, 10 delivered, cut to 10", [c(20, 2, 10, 10)], ""],
+    ["cut on the bill, the customer kept them", [c(20, 0, 10, 7)], ""],
+    ["Never left", [c(20, 2, 12, 10, { stampedAnswer: "NEVER_LEFT" })], ""],
     [
-      "12 as Boxes before the cut, 12 as Pieces after",
-      [pack(0, 12), ...cut, pack(2, 12, "piece")],
-      "A P 3",
+      "P cut, then Never left on Q",
+      [cut, c(21, 2, 12, 10, { ...Q, stampedAnswer: "NEVER_LEFT" })],
+      "A P 20",
     ],
+    ["two orders", [cut, c(22, 2, 5, 3, Q, "B")], "B Q 22, A P 20"],
     [
-      "two orders",
-      [...cut, s(0, -5, "P", "B"), c(4, 2, {}, "B"), s(4, 2, "P", "B")],
-      "A P 3, B P 2",
+      "a row without a figure, and a line that is gone",
+      [{ ...cut, meta: null }, c(21, 3, 10, 7, { lineId: "gone" })],
+      "",
     ],
-  ])("%s", async (_name, rows, said) => expect(await read(rows)).toBe(said));
+  ])("%s", async (_name, rows, said) => {
+    const got = await putBackLines(db(rows), ["A", "B"], staff);
+    expect(
+      got.map((l) => `${l.orderId} ${l.productId} ${new Date(l.cutAt).getUTCDate()}`).join(", "),
+    ).toBe(said);
+  });
 
-  it("carries the last time some went back, not a later sale", async () => {
-    const rows = [...cut, c(2, 2), s(2, 2), s(3, -1)];
-    expect(await putBackLines(db(rows), ["A"], staff)).toEqual([
-      { orderId: "A", productId: "P", pieces: 4, cutAt: at(2, 20).toISOString() },
+  it("sends the order, the product and the time, never a figure", async () => {
+    expect(await putBackLines(db([cut]), ["A"], staff)).toEqual([
+      { orderId: "A", productId: "P", cutAt: at(20).toISOString() },
     ]);
   });
 
-  it("asks for the pack answers of the products that moved since the correction, not of the whole order", async () => {
-    const d = db([sold, s(0, -5, "Q"), c(1, 3), s(1, 3)]);
-    await putBackLines(d, ["A"], staff);
-    const asked = d.auditLog.findMany.mock.calls.map(([{ where }]) => where.entityId);
-    expect(asked).toEqual([{ in: ["A"] }, "P"]); // wrong value: "P" and "Q"
+  it("145 corrected lines take two reads; an order never corrected takes one", async () => {
+    const many = db(
+      Array.from({ length: 145 }, (_, i) => c(20, 3, 10, 7, { lineId: `line-${i}` })),
+    );
+    expect(await putBackLines(many, ["A"], staff)).toHaveLength(145);
+    const none = db([]);
+    await putBackLines(none, ["A"], staff);
+    const reads = [many, none].map((d) => [
+      d.auditLog.findMany.mock.calls.length,
+      d.orderItem.findMany.mock.calls.length,
+    ]);
+    expect(reads).toEqual([
+      [1, 1],
+      [1, 0],
+    ]);
   });
-
-  it("reads only the products asked for", async () => expect(await read(cut, ["Q"])).toBe(""));
 
   it("a buyer and a driver get nothing and nothing is read", async () => {
     for (const role of ["CUSTOMER", "DRIVER"]) {
-      const d = db(cut);
+      const d = db([cut]);
       expect(await putBackLines(d, ["A"], { role })).toEqual([]);
       expect(d.auditLog.findMany).not.toHaveBeenCalled();
     }
   });
 
   it("a failed read answers nothing instead of failing the order or the quote", async () => {
-    const d = db(cut);
-    d.stockMovement.findMany.mockRejectedValue(new Error("timeout"));
+    const d = db([cut]);
+    d.orderItem.findMany.mockRejectedValue(new Error("timeout"));
     expect(await putBackLines(d, ["A"], staff)).toEqual([]);
   });
 });

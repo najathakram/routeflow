@@ -51,13 +51,12 @@ export interface ReturnableProduct {
 }
 
 /**
- * W-3365: the pieces of one product that a correction took off a delivered order and that are still back in stock (staff reads:
- * the order and the return's quote). `cutAt` is the last time some went back.
+ * W-3365: one change that took delivered pieces of a product off a sale and put stock back, and when (staff reads: the order,
+ * the return's quote and the return). Never how many: no record says which pieces came back.
  */
 export interface PutBackLine {
   orderId: string;
   productId: string;
-  pieces: number;
   cutAt: string;
 }
 

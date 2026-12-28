@@ -61,6 +61,7 @@ import {
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isLockUnavailableError } from "../common/db-locks";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { putBackLines } from "../orders/put-back";
 import {
   INLINE_REFUND_AUDIT_ACTION,
   INLINE_STORE_CREDIT_AUDIT_ACTION,
@@ -2579,6 +2580,12 @@ export class ReturnsService {
               this.prisma.forTenant(),
               ret,
               ret.tenantId ?? this.prisma.getTenantId(),
+            ),
+            // W-3365: its own order's changes, and those of each sale a held return takes from
+            putBack: await putBackLines(
+              this.prisma.forTenant(),
+              [ret.orderId, ...ret.items.flatMap((i) => i.sourceOrderId ?? [])],
+              viewer ?? {},
             ),
           }),
     };

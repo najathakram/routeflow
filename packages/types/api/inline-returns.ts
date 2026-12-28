@@ -262,7 +262,7 @@ export interface InlineReturnQuoteResponse
   /** B1660: the capture's own line-headroom refusal, read ahead of Save (Credit memo quote only; null when the take fits). Same
    *  body as the 409 RETURN_REFUND_OVER_LINE_HEADROOM. Build copy from `remaining`, never `message`. Absent from an older API. */
   headroomRefusal?: InlineReturnHeadroomRefusal | null;
-  /** W-3365: pieces of these products already taken off a matched sale and put back in stock. Staff only; absent = none. */
+  /** W-3365: the changes that already put goods of a matched sale back in stock. Staff only; absent = none. */
   putBack?: PutBackLine[];
 }
 
