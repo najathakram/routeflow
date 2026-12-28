@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import type { GoodsStillOut } from "@routeflow/types";
+import { bookedPieces } from "../../orders/order-stock";
 import { productDisplayName } from "../../products/product-display-name";
 import { DEAD_RETURN_STATUSES } from "../../returns/return-statuses";
 import { bookedOutByProduct } from "../../returns/returns-pieces.util";
@@ -7,13 +8,12 @@ import { bookedOutByProduct } from "../../returns/returns-pieces.util";
 /** W-3319: what a delivered sale still has booked out once its last invoice is void; null = nothing to say. Moves nothing. */
 export async function goodsStillOut(
   db: Prisma.TransactionClient,
-  inv: { orderId?: string | null; status?: unknown },
+  { orderId, status }: { orderId?: string | null; status?: unknown },
 ): Promise<GoodsStillOut | null> {
-  if (inv.status !== "VOID" || !inv.orderId) return null;
-  const orderId = inv.orderId;
+  if (status !== "VOID" || !orderId) return null;
   const order = await db.order.findFirst({
     where: { id: orderId, status: "DELIVERED", invoices: { none: { status: { not: "VOID" } } } },
-    include: { invoices: true },
+    include: { invoices: true, lineItems: true },
   });
   const firstVoid = await db.auditLog.findFirst({
     where: { action: "invoice.voided", entityId: { in: order?.invoices.map((i) => i.id) ?? [] } },
@@ -21,7 +21,7 @@ export async function goodsStillOut(
   });
   if (!order || !firstVoid) return null;
   const booked = await bookedOutByProduct(db, orderId);
-  const products = await db.product.findMany({
+  const found = await db.product.findMany({
     where: {
       id: { in: [...booked.keys()].filter((id) => booked.get(id)) },
       // A count or correction since the void wrote what is there: that product is settled.
@@ -36,6 +36,12 @@ export async function goodsStillOut(
     },
     include: { parent: true },
     orderBy: { name: "asc" },
+  });
+  // A merge leaves the other order's stock rows under its deleted id: lines above the rows = figure unknown, not named.
+  const products = found.filter((p) => {
+    const lines = order.lineItems.filter((l) => l.productId === p.id);
+    const over = (pack: unknown) => bookedPieces(lines, [], pack).before - booked.get(p.id)!;
+    return over(p.unitsPerBox) < 0.0005 || (lines.length === 1 && Math.abs(over(null)) < 0.0005);
   });
   if (products.length === 0) return null;
   return {
