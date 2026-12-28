@@ -10,8 +10,10 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { UniqueCostBasisProducts } from "../cost-basis-duplicates";
+import { CostUnitDto } from "../cost-unit";
 
-export class BulkSetCostBasisItemDto {
+// W-3298: a row may name the size its figure is for, like Set cost.
+export class BulkSetCostBasisItemDto extends CostUnitDto {
   @IsString()
   productId: string;
 

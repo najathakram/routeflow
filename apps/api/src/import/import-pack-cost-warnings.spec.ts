@@ -271,7 +271,7 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
       const out = await preview("Name,Rate,Units Per Box,Cost per box\nacme-cola,20,5,24.75\n");
 
       expect(out.rows[0].warnings).toEqual([
-        "Cost per box 24.75 is above the Rate 20.00. Check both figures in the file, then import again.",
+        "A box cost of 24.75 is above the Rate 20.00. Check both figures in the file, then import again.",
       ]);
     });
   });
