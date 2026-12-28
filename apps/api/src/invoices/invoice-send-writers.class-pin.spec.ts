@@ -104,11 +104,11 @@ describe("B1659: every writer of the status SENT is behind the send choke point 
   it("markSent and readSendSnapshot refuse an out-of-step DRAFT on the locked row; the deposit flip asks the same judge", () => {
     const svc = read("invoices/invoices.service.ts");
     expect(svc).toMatch(
-      /sendRefusal\(locked\.status, emailSent\);[\s\S]{0,160}assertSendInStep\(tx, locked, emailSent\)/,
+      /sendRefusal\(locked\.status, emailSent\);[\s\S]{0,160}assertSendInStep\(tx, locked, emailSent, this\.featureConfig\)/,
     );
     expect(svc).toMatch(/isOrderInStep\(this\.prisma\.forTenant\(\), tenantId, order.id\)/);
     expect(read("invoices/invoice-send-snapshot.ts")).toMatch(
-      /sendRefusal\(locked\.status\);[\s\S]{0,160}assertSendInStep\(tx, locked\)/,
+      /sendRefusal\(locked\.status\);[\s\S]{0,160}assertSendInStep\(tx, locked, false, featureConfig\)/,
     );
   });
 

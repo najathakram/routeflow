@@ -3,8 +3,10 @@ import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
+import { REVISION_SELECT } from "./invoice-audit";
+import { auditDiscount, handBack, shiftDiscount, unbilledDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
-import type { DiscountTaxBase } from "@routeflow/pricing";
+import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
@@ -46,7 +48,12 @@ export interface FollowDeps {
   /** InvoicesService.applyMsrpSnapshots, bound (stamps each rebuilt line's MSRP like every other builder). */
   applyMsrp(db: any, customerId: string, items: any[]): Promise<void>;
   tenantId: string | null;
+  /** W-2667: rows of goods a full list left out: they come off, and nothing is re-priced. */
+  drop?: string[];
+  unbilled?: number; // W-3086: `unbilledDiscount` before the edit
+  only?: string[]; // W-2938: order lines to re-price; their drafts are reported as changed
 }
+export type FollowArgs = [string, any?, string[]?, number?, string[]?];
 
 /** B1461: the ONE regulated-ledger funnel's own signature (INVOICE_BILLED -> syncInvoiceEntries). */
 type ResyncInvoiceLedger = InvoicesService["resyncInvoiceLedger"];
@@ -64,6 +71,7 @@ export type FollowLedgerResync = (
 export const noFollow = () => ({
   issuedPartialsUnchanged: [] as FollowPlan["issuedPartialsUnchanged"],
   followed: [] as string[],
+  rows: [] as any[], // W-3086: the followed drafts as stored now
 });
 
 /** Most edits touch an order with no live invoice at all: the caller opens no transaction for that. */
@@ -80,12 +88,18 @@ export interface FollowDraftPlan {
   /** The invoice's item rows as read (before the follow): the composed-line step compares against them. */
   storedRows: any[];
   subtotal: number;
+  discount: number;
+  /** W-3086: the draft as read, what no longer fits its goods, and its figures at a discount. */
+  was: any;
+  cut: number;
+  priceAt(discount: number): Pick<FollowDraftPlan, "subtotal" | "discount" | "taxAmount" | "total">;
   taxAmount: number;
   total: number;
 }
 export interface FollowPlan {
   drafts: FollowDraftPlan[];
   issuedPartialsUnchanged: Array<{ invoiceId: string; invoiceNumber: string | null }>;
+  hand: Map<string, number>; // W-3086: what the other drafts hand back
 }
 
 const PRICE_EPS = 0.00005;
@@ -98,32 +112,31 @@ export async function planPartialPriceFollow(
   db: any,
   orderId: string,
 ): Promise<FollowPlan> {
-  const none: FollowPlan = { drafts: [], issuedPartialsUnchanged: [] };
+  const none: FollowPlan = { drafts: [], issuedPartialsUnchanged: [], hand: new Map() };
   const invoices: any[] = await db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (discountModeOf(order)))
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
     select: {
+      ...REVISION_SELECT.header,
       id: true,
+      orderId: true,
       invoiceNumber: true,
       status: true,
-      discount: true,
-      shippingFee: true,
+      subtotal: true,
+      sentAt: true, // W-3086: was it ever sent
+      internalNotes: true,
       items: {
         select: {
-          id: true,
+          ...REVISION_SELECT.line,
           orderItemId: true,
           compositionMode: true, // applyComposedLineEdits reads it
-          qty: true,
-          unitPrice: true,
           originalPrice: true,
           priceType: true,
-          subtotal: true,
           unitsPerBox: true,
           promoFreeUnits: true, // the staleness rule compares it (BUY_N_GET_M lines)
           categoryTaxAmount: true,
           systemKind: true,
-          description: true,
         },
       },
     },
@@ -147,7 +160,7 @@ export async function planPartialPriceFollow(
   const orderMode = discountModeOf(order); // SA-1141 R4: a derived draft takes the ORDER's mode
 
   const billedBefore = new Map<string, number>(); // orderItemId -> qty billed by EARLIER live invoices
-  const plan: FollowPlan = { drafts: [], issuedPartialsUnchanged: [] };
+  const plan: FollowPlan = { drafts: [], issuedPartialsUnchanged: [], hand: new Map() };
   for (const inv of invoices) {
     const priorOf = (orderItemId: string) => billedBefore.get(orderItemId) ?? 0;
     // Rebuild every order-linked line of this invoice at its OWN qty through the invoice-line builder; a line
@@ -159,7 +172,7 @@ export async function planPartialPriceFollow(
     const fresh = new Map<string, any>();
     for (const it of inv.items) {
       const li = it.orderItemId ? lineById.get(it.orderItemId) : undefined;
-      if (!li || isNsfLine(it)) continue;
+      if (deps.drop || !li || isNsfLine(it) || deps.only?.includes(li.id) === false) continue;
       let f: any;
       try {
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
@@ -184,7 +197,8 @@ export async function planPartialPriceFollow(
         Math.abs(Number(f.subtotal) - Number(it.subtotal)) > MONEY_EPS;
       if (stale) fresh.set(it.id, f);
     }
-    if (fresh.size > 0) {
+    const rows = inv.items.filter((it: any) => !deps.drop?.includes(it.id));
+    if (fresh.size > 0 || rows.length < inv.items.length) {
       if (inv.status !== InvoiceStatus.DRAFT) {
         plan.issuedPartialsUnchanged.push({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber });
       } else {
@@ -212,7 +226,7 @@ export async function planPartialPriceFollow(
         }));
         // The draft's money after the follow, by the ONE totals formula (sumInvoiceTotals, B1043): stale lines at
         // their fresh figures, the rest as stored; the NSF fee line is untaxed (rate 0).
-        const priced = inv.items.map((it: any) => {
+        const priced = rows.map((it: any) => {
           const f = fresh.get(it.id);
           return {
             subtotal: f ? f.subtotal : it.subtotal,
@@ -220,27 +234,36 @@ export async function planPartialPriceFollow(
             categoryTaxAmount: f ? f.categoryTaxAmount : it.categoryTaxAmount,
           };
         });
-        const sums = sumInvoiceTotalsStrict(priced, {
-          discount: Number(inv.discount ?? 0),
-          shipping: Number(inv.shippingFee ?? 0),
-          isTaxExempt,
-          discountBase: orderMode,
-        });
+        const priceAt = (discount: number) => {
+          const at = { discount, shipping: Number(inv.shippingFee ?? 0), isTaxExempt };
+          const sums = sumInvoiceTotalsStrict(priced, { ...at, discountBase: orderMode });
+          return { subtotal: sums.subtotal, discount, taxAmount: sums.tax, total: sums.total };
+        };
         plan.drafts.push({
           invoiceId: inv.id,
           invoiceNumber: inv.invoiceNumber,
           status: inv.status,
           itemUpdates,
-          storedRows: inv.items,
-          subtotal: sums.subtotal,
-          taxAmount: sums.tax,
-          total: sums.total,
+          storedRows: rows,
+          was: inv,
+          cut: 0,
+          priceAt,
+          ...priceAt(0),
         });
       }
     }
     for (const it of inv.items)
       if (it.orderItemId)
         billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
+  }
+  // W-3086: each discount follows its goods: cut to fit, or back where a save cut it
+  const goods = new Map(plan.drafts.map((d) => [d.invoiceId, d.subtotal]));
+  plan.hand = await handBack(db, invoices, goods);
+  for (const d of plan.drafts) {
+    const has = Number(d.was.discount ?? 0) + (plan.hand.get(d.invoiceId) ?? 0);
+    const discount = roundMoney(Math.min(has, Math.max(0, d.subtotal)));
+    Object.assign(d, d.priceAt(discount), { cut: roundMoney(has - discount) });
+    plan.hand.delete(d.invoiceId);
   }
   return plan;
 }
@@ -251,9 +274,13 @@ export async function applyPartialPriceFollow(
   db: any,
   orderId: string,
   resyncLedger: FollowLedgerResync,
-): Promise<{ issuedPartialsUnchanged: FollowPlan["issuedPartialsUnchanged"]; followed: string[] }> {
+): Promise<ReturnType<typeof noFollow>> {
   const plan = await planPartialPriceFollow(deps, db, orderId);
   for (const d of plan.drafts) {
+    if (deps.drop)
+      await db.invoiceItem.deleteMany({
+        where: { invoiceId: d.invoiceId, id: { in: deps.drop } },
+      });
     for (const u of d.itemUpdates)
       await db.invoiceItem.update({ where: { id: u.id }, data: u.data });
     // A FIXED composed line keeps its component rows' display price on the line's new net: the SAME step a
@@ -268,10 +295,18 @@ export async function applyPartialPriceFollow(
       })),
       d.storedRows,
     );
-    await db.invoice.update({
+    const now = await db.invoice.update({
       where: { id: d.invoiceId },
-      data: { subtotal: d.subtotal, taxAmount: d.taxAmount, total: d.total, pdfUrl: null },
+      include: { items: true },
+      data: {
+        subtotal: d.subtotal,
+        discount: d.discount,
+        taxAmount: d.taxAmount,
+        total: d.total,
+        pdfUrl: null,
+      },
     });
+    await auditDiscount(db, { ...d.was, moved: d.discount - Number(d.was.discount ?? 0) }, now); // W-3086
     // B1461: re-sync the draft's ledger rows from its FULL rows as now stored (the planner's select lacks the
     // tracked category and the pack the ledger lines need). The line ids stayed put, so only a re-priced
     // regulated line writes a REVERSAL + SALE pair; the draft's live returns stand.
@@ -280,8 +315,12 @@ export async function applyPartialPriceFollow(
       await db.invoiceItem.findMany({ where: { invoiceId: d.invoiceId } }),
     );
   }
-  return {
-    issuedPartialsUnchanged: plan.issuedPartialsUnchanged,
-    followed: plan.drafts.map((d) => d.invoiceId),
-  };
+  const followed = plan.drafts.map((d) => d.invoiceId);
+  const own = await unbilledDiscount(db, orderId, deps.unbilled ?? 0);
+  const cut = roundMoney(plan.drafts.reduce((t, d) => t + d.cut, own));
+  await shiftDiscount(db, orderId, [], { cut, own, hand: plan.hand });
+  const rows = await db.invoice.findMany({ where: { id: { in: followed } } }); // discount-source: exempt (reads totals)
+  if (deps.only)
+    for (const r of rows) r.restatedFrom = plan.drafts.find((d) => d.invoiceId === r.id)!.was;
+  return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed, rows };
 }

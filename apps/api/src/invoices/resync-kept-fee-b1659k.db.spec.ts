@@ -334,7 +334,7 @@ describeDb(
     }
 
     const resync = (s: { tenantId: string; orderId: string }) =>
-      tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId));
+      tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId, 0));
     const figures = async (id: string) => {
       const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
       return [inv.subtotal, inv.taxAmount, inv.total].map((v) => Number(v).toFixed(2));
@@ -1261,6 +1261,21 @@ describeDb(
           },
           60_000,
         );
+
+        it("a typed row that pairs with no line stays its own row; switch off, the edit bills the line, as before W-2846", async () => {
+          const w = await world({ unlisted: [["Setup", 20]] });
+          await prisma.invoiceItem.deleteMany({
+            where: { tenantId: w.tenantId, orderItemId: w.lines[1].id },
+          });
+          await retype(w, "Haulage", 20);
+          await restate(w);
+          await voidAndBack(w);
+          await w.edit(goodsUp(w));
+          expect(await total(w)).toBe("160.00");
+          expect(await names(w)).toEqual(["Haulage", "Setup", "acme cola"]);
+          const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: w.lines[1].id } });
+          expect(Number(line.invoicedQty)).toBe(1);
+        }, 60_000);
 
         it("R-4429 D: 'Setup' and 'setup' both lost their links: each pairs exactly, delivered edit 150.00", async () => {
           const w = await world({

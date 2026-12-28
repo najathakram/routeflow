@@ -8,6 +8,13 @@ const refusal = (data: object) => ({
   },
 });
 
+it("W-2938: all that was delivered is invoiced already: says so", () => {
+  const data = { code: API_ERROR_CODES.ORDER_DELIVERED_ALL_INVOICED };
+  expect(codedToastCopy({ response: { status: 400, data } })).toBe(
+    "Everything delivered on this order is already invoiced. Refresh the page and check this order's invoices.",
+  );
+});
+
 describe("W-2646: emptying one invoice of an order", () => {
   it("names the invoice to staff", () => {
     expect(codedToastCopy(refusal({ invoiceNumber: "INV-2", products: 1 }))).toBe(
