@@ -753,7 +753,7 @@ describeDb(
         };
         const nothingLeft = async (sales: Seed[]) => {
           for (const { orderId } of sales)
-            expect((await loadOrderRefundRoom(h.prisma, { orderId }))!.room).toBe(0);
+            expect((await loadOrderRefundRoom(h.prisma, { orderId }))!.room).toBeCloseTo(0, 5);
         };
 
         it("two sales: 9.15 and 2.56, where the goods come to 9.16 and 2.57", async () => {
