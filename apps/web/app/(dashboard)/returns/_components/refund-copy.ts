@@ -156,7 +156,7 @@ export function creditOutcomeLine(
 ): string {
   const who = customerName?.trim() || "the customer";
   if (context === "thisSale" || context === "chosenSale")
-    return `${amount} credit for ${who}. It first pays what is still open on ${context === "thisSale" ? "this sale" : "the sale you chose"}, and the rest stays as store credit.`;
+    return `${amount} credit for ${who}. It first pays what no payment covers yet on ${context === "thisSale" ? "this sale" : "the sale you chose"}, and the rest stays as store credit.`;
   const base = `${amount} is given as store credit for ${who}`;
   if (context === "thisOrder") return `${base} and goes toward this order when you save.`;
   return `${base}.`;

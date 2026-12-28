@@ -11,10 +11,10 @@ import {
 describe("creditOutcomeLine contexts", () => {
   it("return window: it pays the open sale first, true with much, a part or nothing open", () => {
     expect(creditOutcomeLine("$12.40", "thisSale", "Acme Foods")).toBe(
-      "$12.40 credit for Acme Foods. It first pays what is still open on this sale, and the rest stays as store credit.",
+      "$12.40 credit for Acme Foods. It first pays what no payment covers yet on this sale, and the rest stays as store credit.",
     );
     expect(creditOutcomeLine("$12.40", "chosenSale", "Acme Foods")).toBe(
-      "$12.40 credit for Acme Foods. It first pays what is still open on the sale you chose, and the rest stays as store credit.",
+      "$12.40 credit for Acme Foods. It first pays what no payment covers yet on the sale you chose, and the rest stays as store credit.",
     );
   });
   it("order create/edit (carrying order): goes toward this order, never 'next order'", () => {
