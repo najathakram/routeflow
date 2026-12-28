@@ -175,7 +175,7 @@ describe("W-3418: the presses, and what Import sends", () => {
   const sent = async () => {
     const before = post.mock.calls.length;
     await userEvent.click(importButton());
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(before + 1));
+    await waitFor(() => expect(post.mock.calls.length).toBeGreaterThan(before)); // a lost answer is followed by a check
     return calls()[before];
   };
 
@@ -254,7 +254,7 @@ describe("W-3418: the presses, and what Import sends", () => {
     expect(first).toHaveTextContent(
       "Fig: file 1,000. Counted at 9:00 AM: 880. The file is from 8:14 AM. Stock will be 1,000. Leave it at 880",
     );
-    expect(importButton()).toHaveTextContent(/^Import and replace 1 count$/);
+    expect(importButton()).toHaveTextContent(/^Import and replace 1 newer count$/);
     await press(/Leave it at 880/);
     expect(first).toHaveTextContent("Stock will be 880.");
     expect(importButton()).toHaveTextContent(/^Import Inventory stock levels$/);
@@ -263,12 +263,12 @@ describe("W-3418: the presses, and what Import sends", () => {
 
   it("three counts on the button; the time leaves them all and is said on the row", async () => {
     await choose([cherry, counted(), counted({ row: 8 }), counted({ row: 9 })]);
-    expect(importButton()).toHaveTextContent(/^Import and replace 3 counts$/);
+    expect(importButton()).toHaveTextContent(/^Import and replace 3 newer counts$/);
     await press(/Use the time/);
     expect(importButton()).toHaveTextContent(/^Import Inventory stock levels$/);
     expect(screen.getAllByText("Stock will be 880.")).toHaveLength(3);
     await press(/Use the time/);
-    expect(importButton()).toHaveTextContent(/^Import and replace 3 counts$/);
+    expect(importButton()).toHaveTextContent(/^Import and replace 3 newer counts$/);
     await press(/Use the time/);
     expect((await sent()).page).toEqual({ saved: AT, leave: [6, 8, 9], time: [2] });
   });
@@ -286,6 +286,80 @@ describe("W-3418: the presses, and what Import sends", () => {
     await waitFor(() =>
       expect(screen.queryByText(/Look at the list below/)).not.toBeInTheDocument(),
     );
+  });
+
+  /** Import's answer never comes; the check after it finds these rows, or fails as well. */
+  const loseAnswer = (rows?: InventoryImportRow[]) =>
+    post.mockImplementation((url: string) =>
+      rows && url.includes("dryRun")
+        ? Promise.resolve({ data: { rows, errors: [], saved: { at: AT, clock: "8:14 AM" } } })
+        : Promise.reject(new Error("offline")),
+    );
+  const checkedAgain = async () => {
+    await waitFor(() =>
+      expect(calls().map((c) => c.url)).toEqual([
+        "/import/inventory?dryRun=true",
+        "/import/inventory",
+        "/import/inventory?dryRun=true",
+      ]),
+    );
+    await waitFor(() => expect(importButton()).toBeEnabled());
+  };
+
+  it("the answer is lost after the server wrote: checked again, the row says what stock is now", async () => {
+    const says = [
+      "Counted at 9:00 AM: 880, now 1,000. The file is from 8:14 AM.",
+      "A stock file or a correction changed it after the count. If 1,000 isn't on the shelf, count it again.",
+    ];
+    const wrote = { own: "counted" as const, figure: 1000, says };
+    await choose([cherry, counted()]);
+    loseAnswer([cherry, counted({ fromPieces: 1000, status: "unchanged", file: wrote })]);
+    await sent();
+    expect(await screen.findByText(/880, now 1,000\./)).toBeInTheDocument();
+    await checkedAgain();
+    await press(/Use the time/);
+    expect(screen.queryByText("Stock will be 880.")).not.toBeInTheDocument();
+    expect(importButton()).toHaveTextContent(/^Import Inventory stock levels$/);
+  });
+
+  it.each([
+    ["works", [cherry, counted()]],
+    ["fails as well", undefined],
+  ])(
+    "the answer is lost and the check after it %s: the choices stay, the same is sent again",
+    async (_how, found) => {
+      await choose([cherry, counted()]);
+      await press(/Use the time/);
+      loseAnswer(found);
+      const first = await sent();
+      expect(first.page).toEqual({ saved: AT, leave: [6], time: [2] });
+      await checkedAgain();
+      expect(screen.getByText("Stock will be 985.")).toBeInTheDocument();
+      expect((await sent()).page).toEqual(first.page);
+    },
+  );
+
+  it("the answer to a second Import is lost: the list is the new check, not the first result", async () => {
+    await choose([cherry], [row({ fromPieces: 985, status: "unchanged", file: cherry.file })]);
+    await press(/Use the time/);
+    await sent();
+    expect(await screen.findByText("Stock is 985.")).toBeInTheDocument();
+    loseAnswer([cherry]);
+    await sent();
+    expect(await screen.findByText("Stock will be 985.")).toBeInTheDocument();
+  });
+
+  it("a row whose write failed says so, and no figure", async () => {
+    const failed = row({
+      status: "skipped",
+      reason: "import failed",
+      file: { figure: 985, says: [] },
+    });
+    await choose([cherry], [failed]);
+    await press(/Use the time/);
+    await sent();
+    expect(await screen.findByText(/import failed/)).toBeInTheDocument();
+    expect(screen.queryByText(/Stock is/)).not.toBeInTheDocument();
   });
 
   it("the result says which count stayed, and at what", async () => {

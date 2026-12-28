@@ -375,6 +375,34 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       await plainGives(plainFile(p, 990), p, 990);
     });
 
+    it("a row whose write fails gives its reason and no figure", async () => {
+      const p = await product(1000);
+      await move({ productId: p.id, type: "PURCHASE", quantity: 200, reference: "BILL-10" });
+      const res = await load(plainFile(p, 9_999_990), ago(MIN), { time: true }); // 10,000,190 doesn't fit the column
+      expect(await shelf(p)).toBe(1200);
+      expect(res).toMatchObject({ updated: 0, skipped: 1 });
+      expect(res.rows[0]).toMatchObject({ status: "skipped", reason: "import failed" });
+      expect(res.rows[0].file?.says).toEqual([]);
+    });
+
+    it("counted yesterday, the file is older: the day is said", async () => {
+      const p = await product(1000);
+      const createdAt = ago(DAY);
+      await move({
+        productId: p.id,
+        type: "ADJUSTMENT",
+        target: 880,
+        reference: "PRODUCT_COUNT",
+        notes: "mode=REPLACE counted=880",
+        createdAt,
+        effectiveAt: createdAt,
+      });
+      const { rows } = await check(plainFile(p, 1000), ago(2 * DAY));
+      expect(rows[0].file?.says).toEqual([
+        expect.stringMatching(/^Counted on [A-Z][a-z]+ \d+, .+M: 880\. The file is from .+M\.$/),
+      ]);
+    });
+
     it("a count between the check and Import stays, and the result says so", async () => {
       const p = await product(1000);
       const csv = plainFile(p, 1000);

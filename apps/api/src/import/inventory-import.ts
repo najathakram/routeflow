@@ -370,6 +370,7 @@ export async function importInventory(
     } catch (e: unknown) {
       planRow.status = "skipped";
       planRow.reason = "import failed";
+      if (planRow.file) planRow.file.says = []; // nothing was written: the reason, and no figure
       deps.pushRowError(result.errors, label, e);
       result.skipped++;
     }

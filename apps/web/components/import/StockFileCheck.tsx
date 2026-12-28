@@ -9,6 +9,16 @@ const isCounted = (r: InventoryImportRow) => r.file?.own === "counted";
 const PRESS =
   "rounded-md border border-surface-border px-2 py-1 max-md:min-h-[44px] font-medium text-navy hover:bg-brand-50 aria-pressed:border-brand-500 aria-pressed:bg-brand-50";
 
+/** The server's check of this file; nothing when it fails. */
+const ask = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("page", JSON.stringify({ clock: Date.now(), saved: file.lastModified }));
+  const how = { headers: { "Content-Type": "multipart/form-data" }, timeout: 60_000 };
+  const sent = apiClient.post<InventoryImportResult>("/import/inventory?dryRun=true", form, how);
+  return sent.then((r) => r.data).catch(() => undefined);
+};
+
 /**
  * W-3418: choosing a stock file runs the server's check (`dryRun`), so both figures and the sales behind them are on the
  * page before Import. The page sends its own clock along: a wrong one on this computer then shifts nothing. A check that
@@ -24,19 +34,17 @@ export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]
     setUseTime(false);
     if (!file) return;
     let live = true;
-    const finish = (data?: InventoryImportResult) => live && setCheck({ file, data });
-    const form = new FormData();
-    form.append("file", file);
-    form.append("page", JSON.stringify({ clock: Date.now(), saved: file.lastModified }));
-    const headers = { "Content-Type": "multipart/form-data" };
-    apiClient.post("/import/inventory?dryRun=true", form, { headers, timeout: 60_000 }).then(
-      (r) => finish(r.data),
-      () => finish(),
-    );
+    void ask(file).then((data) => live && setCheck({ file, data }));
     return () => {
       live = false;
     };
   }, [file]);
+  /** After a failed Import the server may have written all the same. The choices stay, and the old check if this one fails. */
+  const again = async () => {
+    const data = file && (await ask(file));
+    if (data) setCheck((was) => (was?.file === file ? { file, data } : was));
+    return !!data;
+  };
 
   const mine = file && check?.file === file ? check : undefined;
   const saved = mine?.data?.saved;
@@ -110,5 +118,5 @@ export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]
       )}
     </div>
   );
-  return { checking: !!file && !mine, list, page, replaces };
+  return { checking: !!file && !mine, list, page, replaces, again };
 }

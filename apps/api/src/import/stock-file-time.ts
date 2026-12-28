@@ -134,8 +134,9 @@ export function withTime(
   const later = moves.filter((m) => m.at > saved);
   const count = later.findLast((m) => m.kind === "count" && !early(m));
   if (count) {
+    const at = clockWords(count.at, zone);
     const says = [
-      `Counted at ${clockWords(count.at, zone)}: ${pieces(count.stock)}${now === count.stock ? "" : `, now ${pieces(now)}`}. The file is from ${clock}.`,
+      `Counted ${/^\d/.test(at) ? "at" : "on"} ${at}: ${pieces(count.stock)}${now === count.stock ? "" : `, now ${pieces(now)}`}. The file is from ${clock}.`,
     ];
     if (later.slice(later.indexOf(count) + 1).some((m) => m.kind !== "goods"))
       says.push(

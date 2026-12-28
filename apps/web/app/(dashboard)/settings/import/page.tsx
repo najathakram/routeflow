@@ -354,6 +354,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         description: err?.response?.data?.message ?? "Check your file format and try again.",
         variant: "error",
       });
+      if (await check.again()) setResult(null);
     } finally {
       setLoading(false);
     }
@@ -415,7 +416,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         ) : check.checking ? (
           "Checking the file…"
         ) : check.replaces ? (
-          `Import and replace ${check.replaces} ${check.replaces === 1 ? "count" : "counts"}`
+          `Import and replace ${check.replaces} newer ${check.replaces === 1 ? "count" : "counts"}`
         ) : (
           `Import ${section.label}`
         )}
