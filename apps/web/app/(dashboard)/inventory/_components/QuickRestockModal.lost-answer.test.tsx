@@ -142,7 +142,7 @@ const UNSAVED =
   "We couldn't confirm that this restock was saved. Press Record restock again: the same entry counts only once. If you change it first, check the stock before you save.";
 const ALREADY = /already saved/;
 const said = (after: number, now: number) =>
-  `This restock was already saved, so this press added nothing. Stock after it: ${after} each. Stock when you pressed again: ${now} each. If someone took your goods out by mistake or counted without them, or if this is a second delivery, press Record restock again to add them. Otherwise, close this window.`;
+  `This restock was already saved, so this press added nothing. Stock after it: ${after} each. Stock when you pressed again: ${now} each. If someone took your goods out by mistake or counted without them, or if this is a second delivery, close this window, open it again and enter them once more. Otherwise, just close it.`;
 const repeat = (stockAfter: number, stockNow: number) => ({
   data: { id: "m-1", productId: "p-1", replayed: true, stockAfter: String(stockAfter), stockNow },
 });
@@ -175,30 +175,35 @@ describe("W-3289 Quick restock: what the person reads", () => {
     [10, 12],
     [10, 10],
   ])(
-    "W-6 saved before, stock %i then and %i now: the window stays and says so, the next press counts",
+    "W-6 saved before, stock %i then and %i now: the window stays and says so, however often it is pressed; the same goods again need a new window",
     async (after, now) => {
-      mockPost.mockRejectedValueOnce(lost).mockResolvedValueOnce(repeat(after, now));
-      const { onClose, qty } = await openWindow();
+      mockPost.mockRejectedValueOnce(lost).mockResolvedValue(repeat(after, now));
+      const { onClose, qty, unmount } = await openWindow();
       await press(1);
-      await press(2);
-      expect((await screen.findByRole("alert")).textContent).toBe(said(after, now));
+      for (const sent of [2, 3, 4]) {
+        await press(sent);
+        await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(said(after, now)));
+      }
       expect(screen.queryByText(/counted once/i)).toBeNull();
       expect(screen.queryByText(/current stock/i)).toBeNull();
       expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
       expect(onClose).not.toHaveBeenCalled();
       expect(qty).toHaveValue(3);
-      await press(3);
-      expect(keyOf(1)).toBe(keyOf(0));
-      expect(keyOf(2)).toEqual(expect.any(String));
-      expect(keyOf(2)).not.toBe(keyOf(1));
-      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(keyOf(0)).toEqual(expect.any(String));
+      expect(new Set([0, 1, 2, 3].map(keyOf)).size).toBe(1);
+      unmount();
+      await openWindow();
+      await press(5);
+      expect(mockPost.mock.calls[4][1]).toEqual(mockPost.mock.calls[0][1]);
+      expect(keyOf(4)).toEqual(expect.any(String));
+      expect(keyOf(4)).not.toBe(keyOf(0));
     },
   );
 
-  it("W-7: 3 lost, 5 lost, 3 again: the window says 10 and 15, and the fourth press sends 3 with a new key", async () => {
+  it("W-7: 3 lost, 5 lost, 3 again: the window says 10 and 15, also on the next press; 4 is then sent and it closes", async () => {
     mockPost.mockRejectedValueOnce(lost).mockRejectedValueOnce(lost);
-    mockPost.mockResolvedValueOnce(repeat(10, 15));
+    mockPost.mockResolvedValueOnce(repeat(10, 15)).mockResolvedValueOnce(repeat(10, 15));
     const { onClose, qty } = await openWindow();
     await press(1);
     fireEvent.change(qty, { target: { value: "5" } });
@@ -208,8 +213,12 @@ describe("W-3289 Quick restock: what the person reads", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(said(10, 15));
     expect(onClose).not.toHaveBeenCalled();
     await press(4);
-    expect(mockPost.mock.calls.map((c) => c[1].quantity)).toEqual([3, 5, 3, 3]);
-    expect(keyOf(3)).not.toBe(keyOf(2));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(said(10, 15)));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.change(qty, { target: { value: "4" } });
+    await press(5);
+    expect(mockPost.mock.calls.map((c) => c[1].quantity)).toEqual([3, 5, 3, 3, 4]);
+    expect(new Set([0, 1, 2, 3, 4].map(keyOf)).size).toBe(1);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
@@ -229,7 +238,7 @@ describe("W-3289 Quick restock: what the person reads", () => {
   });
 
   it("W-9: another product, then the first one again: the text is back and says when its figure was read", async () => {
-    mockPost.mockResolvedValueOnce(repeat(10, 10));
+    mockPost.mockResolvedValue(repeat(10, 10));
     const { rerender, onClose } = await openWindow();
     await press(1);
     const tea = { ...mockProduct, id: "p-2", name: "Acme Tea", currentStock: 40 };
@@ -245,7 +254,8 @@ describe("W-3289 Quick restock: what the person reads", () => {
     expect(document.body.textContent).not.toMatch(/stock now|current stock/i);
     await press(2);
     expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
-    expect(keyOf(1)).not.toBe(keyOf(0));
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(keyOf(1)).toBe(keyOf(0));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(said(10, 10)));
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
