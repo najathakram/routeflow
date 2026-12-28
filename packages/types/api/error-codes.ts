@@ -16,9 +16,9 @@
 //                    409 (#2629, disabled until a real import marker exists).
 //   ORDER_LINE_CHANGED — `body.code` of the order-line CAS 409 (invoice-from-order paths:
 //                    qty/price/tax/pack changed mid-create; nothing billed, retriable).
-//   COST_UNIT_CHECK / COST_UNIT_STALE — `body.code` of the 409s a cost write answers when it names its unit (`per`; W-2207):
-//                    CHECK = the figure looks like the other unit (body `asTyped`, `alt`, `factor`; nothing written; resend with
-//                    `unitConfirmed` or the other `per`); STALE = the size moved since the client read it (`expectedFactor`; reload).
+//   COST_UNIT_CHECK — `body.code` of the 409 a cost write answers when it names its unit (`per`; W-2207):
+//                    the figure looks like the other unit (body `asTyped`, `alt`, `factor`; nothing written; resend with
+//                    `unitConfirmed` or the other `per`).
 //   ORDER_REVISION_STALE — `body.code` of the 409 on PATCH /orders/:id/items when the client's
 //                    `expectedRevisionNumber` is behind the order's latest revision (nothing written; reload).
 //   INVOICE_STALE — `body.code` of the 409 on PATCH /invoices/:id when the client's `expectedUpdatedAt`
@@ -285,7 +285,6 @@ export const API_ERROR_CODES = {
   ORDER_LINE_CHANGED: "ORDER_LINE_CHANGED",
   ORDER_REVISION_STALE: "ORDER_REVISION_STALE",
   COST_UNIT_CHECK: "COST_UNIT_CHECK",
-  COST_UNIT_STALE: "COST_UNIT_STALE",
   INVOICE_STALE: "INVOICE_STALE",
   // IF-7a 7a-2: `body.code` of the 409 on PATCH /settings/nav-layout when its `undoOf` row is no longer the newest
   // menu save, is itself an undo, or no longer matches the saved menu. Nothing written; reload.
@@ -493,6 +492,7 @@ export const API_ERROR_CODES = {
   ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
   ORDER_EDIT_EMPTIES_ONE_INVOICE: "ORDER_EDIT_EMPTIES_ONE_INVOICE",
+  ORDER_DELIVERED_ALL_INVOICED: "ORDER_DELIVERED_ALL_INVOICED",
   FULFIL_METHOD_NOT_OFFERED: "FULFIL_METHOD_NOT_OFFERED",
   ORDER_WITH_CARRIER_NO_CANCEL: "ORDER_WITH_CARRIER_NO_CANCEL",
   ORDER_WITH_CARRIER_NO_REDUCE: "ORDER_WITH_CARRIER_NO_REDUCE",

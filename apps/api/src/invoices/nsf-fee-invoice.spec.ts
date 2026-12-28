@@ -9,6 +9,7 @@ import { InvoiceStatus } from "@prisma/client";
 import {
   assertNotFeeInvoice,
   feeBillsSeparately,
+  feeLinePriceLocked,
   nsfFeeLineData,
   shownNsfFee,
   withNsfFeeVisible,
@@ -250,6 +251,22 @@ describe("the customer rule (R6): one predicate shared with the customer move", 
   });
 });
 
+describe("why the line can't be re-priced", () => {
+  it("a returned-check fee keeps its words; credit paid out of an undone return speaks of neither fee nor bounce (W-3361)", () => {
+    expect(feeLinePriceLocked(nsfFeeLineData({}, 25))).toBe(
+      "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
+    );
+    // staff retyped the fee's text
+    expect(feeLinePriceLocked({ description: "Bank charge, check 1042" })).toMatch(/^The NSF fee/);
+    const said = feeLinePriceLocked({
+      description: "Cash paid out on Dec 22 for RET-12. The goods are not back.",
+    });
+    expect(said).toBe(
+      "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice.",
+    );
+  });
+});
+
 /** The structural pin: reads the production sources (spec and testing files excluded). */
 const SRC = join(__dirname, "..");
 function sources(dir: string, out: string[] = []): string[] {
@@ -295,10 +312,11 @@ describe("one writer of the link columns and of the NSF line (L-406, test 13)", 
   it("the NSF line's systemKind is stamped in nsf-fee-invoice.ts only", () => {
     expect(found.line).toEqual({ "invoices/nsf-fee-invoice.ts": 1 });
   });
-  it("both placements build the line through nsfFeeLineData: the in-invoice writer and the fee-invoice writer", () => {
+  it("every placement builds the line through nsfFeeLineData: the in-invoice writer, the fee-invoice writer and a return's paid-out credit", () => {
     expect(found.calls).toEqual({
       "invoices/invoice-payments.ts": 1,
       "invoices/nsf-fee-invoice.ts": 1,
+      "returns/cash-left.ts": 1, // W-3361
     });
   });
   it("probes (L-377): the scan goes red on a second writer, and sees a select as a read", () => {

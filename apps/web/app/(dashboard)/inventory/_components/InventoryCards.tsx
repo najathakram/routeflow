@@ -28,6 +28,9 @@ export interface InventoryCardItem {
   averageCost: number | null;
   totalValue: number | null;
   unitsPerBox?: number | null;
+  /** The product's own words for its box and its piece (W-3298). */
+  packLabel?: string | null;
+  baseUnitLabel?: string | null;
   trackedCategoryId?: string | null;
   /** Absent on an older caller: reads as active. */
   isActive?: boolean;

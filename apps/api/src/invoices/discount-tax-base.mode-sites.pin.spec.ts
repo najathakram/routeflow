@@ -215,7 +215,9 @@ const MODE_SITES: Record<string, string[]> = {
   "apps/api/src/invoices/invoice-edit-figures.ts": ["discountModeOf(invoice)"],
   // W-1898: findOne moved verbatim out of invoices.service.ts (was its second `discountModeOf(inv)`).
   "apps/api/src/invoices/invoice-find-one.ts": ["discountModeOf(inv)"],
+  // W-3086: the total of a part billed by hand now takes a discount, on the ORDER's own mode (the fifth `order` call).
   "apps/api/src/invoices/invoices.service.ts": [
+    "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(order)",
@@ -223,6 +225,11 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(inv)",
   ],
   "apps/api/src/invoices/locked-invoice-edit.ts": ["discountModeOf(invoice)"],
+  // W-3086: the order's discount and tax over its invoices, on the ORDER's own mode.
+  "apps/api/src/invoices/order-discount-share.ts": [
+    "discountModeOf(order)",
+    "discountModeOf(order)",
+  ],
   "apps/api/src/invoices/partial-price-follow.ts": ["discountModeOf(order)"],
   "apps/api/src/invoices/price-adjustment-ledger.ts": [
     "discountModeOf(inv)",

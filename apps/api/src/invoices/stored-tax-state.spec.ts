@@ -324,7 +324,7 @@ describe("no sumInvoiceTotals* over stored rows outside the guard's callers", ()
     "price-adjustment-ledger.ts":
       "totalsFromLines: the re-priced lines' totals with the exemption, behind priceAdjustmentTaxState",
     "nsf-fee-invoice.ts":
-      "billNsfFeeInvoiceInTx: sums the ONE untaxed fee line it builds for a new invoice, never a stored row",
+      "writeFeeInvoiceInTx: sums the untaxed fee lines it builds for a new invoice, never a stored row",
     "partial-price-follow.ts":
       "re-prices a draft at the order-derived rate; it never reuses a stored rate",
   };
@@ -352,18 +352,20 @@ describe("no sumInvoiceTotals* over stored rows outside the guard's callers", ()
     expect(text("locked-invoice-edit.ts")).toMatch(/assertTaxStateRecomputable\(\{/);
   });
 
-  it("invoices.service.ts runs exactly 2 totals sums: create() and duplicate (both on lines they build); update() sums through editedItemsTotals AFTER its guard", () => {
+  it("invoices.service.ts runs exactly 3 totals sums: create(), a part billed by hand (W-3086) and duplicate (all on lines they build); update() sums through editedDraftTotals AFTER its guard", () => {
     const svc = text("invoices.service.ts");
     const calls = [...svc.matchAll(/\bsumInvoiceTotalsStrict\(/g)].map((m) => m.index!);
-    expect(calls).toHaveLength(2);
-    // IF-2p: update()'s edited-lines sum is editedItemsTotals (invoice-edit-figures.ts); it must come after guardEditTax(
+    expect(calls).toHaveLength(3);
+    // IF-2p: update()'s edited-lines sum is editedItemsTotals (invoice-edit-figures.ts), called through editedDraftTotals
+    // (order-discount-share.ts, W-3086); it must come after guardEditTax(
     const guardAt = svc.indexOf("guardEditTax(tx,");
-    const editSums = [...svc.matchAll(/\beditedItemsTotals\(/g)].map((m) => m.index!);
+    const editSums = [...svc.matchAll(/\beditedDraftTotals\(/g)].map((m) => m.index!);
     expect(guardAt).toBeGreaterThan(0);
     expect(editSums).toHaveLength(1);
-    expect(calls[0]).toBeLessThan(guardAt);
+    expect(svc).not.toMatch(/\beditedItemsTotals\(/);
+    expect(calls[1]).toBeLessThan(guardAt);
     expect(editSums[0]).toBeGreaterThan(guardAt);
-    expect(calls[1]).toBeGreaterThan(editSums[0]);
+    expect(calls[2]).toBeGreaterThan(editSums[0]);
   });
 
   it("invoice-edit-figures.ts holds the one edited-lines sum, and the IF-2p preview calls it only after its tax guard / restamp", () => {

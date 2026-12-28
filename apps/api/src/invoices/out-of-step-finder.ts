@@ -189,15 +189,16 @@ export async function judgeOrderForIssue(
   };
 }
 
-/** Every page of one tenant, high findings only; the daily sweep also reads the no-live-invoice orders (OPEN-3). */
+/** Every page of one tenant, high findings only unless `onlyHigh` is false; also reads the no-live-invoice orders (OPEN-3). */
 export async function findAllOutOfStepOrders(
   db: OutOfStepReader,
   tenantId: string,
+  opts: { onlyHigh?: boolean } = {},
 ): Promise<OutOfStepOrder[]> {
   const all: OutOfStepOrder[] = [];
   let after: string | undefined;
   for (;;) {
-    const page = await findOutOfStepOrders(db, tenantId, { after, orphans: true });
+    const page = await findOutOfStepOrders(db, tenantId, { ...opts, after, orphans: true });
     all.push(...page.found);
     if (!page.next) return all;
     after = page.next;

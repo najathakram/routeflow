@@ -63,6 +63,8 @@ const CENSUS: Record<string, string> = {
     "operator-only autoApplyCredit (the sweep amount), not the wallet",
   "customers/customers.service.ts": "does the customer own any open note (delete guard)",
   "invoices/invoice-void-tx.ts": "credit-note payment edit headroom",
+  "returns/cash-left.ts":
+    "W-3361: is a returned credit's use fully explained by its pay-outs and payments",
   "returns/inline-returns.service.ts":
     "W-3184: where one saved return's own credit went, not what the customer has",
   "returns/sale-credit.ts": "W-3361: whether one return's own credit left in cash",

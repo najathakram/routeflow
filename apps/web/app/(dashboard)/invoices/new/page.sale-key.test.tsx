@@ -2,6 +2,8 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
+import NewInvoiceLayout from "./layout";
+import { holdOpening, OpeningRouter, pressNewInvoice } from "@/test-utils/opening-router";
 
 /**
  * Row 485 — the New sale page sends ONE Idempotency-Key per sale attempt and reuses it on any retry of that
@@ -113,9 +115,9 @@ const callOpts = (n: number) =>
 const keyOf = (n: number) =>
   (mockCreateSale.mock.calls[n][0] as { idempotencyKey?: string }).idempotencyKey;
 
-async function openSaleWithLine() {
+async function openSaleWithLine(form = <NewInvoicePage />) {
   const user = userEvent.setup();
-  renderWithProviders(<NewInvoicePage />);
+  renderWithProviders(form);
   await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
@@ -161,11 +163,39 @@ describe("row 485 — the New sale page's Idempotency-Key", () => {
     expect(keyOf(1)).toBe(keyOf(0));
   });
 
-  it("after a success, the next sale sends a NEW key", async () => {
+  it("W-3437: after a success, no press makes a second sale while its invoice opens", async () => {
     const user = await openSaleWithLine();
     await submit(user);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
     act(() => callOpts(0).onSuccess({ id: "inv-1" }));
+    expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1");
+    await submit(user);
+    expect(mockCreateSale).toHaveBeenCalledTimes(1);
+  });
+
+  it("W-3437: a second press while the invoice opens, then New Invoice: one sale, and the next is its own", async () => {
+    mockPush.mockImplementation(holdOpening);
+    const user = await openSaleWithLine(
+      <OpeningRouter>
+        <NewInvoiceLayout>
+          <NewInvoicePage />
+        </NewInvoiceLayout>
+      </OpeningRouter>,
+    );
+    await submit(user);
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
+    await act(async () => callOpts(0).onSuccess({ id: "inv-1" }));
+    await submit(user);
+    await pressNewInvoice();
+    expect(mockCreateSale).toHaveBeenCalledTimes(1); // no second sale whose answer nobody would see
+
+    mockPush.mockReset();
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+    expect(screen.queryByDisplayValue("Widget")).toBeNull();
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    capturedOnScan!("012345678905");
+    await screen.findByDisplayValue("Widget");
     await submit(user);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(2));
     expect(keyOf(1)).not.toBe(keyOf(0));

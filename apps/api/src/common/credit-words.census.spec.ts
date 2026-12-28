@@ -32,6 +32,7 @@ const ALLOW: Record<string, number> = {
   "credit-notes/walk-in-credit-guard.ts": 1,
   "customers/customers.service.ts": 1,
   "orders/counter-sale/counter-sale-void-errors.ts": 1,
+  "refunds/return-cash-payout.ts": 1, // a log line
   "returns/cash-refund-cap.ts": 1,
   "returns/inline-return-refund.ts": 4,
   "returns/inline-returns.service.ts": 2,

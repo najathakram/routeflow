@@ -104,8 +104,8 @@ export class CreditNotesService {
     private readonly prisma: PrismaService,
     private readonly gateway: RouteFlowGateway,
     private readonly ledger: RegulatedLedgerService,
-    private readonly commissionEngine: CommissionEngineService,
-    private readonly numbering: NumberingService,
+    readonly commissionEngine: CommissionEngineService, // read by returns/cash-left.ts too, as numbering
+    readonly numbering: NumberingService,
     @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 

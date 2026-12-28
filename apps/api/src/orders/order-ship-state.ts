@@ -30,6 +30,7 @@ import { appendOrderRevisionInTx } from "./order-revisions";
 import { type buildStatusUpdateData, writeStatusIfUnchanged } from "./order-status-claim";
 import { billsAtShipment } from "./order-status-invoicing";
 import { stampDeliveredInFull } from "./delivered-stamp";
+import { noteUnbilled } from "./invoice-owed";
 import { completeOfficeEvidencedLines } from "./office-evidence-completion";
 import { routeHeldLines } from "./route-held-lines";
 import {
@@ -180,6 +181,8 @@ export async function updateStatusWithShipMarker(
         userId: user?.sub ?? null,
         impersonatedBy: user?.impersonatedBy ?? null,
       });
+      const tenantId = order.tenantId ?? prisma.getTenantId();
+      await noteUnbilled(tx, { orderId: order.id, tenantId, userId: user?.sub }); // W-2904
       // Row 590 (SA-978 §1): the lines that keep the driver's figure are named too (read only, never completed from here).
       const routeHeld = await routeHeldLines(tx, order.id);
       return officeCompletedLines.length || routeHeld.length

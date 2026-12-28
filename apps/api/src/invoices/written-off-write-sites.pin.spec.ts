@@ -143,6 +143,11 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     invStatus: 0,
     tag: "exempt:W-1491 P2 flag and clear flag write disputedAt, disputedById and disputeReason only; no amount, no status, no invoice status",
   },
+  "returns/cash-on-older-invoice.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:the write sets notes only, no status; a WRITTEN_OFF invoice is never offered (lookAtOlderInvoice: CLOSED)",
+  },
   "system-config/settings.controller.ts": {
     pay: 1,
     invStatus: 0,

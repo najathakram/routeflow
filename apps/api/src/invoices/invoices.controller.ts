@@ -293,8 +293,12 @@ export class InvoicesController {
     return this.fromOrder.apply(id, dto, user?.sub ?? null);
   }
 
-  @Post(":id/send") send(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.invoicesService.send(id, { principal: user }); // C-2: staff see the credit figures
+  @Post(":id/send") send(
+    @Param("id") id: string,
+    @CurrentUser() user: JwtPayload,
+    @Body("expectedUpdatedAt") expectedUpdatedAt?: string,
+  ) {
+    return this.invoicesService.send(id, { principal: user, expectedUpdatedAt }); // C-2: staff see the credit figures
   }
 
   /** Send the invoice as an actual email (marks as SENT). Optional `variant`

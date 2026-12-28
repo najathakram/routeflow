@@ -29,7 +29,7 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
  *  5 the order's stop is not COMPLETED: ON_RUN
  *  6 a driver / stop row on the line, a COMPLETED stop, or any run link on the order (routeRunId): ROUTE (SA-1533 M-3)
- *  7 a live return (invoice-led: only one not tied to a line): RETURN   8 partly invoiced: SPLIT_BILL   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
+ *  7 a live return (invoice-led: only one not tied to a line): RETURN   8 partly invoiced: SPLIT_BILL (not invoice-led, W-3234)   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
  *  10 bills-at-shipment order with the carrier: SHIPMENT_BILLED   11 otherwise CORRECT (OFFICE if the line has rows, else NONE).
  * A line with zero rows on an order that never was on a run is CORRECT NONE (A2 NEW-M2); on a run order case 6 locks it.
  */
@@ -192,7 +192,7 @@ export function deliveredLineEditMode(
   if (route || facts.stopCompleted || facts.routeRunLinked || facts.orderRouteRows)
     return locked("ROUTE");
   if (facts.liveReturn) return locked("RETURN"); // 7
-  if (facts.partlyInvoiced) return locked("SPLIT_BILL"); // 8
+  if (facts.partlyInvoiced && !facts.invoiceLed) return locked("SPLIT_BILL"); // 8
   if (facts.writtenOffInvoiceNumber != null)
     return locked("WRITTEN_OFF", { invoiceNumber: facts.writtenOffInvoiceNumber }); // 9
   if (facts.shipmentBilled) return locked("SHIPMENT_BILLED"); // 10

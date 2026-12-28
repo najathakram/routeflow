@@ -9,6 +9,7 @@ import { roundMoney, scaleFrozenSplit } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { FiledPeriod } from "../regulated/regulated-ledger.service";
+import { takeCashOffInTx, type CashBill } from "./cash-left";
 import type { InlineReturnsService } from "./inline-returns.service";
 import type { QuoteInlineReturnItemDto } from "./dto/quote-inline-return.dto";
 import { EXTERNAL_REFUND_METHOD } from "./inline-return-refund";
@@ -36,7 +37,7 @@ export interface SaleCreditChange {
 
 export interface SaleCreditResult {
   changes: SaleCreditChange[];
-  /** Paid out in cash for goods that aren't back: that return keeps its figures. */
+  /** Paid out in cash for goods that aren't back and not billed: that return keeps its figures. */
   cash: number;
   amendedPeriod: FiledPeriod | null;
 }
@@ -89,12 +90,16 @@ export async function saleCreditTargets(tx: any, returnIds: string[]) {
   };
 }
 
-/** Settles one sale. The caller holds its live returns (`lockReturnsOfSale`) and everything `saleCreditTargets` names. */
+/**
+ * Settles one sale. The caller holds its live returns (`lockReturnsOfSale`) and everything `saleCreditTargets` names. Credit that
+ * was paid out goes on `bill`, and that return is then settled like any other.
+ */
 export async function settleSaleCreditInTx(
   host: InlineReturnsService,
   tx: any,
   orderId: string,
   user: JwtPayload,
+  bill: CashBill,
 ): Promise<SaleCreditResult> {
   const out: SaleCreditResult = { changes: [], cash: 0, amendedPeriod: null };
   const plain = (await readNeverBilledGap(tx, orderId)).plain ?? new Map<string, number>();
@@ -124,8 +129,8 @@ export async function settleSaleCreditInTx(
       n - sumOf(live, (r) => sumOf(rowsOf(r, p), (i) => i.neverBilledQty)),
     ]),
   );
-  const paidInCash = new Set<string>();
-  // a return whose credit left in cash comes back at the end of the list: only what no other return could take is named
+  const paidInCash = new Map<string, number>();
+  // a return whose credit left in cash comes back at the end of the list: only what no other return could take is billed
   for (const ret of live) {
     const want = new Map<string, number>();
     const moved = new Map<string, number>();
@@ -139,15 +144,22 @@ export async function settleSaleCreditInTx(
     }
     if (want.size === 0) continue;
     await tx.$executeRaw`SAVEPOINT sale_credit`;
-    const redone = await redo(host, tx, ret, orderId, want, moved, user).catch((err) => {
-      if (err instanceof HttpException) return null; // can't be priced again: it stays as it was, and the undo saves
+    const onBill = bill.taken.length;
+    const cash = paidInCash.get(ret.id);
+    const again = cash == null ? null : { cash }; // nobody to bill, or a page that showed nothing: named, as it was
+    const billed = again && bill;
+    const redone = await redo(host, tx, ret, orderId, want, moved, user, billed).catch((err) => {
+      if (err instanceof HttpException) return again; // can't be priced again: it stays as it was, and the undo saves
       throw err;
     });
-    if (!redone || redone.cash != null) await tx.$executeRaw`ROLLBACK TO SAVEPOINT sale_credit`;
+    if (!redone || redone.cash != null) {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT sale_credit`;
+      bill.taken.length = onBill;
+    }
     await tx.$executeRaw`RELEASE SAVEPOINT sale_credit`;
     if (!redone) continue;
-    if (redone.cash != null && !paidInCash.has(ret.id)) {
-      paidInCash.add(ret.id);
+    if (redone.cash != null && !again) {
+      paidInCash.set(ret.id, redone.cash);
       live.push(ret);
       continue;
     }
@@ -201,6 +213,7 @@ async function redo(
   want: Map<string, number>,
   moved: Map<string, number>,
   user: JwtPayload,
+  bill: CashBill | null,
 ): Promise<Redone | null> {
   const before = roundMoney(Number(ret.refundAmount ?? 0));
   const had = worthOf(ret.items);
@@ -282,7 +295,12 @@ async function redo(
   // the one place that knows money left in cash
   let cashOut = roundMoney(Number(note?.amountUsed ?? 0) - sumOf(paid, (p) => p.amount));
   if (external) cashOut = ret.refundedAt ? before : 0;
-  if (cashOut > 0.001) return { cash: Math.max(0, Math.min(cashOut, roundMoney(before - after))) };
+  if (cashOut > 0.001) {
+    const cash = Math.max(0, Math.min(cashOut, roundMoney(before - after)));
+    const billable = bill && note && !external && cash > 0.001;
+    if (!billable || !(await takeCashOffInTx(bill, { ...ret, creditNoteId: note.id })))
+      return { cash };
+  }
 
   await tx.return.update({
     where: { id: ret.id },

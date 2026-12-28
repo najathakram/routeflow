@@ -80,6 +80,19 @@ import { lockReturnsOfSale, saleCreditTargets, settleSaleCreditInTx } from "./sa
 const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQty?: unknown }) =>
   !i.sourceInvoiceItemId && Number(i.neverBilledQty ?? 0) > 0;
 import { inlineRestockFactors } from "../products/pack-intro-undo";
+import { withAfterCommit, type AfterCommit } from "../common/after-commit";
+import {
+  alreadyUndone,
+  consumed,
+  openCashBillInTx,
+  othersOverCredited,
+  readCashBill,
+  readCashLeft,
+  shownCash,
+  takeCashOffInTx,
+  writeCashBillInTx,
+} from "./cash-left";
+import type { UndoReturnDto } from "./dto/undo-return.dto";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
@@ -131,7 +144,7 @@ import { returnCustomerLockKey } from "./return-customer-lock";
 import { denialText } from "../billing/denial-text";
 import { doorSkipsAddon, type InlineReturnDoor } from "./inline-returns-doors";
 import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
-import type { InlineReturnHeadroomRefusal } from "@routeflow/types";
+import type { InlineReturnHeadroomRefusal, ReturnCashLeft } from "@routeflow/types";
 
 /** The chunk fields the line-headroom check reads (the quote's and the capture's priced chunks both carry them). */
 type HeadroomChunk = {
@@ -195,7 +208,7 @@ export class InlineReturnsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly gateway: RouteFlowGateway,
+    readonly gateway: RouteFlowGateway,
     readonly ledger: RegulatedLedgerService,
     readonly creditNotes: CreditNotesService,
     private readonly numbering: NumberingService,
@@ -2132,11 +2145,12 @@ export class InlineReturnsService {
    * unreverse only if this return's goods were ACTUALLY applied (REFUNDED, or RECEIVED with
    * no active hold — HIGH-4 changed what that means: a still-held or rejected-while-held
    * DRIVER_CAP row was never restocked at all) → pull back this CN's payments and void it →
-   * delete the system-owned intent.
+   * delete the system-owned intent. `preview`: everything runs, then `UndoDryRun` rolls it back.
    */
-  async cancel(id: string, user: JwtPayload): Promise<any> {
+  async cancel(id: string, user: JwtPayload, dto?: UndoReturnDto, preview = false): Promise<any> {
     const tenantId = this.prisma.getTenantId();
     await this.assertGranted(tenantId);
+    const shown = await shownCash(this.prisma, user, dto); // W-3361
 
     const pre = await this.prisma.forTenant().return.findFirst({
       where: { id, kind: "INLINE" },
@@ -2147,7 +2161,7 @@ export class InlineReturnsService {
     // B548: the note this cancel voids, announced once the transaction has committed (never from inside it).
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
     let settled: Array<Awaited<ReturnType<typeof settleSaleCreditInTx>>> = [];
-    const undo = async (tx: any) => {
+    const undo = async (tx: any, after: AfterCommit) => {
       voidedNote = undefined; // a retried attempt starts clean
       settled = [];
       // W-3361: the other returns of its sales can change with it: no new one joins them meanwhile, and all are locked, in id order
@@ -2173,7 +2187,9 @@ export class InlineReturnsService {
         data: { status: "CANCELLED", holdReason: null, heldAmount: null },
       });
       if (claimed.count === 0) {
-        throw new BadRequestException("Return is already cancelled");
+        throw new BadRequestException(
+          await alreadyUndone(tx, fresh, "Return is already cancelled"),
+        );
       }
 
       // m-5 order: the carrying order is locked before any credit pull-back below touches
@@ -2194,8 +2210,9 @@ export class InlineReturnsService {
           : { orderIds: [], invoiceIds: [] };
       const sales = await saleCreditTargets(tx, others);
       const targets = [ret, note, paid, sales];
+      const older = shown?.older ? [shown.older.id] : []; // W-3361: it may pay the new invoice
       const lockedOrders = [fresh.orderId, ...targets.flatMap((t) => t.orderIds)];
-      const lockedInvoices = targets.flatMap((t) => t.invoiceIds);
+      const lockedInvoices = [...targets.flatMap((t) => t.invoiceIds), ...older];
       await lockLedgerDocumentRows(tx, tenantId, {
         orderIds: lockedOrders,
         invoiceIds: lockedInvoices,
@@ -2272,11 +2289,15 @@ export class InlineReturnsService {
         amendedPeriod = settled?.amendedPeriod ?? null;
       }
 
+      // W-3361: what was paid out of a memo moves off it first and is billed at the end.
+      const bill = await openCashBillInTx({ door: this, tx, after, tenantId, user, shown });
+      let ownCash = false;
       if (fresh.status === "REFUNDED" && fresh.creditNoteId) {
         // Pull back every non-VOID payment this ONE credit note made, then void it — never
         // sweeps a DIFFERENT credit note that happens to sit on the same order/invoice.
         // Throws RETURN_CREDIT_CONSUMED if some of its `amountUsed` can't be traced back to a
         // restorable payment (m-5: "restore < amountUsed").
+        ownCash = await takeCashOffInTx(bill, fresh);
         const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, fresh.creditNoteId);
         amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
         voidedNote = cancelledNote?.voided;
@@ -2289,17 +2310,21 @@ export class InlineReturnsService {
       if (wasApplied && others.length > 0) {
         const from = new Set((fresh.items as any[]).map((i) => i.sourceOrderId).filter(Boolean));
         for (const sale of [...from].sort()) {
-          const one = await settleSaleCreditInTx(this, tx, sale, user);
+          const one = await settleSaleCreditInTx(this, tx, sale, user, bill);
           amendedPeriod ??= one.amendedPeriod;
           settled.push(one);
         }
       }
 
+      if (ownCash && (await othersOverCredited(tx, fresh.creditNoteId))) throw consumed();
+      if (preview) throw new UndoDryRun(await readCashBill(bill, fresh.creditNoteId));
+      const cashInvoice = await writeCashBillInTx(bill);
+
       // SA-839 §3: the undo corrected a row of a FILED month (the correction books now).
       const cancelled = await tx.return.findUnique({ where: { id } });
-      return cancelled ? { ...cancelled, amendedPeriod } : cancelled;
+      return cancelled && { ...cancelled, amendedPeriod, ...(cashInvoice && { cashInvoice }) };
     };
-    const result = await this.prisma.tenantTransaction(undo, {
+    const result = await withAfterCommit(this.prisma, undo, {
       timeout: INLINE_CAPTURE_TX_TIMEOUT_MS,
     });
     if (voidedNote) this.gateway.emitCreditNoteVoided(tenantId, voidedNote);
@@ -2319,5 +2344,26 @@ export class InlineReturnsService {
       ...(memosReplaced.length > 0 ? { memosReplaced } : {}),
       ...(cashLeft > 0 ? { cashLeft } : {}),
     };
+  }
+
+  /** W-3361: what `cancel` would bill for credit that was paid out. The undo itself runs and is rolled back, so nothing is written. */
+  async undoPreview(id: string, user: JwtPayload): Promise<{ cash: ReturnCashLeft | null }> {
+    const db = this.prisma.forTenant();
+    const ret = await db.return.findFirst({ where: { id, kind: "INLINE" } });
+    const own = ret?.creditNoteId
+      ? await readCashLeft(db, this.prisma.getTenantId(), ret.creditNoteId)
+      : null;
+    if (own && !own.canBill) return { cash: own }; // refused, and the page names the amount
+    return this.cancel(id, user, { expectedCash: 0 }, true).catch((err) => {
+      if (err instanceof UndoDryRun) return { cash: err.cash };
+      throw err;
+    });
+  }
+}
+
+/** The preview's answer travels as this error, thrown inside the undo's transaction so it rolls back (like `SaleEditDryRun`). */
+class UndoDryRun extends Error {
+  constructor(readonly cash: ReturnCashLeft | null) {
+    super("undo dry run");
   }
 }

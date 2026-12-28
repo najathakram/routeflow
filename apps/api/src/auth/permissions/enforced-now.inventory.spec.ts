@@ -29,6 +29,7 @@ const SITE_GROUP: Record<string, string> = {
   "orders/order-date.ts": "ORDERS",
   "products/products.service.ts": "PRICING",
   "refunds/refunds.controller.ts": "FINANCE",
+  "returns/cash-left.ts": "FINANCE",
   "sales-facts/product-insights.controller.ts": "PRICING",
   "selling-restrictions/restriction-warning.ts": "ORDERS",
   "selling-restrictions/selling-restrictions.service.ts": "ORDERS",
