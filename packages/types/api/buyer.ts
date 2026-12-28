@@ -200,6 +200,8 @@ export interface BuyerAuthorizationRow {
 export interface OrderTemplateItem {
   id: string;
   productId: string;
+  /** The unit chosen for this line; empty = the product's own unit. */
+  unitLabel?: string | null;
   product?: { id: string; name: string; unit: string };
   qty: number;
   notes?: string;

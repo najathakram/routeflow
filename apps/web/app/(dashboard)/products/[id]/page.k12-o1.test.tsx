@@ -11,6 +11,7 @@ import ProductDetailPage from "./page";
 let flagOn = true;
 const patch = jest.fn();
 const getProduct = jest.fn();
+const mockToast = jest.fn();
 const GRID = {
   productId: "p1",
   anchor: "piece",
@@ -71,7 +72,7 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: jest.fn(), dismiss: jest.fn() }),
+  useToast: () => ({ toast: mockToast, dismiss: jest.fn() }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -194,6 +195,50 @@ describe("K12 O1: a pack size typed into the prompt is saved with the header Sav
     await rename(user);
     const body = await save(user);
     expect(body.unitsPerBox).toBeNull();
+  });
+});
+
+describe("W-3404 D1: a size saved with no price typed says what the price counts for now", () => {
+  const TITLE = "Acme Widget: $10.00 now counts for a box of 12.";
+  const pagePrice = async (typed?: string) => {
+    flagOn = false;
+    let stored: object = { ...PRODUCT, unit: "each" };
+    getProduct.mockImplementation(() => Promise.resolve({ data: stored }));
+    patch.mockImplementation(() => {
+      stored = { ...stored, unitsPerBox: 12 };
+      return Promise.resolve({ data: { id: "p1" } });
+    });
+    const user = userEvent.setup();
+    await renderPage();
+    await edit(user);
+    await user.type(await screen.findByLabelText(/pieces per box/i), "12");
+    if (typed) {
+      const price = screen.getByDisplayValue("10.00");
+      await user.clear(price);
+      await user.type(price, typed);
+    }
+    return save(user);
+  };
+
+  it("no price typed: the message", async () => {
+    const body = await pagePrice();
+    expect(body.unitsPerBox).toBe(12);
+    expect(body.pricePerUnit).toBeUndefined();
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: TITLE })),
+    );
+  });
+
+  it("a price typed in the same save: saved as typed, no message", async () => {
+    const body = await pagePrice("120.00");
+    expect(Number(body.pricePerUnit)).toBe(120);
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Saved" })),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: expect.stringContaining("now counts for") }),
+    );
   });
 });
 

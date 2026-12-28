@@ -340,6 +340,22 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
     expect(await audits(set.id)).toHaveLength(0);
   });
 
+  it("W-3404 G1: a box price offered for a size that was taken back since is refused, and the price stays", async () => {
+    const tenant = await tenantOf("g1");
+    const p = await productIn(tenant, { unit: "each", pricePerUnit: "15.00", priceTier2: "13.00" });
+    await saveEditor(tenant, p.id, { unitsPerBox: 5 });
+    await saveEditor(tenant, p.id, { unitsPerBox: null, expectedUnitsPerBox: 5 });
+
+    const tap = saveEditor(tenant, p.id, {
+      pricePerUnit: "75.00",
+      priceTier2: "65.00",
+      expectedUnitsPerBox: 5,
+    });
+
+    expect(await refusalCode(tap)).toBe("PRODUCT_PACK_STALE");
+    expect(await money(p.id)).toEqual([15, 13]);
+  });
+
   it("PI-9: a stored pack of 1 behaves as blank, so 1 to N is an introduction", async () => {
     const tenantId = await tenantOf("pi9");
     const p = await stocked(tenantId, { unitsPerBox: 1 });
