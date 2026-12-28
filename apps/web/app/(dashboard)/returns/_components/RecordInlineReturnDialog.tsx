@@ -290,8 +290,7 @@ export function RecordInlineReturnDialog({
   // SA-959: a walk-in return is never a credit note (the shared walk-in row cannot hold one). A walk-in that cannot be
   // refunded here (not fully paid, a role, a host with no refund) is told so and offered no take-back.
   const walkInNoRefund = !!quoted?.customerIsWalkIn && !walkIn;
-  // Which order the credit lands on decides how far the note can go: only the settled counter sale is "the next order".
-  const creditContext: CreditContext = sourceOrderId ? "nextOrder" : "account";
+  const creditContext: CreditContext = orderId ? "thisSale" : "chosenSale";
   const effTender: InlineRefundTender = tender ?? tenderFromPaidMethods(quoted?.paidMethods);
   const quotedAmount = quoted?.total ?? 0;
   const shownAmount = serverAmount ?? quotedAmount;
