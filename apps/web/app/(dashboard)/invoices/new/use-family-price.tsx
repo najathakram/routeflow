@@ -16,7 +16,7 @@ import { hasPackSnapshot, toUnitLine, withTypedPrice } from "./invoice-line-unit
 
 type Goods = LineItemState & { product?: any };
 /** Undo puts back exactly these; the quantity stays. */
-export const PRICE_FIELDS = [
+const PRICE_FIELDS = [
   "unitPrice",
   "priceEdited",
   "priceType",

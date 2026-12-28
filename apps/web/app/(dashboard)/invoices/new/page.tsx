@@ -148,7 +148,7 @@ import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
-import { useScannedPrice } from "./use-scanned-price";
+import { useScanSlip } from "./use-scan-slip";
 import { productByBarcode } from "@/lib/barcode-resolve";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
@@ -1152,9 +1152,7 @@ export default function NewInvoicePage() {
     addProductFromCatalog(product, scanLevelForHit(code, product), {
       startOnDefaultUnit: scanCodeIsShared(code, product),
     });
-  const off =
-    !saleBasis || saleLocked || createSale.isPending || pricingGate.blockPick || unsettled;
-  const scanned = useScannedPrice({ setItems, add: addByCode, who: customer?.id, off, toScan });
+  const slip = useScanSlip(items);
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
@@ -2065,6 +2063,7 @@ export default function NewInvoicePage() {
                         if (el) rowRefs.current.set(item.key, el);
                         else rowRefs.current.delete(item.key);
                       }}
+                      onKeyDownCapture={slip.watch(item.description)}
                       className={cn(LINE_ROW_CLASS, lineRowGrid(isSale, showAvgCost))}
                     >
                       {/* Description / product search */}
@@ -2367,7 +2366,6 @@ export default function NewInvoicePage() {
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) => fam.typed(item.key, v ?? 0)}
-                            onKeyDown={scanned.keys(item)}
                             readOnly={!!pendingUnitOf(item)}
                             aria-disabled={!!pendingUnitOf(item) || undefined}
                             aria-label="Unit price"
@@ -2416,7 +2414,6 @@ export default function NewInvoicePage() {
                         </div>
                       </div>
 
-                      {scanned.under(item)}
                       {fam.under(item.key)}
                       {/* Discount (not on a sale line, C-7) */}
                       {!isSale && (
@@ -2686,6 +2683,7 @@ export default function NewInvoicePage() {
         style={{ left: shell.left, right: shell.right }}
         className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
+        {isSale && !firstBadLine && slip.note}
         {draftBlocked && (
           <p id={SALE_DRAFT_HINT_ID} className="mx-auto mb-2 max-w-7xl text-xs text-navy/70">
             {draftBlocked}
