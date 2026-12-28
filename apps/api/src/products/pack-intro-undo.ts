@@ -240,14 +240,18 @@ export interface TodaysPart {
   unitCost: Prisma.Decimal | null;
 }
 
-/** A row's quantity and cost in today's terms: quantity x factor, cost / factor unrounded, so its whole value comes out. */
+/** W-3360: how many times smaller these answers made the cost: not at all when it was typed for a piece. */
+export const costFactor = (intros: readonly BoxIntro[]): number =>
+  intros.reduce((f, i) => f * i.costFactor, 1);
+
+/** A row's quantity and cost in today's terms, the cost unrounded, so its whole value comes out. */
 export const inTodaysPieces = (
   qty: Prisma.Decimal.Value,
   unitCost: Prisma.Decimal.Value | null,
-  factor: number,
+  intros: readonly BoxIntro[],
 ): TodaysPart => ({
-  qty: new Prisma.Decimal(qty).mul(factor),
-  unitCost: unitCost == null ? null : new Prisma.Decimal(unitCost).div(factor),
+  qty: new Prisma.Decimal(qty).mul(packFactor(intros)),
+  unitCost: unitCost == null ? null : new Prisma.Decimal(unitCost).div(costFactor(intros)),
 });
 
 /** The average after taking these parts out of the locked stock. A null answer keeps the previous average. */

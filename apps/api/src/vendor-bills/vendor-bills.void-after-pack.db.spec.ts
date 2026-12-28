@@ -218,6 +218,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     reading: "box" | "piece" = "box",
     from: number | null = null,
     whileOpen?: () => Promise<void>,
+    costAnswer?: "box" | "piece",
   ) =>
     inTenant(w, () =>
       prisma.tenantTransaction(async (tx) => {
@@ -228,6 +229,8 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
           from,
           to,
           reading,
+          costAnswer,
+          mayPinCost: true,
           data,
           actorId: null,
         });
@@ -394,6 +397,33 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     expect(await stock(w)).toBe(0);
     expect(await voidRows(w, bill.billNumber)).toEqual([[MovementType.PURCHASE, -10, 2]]);
   });
+
+  // W-3360: 50 at 10 and 50 at 12, then Boxes x5 with what the cost was for.
+  it.each([
+    ["for a piece", "piece", 12, 10],
+    ["for a box", "box", 2.4, 2],
+    ["not asked", undefined, 2.4, 2],
+  ] as const)(
+    "V-14: the cost was %s: voiding the first bill leaves 250 at %d, the second 250 at %d, both 0",
+    async (name, costAnswer, firstGone, secondGone) => {
+      const world = async (label: string) => {
+        const w = await seedWorld(`v14${label}${costAnswer ?? "none"}`);
+        const first = await receivedBill(w, 50, 10);
+        const second = await receivedBill(w, 50, 12);
+        await answer(w, 5, "box", null, undefined, costAnswer);
+        expect(await stock(w)).toBe(500);
+        return { w, first, second };
+      };
+      const a = await world("a");
+      await voidIt(a.w, a.first.id);
+      expect([await stock(a.w), await average(a.w)]).toEqual([250, firstGone]);
+      const b = await world("b");
+      await voidIt(b.w, b.second.id);
+      expect([await stock(b.w), await average(b.w)]).toEqual([250, secondGone]);
+      await voidIt(b.w, b.first.id);
+      expect(await stock(b.w)).toBe(0);
+    },
+  );
 
   it("V-6: a bill received after Boxes and backdated before it takes out its own 10, one pair row", async () => {
     const w = await seedWorld("v6");
