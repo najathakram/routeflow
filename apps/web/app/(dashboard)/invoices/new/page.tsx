@@ -1473,7 +1473,6 @@ export default function NewInvoicePage() {
       });
       router.push(`/invoices/${currentDraftId}`);
     } catch (err) {
-      setSending(false);
       const lost = outcomeUnknown(err);
       if (lost || isInvoiceStale(err)) {
         draft.clear();
@@ -1481,8 +1480,9 @@ export default function NewInvoicePage() {
           "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
         const said = lost ? sendFailedToast(err) : { title };
         toast({ ...said, variant: lost ? "warning" : "info", duration: LONG_TOAST_MS });
-        return router.push(`/invoices/${currentDraftId}`);
+        return router.push(`/invoices/${currentDraftId}`); // the buttons stay off until it is open
       }
+      setSending(false);
       toast({
         title: "Send failed",
         description: "Please try again from the invoice detail page.",
@@ -1525,7 +1525,6 @@ export default function NewInvoicePage() {
               } catch (err) {
                 // Row 466: never say "sent" when it was not. The draft is kept; open it.
                 sendFailed = { err };
-                setSending(false);
               }
             }
             if (sendFailed) toast({ ...sendFailedToast(sendFailed.err), variant: "warning" });

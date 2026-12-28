@@ -150,8 +150,8 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
       await act(async () => answer(end === "sent"));
       await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-1"));
       expect(mockPost.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(1);
-      // a failed mail gives the buttons back, also should the invoice not open
-      if (end === "failed") expect(screen.getByRole("button", { name: names[0] })).toBeEnabled();
+      // the invoice is opening: a press now would save over the page's own send
+      expect(screen.getByRole("button", { name: names[0] })).toBeDisabled();
     },
   );
 
@@ -168,14 +168,13 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
     expect(JSON.stringify(notSent)).not.toMatch(/SMTP|secret-server-detail/);
   });
 
-  it("W-3358: a send without an answer in a minute is never called 'not sent', and the buttons are back", async () => {
+  it("W-3358: a send without an answer in a minute is never called 'not sent'", async () => {
     mockSendAnswer = Promise.reject(Object.assign(new Error("timeout"), { code: "ECONNABORTED" }));
     await previewThenSaveAndSend();
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-1"));
     expect(mockSendConfig).toEqual({ timeout: 60_000 });
     const titles = mockToast.mock.calls.map((c) => c[0].title);
     expect(titles).toEqual(["We couldn't confirm that your invoice was sent"]);
-    expect(screen.getByRole("button", { name: /save and send/i })).toBeEnabled();
   });
 
   it("control: a successful /send toasts 'Invoice sent' and opens the invoice", async () => {

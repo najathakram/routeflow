@@ -735,6 +735,7 @@ describe("W-2977: a draft's save answer is lost", () => {
       expect(toasts().map((t) => t.title)).toEqual([
         "We couldn't confirm that your invoice was sent",
       ]);
+      expect(send).toBeDisabled(); // until the invoice is open
       expect(window.localStorage.getItem(KEY)).toBeNull();
     });
   });
@@ -749,11 +750,22 @@ describe("W-2977: a draft's save answer is lost", () => {
     expect(said("Invoice sent")).toHaveLength(1);
   });
 
-  it("W-3358: after a failed send, a press while the invoice opens saves on top of its own save", async () => {
+  it.each([
+    ["refused", () => fail(409, { code: "CREDIT_LIMIT_EXCEEDED" })],
+    ["without an answer", () => fail()],
+  ])("W-3358: a send %s opens the invoice, and no press comes before it", async (_n, err) => {
     const user = await draftOpen();
     mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
-    mockPost.mockRejectedValue(fail(409, { code: "CREDIT_LIMIT_EXCEEDED" }));
+    mockPost.mockRejectedValue(err());
     await press(user, /save and send/i);
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
+    for (const [, b] of BUTTONS) expect(screen.getByRole("button", { name: b })).toBeDisabled();
+  });
+
+  it("W-3358: after a save, a press while the invoice opens saves on top of it", async () => {
+    const user = await draftOpen();
+    mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
+    await press(user, SAVE);
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
     await press(user, SAVE);
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
