@@ -141,11 +141,12 @@ describeDb("W-3429 rows with the stock mark: real Postgres", () => {
         );
     }
 
-    it.each([
+    const pairs: [string, ...["SALE" | "ADJUSTMENT", number][]][] = [
       ["a return's pair", ["SALE", -3], ["ADJUSTMENT", 3]],
       ["a count's pair", ["SALE", 3], ["ADJUSTMENT", -3]],
       ["10 cut to 7, back to 10", ["SALE", 3], ["SALE", -3]],
-    ] as const)("after %s: saves", async (_name, ...rows) => {
+    ];
+    it.each(pairs)("after %s: saves", async (_name, ...rows) => {
       const w = await world(0);
       const correct = await receivedPo(w);
       for (const [type, qty] of rows) {
