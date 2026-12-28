@@ -1,13 +1,19 @@
 import { Logger } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
-import { toPieces } from "@routeflow/pricing";
 import type { PutBackLine } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { shippedQtyOf } from "../returns/returns-pieces.util";
+import { orderStockReference } from "./order-stock";
+
+/** Stock rows that book the sale itself. Any other row below 0 is what an edit took out of stock. */
+const THE_SALE = /^(CREATE|PROMOTE|TEMPLATE:|UNCANCEL)/;
 
 /**
- * W-3365: the changes that took delivered pieces off a sale and put stock back, one row per change as the correction recorded
- * it, so the person who records a return sees that some may be counted already. Never a figure and never a sum: no record says
- * which pieces came back. Left out once the same line was raised back: those pieces are out again, so a return of them is new.
+ * W-3365: the changes that took delivered pieces off a sale and put stock back, one row per change, so the person who
+ * records a return sees that some may be counted already. The only figure is what the line counts as delivered now, for no
+ * record says which pieces came back: beside what was really delivered it tells pieces taken off from a typing mistake. Named only
+ * when it is sure that some of its pieces are still back: the product sits on one line of the order (a stock row names no
+ * line), and the change put back more than all edits ever took out for it. In doubt nothing is said, as before.
  * Staff only; a failed read answers nothing.
  */
 export async function putBackLines(
@@ -35,25 +41,28 @@ export async function putBackLines(
         !meta.stampedAnswer,
     );
     if (cuts.length === 0) return [];
-    const lines: any[] = await db.orderItem.findMany({
-      where: { id: { in: cuts.map((r) => r.meta.lineId) } },
-      include: { product: { select: { unitsPerBox: true } } },
+    const orders = [...new Set(cuts.map((r) => r.entityId))];
+    const lines: any[] = await db.orderItem.findMany({ where: { orderId: { in: orders } } });
+    const sales = orders.map(orderStockReference);
+    const taken: any[] = await db.stockMovement.findMany({
+      where: { type: "SALE", quantity: { lt: 0 }, reference: { in: sales } },
     });
+    const less = (n: number, pieces: unknown) => n + Math.max(0, -Number(pieces));
     return cuts.flatMap(({ entityId, meta, createdAt }) => {
-      const line = lines.find((l) => l.id === meta.lineId);
-      if (!line) return [];
-      // in pieces: an old line without a split counts in its product's box
-      const size = (boxes: unknown, ...figures: unknown[]) =>
-        Math.max(...figures.map((q) => toPieces({ boxes }, q ?? 0, line.product?.unitsPerBox)));
-      // a raise on a delivered order leaves no correction row, so the line as it is now counts too
-      const later = rows
-        .filter((r) => r.meta?.lineId === line.id && r.meta.boxes && r.createdAt > createdAt)
-        .flatMap(({ meta: m }) =>
-          ["before", "after"].map((s) => size(m.boxes[s], m.qty?.[s], m.deliveredQty?.[s])),
-        );
-      if (line.status !== "CANCELLED") later.push(size(line.boxes, line.qty, line.deliveredQty));
-      if (Math.max(...later) >= size(meta.boxes?.before, meta.deliveredQty.before)) return [];
-      return [{ orderId: entityId, productId: line.productId, cutAt: createdAt.toISOString() }];
+      const productId = lines.find((l) => l.id === meta.lineId)?.productId;
+      const same = lines.filter((l) => l.orderId === entityId && l.productId === productId);
+      if (!productId || same.length > 1) return [];
+      const out = taken
+        .filter((s) => s.reference === orderStockReference(entityId) && s.productId === productId)
+        .reduce((n, s) => (THE_SALE.test(s.notes ?? "") ? n : less(n, s.quantity)), 0);
+      // the line's own raises too: a stock row is the net of its save, so an undelivered line removed with it can hide one
+      const raised = rows
+        .filter((r) => r.meta?.lineId === meta.lineId)
+        .reduce((n, r) => less(n, r.meta.stockDeltaPieces), 0);
+      if (Number(meta.stockDeltaPieces) <= Math.max(out, raised) + 0.0005) return [];
+      const { unitLabel, unitsPerBox, boxes, pieces } = same[0];
+      const line = { unitLabel, unitsPerBox, boxes, pieces, qty: shippedQtyOf(same[0]) };
+      return [{ orderId: entityId, productId, cutAt: createdAt.toISOString(), line }];
     });
   } catch (err) {
     new Logger("PutBack").warn(`put-back read skipped: ${(err as Error)?.message ?? err}`);

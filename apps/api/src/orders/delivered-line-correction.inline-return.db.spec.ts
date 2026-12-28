@@ -407,6 +407,7 @@ describeDb(
           where: { entityId: f.orderId, action: "order.line-corrected" },
           orderBy: { createdAt: "asc" },
         });
+      const SEVEN = { unitLabel: null, unitsPerBox: null, boxes: null, pieces: null, qty: 7 };
       /** What the order read and the quote for X send: product and day. */
       const said = async (f: F) => {
         const short = (r: any) =>
@@ -434,14 +435,14 @@ describeDb(
         await raw.stockMovement.updateMany({ where: { productId: f.x }, data });
       };
 
-      it("cut 10 to 7: the shelf is right at 993 and both reads name the change, without a figure; a return of 3 still saves (996: the double count the note warns of)", async () => {
+      it("cut 10 to 7: the shelf is right at 993 and both reads name the change and 7 as delivered now; a return of 3 still saves (996: the double count the note warns of)", async () => {
         const f = await sold("w3365-cut");
         expect(await said(f)).toEqual(both([])); // never corrected: nothing
         await cutTo(f, 7);
         expect(await shelf(f)).toBe(993);
         const read: any = await tenantCtx.run(tenantId, () => orders.findOne(f.orderId, admin()));
         const cutAt = (await corrections(f))[0].createdAt.toISOString();
-        expect(read.putBack).toEqual([{ orderId: f.orderId, productId: f.x, cutAt }]);
+        expect(read.putBack).toEqual([{ orderId: f.orderId, productId: f.x, cutAt, line: SEVEN }]);
         expect(((await quote(f, 3)) as any).putBack).toEqual(read.putBack);
         await capture(f, 3, `w3365-cut-${run}`);
         expect(await shelf(f)).toBe(996); // no figure and no limit moved: the note only warns
@@ -460,7 +461,9 @@ describeDb(
           await returns.findOneForUser(ret.id, principal("CUSTOMER", userId!)),
         ]);
         const cutAt = (await corrections(f))[0].createdAt.toISOString();
-        expect(office.putBack).toEqual([{ orderId: f.orderId, productId: f.x, cutAt }]);
+        expect(office.putBack).toEqual([
+          { orderId: f.orderId, productId: f.x, cutAt, line: SEVEN },
+        ]);
         expect(buyer).not.toHaveProperty("putBack");
       }, 120_000);
 
@@ -527,18 +530,99 @@ describeDb(
         );
       }, 120_000);
 
-      it("100 typed by mistake and put right: one change, no figure", async () => {
+      it("100 typed by mistake and put right: nothing", async () => {
         const f = await sold("w3365-typo");
         await cutTo(f, 100);
         await cutTo(f, 10);
         expect(await shelf(f)).toBe(990);
-        const read: any = await tenantCtx.run(tenantId, () => orders.findOne(f.orderId, admin()));
-        expect(read.putBack).toEqual([
-          { orderId: f.orderId, productId: f.x, cutAt: expect.any(String) },
-        ]);
+        expect(await said(f)).toEqual(both([])); // wrong value: the put right, though none of the 10 came back
       }, 120_000);
 
-      it("raised back to 10 or more: nothing is said, and 3 that come back now are a return; then cut to 6: that cut only", async () => {
+      /** The 3 that come back now are a true return: back on the shelf and credited. */
+      const returnsThree = async (f: F, tag: string) => {
+        expect(await shelf(f)).toBe(990);
+        expect(await said(f)).toEqual(both([])); // wrong value: a change of which nothing is back
+        await capture(f, 3, `${tag}-${run}`);
+        expect(await shelf(f)).toBe(993);
+        const credits = await raw.creditNote.findMany({ where: { customerId: f.customerId } });
+        expect(credits.map((n) => Number(n.amount))).toEqual([30]);
+      };
+
+      it("7 and 3 at another price in one save: nothing, and a return of 3 leaves 993 with its credit", async () => {
+        const f = await sold("w3365-split");
+        const cut = { id: f.lineX, qty: 7, correctDelivered: true };
+        const added = { productId: f.x, qty: 3, unitPrice: 8 };
+        const dto = { replaceAll: false, items: [cut, added] };
+        await tenantCtx.run(tenantId, () => orders.updateOrderItems(f.orderId, dto, admin()));
+        expect((await corrections(f)).map((r) => (r.meta as any).stockDeltaPieces)).toEqual([3]);
+        await returnsThree(f, "w3365-split");
+      }, 120_000);
+
+      it.each([false, true])(
+        "100 typed on the Delivered order, set back, put right: nothing, and a return of 3 leaves 993 (Never left on the line before: %s)",
+        async (never) => {
+          const tag = never ? "w3365-late-never" : "w3365-late";
+          const f = await sold(tag);
+          if (never) {
+            // 2 more on the line that never left
+            await raw.deliveryMutation.deleteMany({ where: { orderItemId: f.lineX } });
+            await raw.orderItem.update({
+              where: { id: f.lineX },
+              data: { qty: 12, deliveredQty: 12, subtotal: "120.00" },
+            });
+            await raw.product.update({ where: { id: f.x }, data: { currentStock: "988" } });
+            await correct(f, {
+              id: f.lineX,
+              qty: 10,
+              deliveredTo: 10,
+              correctDelivered: true,
+              deliveredReason: "Counted",
+            });
+            expect(await shelf(f)).toBe(990);
+          }
+          const status = (to: "DELIVERED" | "CONFIRMED") =>
+            raw.order.update({ where: { id: f.orderId }, data: { status: to } });
+          const before = (await corrections(f)).map((r) => (r.meta as any).stampedAnswer);
+          expect(before).toEqual(never ? ["NEVER_LEFT"] : []);
+          await status("DELIVERED");
+          await correct(f, { id: f.lineX, qty: 100 });
+          expect(await corrections(f)).toHaveLength(before.length); // the raise leaves no correction row
+          expect(await shelf(f)).toBe(900);
+          await status("CONFIRMED");
+          await cutTo(f, 10);
+          expect(await corrections(f)).toHaveLength(before.length + 1);
+          await returnsThree(f, tag);
+        },
+        120_000,
+      );
+
+      it("made with 100 for 10, delivered, put right to 10: both reads show 10 as delivered now, and a return of 3 saves", async () => {
+        const f = await sold("w3365-made");
+        const figures = { qty: 100, subtotal: "1000.00" };
+        await raw.orderItem.update({
+          where: { id: f.lineX },
+          data: { ...figures, deliveredQty: 100 },
+        });
+        await raw.deliveryMutation.updateMany({
+          where: { orderItemId: f.lineX },
+          data: { quantityDelivered: 100 },
+        });
+        await raw.invoiceItem.updateMany({ where: { orderItemId: f.lineX }, data: figures });
+        const totals = { subtotal: "1050.00", total: "1050.00" };
+        await raw.order.update({ where: { id: f.orderId }, data: totals });
+        await raw.invoice.update({ where: { id: f.invoiceId }, data: totals });
+        await raw.product.update({ where: { id: f.x }, data: { currentStock: "900" } });
+        await cutTo(f, 10);
+        expect(await shelf(f)).toBe(990);
+        const read: any = await tenantCtx.run(tenantId, () => orders.findOne(f.orderId, admin()));
+        const shown = [expect.objectContaining({ line: { ...SEVEN, qty: 10 } })];
+        expect(read.putBack).toEqual(shown);
+        expect(((await quote(f, 3)) as any).putBack).toEqual(shown);
+        await capture(f, 3, `w3365-made-${run}`);
+        expect(await shelf(f)).toBe(993);
+      }, 120_000);
+
+      it("raised back to 10: nothing is said; then cut to 6: that cut only", async () => {
         const f = await sold("w3365-raised");
         await cutTo(f, 7);
         await backdate(f, "2026-12-20");
@@ -547,12 +631,8 @@ describeDb(
         await cutTo(f, 10);
         expect(await shelf(f)).toBe(990);
         expect(await said(f)).toEqual(both([])); // wrong value: the cut of Dec 20, whose pieces are out again
-        await cutTo(f, 12);
-        expect(await said(f)).toEqual(both([]));
-        await cutTo(f, 10);
         await cutTo(f, 6);
-        const days = (await said(f)).order.map(([, day]: string[]) => day);
-        expect(new Set(days)).toEqual(new Set([await today(f)])); // never Dec 20 again
+        expect(await said(f)).toEqual(both([[f.x, await today(f)]]));
       }, 120_000);
 
       it("raised back on the Delivered order, which leaves no correction row: nothing", async () => {
@@ -582,6 +662,8 @@ describeDb(
         await correct(f, { id: f.lineX, action: "CANCEL", deliveredTo: 0 });
         expect(await shelf(f)).toBe(1000);
         expect((await said(f)).order).toEqual([[f.x, await today(f)]]);
+        const read: any = await tenantCtx.run(tenantId, () => orders.findOne(f.orderId, admin()));
+        expect(read.putBack[0].line.qty).toBe(0);
       }, 120_000);
     });
   },

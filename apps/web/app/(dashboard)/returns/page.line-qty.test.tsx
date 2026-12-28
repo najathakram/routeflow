@@ -102,7 +102,8 @@ describe("New Return form: what a line counts and how it is returned (SA-1042 B9
   });
 
   it("W-3365: a change that already put goods back is said once, on the product's first row, and the return still saves", async () => {
-    const back = { orderId: "o-1", cutAt: "2026-12-28T18:00:00.000Z" };
+    const line = { unitLabel: null, unitsPerBox: null, boxes: null, pieces: null, qty: 7 };
+    const back = { orderId: "o-1", cutAt: "2026-12-28T18:00:00.000Z", line };
     mockOrderRead = {
       id: "o-1",
       putBack: [
@@ -112,10 +113,9 @@ describe("New Return form: what a line counts and how it is returned (SA-1042 B9
     };
     await openOrder();
     await screen.findAllByRole("row");
-    const said = screen.getAllByText(
-      "This order was changed after delivery. Pieces that came back with that change already went back on the shelf.",
-    );
-    const end = "Don't count them again, but do count any that came back later.";
+    const said = screen.getAllByText("This order was changed and now shows 7 as delivered.");
+    const end =
+      "The pieces taken off are already back on the shelf. Don't count them again, but do count any others that came back.";
     expect(said.map((n) => n.nextSibling?.textContent)).toEqual([end, end]);
     expect(said.map((n) => n.closest("tr")?.textContent?.slice(0, 5))).toEqual(
       ["Cola", "Chips"].map((n) => expect.stringContaining(n.slice(0, 4))),

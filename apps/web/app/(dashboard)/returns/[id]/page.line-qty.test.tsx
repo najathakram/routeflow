@@ -48,25 +48,26 @@ const item = (over: Record<string, unknown>) => ({
 
 describe("W-3365: a change that already put the goods back", () => {
   const cutAt = "2026-12-28T18:00:00.000Z";
+  const line = { unitLabel: null, unitsPerBox: null, boxes: null, pieces: null, qty: 7 };
   const sentences = (over: Record<string, unknown>) => {
     mockReturn = {
       ...base,
       items: [item({ id: "i1" }), item({ id: "i2" })],
       putBack: [
-        { orderId: "o1", productId: "p-1", cutAt },
-        { orderId: "o1", productId: "p-9", cutAt },
+        { orderId: "o1", productId: "p-1", cutAt, line },
+        { orderId: "o1", productId: "p-9", cutAt, line },
       ],
       ...over,
     } as unknown as Return;
     const { unmount } = renderWithProviders(<ReturnDetailPage />);
     const said = screen
-      .queryAllByText(/changed after delivery/)
+      .queryAllByText(/changed and now shows/)
       .map((n) => `${n.textContent} ${n.nextSibling?.textContent}`);
     unmount();
     return said;
   };
   const note = (sale: string) =>
-    `${sale} was changed after delivery. Pieces that came back with that change already went back on the shelf. If they are in this return, reject or cancel it and record only the others. Any that came back later belong in it.`;
+    `${sale} was changed and now shows 7 as delivered. The pieces taken off are already back on the shelf. If some are in this return, reject or cancel it and record only the others.`;
 
   it.each(["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"])(
     "%s: said once per product, with what to do here",
@@ -79,7 +80,7 @@ describe("W-3365: a change that already put the goods back", () => {
         kind: "INLINE",
         status: "RECEIVED",
         holdReason: "DRIVER_CAP",
-        putBack: [{ orderId: "o-other", productId: "p-1", cutAt }],
+        putBack: [{ orderId: "o-other", productId: "p-1", cutAt, line }],
       }),
     ).toEqual([note("Another order")]));
 

@@ -993,14 +993,19 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
   }, 120_000);
 
   // W-3365: the products whose change the return forms name, after a save that moves goods between lines or units.
-  const wentBack = async (s: Sale) =>
-    (
-      await s.inTenant(async () =>
-        putBackLines((h.prisma as any).forTenant(), [(await s.order()).id], s.principal),
-      )
-    ).map((l) => l.productId);
+  const putBack = (s: Sale) =>
+    s.inTenant(async () =>
+      putBackLines((h.prisma as any).forTenant(), [(await s.order()).id], s.principal),
+    );
+  const wentBack = async (s: Sale) => (await putBack(s)).map((l) => l.productId);
+  /** The Case line as one the sale itself booked: caseSale adds it by an edit. */
+  const booked = (s: Sale) =>
+    (h.prisma as any).stockMovement.updateMany({
+      where: { tenantId: s.tenantId, productId: s.cased.id, quantity: { lt: 0 } },
+      data: { notes: "CREATE" },
+    });
 
-  it("W-3365: 10 split into 7 and 3 at another price in one save: the change is named", async () => {
+  it("W-3365: 10 split into 7 and 3 at another price in one save: nothing came back, nothing is said", async () => {
     const s = await sell();
     const plainId = (await s.invoice()).items[0].productId;
     const shelf = async () =>
@@ -1014,19 +1019,24 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     await s.save(await answered(s, dto, "CAME_BACK"));
     expect((await s.invoice()).items.map((r: any) => Number(r.qty)).sort()).toEqual([3, 7]);
     expect(await shelf()).toBe(90);
-    expect(await wentBack(s)).toEqual([plainId]);
+    expect(await wentBack(s)).toEqual([]); // wrong value: the product, though the shelf didn't move
   }, 120_000);
 
-  it("W-3365: 2 Cases billed as 1: nothing while the customer kept the other, named when it came back", async () => {
-    for (const [answer, shelf, named] of [
-      ["KEPT", 76, false],
-      ["CAME_BACK", 88, true],
+  it("W-3365: 2 Cases billed as 1: nothing while the customer kept the other, named when it came back; a line added later: nothing", async () => {
+    for (const [answer, shelf, withTheSale, named] of [
+      ["KEPT", 76, true, false],
+      ["CAME_BACK", 88, true, true],
+      ["CAME_BACK", 88, false, false], // the stock log can't tell it from 2 Cases typed for 1 and put right
     ] as const) {
       const s = await caseSale();
       await s.save(await sold(s, "Case", 2, 24));
+      if (withTheSale) await booked(s);
       await s.save(await answered(s, await sold(s, "Case", 1, 24), answer));
       expect(await s.stock()).toBe(shelf);
-      expect(await wentBack(s)).toEqual(named ? [s.cased.id] : []);
+      const lines = await putBack(s);
+      expect(lines.map((l) => l.productId)).toEqual(named ? [s.cased.id] : []);
+      const oneCase = { unitLabel: "Case", unitsPerBox: 12, boxes: 1, pieces: 0, qty: 12 };
+      if (named) expect(lines[0].line).toEqual(oneCase);
     }
   }, 120_000);
 
@@ -1041,13 +1051,14 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     await prisma.orderItem.updateMany({ ...where, data: { ...old, deliveredQty: 10 } });
     await prisma.invoiceItem.updateMany({ ...where, data: old });
     expect(await s.stock()).toBe(980);
+    await booked(s);
     await s.save(await answered(s, await sold(s, "Case", 9, 24), "CAME_BACK"));
     expect(await s.stock()).toBe(992);
     expect(await wentBack(s)).toEqual([s.cased.id]);
-    // lowered again and raised by one: still short of the first 10; then 10 Cases, all out again
+    // lowered again and raised by one: a Case went out again, so neither change is surely back; then 10 Cases, all out
     await s.save(await answered(s, await sold(s, "Case", 8, 24), "CAME_BACK"));
     await s.save(await sold(s, "Case", 9, 24));
-    expect(await wentBack(s)).toEqual([s.cased.id]); // wrong value: none, 108 pieces read against 10 boxes
+    expect(await wentBack(s)).toEqual([]);
     await s.save(await sold(s, "Case", 10, 24));
     expect(await s.stock()).toBe(980);
     expect(await wentBack(s)).toEqual([]);
@@ -1057,15 +1068,11 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     const s = await sell();
     const dto = await s.bodyOf([], { change: (r: any) => ({ ...r, qty: 7 }) });
     await s.save(await answered(s, dto, "CAME_BACK"));
-    const read = async () =>
-      s.inTenant(async () =>
-        putBackLines((h.prisma as any).forTenant(), [(await s.order()).id], s.principal),
-      );
-    const before = await read();
+    const before = await putBack(s);
     expect(before).toHaveLength(1);
     await voidAll(s);
     await s.inTenant(async () => h.orders.reopenOrder((await s.order()).id, s.principal));
-    expect(await read()).toEqual(before);
+    expect(await putBack(s)).toEqual(before);
   }, 120_000);
 
   // R-4757 2: pieces the customer kept are never taken off the shelf again.

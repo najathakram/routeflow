@@ -204,8 +204,6 @@ const NON_WRITERS = new Set([
   // W-2565: the returned-cost read takes the live pack only as the `toPieces` fallback for a stored invoice line
   // with no own snapshot. Read-only figure for the profit reports: no line, no write.
   "common/returned-cost.ts",
-  // W-3365: compares two figures of one line in pieces, to know if a cut was raised back. Words on a return form: no line, no write.
-  "orders/put-back.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");

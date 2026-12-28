@@ -1397,6 +1397,7 @@ describe("W-3365: a change that already put goods back", () => {
     orderId: "order-1",
     productId: "prod-1",
     cutAt: "2026-12-28T18:00:00.000Z",
+    line: { unitLabel: null, unitsPerBox: null, boxes: null, pieces: null, qty: 7 },
     ...over,
   });
   const entry = (lines: unknown[] | undefined) => ({
@@ -1408,7 +1409,7 @@ describe("W-3365: a change that already put goods back", () => {
   it("the entry order's line says it before a quantity is typed, and never with the answer still out", () => {
     mockEntryOrder = entry([putBack()]);
     renderSection({ entryOrderId: "order-1" });
-    expect(row("prod-1")).toHaveTextContent(/This order was changed after delivery/);
+    expect(row("prod-1")).toHaveTextContent(/This order was changed and now shows 7 as delivered/);
     expect(quoteMutate).not.toHaveBeenCalled();
   });
 
@@ -1426,12 +1427,12 @@ describe("W-3365: a change that already put goods back", () => {
       ],
     });
     // wrong value: the entry order's line said twice
-    expect(screen.getAllByText(/changed after delivery/).map((n) => n.textContent)).toEqual([
-      "This order was changed after delivery. Pieces that came back with that change already went back on the shelf.",
-      "Another order was changed after delivery. Pieces that came back with that change already went back on the shelf.",
+    expect(screen.getAllByText(/changed and now shows/).map((n) => n.textContent)).toEqual([
+      "This order was changed and now shows 7 as delivered.",
+      "Another order was changed and now shows 7 as delivered.",
     ]);
     expect(row("prod-1")).toHaveTextContent(
-      /Don't count them again, but do count any that came back later\./,
+      /already back on the shelf\. Don't count them again, but do count any others that came back\./,
     );
     expect(last()).toMatchObject({ quoteStatus: "current", problem: null });
   });
@@ -1442,12 +1443,12 @@ describe("W-3365: a change that already put goods back", () => {
     setQty("3");
     wait(DEBOUNCE);
     answer({ ...quoteResponse([chunk({ pieces: 3 })]), putBack: [putBack()] });
-    expect(row("prod-1")).toHaveTextContent(/This order was changed after delivery/);
+    expect(row("prod-1")).toHaveTextContent(/This order was changed and now shows 7 as delivered/);
   });
 
   it("no correction, or a server that doesn't send it: the row reads as before", () => {
     mockEntryOrder = entry(undefined);
     renderSection({ entryOrderId: "order-1" });
-    expect(row("prod-1")).not.toHaveTextContent(/changed after delivery/);
+    expect(row("prod-1")).not.toHaveTextContent(/changed and now shows/);
   });
 });

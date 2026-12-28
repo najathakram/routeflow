@@ -52,12 +52,20 @@ export interface ReturnableProduct {
 
 /**
  * W-3365: one change that took delivered pieces of a product off a sale and put stock back, and when (staff reads: the order,
- * the return's quote and the return). Never how many: no record says which pieces came back.
+ * the return's quote and the return). The only figure is `line`, what the order's line counts as delivered now: no record
+ * says which pieces came back.
  */
 export interface PutBackLine {
   orderId: string;
   productId: string;
   cutAt: string;
+  line: {
+    unitLabel: string | null;
+    unitsPerBox: number | null;
+    boxes: number | null;
+    pieces: number | null;
+    qty: number;
+  };
 }
 
 /**
