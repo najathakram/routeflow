@@ -157,6 +157,7 @@
 - `apps/api/src/invoices/manual-invoice-lines.ts`: `{lineGuardCtx, LineGuardSite} from ../common/line-ambiguity-warn`, `type ManualLineItem`, `type ManualInvoiceDto`, `buildManualInvoiceLines(items, ctx)`
 - `apps/api/src/invoices/money-received.ts`: `loadMoneyReceived(db, customerId?)`
 - `apps/api/src/invoices/msrp-snapshots.ts`: `stampMsrpSnapshots(prisma, authority, db, customerId, itemsData)`
+- `apps/api/src/invoices/nightly-checks.ts`: `type NightlyCode`, `type NightlyFinding`, `nightlyFindings(db, tenantId)`
 - `apps/api/src/invoices/nsf-fee-invoice.ts`: `feeBillsSeparately(invoiceStatus)`, `nsfFeeLineData(payment, fee)`, `interface NsfFeeInvoicePlan`, `interface NsfFeePlanDeps`, `planNsfFeeInvoice(deps, args)`, `assertFeeCustomerBillable(tx, inv)`, `feePlanMissing()`, `interface NsfFeeWriterDeps`, `billNsfFeeInvoiceInTx(tx, after, deps, plan, ctx)`, `assertNotFeeInvoice(inv)`, `shownNsfFee(payment, feeInvoiceStatus)`, `feeInvoiceStatuses(db, payments)`, `withNsfFeeVisible(db, payments)`
 - `apps/api/src/invoices/nsf-line-tax-guard.ts`: `assertNsfLinesUntaxed(items, rows?)`, `nsfSafeTaxRate(item)`, `assertSaleLinesNotReturnedCheck(items)`
 - `apps/api/src/invoices/nsf-line.ts`: `{InvoiceItemSystemKind}`, `HAS_TRANSITION_LEG`, `interface NsfLineFacts`, `isNsfLineWithLeg(line, hasTransitionLeg)`, `isNsfLine(line)`, `buildNotNsfLineWhere(hasTransitionLeg)`, `notNsfLineWhere`
@@ -173,7 +174,7 @@
 - `apps/api/src/invoices/order-item-provenance.ts`: `assertOrderItemIdsBelongToOrder(db, orderId, items)`, `logSkippedMatches(logger, orderId, freeformSkipped, coverage)`
 - `apps/api/src/invoices/order-shipment-fields.ts`: `orderShipmentFields(order)`, `writeInvoiceTracking(db, id, carrier, tracking)`
 - `apps/api/src/invoices/orderless-cut.ts`: `planOrderlessCut(db, invoice, payments, newTotal, tenantId)`, `judgeCutAgainstPaid(tx, locked, newTotal, mode)`, `moveOrderlessCutInTx(tx, locked, after, edit)`
-- `apps/api/src/invoices/out-of-step-finder.ts`: `OUT_OF_STEP_PAGE`, `interface OutOfStepOrder`, `interface OutOfStepReader`, `findOutOfStepOrders(db, tenantId, opts)`, `judgeOrderForIssue(db, tenantId, orderId)`, `findAllOutOfStepOrders(db, tenantId)`
+- `apps/api/src/invoices/out-of-step-finder.ts`: `OUT_OF_STEP_PAGE`, `interface OutOfStepOrder`, `interface OutOfStepReader`, `findOutOfStepOrders(db, tenantId, opts)`, `judgeOrderForIssue(db, tenantId, orderId)`, `findAllOutOfStepOrders(db, tenantId, opts)`
 - `apps/api/src/invoices/out-of-step-report.job.ts`: `outOfStepReportMode()`, `interface OutOfStepRunResult`, `OutOfStepReportJob{runScheduled(), reportOutOfStep()}`
 - `apps/api/src/invoices/overdue-sweep.service.ts`: `OVERDUE_SWEEP_ENV`, `OVERDUE_SWEEP_MODES`, `type OverdueSweepMode`, `OVERDUE_SWEEP_DEFAULT`, `OVERDUE_SWEEP_FAIL_CLOSED`, `overdueSweepMode(env)`, `SWEPT_INVOICE_STATUSES`, `OverdueSweepService{runScheduled(), markOverdue(now, mode)}`, `markOverdueForTenant(prisma, tenantId, now, opts)`
 - `apps/api/src/invoices/own-credit.ts`: `useOwnCreditInTx(tx, ctx, invoiceId, raise)`
