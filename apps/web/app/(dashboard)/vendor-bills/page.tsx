@@ -293,6 +293,7 @@ function CreateBillModal({
     seededSupplierRef.current = seeded ? sid || null : null;
     keptPoRef.current = was?.po?.supplierId === sid ? was.po : null;
     const rows = was?.lines ?? [emptyLineItem()];
+    billedPrices.sent.current = was?.sentAt ? { supplierId: sid, lines: rows } : undefined;
     setSupplierId(sid);
     setPurchaseOrderId(keptPoRef.current?.id ?? "");
     setBillDate(date);
@@ -416,6 +417,7 @@ function CreateBillModal({
 
   function postBill(allowDuplicate: boolean) {
     const items: CreateVendorBillItem[] = lines.map(billItemFromRow);
+    billedPrices.sent.current ??= { supplierId, lines: lineItems };
     createBill.mutate(
       {
         supplierId,
@@ -794,7 +796,7 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      billedPrices={billedPrices}
+                      billedPrices={{ ...billedPrices, line: i }}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);

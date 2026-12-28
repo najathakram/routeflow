@@ -1,3 +1,5 @@
+import { useRef } from "react";
+import type { CaseRow } from "@/app/(dashboard)/vendor-bills/_components/CasePackHint";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { isSavedTry, targetKeys, postWithKey, type CreateKeys } from "../create-key";
@@ -230,9 +232,12 @@ export function useLastPrices(supplierId: string) {
     staleTime: 0,
     retry: false,
   });
-  return { supplierId, prices: isSuccess && fetchStatus === "idle" ? data : [] };
+  /** The bill as first sent: a product picked again keeps its price from there. */
+  const sent = useRef<{ supplierId: string; lines: CaseRow[] } | undefined>(undefined);
+  return { supplierId, prices: isSuccess && fetchStatus === "idle" ? data : [], sent };
 }
-export type LastPrices = ReturnType<typeof useLastPrices>;
+/** `line`: the one being picked. */
+export type LastPrices = ReturnType<typeof useLastPrices> & { line?: number };
 
 export function useProductMappings(supplierName: string) {
   return useQuery<ProductMapping[]>({

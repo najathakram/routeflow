@@ -69,6 +69,12 @@ export function pickedLastCost(
 ): Pick<CaseRow, "lastCost"> {
   if (fill.unitCost === undefined) return {};
   const pack = packOf(fill.packSize);
+  // Picked again after Create: priced as it was sent, or a lost answer's bill would count as changed (W-3004).
+  const first = last?.sent.current;
+  const sent = first?.supplierId === last?.supplierId ? (first?.lines ?? []) : [];
+  const like = (l?: CaseRow) => l?.productId === p.id && packOf(l.packSize) === pack;
+  const same = [sent[last?.line ?? -1], ...sent].find(like);
+  if (same) return { lastCost: same.lastCost };
   // A bill line that didn't say its pack counts as a piece only on a product not sold in cases.
   const unsaid = Number(p.unitsPerBox ?? 0) > 1 ? null : 1;
   const price = last?.prices

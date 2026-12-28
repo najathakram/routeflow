@@ -139,13 +139,15 @@ const box = (d: HTMLElement, field: string, i = 0) =>
   d.querySelector(`#vb-${field}-${i}`) as HTMLInputElement;
 const press = (name: string | RegExp) => (d: HTMLElement) =>
   void fireEvent.click(within(d).getByRole("button", { name }));
-const pick = (p: typeof COLA | typeof NIL) => async (d: HTMLElement) => {
-  product = p;
-  const search = within(d).getAllByPlaceholderText(/Search product/)[0];
-  set(search, "Acme");
-  set(search, p.name);
-  fireEvent.mouseDown(await screen.findByRole("option", { name: new RegExp(p.name) }));
-};
+const pick =
+  (p: typeof COLA | typeof NIL, line = 0) =>
+  async (d: HTMLElement) => {
+    product = p;
+    const search = within(d).getAllByPlaceholderText(/Search product/)[line];
+    set(search, "Acme");
+    set(search, p.name);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: new RegExp(p.name) }));
+  };
 async function opened() {
   const buttons = await screen.findAllByRole("button", { name: "New bill", hidden: true });
   fireEvent.click(buttons[buttons.length - 1]);
@@ -184,6 +186,10 @@ const DO: Record<string, (d: HTMLElement) => unknown> = {
   cases: press(/^\d+ cases?,/),
   create: press("Create bill"),
   anyway: press(/Create anyway/),
+  add: press("Add Item"),
+  remove: (d) => fireEvent.click(box(d, "cost").closest(".grid")!.querySelector("button")!),
+  cola2: pick(COLA, 1),
+  bag2: pick(BAG, 1),
 };
 const ending = (d: HTMLElement) => {
   if (!d.isConnected) return "closed";
@@ -223,6 +229,9 @@ async function walk(steps: string[], price: number | undefined) {
 
 const START = ["s1", "dates", "scan"];
 const LOST = [...START, "lose", "create"];
+const EARLY = ["dates", "scan", "s1"];
+const EARLY_LOST = [...EARLY, "lose", "create"];
+const TWO_LOST = [...EARLY, "add", "cola2", "lose", "create"];
 const TYPED = [...START, "cost10", "create"];
 const F = "9.9996";
 const L = "10.0000";
@@ -288,6 +297,35 @@ const ROADS: [string, string[], string, string, number, string][] = [
   ["refused, same product", [...START, "refuse", "create", "cola"], F, L, 1, "closed"],
   ["refused, supplier and back", [...START, "refuse", "create", "s2", "s1"], F, L, 1, "closed"],
   ["refused, qty", [...START, "refuse", "create", "qty2"], F, L, 1, "closed"],
+  ["not sent, same product", [...EARLY, "cola"], F, L, 1, "closed"],
+  ["early, lost, same product", [...EARLY_LOST, "cola"], F, F, 1, "closed"],
+  ["early, lost, other product and back", [...EARLY_LOST, "bag", "cola"], F, F, 1, "closed"],
+  ["early, lost, removed, scanned", [...EARLY_LOST, "add", "remove", "scan"], F, F, 1, "closed"],
+  ["early, lost, reload, same product", [...EARLY_LOST, "reload", "cola"], F, F, 1, "closed"],
+  ["early, lost, second tab, same", [...EARLY_LOST, "second tab", "cola"], F, F, 1, "closed"],
+  ["early, lost, supplier and back", [...EARLY_LOST, "s2", "s1", "cola"], F, F, 1, "closed"],
+  [
+    "price read out, lost, arrives, same product",
+    ["slow", "s1", "dates", "scan", "lose", "create", "arrive", "cola"],
+    F,
+    F,
+    1,
+    "closed",
+  ],
+  ["lost, dearer, reload, same", [...LOST, "dearer", "reload", "cola"], F, L, 1, "closed"],
+  [
+    "lost, dearer, reload, removed, scanned",
+    [...LOST, "dearer", "reload", "add", "remove", "scan"],
+    F,
+    L,
+    1,
+    "closed",
+  ],
+  ["lost, dearer, supplier and back", [...LOST, "dearer", "s2", "s1", "cola"], F, L, 1, "closed"],
+  ["one product at two prices, lost, second again", [...TWO_LOST, "cola2"], F, F, 1, "closed"],
+  ["the same, by another product", [...TWO_LOST, "bag2", "cola2"], F, F, 1, "closed"],
+  ["the same, after a reload", [...TWO_LOST, "reload", "cola2"], F, F, 1, "closed"],
+  ["the same, first line again", [...TWO_LOST, "cola"], F, F, 1, "closed"],
   ["10 typed", TYPED, "10", "10", 0, "asks"],
   ["10 typed, anyway", [...TYPED, "anyway"], "", "", 1, "closed"],
   ["10 typed, anyway lost", [...TYPED, "lose", "anyway"], "10", "10", 1, "asks"],

@@ -157,7 +157,11 @@ describe("pickedLastCost and withLastCost (W-3053)", () => {
     billedOn: `2026-12-${day}T00:00:00.000Z`,
   });
   const laid = (p: typeof cased, packSize: number, ...prices: ReturnType<typeof bill>[]) =>
-    pickedLastCost(p, { unitCost: "1", packSize }, { supplierId: "s1", prices }).lastCost?.unitCost;
+    pickedLastCost(
+      p,
+      { unitCost: "1", packSize },
+      { supplierId: "s1", sent: { current: undefined }, prices },
+    ).lastCost?.unitCost;
 
   it.each([
     ["the same case size", cased, 12, [bill(10, 12)], "10.0000"],
@@ -179,7 +183,13 @@ describe("pickedLastCost and withLastCost (W-3053)", () => {
   });
 
   it("a pick that keeps the typed cost lays nothing", () => {
-    expect(pickedLastCost(cased, {}, { supplierId: "s1", prices: [bill(10, 12)] })).toEqual({});
+    expect(
+      pickedLastCost(
+        cased,
+        {},
+        { supplierId: "s1", sent: { current: undefined }, prices: [bill(10, 12)] },
+      ),
+    ).toEqual({});
   });
 
   it.each([
