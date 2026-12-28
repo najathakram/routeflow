@@ -76,9 +76,15 @@ export const boxCostAboveRateNote = (cell: string, rate: unknown): ImportNote =>
 });
 
 export const PACK_COST_ABOVE_PIECE_NOTE: ImportNote = {
-  text: "Cost is above the price of one piece (Rate divided by Units Per Box), so it may be the cost of a whole box.",
-  next: "If so, put it in the Cost per box column, or correct it in the product editor.",
+  text: "Cost is above the price of one piece (Rate divided by Units Per Box). The cost may be for a whole box, or the Rate for one piece.",
+  next: "Put a whole-box cost in the Cost per box column, and the price of a whole box in Rate, then import again.",
 };
+
+/** W-3404: a first box size on a product priced per piece keeps the Rate, which now pays for the whole box. */
+export const rateKeptNote = (rate: number, n: number, pack: string): ImportNote => ({
+  text: `Rate ${money(rate)} is kept and now counts for a ${pack.toLowerCase()} of ${n} (${money(rate / n)} each).`,
+  next: `If it was the price of one piece, put ${money(rate * n)} in Rate, and T2 to T5 the same way, then import again.`,
+});
 
 export const boxCostDividedNote = (
   cell: string,
