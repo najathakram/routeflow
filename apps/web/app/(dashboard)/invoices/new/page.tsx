@@ -317,7 +317,7 @@ export default function NewInvoicePage() {
   }, [setTitle, basis]);
 
   const [customer, setCustomer] = React.useState<Customer | null>(null);
-  const { alignDraft, draftCustomer } = useDraftCustomerAlign({
+  const { alignDraft, draftCustomer, moving } = useDraftCustomerAlign({
     pickedId: customer?.id,
     token: draftToken,
     api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
@@ -962,7 +962,7 @@ export default function NewInvoicePage() {
     pricedFor: `${customer?.id} ${basis} ${pricingGate.blockPick}`,
     paused:
       [createSale, createInvoice, updateInvoice].some((save) => save.isPending) ||
-      [rw.open, licenseGuard.dialog, waiting, saleLocked, sending].some(Boolean) ||
+      [rw.open, licenseGuard.dialog, waiting, moving, saleLocked, sending].some(Boolean) ||
       [previewLoading, downloadLoading, previewUrl].some(Boolean),
     toScan,
   });
@@ -1500,9 +1500,7 @@ export default function NewInvoicePage() {
       const dto = buildInvoiceDto(false, lines);
       if (customer && draftCustomer.current !== customer.id) {
         // F5: the draft was made for another customer: move it (or start a fresh one), then save on it.
-        setWaiting(true);
-        const aligned = alignDraft(dto, live).finally(() => setWaiting(false));
-        aligned.then(
+        alignDraft(dto, live).then(
           (id) => handleSubmit(sendNow, lines, id),
           alignFailed(
             toast,
@@ -2057,7 +2055,7 @@ export default function NewInvoicePage() {
                       showAvgCost={showAvgCost}
                       total={fmt(shownLineTotal(item))}
                       onChange={(patch) => updateItem(item.key, patch)}
-                      onRemove={() => removeItem(item.key)}
+                      onRemove={(e) => removeItem(item.key, e)}
                     />
                   ) : (
                     <div
@@ -2470,7 +2468,7 @@ export default function NewInvoicePage() {
 
                       {/* Remove */}
                       <button
-                        onClick={() => removeItem(item.key)}
+                        onClick={(e) => removeItem(item.key, e)}
                         disabled={items.length === 1}
                         className="flex items-center justify-center rounded p-1 text-navy/60 hover:text-danger transition-colors md:h-9 disabled:opacity-30 disabled:cursor-not-allowed max-md:col-start-4 max-md:row-start-1 max-md:h-11 max-md:w-11 max-md:justify-self-end"
                         title="Remove item"

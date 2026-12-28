@@ -592,33 +592,99 @@ describe("W-3425 a removed line comes back", () => {
     expect(under()).toEqual(["Alpha"]);
   });
 
+  const media = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = media;
+    delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+  });
+  /** A touch screen that says yes to `q`. */
+  const phone = (q = "coarse", points = 0) => {
+    window.matchMedia = ((m: string) => ({ ...media(m), matches: m.includes(q) })) as never;
+    Object.defineProperty(navigator, "maxTouchPoints", { value: points, configurable: true });
+  };
+  const products = () =>
+    screen
+      .getAllByPlaceholderText("Description / product…")
+      .map((box, row) => `${(box as HTMLInputElement).value} ${price(row).value}`);
+
   it.each([
     ["a phone", "coarse", 0],
     ["a Samsung phone, which says it hovers", "max-width", 5],
   ])(
-    "on %s no field takes the cursor: its keyboard would cover the message",
+    "on %s no field takes the cursor: a keyboard would cover the message",
     async (_, q, points) => {
       const user = await open(UPC, B);
-      const media = window.matchMedia;
-      window.matchMedia = ((m: string) => ({ ...media(m), matches: m.includes(q) })) as never;
-      Object.defineProperty(navigator, "maxTouchPoints", { value: points, configurable: true });
-      try {
-        act(() => price(1).focus());
-        fireEvent.click(screen.getAllByTitle("Remove item")[0]);
-        await nap(60);
-        expect(document.body).toHaveFocus();
-        act(() => undo()!.focus()); // as a tap does
-        fireEvent.click(undo()!);
-        await nap(60);
-        expect(document.body).toHaveFocus();
-      } finally {
-        window.matchMedia = media;
-        delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
-      }
+      phone(q, points);
+      act(() => price(1).focus());
       await remove(user, 0);
-      await waitFor(() => expect(screen.getByDisplayValue("Upc")).toHaveFocus()); // elsewhere as before
+      await nap(60);
+      expect(document.body).toHaveFocus();
+      act(() => undo()!.focus()); // as a tap does
+      fireEvent.click(undo()!);
+      await nap(60);
+      expect(document.body).toHaveFocus();
     },
   );
+
+  it.each([
+    ["at once", 0],
+    ["slowly", 40],
+  ])("then a scan on a phone is a new line, the others stay as they were: %s", async (_, wait) => {
+    const user = await open(UPC, B);
+    phone();
+    const type = async (code: string) => {
+      for (const key of wait ? code : [code]) {
+        await user.keyboard(key);
+        if (wait) await nap(wait);
+      }
+    };
+    await remove(user, 0);
+    await type(CASE);
+    expect(bar()).toHaveValue(CASE); // every digit, also from a scanner that sends no Enter
+    await user.keyboard("{Enter}");
+    await screen.findByDisplayValue("Case");
+    expect(products()).toEqual(["Upc 6.50", "Beta 7.00", "Case 60.00"]);
+    await remove(user, 1);
+    fireEvent.click(undo()!);
+    await nap(60);
+    await type(A);
+    await user.keyboard("{Enter}");
+    await screen.findByDisplayValue("Alpha");
+    expect(products()).toEqual(["Upc 6.50", "Beta 7.00", "Case 60.00", "Alpha 4.00"]);
+    await remove(user, 3); // the last line: Add line item has the cursor, and the scan does not press it
+    await nap(60);
+    await type(A);
+    await user.keyboard("{Enter}");
+    await screen.findByDisplayValue("Alpha");
+    expect(products()).toHaveLength(4);
+  });
+
+  it("a scan over an open window stays out of the invoice behind it", async () => {
+    const line = {
+      lineKey: "n:0",
+      productId: "p-u",
+      displayName: "Upc",
+      outcome: "BLOCK",
+      rules: [],
+    };
+    const data = { code: "RESTRICTION_WARNING", message: "", warningHash: "h", lines: [line] };
+    mockSale.mockImplementationOnce((_, on) => on.onError({ response: { status: 409, data } }));
+    const user = await open(UPC);
+    phone();
+    await remove(user, 0);
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    act(() => screen.getByRole("button", { name: "Go back" }).focus());
+    await user.keyboard(A);
+    expect(bar()).toHaveValue("");
+  });
+
+  it("removed by a key on a small touch laptop: the next line has the cursor, as before", async () => {
+    const user = await open(UPC);
+    phone("max-width", 5);
+    act(() => screen.getAllByTitle("Remove item")[0].focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByDisplayValue("Upc")).toHaveFocus());
+  });
 
   it("another customer: an old price does not come back", async () => {
     const user = await open(UPC);
