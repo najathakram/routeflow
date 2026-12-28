@@ -251,7 +251,7 @@ export default function NewInvoicePage() {
   // Track the draft id we've previewed so subsequent "Preview" clicks update
   // the same draft instead of creating a new one each time.
   const [currentDraftId, setCurrentDraftId] = React.useState<string | null>(null);
-  // H4: the composer's own draft token: the updatedAt of the last create / update / read of THAT draft, sent as
+  // H4: the composer's own draft token: the updatedAt of the last create / update of THAT draft, sent as
   // expectedUpdatedAt on the next PATCH (a 409 INVOICE_STALE then means someone else changed it).
   const draftToken = React.useRef<string | undefined>(undefined);
   /** W-2977: a save's answer was lost, so a later "stale" may be our own save. */
@@ -281,6 +281,7 @@ export default function NewInvoicePage() {
       createInvoice.mutateAsync(
         rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
       ),
+      draft.clear,
     );
     draftToken.current = created?.updatedAt;
     draftCustomer.current = (dto as { customerId?: string }).customerId;
@@ -310,11 +311,6 @@ export default function NewInvoicePage() {
     });
     return true;
   };
-  /** The first PDF render writes the draft's pdfUrl (a new updatedAt): re-read the token after it. */
-  async function refreshDraftToken(id: string) {
-    const fresh = await apiClient.get<{ updatedAt?: string }>(`/invoices/${id}`);
-    draftToken.current = fresh.data?.updatedAt;
-  }
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const previewBlobRef = React.useRef<Blob | null>(null);
   const [previewLoading, setPreviewLoading] = React.useState(false);
@@ -1391,7 +1387,6 @@ export default function NewInvoicePage() {
       const meta = await apiClient.get<{ url: string }>(`/invoices/${invoiceId}/pdf`, {
         params: { refresh: 1 },
       });
-      await refreshDraftToken(invoiceId);
       if (!meta.data?.url) {
         setPreviewUrl(null);
       } else {
@@ -1441,7 +1436,6 @@ export default function NewInvoicePage() {
         `/invoices/${invoiceId}/pdf`,
         { params: { refresh: 1 } },
       );
-      await refreshDraftToken(invoiceId);
       if (!meta.data?.url) throw new Error("No PDF URL returned");
       const blob = await fetchPdfBlob(meta.data.url, apiClient);
       const blobUrl = URL.createObjectURL(blob);

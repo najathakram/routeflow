@@ -16,9 +16,14 @@ window.HTMLElement.prototype.scrollIntoView = jest.fn();
 const UNCONFIRMED =
   "We couldn't confirm that your invoice was saved. Press Save again. It won't be made twice.";
 const REPLAYED = "Your earlier invoice had already been saved. No second invoice was made.";
+const CHANGED =
+  "Your earlier invoice was already saved and has been updated since. Here is the latest.";
 const REPLACED = "Your earlier invoice was voided or deleted, so this is a new one.";
 
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: (...a: unknown[]) => mockPush(...a) }),
+}));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({
@@ -398,6 +403,41 @@ describe("W-2762: the create key survives a lost answer", () => {
     expect(keyOf(1)).not.toBe(keyOf(0));
   });
 
+  // Save and send never gets the flag: the send itself moves the time.
+  it.each(BUTTONS.filter(([n]) => n !== "Save and send"))(
+    "W-3358: %s answered by an invoice saved again since: it is opened, never saved over",
+    async (_n, b) => {
+      mockPost.mockResolvedValue({ data: { id: "inv-1", replayed: true, changedSince: true } });
+      const { user } = await open();
+      await press(user, b);
+      await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
+      expect(toasts().map((t) => t.title)).toEqual([CHANGED]);
+      expect(mockGet).not.toHaveBeenCalledWith("/invoices/inv-1/pdf");
+      expect(window.localStorage.getItem(KEY)).toBeNull(); // else a restore would make a second one
+    },
+  );
+
+  it("W-3358: customer switch: the fresh invoice was saved again since: opened, never saved over", async () => {
+    mockPost.mockImplementation((url: string) => {
+      if (url.endsWith("/change-customer"))
+        return Promise.reject(fail(409, { code: "CHANGE_CUSTOMER_OFF" }));
+      const again = creates().length > 1;
+      return Promise.resolve({
+        data: again ? { id: "b", replayed: true, changedSince: true } : { id: "a" },
+      });
+    });
+    const { user } = await open();
+    await press(user, /^preview$/i);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/invoices/a/pdf"));
+    await user.click(screen.getByTitle("Remove customer"));
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Beta"));
+    mockToast.mockClear();
+    await press(user, SAVE);
+    await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/b"]]));
+    expect(toasts().map((t) => t.title)).toEqual([CHANGED]);
+  });
+
   it("customer switch: the fresh create loses its answer; one message, and Save again resends key and body", async () => {
     let lost = true;
     mockPost.mockImplementation((url: string) => {
@@ -535,6 +575,34 @@ describe("W-2977: a draft's save answer is lost", () => {
     await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(1));
     expect(said("Failed to save invoice")[0].description).toMatch(/^Someone else saved/);
   });
+
+  it.each(BUTTONS.slice(0, 2))(
+    "W-3358: %s, changed to 20.00 while the PDF was made: 20.00 stays and nothing is sent",
+    async (_n, button) => {
+      const db = { price: 10, updatedAt: "T1" };
+      const row = () => Promise.resolve({ data: { id: "inv-1", updatedAt: db.updatedAt } });
+      const { user } = await open(undefined, "Acme Co", app);
+      mockPost.mockImplementation(row);
+      mockGet.mockImplementation((url: string) => {
+        if (url.endsWith("/pdf")) Object.assign(db, { price: 20, updatedAt: "T2" });
+        return url.endsWith("/pdf") ? Promise.resolve({ data: {} }) : row();
+      });
+      mockPatch.mockImplementation((_url: string, body: any) => {
+        if (body.expectedUpdatedAt !== db.updatedAt) return Promise.reject(stale());
+        Object.assign(db, { price: body.items[0].unitPrice, updatedAt: "T3" });
+        return row();
+      });
+      await press(user, /^preview$/i);
+      await waitFor(() => expect(db.price).toBe(20));
+      await waitFor(() => expect(screen.getByRole("button", { name: button })).toBeEnabled());
+      await press(user, button);
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+      expect(db.price).toBe(20);
+      expect(mockPost).not.toHaveBeenCalledWith("/invoices/inv-1/send");
+      await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(1));
+      expect(said("Failed to save invoice")[0].description).toMatch(/^Someone else saved/);
+    },
+  );
 
   it("a 503 with a code was answered on purpose: its own words, and no lost save", async () => {
     const user = await draftOpen();

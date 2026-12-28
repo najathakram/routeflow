@@ -149,6 +149,25 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     expect(store.get("test-tenant:invoiceCreate:k-time")).toMatchObject({ updatedAt: last });
   });
 
+  it.each([
+    ["not saved again", false, false, undefined],
+    ["saved again since", true, false, true],
+    ["create and send: the send itself moved it", true, true, undefined],
+  ])("W-3358: a replay, %s", async (_n, moved, sendIt, flag) => {
+    const write = prisma.invoice.create.getMockImplementation()!;
+    prisma.invoice.create.mockImplementation(async (args: any) => {
+      const row = { ...(await write(args)), updatedAt: new Date("2026-12-28T10:00:00.000Z") };
+      rows.set(row.id, row);
+      return row;
+    });
+    await service.create(body(10, sendIt), undefined, keyed("k-again"));
+    if (moved) rows.get("inv-1").updatedAt = new Date("2026-12-28T10:05:00.000Z");
+    const again: any = await service.create(body(10, sendIt), undefined, keyed("k-again"));
+    expect(again.replayed).toBe(true);
+    expect(again.changedSince).toBe(flag);
+    expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
+  });
+
   it("1b. the lock and the check run inside the create transaction, before the write", async () => {
     await service.create(body(), undefined, keyed("k-tx"));
     const lock = idem.acquireLock.mock.invocationCallOrder[0];

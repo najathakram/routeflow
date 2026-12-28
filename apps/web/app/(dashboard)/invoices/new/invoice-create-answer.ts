@@ -11,7 +11,13 @@ const UNCONFIRMED_COPY =
 const ALREADY_SAVED_COPY =
   "Your earlier invoice was saved. Open it, or press Save again to make a second one.";
 const REPLAYED_COPY = "Your earlier invoice had already been saved. No second invoice was made.";
+const CHANGED_COPY =
+  "Your earlier invoice was already saved and has been updated since. Here is the latest.";
+/** Thrown by `create` once it has opened that invoice; the caller stops without a word. */
+const OPENED = new Error("opened");
 const REPLACED_COPY = "Your earlier invoice was voided or deleted, so this is a new one.";
+
+type CreateAnswer = { replayed?: boolean; changedSince?: boolean; replacedRemoved?: boolean };
 
 export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof useToast>) {
   const api = React.useRef({ toast, dismiss });
@@ -25,11 +31,12 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       shown = undefined;
     };
     /** True when the answer is a replay, and then it was said. A new invoice for a removed one is said too. */
-    const replayed = (invoice: { replayed?: boolean; replacedRemoved?: boolean } | undefined) => {
+    const replayed = (invoice: CreateAnswer | undefined) => {
       if (invoice?.replacedRemoved)
         api.current.toast({ title: REPLACED_COPY, variant: "info", duration: LONG_TOAST_MS });
       if (!invoice?.replayed) return false;
-      api.current.toast({ title: REPLAYED_COPY, variant: "info", duration: LONG_TOAST_MS });
+      const title = invoice.changedSince ? CHANGED_COPY : REPLAYED_COPY;
+      api.current.toast({ title, variant: "info", duration: LONG_TOAST_MS });
       return true;
     };
     /** Closed by the next press. */
@@ -65,20 +72,27 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       close,
       replayed,
       unconfirmed,
-      /** Wraps an awaited create, remembering its error so a later catch knows where it came from. */
-      async create<T extends { replayed?: boolean; replacedRemoved?: boolean }>(
+      /**
+       * Wraps an awaited create, remembering its error so a later catch knows where it came from. W-3358: an invoice
+       * saved again since is opened (`saved` first drops the kept form), never taken over by this older form.
+       */
+      async create<T extends CreateAnswer & { id: string }>(
         call: Promise<T>,
+        saved?: () => void,
       ): Promise<T> {
         try {
           const invoice = await call;
           replayed(invoice);
-          return invoice;
+          if (!invoice.changedSince) return invoice;
+          saved?.();
+          router.current.push(`/invoices/${invoice.id}`);
+          throw OPENED;
         } catch (err) {
           failed = err;
           throw err;
         }
       },
-      unconfirmedCreate: (err: unknown) => err === failed && unconfirmed(err),
+      unconfirmedCreate: (err: unknown) => err === OPENED || (err === failed && unconfirmed(err)),
     };
   });
   React.useEffect(() => answer.close, [answer]);

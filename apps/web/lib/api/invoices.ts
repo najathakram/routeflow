@@ -536,7 +536,7 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
   const [own] = useState(() => createSubmitKey());
   const keys = submitKey ?? own;
   return useMutation<
-    Invoice & { replayed?: boolean; replacedRemoved?: boolean },
+    Invoice & { replayed?: boolean; changedSince?: boolean; replacedRemoved?: boolean },
     Error,
     CreateInvoiceDto
   >({

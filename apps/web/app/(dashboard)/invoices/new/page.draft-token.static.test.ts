@@ -3,9 +3,9 @@ import { join } from "path";
 
 /**
  * H4 (SA must): the composer PATCHes its OWN preview draft (preview, download, submit). Every one of those
- * PATCHes must carry the draft's token, threaded from each create / update response and re-read after a PDF
- * render (the first render writes pdfUrl, a new updatedAt). Otherwise the no-token log never goes quiet and
- * making the token required would break the composer. Source pin: the page is too heavy to mount here.
+ * PATCHes must carry the draft's token, threaded from each create / update response (a PDF render leaves it
+ * alone, row 502). Otherwise the no-token log never goes quiet and making the token required would break the
+ * composer. Source pin: the page is too heavy to mount here.
  */
 const src = readFileSync(join(__dirname, "page.tsx"), "utf8");
 
@@ -43,12 +43,9 @@ describe("/invoices/new draft token (H4)", () => {
     expect(src).toMatch(/draftToken\.current\s*=\s*created\?\.updatedAt/);
   });
 
-  it("the token is re-read after every PDF render (preview and download)", () => {
-    const pdfGets = src.match(
-      /`\/invoices\/\$\{invoiceId\}\/pdf`[\s\S]{0,120}?\);\s*\n\s*await refreshDraftToken\(invoiceId\);/g,
-    );
-    expect(pdfGets?.length).toBe(2);
-    expect(src.match(/`\/invoices\/\$\{invoiceId\}\/pdf`/g)?.length).toBe(2);
+  it("W-3358: the token is only ever this page's own write, never a re-read of somebody else's", () => {
+    const from = [...src.matchAll(/draftToken\.current = ([^;]+);/g)].map((m) => m[1]);
+    expect(from).toEqual(["saved?.updatedAt", "created?.updatedAt"]);
   });
 
   it("a 409 INVOICE_STALE shows the fixed stale copy", () => {

@@ -12,6 +12,7 @@ import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
+import { writeInvoicePdfPointer } from "./invoice-pdf-pointer";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { NumberingService } from "../import/numbering.service";
@@ -147,6 +148,7 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     expect(a.id).toBe(rows[0].id);
     expect(b.id).toBe(rows[0].id);
     expect(b.invoiceNumber).toBe(rows[0].invoiceNumber);
+    for (const inv of [a, b]) expect(inv).not.toHaveProperty("changedSince"); // W-3358
     // R-635 LOW: a loser that passed before() before the winner's key was visible reserved a number (B100):
     // that number is the gap (+2). A loser that replays after the key is visible reserves none (+1). Which one
     // happens is timing (B1653), so both are right; a repeated number never is.
@@ -300,6 +302,35 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     await prisma.invoice.update({ where: { id: draft.id }, data: { subject: "edited" } });
     expect((await save(day)).id).toBe(draft.id);
     expect(await invoiceRows()).toHaveLength(2);
+  });
+
+  it("4n. W-3358: a replay says when its invoice was saved again since; the older form's save is refused", async () => {
+    const key = `if1a-since-${run}`;
+    const first = await save(key);
+    await writeInvoicePdfPointer(prisma, tenantId, first.id, "qa.pdf"); // a PDF is not a save
+    const same = await save(key);
+    expect(same).toMatchObject({ id: first.id, replayed: true });
+    expect(same).not.toHaveProperty("changedSince");
+    await saveOver(first); // 50.00 becomes 20.00
+    const again = await save(key);
+    expect(again).toMatchObject({ id: first.id, replayed: true, changedSince: true });
+    expect(Number(again.total)).toBe(20);
+    const err: any = await saveOver(first).catch((e) => e);
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_STALE" });
+    expect(await totals(first.id)).toEqual({ first: 20, count: 1 });
+  });
+
+  it("4o. W-3358: Save and send answered again is never 'saved again since': the send moved the time", async () => {
+    const send = jest.spyOn(invoices, "send").mockImplementation(async (id: string) => {
+      return (await prisma.invoice.update({ where: { id }, data: { status: "SENT" } })) as any;
+    });
+    const key = `if1a-since-sent-${run}`;
+    const first = await save(key, true);
+    const again = await save(key, true);
+    expect(again).toMatchObject({ id: first.id, status: "SENT", replayed: true });
+    expect(again).not.toHaveProperty("changedSince");
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockRestore();
   });
 
   it("4i. W-3296: the same body typed again weeks later on a new form (a new key) makes a second invoice", async () => {
