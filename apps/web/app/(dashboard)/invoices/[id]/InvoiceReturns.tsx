@@ -10,7 +10,7 @@ import type { Invoice } from "@/lib/api/invoices";
 import { useReturns, type Return } from "@/lib/api/returns";
 import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { orderLineName } from "@/lib/product-display";
-import { returnedItemQtyText } from "@/lib/return-line-qty";
+import { lineCountMode, returnedItemQtyText } from "@/lib/return-line-qty";
 import { fmtDate } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
 import { useReturnsAllowed } from "../../customers/[id]/_components/CustomerReturnsTab";
@@ -28,14 +28,23 @@ export function useSaleReturns(orderId?: string | null) {
 
 const dead = (r: Return) => r.status === "CANCELLED" || r.status === "REJECTED";
 /** As sold ("2 Cases", "25 pcs (…)"): a standard return counts in the order line's own unit, not in pieces. */
-const qtyOf = (r: Return) =>
-  r.items
+const qtyOf = (r: Return) => {
+  // a return priced in parts stores a product twice: one count per product and unit
+  const sums = new Map<unknown, Return["items"][number]>();
+  for (const i of r.items) {
+    const unit = [i.line?.unitLabel, i.line?.unitsPerBox, i.line && lineCountMode(i.line)];
+    const key = i.productId ? JSON.stringify([i.productId, ...unit]) : i;
+    const had = sums.get(key);
+    sums.set(key, had ? { ...had, qty: Number(had.qty) + Number(i.qty) } : i);
+  }
+  return [...sums.values()]
     .map((i) => {
       const qty = returnedItemQtyText({ ...i, kind: r.kind });
       const name = r.items.length > 1 && orderLineName(i);
       return name ? `${name} ${qty}` : qty;
     })
     .join(", ");
+};
 const TENDER = { CASH: "in cash", CARD: "to the card", CHECK: "by check" };
 
 /** What happened with a return's money, without the memo (the dialog's sentence, and a row with no memo). */

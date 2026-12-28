@@ -200,3 +200,22 @@ it("two products in one return are each named", () => {
   expect(rows()).toEqual([`${fmtDate(day)} · #RET-1 · ${words} · $20.00 refunded in cash`]);
   expect(alreadyReturned(mockReturns as Return[])).toContain(`${words} on `);
 });
+
+// one product stored as two parts of a return reads as one count; another unit of it stays apart
+const cola = (qty: number, unitLabel?: string) => ({
+  qty,
+  productId: "p1",
+  product: { name: "Cola" },
+  line: unitLabel ? { unitLabel, unitsPerBox: 1, boxes: null, pieces: null } : undefined,
+});
+const parts = () => [ret({ kind: "INLINE", items: [cola(5), cola(2), cola(1, "Case")] })];
+
+it("the card adds up one product's parts per unit", () => {
+  mockReturns = parts();
+  card();
+  expect(rows()[0]).toContain("· Cola 7 pcs, Cola 1 Case ·");
+});
+
+it("the sentence adds up one product's parts per unit", () => {
+  expect(alreadyReturned(parts() as unknown as Return[])).toContain(" Cola 7 pcs, Cola 1 Case on ");
+});

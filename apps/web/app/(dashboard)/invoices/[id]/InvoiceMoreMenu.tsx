@@ -38,13 +38,20 @@ export function InvoiceMoreMenu({
   const keep = (ret: InlineReturnRecord, info?: RecordedInfo) => {
     // the record is from before a refund: `info` says whether it was paid
     const done = info?.resolution === "REFUND" && !info.pending;
-    const next = { ...ret, ...(done && { refundedAt: new Date().toISOString() }) };
+    const next = {
+      ...ret,
+      ...(done && { refundedAt: new Date().toISOString(), refundAmount: info.amount }),
+    };
     setSaved((was) => [...was.filter((r) => r.id !== ret.id), next as unknown as Return]);
     setNow((was) => [...was, ret.id]);
   };
   const known = new Map(saved.map((r) => [r.id, r]));
-  // a list row from before the refund does not replace the paid answer
-  for (const l of list ?? []) if (l.refundedAt || !known.get(l.id)?.refundedAt) known.set(l.id, l);
+  // a list row from before the refund or the credit does not replace the later answer
+  for (const l of list ?? []) {
+    const mine = known.get(l.id);
+    const credit = mine?.creditNoteId && !l.creditNoteId && l.status !== "CANCELLED";
+    if (!credit && (l.refundedAt || !mine?.refundedAt)) known.set(l.id, l);
+  }
   const earlier = [...known.values()].filter((r) => !now.includes(r.id));
   const past = alreadyReturned(earlier) + (failed ? " Couldn't check earlier returns." : "");
   const box = React.useRef<HTMLSpanElement>(null);

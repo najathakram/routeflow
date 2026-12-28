@@ -50,7 +50,7 @@ jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
                 createdAt: "2026-12-26T13:00:00.000Z",
                 status: "RECEIVED",
                 items: [{ qty: 3 }],
-                refundAmount: "30",
+                refundAmount: null, // as the server sends it before the refund
                 refundMethod: "EXTERNAL_REFUND",
               },
               { resolution: "REFUND", tender: "CASH", amount: 30 },
@@ -58,6 +58,25 @@ jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
           }
         >
           paid cash
+        </button>
+        {/* the refund failed and store credit was taken instead */}
+        <button
+          onClick={() =>
+            onRecorded(
+              {
+                id: "r2",
+                kind: "INLINE",
+                createdAt: "2026-12-26T13:00:00.000Z",
+                status: "REFUNDED",
+                items: [{ qty: 3 }],
+                refundAmount: "30",
+                creditNoteId: "cn2",
+              },
+              { resolution: "STORE_CREDIT", amount: 30 },
+            )
+          }
+        >
+          credit instead
         </button>
         <p data-testid="note">{note}</p>
         <input aria-label="typed line" />
@@ -275,6 +294,18 @@ it.each([
   await listAgain(queryClient);
   await reopen();
   await waitFor(() => expect(note()).toContain("$30.00 refunded"));
+  expect(note()).not.toContain("not recorded");
+  expect(times("3 pcs on ")).toBe(1);
+});
+
+it("store credit taken after a failed refund is not read back as unrecorded", async () => {
+  const { queryClient } = await openForm();
+  list = answer({ data: [unpaid, row] });
+  await userEvent.click(screen.getByRole("button", { name: "saved" }));
+  await userEvent.click(screen.getByRole("button", { name: "credit instead" }));
+  await listAgain(queryClient);
+  await reopen();
+  await waitFor(() => expect(note()).toContain("$30.00 credited"));
   expect(note()).not.toContain("not recorded");
   expect(times("3 pcs on ")).toBe(1);
 });
