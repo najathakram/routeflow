@@ -139,6 +139,7 @@ describe("SA-1153 behavioural rows (cutover set)", () => {
             },
           ],
         },
+        auditLog: { findMany: async () => [] },
         order: { findUnique: async () => order },
         customer: { findFirst: async () => ({ isTaxExempt: false }) },
       };

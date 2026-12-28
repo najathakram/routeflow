@@ -21,6 +21,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
+import { notesOnly } from "./note-alone";
 import { OrdersService } from "./orders.service";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
@@ -798,6 +799,7 @@ export class OrdersController {
     @CurrentUser() user: JwtPayload,
   ) {
     // B297 row 352: a CUSTOMER principal on this route names its lines exactly as on the buyer route.
+    const notes = notesOnly(dto); // W-2783: read before the save, which rewrites its entries
     const run =
       user.role === UserRole.CUSTOMER
         ? this.ordersService.updateOrderItems(id, dto, user, { buyerLineIds: true })
@@ -808,7 +810,13 @@ export class OrdersController {
       edited = await run;
     } catch (e) {
       if (e instanceof EditDryRun) return e.result;
-      throw e;
+      if (!notes) throw e;
+      edited = await this.ordersService.saveNotesAlone({
+        orderId: id,
+        sent: notes,
+        user,
+        refusal: e,
+      });
     }
     if (user.role === UserRole.CUSTOMER) void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
     return this.forCaller(user, edited);

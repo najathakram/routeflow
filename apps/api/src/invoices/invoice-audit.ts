@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "util";
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
@@ -118,6 +119,8 @@ function writeRevised(
     linesChanged: number;
     /** B1611: an extra's `source` (the sale edit's) overrides the writer's, so it is a shared source too. */
     extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
+    /** W-2846: write no row when every figure, every line and the status stayed as they were. */
+    skipUnchanged?: boolean;
   },
 ) {
   // W-3148: the invoice date is on the row only when the save moved it.
@@ -140,6 +143,8 @@ function writeRevised(
     before: { ...revisionFigures(p.before, p.paid), ...dated(p.before) },
     after: { ...revisionFigures(p.after, p.paid), ...dated(p.after) },
   };
+  if (p.skipUnchanged && p.fromStatus === p.toStatus && isDeepStrictEqual(meta.before, meta.after))
+    return;
   // IF-2b: the support user rides on every writer, passed or read from the request's support session.
   const impersonatedBy = p.impersonatedBy ?? currentImpersonatedBy();
   const extra = impersonatedBy ? { impersonatedBy } : {};
@@ -292,9 +297,14 @@ export async function auditRestatement(
     /** External money only: the overpaid judge's basis. */
     paid: number;
     extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
+    skipUnchanged?: boolean;
   },
 ) {
-  const invoiceId = p.before.id;
+  const { id: invoiceId, status, sentAt, internalNotes }: any = p.before;
+  // W-3086: a change to a draft never sent doesn't mark it Revised; one taken back (its page logs it, an order edit notes it) is
+  const back = { entityId: invoiceId, action: "invoice.reverted-to-draft" };
+  const draft = status === "DRAFT" && !sentAt && !internalNotes?.includes("reverted to Draft");
+  const unsent = draft && !(await (tx as any).auditLog.count({ where: back }));
   await writeRevised(tx, {
     source: "order-edit",
     invoiceId,
@@ -306,7 +316,8 @@ export async function auditRestatement(
     after: p.after,
     paid: paidOf(p.before),
     linesChanged: p.linesChanged,
-    extra: p.extra,
+    extra: unsent ? { ...p.extra, unsent } : p.extra,
+    skipUnchanged: p.skipUnchanged,
   });
   const totalAfter = num(p.after.total);
   const overpaidBy = roundMoney(p.paid - totalAfter);

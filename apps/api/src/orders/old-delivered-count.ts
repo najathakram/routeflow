@@ -19,7 +19,8 @@ export function withDeliveredCounts<T extends CountLine>(
     const live = l.status !== "CANCELLED" && Number(l.qty) > EPS;
     if (status !== "DELIVERED" || count > EPS || own !== undefined || !live)
       return { ...l, deliveredQty: count };
-    return { ...l, deliveredQty: Number(l.qty), countFromInvoice: true as const };
+    const from = basis.raisedFrom?.get(l.id) ?? Infinity; // W-3234: raised after delivery: what left before the raise
+    return { ...l, deliveredQty: Math.min(Number(l.qty), from), countFromInvoice: true as const };
   });
 }
 

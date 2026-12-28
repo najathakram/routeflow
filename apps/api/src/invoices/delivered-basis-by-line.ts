@@ -53,7 +53,19 @@ export interface DeliveredBasis {
   hasMutations: boolean;
   /** orderItemId -> Σ delivered qty from that line's own qualifying rows (REFUSED contributes 0). */
   byLineId: Map<string, number>;
+  /** orderItemId -> its count before it was raised on an invoice after delivery (W-3234 S1), from the marker rows below. */
+  raisedFrom?: Map<string, number>;
 }
+
+/**
+ * W-3234 S1: a line of a delivered order raised on its invoice. The row keeps the count BEFORE the raise in `qty` and no
+ * `quantityDelivered`, so it is never delivery evidence: the raised part is billed and booked, and put back it is gone again.
+ */
+export const RAISED_ON_INVOICE_NOTE = "RAISED_ON_INVOICE";
+/** Every row but those markers (a NULL note is never equal to anything in SQL, so it is named). */
+export const NOT_RAISED_MARKER = {
+  OR: [{ note: null }, { note: { not: RAISED_ON_INVOICE_NOTE } }],
+};
 
 /**
  * SA-131a/B785: the evidence-type list is shared with the at-door reconcile
@@ -101,11 +113,11 @@ export function writtenOnRoute(m: {
 
 export async function deliveredBasisByLine(
   db: TxOrClient,
-  orderId: string,
+  orderId: string | { in: string[] },
 ): Promise<DeliveredBasis> {
   const mutations = await db.deliveryMutation.findMany({
     where: { orderId },
-    select: { orderItemId: true, type: true, quantityDelivered: true },
+    select: { orderItemId: true, type: true, quantityDelivered: true, note: true, qty: true },
   });
   return basisFromRows(mutations);
 }
@@ -116,6 +128,8 @@ export function basisFromRows(
     orderItemId: string | null;
     type: string;
     quantityDelivered: unknown;
+    note?: string | null;
+    qty?: unknown;
   }>,
 ): DeliveredBasis {
   const qualifying = mutations.filter(isEvidenceRow);
@@ -125,7 +139,21 @@ export function basisFromRows(
     const delta = m.type === "REFUSED" ? 0 : Number(m.quantityDelivered);
     byLineId.set(m.orderItemId, (byLineId.get(m.orderItemId) ?? 0) + delta);
   }
-  return { hasMutations: qualifying.length > 0, byLineId };
+  const raised = mutations.filter((m) => m.note === RAISED_ON_INVOICE_NOTE && m.orderItemId);
+  return {
+    hasMutations: qualifying.length > 0,
+    byLineId,
+    ...(raised.length
+      ? {
+          raisedFrom: new Map(
+            raised.map(({ orderItemId: id, qty }) => [
+              id as string,
+              Math.max(Number(qty), byLineId.get(id as string) ?? 0), // delivered again since: that stands
+            ]),
+          ),
+        }
+      : {}),
+  };
 }
 
 /**
@@ -148,7 +176,25 @@ export function billableQtyFromBasis(
   if (!basis.hasMutations) return qty;
   const delivered = basis.byLineId.get(li.id);
   if (delivered === undefined) return qty;
-  return Math.min(qty, delivered);
+  const raised = Math.max(0, qty - (basis.raisedFrom?.get(li.id) ?? Infinity)); // W-2783: raised after delivery, it left too
+  return Math.min(qty, delivered + raised);
+}
+
+const QTY_EPSILON = 0.001; // not imported from merge-idempotency: that import loads ReturnsService before its ledger service
+type RaisedLine = { id: string; qty: unknown; invoicedQty?: unknown };
+
+/** W-2783: the count before a raise, once the line was billed whole; undefined until then: nothing to take back. */
+export function billedRaiseFrom(li: RaisedLine, basis: DeliveredBasis): number | undefined {
+  const from = basis.raisedFrom?.get(li.id);
+  const whole = Number(li.invoicedQty ?? 0) >= Number(li.qty) - QTY_EPSILON;
+  return whole ? from : undefined;
+}
+
+/** W-3234 S1: `billableQtyFromBasis`, but a count raised, billed and put back is covered at the count before the raise. */
+export function coverableQtyFromBasis(li: RaisedLine, basis: DeliveredBasis): number {
+  const from = billedRaiseFrom(li, basis);
+  if (from === undefined) return billableQtyFromBasis(li, basis);
+  return Math.min(Number(li.qty ?? 0), basis.byLineId.get(li.id) ?? Infinity, from);
 }
 
 /**
@@ -172,8 +218,10 @@ export function deliveredQtyFromBasis(
   basis: DeliveredBasis,
 ): number {
   const own = basis.byLineId.get(li.id);
+  const left = own !== undefined ? own : (li.deliveredQty as number);
+  const from = basis.raisedFrom?.get(li.id); // what the invoice added after delivery left too
   return billableDeliveredQty(
     li.qty as number,
-    own !== undefined ? own : (li.deliveredQty as number),
+    from === undefined ? left : Number(left ?? 0) + Math.max(0, Number(li.qty) - from),
   );
 }

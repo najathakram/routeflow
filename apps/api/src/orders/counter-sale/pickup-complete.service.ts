@@ -29,6 +29,8 @@ import {
   assertInvoicesInStep,
   isOutOfStepRefusal,
 } from "../../invoices/invoice-order-match";
+import { leftDrafts } from "../../invoices/split-draft-reconcile";
+import { COMPLETABLE } from "../../invoices/pickup-due";
 import { releaseStaleRunLink } from "../order-lifecycle";
 import { assertStopDoneForOfficeDelivered } from "../office-delivered-route-stop";
 import {
@@ -77,9 +79,6 @@ import {
   releaseCompletionEmail,
   reserveCompletionEmail,
 } from "./pickup-complete-claim";
-
-/** I-120 (SA-861 rule 3): the statuses "Complete at counter" finishes; DELIVERED is the replay. */
-const COMPLETABLE = new Set(["PENDING", "CONFIRMED", "OUT_FOR_DELIVERY"]);
 
 type OrderRow = {
   id: string;
@@ -168,6 +167,11 @@ export class PickupCompleteService {
     // SA-1124 PR-1b: an open price review refuses the hand-over up front (409 ORDER_REVIEW_REQUIRED), before any write: the
     // later send of the invoice would refuse after the order was already DELIVERED and the cash never recorded.
     await assertOrderReviewed(this.prisma.forTenant(), id);
+    // W-2667: part drafts the order moved away from are brought in step first; one that can't be meets the check below
+    if (!alreadyPickedUp && (await leftDrafts(this.prisma.forTenant(), id)).length)
+      await this.invoices
+        .reconcileOrderDraftInvoice(id, { basis: "order", shortDraftIsPartial: false })
+        .catch((e) => this.logger.warn(`pickup complete ${id}: drafts not rebuilt: ${e?.message}`));
     // B1659 (F3): an invoice out of step with the order refuses the hand-over up front: nothing claimed, charged or sent.
     if (!alreadyPickedUp)
       await assertInvoicesInStep(this.prisma.forTenant(), id, {

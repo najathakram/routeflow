@@ -12,7 +12,12 @@ function deps(resync: unknown, live: { id: string } | null) {
     followPartialPrices: jest.fn().mockResolvedValue({ issuedPartialsUnchanged: [] }),
   };
   const logger = { error: jest.fn() };
-  const db = { invoice: { findFirst: jest.fn().mockResolvedValue(live) } };
+  const db = {
+    invoice: {
+      findFirst: jest.fn().mockResolvedValue(live),
+      findMany: jest.fn().mockResolvedValue(live ? [live] : []),
+    },
+  };
   return { invoices, logger, db };
 }
 const postDelivery = { postDeliveryEdit: true, skipInPlaceResync: false };

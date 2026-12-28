@@ -43,6 +43,8 @@ export async function completeOfficeEvidencedLines(
   tx: any,
   orderId: string,
   actor: OfficeCompletionActor,
+  /** Only these lines (W-3234: the ones an invoice raised); every line by default. */
+  only?: ReadonlySet<string>,
 ): Promise<OfficeCompletedLine[]> {
   const head: { routeRunStopId: string | null } | null = await tx.order.findFirst({
     where: { id: orderId },
@@ -88,7 +90,7 @@ export async function completeOfficeEvidencedLines(
   const completed: OfficeCompletedLine[] = [];
   for (const li of lines) {
     const e = byLine.get(li.id);
-    if (!e?.office) continue;
+    if (!e?.office || (only && !only.has(li.id))) continue;
     const remainder = r3(Number(li.qty) - e.sum);
     if (remainder <= EPS) continue;
     const to = r3(e.sum + remainder);
