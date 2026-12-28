@@ -34,7 +34,7 @@ const failureCopy = (err: unknown) => {
   if (status >= 500)
     return "We don't know yet whether the goods went back. Press again: they go back only once.";
   return status === 409
-    ? "This sale changed, so your press did nothing. Check it again."
+    ? "The sale or its stock changed, so your press did nothing. Check it again."
     : genericToastCopy(err);
 };
 
@@ -84,6 +84,7 @@ export function GoodsStillOutSign({
         id: invoiceId,
         reason: "Goods put back in stock after the invoice was voided",
         shippedLines: goods.lines.map(({ orderItemId }) => ({ orderItemId, answer: "CAME_BACK" })),
+        seen: goods.seen,
       });
       toast({
         title: "Goods are back in stock",
@@ -161,8 +162,14 @@ export function GoodsStillOutSign({
             .map((s, i) => (
               <p key={i}>
                 {s.name}: stock goes from {s.from} to {s.to}.
+                {s.cameIn
+                  ? ` Since this sale, ${s.cameIn} came in on a supplier bill, purchase order or return.`
+                  : null}
               </p>
             ))}
+          {goods.stock.some((s) => s.cameIn) ? (
+            <p>If those are the same goods, don&apos;t put them back again.</p>
+          ) : null}
         </div>
       </ConfirmDialog>
     </div>

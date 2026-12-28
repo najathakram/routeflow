@@ -42,6 +42,7 @@ const goodsOf = (over: Partial<GoodsStillOut> = {}): GoodsStillOut => ({
   driver: false,
   added: [],
   stock: [stockOf(90)],
+  seen: 0,
   lines: [line("Widget", 10)],
   ...over,
 });
@@ -137,6 +138,7 @@ describe("GoodsStillOutSign", () => {
           { orderItemId: "oi-Widget", answer: "CAME_BACK" },
           { orderItemId: "oi-Kept", answer: "CAME_BACK" },
         ],
+        seen: 0,
       },
     ]);
     expect(button()).toBeDisabled(); // until the page has read the invoice again
@@ -158,7 +160,9 @@ describe("GoodsStillOutSign", () => {
     const reads = sign();
     await press();
     expect(
-      await screen.findByText("This sale changed, so your press did nothing. Check it again."),
+      await screen.findByText(
+        "The sale or its stock changed, so your press did nothing. Check it again.",
+      ),
     ).toBeInTheDocument();
     expect(reads).toHaveBeenCalledWith({ queryKey: ["invoices", "inv-1"] });
   });
@@ -256,6 +260,23 @@ describe("GoodsStillOutSign", () => {
     ]);
   });
 
+  it("W-15 goods that came in on paper: named in the question only", async () => {
+    sign({
+      stock: [
+        { ...stockOf(100), cameIn: 10 },
+        { name: "Acme Gadget", from: 95, to: 100 },
+      ],
+    });
+    expect(screen.getByRole("status")).not.toHaveTextContent("came in");
+    expect(button()).not.toHaveClass(...secondary);
+    const lines = [...(await open()).querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines.slice(-3)).toEqual([
+      "Acme Gadget: stock goes from 95 to 100.",
+      "Acme Widget: stock goes from 100 to 110. Since this sale, 10 came in on a supplier bill, purchase order or return.",
+      "If those are the same goods, don't put them back again.",
+    ]);
+  });
+
   it("W-8 nothing added by hand: the button is the filled one", () => {
     sign();
     expect(button()).not.toHaveClass(...secondary);
@@ -280,8 +301,8 @@ const Page = () => {
   ) : null;
 };
 describe("the question opens on a fresh read", () => {
-  const answer = (from: number) => ({
-    data: { goodsStillOut: goodsOf({ stock: [stockOf(from)] }) },
+  const answer = (from: number, seen = 0) => ({
+    data: { goodsStillOut: goodsOf({ stock: [stockOf(from)], seen }) },
   });
   const appWide = jest.fn(); // the toast of the app's own error handler
   beforeEach(() => appWide.mockReset());
@@ -356,6 +377,16 @@ describe("the question opens on a fresh read", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("W-16 the press carries what its own question had seen, not the page's older read", async () => {
+    post.mockResolvedValue({ data: {} });
+    const read = await page();
+    read.arrive(answer(100, 3));
+    get.mockResolvedValue(answer(100, 3));
+    await press();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toMatchObject({ seen: 3 });
+  });
+
   it("W-14 a READ_ONLY read the app already told: the sign says nothing more", async () => {
     const read = await page();
     fireEvent.click(button());
@@ -368,8 +399,12 @@ describe("the question opens on a fresh read", () => {
   it.each([
     ["a lost answer", new Error("Network Error"), /^We don't know yet whether the goods went back/],
     ["busy", refusal(503, "LOCK_UNAVAILABLE"), /^We don't know yet whether the goods went back/],
-    ["a sale that changed", refusal(409), /^This sale changed, so your press did nothing/],
-  ])("W-15 %s on the put back: one message", async (_name, err, text) => {
+    [
+      "a sale that changed",
+      refusal(409),
+      /^The sale or its stock changed, so your press did nothing/,
+    ],
+  ])("W-17 %s on the put back: one message", async (_name, err, text) => {
     const read = await page();
     read.arrive(answer(90));
     get.mockResolvedValue(answer(90)); // a 409 reads the page again

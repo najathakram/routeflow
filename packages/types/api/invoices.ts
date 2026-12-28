@@ -163,8 +163,10 @@ export interface GoodsStillOut {
   driver: boolean;
   /** What was added of these goods by hand since the sale (count, correction, restock): maybe the goods themselves. */
   added: Array<{ name: string; pieces: number }>;
-  /** Each product's stock now and after the goods are put back. */
-  stock: Array<{ name: string; from: number; to: number }>;
+  /** Each product's stock now and after the goods are put back; `cameIn`: on a bill, purchase order or return since the sale. */
+  stock: Array<{ name: string; from: number; to: number; cameIn?: number }>;
+  /** How many times somebody moved these goods since the sale; sent back with the press. */
+  seen: number;
   /** `qty` 0: nothing of the line goes back. `boxes` and `pieces` split it on a boxed line, else null. */
   lines: Array<{
     orderItemId: string;
@@ -304,6 +306,8 @@ export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number]
 export interface VoidSaleRequest {
   reason?: string;
   shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+  /** W-3319: `GoodsStillOut.seen` as shown; required on a void invoice. */
+  seen?: number;
   /** W-2588: each confirmed payment becomes customer credit in the same save. */
   takeBack?: boolean;
   /** The invoice's updatedAt as shown; required with `takeBack`. */

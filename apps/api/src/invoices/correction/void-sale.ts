@@ -244,13 +244,18 @@ export async function goodsStillOut(
   if (inv.status !== "VOID" || !inv.orderId) return null;
   const orderId = inv.orderId;
   const { live, order, lines } = await readSale(db, orderId);
-  if (live.length > 0 || order?.status !== OrderStatus.DELIVERED) return null;
+  // W-3346: an order set back keeps what it delivered. With goods left to deliver it is billed at that delivery instead.
+  const setBack =
+    NOT_SHIPPED.includes(order?.status) &&
+    lines.every((l) => !l.productId || Number(l.deliveredQty) >= Number(l.qty));
+  if (live.length > 0 || !(setBack || order?.status === OrderStatus.DELIVERED)) return null;
   const shipped = lines.filter(isShippedLine);
   const out = shipped.filter((l) => unitsBack(l) > 0);
   if (out.length === 0) return null;
-  const productIds = [...new Set(out.map((l) => l.productId as string))];
+  // Every product of the sale: the cancel books back a refused line's too.
+  const productIds = [...new Set(lines.flatMap((l) => l.productId ?? []))];
   const booked = await bookedOutByProduct(db, orderId);
-  if (productIds.some((p) => !booked.get(p))) return null;
+  if (out.some((l) => !booked.get(l.productId as string))) return null;
   const invoices: Array<{ id: string }> = await db.invoice.findMany({
     where: { orderId },
     select: { id: true },
@@ -273,18 +278,21 @@ export async function goodsStillOut(
   const moved: StockMovement[] = await db.stockMovement.findMany({
     where: {
       productId: { in: productIds },
-      type: { in: [MovementType.ADJUSTMENT, MovementType.PURCHASE] },
+      type: { in: [MovementType.ADJUSTMENT, MovementType.PURCHASE, MovementType.RETURN] },
       createdAt: { gt: wentOut.createdAt },
     },
   });
   const counted = moved.filter((m) => m.type === MovementType.ADJUSTMENT);
   if (counted.some((m) => m.createdAt > firstVoid.createdAt)) return null;
   // It may have been these goods or others: the page says what was added by hand, and a loss never hides it.
-  // A supplier bill or a purchase order brings other goods.
   const added = new Map<string, number>();
-  for (const { productId, quantity, receiptLineId, notes } of moved)
-    if (Number(quantity) > 0 && !receiptLineId && !notes?.startsWith(billReceiptNote("")))
-      added.set(productId, Number(((added.get(productId) ?? 0) + Number(quantity)).toFixed(3)));
+  const cameIn = new Map<string, number>(); // on a supplier bill, purchase order or return: named in the question only
+  for (const { productId, quantity, receiptLineId, notes, type } of moved) {
+    if (Number(quantity) <= 0) continue;
+    const paper = receiptLineId || notes?.startsWith(billReceiptNote(""));
+    const sum = paper || type === MovementType.RETURN ? cameIn : added;
+    sum.set(productId, Number(((sum.get(productId) ?? 0) + Number(quantity)).toFixed(3)));
+  }
   try {
     await assertNoCashRefundOfSale(db, orderId);
     await assertNoReturnCreditMemoInTx(db, orderId);
@@ -295,20 +303,27 @@ export async function goodsStillOut(
   }
   const rows = await db.deliveryMutation.findMany({ where: { orderId } });
   const byDriver = basisFromRows(rows.filter((r: any) => evidenceOrigin(r) === "route")).byLineId;
-  const products: Product[] = await db.product.findMany({
-    where: { id: { in: lines.flatMap((l) => l.productId ?? []) } },
-  });
+  const products: Product[] = await db.product.findMany({ where: { id: { in: productIds } } });
+  // The cancel books back every line in full, a short or refused one too: its own sum, in pieces.
+  const goingBack = ({ id, unitsPerBox }: Product) =>
+    bookedPieces(
+      [],
+      lines.filter((l) => l.productId === id),
+      unitsPerBox,
+    ).after;
+  // More than went out: the pack size changed since, so the figure is wrong. Less is right (a line cut after delivery).
+  if (products.some((p) => goingBack(p) > (booked.get(p.id) ?? 0) + 0.0005)) return null;
   const names = new Map(products.map((p) => [p.id, p.name]));
   return {
     orderId,
+    seen: moved.length,
     orderNumber: order.orderNumber ?? null,
     driver: out.some((l) => (byDriver.get(l.id) ?? 0) > 0),
     added: [...added].map(([id, pieces]) => ({ name: names.get(id) ?? "Item", pieces })),
-    // The cancel books back every line in full, a short or refused one too: its own sum, in pieces.
-    stock: products.map(({ id, name, currentStock, unitsPerBox }) => {
-      const all = lines.filter((l) => l.productId === id);
-      const to = Number(currentStock) + bookedPieces([], all, unitsPerBox).after;
-      return { name, from: Number(currentStock), to: Number(to.toFixed(3)) };
+    stock: products.map((p) => {
+      const from = Number(p.currentStock);
+      const to = Number((from + goingBack(p)).toFixed(3));
+      return { name: p.name, from, to, cameIn: cameIn.get(p.id) };
     }),
     lines: shipped.map((l) => {
       const qty = unitsBack(l);
@@ -444,8 +459,10 @@ export async function voidSale(
         // W-3319: a void invoice is taken only for goods it left out, never as the live one of a sale unvoided meanwhile.
         const isVoid = inv.status === "VOID";
         const goods = isVoid && !dto.takeBack ? await goodsStillOut(tx, inv) : null;
-        const live = goods ? [{ id }] : isVoid ? [] : now.live;
-        const judged = judgeVoidSale(id, orderId, live, now.order, now.lines, answers);
+        // Somebody moved these goods since the question was read: its figures are old, so nothing is put back.
+        const live = goods && dto.seen === goods.seen ? [{ id }] : isVoid ? [] : now.live;
+        const order = goods ? { status: OrderStatus.DELIVERED } : now.order; // W-3346: goods out = delivered in full
+        const judged = judgeVoidSale(id, orderId, live, order, now.lines, answers);
         // The figures and the returns are written INSIDE the cancel (its own writer), around its B692 check.
         const cameBackLines = new Map<string, number>();
         const keptLines = new Map<string, number>();
@@ -490,7 +507,7 @@ export async function voidSale(
           cameBackLines,
           keptLines,
           voidSale: record,
-          fromStatuses: judged.delivered ? [OrderStatus.DELIVERED] : NOT_SHIPPED,
+          fromStatuses: judged.delivered ? [now.order.status] : NOT_SHIPPED, // as read: a set-back order too
           keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
         });
         if (key && deps.idempotency)
