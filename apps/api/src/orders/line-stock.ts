@@ -3,14 +3,15 @@
  * line knows its own stock, in pieces, so an edit never compares paper with paper.
  *
  * Plain figures in; moves and the figures of the sentence before Save out. No database, and nothing
- * calls it yet. A book is ONE product and ONE customer, oldest first everywhere.
+ * calls it yet. A book is ONE product and ONE customer, oldest first everywhere. Walk-ins share one
+ * customer record, so a counter sale's book holds that sale and its returns only.
  *
  * "Change" on that sentence is a number X: X pieces as a step with "all", the rest with "stay".
  */
 export interface StockLine {
   id: string;
   saleId: string;
-  /** The order's own figures before the step. Only the caller writes these two. */
+  /** The order's own figures before the save, free pieces too, read anew for every save. */
   billed: number;
   delivered: number;
   /** `outPieces`: off the shelf for this line, before returns. */
@@ -30,6 +31,7 @@ export interface StockLine {
 export type FoundPieces = { pieces: number; at: number; look: string | null };
 export interface StockSale {
   id: string;
+  /** Goods taken off the bill were with the customer. On a part delivery that differs per line. */
   delivered: boolean;
   /** When its first goods left; the order's own day when it has no stock row. */
   firstOutAt: number;
@@ -39,15 +41,24 @@ export interface StockSale {
 /** A received return that still stands. */
 export interface StockReturn {
   id: string;
+  /**
+   * The order that carries it. It may have no line of this product, or not be in the book (a return
+   * without a sale: any word that is no order's id).
+   */
   saleId: string;
   /** Null when it names no line, or one that is gone. */
   lineId: string | null;
   pieces: number;
   restock: boolean;
+  /** When it was received: the time of its stock row; goods not put back have none. */
   at: number;
   /** A typed count came after it. */
   counted: boolean;
-  /** `ReturnItem.alreadyBack`: other lines of the book that some of its pieces count for. */
+  /**
+   * `ReturnItem.alreadyBack`: other lines some of its pieces count for, all in the book. An edit that
+   * makes a line anew renames it here too. A name that is gone counts as none: right for a return on
+   * the same sale, a guess for one on another sale.
+   */
   alreadyBack: { lineId: string; pieces: number }[];
 }
 export interface StockBook {
@@ -61,7 +72,10 @@ export interface StockBook {
   lookMisses: number;
 }
 
-/** "all": every piece of the step moves. "stay": none does. */
+/**
+ * "all": every piece of the step moves. "stay": none does; broken goods returned with "stay" were
+ * still in the stock figure and leave it.
+ */
 type Change = "all" | "stay";
 type Pieces = { lineId: string; pieces: number; change?: Change };
 export type StockStep =
@@ -73,17 +87,32 @@ export type StockStep =
   | { kind: "return"; paper: StockReturn; change?: Change }
   /** `change`: pieces that leave the shelf by the undo; below 0 they come back. */
   | { kind: "undoReturns"; ids: string[]; change?: number }
-  /** Cancel, void with the goods back, counter sale voided. */
+  /** Cancel, void with the goods back, counter sale voided. Not a delete: kept pieces stay out. */
   | { kind: "takeBack"; saleId: string }
   /** Nothing moves: delivered, or a delivered count written back. */
   | { kind: "saveOnly"; saleId: string };
 
+export type StockWhy =
+  | "goods"
+  | "alreadyBack"
+  | "onReturn"
+  | "counted"
+  /** With `marked`: a count didn't find them. */
+  | "stillOut"
+  /** Off the bill, the customer keeps them. */
+  | "kept"
+  /** Kept pieces that are on the bill again. */
+  | "billedAgain"
+  /** Somebody typed another number at "Change". */
+  | "changed";
+
 /**
  * `out` changes the line, `stock` the stock figure. Only `out`: a SALE and an ADJUSTMENT row that
- * cancel out. Neither: no row, only words. `marked`: a row today's code doesn't write.
+ * cancel out. Only `stock`: a return's own row, or a "changed" one without a line. Neither: only
+ * words. `marked`: a row today's code doesn't write.
  */
 export interface StockPart {
-  why: "goods" | "alreadyBack" | "onReturn" | "counted" | "stillOut" | "kept";
+  why: StockWhy;
   pieces: number;
   lineId: string | null;
   out: number;
@@ -99,11 +128,11 @@ type Line = StockLine & { held: number };
 
 const pos = (n: number) => Math.max(0, n);
 const sum = <T>(xs: T[], of: (x: T) => number) => xs.reduce((t, x) => t + of(x), 0);
-/** Pieces have three decimals; the noise of adding them must not become a row. */
-const exact = <T>(value: T): T =>
-  JSON.parse(JSON.stringify(value), (_key, v: unknown) =>
-    typeof v === "number" ? Math.round(v * 1000) / 1000 : v,
-  ) as T;
+/** A copy with every number changed. Inside, all figures are whole thousandths: 0.3 - 0.1 is 0.2. */
+const copy = <T>(value: T, by: (n: number) => number): T =>
+  JSON.parse(JSON.stringify(value), (_, v) => (typeof v === "number" ? by(v) : v)) as T;
+const thousandths = (n: number) => Math.round(n * 1000);
+const asPieces = (n: number) => n / 1000;
 
 function known<T extends { id: string }>(all: T[], id: string): T {
   const one = all.find((x) => x.id === id);
@@ -123,32 +152,35 @@ function takeFound(from: FoundPieces[], max: number, ok = (_: FoundPieces) => tr
 
 class LineStock {
   readonly parts: StockPart[] = [];
-  readonly lines: Line[];
 
-  constructor(
-    readonly book: StockBook,
-    step: StockStep,
-  ) {
-    this.lines = book.lines.map((l) => ({ ...l, held: 0 }));
+  constructor(readonly book: StockBook) {}
+
+  /** `apply` sets `held` before anything reads it. */
+  get lines() {
+    return this.book.lines as Line[];
+  }
+
+  apply(step: StockStep) {
+    const has = (id: string | null) => this.lines.some((l) => l.id === id);
+    for (const r of this.book.returns) {
+      r.alreadyBack = r.alreadyBack.filter((c) => c.pieces && has(c.lineId));
+      if (!has(r.lineId)) r.lineId = null;
+    }
+    for (const l of this.lines) l.held = 0;
     const held = this.lines.map((l) => {
       const cut = step.kind === "cut" && step.lineId === l.id ? step.pieces : 0;
       return Math.min(l.kept, pos(this.outNow(l) - l.billed + cut));
     });
     this.lines.forEach((l, i) => (l.held = held[i]));
-  }
-
-  apply(step: StockStep) {
     if (step.kind === "newLine") return this.newLine(step);
     if (step.kind === "return") return this.takeReturn(step.paper, step.change);
     if (step.kind === "undoReturns") return this.undoReturns(step.ids, step.change);
-    if (step.kind === "saveOnly") return;
-    if (step.kind === "takeBack") {
+    if (step.kind === "takeBack")
       for (const l of this.linesOf(step.saleId)) {
         this.move(l, -pos(this.outNow(l) - l.held), false);
         l.back = l.saidBack = 0;
       }
-      return;
-    }
+    if (!("lineId" in step)) return;
     const l = known(this.lines, step.lineId);
     if (step.kind === "raise") this.raise(l, step.pieces, step.change);
     else if (step.kind === "cut") this.cut(l, step.pieces, step.answer, step.change);
@@ -167,23 +199,24 @@ class LineStock {
   private newLine({ saleId, lineId, pieces, at }: Extract<StockStep, { kind: "newLine" }>) {
     if (!this.book.sales.some((s) => s.id === saleId))
       this.book.sales.push({ id: saleId, delivered: false, firstOutAt: at, usedFound: [] });
-    const stock = { billed: 0, delivered: 0, out: 0, back: 0, saidBack: 0, kept: 0, held: 0 };
+    const stock = { billed: pieces, delivered: 0, out: 0, back: 0, saidBack: 0, kept: 0, held: 0 };
     const l = { id: lineId, saleId, ...stock, missed: 0, missedBefore: 0, ended: 0 };
     this.lines.push(l);
     this.move(l, pieces, false);
   }
 
   private raise(l: Line, left: number, change?: Change) {
+    const cover = pos(Math.min(l.out, l.delivered) - l.billed);
+    l.billed += left;
     const take = (max: number) => {
       const n = Math.min(left, max);
       left -= n;
       return n;
     };
     if (change === "stay") {
-      this.keep(l, -take(l.held)); // billed after all
-      return this.pair(l, left, "kept");
+      this.keep(l, -take(l.held), "billedAgain");
+      return this.pair(l, left, "changed");
     }
-    const cover = pos(Math.min(l.out, l.delivered) - l.billed);
     const again = take(l.back);
     l.back -= again;
     this.move(l, again, true);
@@ -192,7 +225,7 @@ class LineStock {
     l.missed -= missed;
     this.pair(l, missed, "stillOut");
     const kept = Math.min(l.held, cover, left);
-    this.keep(l, -kept);
+    this.keep(l, -kept, "billedAgain");
     // Not cut any more, so the return is of billed goods.
     const onReturn = this.release(l, Math.min(left, cover) - kept);
     this.say(l, take(cover) - kept - onReturn, "stillOut");
@@ -207,7 +240,8 @@ class LineStock {
 
   private cut(l: Line, pieces: number, answer?: "kept" | "back", change?: Change) {
     const sale = known(this.book.sales, l.saleId);
-    if (answer === "kept") return this.keep(l, pieces);
+    l.billed -= pieces;
+    if (answer === "kept") return this.keep(l, pieces, "kept");
     if (answer || !sale.delivered) {
       if (answer) l.saidBack += pieces;
       return this.move(l, -pieces, false);
@@ -215,8 +249,8 @@ class LineStock {
     let back = pieces;
     if (change !== "all") {
       const out = this.outNow(l);
-      const truck = pos(out - l.held - l.billed);
-      back = out - Math.min(out, l.billed - pieces + l.held + truck);
+      const truck = pos(out - l.held - l.billed - pieces);
+      back = out - Math.min(out, l.billed + l.held + truck);
       for (const f of takeFound(this.book.found, back, (x) => x.at > sale.firstOutAt)) {
         back -= f.pieces;
         sale.usedFound.push(f);
@@ -224,7 +258,7 @@ class LineStock {
       }
       back -= this.holdByReturns(l, back, change === "stay" ? -Infinity : sale.firstOutAt);
     }
-    if (change === "stay") return this.keep(l, back);
+    if (change === "stay") return this.keep(l, back, "changed");
     l.back += back;
     this.move(l, -back, true);
   }
@@ -250,21 +284,18 @@ class LineStock {
     const again = Math.min(l.back, pos(l.delivered - this.outNow(l)));
     this.keep(l, again);
     l.back = 0;
-    this.move(l, again, true);
+    this.move(l, again, true, "kept");
   }
 
   private takeReturn(r: StockReturn, change?: Change) {
     const sale = this.linesOf(r.saleId);
-    const line = r.lineId == null ? null : known(this.lines, r.lineId);
+    const line = this.lines.find((l) => l.id === r.lineId);
     const own = line ? [line] : sale;
-    const unnamed = this.unnamed(r.saleId);
-    const out = line
-      ? this.outNow(line)
-      : pos(sum(sale, (l) => l.out - this.returned(l)) - unnamed);
-    const truck = line
-      ? pos(out - line.billed - line.held)
-      : pos(sum(sale, (l) => this.truck(l)) - unnamed);
-    let left = pos(r.pieces - truck);
+    const rest = sale.filter((l) => !own.includes(l));
+    const unnamed = pos(this.unnamed(r.saleId) - sum(rest, this.truck));
+    const out = pos(sum(own, (l) => l.out - this.returned(l)) - unnamed);
+    const truck = pos(sum(own, this.truck) - unnamed);
+    let left = change === "stay" ? r.pieces : pos(r.pieces - truck);
     this.book.returns.push(r);
     this.bookReturn(r, 1);
     const claim = (field: "back" | "saidBack", lines: Line[]) => {
@@ -278,37 +309,35 @@ class LineStock {
     };
     if (change === "all") return;
     const others = this.book.sales.filter((s) => s.id !== r.saleId).reverse();
-    const rest = sale.filter((l) => !own.includes(l));
-    claim("back", [...own, ...rest, ...others.flatMap((s) => this.linesOf(s.id))]);
+    claim("back", [...own, ...sale, ...others.flatMap((s) => this.linesOf(s.id))]);
     // More than is still out: the answer was wrong. Only where the return points.
     if (change || left > out) claim("saidBack", own);
-    if (change) this.move(own[0], left, true, "alreadyBack");
+    if (change) this.move(own[0], left, true, "changed");
   }
 
   private undoReturns(ids: string[], change?: number) {
-    let named: string | null = null;
+    const done = this.parts.length;
+    const last = this.book.returns.find((r) => r.id === ids.at(-1));
+    const named = last?.alreadyBack.at(-1)?.lineId ?? last?.lineId;
+    const l = this.lines.find((x) => (named ? x.id === named : x.saleId === last?.saleId));
     for (const r of ids.map((id) => known(this.book.returns, id)).reverse()) {
-      named ??= r.alreadyBack.at(-1)?.lineId ?? r.lineId ?? this.linesOf(r.saleId)[0].id;
       this.bookReturn(r, -1);
-      for (const c of r.alreadyBack) {
-        this.comesBack(r, [known(this.lines, c.lineId)], c.pieces, () => (c.pieces = 0));
-      }
+      for (const c of r.alreadyBack) this.comesBack(r, [known(this.lines, c.lineId)], c);
       const own = r.lineId == null ? this.linesOf(r.saleId) : [known(this.lines, r.lineId)];
-      this.comesBack(r, own, r.pieces);
+      this.comesBack(r, own, { pieces: r.pieces });
       this.book.returns = this.book.returns.filter((x) => x !== r);
     }
-    if (change == null || !named) return;
-    const l = known(this.lines, named);
-    const n = sum(this.parts, (p) => p.stock) + change;
-    l.back = pos(l.back - n);
-    this.move(l, n, true);
+    if (change == null) return;
+    const n = sum(this.parts.slice(done), (p) => p.stock) + change;
+    if (l) l.back = pos(l.back - n);
+    this.move(l, n, true, "changed");
   }
 
-  /** Out beyond the bill without `n` pieces of the return, and not before: comes back. */
-  private comesBack(r: StockReturn, lines: Line[], n: number, unclaim?: () => void) {
+  /** Out beyond the bill without this part of the return, and not before: comes back. */
+  private comesBack(r: StockReturn, lines: Line[], part: { pieces: number }) {
     const before = lines.map((l) => this.beyondBill(l));
-    unclaim?.();
-    r.pieces -= n;
+    r.pieces -= part.pieces;
+    part.pieces = 0;
     // The customer has the kept ones again, never more than are still out.
     for (const l of lines)
       l.held = Math.max(l.held, Math.min(l.kept, pos(this.outNow(l) - l.billed)));
@@ -374,21 +403,23 @@ class LineStock {
   private beyondBill = (l: Line) =>
     pos(this.outNow(l) - l.billed - l.held - pos(l.out - Math.max(l.billed, l.delivered)));
 
-  private keep(l: Line, n: number) {
+  private keep(l: Line, n: number, why?: StockWhy) {
     l.held += n;
     l.kept += n;
-    this.say(l, Math.abs(n), "kept");
+    if (why) this.say(l, Math.abs(n), why);
   }
-  private move(l: Line, out: number, marked: boolean, why: StockPart["why"] = "goods") {
-    l.out += out;
-    this.parts.push({ why, pieces: Math.abs(out), lineId: l.id, out, stock: -out, marked });
+  /** Without a line (the sale has none of the product) only the stock figure moves. */
+  private move(l: Line | undefined, n: number, marked: boolean, why: StockWhy = "goods") {
+    if (l) l.out += n;
+    const at = { lineId: l?.id ?? null, out: l ? n : 0, stock: -n };
+    this.parts.push({ why, pieces: Math.abs(n), ...at, marked });
   }
-  private pair(l: Line, out: number, why: StockPart["why"], countAt?: number) {
+  private pair(l: Line, out: number, why: StockWhy, countAt?: number) {
     l.out += out;
     const pieces = Math.abs(out);
     this.parts.push({ why, pieces, lineId: l.id, out, stock: 0, marked: true, countAt });
   }
-  private say(l: Line, pieces: number, why: StockPart["why"], returnId?: string) {
+  private say(l: Line, pieces: number, why: StockWhy, returnId?: string) {
     this.parts.push({ why, pieces, lineId: l.id, out: 0, stock: 0, marked: false, returnId });
   }
   private bookReturn({ id: returnId, lineId, pieces, restock }: StockReturn, sign: 1 | -1) {
@@ -397,18 +428,25 @@ class LineStock {
   }
 }
 
-/** What moves, and the book after it. The book given stays as it was. */
-export function moveLineStock(book: StockBook, step: StockStep) {
-  const work = new LineStock(structuredClone(book), step);
-  work.apply(structuredClone(step));
-  if (step.kind === "return") work.endCounts(step.paper.saleId);
-  else if ("saleId" in step) work.endCounts(step.saleId);
-  else if ("lineId" in step) work.endCounts(known(work.lines, step.lineId).saleId);
+/**
+ * What moves, and the book after it. `save` holds EVERY step of one save: what a count said is read
+ * by all of them and ends with the save. The book given stays as it was.
+ */
+export function moveLineStock(book: StockBook, save: StockStep[]) {
+  const work = new LineStock(copy(book, thousandths));
+  // First off, then on: pieces that go from one line to another in one save don't leave the shelf.
+  const isCut = (s: StockStep) => Number(s.kind === "cut");
+  const steps = copy(save, thousandths).sort((a, b) => isCut(b) - isCut(a));
+  for (const s of steps) work.apply(s);
+  for (const s of steps) {
+    if (s.kind === "return") work.endCounts(s.paper.saleId);
+    else if ("saleId" in s) work.endCounts(s.saleId);
+    else if ("lineId" in s) work.endCounts(known(work.lines, s.lineId).saleId);
+  }
   const lines = work.lines.map(({ held: _held, ...l }) => l);
-  const found = work.book.found.filter((f) => f.pieces);
   return {
-    book: exact({ ...work.book, lines, found }),
-    parts: exact(work.parts).filter((p) => p.pieces),
+    book: copy({ ...work.book, lines }, asPieces),
+    parts: copy(work.parts, asPieces).filter((p) => p.pieces),
   };
 }
 
@@ -418,12 +456,11 @@ export function moveLineStock(book: StockBook, step: StockStep) {
  */
 export function countLineStock(
   given: StockBook,
-  { difference, at, look }: { difference: number; at: number; look: string | null },
+  count: { difference: number; at: number; look: string | null },
 ): StockBook {
-  const book = structuredClone(given);
+  const { book, difference, at, look } = copy({ book: given, ...count }, thousandths);
   const newest = [...book.lines].reverse();
-  let missing = pos(-difference);
-  let found = pos(difference);
+  let [missing, found] = [pos(-difference), pos(difference)];
   if (look == null || book.look !== look) {
     book.lookMisses = 0;
     for (const l of newest) {
@@ -432,10 +469,8 @@ export function countLineStock(
     }
   } else {
     // Opposite differences of one look cancel out, as far as no save has used them.
-    missing -= sum(
-      takeFound(book.found, missing, (f) => f.look === look),
-      (f) => f.pieces,
-    );
+    const cancelled = takeFound(book.found, missing, (f) => f.look === look);
+    missing -= sum(cancelled, (f) => f.pieces);
     const seen = Math.min(found, book.lookMisses);
     book.lookMisses -= seen;
     found -= seen;
@@ -458,14 +493,15 @@ export function countLineStock(
   }
   book.lookMisses += missing;
   for (const r of book.returns) r.counted = true;
-  return exact(book);
+  return copy(book, asPieces);
 }
 
 /** The most a return on this sale may still take: what ever left, less what came back on returns. */
-export function returnablePieces(book: StockBook, saleId: string): number {
+export function returnablePieces(given: StockBook, saleId: string): number {
+  const book = copy(given, thousandths);
   const lines = book.lines.filter((l) => l.saleId === saleId);
   const rows = sum(lines, (l) => l.out + l.back);
   const papers = sum(lines, (l) => Math.max(l.billed, l.delivered));
   const returns = book.returns.filter((r) => r.saleId === saleId);
-  return exact(Math.max(rows, papers) - sum(returns, (r) => r.pieces));
+  return asPieces(Math.max(rows, papers) - sum(returns, (r) => r.pieces));
 }

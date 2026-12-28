@@ -11,6 +11,8 @@ import {
 /**
  * W-3466: `moveLineStock` is the ruled model (`test/line-stock-model.js`, class Design) in TypeScript.
  * Every step the model takes, `moveLineStock` takes too, and every figure must be the same.
+ * The model knows one step per save, whole pieces and sales that have the product. The rest is
+ * judged by a plain sum, in the last block.
  */
 const emptyBook = (): StockBook => ({
   lines: [],
@@ -73,6 +75,39 @@ function stepOf(e: any, p: any, at: number): StockStep {
     default:
       return { kind: "saveOnly", saleId };
   }
+}
+
+/** Each kind of step has its own reasons, and a row today's code doesn't write is marked. */
+const reasons: Record<StockStep["kind"], StockPart["why"][]> = {
+  newLine: ["goods"],
+  raise: ["goods", "stillOut", "billedAgain", "onReturn", "counted", "changed"],
+  cut: ["goods", "kept", "counted", "onReturn", "changed"],
+  neverLeft: ["goods", "alreadyBack", "onReturn"],
+  customerHas: ["kept", "onReturn"],
+  return: ["goods", "alreadyBack", "changed"],
+  undoReturns: ["goods", "changed"],
+  takeBack: ["goods"],
+  saveOnly: [],
+};
+function wrongWords(step: StockStep, was: StockBook, now: StockBook, parts: StockPart[]) {
+  const backOf = (b: StockBook) => total(b.lines, (l) => l.back);
+  const again = step.kind === "raise" ? backOf(was) - backOf(now) : 0;
+  const marked = parts.filter((p) => p.marked && p.why === "goods");
+  if (again && total(marked, (p) => p.pieces) !== again) return parts;
+  return parts.filter((p) => {
+    const paper = p.why === "goods" && p.returnId != null;
+    if (!reasons[step.kind].includes(p.why)) return true;
+    if ((p.why === "counted") !== (p.countAt != null)) return true;
+    if ((p.why === "onReturn" || paper) !== (p.returnId != null)) return true;
+    if (p.why === "onReturn" && !was.returns.some((r) => r.id === p.returnId)) return true;
+    if (paper || (!p.out && !p.stock)) return p.marked;
+    if (p.why !== "goods" || step.kind === "undoReturns") return !p.marked;
+    if (step.kind === "raise") return p.marked && !again;
+    if (step.kind !== "cut") return p.marked;
+    const saleId = was.lines.find((l) => l.id === step.lineId)?.saleId;
+    const delivered = was.sales.some((x) => x.id === saleId && x.delivered);
+    return p.marked !== (!step.answer && delivered);
+  });
 }
 
 const total = (xs: any[], f: (x: any) => number) => xs.reduce((t, x) => t + f(x), 0);
@@ -164,7 +199,9 @@ beforeAll(() => {
     } else if (e.k === "adjust") {
       ours.stock += e.a;
     } else {
-      const moved = moveLineStock(book, stepOf(e, p, ours.at));
+      const step = stepOf(e, p, ours.at);
+      const moved = moveLineStock(book, [step]);
+      same(wrongWords(step, book, moved.book, moved.parts), [], ours.steps);
       ours.book = moved.book;
       ours.stock += total(moved.parts, (x) => x.stock);
       same(
@@ -208,7 +245,7 @@ describe("moveLineStock against the ruled model", () => {
     // The same save once more moves nothing.
     const again = withPapers(w.d.ours.book, w);
     for (const s of again.sales) {
-      expect(moveLineStock(again, { kind: "saveOnly", saleId: s.id }).parts).toEqual([]);
+      expect(moveLineStock(again, [{ kind: "saveOnly", saleId: s.id }]).parts).toEqual([]);
     }
   });
 
@@ -240,32 +277,29 @@ describe("moveLineStock against the ruled model", () => {
   });
 });
 
-describe("the figures of the sentence before Save", () => {
-  let at = 0;
-  const sold = (book: StockBook, saleId: string, lineId: string, pieces: number) => {
-    const next = moveLineStock(book, { kind: "newLine", saleId, lineId, pieces, at: ++at }).book;
-    return bill(next, lineId, pieces, pieces);
-  };
-  const bill = (
-    book: StockBook,
-    lineId: string,
-    billed: number,
-    delivered?: number,
-  ): StockBook => ({
-    ...book,
-    lines: book.lines.map((l) =>
-      l.id === lineId ? { ...l, billed, delivered: delivered ?? l.delivered } : l,
-    ),
-    sales: book.sales.map((s) => ({ ...s, delivered: true })),
-  });
-  const back = (id: string, saleId: string, lineId: string, pieces: number): StockStep => ({
-    kind: "return",
-    paper: { id, saleId, lineId, pieces, restock: true, at: ++at, counted: false, alreadyBack: [] },
-  });
-  const stock = (parts: StockPart[]) => total(parts, (p) => p.stock);
+/** A save of one step. */
+const one = (book: StockBook, step: StockStep) => moveLineStock(book, [step]);
+let at = 0;
+const sold = (book: StockBook, saleId: string, lineId: string, pieces: number) => {
+  const next = one(book, { kind: "newLine", saleId, lineId, pieces, at: ++at }).book;
+  return bill(next, lineId, pieces, pieces);
+};
+const bill = (book: StockBook, lineId: string, billed: number, delivered?: number): StockBook => ({
+  ...book,
+  lines: book.lines.map((l) =>
+    l.id === lineId ? { ...l, billed, delivered: delivered ?? l.delivered } : l,
+  ),
+  sales: book.sales.map((s) => ({ ...s, delivered: true })),
+});
+const back = (id: string, saleId: string, lineId: string, pieces: number): StockStep => ({
+  kind: "return",
+  paper: { id, saleId, lineId, pieces, restock: true, at: ++at, counted: false, alreadyBack: [] },
+});
+const stock = (parts: StockPart[]) => total(parts, (p) => p.stock);
 
+describe("the figures of the sentence before Save", () => {
   it("10 cut to 7: 3 go back to stock, a row today doesn't write", () => {
-    const { parts } = moveLineStock(sold(emptyBook(), "1", "A", 10), {
+    const { parts } = one(sold(emptyBook(), "1", "A", 10), {
       kind: "cut",
       lineId: "A",
       pieces: 3,
@@ -276,12 +310,12 @@ describe("the figures of the sentence before Save", () => {
   });
 
   it("the same 3 returned: they are already back, the return's row and one that takes them out", () => {
-    const cut = moveLineStock(sold(emptyBook(), "1", "A", 10), {
+    const cut = one(sold(emptyBook(), "1", "A", 10), {
       kind: "cut",
       lineId: "A",
       pieces: 3,
     });
-    const { parts, book } = moveLineStock(bill(cut.book, "A", 7), back("r", "1", "A", 3));
+    const { parts, book } = one(bill(cut.book, "A", 7), back("r", "1", "A", 3));
     expect(parts).toEqual([
       { why: "goods", pieces: 3, lineId: "A", out: 0, stock: 3, marked: false, returnId: "r" },
       { why: "alreadyBack", pieces: 3, lineId: "A", out: 3, stock: -3, marked: true },
@@ -291,8 +325,8 @@ describe("the figures of the sentence before Save", () => {
 
   it("3 came back on order 2, then order 1 is cut by 3: the return is named, nothing moves", () => {
     const two = sold(sold(emptyBook(), "1", "A", 10), "2", "B", 10);
-    const { book } = moveLineStock(two, back("r", "2", "B", 3));
-    const { parts } = moveLineStock(book, { kind: "cut", lineId: "A", pieces: 3 });
+    const { book } = one(two, back("r", "2", "B", 3));
+    const { parts } = one(book, { kind: "cut", lineId: "A", pieces: 3 });
     expect(parts).toEqual([
       { why: "onReturn", pieces: 3, lineId: "A", out: 0, stock: 0, marked: false, returnId: "r" },
     ]);
@@ -304,7 +338,7 @@ describe("the figures of the sentence before Save", () => {
       at: 500,
       look: null,
     });
-    const { parts } = moveLineStock(counted, { kind: "cut", lineId: "A", pieces: 3 });
+    const { parts } = one(counted, { kind: "cut", lineId: "A", pieces: 3 });
     expect(parts).toEqual([
       { why: "counted", pieces: 2, lineId: "A", out: -2, stock: 0, marked: true, countAt: 500 },
       { why: "goods", pieces: 1, lineId: "A", out: -1, stock: 1, marked: true },
@@ -321,22 +355,22 @@ describe("the figures of the sentence before Save", () => {
         pieces,
         change,
       });
-      const one = moveLineStock(book, cut(x, "all"));
-      const two = moveLineStock(bill(one.book, "A", 10 - x), cut(3 - x, "stay"));
-      expect(stock([...one.parts, ...two.parts])).toBe(x);
+      const first = one(book, cut(x, "all"));
+      const two = one(bill(first.book, "A", 10 - x), cut(3 - x, "stay"));
+      expect(stock([...first.parts, ...two.parts])).toBe(x);
 
       const seven = bill(two.book, "A", 7);
       const up = { kind: "raise", lineId: "A" } as const;
-      const three = moveLineStock(seven, { ...up, pieces: x, change: "all" });
-      const four = moveLineStock(bill(three.book, "A", 7 + x), {
+      const three = one(seven, { ...up, pieces: x, change: "all" });
+      const four = one(bill(three.book, "A", 7 + x), {
         ...up,
         pieces: 3 - x,
         change: "stay",
       });
       expect(stock([...three.parts, ...four.parts])).toBe(0 - x);
 
-      const five = moveLineStock(seven, { ...back("x", "1", "A", x), change: "all" } as StockStep);
-      const six = moveLineStock(five.book, {
+      const five = one(seven, { ...back("x", "1", "A", x), change: "all" } as StockStep);
+      const six = one(five.book, {
         ...back("y", "1", "A", 3 - x),
         change: "stay",
       } as StockStep);
@@ -348,25 +382,265 @@ describe("the figures of the sentence before Save", () => {
     let book = sold(emptyBook(), "1", "A", 0.3);
     const parts: StockPart[] = [];
     for (const left of [0.2, 0.1, 0]) {
-      const moved = moveLineStock(book, { kind: "cut", lineId: "A", pieces: 0.1 });
+      const moved = one(book, { kind: "cut", lineId: "A", pieces: 0.1 });
       book = bill(moved.book, "A", left);
       parts.push(...moved.parts);
     }
     expect(parts.map((p) => p.stock)).toEqual([0.1, 0.1, 0.1]);
     expect(book.lines[0]).toMatchObject({ out: 0, back: 0.3 });
-    expect(moveLineStock(book, { kind: "takeBack", saleId: "1" }).parts).toEqual([]);
+    expect(one(book, { kind: "takeBack", saleId: "1" }).parts).toEqual([]);
   });
 
   it("Customer has them: never more with the customer than was delivered", () => {
     const book = bill(sold(emptyBook(), "1", "A", 9), "A", 7, 10);
     book.lines[0].back = 3;
-    const { parts, book: after } = moveLineStock(book, { kind: "customerHas", lineId: "A" });
+    const { parts, book: after } = one(book, { kind: "customerHas", lineId: "A" });
     expect(stock(parts)).toBe(-1);
     expect(after.lines[0]).toMatchObject({ out: 10, back: 0, kept: 1 });
   });
 
   it("a line that isn't in the book is a mistake of the caller, not a move", () => {
     const step: StockStep = { kind: "cut", lineId: "gone", pieces: 1 };
-    expect(() => moveLineStock(emptyBook(), step)).toThrow("gone is not in the book");
+    expect(() => one(emptyBook(), step)).toThrow("gone is not in the book");
+  });
+
+  it("every reason and mark, by hand", () => {
+    const of = (book: StockBook, step: StockStep) =>
+      one(book, step).parts.map((p) => [p.why, p.out, p.stock, p.marked]);
+    const ten = sold(emptyBook(), "1", "A", 10);
+    const three = { lineId: "A", pieces: 3 };
+    const less = { kind: "cut", ...three } as const;
+    const more = { kind: "raise", ...three } as const;
+    const off = one(ten, less).book;
+    expect(of(off, more)).toEqual([["goods", 3, -3, true]]); // the earlier cut goes out again
+    expect(of(off, { ...more, change: "stay" })).toEqual([["changed", 3, 0, true]]);
+    expect(of(off, { kind: "customerHas", lineId: "A" })).toEqual([["kept", 3, -3, true]]);
+    expect(of(off, { kind: "neverLeft", lineId: "A" })).toEqual([["alreadyBack", 0, 0, false]]);
+    const missed = countLineStock(off, { difference: -3, at: 9, look: null });
+    expect(of(missed, more)).toEqual([["stillOut", 3, 0, true]]);
+    const returned = one(off, back("r", "1", "A", 3)).book;
+    expect(of(returned, { kind: "undoReturns", ids: ["r"] })).toEqual([
+      ["goods", 0, -3, false],
+      ["goods", -3, 3, true],
+    ]);
+    expect(of(ten, { ...less, change: "stay" })).toEqual([["changed", 0, 0, false]]);
+    expect(of(ten, { ...less, answer: "back" })).toEqual([["goods", -3, 3, false]]);
+    expect(of(ten, { ...less, answer: "kept" })).toEqual([["kept", 0, 0, false]]);
+    const keeps = one(ten, { ...less, answer: "kept" }).book;
+    expect(of(keeps, more)).toEqual([["billedAgain", 0, 0, false]]);
+    expect(of(ten, more)).toEqual([["goods", 3, -3, false]]);
+    expect(of(ten, { kind: "takeBack", saleId: "1" })).toEqual([["goods", -10, 10, false]]);
+  });
+});
+
+describe("what the model doesn't play: several steps in a save, returns without a line, tenths", () => {
+  const cut = (lineId: string, pieces: number): StockStep => ({ kind: "cut", lineId, pieces });
+  const raise = (lineId: string, pieces: number): StockStep => ({ kind: "raise", lineId, pieces });
+  const returned = (id: string, pieces: number, more: object = {}): StockStep => ({
+    kind: "return",
+    paper: { ...(back(id, "none", "A", pieces) as any).paper, lineId: null, ...more },
+  });
+  const undo = (id: string, change?: number): StockStep => ({
+    kind: "undoReturns",
+    ids: [id],
+    change,
+  });
+  const round = (n: number) => Math.round(n * 1000) / 1000 + 0;
+  /** Plays saves; a number is a count with that difference. Everything billed is out at the start. */
+  function play(start: StockBook, saves: (StockStep[] | number)[]) {
+    let book = start;
+    let now = 0 - total(book.lines, (l) => l.out);
+    for (const save of saves) {
+      if (typeof save === "number") {
+        book = countLineStock(book, { difference: save, at: ++at, look: null });
+        now += save;
+      } else {
+        const moved = moveLineStock(book, save);
+        book = moved.book;
+        now += stock(moved.parts);
+      }
+    }
+    return round(now);
+  }
+  const two = (a: number, b: number) => sold(sold(emptyBook(), "1", "A", a), "1", "B", b);
+
+  it.each([
+    ["A", "B"],
+    ["B", "A"],
+  ])(
+    "both lines cut to 7, a count misses the 6, one save puts both back, %s first: 20 out",
+    (x, y) => {
+      const saves = [[cut("A", 3)], [cut("B", 3)], -6, [raise(x, 3), raise(y, 3)]];
+      expect(play(two(10, 10), saves)).toBe(-20);
+    },
+  );
+
+  it("A back to 10 and B from 5 to 4 in one save: 14 out in both orders", () => {
+    const before = [[cut("A", 3)], -3];
+    expect(play(two(10, 5), [...before, [raise("A", 3), cut("B", 1)]])).toBe(-14);
+    expect(play(two(10, 5), [...before, [cut("B", 1), raise("A", 3)]])).toBe(-14);
+  });
+
+  it.each(["2", "none"])("a return on sale %s, without a line of the product", (saleId) => {
+    const base = sold(emptyBook(), "1", "A", 10);
+    const book =
+      saleId === "2" ? { ...base, sales: [...base.sales, { ...base.sales[0], id: "2" }] } : base;
+    const paper = returned("r", 3, { saleId });
+    expect(play(book, [[paper]])).toBe(-7);
+    expect(play(book, [[paper], [undo("r")]])).toBe(-10);
+    expect(play(book, [[paper], [undo("r", 1)]])).toBe(-8);
+    expect(play(book, [[{ ...paper, change: "stay" } as StockStep]])).toBe(-10);
+    expect(one(book, { kind: "undoReturns", ids: [] }).parts).toEqual([]);
+  });
+
+  it("an undo with Change books on the return's own line once no other line needs it", () => {
+    const three = one(two(10, 10), back("r", "1", "B", 3)).book;
+    const named = one(three, cut("A", 3)).book;
+    expect(named.returns[0].alreadyBack).toEqual([{ lineId: "A", pieces: 3 }]);
+    const { parts } = one(one(named, raise("A", 3)).book, undo("r", 0));
+    expect(parts.filter((x) => x.why === "changed").map((x) => x.lineId)).toEqual(["B"]);
+    expect(stock(parts)).toBe(0);
+  });
+
+  it("an undo with Change 0 beside 2 more on a line: only the 2 go out", () => {
+    const start = one(two(10, 10), returned("r", 3)).book;
+    expect(stock(moveLineStock(start, [raise("A", 2), undo("r", 0)]).parts)).toBe(-2);
+  });
+
+  it("the line was made new after its return: undo and line off don't throw", () => {
+    const off = bill(one(sold(emptyBook(), "1", "A", 10), cut("A", 3)).book, "A", 7);
+    const { book } = one(off, back("r", "1", "A", 3)); // 7 out
+    const anew = { ...book, lines: book.lines.map((l) => ({ ...l, id: "new" })) };
+    expect(stock(one(anew, undo("r")).parts)).toBe(0);
+    expect(stock(one(anew, cut("new", 7)).parts)).toBe(7);
+  });
+
+  it("144 loaded, 100 left there, a count adds the 44, their return with Change 0: 100 out", () => {
+    const van = bill(sold(emptyBook(), "1", "A", 144), "A", 100, 100);
+    for (const lineId of ["A", null]) {
+      const paper = returned("r", 44, { saleId: "1", lineId });
+      expect(play(van, [44, [{ ...paper, change: "stay" } as StockStep]])).toBe(-100);
+      expect(play(van, [[paper]])).toBe(-100);
+      for (const x of [0, 10, 44]) {
+        const some = { ...returned("x", x, { saleId: "1", lineId }), change: "all" } as StockStep;
+        const rest = { ...returned("y", 44 - x, { saleId: "1", lineId }), change: "stay" };
+        expect(play(van, [[some, rest as StockStep]])).toBe(x - 144);
+      }
+    }
+  });
+
+  it("in tenths, 34,220 stories: some off, some returned, the rest returned: all is back", () => {
+    const wrong: number[][] = [];
+    let stories = 0;
+    for (let q = 2; q <= 60; q++) {
+      const start = sold(emptyBook(), "1", "A", q / 10);
+      for (let c = 1; c < q; c++)
+        for (let r = 1; r < q - c; r++) {
+          const off = { ...cut("A", c / 10), answer: "back" } as StockStep;
+          const papers = [back("r", "1", "A", r / 10), back("t", "1", "A", (q - c - r) / 10)];
+          const saves = [[off], ...papers.map((x) => [x])];
+          if (play(start, saves) !== 0) wrong.push([q, c, r]);
+          stories++;
+        }
+    }
+    expect([stories, wrong.slice(0, 3)]).toEqual([34220, []]);
+  });
+
+  /** The same dice in every run. */
+  const dice = (seed: number) => (n: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
+
+  // The plain sum: everything sold is out, less what was cut. A return without a line is the same
+  // goods as far as it can be, so the larger of the two came back; it is undone before the next edit,
+  // because after that nobody can tell which goods a cut means.
+  it.each([1, 0.1])("1,000 chains of saves with up to 3 steps, in units of %d", (unit) => {
+    const roll = dice(7);
+    const seen = { several: 0, undone: 0 };
+    for (let chain = 0; chain < 1000; chain++) {
+      const ids = ["A", "B", "C"].slice(0, 1 + roll(3));
+      const sale = Object.fromEntries(ids.map((id) => [id, 1 + roll(9)]));
+      const all = total(Object.values(sale), (x) => x);
+      const billed = { ...sale };
+      const story: StockStep[][] = [];
+      let start = emptyBook();
+      for (const id of ids) start = sold(start, "1", id, sale[id] * unit);
+      const check = (came: number) =>
+        same(play(start, story), round((came - all) * unit), [sale, ...story]);
+      for (let n = 0; n < 2 + roll(5); n++) {
+        const save: StockStep[] = [];
+        for (const id of ids) {
+          const by = roll(sale[id] + 1) - billed[id];
+          if (by) save.push((by < 0 ? cut : raise)(id, Math.abs(by) * unit));
+          billed[id] += by;
+        }
+        if (save.length > 1) seen.several++;
+        story.push(roll(2) ? save : save.reverse());
+        const cuts = all - total(ids, (id) => billed[id]);
+        check(cuts);
+        if (roll(3)) continue;
+        const pieces = 1 + roll(4);
+        story.push([returned(`r${n}`, pieces * unit)]);
+        check(Math.max(cuts, pieces));
+        story.push([undo(`r${n}`)]);
+        check(cuts);
+        seen.undone++;
+      }
+    }
+    expect(Math.min(seen.several, seen.undone)).toBeGreaterThan(750);
+  });
+
+  it("the order of the steps in a save never changes stock, whatever came before", () => {
+    const roll = dice(21);
+    let saves = 0;
+    for (let chain = 0; chain < 1000; chain++) {
+      let book = emptyBook();
+      for (const id of ["A", "B", "C"]) book = sold(book, "1", id, 3 + roll(5));
+      const story: unknown[] = [book.lines.map((l) => l.billed)];
+      for (let n = 0; n < 5; n++) {
+        const what = roll(4);
+        if (what === 0) {
+          const lineId = ["A", "B", "C", null][roll(4)];
+          const step = returned(`r${n}`, 1 + roll(3), { saleId: lineId ? "1" : "none", lineId });
+          story.push(step);
+          book = one(book, step).book;
+        } else if (what === 1) {
+          const count = { difference: roll(7) - 3, at: ++at, look: null };
+          story.push(count);
+          book = countLineStock(book, count);
+        } else {
+          const save = book.lines.flatMap((l) => {
+            const by = roll(8) - l.billed;
+            return by ? [(by < 0 ? cut : raise)(l.id, Math.abs(by))] : [];
+          });
+          story.push(save);
+          const moved = moveLineStock(book, save);
+          same(stock(moveLineStock(book, [...save].reverse()).parts), stock(moved.parts), story);
+          book = moved.book;
+          saves++;
+        }
+      }
+    }
+    expect(saves).toBeGreaterThan(1500);
+  });
+
+  // Every line is cut, none of it came back, a count says so. One save puts back any part of it, in
+  // any order, and cuts another line. Only that line's goods come back.
+  it("2,000 saves after a count that missed the goods", () => {
+    const roll = dice(11);
+    for (let chain = 0; chain < 2000; chain++) {
+      const ids = ["A", "B", "C"].slice(0, 1 + roll(3));
+      const sale = Object.fromEntries([...ids, "Z"].map((id) => [id, 2 + roll(9)]));
+      const off = Object.fromEntries(ids.map((id) => [id, 1 + roll(sale[id])]));
+      let start = emptyBook();
+      for (const id of Object.keys(sale)) start = sold(start, "1", id, sale[id]);
+      const z = roll(sale.Z);
+      const save = ids.map((id) => raise(id, roll(off[id] + 1)));
+      save.splice(roll(save.length + 1), 0, cut("Z", z));
+      const missed = 0 - total(ids, (id) => off[id]);
+      const story = [...ids.map((id) => [cut(id, off[id])]), missed, save];
+      same(play(start, story), z - total(Object.values(sale), (x) => x), [sale, ...story]);
+    }
   });
 });

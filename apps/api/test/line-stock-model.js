@@ -377,6 +377,7 @@ class Design {
           if (r.line != null) this.l[r.line].R += k;
           else this.U[r.sale] += k;
         }
+    for (const r of Object.values(this.rets)) if (!r.off) r.claims = r.claims.filter((c) => c[1]); // an empty claim names no line
     return n;
   }
   settle(w, e, g, press) {
@@ -541,12 +542,12 @@ class Design {
           e.line != null
             ? pos(x.N - this.R(w, e.sale, e.line))
             : pos(sum(sale, (i) => this.l[i].N - this.l[i].R) - this.U[e.sale]);
-        let rest = pos(
-          e.n -
-            (e.line != null
-              ? pos(x.N - this.R(w, e.sale, e.line) - q - x.K)
-              : pos(sum(sale, (i) => this.over(w, i)) - this.U[e.sale])),
-        );
+        // Amended after the panel's run: "Change" to 0 moves none, goods left on the truck neither.
+        const truck =
+          e.line != null
+            ? pos(x.N - this.R(w, e.sale, e.line) - q - x.K)
+            : pos(sum(sale, (i) => this.over(w, i)) - this.U[e.sale]);
+        let rest = p === "stay" ? e.n : pos(e.n - truck);
         const r = (this.rets[e.id] = { ...e, at: ++this.clock, claims: [] });
         if (e.line != null) x.R += e.n;
         else this.U[e.sale] += e.n;
