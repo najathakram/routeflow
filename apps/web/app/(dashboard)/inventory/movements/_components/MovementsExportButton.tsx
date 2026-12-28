@@ -11,6 +11,7 @@ import { exportTailWarning } from "@/lib/csv-export-request";
 export interface MovementsExportFilters {
   productId?: string;
   type?: string;
+  reference?: string;
   from?: string;
   to?: string;
 }
@@ -49,6 +50,7 @@ export function MovementsExportButton({
         params: {
           productId: filters.productId || undefined,
           type: filters.type || undefined,
+          reference: filters.reference || undefined,
           from: filters.from || undefined,
           to: filters.to || undefined,
         },
