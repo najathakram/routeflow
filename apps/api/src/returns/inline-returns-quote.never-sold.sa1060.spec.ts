@@ -93,8 +93,8 @@ describe("SA-1060 PR-2: a never-sold chunk carries no sales tax and is flagged",
     db.returnItem.findMany.mockResolvedValue([]);
   };
 
-  /** The window read filters on `issueDate`; the whole-history read filters on `items.some` and has no date. */
-  const isLifetimeRead = (args: any) => args?.where?.issueDate === undefined;
+  /** The window read filters on `issueDate`; the whole-history read filters on `items.some` and has no date. A read of one sale (W-3198) is neither. */
+  const isLifetimeRead = ({ where }: any) => !where?.issueDate && !where?.orderId;
   const lifetimeReads = () =>
     db.invoice.findMany.mock.calls.filter(([args]: [any]) => isLifetimeRead(args)).length;
 

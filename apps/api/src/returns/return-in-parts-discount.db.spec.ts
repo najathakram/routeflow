@@ -6,6 +6,7 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { ReturnsService } from "./returns.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { ReturnUndoService } from "./return-undo";
+import { loadOrderRefundRoom } from "../credit-notes/line-credit-headroom";
 import { loadAvailableCredit } from "../customers/available-credit";
 import { inlineReturnAmount } from "./inline-return-refund";
 import { InlineReturnsService } from "./inline-returns.service";
@@ -723,6 +724,74 @@ describeDb(
           expect(Math.round(given.reduce((t, n) => t + n * 100, 0))).toBe(3305);
         },
       );
+
+      describe('the last goods by "Record return" over several sales, each a cent short', () => {
+        type Seed = Awaited<ReturnType<typeof h.seed>>;
+        const goods = (a: number, b: number) => [
+          { p: "A", qty: a, price: 5 },
+          { p: "B", qty: b, price: 3 },
+        ];
+        const record = async (s: Seed, step: Step) => {
+          const ret = await h.capture(s, step);
+          await h.refundInline(s, ret.id, "CARD", inlineReturnAmount(ret));
+        };
+        /** Quote, save, store credit: one figure in all three. */
+        const lastAsCredit = async (s: Seed, step: Step, amount: number) => {
+          const before = (await loadAvailableCredit(h.prisma as any, s.customerId)).total;
+          expect(await h.quoteInline(s, step)).toMatchObject({
+            total: amount,
+            headroomRefusal: null,
+          });
+          const { id } = await h.capture(s, step);
+          await h.creditInline(s, id);
+          const ret = await h.prisma.return.findUniqueOrThrow({ where: { id } });
+          const memo = { where: { id: ret.creditNoteId! } };
+          const note = await h.prisma.creditNote.findUniqueOrThrow(memo);
+          expect(Number(note.amount)).toBe(amount);
+          const after = (await loadAvailableCredit(h.prisma as any, s.customerId)).total;
+          expect(r2(after - before)).toBe(amount);
+        };
+        const nothingLeft = async (sales: Seed[]) => {
+          for (const { orderId } of sales)
+            expect((await loadOrderRefundRoom(h.prisma, { orderId }))!.room).toBe(0);
+        };
+
+        it("two sales: 9.15 and 2.56, where the goods come to 9.16 and 2.57", async () => {
+          const bill = { taxRate: 0.0825, card: 999 };
+          const s = await h.seed([{ ...bill, lines: goods(2, 3), discount: 1.14 }]);
+          const other = await h.seed([{ ...bill, lines: goods(4, 4), discount: 6.72 }], s);
+          await record(s, [["B", 2]]);
+          await h.back(other, [["B", 1]], "CARD");
+          await record(s, [["A", 3]]);
+          await record(s, [["A", 1]]);
+          await h.back(s, [["A", 1]], "CARD");
+          await record(s, [["A", 1]]);
+          await lastAsCredit(s, [["B", 4]], 11.71);
+          await nothingLeft([s, other]); // each gave exactly its bill
+        });
+
+        const sales = async (memos: number[]) => {
+          const all: Seed[] = [];
+          for (const cents of memos) {
+            all.push(await h.seed([{ lines: [{ p: "A", qty: 2, price: 5 }], card: 10 }], all[0]));
+            await h.memo(all[all.length - 1], 0, cents);
+          }
+          return all;
+        };
+
+        it("three sales: 9.99 of each", async () => {
+          const all = await sales([0.01, 0.01, 0.01]);
+          await lastAsCredit(all[0], [["A", 6]], 29.97);
+          await nothingLeft(all);
+        });
+
+        it("no sale gives a second cent: two cents short is refused, as on master", async () => {
+          const all = await sales([0.01, 0.02]);
+          await expect(h.capture(all[0], [["A", 4]])).rejects.toMatchObject({
+            response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM", remaining: 9.98 },
+          });
+        });
+      });
 
       it("only staff read the new figures", async () => {
         const { s, id } = await last();

@@ -985,7 +985,7 @@ export class InlineReturnsQuoteService {
       allChunks.push(...chunks);
     }
 
-    // W-3198: refunds of parts round on their own, so the last goods may come to a cent more than is left: they give that cent less
+    // W-3198: refunds of parts round on their own, so the last goods may come to a cent more than their sale has left: they give that cent less
     for (const orderId of new Set(allChunks.map((c) => c.sourceInvoiceItemId && c.sourceOrderId))) {
       const mine = allChunks.filter((c) => c.sourceInvoiceItemId && c.sourceOrderId === orderId);
       const room = (await loadOrderRefundRoom(db, { orderId }))?.room ?? Infinity;
@@ -995,7 +995,6 @@ export class InlineReturnsQuoteService {
       c.subtotal = roundMoney(c.subtotal - over);
       c.unitPrice = roundMoney(c.subtotal / c.pieces);
       productBreakdown[c.productId] = totalChunks(productBreakdown[c.productId].chunks);
-      break; // one cent in one return, never more
     }
     return { ...totalChunks(allChunks), productBreakdown };
   }
