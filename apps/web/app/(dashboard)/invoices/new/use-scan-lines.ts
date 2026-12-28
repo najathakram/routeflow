@@ -1,6 +1,6 @@
 import * as React from "react";
-import { customerTierFor } from "@routeflow/pricing";
-import { pendingScanDecision, type SellLevel } from "@routeflow/pricing";
+import { customerTierFor, pendingScanDecision, type SellLevel } from "@routeflow/pricing";
+import { PRICE_LAYER_FAILED_COPY } from "@/components/PriceLayerNotice";
 import { isShapedLine, UNITS_LOADING_SCAN_MESSAGE } from "@/lib/default-unit-line";
 import { mergeIntoPackLine } from "./invoice-line-unit-adapter";
 import { bumpInvoiceLine } from "../invoice-scan-level";
@@ -21,13 +21,11 @@ function useLatest() {
   };
 }
 
-/**
- * W-3308 / SA-890: once the customer's prices are confirmed, a pack line picked here whose price nobody typed takes the
- * customer's price. A line added while they loaded (`waiting`) also gets its last-price start now.
- */
+/** W-3308 / SA-890: confirmed prices reach each untyped pack line picked here; a `waiting` one gets its start too. */
 export function useScanLines(o: {
   customer: { id: string; pricingTier?: number } | null;
   blockPick: boolean;
+  items: LineItemState[];
   setItems: React.Dispatch<React.SetStateAction<LineItemState[]>>;
   waiting: React.RefObject<Set<string>>;
   picked: React.RefObject<Map<string, any>>;
@@ -42,6 +40,8 @@ export function useScanLines(o: {
   ) => Partial<LineItemState>;
 }) {
   const { customer, blockPick, setItems, waiting } = o;
+  const live = React.useRef(o.items);
+  live.current = o.items;
   function reprice(it: LineItemState, waited = false): LineItemState {
     const product = it.productId ? o.picked.current!.get(it.productId) : undefined;
     if (!customer || !product || it.priceEdited || it.unitLabel) return waited ? { ...it } : it;
@@ -77,7 +77,6 @@ export function useScanLines(o: {
     setItems((prev) => {
       const next = prev.map((it) => {
         const waits = waited.has(it.key);
-        // a typed-over line is priced through what it was
         return it.productId || !it.was
           ? reprice(it, waits)
           : { ...it, was: reprice(it.was, waits) };
@@ -92,6 +91,15 @@ export function useScanLines(o: {
     latest: useLatest(),
     putBack: (key = "") => change(key, lineHeld),
     typeIn: (key: string, text: string) => change(key, (it) => typeOver(it, text)),
+    cleared,
+    has: (key: string) => live.current.some((it) => it.key === key),
+    /** A product not priced here before (a kept draft's line) takes this customer's price. */
+    meet: (key: string, product: any) => {
+      const known = o.picked.current!.has(product.id);
+      o.picked.current!.set(product.id, product);
+      const same = (it: LineItemState) => lineHeld(it).productId === product.id;
+      if (!known) change(key, (it) => (same(it) ? reprice(lineHeld(it)) : it));
+    },
   };
 }
 
@@ -132,9 +140,9 @@ export function draftLines(items: LineItemState[], waiting: Set<string>): LineIt
 /** The line as it was plus one of what was scanned; a unit line is left for the scan field's own add. */
 export function scanAgainWith(o: {
   unitsOn: boolean;
-  toast: (t: { title: string; variant: "info" }) => void;
+  toast: (t: { title: string; variant: "info" | "error" }) => void;
   setItems: (change: (lines: LineItemState[]) => LineItemState[]) => void;
-  add: (product: any, level: SellLevel, opts: { startOnDefaultUnit: boolean }) => void;
+  add: (product: any, level: SellLevel, opts: { startOnDefaultUnit: boolean }) => unknown;
 }) {
   return (was: LineItemState, product: any, level: SellLevel, dflt: boolean) => {
     const shape = { startOnDefaultUnit: was.startOnDefaultUnit, shaped: isShapedLine(was) };
@@ -150,7 +158,7 @@ export function scanAgainWith(o: {
         return it.key === was.key && base.productId === product.id ? oneMore(base) : it;
       }),
     );
-    // a unit line: the scan goes where the scan field would put it
-    if (o.unitsOn && was.unitLabel) o.add(product, level, { startOnDefaultUnit: dflt });
+    if (o.unitsOn && was.unitLabel && o.add(product, level, { startOnDefaultUnit: dflt }) === false)
+      o.toast({ title: PRICE_LAYER_FAILED_COPY, variant: "error" });
   };
 }

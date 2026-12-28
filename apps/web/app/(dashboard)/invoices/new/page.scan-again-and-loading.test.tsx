@@ -82,13 +82,28 @@ jest.mock("@/components/BarcodeScannerButton", () => {
     },
   };
 });
+/** The "New product" window: close it, or create, with the answer held until the test gives it. */
+let mockMade: Promise<unknown> = Promise.resolve({});
 jest.mock("@/components/InlineCreateProductModal", () => ({
-  InlineCreateProductModal: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) =>
-    isOpen
-      ? jest
-          .requireActual("react")
-          .createElement("button", { type: "button", onClick: onClose }, "close new product")
-      : null,
+  InlineCreateProductModal: ({ isOpen, onClose, onCreated }: any) => {
+    const { createElement: el, Fragment } = jest.requireActual("react");
+    const button = (label: string, onClick: () => void) =>
+      el("button", { type: "button", onClick }, label);
+    // as the real window: the answer calls back what was there when Create was pressed
+    const create = () =>
+      void mockMade.then((made) => {
+        onCreated(made);
+        onClose();
+      });
+    return isOpen
+      ? el(
+          Fragment,
+          null,
+          button("close new product", onClose),
+          button("create new product", create),
+        )
+      : null;
+  },
 }));
 
 const CUSTOMERS = [
@@ -144,6 +159,7 @@ const mockGet = jest.fn((url: string): Promise<unknown> => {
     return Promise.resolve({ data: { flags: ["flag.units_v1"] } });
   if (url === "/products/p-s/units" && mockUnits)
     return Promise.resolve(mockUnits).then((data) => ({ data })); // a promise holds the read
+  if (url.endsWith("/units")) return Promise.resolve({ data: [] });
   if (url === "/orders/price-history") return Promise.resolve({ data: mockMemory });
   if (url.endsWith("/price-layer") && mockLayer) return mockLayer;
   // the reads a restore makes to price a kept draft again
@@ -269,6 +285,7 @@ beforeEach(() => {
   mockMemory = {};
   mockLayer = undefined;
   mockCameras.clear();
+  mockMade = Promise.resolve({});
   Element.prototype.scrollIntoView = jest.fn();
 });
 
@@ -874,5 +891,116 @@ describe("guards: unchanged behaviour", () => {
     await type(user, screen.getByLabelText("Qty"), "7");
     expect(await leaveAndRestore(user)).toBe(true);
     expect(await saved(user)).toEqual([["p-a", 3, 7]]);
+  });
+});
+
+const GAMMA = { id: "p-g", name: "Gamma", pricePerUnit: "7.00" };
+/** A Case line of Soda, 2 of them at a typed 33.00. */
+async function twoCases() {
+  mockRole = "OPERATOR";
+  mockUnits = [unit({ price: "33.00" })];
+  const user = await open(SODA_SHARED, "Soda");
+  await settle();
+  await type(user, price(), "33");
+  await wedge(user, SODA_SHARED, bar()); // the second Case
+  await settle();
+  return user;
+}
+const create = async (user: User) =>
+  user.click(await screen.findByRole("button", { name: "create new product" }));
+
+describe("late answers, the new-product window, and a restored line", () => {
+  it("2 Cases, prices cannot be read, own code: the refusal is said, the line stays", async () => {
+    const user = await twoCases();
+    await loading("failed");
+    await settle();
+    const said = () => screen.queryAllByText(/couldn.t load this customer.s prices/i).length;
+    const before = said();
+    await wedge(user, SODA_SHARED, field());
+    await settle();
+    expect(said()).toBeGreaterThan(before);
+    await loading(false);
+    await settle();
+    expect(await saved(user)).toEqual([["p-s", 33, 2]]);
+  });
+
+  it("2 Cases, unknown code, product created, window closed before the answer: 2 x 7.00", async () => {
+    const user = await twoCases();
+    let answer!: (made: unknown) => void;
+    mockMade = new Promise((ok) => (answer = ok));
+    await wedge(user, UNKNOWN, field());
+    await create(user);
+    await closeNewProduct(user);
+    await act(async () => answer(GAMMA));
+    await settle();
+    await draft(user);
+    expect(items()).toEqual([expect.objectContaining({ productId: "p-g", unitPrice: 7, qty: 2 })]);
+    expect(Object.keys(items()[0]).filter((k) => /^(unit|pack|piece|sellBy)/i.test(k))).toEqual([
+      "unitPrice",
+    ]);
+  });
+
+  it.each(["close", "create"])(
+    "the window from a line's field, %s: the cursor is back in the scan field",
+    async (how) => {
+      const user = await open();
+      mockMade = Promise.resolve(GAMMA);
+      await wedge(user, UNKNOWN, field());
+      if (how === "close") await closeNewProduct(user);
+      else await create(user);
+      await settle();
+      expect(bar()).toHaveFocus();
+    },
+  );
+
+  it('"Change" pressed before a line\'s lookup answers: the scan still counts', async () => {
+    const user = await open();
+    const release = held();
+    await wedge(user, A, field());
+    await user.click(screen.getByRole("button", { name: /^change$/i }));
+    await release(ALPHA);
+    await settle();
+    await user.click(await screen.findByRole("button", { name: FEE }));
+    expect(await saved(user)).toEqual([["p-a", 4, 2]]);
+  });
+
+  const own = (id: string, pricingTier: number) => ({
+    [id]: [{ productId: "p-a", pricingTier, product: ALPHA }],
+  });
+  it.each([
+    ["tier price to list", "Acme Two", "Acme Co", {}, undefined, 4],
+    ["list to tier price", "Acme Co", "Acme Two", {}, undefined, 3],
+    [
+      "customer price to the next one's",
+      "Acme Co",
+      "Acme Two",
+      { ...own("cust-1", 2), ...own("cust-2", 1) },
+      undefined,
+      4,
+    ],
+    ["typed price stays", "Acme Two", "Acme Co", {}, "5", 5],
+  ])("restored line, other customer, own code: %s", async (_, was, now, overrides, typed, at) => {
+    mockRole = "OPERATOR"; // a kept draft needs a signed-in user
+    mockOverrides = overrides as typeof mockOverrides;
+    const user = await open(A, "Alpha", FEE, was);
+    if (typed) await type(user, price(), typed);
+    await type(user, screen.getByLabelText("Qty"), "3");
+    expect(await leaveAndRestore(user)).toBe(true);
+    await pick(user, now);
+    await settle();
+    await wedge(user, A, field());
+    expect(await saved(user)).toEqual([["p-a", at, 4]]);
+  });
+
+  it("restored Case line, other customer, own code", async () => {
+    mockRole = "OPERATOR";
+    mockUnits = [unit({ priceTier2: "24.00", price: "30.00" })];
+    const user = await open(SODA_SHARED, "Soda", FEE, "Acme Two");
+    await settle();
+    expect(await leaveAndRestore(user)).toBe(true);
+    await pick(user, "Acme Co");
+    await settle();
+    await wedge(user, SODA_SHARED, field());
+    expect(await saved(user)).toEqual([["p-s", 30, 2]]);
   });
 });
