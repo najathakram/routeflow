@@ -625,6 +625,8 @@ describe("W-3425 a removed line comes back", () => {
       act(() => price(1).focus());
       await remove(user, 0);
       await quiet();
+      fireEvent.pointerDown(bar()); // a finger that lands to scroll takes nothing away
+      await quiet();
       await user.click(bar());
       expect(bar()).toHaveFocus();
       expect(bar()).not.toHaveAttribute("inputmode");

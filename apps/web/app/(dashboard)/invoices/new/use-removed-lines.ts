@@ -39,7 +39,7 @@ export function useRemovedLines(
     leaveField();
     const field = scanField();
     field?.setAttribute("inputmode", "none");
-    field?.addEventListener("pointerdown", leaveField, { once: true });
+    field?.addEventListener("mousedown", leaveField, { once: true });
     field?.addEventListener("blur", () => field.removeAttribute("inputmode"), { once: true });
     toScan(true);
   };
