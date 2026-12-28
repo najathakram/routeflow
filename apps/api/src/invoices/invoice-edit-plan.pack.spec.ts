@@ -61,6 +61,17 @@ describe("W-3345: editing a bill line that was sold as a count", () => {
     expect(line.data).toEqual(edit(sent, row({ unitsPerBox: null })).data);
   });
 
+  it("replaces it only where the order line can follow: otherwise the disagreement is refused as before", () => {
+    const typed = (sold?: number) =>
+      edit(
+        { qty: 7, unitsPerBox: 12 },
+        row({ orderItemId: "oi1" }),
+        new Map(sold ? [["oi1", sold]] : []),
+      );
+    expect(typed(24).data).toMatchObject({ qty: 7, unitsPerBox: 12 });
+    for (const sold of [undefined, 1]) expect(() => typed(sold)).toThrow(/disagrees/);
+  });
+
   it("a size that contradicts itself, a line stored as boxes and a named unit are refused as before", () => {
     expect(() => edit({ ...TWO_OF_12, unitsPerBox: 24 }, row())).toThrow();
     expect(() => edit(TWO_OF_12, row({ qty: 48, boxes: 2, pieces: 0 }))).toThrow(/re-pack/);

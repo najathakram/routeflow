@@ -291,6 +291,7 @@ function recoverChangedPack(
   item: EditPayloadLine,
   row: StoredEditRow,
   productChanged: boolean,
+  sold?: number,
 ): { pack: number | null; boxes: number | null; pieces: number | null; attested?: boolean } {
   const hasSplit = item.boxes != null || item.pieces != null;
   const splitPack = hasSplit
@@ -299,9 +300,11 @@ function recoverChangedPack(
   const explicit = item.unitsPerBox != null && item.unitsPerBox >= 2 ? item.unitsPerBox : null;
   const storedPack = rowOwnPack(row, productChanged);
   const sentPack = splitPack ?? explicit;
-  // W-3345: a line sold as a count only records its pack, so a size a person sends replaces it (audited).
+  // W-3345: a line sold as a count only records its pack, so a size a person sends replaces it (audited), where the
+  // order line (`sold`: its pack at the sale) can follow the bill.
   const soldAsCount = row.boxes == null && row.pieces == null && !row.unitLabel;
-  const replaced = soldAsCount && storedPack != null && sentPack != null && sentPack !== storedPack;
+  const follows = soldAsCount && (row.orderItemId == null || Number(sold) > 1);
+  const replaced = follows && storedPack != null && sentPack != null && sentPack !== storedPack;
   const ownPack = replaced ? null : storedPack;
   if (item.unitsPerBox != null && explicit == null) {
     throw new BadRequestException(
@@ -477,6 +480,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     let unitsPerBox: number | undefined;
     let ownPack: number | null = null;
     let attestedPack: number | undefined;
+    const sold = row?.orderItemId ? ctx.soldPacks?.get(row.orderItemId) : undefined;
     if (row && pieceLeave) {
       // The count is pieces, split at the LIVE pack (what the box path stores too); a count below one box has no
       // split a pack could be recovered from, and the line was never attested, so the pack is set, not audited.
@@ -485,7 +489,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       pieces = split.pieces;
       unitsPerBox = Number(livePack);
     } else if (row) {
-      const r = recoverChangedPack(item, row, productChanged);
+      const r = recoverChangedPack(item, row, productChanged, sold);
       if (r.attested && r.pack != null) attestedPack = r.pack;
       boxes = r.boxes;
       pieces = r.pieces;

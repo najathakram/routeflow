@@ -38,20 +38,21 @@ export async function packAtSaleByProduct(
     where: { id: { in: ids } },
     select: { id: true, unitsPerBox: true },
   });
+  const regulated = items.filter((i) => i.trackedCategoryId);
   const live = products.map((p: any): [string, number] => [p.id, Number(p.unitsPerBox ?? 0)]);
-  return new Map([...live, ...(await soldPacksByOrderLine(db, items))]);
+  return new Map([...live, ...(await soldPacksByOrderLine(db, regulated))]);
 }
 
 type BilledLine = Partial<Record<"productId" | "orderItemId" | "trackedCategoryId", string | null>>;
 /**
- * W-3068: order line id -> the pack that line was sold in (`OrderItem.packAtSale`, 1 = none), for the regulated lines of a
- * bill. A line that never stored one is absent and is taxed as before.
+ * W-3068: order line id -> the pack that line was sold in (`OrderItem.packAtSale`, 1 = none). A line that never stored
+ * one is absent and is counted as before.
  */
 export async function soldPacksByOrderLine(
   db: any,
   items: BilledLine[],
 ): Promise<Map<string, number>> {
-  const ids = items.flatMap((i) => (i.trackedCategoryId && i.orderItemId ? [i.orderItemId] : []));
+  const ids = items.flatMap((i) => (i.orderItemId ? [i.orderItemId] : []));
   if (ids.length === 0) return new Map();
   const lines: any[] =
     (await db.orderItem.findMany({

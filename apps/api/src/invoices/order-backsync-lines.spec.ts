@@ -15,6 +15,15 @@ describe("orderLineShape (SA-203c)", () => {
     expect(orderLineShape(sold, { ...bill, n: 1 })).toMatchObject(want);
     expect(orderLineShape(sold, { ...bill, n: 2, packs: new Set([billed]) })).toMatchObject(want);
   });
+  it.each([
+    ["sold at 24: the bill's 24 again", 24, 24],
+    ["not known: the order line's own, as before", null, 12],
+    ["sold as singles: the order line's own, as before", 1, 12],
+  ])("W-3345: a bill typed at 12, then back at 24, %s", (_name, packAtSale, unitsPerBox) => {
+    const held = { qty: 7, boxes: null, pieces: null, unitsPerBox: 12, packAtSale };
+    const sample = { boxes: null, pieces: null, unitsPerBox: 24 };
+    expect(orderLineShape(held, { qty: 7, sample, n: 1 })).toMatchObject({ unitsPerBox });
+  });
 
   const legacySample = { boxes: 0, pieces: 5, unitsPerBox: null, unitLabel: null };
 
