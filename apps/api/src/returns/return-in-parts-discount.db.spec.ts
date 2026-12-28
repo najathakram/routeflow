@@ -6,6 +6,8 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { ReturnsService } from "./returns.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { ReturnUndoService } from "./return-undo";
+import { loadAvailableCredit } from "../customers/available-credit";
+import { inlineReturnAmount } from "./inline-return-refund";
 import { InlineReturnsService } from "./inline-returns.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { IdempotencyService } from "../common/idempotency.service";
@@ -336,6 +338,19 @@ async function buildHarness() {
         actor(s),
       ),
     ) as Promise<any>;
+  /** What the window shows before the save, with the refusal the credit memo form reads. */
+  const quoteInline = (s: Seed, step: Step) =>
+    inTenant(s, () =>
+      inline.quote(
+        {
+          customerId: s.customerId,
+          preferOrderId: s.orderId,
+          items: step.map(([p, n]) => ({ productId: s.products[p], qty: n, boxes: 0, pieces: n })),
+        } as any,
+        actor(s),
+        "credit-memo",
+      ),
+    ) as Promise<any>;
   const refundInline = (s: Seed, id: string, tender: Tender, expectedAmount: number) =>
     inTenant(s, () => inline.refund(id, { tender, expectedAmount }, actor(s)));
   /** "Give store credit instead"; with `cash`, that much of it in cash. */
@@ -372,6 +387,7 @@ async function buildHarness() {
     memo,
     back,
     capture,
+    quoteInline,
     refundInline,
     creditInline,
     undo,
@@ -668,26 +684,45 @@ describeDb(
         expect(await h.cashOut(s)).toBe(62);
       });
 
-      it('the last goods by "Record return" come to a cent more than is left: that cent less, not refused', async () => {
-        const lines = [
-          { p: "A", qty: 7, price: 5 },
-          { p: "B", qty: 2, price: 4 },
-        ];
-        const s = await h.seed([{ lines, discount: 12.47, taxRate: 0.0825, card: 33.05 }]);
-        const record = async (step: Step) => {
-          const ret = await h.capture(s, step);
-          const parts = [ret.creditSubtotal, ret.creditTax, ret.creditCategoryTax];
-          const amount = r2(parts.reduce((t, n) => t + Number(n), 0));
-          await h.refundInline(s, ret.id, "CARD", amount);
-          return h.given(ret.id);
-        };
-        const given = [await record([["B", 2]]), await record([["A", 1]])];
-        given.push((await h.back(s, [["A", 3]], "CARD")).amount);
-        given.push((await h.back(s, [["A", 2]], "CARD")).amount);
-        given.push(await record([["A", 1]]));
-        expect(given.slice(1)).toEqual([3.84, 11.53, 7.69, 3.84]);
-        expect(r2(given.reduce((t, n) => t + n, 0))).toBe(33.05);
-      });
+      it.each(["CARD", "store credit"])(
+        'the last goods by "Record return" are 3.85 with 3.84 left: 3.84 everywhere, by %s',
+        async (how) => {
+          const lines = [
+            { p: "A", qty: 7, price: 5 },
+            { p: "B", qty: 2, price: 4 },
+          ];
+          const s = await h.seed([{ lines, discount: 12.47, taxRate: 0.0825, card: 33.05 }]);
+          const record = async (step: Step) => {
+            const quote = await h.quoteInline(s, step);
+            const ret = await h.capture(s, step);
+            expect(inlineReturnAmount(ret)).toBe(quote.total);
+            return { quote, ret };
+          };
+          const card = async ({ quote, ret }: Awaited<ReturnType<typeof record>>) => {
+            await h.refundInline(s, ret.id, "CARD", quote.total);
+            return h.given(ret.id);
+          };
+          const given = [
+            await card(await record([["B", 2]])),
+            await card(await record([["A", 1]])),
+          ];
+          given.push((await h.back(s, [["A", 3]], "CARD")).amount);
+          given.push((await h.back(s, [["A", 2]], "CARD")).amount);
+          const last = await record([["A", 1]]);
+          expect(last.quote).toMatchObject({ total: 3.84, headroomRefusal: null });
+          expect(last.quote.productBreakdown[s.products.A].total).toBe(3.84);
+          if (how === "CARD") given.push(await card(last));
+          else {
+            await h.creditInline(s, last.ret.id);
+            const [note] = await h.prisma.creditNote.findMany({ where: { tenantId: s.tenantId } });
+            expect(Number(note.amount)).toBe(3.84);
+            expect((await loadAvailableCredit(h.prisma as any, s.customerId)).total).toBe(3.84);
+            given.push(Number(note.amount));
+          }
+          expect(given.slice(1)).toEqual([3.84, 11.53, 7.69, 3.84]);
+          expect(Math.round(given.reduce((t, n) => t + n * 100, 0))).toBe(3305);
+        },
+      );
 
       it("only staff read the new figures", async () => {
         const { s, id } = await last();

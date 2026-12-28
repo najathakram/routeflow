@@ -990,10 +990,12 @@ export class InlineReturnsQuoteService {
       const mine = allChunks.filter((c) => c.sourceInvoiceItemId && c.sourceOrderId === orderId);
       const room = (await loadOrderRefundRoom(db, { orderId }))?.room ?? Infinity;
       const over = roundMoney(totalChunks(mine).total - room);
-      const c = mine.find((m) => m.subtotal > over);
-      if (!c || over <= 0 || over > 0.01 * mine.length) continue;
+      const c = mine.find((m) => m.subtotal > over && m.priceSource !== "MANUAL");
+      if (!c || over !== 0.01) continue;
       c.subtotal = roundMoney(c.subtotal - over);
+      c.unitPrice = roundMoney(c.subtotal / c.pieces);
       productBreakdown[c.productId] = totalChunks(productBreakdown[c.productId].chunks);
+      break; // one cent in one return, never more
     }
     return { ...totalChunks(allChunks), productBreakdown };
   }
