@@ -53,17 +53,6 @@ describe("W-3289 useRecordPurchase: one Idempotency-Key per open window", () => 
     expect(keyOf(5)).not.toBe(keyOf(0));
   });
 
-  it("W-2: a new key only after the answer that the entry was saved before", async () => {
-    post.mockResolvedValueOnce({ data: { id: "m1", replayed: true } });
-    post.mockResolvedValue({ data: { id: "m2" } });
-    const { result } = renderHook(() => useRecordPurchase(), { wrapper });
-    for (let i = 0; i < 3; i++)
-      await act(async () => void (await result.current.mutateAsync(body)));
-    expect(keyOf(1)).toEqual(expect.any(String));
-    expect(keyOf(1)).not.toBe(keyOf(0));
-    expect(keyOf(2)).toBe(keyOf(1));
-  });
-
   it("W-3: after a lost answer the stock figures are read again", async () => {
     post.mockRejectedValueOnce(lost);
     const reread = jest.spyOn(client, "invalidateQueries");

@@ -439,7 +439,8 @@ export function QuickRestockModal({
               This restock was already saved, so this press added nothing. Stock after it:{" "}
               {inStock(repeat.stockAfter)}. Stock when you pressed again: {inStock(repeat.stockNow)}
               . If someone took your goods out by mistake or counted without them, or if this is a
-              second delivery, press Record restock again to add them. Otherwise, close this window.
+              second delivery, close this window, open it again and enter them once more. Otherwise,
+              just close it.
             </p>
           )}
           <div className={MODAL_FOOTER}>
