@@ -179,6 +179,17 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     expect(await booked(w)).toEqual({ movements: 1, lots: [24], stock: 124, average: "2.5806" });
   }, 60_000);
 
+  it("R-3b: 2 boxes typed at 60.00 for a box of 12, the box now 24: the repeat says the size changed too", async () => {
+    const w = await seedWorld("r3b", { unitsPerBox: 24 });
+    const key = randomUUID();
+    const sized = { quantity: undefined, boxes: 2, unitCost: 60, per: "pack", expectedFactor: 12 };
+    const first = await restock(w, sized, key);
+    const second = await restock(w, sized, key);
+    expect(await booked(w)).toEqual({ movements: 1, lots: [24], stock: 124, average: "2.5806" });
+    expect(asJson(first).sizeChanged).toBe(true);
+    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 124 });
+  }, 60_000);
+
   it("R-4: a failed lot write saves nothing and no key; the same key then saves, once", async () => {
     const w = await seedWorld("r4");
     const key = randomUUID();

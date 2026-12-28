@@ -2028,7 +2028,7 @@ export default function OrderDetailPage() {
               {(() => {
                 const items = (order.lineItems ?? []) as any[];
                 const hasRemaining = items.some(
-                  (li) => Number(li.qty) - Number((li as any).invoicedQty ?? 0) > 0.001,
+                  (li: any) => (li.toBill ?? Number(li.qty) - Number(li.invoicedQty ?? 0)) > 0.001,
                 );
                 const hasNoInvoiceYet = !((order as any).invoices?.length > 0);
                 if (!hasRemaining && !hasNoInvoiceYet) return null;

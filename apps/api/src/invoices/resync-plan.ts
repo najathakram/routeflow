@@ -207,6 +207,13 @@ export function planResyncPairs(
   return invoices.map((inv) => ({ draft: inv, lines: linesByInvoice.get(inv.id) ?? [] }));
 }
 
+/** Does this invoice bill other pieces or another amount than its order lines now have? */
+function isBehind({ draft, lines }: { draft: any; lines: any[] }): boolean {
+  const billed = (draft.items ?? []).filter((it: any) => it.orderItemId);
+  const sum = (rows: any[], of: string) => rows.reduce((t, r) => t + Number(r[of]), 0);
+  return ["qty", "subtotal"].some((of) => Math.abs(sum(billed, of) - sum(lines, of)) > 0.005);
+}
+
 /**
  * The reads of a post-delivery re-sync (moved out of `InvoicesService.resyncOrderInvoicesForEdit`, SA-763r
  * P-3, so the overpay judge's projection and the writer plan from ONE read): the order's live invoices
@@ -217,6 +224,7 @@ export function planResyncPairs(
 export async function loadResyncInputs(
   db: any,
   orderId: string,
+  written?: string, // W-3086: leave out this invoice ("": none), and the others that already match
 ): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
@@ -261,8 +269,69 @@ export async function loadResyncInputs(
   const kept = keptFeeLines(invoices, facts);
   const feeIdsOf = (inv: any): string[] =>
     (inv.items ?? []).filter((it: any) => kept(it, inv)).map((it: any) => it.id);
-  const pairs = planResyncPairs(invoices, order.lineItems, invoiceByLine);
+  const pairs = planResyncPairs(invoices, order.lineItems, invoiceByLine).filter(
+    (p) => written === undefined || (p.draft.id !== written && isBehind(p)),
+  );
   return { order, pairs: pairs.map((p) => ({ ...p, feeIds: feeIdsOf(p.draft) })) };
+}
+
+type ResyncInputs = NonNullable<Awaited<ReturnType<typeof loadResyncInputs>>>;
+
+/**
+ * What the re-sync will bill per invoice, for the order edit's judge; null when it can't run. W-2783: with `written` the
+ * invoices the re-sync leaves out stand at their stored total, with the lines a whole re-sync gives them, for the credit floor.
+ */
+export async function planResync(
+  db: any,
+  orderId: string,
+  written: string | undefined,
+  plan: (from: ResyncInputs) => Promise<any[]>,
+): Promise<Array<{
+  invoiceId: string;
+  projectedTotal: number;
+  lines?: any[];
+  given?: number;
+}> | null> {
+  const loaded = await loadResyncInputs(db, orderId, written);
+  if (!loaded) return null;
+  const { pairs } = loaded;
+  const planned = (await plan(loaded)).map((p) => ({
+    invoiceId: p.id,
+    projectedTotal: p.total,
+    lines: p.lines, // B1595: the floor's lines
+    given: p.given,
+  }));
+  const whole = written === undefined ? null : await loadResyncInputs(db, orderId);
+  if (!whole) return planned;
+  const lines = new Map((await plan(whole)).map((p) => [p.id, p.lines]));
+  const left = whole.pairs.filter((w) => !pairs.some((p) => p.draft.id === w.draft.id));
+  return [
+    ...left.map(({ draft }) => ({
+      invoiceId: draft.id,
+      projectedTotal: Number(draft.total),
+      lines: lines.get(draft.id),
+    })),
+    ...planned,
+  ];
+}
+
+/** W-2846: `lines` with what a loose invoice row stands for counted as billed, by the rebuild's own pairing. */
+export async function countStanding<T extends Omit<KeepFacts["lines"][number], "status">>(
+  db: any,
+  orderId: string,
+  lines: ReadonlyArray<T>,
+): Promise<ReadonlyArray<T>> {
+  if (lines.every((l) => l.productId || !l.name)) return lines;
+  const live = await db.invoice.findMany({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    select: { id: true, items: { select: { ...RESYNC_ITEM_SELECT, productId: true } } },
+  });
+  const drafts = live.map((i: ResyncInvoice) => ({ ...i, status: InvoiceStatus.DRAFT }));
+  const rows = new Map([...feeRule(drafts, { lines }, true).standsFor].map(([r, id]) => [id, r]));
+  return lines.map((l) => {
+    const row = rows.get(l.id ?? "");
+    return row ? { ...l, invoicedQty: Number(row.qty) } : l;
+  });
 }
 
 /**

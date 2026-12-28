@@ -54,6 +54,7 @@ import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edi
 import { assertAtStopKeepsCredit, recordAtStopMutation } from "./at-stop-mutation";
 import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
+import { followAtStop, type MergedAtStop, leftInvoice } from "./order-edit-invoice-sync";
 import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
@@ -129,6 +130,7 @@ import {
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
+import { unbilledDiscount } from "../invoices/order-discount-share";
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
 import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
@@ -220,6 +222,7 @@ import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
 import { assertLockedEditLines, assertRevisionCurrent, heldLineOf } from "./locked-edit-guards";
+import { saveNotesAlone, type NotesEdit } from "./note-alone";
 import { denominationGate, guardBuyerEditLineIds, pairEditLines } from "./buyer-edit-lines";
 import * as keep from "./buyer-replace-keep"; // row 497 / 496
 import type { SplitPromoGroup } from "./split-promo-group";
@@ -287,7 +290,6 @@ import { updateStatusWithShipMarker } from "./order-ship-state";
 import { reopenCreditHold } from "./reopen-credit";
 import { assertStopDoneForOfficeDelivered } from "./office-delivered-route-stop";
 import {
-  type DatedHeldLine,
   heldAtBookedFloor,
   markLinesRecreated,
   markSaleDelivered,
@@ -295,6 +297,7 @@ import {
 } from "./delivered-stamp";
 import * as carrierGuard from "./order-carrier-guard";
 import { replayMergeReconcile } from "./replay-merge-reconcile";
+import { noteLineWrites } from "./invoice-owed";
 import {
   throwIfWithCarrier,
   invoicesAtShipment,
@@ -426,8 +429,10 @@ export class OrdersService implements OnApplicationBootstrap {
     return reorderOrderLines({ prisma: this.prisma, closedMessage }, orderId, dto, user);
   }
 
+  saveNotesAlone = (edit: NotesEdit) => saveNotesAlone(this.prisma, edit);
+
   async findAll(query: ListOrdersDto, user: JwtPayload) {
-    return findAllOrdersImpl(this.prisma, query, user);
+    return findAllOrdersImpl(this.prisma, query, user, this.featureConfig);
   }
 
   /** Extracted verbatim to order-find-one.ts (size-ratchet move, SA-1160); thin delegator. */
@@ -2085,6 +2090,7 @@ export class OrdersService implements OnApplicationBootstrap {
       prisma: this.prisma,
       sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
       correction: opts?.correction, // W-1726 PR1b
+      mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
     const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
@@ -2233,7 +2239,7 @@ export class OrdersService implements OnApplicationBootstrap {
         dto.items = dl.reduce(modes, heldItems, dto.items) as typeof dto.items;
         // SA-1149 F1: the ONE booked-floor rule, read once. The per-line floor and the stock settle see the same d (a legacy
         // {q12, d0} on a DELIVERED non-route order reads as {q12, d12}).
-        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems as DatedHeldLine[]);
+        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems);
         const flooredDelivered = new Map(heldFloored.map((h) => [h.id, h.deliveredQty]));
         // B1607: an edit the in-place re-sync will restate (post-delivery, not partly invoiced: the same two facts
         // `judgeEditTail` reads) never reaches a WRITTEN_OFF invoice. Refused here, under the Order lock, before any write.
@@ -3330,7 +3336,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // OUT_FOR_DELIVERY orders too (R1 allows editing them) — a qty
         // increase there means more goods physically went out, symmetric with
         // create()'s decrement at order time.
-        const corrected = await dl.applyCorrections(tx, modes, heldItems); // SA-1506: after the line writes, before the settle
+        const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
         if (order.status !== "DRAFT") {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
@@ -3729,7 +3735,7 @@ export class OrdersService implements OnApplicationBootstrap {
     resolver: JwtPayload,
     reason?: string | null,
     ack?: rGate.Ack,
-  ): Promise<{ merged: true; subtotal: number; tax: number; total: number }> {
+  ): Promise<MergedAtStop> {
     const cr = await this.prisma.forTenant().changeRequest.findUnique({ where: { id: crId } });
     if (!cr) throw new NotFoundException("Change request not found");
     if (cr.status !== ChangeRequestStatus.PENDING) {
@@ -3845,7 +3851,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const creditMode = await this.resolveCreditMode();
     const carrier = await carrierGuard.carrierEditGuard(this, order); // SA-696, read off the tx's connection
 
-    const { subtotal, tax, total, shippingFee } = await this.stockTx(
+    const { subtotal, tax, total, shippingFee, held, left, unbilled } = await this.stockTx(
       "orders.approveChangeRequestAtStop",
       async (tx: any) => {
         // WP1/F2: same in-tx snapshot as updateOrderItems: lock the order row so a concurrent web PATCH of this order serializes behind (or ahead of)
@@ -3899,14 +3905,15 @@ export class OrdersService implements OnApplicationBootstrap {
         // before any mutation. Throws if it carries payments (money never detaches).
         // `lockRows`: the un-send's payment count is read under the same Invoice row lock
         // recordPayment takes, so a payment can't land between that count and the DRAFT flip.
-        await assertDoorReachesInvoices(tx, this.prisma.getTenantId(), order.id); // B1659: before any write
+        const { left, led } = await assertDoorReachesInvoices(tx, this, order.id); // B1659: before any write
+        const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         await this.invoicesService
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
 
-        const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         restrictionPlan?.assertHeld(heldItems);
-        const partsBefore = await readPartLines(tx, order.id); // W-2646
+        const parts = await readPartLines(tx, order.id); // W-2646
+        const unbilled = await unbilledDiscount(tx, order.id); // W-3086
 
         // ── G6 atomic claim: FIRST resolution wins and LOCKS ─────────────────
         const claimed = await tx.changeRequest.updateMany({
@@ -4343,7 +4350,7 @@ export class OrdersService implements OnApplicationBootstrap {
           resolver.role,
           this.invoicesService,
         ); // W-2610
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
+        await assertPartKeepsALine(tx, order.id, parts, resolver.role, led && !parts?.short);
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d
@@ -4358,21 +4365,16 @@ export class OrdersService implements OnApplicationBootstrap {
           "CHANGE_REQUEST",
           cr.note,
         );
-        return { subtotal, tax, total, shippingFee };
+        const by = { orderId: order.id, tenantId: this.prisma.getTenantId(), userId: resolver.sub };
+        const held = await noteLineWrites(tx, by, heldItems); // W-2846
+        return { subtotal, tax, total, shippingFee, held, left, unbilled };
       },
       { timeout: 15_000 },
     );
 
-    // Post-commit: mirror the draft invoice in lockstep. Never a new money formula.
-    const lonePartial = shouldSkipInPlaceResync(order.lineItems); // B1659 R9: partly invoiced; a mirror made short is rebuilt
-    await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
-      basis: "order",
-      shortDraftIsPartial: lonePartial,
-    });
-
-    // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs
-    // (Order lock first, Serializable, retried). The change request is already committed: a settle failure is logged at
-    // ERROR and never fails the door; the issuing send's settle catches up at delivery.
+    await followAtStop(this.invoicesService, order, held, unbilled);
+    // SA-1156 section 0: the door apply re-synced the DRAFT, so run the office edit's credit settle (Order lock first,
+    // Serializable, retried). The request is committed: a settle failure is logged, never fails the door.
     try {
       await this.syncAndSettleOrderCredits(order.id, order.customerId, undefined);
     } catch (err) {
@@ -4381,7 +4383,7 @@ export class OrdersService implements OnApplicationBootstrap {
       );
     }
 
-    return { merged: true, subtotal, tax, total };
+    return { merged: true, subtotal, tax, total, ...leftInvoice(left) };
   }
 
   /**

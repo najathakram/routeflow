@@ -71,7 +71,7 @@ export const packCostAboveRateNote = (
 });
 
 export const boxCostAboveRateNote = (cell: string, rate: unknown): ImportNote => ({
-  text: `Cost per box ${cell} is above the Rate ${money(rate)}.`,
+  text: `A box cost of ${cell} is above the Rate ${money(rate)}.`,
   next: "Check both figures in the file, then import again.",
 });
 
@@ -97,8 +97,8 @@ export const boxCostDividedNote = (
 });
 
 export const boxCostSavedAsNote = (cell: string, piece: number, shows: number): ImportNote => ({
-  text: `Cost per box ${cell} is saved as ${piece} per piece, which shows as ${money(shows)} per box.`,
-  next: "If that box figure is wrong, correct Cost per box or Units Per Box in the file and import again.",
+  text: `A box cost of ${cell} is saved as ${piece} per piece, which shows as ${money(shows)} per box.`,
+  next: "If that box figure is wrong, correct it or Units Per Box in the file and import again.",
 });
 
 export const pieceCostNotUsedNote = (piece: number, used: number): ImportNote => ({

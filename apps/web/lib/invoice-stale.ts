@@ -13,3 +13,10 @@ export function isInvoiceStale(err: unknown): boolean {
     ?.response;
   return res?.status === 409 && res.data?.code === API_ERROR_CODES.INVOICE_STALE;
 }
+
+/** W-3358: a draft's save was stopped because that invoice was changed, sent or voided since. */
+export function isDraftChanged(err: unknown): boolean {
+  const data = (err as any)?.response?.data;
+  const refused = data?.code === API_ERROR_CODES.INVOICE_EDIT_REFUSED && !data.draft;
+  return refused || isInvoiceStale(err);
+}

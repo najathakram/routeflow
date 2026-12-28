@@ -481,10 +481,11 @@ describe("the carry and the settle input leave a CANCELLED line out", () => {
 
   it("heldAtBookedFloor leaves a CANCELLED line's delivered quantity as stored", async () => {
     const db = dbOf();
+    const createdAt = new Date(0);
     const out = await db.prisma.tenantTransaction((tx: any) =>
       heldAtBookedFloor(tx, "o1", [
-        { id: "a", productId: "p1", qty: 10, deliveredQty: 0, status: "PENDING" },
-        { id: "b", productId: "p1", qty: 5, deliveredQty: 0, status: "CANCELLED" },
+        { id: "a", productId: "p1", qty: 10, deliveredQty: 0, status: "PENDING", createdAt },
+        { id: "b", productId: "p1", qty: 5, deliveredQty: 0, status: "CANCELLED", createdAt },
       ]),
     );
     expect(out.map((h) => h.deliveredQty)).toEqual([10, 0]);
@@ -493,7 +494,13 @@ describe("the carry and the settle input leave a CANCELLED line out", () => {
 
 describe("heldAtBookedFloor — the settle input", () => {
   const held = (rows: Array<[string, number, number]>) =>
-    rows.map(([id, qty, deliveredQty]) => ({ id, productId: "p1", qty, deliveredQty }));
+    rows.map(([id, qty, deliveredQty]) => ({
+      id,
+      productId: "p1",
+      qty,
+      deliveredQty,
+      createdAt: new Date(0),
+    }));
   const feed = (db: ReturnType<typeof makeStampDb>, rows: ReturnType<typeof held>) =>
     db.prisma.tenantTransaction((tx: any) => heldAtBookedFloor(tx, "o1", rows));
 

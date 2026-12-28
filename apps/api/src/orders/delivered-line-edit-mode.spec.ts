@@ -262,7 +262,6 @@ describe("deliveredLineEditMode", () => {
         [{ writtenOffInvoiceNumber: "INV-7" }, "WRITTEN_OFF"],
         [{ shipmentBilled: true }, "SHIPMENT_BILLED"],
         [{ onRun: true }, "ON_RUN"],
-        [{ partlyInvoiced: true }, "SPLIT_BILL"],
       ];
       for (const [over, reason] of cases) {
         expect(deliveredLineEditMode(line, led(over))).toMatchObject({ mode: "LOCKED", reason });
@@ -274,6 +273,17 @@ describe("deliveredLineEditMode", () => {
             mode: "LOCKED",
           });
       }
+    });
+
+    it("invoice-led: a part of the order not billed yet locks no line (W-3234); order-led it stays LOCKED SPLIT_BILL", () => {
+      const over = { partlyInvoiced: true };
+      expect(deliveredLineEditMode(line, led(over))).toEqual({ mode: "CORRECT", basis: "OFFICE" });
+      expect(
+        deliveredLineEditMode(line, led({ ...over, invoiceLed: false, orderStatus: "CONFIRMED" })),
+      ).toMatchObject({
+        mode: "LOCKED",
+        reason: "SPLIT_BILL",
+      });
     });
 
     // IF-1S PR 6: rule 2 (UNIT) holds only order-led; on an invoice-led sale a unit line answers exactly what the same

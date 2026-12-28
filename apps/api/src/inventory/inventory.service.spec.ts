@@ -877,6 +877,8 @@ describe("InventoryService", () => {
       expect(result).toEqual({
         updated: 2,
         movementIds: stockHelper.written().map((w) => w.id),
+        rows: [],
+        sizeChanged: [],
       });
       expect(result.movementIds).toHaveLength(2);
       expect(prisma.product.update).toHaveBeenCalledTimes(2);
@@ -1201,14 +1203,24 @@ describe("InventoryService", () => {
         }), // 4 × 1.5 = 6
       ]);
 
+      prisma.productUnit.findMany.mockResolvedValue([
+        { id: "u-inner", productId: "prod-2", label: "Inner", factorToBase: 6, price: D(18) },
+      ] as never);
+
       const result = await service.getValuation();
 
       // W-2135: the bulk Set costs dialog asks boxed products in boxes, so it needs the pack size.
       expect(result.totalValue).toBe(26);
       expect(result.productCount).toBe(3);
       expect(result.missingCostCount).toBe(1);
-      expect(result.missingCostProducts).toEqual([
-        { id: "prod-2", name: "No-cost", unitsPerBox: 12 },
+      // W-3298: and its own sizes, so a row can be entered in any of them.
+      expect(result.missingCostProducts).toMatchObject([
+        {
+          id: "prod-2",
+          name: "No-cost",
+          unitsPerBox: 12,
+          units: [{ id: "u-inner", label: "Inner", factorToBase: 6 }],
+        },
       ]);
     });
 

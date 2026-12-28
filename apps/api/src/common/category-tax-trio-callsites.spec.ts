@@ -74,7 +74,7 @@ const writeCount = (text: string) => (strip(text).match(WRITE) ?? []).length;
 // either side of a `:`). R-1711 PR-1: `copyCategoryTaxSnapshot` is the pricing helper that does exactly that copy
 // (the moved back-sync's create spreads it; before the move the service held `categoryTaxType` elsewhere).
 const TRIO_SIGNAL =
-  /categoryTaxType|categoryTaxSnapshotOf|categoryTaxForLine|copyCategoryTaxSnapshot/;
+  /categoryTaxType|categoryTaxSnapshotOf|categoryTaxForLine|copyCategoryTaxSnapshot|recomputeLineCategoryTaxes/;
 const hasTrioSignal = (text: string) => TRIO_SIGNAL.test(strip(text));
 
 const ALLOWLIST: { file: string; count: number; note: string }[] = [
@@ -127,6 +127,11 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
     file: "invoices/order-backsync.ts",
     count: 2,
     note: "recomputeOrderFromInvoices's 2 occurrences (R-1711 PR-1: moved out of invoices.service.ts) are the documented gap above",
+  },
+  {
+    file: "invoices/order-backsync-lines.ts",
+    count: 1,
+    note: "W-3234: putBackRaise — a raise taken back keeps the line's own stored levy per piece (no derivation, the trio is untouched)",
   },
   { file: "invoices/manual-invoice-lines.ts", count: 1, note: "buildManualInvoiceLines — stamps" },
   {
@@ -184,8 +189,8 @@ describe("category tax trio callsites — every categoryTaxAmount writer enumera
     expect(offenders).toEqual([]);
   });
 
-  it("total categoryTaxAmount writes across apps/api/src is exactly 30", () => {
+  it("total categoryTaxAmount writes across apps/api/src is exactly 31", () => {
     const total = FILES.reduce((n, f) => n + writeCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(30);
+    expect(total).toBe(31);
   });
 });

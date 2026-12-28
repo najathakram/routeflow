@@ -149,6 +149,77 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     expect(store.get("test-tenant:invoiceCreate:k-time")).toMatchObject({ updatedAt: last });
   });
 
+  it.each([
+    ["not saved again", false, false, undefined],
+    ["saved again since", true, false, true],
+    ["create and send: the send itself moved it", true, true, undefined],
+  ])("W-3358: a replay, %s", async (_n, moved, sendIt, flag) => {
+    const write = prisma.invoice.create.getMockImplementation()!;
+    prisma.invoice.create.mockImplementation(async (args: any) => {
+      const row = { ...(await write(args)), updatedAt: new Date("2026-12-28T10:00:00.000Z") };
+      rows.set(row.id, row);
+      return row;
+    });
+    await service.create(body(10, sendIt), undefined, keyed("k-again"));
+    if (moved) rows.get("inv-1").updatedAt = new Date("2026-12-28T10:05:00.000Z");
+    const again: any = await service.create(body(10, sendIt), undefined, keyed("k-again"));
+    expect(again.replayed).toBe(true);
+    expect(again.changedSince).toBe(flag);
+    expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["changed since: nothing is sent, and it says so", true, 1, true],
+    ["not changed: sent, as the version the key made", false, 2, undefined],
+  ])("W-3358: Save and send whose first send failed, %s", async (_n, moved, sends, flag) => {
+    const madeAt = new Date("2026-12-28T10:00:00.000Z");
+    const write = prisma.invoice.create.getMockImplementation()!;
+    prisma.invoice.create.mockImplementation(async (args: any) => {
+      const row = { ...(await write(args)), updatedAt: madeAt };
+      rows.set(row.id, row);
+      return row;
+    });
+    send.mockRejectedValueOnce(new Error("smtp down"));
+    await expect(service.create(body(10, true), undefined, keyed("k-resend"))).rejects.toThrow();
+    if (moved) rows.get("inv-1").updatedAt = new Date("2026-12-28T10:05:00.000Z");
+    const again: any = await service.create(body(10, true), undefined, keyed("k-resend"));
+    expect(send).toHaveBeenCalledTimes(sends);
+    if (!moved) expect(send.mock.calls[1][1]).toMatchObject({ expectedUpdatedAt: madeAt });
+    expect(again).toMatchObject({ id: "inv-1", replayed: true, status: moved ? "DRAFT" : "SENT" });
+    expect(again.changedSince).toBe(flag);
+  });
+
+  it.each([
+    ["sent it first: answered as an invoice already sent", "SENT"],
+    ["did not send it: the stop is told, with the kept draft", "DRAFT"],
+  ])(
+    "W-3358: Save and send pressed again while the first one still runs, which %s",
+    async (_n, status) => {
+      let done!: () => void;
+      const slow = new Promise<void>((r) => (done = r));
+      send.mockImplementationOnce(async (id: string) => {
+        await slow; // the first press is still sending
+        return rows.get(id);
+      });
+      const first = service.create(body(10, true), undefined, keyed("k-twice"));
+      await new Promise((r) => setImmediate(r));
+      send.mockImplementationOnce(async (id: string) => {
+        rows.get(id).status = status; // committed while this one waited for the lock
+        throw new ConflictException({ code: "INVOICE_STALE", message: "changed" });
+      });
+      const again: any = await service
+        .create(body(10, true), undefined, keyed("k-twice"))
+        .catch((e: any) => e.getResponse());
+      done();
+      await first;
+      expect(send).toHaveBeenCalledTimes(2);
+      if (status === "SENT") {
+        expect(again).toMatchObject({ id: "inv-1", status: "SENT", replayed: true });
+        expect(again).not.toHaveProperty("changedSince");
+      } else expect(again).toMatchObject({ code: "INVOICE_STALE", invoiceId: "inv-1" });
+    },
+  );
+
   it("1b. the lock and the check run inside the create transaction, before the write", async () => {
     await service.create(body(), undefined, keyed("k-tx"));
     const lock = idem.acquireLock.mock.invocationCallOrder[0];
@@ -246,7 +317,7 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
 });
 
 describe("IF-1a: the controller threads the Idempotency-Key header", () => {
-  const svc = { create: jest.fn() };
+  const svc = { create: jest.fn(), send: jest.fn() };
   const controller = new InvoicesController(
     svc as never,
     {} as never,
@@ -271,6 +342,15 @@ describe("IF-1a: the controller threads the Idempotency-Key header", () => {
     await call(undefined);
     expect(svc.create.mock.calls[1][2].idempotencyKey).toBeUndefined();
     expect(svc.create.mock.calls[2][2].idempotencyKey).toBeUndefined();
+  });
+
+  it("W-3358: POST /invoices/:id/send passes the version the sender was shown; none stays undefined", () => {
+    (controller.send as any)("inv-1", user, "2026-12-28T10:00:00.000Z");
+    (controller.send as any)("inv-1", user);
+    expect(svc.send.mock.calls).toEqual([
+      ["inv-1", { principal: user, expectedUpdatedAt: "2026-12-28T10:00:00.000Z" }],
+      ["inv-1", { principal: user, expectedUpdatedAt: undefined }],
+    ]);
   });
 
   it("3d. a malformed header is a 400 before the service runs", async () => {

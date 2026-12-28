@@ -22,6 +22,8 @@
  * Accepted, as for the completion (D-42): a lone office partial (line 1 only) cannot be told from a draft a short delivery shrank, so it
  * is rebuilt too; the lines it holds come back at the order quantity.
  */
+import { NOT_RAISED_MARKER } from "./delivered-basis-by-line";
+
 export interface UndoDraftRebuildDeps {
   findOpenOrderDraft: (orderId: string, tx?: any) => Promise<any>;
   /** `onOrder` = true rebuilds on the order basis (the default is the delivered basis). */
@@ -40,7 +42,7 @@ export async function rebuildDraftsAfterUndo(
   for (const orderId of [...new Set(evidence.map((r) => r.orderId))].sort()) {
     if (!(await deps.findOpenOrderDraft(orderId, tx))) continue; // issued invoices are left as they are
     const left =
-      (await tx.deliveryMutation.count({ where: { orderId } })) +
+      (await tx.deliveryMutation.count({ where: { orderId, ...NOT_RAISED_MARKER } })) +
       (await tx.orderItem.count({ where: { orderId, deliveredQty: { gt: 0 } } }));
     await deps.reconcileOrderDeliveredInvoices(orderId, tx, left === 0);
   }

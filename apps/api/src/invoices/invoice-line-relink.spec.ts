@@ -123,6 +123,44 @@ describe("relinkExactPairs (B1659 B-6 to B-9)", () => {
   });
 });
 
+describe("relinkExactPairs after a full list with one product on two lines (W-2667)", () => {
+  const half = { qty: 5, subtotal: 140 };
+  it.each<[string, OL[], II[], string[]]>([
+    [
+      "the line with its own figures",
+      [{ id: "o1", ...half }, { id: "o2" }],
+      [{ id: "i1" }],
+      ["o2"],
+    ],
+    [
+      "none when no line has them",
+      [
+        { id: "o1", ...half },
+        { id: "o2", ...half },
+      ],
+      [{ id: "i1" }],
+      [],
+    ],
+    ["none when both lines have them", [{ id: "o1" }, { id: "o2" }], [{ id: "i1" }], []],
+    [
+      "none when two rows want the same line",
+      [{ id: "o1", ...half }, { id: "o2" }],
+      [{ id: "i1" }, { id: "i2" }],
+      [],
+    ],
+  ])("takes %s", async (_n, orderLines, items, links) => {
+    const w = world(orderLines, items);
+    await relinkExactPairs(w.tx, "ord");
+    expect(w.written()).toEqual([]);
+    await relinkExactPairs(
+      w.tx,
+      "ord",
+      items.map((i) => i.id),
+    );
+    expect(w.written().map(([, to]) => to)).toEqual(links);
+  });
+});
+
 describe("relinkFromNonLiveLines (C1's cancelled-line replacement, B1659)", () => {
   it("replaces a link to a CANCELLED line of the order with its live line, only while the old link still stands", async () => {
     const w = world(

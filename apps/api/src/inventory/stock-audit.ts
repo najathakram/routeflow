@@ -53,6 +53,32 @@ export function stockAdjustedEvent(input: {
 }
 
 /**
+ * W-3428: a typed count that fits what RouteFlow has. This row is its only record: a stock row of 0 pieces would change
+ * cost replays, the dead stock list and what a later undo may do.
+ */
+export async function writeStockCounted(
+  tx: AuditTx,
+  input: {
+    tenantId: string;
+    productId: string;
+    stock: Qty;
+    reason: string;
+    reasonNote?: string | null;
+    performedById: string;
+  },
+): Promise<void> {
+  const { reason, reasonNote = null, stock: stockAfter } = input;
+  await writeAuditEvent(tx, {
+    tenantId: input.tenantId,
+    action: "stock.counted",
+    entity: { type: "Product", id: input.productId },
+    actor: auditActorOf({ sub: input.performedById, role: currentRequestRole() }),
+    ...stockLedgerFields({ quantity: 0, stockAfter, reason, reasonNote }),
+    refs: [],
+  });
+}
+
+/**
  * Writes one row per applied movement. `planned` is the movements' rows in input order; a zero quantity was dropped by
  * `applyStockMovements`, so it is dropped here too, and what is left must pair one to one with `applied`.
  */
