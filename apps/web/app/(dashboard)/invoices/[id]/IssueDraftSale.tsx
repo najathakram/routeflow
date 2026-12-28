@@ -219,11 +219,7 @@ export function useIssueDraftSale(
         {notice}
       </p>
     ) : invoice?.goodsStillOut ? (
-      <GoodsStillOutSign
-        invoiceId={invoice.id}
-        goods={invoice.goodsStillOut}
-        mayPutBack={voidSaleUi.mayVoid}
-      />
+      <GoodsStillOutSign invoiceId={invoice.id} goods={invoice.goodsStillOut} />
     ) : null,
     items:
       issuable && !delivered // the server never deletes a delivered order

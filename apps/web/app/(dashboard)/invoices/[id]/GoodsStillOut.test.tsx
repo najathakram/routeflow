@@ -1,13 +1,13 @@
 import * as React from "react";
 import { onlineManager } from "@tanstack/react-query";
 import type { GoodsStillOut } from "@routeflow/types";
-import { buttonVariants } from "@routeflow/ui/web";
 import {
   createTestQueryClient,
   fireEvent,
   renderWithProviders,
   screen,
   waitFor,
+  within,
 } from "@/test-utils/render";
 import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
 import { apiClient } from "@/lib/api-client";
@@ -16,414 +16,213 @@ import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
 import { GoodsStillOutSign } from "./GoodsStillOut";
 import { VoidConfirmModal } from "./_components/VoidReasonModals";
 
-/** W-3319: the sign on a voided delivered sale's page, over POST /invoices/:id/void-sale. */
+/** W-3319: the sign on a voided delivered sale's page, and the count it opens. */
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
 const post = apiClient.post as jest.Mock;
 const get = apiClient.get as jest.Mock;
 beforeEach(() => {
   post.mockReset();
   get.mockReset();
+  mockDenied = [];
 });
 
-const line = (name: string, qty: number, over = {}): GoodsStillOut["lines"][number] => ({
-  orderItemId: `oi-${name}`,
+type Row = GoodsStillOut["products"][number];
+const row = (name: string, over: Partial<Row> = {}): Row => ({
+  id: `p-${name}`,
   name: `Acme ${name}`,
-  qty,
-  unitLabel: null,
-  boxes: null,
-  pieces: null,
+  unit: "Piece",
+  unitsPerBox: null,
+  pieces: 10,
+  held: 0,
+  openCount: null,
   ...over,
 });
-const JUICE = line("Juice", 24, { unitLabel: "Case", boxes: 2, pieces: 0 });
-const stockOf = (from: number) => ({ name: "Acme Widget", from, to: from + 10 });
 const goodsOf = (over: Partial<GoodsStillOut> = {}): GoodsStillOut => ({
   orderId: "o1",
   orderNumber: "ORD-00001",
-  driver: false,
-  added: [],
-  stock: [stockOf(90)],
-  seen: 0,
-  lines: [line("Widget", 10)],
+  reopened: false,
+  products: [row("Widget")],
   ...over,
 });
-const secondary = buttonVariants({ variant: "secondary" }).split(" ");
-const sign = (over: Partial<GoodsStillOut> = {}, mayPutBack = true, readOnly = false) => {
-  const goods = goodsOf(over);
-  get.mockResolvedValue({ data: { goodsStillOut: goods } });
+/** What a press reads: the invoice as it is now, and the product. */
+const answers = (now: GoodsStillOut | null) =>
+  get.mockImplementation(async (url: string) => {
+    if (url === "/invoices/inv-1") return { data: { id: "inv-1", goodsStillOut: now } };
+    if (url.startsWith("/products/"))
+      return {
+        data: { id: url.slice(10), name: "Acme Widget", unit: "Piece", currentStock: "90" },
+      };
+    return { data: [] };
+  });
+/** The sign as the page shows it: over the invoice in the cache. */
+function Page() {
+  const goods = useInvoice("inv-1").data?.goodsStillOut;
+  return goods ? <GoodsStillOutSign invoiceId="inv-1" goods={goods} /> : <p>no sign</p>;
+}
+const page = (shown: GoodsStillOut, now: GoodsStillOut | null = shown, readOnly = false) => {
+  answers(now);
   const queryClient = createTestQueryClient();
-  const reads = jest.spyOn(queryClient, "invalidateQueries");
+  queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+  queryClient.setQueryData(["invoices", "inv-1"], { id: "inv-1", goodsStillOut: shown });
   renderWithProviders(
     <ReadOnlyGateProvider view={readOnly ? ({ status: "READ_ONLY" } as never) : null}>
-      <GoodsStillOutSign invoiceId="inv-1" goods={goods} mayPutBack={mayPutBack} />
+      <Page />
     </ReadOnlyGateProvider>,
     { queryClient },
   );
-  return reads;
+  return queryClient;
 };
-const button = () => screen.getByRole("button", { name: "Put goods back in stock" });
-const confirm = () => screen.getByRole("button", { name: "Put goods back" });
-/** Opens the question; `press` answers it too. */
-const open = async () => {
-  fireEvent.click(button());
-  return screen.findByRole("dialog", { name: "Put these goods back in stock?" });
-};
-const press = async () => {
-  await open();
-  fireEvent.click(confirm());
-};
-const noButton = () =>
-  expect(screen.queryByRole("button", { name: "Put goods back in stock" })).toBeNull();
-const keyOf = (call: number) => post.mock.calls[call][2].headers["Idempotency-Key"];
+const countButton = () => screen.queryByRole("button", { name: "Count Acme Widget" });
+const press = () => fireEvent.click(countButton()!);
+const form = () => screen.findByRole("dialog", { name: /Acme Widget/ });
 const refusal = (status: number, code?: string) =>
   Object.assign(new Error("refused"), { response: { status, data: { code } } });
+const LEAVE_OUT = /Leave out goods for orders that haven't gone out/;
 
 describe("GoodsStillOutSign", () => {
-  it.each([
-    [[line("Widget", 10)], "10 Acme Widget."],
-    [
-      [line("Widget", 10), line("Gadget", 5), JUICE],
-      "10 Acme Widget, 5 Acme Gadget and 2 Cases Acme Juice.",
-    ],
-    [
-      [
-        line("Widget", 10),
-        line("Gadget", 5),
-        JUICE,
-        ...["A", "B", "C", "D"].map((n) => line(n, 1)),
-      ],
-      "10 Acme Widget, 5 Acme Gadget, 2 Cases Acme Juice and 4 more.",
-    ],
-    [[line("Kept", 0), line("Widget", 8)], "8 Acme Widget."],
-  ])("W-1 names the goods (%#)", (lines, text) => {
-    sign({ lines });
-    expect(
-      screen.getByText(`Voiding this invoice didn't put these goods back in stock: ${text}`),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Put them back if they came back, or if you enter this sale again on a new invoice.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Leave them out if the customer keeps them for free, if they are already counted in, or if you bill order ORD-00001 again.",
-      ),
-    ).toBeInTheDocument();
+  it("names each product in pieces and boxes, and says what to do", () => {
+    page(
+      goodsOf({
+        products: [row("Widget"), row("Juice", { unit: "Case", unitsPerBox: 12, pieces: 30 })],
+      }),
+    );
+    const text = screen.getByRole("status").textContent;
+    expect(text).toContain("Voiding this invoice didn't put these goods back in stock:");
+    expect(text).toContain("Acme Widget: 10 Piece");
+    expect(text).toContain("Acme Juice: 30 pcs (");
+    expect(text).toContain(
+      "If they are on the shelf, count them: enter what is there now. If the customer kept them, do nothing.",
+    );
+    expect(text).toContain(
+      "If you bill order ORD-00001 again or record a return on it, don't count them too.",
+    );
     expect(screen.getByRole("link", { name: "Open order ORD-00001" })).toHaveAttribute(
       "href",
       "/orders/o1",
     );
   });
 
-  it("W-2 a press answers CAME_BACK for every line, a kept one too, and says how to undo it", async () => {
-    post.mockResolvedValue({ data: { id: "inv-1" } });
-    sign({ lines: [line("Widget", 10), line("Kept", 0)] });
-    const question = await open();
-    expect(question).toHaveTextContent(
-      "This also cancels order ORD-00001. To undo both, reopen the order.",
-    );
-    expect(question).toHaveTextContent("Acme Widget: stock goes from 90 to 100.");
-    expect(question).not.toHaveTextContent("by hand");
-    expect(post).not.toHaveBeenCalled();
-    fireEvent.click(confirm());
-    expect(await screen.findByText("Goods are back in stock")).toBeInTheDocument();
-    expect(
-      screen.getByText("Order ORD-00001 is cancelled. To undo this, reopen the order."),
-    ).toBeInTheDocument();
-    expect(post.mock.calls[0].slice(0, 2)).toEqual([
-      "/invoices/inv-1/void-sale",
-      {
-        reason: "Goods put back in stock after the invoice was voided",
-        shippedLines: [
-          { orderItemId: "oi-Widget", answer: "CAME_BACK" },
-          { orderItemId: "oi-Kept", answer: "CAME_BACK" },
-        ],
-        seen: 0,
-      },
-    ]);
-    expect(button()).toBeDisabled(); // until the page has read the invoice again
-  });
-
-  it("W-3 a double click sends once", async () => {
-    post.mockResolvedValue({ data: {} });
-    sign();
-    await open();
-    const yes = confirm();
-    fireEvent.click(yes);
-    fireEvent.click(yes);
-    await screen.findByText("Goods are back in stock");
+  it("P-1 Count opens the count with its reason filled in; saving sends it and reads the invoice again", async () => {
+    post.mockResolvedValue({ data: { stockAfter: 100 } });
+    page(goodsOf());
+    press();
+    const dialog = within(await form());
+    expect(dialog.getByRole("radio", { name: "Set count" })).toBeChecked();
+    expect(dialog.getByLabelText(/reason/i)).toHaveValue("COUNT_CORRECTION");
+    fireEvent.change(dialog.getByRole("textbox", { name: /Piece/ }), { target: { value: "100" } });
+    expect(dialog.getByTestId("count-preview")).toHaveTextContent("(was 90)");
+    answers(null);
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("no sign")).toBeInTheDocument();
     expect(post).toHaveBeenCalledTimes(1);
-  });
-
-  it("W-4 a sale that changed says so and reads the invoice again", async () => {
-    post.mockRejectedValue(refusal(409, "INVOICE_VOID_SALE_NOT_A_SALE"));
-    const reads = sign();
-    await press();
-    expect(
-      await screen.findByText(
-        "The sale or its stock changed, so your press did nothing. Check it again.",
-      ),
-    ).toBeInTheDocument();
-    expect(reads).toHaveBeenCalledWith({ queryKey: ["invoices", "inv-1"] });
-  });
-
-  it.each([
-    ["no answer", new Error("Network Error")],
-    ["a server error", refusal(502)],
-  ])("W-4 %s: press again, with the same key", async (_name, err) => {
-    post.mockRejectedValueOnce(err).mockResolvedValueOnce({ data: {} });
-    sign();
-    await press();
-    expect(
-      await screen.findByText(
-        "We don't know yet whether the goods went back. Press again: they go back only once.",
-      ),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(button()).toBeEnabled());
-    await press();
-    await screen.findByText("Goods are back in stock");
-    expect(keyOf(1)).toBe(keyOf(0));
-  });
-
-  it("W-5 a driver's delivery: no button, what to do instead", () => {
-    sign({ driver: true });
-    noButton();
-    expect(
-      screen.getByText(
-        "A driver recorded this delivery, so the goods can't be put back here. To bill them again, open the order and use Split into invoice. A new invoice takes the goods out twice.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Put them back/)).toBeNull();
-  });
-
-  it("W-6 a driver's delivery with a count and without the right: only the driver's words", () => {
-    sign({ driver: true, added: [{ name: "Acme Widget", pieces: 10 }] }, false);
-    expect(screen.getByRole("status").textContent).toBe(
-      "Voiding this invoice didn't put these goods back in stock: 10 Acme Widget." +
-        "A driver recorded this delivery, so the goods can't be put back here. To bill them again, open the order and use Split into invoice. A new invoice takes the goods out twice." +
-        "Open order ORD-00001",
-    );
-  });
-
-  it("W-6 read-only: the button is off, with the reason", () => {
-    sign({}, true, true);
-    expect(button()).toBeDisabled();
-    expect(screen.getByTestId("read-only-line")).toBeInTheDocument();
-  });
-
-  it("W-6 without the right: the sign, who can put them back, and no button", () => {
-    sign({}, false);
-    noButton();
-    expect(screen.getByText(/didn't put these goods back in stock/)).toBeInTheDocument();
-    expect(
-      screen.getByText("Someone who can void invoices can put them back."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Put them back if/)).toBeNull();
-  });
-
-  it.each([
-    [[{ name: "Acme Widget", pieces: 10 }], "10 Acme Widget"],
-    [
-      [
-        { name: "Acme Widget", pieces: 1 },
-        { name: "Acme Gadget", pieces: 5 },
-      ],
-      "1 Acme Widget and 5 Acme Gadget",
-    ],
-  ])("W-8 stock added by hand: said on the page and in the question (%#)", async (added, text) => {
-    const said = `Since this sale, someone added ${text} to stock by hand. If those are the same goods, don't put them back again.`;
-    sign({ added, stock: [{ name: "Acme Widget", from: 100, to: 110 }] });
-    const lines = [...screen.getByRole("status").querySelectorAll("p")].map((p) => p.textContent);
-    expect(lines.slice(0, 4)).toEqual([
-      "Voiding this invoice didn't put these goods back in stock: 10 Acme Widget.",
-      said,
-      "Put them back if they came back, or if you enter this sale again on a new invoice.",
-      "Leave them out if the customer keeps them for free, if they are already counted in, or if you bill order ORD-00001 again.",
-    ]);
-    expect(button()).toHaveClass(...secondary);
-    const question = await open();
-    expect(question).toHaveTextContent("Acme Widget: stock goes from 100 to 110.");
-    expect(question).toHaveTextContent(said);
-  });
-
-  it("W-8 the question says it above the figures, and the figures stand by name", async () => {
-    sign({
-      added: [{ name: "Acme Widget", pieces: 10 }],
-      stock: ["Widget", "Apple", "Juice"].map((n) => ({ name: `Acme ${n}`, from: 100, to: 110 })),
-    });
-    const lines = [...(await open()).querySelectorAll("p")].map((p) => p.textContent ?? "");
-    expect(lines.filter((t) => /by hand|stock goes/.test(t))).toEqual([
-      "Since this sale, someone added 10 Acme Widget to stock by hand. If those are the same goods, don't put them back again.",
-      "Acme Apple: stock goes from 100 to 110.",
-      "Acme Juice: stock goes from 100 to 110.",
-      "Acme Widget: stock goes from 100 to 110.",
+    expect(post.mock.calls[0].slice(0, 2)).toEqual([
+      "/inventory/products/p-Widget/count",
+      expect.objectContaining({ mode: "SET", reason: "COUNT_CORRECTION" }),
     ]);
   });
 
-  it("W-15 goods that came in on paper: named in the question only, the warning above the figures", async () => {
-    sign({
-      stock: [
-        { ...stockOf(100), cameIn: 10 },
-        { name: "Acme Gadget", from: 95, to: 100 },
-      ],
-    });
-    expect(screen.getByRole("status")).not.toHaveTextContent("came in");
-    expect(button()).not.toHaveClass(...secondary);
-    const lines = [...(await open()).querySelectorAll("p")].map((p) => p.textContent);
-    expect(lines.slice(-3)).toEqual([
-      "Some of these goods came in since this sale on a supplier bill, purchase order or return. If those are the same goods, don't put them back again.",
-      "Acme Gadget: stock goes from 95 to 100.",
-      "Acme Widget: stock goes from 100 to 110. Since this sale, 10 came in on a supplier bill, purchase order or return.",
-    ]);
-  });
-
-  it("W-8 nothing added by hand: the button is the filled one", () => {
-    sign();
-    expect(button()).not.toHaveClass(...secondary);
-  });
-
-  it("W-9 Not now: nothing sent, the sign stays", async () => {
-    sign();
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(post).not.toHaveBeenCalled();
-    expect(button()).toBeEnabled();
-  });
-});
-
-/** The sign over the page's own read of the invoice; like the page, a failed page read hides it. */
-const Page = () => {
-  const { data, isError } = useInvoice("inv-1");
-  if (isError) return <p>Invoice not found.</p>;
-  return data?.goodsStillOut ? (
-    <GoodsStillOutSign invoiceId="inv-1" goods={data.goodsStillOut} mayPutBack />
-  ) : null;
-};
-describe("the question opens on a fresh read", () => {
-  const answer = (from: number, seen = 0) => ({
-    data: { goodsStillOut: goodsOf({ stock: [stockOf(from)], seen }) },
-  });
-  const appWide = jest.fn(); // the toast of the app's own error handler
-  beforeEach(() => appWide.mockReset());
-  afterEach(() => onlineManager.setOnline(true));
-  /** The page's own toasts on screen. */
-  const said = () => [...document.querySelectorAll("ol > li")];
-  /** Over the app's own error handler. The page read 90; the next read waits for its answer. */
-  const page = async () => {
-    get.mockResolvedValueOnce(answer(90));
-    renderWithProviders(<Page />, { queryClient: queryClientWithGlobalErrorToast(appWide) });
-    await screen.findByRole("button", { name: "Put goods back in stock" });
-    let settle!: { arrive: (v: unknown) => void; fail: (e: Error) => void };
-    get.mockReturnValueOnce(
-      new Promise((arrive, fail) => {
-        settle = { arrive, fail };
-      }),
-    );
-    return settle;
-  };
-
-  it("W-10 a slow read: busy and closed, then open on the new figure only", async () => {
-    const read = await page();
-    const seen: string[] = []; // every text the question ever showed
-    const watch = new MutationObserver(() => {
-      const text = screen.queryByRole("dialog")?.textContent;
-      if (text) seen.push(text);
-    });
-    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
-    fireEvent.click(button());
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-    expect(button()).toBeDisabled();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    read.arrive(answer(100));
-    expect(await screen.findByRole("dialog")).toHaveTextContent("stock goes from 100 to 110.");
-    watch.disconnect();
-    expect(seen.join()).not.toContain("from 90 to 100");
-    expect(post).not.toHaveBeenCalled();
-  });
-
   it.each([
-    ["a failed read", true],
-    ["offline", false],
+    [20, "RouteFlow already took them off: 20 Pieces right now."],
+    [0, "RouteFlow already took them off."],
   ])(
-    "W-11 %s: closed, said once, the sign stays, and the next press works",
-    async (_name, online) => {
-      const read = await page();
-      onlineManager.setOnline(online);
-      fireEvent.click(button());
-      read.fail(new Error("Network Error"));
-      expect(await screen.findByText("Couldn't read the stock. Try again.")).toBeInTheDocument();
-      expect(said()).toHaveLength(1);
-      expect(appWide).not.toHaveBeenCalled(); // one message
-      expect(screen.queryByRole("dialog")).toBeNull();
-      await waitFor(() => expect(button()).toBeEnabled());
-      get.mockResolvedValueOnce(answer(100));
-      expect(await open()).toHaveTextContent("stock goes from 100 to 110.");
+    "P-2 %i held, as read by the press: Set count says to leave them out, Adjust doesn't",
+    async (held, text) => {
+      page(
+        goodsOf({ products: [row("Widget", { held: 7 })] }),
+        goodsOf({ products: [row("Widget", { held })] }),
+      );
+      press();
+      const dialog = within(await form());
+      expect(dialog.getByText(LEAVE_OUT).textContent).toMatch(new RegExp(`${text}$`));
+      fireEvent.click(dialog.getByRole("radio", { name: "Adjust" }));
+      expect(dialog.queryByText(LEAVE_OUT)).toBeNull();
     },
   );
 
-  it("W-12 goods that went back meanwhile: no question, said, and the sign goes", async () => {
-    const read = await page();
-    fireEvent.click(button());
-    read.arrive({ data: { goodsStillOut: null } });
+  it("P-3 the press finds the product in an open count: no form, a link to that count", async () => {
+    page(goodsOf(), goodsOf({ products: [row("Widget", { openCount: "c-1" })] }));
+    press();
     expect(
-      await screen.findByText(
-        "These goods are already back, or the sale or its stock changed. This press moved nothing. Check the stock.",
-      ),
-    ).toBeInTheDocument();
-    await waitFor(noButton);
-    expect(said()).toHaveLength(1);
-    expect(appWide).not.toHaveBeenCalled();
+      await screen.findByRole("link", { name: "In an open count. Enter it there." }),
+    ).toHaveAttribute("href", "/inventory/stock-counts/c-1");
+    expect(countButton()).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("W-16 the press carries what its own question had seen, not the page's older read", async () => {
-    post.mockResolvedValue({ data: {} });
-    const read = await page();
-    read.arrive(answer(100, 3));
-    get.mockResolvedValue(answer(100, 3));
-    await press();
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(post.mock.calls[0][1]).toMatchObject({ seen: 3 });
-  });
-
-  it("W-14 a READ_ONLY read the app already told: the sign says nothing more", async () => {
-    const read = await page();
-    fireEvent.click(button());
-    read.fail(refusal(403, "READ_ONLY"));
-    await waitFor(() => expect(button()).toBeEnabled());
-    expect(appWide).toHaveBeenCalledTimes(1);
-    expect(said()).toHaveLength(0);
+  it("P-3b the press finds it counted by someone else: no form, and it says so", async () => {
+    page(goodsOf(), null);
+    press();
+    expect(
+      await screen.findByText("These goods were counted, or the sale changed. Check the stock."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("no sign")).toBeInTheDocument();
   });
 
   it.each([
-    ["a lost answer", new Error("Network Error"), /^We don't know yet whether the goods went back/],
-    ["busy", refusal(503, "LOCK_UNAVAILABLE"), /^We don't know yet whether the goods went back/],
-    [
-      "a sale that changed",
-      refusal(409),
-      /^The sale or its stock changed, so your press did nothing/,
-    ],
-  ])("W-17 %s on the put back: one message", async (_name, err, text) => {
-    const read = await page();
-    read.arrive(answer(90));
-    get.mockResolvedValue(answer(90)); // a 409 reads the page again
-    post.mockRejectedValueOnce(err);
-    await press();
-    await waitFor(() => expect(said()).toHaveLength(1));
-    expect(said()[0]).toHaveTextContent(text);
-    expect(appWide).not.toHaveBeenCalled();
+    ["on the page", goodsOf({ reopened: true }), false],
+    ["at the press", goodsOf(), true],
+  ])(
+    "P-4 the order is open again, %s: no Count, and the way out",
+    async (_name, shown, pressed) => {
+      page(shown, goodsOf({ reopened: true }));
+      if (pressed) press();
+      expect(
+        await screen.findByText(
+          "Order ORD-00001 is open again, so these goods stay off your stock until it goes out. If it won't go out, set it to Delivered, void the invoice that makes, then count the goods here.",
+        ),
+      ).toBeInTheDocument();
+      expect(countButton()).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText(/on the shelf/)).toBeNull();
+    },
+  );
+
+  it("P-5 no right to count stock: the goods are named, no button or link to a count", () => {
+    mockDenied = ["CATALOG"];
+    page(goodsOf({ products: [row("Widget"), row("Juice", { openCount: "c-1" })] }));
+    expect(screen.getByText("Someone who can count stock can do this.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("link", { name: /open count/ })).toBeNull();
   });
 
-  it("W-13 a double press reads once and opens it once", async () => {
-    const read = await page();
-    const twice = button();
-    fireEvent.click(twice);
-    fireEvent.click(twice);
-    read.arrive(answer(100));
-    await screen.findByRole("dialog");
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(get).toHaveBeenCalledTimes(2); // the page's and the question's
+  it("P-6 12 products: 12 rows, each with its own Count of at least 44 px", () => {
+    page(goodsOf({ products: Array.from({ length: 12 }, (_, i) => row(`Item ${i}`)) }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(12);
+    const buttons = screen.getAllByRole("button", { name: /^Count Acme Item/ });
+    expect(buttons).toHaveLength(12);
+    buttons.forEach((b) => expect(b).toHaveClass("min-h-11"));
+  });
+
+  it("read-only: Count is off, with the reason", () => {
+    page(goodsOf(), goodsOf(), true);
+    expect(countButton()).toBeDisabled();
+    expect(screen.getByTestId("read-only-line")).toBeInTheDocument();
+  });
+
+  describe("the read of a press fails", () => {
+    afterEach(() => onlineManager.setOnline(true));
+    it.each([
+      ["offline", false],
+      ["with a 500", true],
+    ])("%s: said once, no form, and Count works again", async (_name, online) => {
+      const appWide = jest.fn(); // the toast of the app's own error handler
+      onlineManager.setOnline(online);
+      get.mockRejectedValue(refusal(500));
+      renderWithProviders(<GoodsStillOutSign invoiceId="inv-1" goods={goodsOf()} />, {
+        queryClient: queryClientWithGlobalErrorToast(appWide),
+      });
+      press();
+      expect(await screen.findAllByText("Couldn't read the stock. Try again.")).toHaveLength(1);
+      expect(appWide).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(countButton()).toBeEnabled());
+    });
   });
 });
 

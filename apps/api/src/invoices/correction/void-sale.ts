@@ -7,8 +7,7 @@ import {
   OnModuleInit,
   Optional,
 } from "@nestjs/common";
-import { MovementType, OrderStatus, type Product, type StockMovement } from "@prisma/client";
-import type { GoodsStillOut } from "@routeflow/types";
+import { OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { AfterCommit } from "../../common/after-commit";
@@ -16,7 +15,6 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
-import { billReceiptNote } from "../../inventory/bill-revert";
 import * as carrierGuard from "../../orders/order-carrier-guard";
 import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
 import { counterPay } from "../counter-payment-guard";
@@ -33,12 +31,11 @@ import { underKey } from "../../orders/invoice-first-sale";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
-import { bookedPieces, orderStockReference } from "../../orders/order-stock";
 import { SHIPPED_STATUSES } from "../../orders/shipment-notifications";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
 import type { VoidSaleDto } from "../dto/void-sale.dto";
-import { basisFromRows, deliveredBasisByLine, evidenceOrigin } from "../delivered-basis-by-line";
+import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import { assertInvoiceCurrent } from "../invoice-current";
 import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
@@ -46,7 +43,6 @@ import { withDeliveredCounts } from "../../orders/old-delivered-count";
 import { isShippedLine } from "./invoice-line-to-order-edit";
 import type { UnissuedSaleVoider } from "./sale-revision";
 import { lockReturnCustomersOf } from "../../returns/return-customer-lock";
-import { bookedOutByProduct } from "../../returns/returns-pieces.util";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
 import {
   assertNoCashRefundOfSale,
@@ -83,7 +79,6 @@ type SaleLine = {
   unitLabel?: string | null;
   unitsPerBox?: number | null;
   boxes?: number | null;
-  pieces?: number | null;
   productId?: string | null;
   countFromInvoice?: true;
 };
@@ -150,7 +145,6 @@ const readSale = async (reader: any, orderId: string) => {
       unitLabel: true,
       unitsPerBox: true,
       boxes: true,
-      pieces: true,
     },
   });
   const basis = await deliveredBasisByLine(reader, orderId);
@@ -227,119 +221,6 @@ export async function voidSaleAccepts(
         API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING
     );
   }
-}
-
-/** The units of a line that go back when it came back: pieces kept in an earlier edit (delivered above qty) stay kept. */
-const unitsBack = (l: SaleLine) => Math.min(Number(l.deliveredQty), Number(l.qty));
-
-/**
- * W-3319: the goods a delivered sale still has booked out after its last invoice was voided, or null when there is nothing
- * to offer. The void leaves them out on purpose (the order can be billed again); the voided invoice's page says so and
- * offers Void sale for them. The page and the route both read this, so the offer and the save cannot disagree.
- */
-export async function goodsStillOut(
-  db: any,
-  inv: { orderId?: string | null; status?: unknown },
-): Promise<GoodsStillOut | null> {
-  if (inv.status !== "VOID" || !inv.orderId) return null;
-  const orderId = inv.orderId;
-  const { live, order, lines } = await readSale(db, orderId);
-  // W-3346: an order set back keeps what it delivered. With goods left to deliver it is billed at that delivery instead.
-  // Shipped by a carrier: the cancel refuses it (`carrierCancelBlockedReason`), so nothing is offered.
-  const setBack =
-    NOT_SHIPPED.includes(order?.status) &&
-    !order.shippedAt &&
-    lines.every((l) => !l.productId || Number(l.deliveredQty) >= Number(l.qty));
-  if (live.length > 0 || !(setBack || order?.status === OrderStatus.DELIVERED)) return null;
-  const shipped = lines.filter(isShippedLine);
-  const out = shipped.filter((l) => unitsBack(l) > 0);
-  if (out.length === 0) return null;
-  // Every product of the sale: the cancel books back a refused line's too.
-  const productIds = [...new Set(lines.flatMap((l) => l.productId ?? []))];
-  const booked = await bookedOutByProduct(db, orderId);
-  if (out.some((l) => !booked.get(l.productId as string))) return null;
-  const invoices: Array<{ id: string }> = await db.invoice.findMany({
-    where: { orderId },
-    select: { id: true },
-  });
-  // The first void: a correction made after it answered this sign, and a later void must not bring the goods back again.
-  const firstVoid = await db.auditLog.findFirst({
-    where: {
-      action: "invoice.voided",
-      entityType: "invoice",
-      entityId: { in: invoices.map((i) => i.id) },
-    },
-    orderBy: { createdAt: "asc" },
-    select: { createdAt: true },
-  });
-  if (!firstVoid) return null;
-  const wentOut = await db.stockMovement.findFirst({
-    where: { reference: orderStockReference(orderId), type: MovementType.SALE },
-    orderBy: { createdAt: "asc" },
-  });
-  const moved: StockMovement[] = await db.stockMovement.findMany({
-    where: {
-      productId: { in: productIds },
-      type: { in: [MovementType.ADJUSTMENT, MovementType.PURCHASE, MovementType.RETURN] },
-      createdAt: { gt: wentOut.createdAt },
-    },
-  });
-  const counted = moved.filter((m) => m.type === MovementType.ADJUSTMENT);
-  if (counted.some((m) => m.createdAt > firstVoid.createdAt)) return null;
-  // It may have been these goods or others: the page says what was added by hand, and a loss never hides it.
-  const added = new Map<string, number>();
-  const cameIn = new Map<string, number>(); // on a supplier bill, purchase order or return: named in the question only
-  for (const { productId, quantity, receiptLineId, notes, type } of moved) {
-    if (Number(quantity) <= 0) continue;
-    const paper = receiptLineId || notes?.startsWith(billReceiptNote(""));
-    const sum = paper || type === MovementType.RETURN ? cameIn : added;
-    sum.set(productId, Number(((sum.get(productId) ?? 0) + Number(quantity)).toFixed(3)));
-  }
-  try {
-    await assertNoCashRefundOfSale(db, orderId);
-    await assertNoReturnCreditMemoInTx(db, orderId);
-    await assertNotAlreadyReturnedInTx(db, orderId, productIds);
-  } catch (e) {
-    if (!(e instanceof HttpException)) throw e;
-    return null;
-  }
-  const rows = await db.deliveryMutation.findMany({ where: { orderId } });
-  const byDriver = basisFromRows(rows.filter((r: any) => evidenceOrigin(r) === "route")).byLineId;
-  const products: Product[] = await db.product.findMany({ where: { id: { in: productIds } } });
-  // The cancel books back every line in full, a short or refused one too: its own sum, in pieces.
-  const goingBack = ({ id, unitsPerBox }: Product) =>
-    bookedPieces(
-      [],
-      lines.filter((l) => l.productId === id),
-      unitsPerBox,
-    ).after;
-  // More than went out: the pack size changed since, so the figure is wrong. Less is right (a line cut after delivery).
-  if (products.some((p) => goingBack(p) > (booked.get(p.id) ?? 0) + 0.0005)) return null;
-  const names = new Map(products.map((p) => [p.id, p.name]));
-  return {
-    orderId,
-    seen: moved.length,
-    orderNumber: order.orderNumber ?? null,
-    driver: out.some((l) => (byDriver.get(l.id) ?? 0) > 0),
-    added: [...added].map(([id, pieces]) => ({ name: names.get(id) ?? "Item", pieces })),
-    stock: products.map((p) => {
-      const from = Number(p.currentStock);
-      const to = Number((from + goingBack(p)).toFixed(3));
-      return { name: p.name, from, to, cameIn: cameIn.get(p.id) };
-    }),
-    lines: shipped.map((l) => {
-      const qty = unitsBack(l);
-      const pack = l.boxes != null && l.unitsPerBox ? l.unitsPerBox : null; // a boxed line's qty is in pieces
-      return {
-        orderItemId: l.id,
-        name: names.get(l.productId as string) ?? "Item",
-        qty,
-        unitLabel: l.unitLabel ?? null,
-        boxes: pack && Math.floor(qty / pack),
-        pieces: pack && qty % pack,
-      };
-    }),
-  };
 }
 
 /** The carrier rule the office cancel applies. */
@@ -458,13 +339,7 @@ export async function voidSale(
         let credit: number | undefined;
         const now = await readSale(tx, orderId);
         if (!now.order) throw new NotFoundException("Order not found");
-        // W-3319: a void invoice is taken only for goods it left out, never as the live one of a sale unvoided meanwhile.
-        const isVoid = inv.status === "VOID";
-        const goods = isVoid && !dto.takeBack ? await goodsStillOut(tx, inv) : null;
-        // Somebody moved these goods since the question was read: its figures are old, so nothing is put back.
-        const live = goods && dto.seen === goods.seen ? [{ id }] : isVoid ? [] : now.live;
-        const order = goods ? { status: OrderStatus.DELIVERED } : now.order; // W-3346: goods out = delivered in full
-        const judged = judgeVoidSale(id, orderId, live, order, now.lines, answers);
+        const judged = judgeVoidSale(id, orderId, now.live, now.order, now.lines, answers);
         // The figures and the returns are written INSIDE the cancel (its own writer), around its B692 check.
         const cameBackLines = new Map<string, number>();
         const keptLines = new Map<string, number>();
@@ -475,7 +350,8 @@ export async function voidSale(
         for (const lineId of judged.shipped) {
           const line = now.lines.find((l) => l.id === lineId)!;
           const d = Number(line.deliveredQty);
-          const back = unitsBack(line);
+          const back = Math.min(d, Number(line.qty));
+          // Pieces kept in an earlier edit (delivered above the line's qty) stay kept, paid or unpaid: all of them at qty 0.
           if (judged.cameBack.includes(lineId) && back > 0) cameBackLines.set(lineId, back);
           else keptLines.set(lineId, d);
         }
@@ -491,9 +367,8 @@ export async function voidSale(
           .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
           .filter((p): p is string => p != null); // a custom line has no product, so no return of it
         await assertNotAlreadyReturnedInTx(tx, orderId, products); // both paths: never shelve the same goods twice
-        // No record when the invoice was void already: this undoes no void, so Unvoid asks for Reopen order first.
-        const record = goods ? undefined : await readVoidSaleRecord(tx, id, orderId, now.lines);
-        if (dto.takeBack && record) {
+        const record = await readVoidSaleRecord(tx, id, orderId, now.lines);
+        if (dto.takeBack) {
           const made = new Map<string, string>(); // W-2697: each credit named by the step that made it
           const ctx = { user, tenantId, timeZone: null }; // no zone: voided below
           credit = await takeBackPaymentsInTx(tx, ctx, id, made);
@@ -509,7 +384,7 @@ export async function voidSale(
           cameBackLines,
           keptLines,
           voidSale: record,
-          fromStatuses: judged.delivered ? [now.order.status] : NOT_SHIPPED, // as read: a set-back order too
+          fromStatuses: judged.delivered ? [OrderStatus.DELIVERED] : NOT_SHIPPED,
           keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
         });
         if (key && deps.idempotency)

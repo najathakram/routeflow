@@ -149,32 +149,27 @@ export interface InvoiceEditFields {
   deliverLater?: boolean;
   /** W-2860: voiding this draft cancels its sale and puts the goods and used credit back (staff only). */
   voidCancelsSale?: boolean;
-  /** W-3319: on a void invoice, the delivered goods of its sale that are still out of stock (staff only); null = none. */
+  /** W-3319: on a void invoice, the goods of its sale that are still booked out of stock (staff only); null = none. */
   goodsStillOut?: GoodsStillOut | null;
   /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
   orderRevisionNumber?: number;
 }
 
-/** W-3319: what Void sale would put back. Every shipped line is listed, because the route wants an answer for each. */
+/** W-3319: `pieces` this voided sale has booked out; `held` for orders that haven't gone out (on the shelf, already off stock). */
 export interface GoodsStillOut {
   orderId: string;
   orderNumber: string | null;
-  /** A driver recorded the delivery, so the goods can't be put back from the invoice. */
-  driver: boolean;
-  /** What was added of these goods by hand since the sale (count, correction, restock): maybe the goods themselves. */
-  added: Array<{ name: string; pieces: number }>;
-  /** Each product's stock now and after the goods are put back; `cameIn`: on a bill, purchase order or return since the sale. */
-  stock: Array<{ name: string; from: number; to: number; cameIn?: number }>;
-  /** How many times somebody moved these goods since the sale; sent back with the press. */
-  seen: number;
-  /** `qty` 0: nothing of the line goes back. `boxes` and `pieces` split it on a boxed line, else null. */
-  lines: Array<{
-    orderItemId: string;
+  /** Set back from Delivered: the goods stay off the stock until the order goes out. */
+  reopened: boolean;
+  products: Array<{
+    id: string;
     name: string;
-    qty: number;
-    unitLabel: string | null;
-    boxes: number | null;
-    pieces: number | null;
+    unit: string;
+    unitsPerBox: number | null;
+    pieces: number;
+    held: number;
+    /** The open stock count that holds this product: it is counted there. */
+    openCount: string | null;
   }>;
 }
 
@@ -306,8 +301,6 @@ export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number]
 export interface VoidSaleRequest {
   reason?: string;
   shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
-  /** W-3319: `GoodsStillOut.seen` as shown; required on a void invoice. */
-  seen?: number;
   /** W-2588: each confirmed payment becomes customer credit in the same save. */
   takeBack?: boolean;
   /** The invoice's updatedAt as shown; required with `takeBack`. */

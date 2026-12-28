@@ -47,6 +47,12 @@ describe("CountAdjustModal (SA-957 M1 / SA-958: one quantity row per unit)", () 
     expect(screen.queryByLabelText("Unit")).toBeNull();
   });
 
+  it("P-7 (W-3319) on the product page: no word about held goods, and the reason is still asked", () => {
+    setup();
+    expect(screen.queryByText(/haven't gone out/)).toBeNull();
+    expect(screen.getByLabelText(/reason/i)).toHaveValue("");
+  });
+
   it('SET "3 Case" posts one part and previews 36 Pieces', () => {
     setup();
     type("Case", "3");

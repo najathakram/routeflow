@@ -247,30 +247,20 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     );
   });
 
-  it.each([
-    ["with the finance right", [], 1],
-    ["without it", ["FINANCE"], 0],
-  ])("W-3319 a void invoice's sign for goods still out, %s", (_name, denied, buttons) => {
+  it("W-3319 a void invoice names the goods still out, also without the finance right", () => {
     mockStatus = "VOID";
     mockOffered = false;
     mockOrderStatus = "DELIVERED";
-    mockDenied = denied;
+    mockDenied = ["FINANCE"];
+    const product = { id: "p1", name: "Acme Widget", unit: "ea", unitsPerBox: null, pieces: 10 };
     mockGoods = {
       orderId: "o1",
       orderNumber: "ORD-00001",
-      driver: false,
-      added: [],
-      stock: [{ name: "Acme Widget", from: 90, to: 100 }],
-      lines: [{ orderItemId: "oi-1", name: "Acme Widget", qty: 10, unitLabel: null }],
+      reopened: false,
+      products: [{ ...product, held: 0, openCount: null }],
     };
     renderWithProviders(<InvoiceDetailPage />);
-    expect(
-      screen.getByText(
-        "Voiding this invoice didn't put these goods back in stock: 10 Acme Widget.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryAllByRole("button", { name: "Put goods back in stock" })).toHaveLength(
-      buttons,
-    );
+    expect(screen.getByText("Acme Widget: 10 ea")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Count Acme Widget" })).toBeEnabled();
   });
 });

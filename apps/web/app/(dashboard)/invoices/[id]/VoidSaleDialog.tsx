@@ -364,5 +364,5 @@ export function useVoidSaleMenu(
       }}
     />
   ) : null;
-  return { items, dialog, noPlainVoid, mayVoid };
+  return { items, dialog, noPlainVoid };
 }

@@ -2,7 +2,6 @@ import { Type } from "class-transformer";
 import {
   IsArray,
   IsBoolean,
-  IsInt,
   IsISO8601,
   IsOptional,
   ValidateIf,
@@ -21,11 +20,6 @@ export class VoidSaleDto extends VoidInvoiceDto {
   @ValidateNested({ each: true })
   @Type(() => ShippedLineAnswerDto)
   shippedLines?: ShippedLineAnswerDto[];
-
-  /** W-3319: `goodsStillOut.seen` as the question showed it; a void invoice needs it (409 when the stock moved since). */
-  @IsOptional()
-  @IsInt()
-  seen?: number;
 
   /** W-2588: take back a paid sale: each confirmed payment becomes customer credit in the same save. */
   @IsOptional()
