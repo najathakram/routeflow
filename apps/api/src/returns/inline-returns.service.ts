@@ -1728,6 +1728,7 @@ export class InlineReturnsService {
       // SA-749r2 item 9: a CASH refund may not exceed the cash applied to each source sale minus earlier cash refunds on it
       // (read under the order and invoice locks held here, so two refunds cannot both spend the same room)
       await assertCashRefundWithinCap(tx, {
+        tenantId,
         returnId: id,
         tender: dto.tender,
         counterOrder: registerKey != null,

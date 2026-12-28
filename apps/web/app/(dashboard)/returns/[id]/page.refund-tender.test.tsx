@@ -139,27 +139,32 @@ describe("Resolve Return: the cash left from the sale (W-3198)", () => {
     return processMutate.mock.calls[0][0];
   };
 
-  it("25.98 due, 24.68 of cash, 21.98 before: Cash shows and sends 24.68, Card 25.98", async () => {
-    const some = { refundEstimate: 21.98, refundable: 25.98, cashLeft: 24.68 };
+  it("26.91 due, 16.13 of cash: Cash says both parts and sends both, Card gives it all", async () => {
+    const some = { refundEstimate: 21.98, refundable: 26.91, cashLeft: 16.13 };
     const { dialog, select } = await openRefund(some);
-    expect(within(dialog).queryByRole("status")).toBeNull();
     fireEvent.change(select, { target: { value: "CARD" } });
-    expect(dialog.textContent).toContain("$25.98");
+    expect(dialog).toHaveTextContent("Nothing is minted");
     fireEvent.change(select, { target: { value: "CASH" } });
-    expect(within(dialog).getByRole("status")).toHaveTextContent(
-      /^\$24\.68 is the cash left from this sale\.$/,
-    );
-    expect(resolve(dialog)).toMatchObject({ tender: "CASH", amountShown: 24.68 });
+    expect(within(dialog).queryByRole("status")).toBeNull();
+    expect(dialog).toHaveTextContent("$16.13 in cash, $10.78 as store credit");
+    expect(dialog).toHaveTextContent("Choose how the $26.91");
+    expect(dialog).not.toHaveTextContent("Nothing is minted");
+    expect(resolve(dialog)).toMatchObject({ tender: "CASH", amountShown: 26.91, cashShown: 16.13 });
   });
 
   const short = { refundEstimate: 5.2, refundable: 5.2, cashLeft: 1.38 };
 
-  it("5.20 due, 1.38 of cash: no Cash to choose, and the line says so before the press", async () => {
-    const { dialog } = await openRefund(short);
+  it("no cash left: no Cash to choose, and the line says so before the press", async () => {
+    const { dialog } = await openRefund({ ...short, cashLeft: 0 });
     expect(within(dialog).queryByRole("option", { name: "Cash" })).toBeNull();
     expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "$1.38 is the cash left from this sale. Choose card, check or a credit memo for the $5.20.",
+      "$0.00 is the cash left from this sale. Choose card, check or a credit memo for the $5.20.",
     );
+  });
+
+  it("no cash left: store credit is chosen when the window opens", async () => {
+    const dialog = await openResolve(false, { ...short, cashLeft: 0 });
+    expect(resolve(dialog)).toEqual({ id: "ret-1", method: "CREDIT_NOTE" });
   });
 
   it("the same for a walk-in: Card is chosen already, one press finishes", async () => {

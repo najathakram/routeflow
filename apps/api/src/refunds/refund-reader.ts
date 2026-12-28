@@ -112,6 +112,20 @@ export async function paidPayoutsOfNotes(
   });
 }
 
+/** The key of the cash part of a return's refund (W-3198): one per return. */
+export const returnCashKey = (returnId: string): string => `return-cash:${returnId}`;
+
+/** W-3198: the cash paid out of a return's own memo in the refund's press; 0 when none was. */
+export const returnCashPaid = async (db: any, tenantId: string, returnId: string) =>
+  Number((await readRefundByKey(db, tenantId, returnCashKey(returnId)))?.amount ?? 0);
+
+/** W-3198: the cash payouts that name one of these sales: they use up the cash the sale can still give back. */
+export const cashPayoutsOfSales = (db: any, tenantId: string, orderIds: string[]): Promise<any[]> =>
+  db.customerRefund.findMany({
+    where: { tenantId, status: "PAID", tender: "CASH", orderId: { in: orderIds } },
+    select: { orderId: true, amount: true },
+  });
+
 /** Sum of payouts, to the cent. */
 export const payoutTotal = (rows: ReadonlyArray<Pick<PaidPayout, "amount">>): number =>
   rows.reduce((t, r) => roundMoney(t + Number(r.amount)), 0);

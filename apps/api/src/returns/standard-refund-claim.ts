@@ -43,8 +43,8 @@ export function refundBasisChanged(
     code: API_ERROR_CODES.RETURN_REFUND_BASIS_CHANGED,
     message:
       kind === "AMOUNT"
-        ? "The invoices for this order changed while the refund was being recorded, so the refund is now a different amount. " +
-          "Nothing was refunded. Review the order and try again."
+        ? "The amounts for this return changed while the window was open, so the refund is now a different amount. " +
+          "Nothing was refunded. Check the new amounts and try again."
         : "The invoices for this order changed while the refund was being recorded, and nothing the customer returned is billed any more. " +
           "Nothing was refunded. Review the order, then give store credit or cancel the return.",
   });

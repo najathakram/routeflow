@@ -20,8 +20,13 @@ type EarlierItem = {
 };
 type EarlierStd = { orderId: string; refundAmount: number };
 
-function fakeTx(rows: { pay?: Pay[]; items?: EarlierItem[]; std?: EarlierStd[] }) {
-  const calls: Record<string, any[]> = { pay: [], items: [], std: [] };
+function fakeTx(rows: {
+  pay?: Pay[];
+  items?: EarlierItem[];
+  std?: EarlierStd[];
+  payouts?: Array<{ orderId: string; amount: number }>;
+}) {
+  const calls: Record<string, any[]> = { pay: [], items: [], std: [], payouts: [] };
   return {
     calls,
     tx: {
@@ -33,6 +38,9 @@ function fakeTx(rows: { pay?: Pay[]; items?: EarlierItem[]; std?: EarlierStd[] }
       },
       return: {
         findMany: jest.fn(async (args: any) => (calls.std.push(args), rows.std ?? [])),
+      },
+      customerRefund: {
+        findMany: jest.fn(async (args: any) => (calls.payouts.push(args), rows.payouts ?? [])),
       },
     },
   };
@@ -46,6 +54,7 @@ const run = async (
 ) => {
   const f = fakeTx(rows);
   const out = await assertCashRefundWithinCap(f.tx, {
+    tenantId: "t1",
     returnId: "ret-now",
     tender,
     perOrder: new Map(perOrder),
@@ -57,28 +66,19 @@ const run = async (
   return { out, ...f };
 };
 
-describe("W-3198: more than the cash left, although the old figure fitted it", () => {
-  const ask = (listAmount: number | undefined, cash: number) =>
-    assertCashRefundWithinCap(fakeTx({ pay: [{ amount: cash, invoice: { orderId: "o1" } }] }).tx, {
-      returnId: "ret-now",
-      tender: "CASH",
-      perOrder: new Map([["o1", 25.98]]),
-      listAmount,
-    });
-  const refused = { response: { code: "REFUND_EXCEEDS_CASH_PAID" } };
+describe("W-3198: cash paid out of a return's memo for the sale", () => {
+  const pay = [{ amount: 24.68, invoice: { orderId: "o1" } }];
 
-  it("21.98 before, 25.98 now, 24.68 of cash: the 24.68 is given back", async () => {
-    expect(await ask(21.98, 24.68)).toBe(24.68);
-  });
-  it("it all fits: nothing to cut", async () => {
-    expect(await ask(21.98, 25.98)).toBeUndefined();
-  });
-  it.each([
-    ["the old figure didn't fit either", 21.98, 20],
-    ["no figure was shown", undefined, 24.68],
-    ["no cash left", 0, 0],
-  ])("%s: refused as before", async (_, listAmount, cash) => {
-    await expect(ask(listAmount, cash)).rejects.toMatchObject(refused);
+  it("uses up the sale's cash like a cash refund: 24.68 taken, 16.13 paid out, 8.55 left", async () => {
+    const payouts = [{ orderId: "o1", amount: 16.13 }];
+    expect((await run({ pay, payouts }, [["o1", 8.55]])).out).toBeNull();
+    const { out, calls } = await run({ pay, payouts }, [["o1", 8.56]]);
+    expect(out?.body).toMatchObject({ code: "REFUND_EXCEEDS_CASH_PAID", maxCashRefund: 8.55 });
+    expect(calls.payouts[0].where).toMatchObject({
+      tenantId: "t1",
+      status: "PAID",
+      tender: "CASH",
+    });
   });
 });
 
@@ -287,6 +287,7 @@ describe("an unreferenced chunk of a multi-sale return cannot escape the cap", (
       "carry",
     );
     const err: any = await assertCashRefundWithinCap(f.tx, {
+      tenantId: "t1",
       returnId: "ret-now",
       tender: "CASH",
       perOrder,

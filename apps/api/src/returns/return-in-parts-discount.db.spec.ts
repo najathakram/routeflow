@@ -13,9 +13,15 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { refundableInvoiceOf, refundableLineShare } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { recordRefundInTx } from "../refunds/refund-writer";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+jest.mock("../refunds/refund-writer", () => {
+  const real = jest.requireActual("../refunds/refund-writer");
+  return { ...real, recordRefundInTx: jest.fn(real.recordRefundInTx) };
+});
 
 type Step = Array<[string, number]>;
 type Tender = "CASH" | "CARD" | "CHECK";
@@ -60,6 +66,7 @@ async function buildHarness() {
   const tenantIds: string[] = [];
   let seq = 0;
   async function cleanup() {
+    await prisma.customerRefund.deleteMany({ where: { tenantId: { in: tenantIds } } });
     for (const id of tenantIds)
       await prisma.tenant.delete({ where: { id } }).catch(() => undefined);
     await prisma.$disconnect();
@@ -236,16 +243,16 @@ async function buildHarness() {
   }
   const windowOf = async (s: Seed, id: string) =>
     (await inTenant(s, () => returns.findOneForUser(id, actor(s)))) as any;
-  /** The return page: the amount it shows and what its first press sends (in cash, the cash left when the old figure fits it). */
+  /** The return page: the amount it shows and what its first press sends (in cash, also the cash left when that is less). */
   async function press(s: Seed, id: string, tender?: Tender) {
     const { refundable, refundEstimate, cashLeft } = await windowOf(s, id);
     // a server from before W-3198 sends no `refundable`: the page shows its figure and sends no amount
     if (refundable == null)
       return { shown: refundEstimate, dto: tender ? { method: "EXTERNAL_REFUND", tender } : {} };
     if (!tender) return { shown: refundable, dto: {} };
-    const less = tender === "CASH" && cashLeft < refundable && refundEstimate <= cashLeft;
-    const shown = Number(less ? cashLeft : refundable);
-    return { shown, dto: { method: "EXTERNAL_REFUND", tender, amountShown: shown } };
+    const less = tender === "CASH" && cashLeft < refundable ? { cashShown: cashLeft } : {};
+    const dto = { method: "EXTERNAL_REFUND", tender, amountShown: refundable, ...less };
+    return { shown: refundable, dto };
   }
   const refund = (s: Seed, id: string, dto: object) =>
     inTenant(s, () => returns.processRefund(id, dto as any, actor(s)));
@@ -271,10 +278,20 @@ async function buildHarness() {
   async function back(s: Seed, step: Step, tender?: Tender) {
     const id = await received(s, step);
     const { shown, dto } = await press(s, id, tender);
-    await refund(s, id, dto);
+    const answer: any = await refund(s, id, dto);
     const amount = await given(id);
     expect(amount).toBe(shown);
-    return { id, amount };
+    return { id, amount, cash: answer.cashPaid as number | undefined };
+  }
+  /** All the cash that left for this sale: refunds in cash, and cash paid out of its memos. */
+  async function cashOut(s: Seed) {
+    const inCash = { orderId: s.orderId, refundMethod: "EXTERNAL_REFUND", refundTender: "CASH" };
+    const [whole, parts] = await Promise.all([
+      prisma.return.findMany({ where: inCash as any }),
+      prisma.customerRefund.findMany({ where: { orderId: s.orderId, status: "PAID" } }),
+    ]);
+    const amounts = [...whole.map((r) => r.refundAmount), ...parts.map((r) => r.amount)];
+    return Math.round(amounts.reduce((t, a) => t + Number(a) * 100, 0)) / 100;
   }
   const undo = (s: Seed, id: string) => inTenant(s, () => undoService.undo(id, actor(s)));
   const byCategory: I[] = [
@@ -299,6 +316,7 @@ async function buildHarness() {
     windowOf,
     press,
     given,
+    cashOut,
     bill,
     olderMemo,
     seenBy,
@@ -548,13 +566,34 @@ describeDb(
         return { s, id: await h.received(s, five[4]) };
       };
 
-      it("the window reads 5.20 and 1.38 of cash; cash is refused like any cash that isn't there", async () => {
+      it("the fifth in cash: 1.38 in cash and 3.82 as store credit, one memo of 5.20", async () => {
         const { s, id } = await last();
         expect(await h.windowOf(s, id)).toMatchObject({ refundable: 5.2, cashLeft: 1.38 });
         const { dto } = await h.press(s, id, "CASH");
-        await expect(h.refund(s, id, dto)).rejects.toMatchObject({
+        expect(await h.refund(s, id, dto)).toMatchObject({ cashPaid: 1.38 });
+        const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
+        expect(row).toMatchObject({ refundMethod: "CREDIT_NOTE", refundTender: null });
+        const note = await h.prisma.creditNote.findUniqueOrThrow({
+          where: { id: row.creditNoteId! },
+        });
+        expect([row.refundAmount, note.amount, note.amountUsed].map(Number)).toEqual([
+          5.2, 5.2, 1.38,
+        ]);
+        expect(await h.windowOf(s, id)).toMatchObject({
+          cashPaid: 1.38,
+          refundAmount: row.refundAmount,
+        });
+        expect(await h.cashOut(s)).toBe(62);
+      });
+
+      it("an older page's cash press is refused as on master, and nothing is written", async () => {
+        const { s, id } = await last();
+        await expect(
+          h.refund(s, id, { method: "EXTERNAL_REFUND", tender: "CASH" }),
+        ).rejects.toMatchObject({
           response: { code: "REFUND_EXCEEDS_CASH_PAID", maxCashRefund: 1.38 },
         });
+        expect((await h.windowOf(s, id)).status).toBe("RECEIVED");
       });
 
       it.each(["CARD", "CHECK", undefined] as const)(
@@ -578,40 +617,111 @@ describeDb(
       const bill = async (paid: number) => h.seed([{ ...one, paid, card: r2(65.82 - paid) }]);
 
       it.each([
-        [42, [17.32, 24.68]], // master 21.98
-        [60, [17.32, 25.98, 6.93, 9.77]], // master 8.79
-      ])("%d in cash", async (paid, figures) => {
-        expect(await inParts(await bill(paid), five.slice(0, figures.length), "CASH")).toEqual(
-          figures,
-        );
+        [42, [17.32, 25.98], 24.68], // master 21.98
+        [60, [17.32, 25.98, 6.93, 10.39], 9.77], // master 8.79
+      ])("%d in cash: all of it, the last with %3$d in cash", async (paid, figures, cash) => {
+        const s = await bill(paid);
+        const n = figures.length - 1;
+        expect(await inParts(s, five.slice(0, n), "CASH")).toEqual(figures.slice(0, n));
+        expect(await h.back(s, five[n], "CASH")).toMatchObject({ amount: figures[n], cash });
+        expect(await h.cashOut(s)).toBe(paid);
       });
 
-      it("33.00 in cash, the first refund lowered to 10.00: then 23.00", async () => {
+      it("33.00 in cash, the first refund lowered to 10.00: then 23.00 in cash of 25.98", async () => {
         const s = await bill(33);
         const { id } = await h.back(s, five[0], "CASH");
         await h.prisma.return.update({ where: { id }, data: { refundAmount: 10 } });
-        expect((await h.back(s, five[1], "CASH")).amount).toBe(23); // master 21.98
+        expect(await h.back(s, five[1], "CASH")).toMatchObject({ amount: 25.98, cash: 23 });
       });
 
-      it("24.00 in cash, 4 A refunded by card: then 24.00 in cash", async () => {
+      it("24.00 in cash, 4 A refunded by card: then 24.00 in cash of 25.98", async () => {
         const s = await bill(24);
         await h.back(s, five[0], "CARD");
-        expect((await h.back(s, five[1], "CASH")).amount).toBe(24); // master 21.98
+        expect(await h.back(s, five[1], "CASH")).toMatchObject({ amount: 25.98, cash: 24 });
       });
 
-      it("no cash left: refused in cash, all of it by card", async () => {
+      it("10.00 in cash, the first refund of 17.32: 10.00 in cash (master refused)", async () => {
+        const s = await bill(10);
+        expect(await h.back(s, five[0], "CASH")).toMatchObject({ amount: 17.32, cash: 10 });
+      });
+
+      it("no cash left, and a press that says so: all store credit, no 0.00 payout", async () => {
         const s = await bill(0);
-        const refused = { response: { code: "REFUND_EXCEEDS_CASH_PAID", maxCashRefund: 0 } };
-        await expect(h.back(s, five[0], "CASH")).rejects.toMatchObject(refused);
-        const id = (await h.prisma.return.findFirstOrThrow({ where: { orderId: s.orderId } })).id;
+        expect(await h.back(s, five[0], "CASH")).toMatchObject({ amount: 17.32, cash: 0 });
+        expect(await h.prisma.customerRefund.count({ where: { tenantId: s.tenantId } })).toBe(0);
+      });
+
+      it("after a mixed one no cash is left; the next goes back by card, all of it", async () => {
+        const s = await bill(24);
+        expect((await h.back(s, five[1], "CASH")).cash).toBe(24);
+        const id = await h.received(s, five[0]);
+        const window = await h.windowOf(s, id);
+        expect(window.cashLeft).toBe(0);
+        await h.refund(s, id, (await h.press(s, id, "CARD")).dto);
+        expect(await h.given(id)).toBe(window.refundable);
+        expect(await h.cashOut(s)).toBe(24);
+      });
+
+      it("a walk-in with 10.00 left: no store credit, so cash is refused and card gives all", async () => {
+        const s = await bill(10);
+        await h.prisma.customer.update({ where: { id: s.customerId }, data: { isWalkIn: true } });
+        const id = await h.received(s, five[0]);
+        await expect(h.refund(s, id, (await h.press(s, id, "CASH")).dto)).rejects.toBeDefined();
+        await expect(
+          h.refund(s, id, { method: "EXTERNAL_REFUND", tender: "CASH", amountShown: 17.32 }),
+        ).rejects.toMatchObject({ response: { code: "REFUND_EXCEEDS_CASH_PAID" } });
+        expect((await h.windowOf(s, id)).status).toBe("RECEIVED");
         await h.refund(s, id, (await h.press(s, id, "CARD")).dto);
         expect(await h.given(id)).toBe(17.32);
       });
 
-      it("10.00 in cash, the first refund of 17.32: refused in cash, as on master", async () => {
-        const s = await bill(10);
-        const refused = { response: { code: "REFUND_EXCEEDS_CASH_PAID", maxCashRefund: 10 } };
-        await expect(h.back(s, five[0], "CASH")).rejects.toMatchObject(refused);
+      it.each([10, 26])("%d in cash, two cash refunds at once: never more out", async (paid) => {
+        const s = await bill(paid);
+        const ids = [await h.received(s, five[0]), await h.received(s, five[1])];
+        const dtos = [
+          (await h.press(s, ids[0], "CASH")).dto,
+          (await h.press(s, ids[1], "CASH")).dto,
+        ];
+        const press = () =>
+          Promise.allSettled(ids.map((id, n) => h.refund(s, id, dtos[n]).catch((e) => e)));
+        await press();
+        expect(await h.cashOut(s)).toBeLessThanOrEqual(paid);
+        // whichever was told that the cash had gone reads the new figures, and the same press works
+        for (const id of ids)
+          if ((await h.windowOf(s, id)).status === "RECEIVED")
+            await h.refund(s, id, (await h.press(s, id, "CASH")).dto);
+        expect(sum([await h.given(ids[0]), await h.given(ids[1])])).toBe(43.3);
+        expect(await h.cashOut(s)).toBe(paid);
+      });
+
+      it("the cash changed while the window was open: nothing is saved, the new figures work", async () => {
+        const s = await bill(24);
+        const id = await h.received(s, five[1]);
+        const { dto } = await h.press(s, id, "CASH");
+        await h.back(s, five[0], "CASH");
+        await expect(h.refund(s, id, dto)).rejects.toMatchObject({
+          response: { code: "RETURN_REFUND_BASIS_CHANGED" },
+        });
+        expect((await h.windowOf(s, id)).status).toBe("RECEIVED");
+        expect(await h.refund(s, id, (await h.press(s, id, "CASH")).dto)).toMatchObject({
+          cashPaid: 6.68,
+        });
+        expect(await h.given(id)).toBe(25.98);
+      });
+
+      it("the pay-out fails: all of it is store credit, and the answer says no cash", async () => {
+        const s = await bill(24);
+        (recordRefundInTx as jest.Mock).mockRejectedValueOnce(new Error("day closed"));
+        expect(await h.back(s, five[1], "CASH")).toMatchObject({ amount: 25.98, cash: 0 });
+        expect(await h.cashOut(s)).toBe(0);
+      });
+
+      it("the undo of a mixed refund is refused, like any cash refund", async () => {
+        const s = await bill(24);
+        const { id } = await h.back(s, five[1], "CASH");
+        await expect(h.undo(s, id)).rejects.toBeDefined();
+        expect((await h.windowOf(s, id)).status).toBe("REFUNDED");
+        expect(await h.cashOut(s)).toBe(24);
       });
     });
 

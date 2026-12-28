@@ -113,6 +113,8 @@ export interface Return {
   /** W-3198, staff, a RECEIVED return: what it gives back now, and the cash its sale has left. */
   refundable?: number;
   cashLeft?: number;
+  /** W-3198: the cash paid out of its credit memo in the same press; absent when the refund was not that. */
+  cashPaid?: number;
 }
 
 interface PaginatedResponse<T> {
@@ -243,6 +245,8 @@ export interface ProcessRefundDto {
   tender?: InlineRefundTender;
   /** W-3198: the amount the window showed (EXTERNAL_REFUND only). */
   amountShown?: number;
+  /** The cash it offered when less was left than `amountShown`; the rest becomes store credit. */
+  cashShown?: number;
 }
 
 /** SA-1553 r1: `creditApplied` is what a store-credit refund applied to its own source invoice (null when nothing was). */

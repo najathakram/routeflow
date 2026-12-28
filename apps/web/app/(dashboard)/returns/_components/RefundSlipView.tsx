@@ -57,6 +57,12 @@ export function RefundSlipView({
           <dt>Total refunded</dt>
           <dd className="tabular-nums">{money(m.total)}</dd>
         </div>
+        {m.payout.kind === "STORE_CREDIT" && m.payout.cash ? (
+          <div className="flex justify-between" data-testid="refund-slip-cash">
+            <dt>Refunded to Cash</dt>
+            <dd className="tabular-nums">{money(m.payout.cash)}</dd>
+          </div>
+        ) : null}
         {m.payout.kind !== "NONE" ? (
           <div className="flex justify-between" data-testid="refund-slip-payout">
             <dt>{m.payout.label}</dt>

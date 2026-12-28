@@ -77,6 +77,8 @@ import {
   type RefundTender,
 } from "./inline-return-refund";
 import { assertCashRefundWithinCap, cashRoomOf } from "./cash-refund-cap";
+import { returnCashPaid } from "../refunds/refund-reader";
+import { payReturnCash } from "../refunds/return-cash-payout";
 import {
   NOTHING_CREDITABLE_MESSAGE,
   REFUND_LOCK_TIMEOUT_MS,
@@ -1785,8 +1787,10 @@ export class ReturnsService {
     if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
     if (ret.status !== "RECEIVED")
       throw new BadRequestException("Only RECEIVED returns can be refunded");
+    // W-3198: the window offered the cash that is left and the rest as store credit: one memo, the cash paid out of it below
+    const cash = ret.orderId && dto?.tender === "CASH" ? dto.cashShown : undefined;
     // W-913: store credit on the walk-in account is refused before the claim (the credit note writer refuses it too)
-    if (method !== EXTERNAL_REFUND_METHOD)
+    if (method !== EXTERNAL_REFUND_METHOD || cash != null)
       await assertCreditCustomerNotWalkIn(this.prisma.forTenant(), ret.customerId);
 
     // F08 B53: refund value is priced from what was actually BILLED (the order's
@@ -1803,8 +1807,8 @@ export class ReturnsService {
 
     // SA-737: ONE claim transaction for both methods (SA-740r2 / R20-2 for the recorded refund): Return, Order, invoices locked in
     // house order, the basis recomputed under them, then the RECEIVED→REFUNDED claim carrying the amount. The mint below is not in it.
-    const claim = await this.claimRefund(ret, method, dto?.tender, firstBasis, actor, shown);
-    if (method === EXTERNAL_REFUND_METHOD) {
+    const claim = await this.claimRefund(ret, method, dto?.tender, firstBasis, actor, dto, cash);
+    if (method === EXTERNAL_REFUND_METHOD && cash == null) {
       // B1458: the never-delivered lines travel with the recorded refund too (never a silent $0)
       const named = claim.basis.unbilledItems;
       return named && named.length > 0 && claim.row
@@ -1815,7 +1819,7 @@ export class ReturnsService {
       amount: refundAmount,
       invoiceId: sourceInvoiceId,
       items: refundItems,
-      pooledRefund,
+      pooledRefund = cash == null ? undefined : [], // no lines: bound by the whole order
       unbilledItems,
       split: refundSplit,
       shares,
@@ -1929,6 +1933,18 @@ export class ReturnsService {
       }
       throw err;
     }
+    const cashPaid =
+      cash == null
+        ? undefined
+        : await payReturnCash(this.prisma, id, {
+            tenantId: ret.tenantId!,
+            customerId: ret.customerId,
+            orderId: ret.orderId,
+            sourceId: cn.id,
+            amount: cash,
+            registerKey: tillRegisterOfSale(ret.order),
+            requestedById: actor?.sub ?? "",
+          });
     // SA-1553 + r1 (row 28): the credit lands on its own source invoice, in its own transaction after the mint (never nested).
     // W-3198: the return's other invoices take their own share first; the source then takes the rest it has room for.
     let creditApplied: RefundCreditApplied | null = null;
@@ -1946,7 +1962,7 @@ export class ReturnsService {
           }
         : applied;
     }
-    return withUnbilled({ ...updated, creditNoteId: cn.id, creditApplied });
+    return withUnbilled({ ...updated, creditNoteId: cn.id, creditApplied, cashPaid });
   }
 
   /**
@@ -2062,8 +2078,10 @@ export class ReturnsService {
     tender: RefundTender | undefined,
     firstBasis: object,
     actor?: JwtPayload,
-    shown = false,
+    asked?: ProcessRefundDto,
+    cash?: number,
   ): Promise<{ row: any; basis: RefundBasis }> {
+    const shown = asked?.amountShown != null;
     const id = ret.id;
     const tenantId = this.prisma.getTenantId();
     const external = method === EXTERNAL_REFUND_METHOD;
@@ -2106,7 +2124,7 @@ export class ReturnsService {
           });
           if (!locked) throw new NotFoundException("Return not found");
           const basis = await this.basisUnderLock(method, locked, tx, firstBasis, shown);
-          let refundAmount = roundMoney(basis.amount);
+          const refundAmount = roundMoney(basis.amount);
 
           if (external) {
             const state = await loadInvoiceRefundState(tx, resolved);
@@ -2116,17 +2134,20 @@ export class ReturnsService {
             if (refusal && !(basis.neverBilledOnly && refundAmount <= 0.001)) throw refusal;
             // SA-749r2 item 9: a CASH refund may not exceed the cash applied to the order minus earlier cash refunds on it
             if (orderId) {
-              const cashLeft = await assertCashRefundWithinCap(tx, {
-                returnId: id,
-                tender,
-                counterOrder: registerKey != null,
-                perOrder: new Map([[orderId, refundAmount]]),
-                ...(shown && basis.atList ? { listAmount: splitTotal(basis.atList) } : {}),
-              });
-              if (cashLeft != null && basis.split) {
-                refundAmount = cashLeft;
-                basis.split = scaleFrozenSplit(basis.split, cashLeft);
-              }
+              if (cash == null)
+                await assertCashRefundWithinCap(tx, {
+                  tenantId: tenantId!,
+                  returnId: id,
+                  tender,
+                  counterOrder: registerKey != null,
+                  perOrder: new Map([[orderId, refundAmount]]),
+                });
+              // W-3198: both figures the window showed are saved, or nothing is
+              else if (
+                refundAmount !== asked?.amountShown ||
+                (await cashRoomOf(tx, tenantId!, id, [orderId])).get(orderId) !== cash
+              )
+                throw refundBasisChanged("AMOUNT");
             }
             // SA-1091 (row 631): the order-wide bound, under the locks above. The line basis clips per line and cannot see a lump
             // credit note, so the order may not give back more than its creditable invoices billed (refused, never clipped).
@@ -2161,7 +2182,7 @@ export class ReturnsService {
             where: refundClaimWhere(id),
             data: {
               status: "REFUNDED",
-              refundMethod: method,
+              refundMethod: cash == null ? method : "CREDIT_NOTE",
               refundAmount,
               refundedAt,
               // SA-840: the frozen split of the refund (net / tax / category tax), on both methods
@@ -2172,7 +2193,7 @@ export class ReturnsService {
                     creditCategoryTax: basis.split.categoryTax,
                   }
                 : {}),
-              ...(external ? refundTenderData(tender) : {}),
+              ...(external && cash == null ? refundTenderData(tender) : {}),
             },
           });
           if (claimed.count === 0) throw refundAlreadyResolved();
@@ -2194,6 +2215,7 @@ export class ReturnsService {
                   invoiceIds: resolved.invoiceIds,
                   amount: refundAmount,
                   tender: tender ?? null,
+                  cash,
                   actor: actor?.sub ?? null,
                   impersonatedBy: actor?.impersonatedBy ?? null,
                 },
@@ -2600,7 +2622,11 @@ export class ReturnsService {
         staffWindow = {
           refundable: splitTotal(await this.fitToRoom(priced, ret.order, db)),
           ...(ret.orderId
-            ? { cashLeft: (await cashRoomOf(db, ret.id, [ret.orderId])).get(ret.orderId) }
+            ? {
+                cashLeft: (await cashRoomOf(db, ret.tenantId!, ret.id, [ret.orderId])).get(
+                  ret.orderId,
+                ),
+              }
             : {}),
         };
     }
@@ -2617,6 +2643,7 @@ export class ReturnsService {
       refundEstimate,
       refundEstimateReason: refusal ?? null,
       ...staffWindow,
+      cashPaid: creditNote ? await returnCashPaid(this.prisma.forTenant(), ret.tenantId!, id) : 0,
       ...(viewer?.role === "CUSTOMER"
         ? {}
         : {

@@ -27,6 +27,11 @@ export class ProcessRefundDto {
   @IsNumber()
   amountShown?: number;
 
+  /** W-3198: less cash is left than `amountShown`: the cash the window offered. The rest is store credit, in the same press. */
+  @IsOptional()
+  @IsNumber()
+  cashShown?: number;
+
   /**
    * Deprecated and ignored. The endpoint never read a body, so the deployed web bundle sends
    * { restock } here; with forbidNonWhitelisted active, omitting this field would 400 every

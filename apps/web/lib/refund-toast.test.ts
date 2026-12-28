@@ -40,6 +40,22 @@ describe("refundSuccessToast (B959)", () => {
     });
   });
 
+  describe("W-3198: less cash than the refund", () => {
+    const res = { creditNoteId: "cn-1", refundAmount: "26.91" };
+
+    it("names both parts", () => {
+      const t = refundSuccessToast("EXTERNAL_REFUND", { ...res, cashPaid: 16.13 });
+      expect(t.title).toBe("Refund recorded: $16.13 in cash, $10.78 as store credit");
+      expect(t.description).toBe("A credit memo was issued to the customer.");
+    });
+
+    it("the cash could not be recorded: all of it is store credit, and no cash is handed over", () => {
+      const t = refundSuccessToast("EXTERNAL_REFUND", { ...res, cashPaid: 0 });
+      expect(t.title).toBe("Credit issued: $26.91");
+      expect(t.description).toMatch(/^No cash was recorded, so don't hand any over\./);
+    });
+  });
+
   describe("B1458 (SA-C W-1447 §A): nothing refunded", () => {
     const never = [
       {

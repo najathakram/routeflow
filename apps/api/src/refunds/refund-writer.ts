@@ -49,6 +49,8 @@ export interface RecordRefundInput {
   customerId: string;
   sourceKind: "ADVANCE" | "CREDIT_NOTE";
   sourceId: string;
+  /** W-3198: the sale whose cash this is; it then counts against that sale's cash. */
+  orderId?: string;
   amount: number;
   tender: (typeof REFUND_CREDIT_TENDERS)[number];
   /** A non-cash tender needs one (a check number, a transfer id). */
@@ -279,6 +281,7 @@ export async function recordRefundInTx(tx: any, input: RecordRefundInput): Promi
         advancePaymentId: input.sourceKind === "ADVANCE" ? input.sourceId : null,
         creditNoteId: input.sourceKind === "CREDIT_NOTE" ? input.sourceId : null,
         invoiceId: first.kind === "CREDIT_NOTE" ? first.row.invoiceId : null,
+        orderId: input.orderId ?? null,
         amount,
         tender: input.tender,
         reference: input.reference?.trim() || null,
