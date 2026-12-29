@@ -119,21 +119,25 @@ describe("one open count per product (SA-767 r-note 5, SA-3)", () => {
       expect(err.getResponse()).toMatchObject({ sessionId: "other-sess", sessionName: null });
     });
 
-    it("an EXISTING line of this session (an edit) takes no product lock and reads no overlap", async () => {
-      w.prisma.stockCountLine.findUnique.mockResolvedValue({
-        id: "line-1",
-        sessionId: "sess-1",
-        productId: pid(1),
-        mode: "REPLACE",
-        countedQty: D(4),
-        boxes: null,
-        pieces: null,
-        expectedQty: D(100),
+    it("an EXISTING line of this session (an edit) takes the product lock before it reads the line, and reads no overlap (W-3467)", async () => {
+      w.prisma.stockCountLine.findUnique.mockImplementation(async () => {
+        w.events.push("line-read");
+        return {
+          id: "line-1",
+          sessionId: "sess-1",
+          productId: pid(1),
+          mode: "REPLACE",
+          countedQty: D(4),
+          boxes: null,
+          pieces: null,
+          expectedQty: D(100),
+        };
       });
 
       await save({ countedQty: 6 });
 
-      expect(w.events.some((e) => e.startsWith("xlock:"))).toBe(false);
+      expect(w.events).toContain(lockEvent(1));
+      expect(w.events.indexOf(lockEvent(1))).toBeLessThan(w.events.indexOf("line-read"));
       expect(w.events).not.toContain("overlap-read");
       expect(w.prisma.stockCountLine.update).toHaveBeenCalledTimes(1);
     });

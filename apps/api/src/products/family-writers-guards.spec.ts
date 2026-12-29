@@ -135,6 +135,7 @@ describe("the skipped line / stock writers now refuse a FAMILY (400 FAMILY_NOT_S
     const writes = jest.fn();
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ ok: true }]), // the shared stock-count lock: granted
+      $executeRaw: jest.fn(), // W-3467: the product's count lock, before any read
       stockCountSession: {
         findFirst: jest.fn().mockResolvedValue({ id: "s1", status: "OPEN", startedAt: new Date() }),
       },

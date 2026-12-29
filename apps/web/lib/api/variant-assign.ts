@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { invalidateProductSet } from "./products";
 import type { VariantAssignResult } from "@routeflow/types";
@@ -42,9 +44,16 @@ export interface VariantAssignRequest {
  */
 export function useAssignToVariants(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
+  // W-3467: one key per split until an answer comes, so a split sent again moves the pieces once.
+  const [keys] = useState(createAttemptKeyHolder);
   return useMutation<VariantAssignResult, Error, VariantAssignRequest>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: (data) => apiClient.post("/inventory/variant-assign", data).then((r) => r.data),
+    mutationFn: (data) =>
+      withAttemptKey(keys, data, (key) =>
+        apiClient
+          .post("/inventory/variant-assign", data, { headers: { "Idempotency-Key": key } })
+          .then((r) => r.data),
+      ),
     onSuccess: () => {
       invalidateProductSet(qc);
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });

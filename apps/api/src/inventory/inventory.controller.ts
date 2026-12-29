@@ -170,8 +170,12 @@ export class InventoryController {
   // ── Variant assignment (PR-D): generic → variants, one transaction ──
   @Post("variant-assign")
   @Roles(UserRole.OPERATOR)
-  assignToVariants(@Body() dto: VariantAssignDto, @CurrentUser() user: { id: string }) {
-    return this.inventoryService.assignToVariants(dto, user.id);
+  assignToVariants(
+    @Body() dto: VariantAssignDto,
+    @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") idempotencyKey?: string,
+  ) {
+    return this.inventoryService.assignToVariants(dto, user.id, idempotencyKey);
   }
 
   // ── Durable stock-count sessions (PR-C) ──
@@ -205,8 +209,9 @@ export class InventoryController {
     @Param("id") id: string,
     @Body() dto: UpsertStockCountLineDto,
     @CurrentUser() user: { sub: string },
+    @Headers("idempotency-key") idempotencyKey?: string,
   ) {
-    return this.inventoryService.upsertStockCountLine(id, dto, user);
+    return this.inventoryService.upsertStockCountLine(id, dto, user, idempotencyKey);
   }
 
   @Delete("stock-counts/:id/lines/:productId")

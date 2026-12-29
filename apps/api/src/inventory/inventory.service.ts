@@ -1002,7 +1002,26 @@ export class InventoryService {
     return created;
   }
 
-  async assignToVariants(dto: VariantAssignDto, performedById: string) {
+  /** The header plus the request's contents, so the same key with another body is another request, never a refusal. */
+  private replayKey(header: string | undefined, body: object): string | undefined {
+    const id = this.idempotency && header?.trim();
+    return id ? `${id}:${poCreateFingerprint({ ...body })}` : undefined;
+  }
+
+  /** W-3467: wait for a twin of this request, then the answer it stored (any age: a count can stay open for days). */
+  private async lockAndCheckKey<T>(
+    tx: Prisma.TransactionClient,
+    key: string | undefined,
+    scope: string,
+  ): Promise<T | null> {
+    if (!key || !this.idempotency) return null;
+    const tenantId = this.prisma.getTenantId();
+    await setStockLockTimeout(tx);
+    await this.idempotency.acquireLock(this.idempotency.hashFor(key, tenantId, scope), tx);
+    return this.idempotency.check<T>(key, tenantId, scope, tx, new Date(0));
+  }
+
+  async assignToVariants(dto: VariantAssignDto, performedById: string, idempotencyKey?: string) {
     // B964-2: a NEW variant's name becomes Product.name / variantName: refuse a formula-led one with a coded 400 that names the
     // row, before any lock, transaction or write.
     dto.assignments.forEach((a, index) => {
@@ -1022,6 +1041,7 @@ export class InventoryService {
     });
     const restockedProductIds: string[] = [];
     const familyMode = await readFamilyPriceMode(this.featureConfig, this.prisma.getTenantId());
+    const key = this.replayKey(idempotencyKey, dto);
 
     // SA-587e: the family-first lock order removes the deadlock, not a plain 40001/P2034 on the
     // Serializable tx, so the WHOLE attempt is retried (SA-767 L-2: through retryStockTx, so the
@@ -1049,6 +1069,9 @@ export class InventoryService {
           // SA-767: bound EVERY lock wait of this tx (the family row too) before the first lock; the stock helper
           // below only sets it while still unset, so this one stands.
           await setStockLockTimeout(tx);
+          // W-3467: the same split sent again (its answer was lost) moves nothing and gets the first answer.
+          const hit = await this.lockAndCheckKey<typeof saved>(tx, key, "stock.split");
+          if (hit) return hit;
           // House order label -> Product (SA-767 fold 5 / H2): a NEW variant copies the parent's category text and its
           // label sync (inside createVariantRowInTx) takes the label's advisory lock AFTER the Product rows, the
           // inverse of an admin label write. Pre-lock that label here, from the unlocked pre-tx read of the text.
@@ -1361,13 +1384,18 @@ export class InventoryService {
             performedById,
           });
 
-          return {
+          const saved = {
             reference,
             parentProductId: parent.id,
             parentRemaining: Number(parentStockAfter),
             assignments: assignmentResults,
             movementIds,
           };
+          // Serializable: `save` would swallow the conflict of a twin and move the pieces a second time.
+          if (key) {
+            await this.idempotency!.saveOrThrow(key, lockTenantId, "stock.split", saved, tx);
+          }
+          return saved;
         },
         // Serializable, not the Postgres default READ COMMITTED: the pool check
         // is a read-then-write invariant, and at READ COMMITTED two operators
@@ -3935,19 +3963,30 @@ export class InventoryService {
 
   /**
    * Autosave one counted line (the scan path calls this per scan, debounced).
-   * Idempotent by `@@unique([sessionId, productId])`, so a retry after a dropped
-   * connection can never create a duplicate line — but note `increment: true`
-   * is by definition NOT idempotent, which is why the client sends the running
-   * total for edits and only uses increment for a live scan.
+   * `@@unique([sessionId, productId])` keeps it one line; W-3467: with an `Idempotency-Key` a
+   * request sent again (a lost answer) writes nothing and answers with the line as it is now.
    */
   async upsertStockCountLine(
     sessionId: string,
     dto: UpsertStockCountLineDto,
     user: { sub: string },
+    idempotencyKey?: string,
   ) {
+    const tenantId = this.prisma.getTenantId();
+    const key = this.replayKey(idempotencyKey, { sessionId, ...dto });
+    let created = false;
     const line = await this.prisma.tenantTransaction(async (tx) => {
+      // The key first: a scan saved just before a colleague finished the count is no error when it is sent again.
+      const hit = await this.lockAndCheckKey<{ created: boolean }>(tx, key, "stock.countLine");
+      if (hit) return { ...(await this.countLineNow(tx, sessionId, dto.productId)), ...hit };
       // The shared `stock-count` lock, then the status / movements checks (SA-767 L-2.4 B).
       await this.enterSessionEdit(tx, sessionId);
+      // Before any read of the line: two people counting this product both count, and adders are serialised (SA-3).
+      await advisoryXactLock(
+        tx,
+        STOCK_COUNT_PRODUCT_LOCK_FAMILY,
+        `${tenantId ?? ""}:${dto.productId}`,
+      );
 
       // The product AND its live stock, read in THIS tx (SA-767 L-2.4 A): the stock is the baseline
       // stamp below, not a stock write, so a plain read is enough (no Product lock).
@@ -3962,7 +4001,7 @@ export class InventoryService {
       // exactly like the order builders, so a boxed product is never miscounted
       // as loose pieces.
       const upb = Number(live.unitsPerBox ?? 0);
-      const fromSplit =
+      let fromSplit =
         dto.boxes != null || dto.pieces != null
           ? normalizeBoxesPieces({ boxes: dto.boxes, pieces: dto.pieces, unitsPerBox: upb })
           : null;
@@ -3974,9 +4013,21 @@ export class InventoryService {
         where: { sessionId_productId: { sessionId, productId: dto.productId } },
       });
 
-      const countedQty = dto.increment
-        ? roundCountQty(new Prisma.Decimal(existing?.countedQty ?? 0).add(incoming))
-        : incoming;
+      // Undo of the scan that made the line: it goes only when nobody else counted on it.
+      const undone =
+        dto.removeWhenEmpty && incoming.lt(0) && existing?.countedQty.eq(incoming.neg());
+      if (undone) await tx.stockCountLine.delete({ where: { id: existing!.id } });
+      // "+0" or a minus never makes a line: a new line of 0 would set the stock to 0.
+      const gone = undone || (!existing && dto.increment && incoming.lte(0));
+      created = !existing && !gone;
+      if (key) await this.idempotency!.save(key, tenantId, "stock.countLine", { created }, tx);
+      if (gone) return this.countLineNow(tx, sessionId, dto.productId);
+
+      const total = roundCountQty(new Prisma.Decimal(existing?.countedQty ?? 0).add(incoming));
+      const countedQty = dto.increment ? Prisma.Decimal.max(total, 0) : incoming;
+      if (incoming.lt(0) && existing?.boxes != null) {
+        fromSplit = normalizeBoxesPieces({ qty: Number(countedQty), unitsPerBox: upb });
+      }
 
       const data = {
         mode: dto.mode ?? existing?.mode ?? "REPLACE",
@@ -4002,21 +4053,17 @@ export class InventoryService {
         // re-stamp there would erase a sale made since the count (SA-767 r-note 5 SA-1). ADD-mode lines
         // never read it.
         const recount = !dto.increment && absoluteCountChanged(existing, data);
-        // W-3428: `updatedAt` is when the figure was typed, so a write that isn't a count keeps it.
-        if (!dto.increment && !recount) Object.assign(data, { updatedAt: existing.updatedAt });
+        // W-3428: `updatedAt` is when the figure was typed, so a write that isn't a count keeps it ("+0" too).
+        const same = !recount && countedQty.eq(existing.countedQty);
+        if (same) Object.assign(data, { updatedAt: existing.updatedAt });
         return tx.stockCountLine.update({
           where: { id: existing.id },
           data: recount ? { ...data, expectedQty: live.currentStock } : data,
           select: this.stockCountLineSelect(),
         });
       }
-      // ADDING the product to this count (SA-767 r-note 5 SA-3, one open count per product): serialise
-      // every adder of this product, THEN look for another open count that already has it.
-      await advisoryXactLock(
-        tx,
-        STOCK_COUNT_PRODUCT_LOCK_FAMILY,
-        `${this.prisma.getTenantId() ?? ""}:${dto.productId}`,
-      );
+      // ADDING the product to this count (SA-767 r-note 5 SA-3, one open count per product): under the
+      // product lock above, look for another open count that already has it.
       const taken = await findOpenCountConflicts(tx, [dto.productId], sessionId);
       if (taken.length > 0) throw productInOpenCount(taken);
       return tx.stockCountLine.create({
@@ -4032,7 +4079,22 @@ export class InventoryService {
       // 15 s, not Prisma's 5 s default: the product-lock helper bounds its wait with a 5 s lock_timeout, and a
       // tx budget equal to it would expire first as an unmapped P2028 500 instead of 55P03 -> the 503.
     }, COUNT_ADD_TX_OPTIONS);
-    return this.withTenantSafeParent(line);
+    return { created, ...this.withTenantSafeParent(line) };
+  }
+
+  /** The line as it is now, or `gone: true` with the product (today's page reads its stock and cost off every answer). */
+  private async countLineNow(tx: Prisma.TransactionClient, sessionId: string, productId: string) {
+    const select = this.stockCountLineSelect();
+    const line = await tx.stockCountLine.findUnique({
+      where: { sessionId_productId: { sessionId, productId } },
+      select,
+    });
+    if (line) return line;
+    const product = await tx.product.findUniqueOrThrow({
+      where: { id: productId },
+      select: select.product.select,
+    });
+    return { gone: true, productId, countedQty: 0, expectedQty: product.currentStock, product };
   }
 
   async removeStockCountLine(sessionId: string, productId: string) {

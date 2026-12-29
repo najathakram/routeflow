@@ -9,6 +9,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateBy,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { StripHtml } from "../../common/transforms/strip-html.transform";
@@ -45,11 +46,18 @@ export class UpsertStockCountLineDto {
    * The counted number in base units. Omit when sending `boxes`/`pieces` — the
    * server recomputes qty from the split, exactly like the order builders, so a
    * boxed product can never be counted as loose pieces by accident.
+   * A minus is allowed only with `increment` (undo of a saved scan).
    */
   @IsOptional()
   @IsNumber()
   @Type(() => Number)
-  @Min(0)
+  @ValidateBy({
+    name: "min",
+    validator: {
+      validate: (v, a) => v >= 0 || (a?.object as UpsertStockCountLineDto).increment === true,
+      defaultMessage: () => "countedQty must not be less than 0",
+    },
+  })
   @Max(9_999_999.999) // countedQty is Decimal(10,3)
   countedQty?: number;
 
@@ -64,6 +72,11 @@ export class UpsertStockCountLineDto {
   @IsOptional()
   @IsBoolean()
   increment?: boolean;
+
+  /** With a minus of n: take the line off the count when it holds exactly n (undo of the scan that made it). */
+  @IsOptional()
+  @IsBoolean()
+  removeWhenEmpty?: boolean;
 
   /** REPLACE = "on-hand IS this" (default). ADD = "add this to on-hand". */
   @IsOptional()
