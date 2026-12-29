@@ -39,9 +39,18 @@ describe("invoice list: product words in the search (W-3532)", () => {
     expect(where.OR[3].items.some.AND).toHaveLength(8);
   });
 
+  it("marks on their own are not words, and don't use up the 8", async () => {
+    const where = await whereFor({ search: "a - b & c - d - e f g h i", ...on }, staff);
+    const words = where.OR[3].items.some.AND.map(
+      (w: { OR: { description: { contains: string } }[] }) => w.OR[0].description.contains,
+    );
+    expect(words).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
+  });
+
   it.each([
     ["staff without the flag", { search: "mint pod" }, staff],
     ["a search with no letter", { search: "1042", ...on }, staff],
+    ["a search with only marks", { search: " - & ", ...on }, staff],
     ["a CUSTOMER with the flag", { search: "mint", ...on }, { sub: "u", role: "CUSTOMER" }],
     ["the buyer portal", { search: "mint", ...on }, { ...staff, type: "BUYER" }],
   ])("%s: no product search", async (_name, query, user) => {
