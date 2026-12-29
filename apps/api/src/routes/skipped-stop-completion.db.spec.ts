@@ -593,11 +593,12 @@ describeDb("#2409 a SKIPPED stop refuses a replayed completion — real Postgres
 
   // ─── #2631 / SA-550: the STOP row serializes a run's terminal transition with a completion ────────
 
-  /** Resolves once any lock request in this (throwaway, serial-lane) database is waiting. */
+  /** Resolves once any lock request in this database (not the whole server) is waiting. */
   async function untilSomeoneBlocks(): Promise<boolean> {
     for (let i = 0; i < 200; i++) {
       const rows: Array<{ n: number }> = await prisma.$queryRaw`
-        SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`;
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
       if (rows[0].n > 0) return true;
       await new Promise((r) => setTimeout(r, 25));
     }

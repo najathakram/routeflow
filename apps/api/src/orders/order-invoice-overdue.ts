@@ -14,13 +14,20 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { overdueCutoff } from "../common/calendar-date";
 import { classifyInvoiceBalance } from "../invoices/invoice-balance-classify";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
+import { emailedByInvoice } from "../invoices/invoice-send-state";
 import { CONFIRMED_STATUS } from "../invoices/payment-predicates";
 import { readReceivables } from "../receivables/receivables-reader";
 import { seesInvoicesNeedReview as seesOverdue } from "./order-invoices-review";
 
 const logger = new Logger("OrderInvoiceOverdue");
 
-type StampedInvoice = { id: string; dueDate?: unknown; balanceDue?: number; isOverdue?: boolean };
+type StampedInvoice = {
+  id: string;
+  dueDate?: unknown;
+  balanceDue?: number;
+  isOverdue?: boolean;
+  emailed?: boolean | null;
+};
 
 /** `db` is the PrismaService (raw SQL, tenant id); `zone` resolves the tenant zone (read once, staff only). */
 export async function attachOrderInvoiceOverdue(
@@ -35,17 +42,25 @@ export async function attachOrderInvoiceOverdue(
     const tenantId = db.getTenantId();
     if (!tenantId) return;
     const tz = await zone();
-    const { rows } = await readReceivables(db, {
-      tenantId,
-      now,
-      zone: tz,
-      customerIds: [order.customerId],
-      tenantContext: { getOrNull: () => tenantId },
-    });
+    const [{ rows }, emailed] = await Promise.all([
+      readReceivables(db, {
+        tenantId,
+        now,
+        zone: tz,
+        customerIds: [order.customerId],
+        tenantContext: { getOrNull: () => tenantId },
+      }),
+      emailedByInvoice(
+        db,
+        tenantId,
+        order.invoices.map((i) => i.id),
+      ),
+    ]);
     const byId = new Map(rows.map((r) => [r.invoiceId, r]));
     const cutoff = overdueCutoff(now, tz);
     for (const inv of order.invoices) {
       const r = byId.get(inv.id);
+      inv.emailed = emailed.get(inv.id) ?? null; // W-3600
       Object.assign(
         inv,
         r

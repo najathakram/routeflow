@@ -104,7 +104,7 @@ describe("C-1 PR 1b - New invoice page license guard", () => {
     const user = await pickCustomer(/fee or correction/i);
     capturedOnScan!("012345678905");
     await screen.findByDisplayValue("Widget");
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     expect(createMutate).toHaveBeenCalledTimes(1);
     act(() => createMutate.mock.calls[0][1].onError(refusal));
     expect(await screen.findByText("License needed")).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe("C-1 PR 1b - New invoice page license guard", () => {
     await user.click(screen.getByRole("button", { name: /add line item/i }));
     await user.click(screen.getAllByTitle("Remove item")[1]);
     expect(screen.getByText("Removed item")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     act(() => createMutate.mock.calls[0][1].onError(refusal));
     expect(await screen.findByText("License needed")).toBeInTheDocument();
     expect(screen.queryByText("Removed item")).toBeNull();

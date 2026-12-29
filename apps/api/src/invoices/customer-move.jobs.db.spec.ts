@@ -30,6 +30,7 @@ import {
   buildInvoiceLedHarness,
   deleteTestTenants,
 } from "./correction/testing/invoice-led-db-harness";
+import { emailedByInvoice } from "./invoice-send-state";
 import { CUSTOMER_MOVE_LINKS } from "./customer-move-links";
 import { InvoiceCustomerMove } from "./invoice-customer-move";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -87,7 +88,7 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
   const fulfilment = new Map<string, string>();
   let overrides: AuthorizationOverridesService;
   let pdfs: InvoicePdfService;
-  let printed = Buffer.alloc(0);
+  let printed: Buffer = Buffer.alloc(0);
 
   beforeAll(async () => {
     h = await buildInvoiceLedHarness();
@@ -548,6 +549,41 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       expect(t.paper()).toEqual({ stage: "FINAL", to: "acme-a" });
       expect((await t.page(s)).sendState.state).toBe("unchanged");
       expect(await t.book(s)).toMatchObject({ customers: [t.a], invoice: "SENT", live: 1 });
+    }, 120_000);
+
+    it("J3 issued without an email after the move: b was sent nothing; moved back, a's own email counts again", async () => {
+      const t = await business(kind);
+      const s = await ROADS[3][1](t);
+      const said = async () => {
+        const { sendState } = await t.page(s);
+        const map = await emailedByInvoice(h.prisma as never, t.tenantId, [s.invoiceId]);
+        return [sendState.state, sendState.lastSentTo, map.get(s.invoiceId)];
+      };
+      await t.email(s);
+      await h.prisma.emailDelivery.create({
+        data: {
+          tenantId: t.tenantId,
+          kind: "INVOICE_REMINDER",
+          toAddress: "a@acme.invalid",
+          entityType: "Invoice",
+          entityId: s.invoiceId,
+          status: "SENT",
+        },
+      });
+      const toA = ["unchanged", "a@acme.invalid", true];
+      expect(await said()).toEqual(toA);
+
+      const { customerMoveId } = await t.move(s, t.b);
+      expect(await said()).toEqual(["never", null, false]);
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      expect(await said()).toEqual(["markedSentNotEmailed", null, false]);
+
+      await t.move(s, t.a, { undoOf: customerMoveId, reason: "back" });
+      await t.run(() => h.invoicesService.send(s.invoiceId));
+      expect(await said()).toEqual(toA);
+      await t.move(s, t.b);
+      await t.email(s);
+      expect(await said()).toEqual(["unchanged", "b@acme.invalid", true]);
     }, 120_000);
 
     it("J3 left as a draft: delivery still ends in one invoice of 100.00", async () => {

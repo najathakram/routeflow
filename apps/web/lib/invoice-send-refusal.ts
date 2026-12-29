@@ -50,8 +50,8 @@ export const sendFailedCopy = (isAdmin: boolean, alreadySent: boolean) => ({
 });
 
 export const SEND_OUT_OF_STEP_TOAST = {
-  title: "This invoice can't be sent yet",
-  description: "It doesn't match its order. Update it from the order, then send it again.",
+  title: "This invoice can't be issued or emailed yet",
+  description: "It doesn't match its order. Update it from the order, then try again.",
   variant: "error",
 } as const;
 

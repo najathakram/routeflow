@@ -22,6 +22,7 @@ export function OrderInvoiceStatusLine({
     balanceDue?: number | string | null;
     isOverdue?: boolean | null;
     dueDate?: string | null;
+    emailed?: boolean | null;
   };
 }) {
   const dueDate = dueDateProp ?? facts?.dueDate;

@@ -182,7 +182,7 @@ export function CustomerAccountStrip({
                     {inv.notSentYet ? (
                       <>
                         {" · "}
-                        <span>Not sent yet</span>
+                        <span>Not issued yet</span>
                       </>
                     ) : inv.daysLate > 0 ? (
                       <>

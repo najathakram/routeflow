@@ -10,6 +10,7 @@ import { invoiceTwoFactView } from "@routeflow/types/invoice-status-two-fact";
 const real = require("../../../packages/types/invoice-status-two-fact");
 
 const base = {
+  emailed: true,
   status: "SENT",
   total: 100,
   balanceDue: 100,

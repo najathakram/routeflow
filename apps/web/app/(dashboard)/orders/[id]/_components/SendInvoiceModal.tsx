@@ -47,6 +47,9 @@ export interface InvoiceModalData {
   issuePrompt?: boolean;
 }
 
+/** W-3600: the pressed button gives way to its result, which takes the focus. */
+const focusOnMount = (el: HTMLElement | null) => el?.focus();
+
 export function SendInvoiceModal({
   data,
   onClose,
@@ -161,7 +164,7 @@ export function SendInvoiceModal({
         <div className="flex items-start justify-between border-b border-surface-border px-5 py-4">
           <div>
             <h2 className="text-base font-semibold text-navy">
-              {data.issuePrompt ? "Issue invoice" : "Invoice Ready"}
+              {!data.issuePrompt ? "Invoice Ready" : sent ? "Invoice issued" : "Issue invoice"}
             </h2>
             <p className="mt-0.5 text-sm text-navy/70">
               {data.invoiceNumber} · {totalFmt} · {data.customerName}
@@ -225,7 +228,11 @@ export function SendInvoiceModal({
           {/* Email */}
           {data.customerEmail &&
             (emailSent ? (
-              <div className="flex items-center gap-2 rounded-lg bg-success-bg px-4 py-3 text-sm font-medium text-success">
+              <div
+                ref={focusOnMount}
+                tabIndex={-1}
+                className="flex items-center gap-2 rounded-lg bg-success-bg px-4 py-3 text-sm font-medium text-success"
+              >
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 Email sent to {data.customerEmail}
               </div>
@@ -339,7 +346,7 @@ export function SendInvoiceModal({
             onClick={onClose}
             className="w-full rounded-lg px-4 py-2 text-sm text-navy/70 hover:text-navy hover:bg-surface-raised transition-colors"
           >
-            Not now
+            {sent ? "Done" : "Not now"}
           </button>
         </div>
       </div>

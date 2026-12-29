@@ -49,11 +49,14 @@ describe("invoice-two-fact-status: the API literal is pinned to packages/types",
       let cases = 0;
       for (const [pn, balanceDue] of Object.entries(PAYMENTS)) {
         for (const [tn, t] of Object.entries(TIMES)) {
-          const input = { status, total: TOTAL, balanceDue, tenantDay: "2026-12-06", ...t };
-          expect({ case: `${pn}/${tn}`, view: api.invoiceTwoFactView(input) }).toEqual({
-            case: `${pn}/${tn}`,
-            view: shared.invoiceTwoFactView(input),
-          });
+          const facts = { status, total: TOTAL, balanceDue, tenantDay: "2026-12-06", ...t };
+          for (const emailed of [true, false, null]) {
+            const input = { ...facts, emailed };
+            expect({ case: `${pn}/${tn}`, view: api.invoiceTwoFactView(input) }).toEqual({
+              case: `${pn}/${tn}`,
+              view: shared.invoiceTwoFactView(input),
+            });
+          }
           cases++;
         }
       }
@@ -69,6 +72,7 @@ describe("invoice-two-fact-status: the API literal is pinned to packages/types",
       isOverdue: true,
       dueDate: "2026-12-01",
       tenantDay: undefined,
+      emailed: true,
     };
     expect(api.invoiceTwoFactView(input)).toEqual(
       (shared as unknown as typeof api).invoiceTwoFactView(input),

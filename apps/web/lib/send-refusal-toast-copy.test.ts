@@ -34,7 +34,7 @@ describe("send refusals through the app-wide handler", () => {
       "voided during the email",
       400,
       { message: fromApi(GUARD, /VOIDED_DURING_EMAIL =\s*"([^"]+)"/) },
-      "This invoice was voided while its email was going out. The customer received it, but it wasn't marked sent.",
+      "This invoice was voided while its email was going out. The customer received it, and it stays voided.",
     ],
     [
       "already voided",

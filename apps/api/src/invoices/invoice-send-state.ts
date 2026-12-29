@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
 import { BadRequestException, HttpException, HttpStatus, Logger } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import { EmailDeliveryStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { CONFIRMED_PAYMENT, round4, roundMoney, splitConfirmed } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import type { EmailKind } from "../email/email-kinds";
 import { resolvePendingMirror } from "./pending-mirror";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
 import { invoiceItemCode } from "./invoice-item-code";
+import { CUSTOMER_MOVE_ACTION } from "./invoice-moved-from";
 import { issuedBefore, resolveInvoiceVariant } from "./invoice-stage";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 
@@ -29,9 +31,15 @@ import type { ChannelPrincipal } from "../selling-restrictions/selling-restricti
  * The send is BRACKETED: deliverEmail takes fingerprint A before it reads the invoice or renders the PDF and B after the
  * payload is built, and records A only when A === B (a write inside the window records null = `sentBeforeTracking`).
  *
- * A `sentAt` with NO tracked row is two different things: before `TRACKING_SINCE` it is an old send we cannot check
- * (`sentBeforeTracking`); on/after it, every real email has a row, so it was only MARKED sent (`markedSentNotEmailed`:
- * Mark as Sent, a counter sale, a pickup hand-over, a deposit invoice).
+ * SECOND SOURCE (W-3600): a reminder and a hand-over's other invoices leave no such row, only an EmailDelivery row
+ * (`DELIVERED`). It proves the email, not what was in it, so it reads `sentBeforeTracking`; a tracked row always wins.
+ *
+ * WHOSE (W-3620): after a customer change only the emails sent while the invoice was its present customer's count, so
+ * the first customer's do again after Undo. The one rule is the SQL in `emailedByInvoice`; a page and one invoice both ask it.
+ *
+ * A `sentAt` with neither row is two different things: before `TRACKING_SINCE` it is an old send we cannot check
+ * (`sentBeforeTracking`); on/after it, it was only MARKED sent (`markedSentNotEmailed`: Mark as Sent, a counter sale, a
+ * pickup hand-over, a deposit invoice).
  */
 
 export const FINGERPRINT_VERSION = "v1";
@@ -291,6 +299,53 @@ const metaOf = (row: EmailRow): { to: string | null; fp: string | null } => {
   };
 };
 
+/** The delivery rows that carried the invoice to its customer: never the staff copy, a CC or a failed send. */
+const DELIVERED = {
+  entityType: "Invoice",
+  status: EmailDeliveryStatus.SENT,
+  kind: { in: ["INVOICE_SENT", "INVOICE_REMINDER"] satisfies EmailKind[] },
+};
+
+/** W-3600, the one rule: an email row (History or delivery), or a sent date from before emails were recorded (nobody can say, so it keeps "Sent"). */
+export const wasEmailed = (hasEmailRow: boolean, sentAt: Date | null): boolean =>
+  hasEmailRow || (sentAt != null && sentAt < TRACKING_SINCE);
+
+/** The same fact for one page of invoices, in one read. A failed read leaves the ids out: the word is then "Issued". */
+export async function emailedByInvoice(
+  db: { $queryRaw: (sql: Prisma.Sql) => Promise<unknown> },
+  tenantId: string | null | undefined,
+  ids: string[],
+): Promise<Map<string, boolean>> {
+  if (!tenantId || !ids.length) return new Map();
+  try {
+    const rows = (await db.$queryRaw(Prisma.sql`
+      SELECT i.id, i."sentAt", EXISTS (SELECT 1 FROM (
+        SELECT a."createdAt" FROM "AuditLog" a
+        WHERE a."tenantId" = ${tenantId} AND a."entityType" = 'invoice' AND a."entityId" = i.id
+          AND a.action = ${AUDIT_ACTIONS.INVOICE_EMAILED}
+        UNION ALL
+        SELECT d."createdAt" FROM "EmailDelivery" d
+        WHERE d."tenantId" = ${tenantId} AND d."entityType" = ${DELIVERED.entityType} AND d."entityId" = i.id
+          AND d.status::text = ${DELIVERED.status} AND d.kind = ANY(${DELIVERED.kind.in}::text[])
+        ) e WHERE i."customerId" = COALESCE((
+          SELECT m.meta->'before'->>'customerId' FROM "AuditLog" m
+          WHERE m."tenantId" = ${tenantId} AND m."entityType" = 'invoice' AND m."entityId" = i.id
+            AND m.action = ${CUSTOMER_MOVE_ACTION} AND m."createdAt" >= e."createdAt"
+          ORDER BY m."createdAt" LIMIT 1), i."customerId")
+      ) AS "hasRow"
+      FROM "Invoice" i
+      WHERE i."tenantId" = ${tenantId} AND i.id = ANY(${ids}::text[])`)) as Array<{
+      id: string;
+      sentAt: Date | null;
+      hasRow: boolean;
+    }>;
+    return new Map(rows.map((r) => [r.id, wasEmailed(r.hasRow, r.sentAt)]));
+  } catch (err) {
+    logger.warn(`emailed read skipped: ${(err as Error)?.message ?? err}`);
+    return new Map();
+  }
+}
+
 /**
  * The pure decision. `last` = the newest tracked email row (or null); `current` = the invoice's fingerprint now;
  * `legacySentAt` = `Invoice.sentAt` (an invoice emailed before tracking has it but no row).
@@ -315,9 +370,9 @@ export function decideSendState(
   }
   if (legacySentAt) {
     // No row: before tracking began this may well have been an email (changes cannot be checked); on/after it every
-    // real email has a row, so this send was only MARKED (Mark as Sent, counter sale, pickup hand-over, deposit).
+    // real email has a row, so this send was only MARKED (Mark as Sent, deposit, a counter sale or hand-over with no email).
     return {
-      state: legacySentAt < TRACKING_SINCE ? "sentBeforeTracking" : "markedSentNotEmailed",
+      state: wasEmailed(false, legacySentAt) ? "sentBeforeTracking" : "markedSentNotEmailed",
       lastSentAt: legacySentAt.toISOString(),
       lastSentTo: null,
     };
@@ -339,15 +394,33 @@ export function lastEmailRow(db: any, tenantId: string | null | undefined, invoi
   }) as Promise<EmailRow | null>;
 }
 
+/** The newest delivery of an invoice that has no tracked row. A failed read is logged and the page opens. */
+async function lastDelivery(prisma: PrismaLike, entityId: string): Promise<EmailRow | null> {
+  try {
+    const row = await prisma.forTenant().emailDelivery.findFirst({
+      where: { ...DELIVERED, tenantId: prisma.getTenantId() ?? undefined, entityId },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true, toAddress: true },
+    });
+    return row && { createdAt: row.createdAt, meta: { to: row.toAddress } };
+  } catch (err) {
+    logger.warn(`invoice ${entityId}: delivery read skipped: ${(err as Error)?.message ?? err}`);
+    return null;
+  }
+}
+
 /** What the detail read returns as `sendState`. */
 export async function readSendState(
   prisma: PrismaLike,
   featureConfig: any,
   inv: { id: string; sentAt: Date | null },
 ): Promise<InvoiceSendState> {
-  const last = await lastEmailRow(prisma.forTenant(), prisma.getTenantId(), inv.id);
+  const [db, tenantId] = [prisma.forTenant(), prisma.getTenantId()];
+  if ((await emailedByInvoice(db, tenantId, [inv.id])).get(inv.id) === false)
+    return decideSendState(null, null, inv.sentAt); // W-3620: the emails on file went to another customer
+  const last = await lastEmailRow(db, tenantId, inv.id);
   const current = last ? await invoiceFingerprintOf(prisma, featureConfig, inv.id) : null;
-  return decideSendState(last, current, inv.sentAt);
+  return decideSendState(last ?? (await lastDelivery(prisma, inv.id)), current, inv.sentAt);
 }
 
 /**
@@ -368,6 +441,7 @@ export async function changedSinceSentNumbers(
   const changed: string[] = [];
   try {
     for (const id of ids) {
+      if ((await emailedByInvoice(db, tenantId, [id])).get(id) === false) continue; // W-3620
       const last = await lastEmailRow(db, tenantId, id);
       const sent = last ? metaOf(last).fp : null;
       if (!sent?.startsWith(`${FINGERPRINT_VERSION}:`)) continue;

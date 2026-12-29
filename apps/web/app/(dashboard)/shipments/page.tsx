@@ -174,7 +174,7 @@ export default function ShipmentsPage() {
                       {shippedOn ? fmtDate(shippedOn) : "—"}
                     </td>
                     <td className="px-4 py-3">
-                      <InvoiceStatusText status={inv.status} />
+                      <InvoiceStatusText status={inv.status} emailed={inv.emailed} />
                     </td>
                     <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                       <button

@@ -167,11 +167,11 @@ export function usePaymentPlanForm({
         const p = planRef.current;
         const left = p?.rows.find((r) => r.invoiceNumber === x.number)?.balanceBefore;
         if (left != null && left < x.balance - 0.001)
-          return `${x.number} is now sent, ${fmt(left)} still due`;
+          return `${x.number} is now issued, ${fmt(left)} still due`;
         // Not a row and not unsent any more: credit on the send paid all of it.
         if (p && left == null && !p.unsent?.some((u) => u.invoiceNumber === x.number))
-          return `${x.number} is now sent and paid by credit`;
-        return `${x.number} is now sent and unpaid`;
+          return `${x.number} is now issued and paid by credit`;
+        return `${x.number} is now issued and unpaid`;
       };
       toastRef.current({ title: m.map(line).join(". "), variant: "info" });
     },
@@ -328,22 +328,22 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
             <li key={u.invoiceId} className="text-sm text-navy">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  {u.invoiceNumber} · Not sent yet · {fmt(u.balance)}
+                  {u.invoiceNumber} · Not issued yet · {fmt(u.balance)}
                 </span>
                 {form.maySend && !form.tapped[u.invoiceId] && (
                   <button
                     type="button"
                     disabled={form.marking || preview.isFetching}
-                    aria-label={`Mark ${u.invoiceNumber} sent and pay`}
+                    aria-label={`Issue ${u.invoiceNumber} and pay`}
                     onClick={() => form.markSent(u)}
                     className="min-h-[44px] min-w-[44px] rounded border border-surface-border px-3 py-1 text-xs font-medium text-brand-600 hover:underline disabled:opacity-50"
                   >
-                    Mark sent and pay
+                    Issue and pay
                   </button>
                 )}
               </div>
               {form.maySend && (
-                <p className="text-xs text-navy/60">Marks it sent without emailing the customer.</p>
+                <p className="text-xs text-navy/60">Issues it without emailing the customer.</p>
               )}
               {form.markErrors[u.invoiceId] && (
                 <p className="text-xs text-danger" role="alert">
@@ -392,7 +392,7 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
         )}
         {excess > 0.001 && !!plan?.unsent?.length && (
           <p className="text-xs text-navy/60">
-            Not applied to {plan.unsent.map((u) => u.invoiceNumber).join(", ")}: not sent yet.
+            Not applied to {plan.unsent.map((u) => u.invoiceNumber).join(", ")}: not issued yet.
           </p>
         )}
       </div>

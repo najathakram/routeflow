@@ -52,12 +52,12 @@ export function outOfStepOf(invoices?: ReadonlyArray<OutOfStepInvoice> | null): 
 }
 
 export const OUT_OF_STEP_BADGE_COPY = {
-  SENT: "This order's invoice has already been sent, so editing the order can't change it. Void the invoice and issue a new one, or make a credit memo for anything you take off.",
+  SENT: "This order's invoice has already been issued, so editing the order can't change it. Void the invoice and issue a new one, or make a credit memo for anything you take off.",
   PAID: "This order's invoice already has a payment, so editing the order can't change it. Make a credit memo for anything you take off. To bill more, move the payment, then void the invoice and issue a new one.",
 } as const;
 
 export const OUT_OF_STEP_NOTICE_COPY = {
-  SENT: "Not saved. This order's invoice has already been sent, so this change can't reach it. Open the invoice to void it or make a credit memo, then save again.",
+  SENT: "Not saved. This order's invoice has already been issued, so this change can't reach it. Open the invoice to void it or make a credit memo, then save again.",
   PAID: "Not saved. This order's invoice already has a payment, so this change can't reach it. Open the invoice to make a credit memo or move the payment.",
 } as const;
 
@@ -67,9 +67,9 @@ export const OUT_OF_STEP_NOTICE_COPY = {
  * a payment never does (its payment has to move first).
  */
 export const LANDED_ON_INVOICE_COPY = {
-  SENT: "This invoice doesn't match its order, and it has already been sent. Revert it to draft, then choose Update from order.",
+  SENT: "This invoice doesn't match its order, and it has already been issued. Revert it to draft, then choose Update from order.",
   PAID: "This invoice doesn't match its order, and it already has a payment. Make a credit memo for anything you take off.",
   // W-2616: an invoice-led sale has no Revert to draft.
   SENT_SALE:
-    "This invoice doesn't match its order, and it has already been sent. Use the Edit button, or ask an admin to change it.",
+    "This invoice doesn't match its order, and it has already been issued. Use the Edit button, or ask an admin to change it.",
 } as const;

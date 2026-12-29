@@ -198,7 +198,7 @@ describe("CustomerAccountStrip", () => {
         (r) => within(r).getByTestId("account-strip-number").textContent === "INV-1900",
       );
       expect(draft).toBeDefined();
-      expect(draft).toHaveTextContent("Not sent yet");
+      expect(draft).toHaveTextContent("Not issued yet");
       expect(draft).toHaveTextContent("$50.00 due");
       expect(draft).not.toHaveTextContent(/overdue/);
     });

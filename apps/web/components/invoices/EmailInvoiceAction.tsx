@@ -61,6 +61,14 @@ export function EmailInvoiceAction({
   noEmail?: boolean;
 }) {
   const [asking, setAsking] = React.useState<typeof onSend | null>(null); // W-3455: the send as the dialog opened
+  const button = React.useRef<HTMLButtonElement>(null);
+  const wasLoading = React.useRef(false);
+  React.useEffect(() => {
+    // W-3600: the button is disabled while it sends, which drops the focus; give it back
+    if (wasLoading.current && !loading && document.activeElement === document.body)
+      button.current?.focus();
+    wasLoading.current = !!loading;
+  }, [loading]);
   const copy = invoiceResendCopy(sendState, draft);
   const cc = ccShownFor(ccRecipients, to);
   const asksFirst = Boolean(copy.confirm) || cc.length > 0;
@@ -88,6 +96,7 @@ export function EmailInvoiceAction({
   return (
     <>
       <Button
+        ref={button}
         size="sm"
         variant={copy.confirm || !primary ? "secondary" : "primary"}
         leftIcon={<Send className="h-3.5 w-3.5" />}

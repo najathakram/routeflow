@@ -108,6 +108,7 @@ import {
 import { overdueInvoiceCount } from "../invoices/invoice-balance-sql";
 import { RECEIVABLE_DRAFT_WHERE } from "../customers/open-balance-basis";
 import { confirmedBalance, signedBalance } from "../invoices/invoice-balance-classify";
+import { emailedByInvoice } from "../invoices/invoice-send-state";
 import { paidInstantOf } from "../common/paid-instant";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import { resolveSystemExpenseCategoryInTx } from "./system-expense-category";
@@ -1966,6 +1967,7 @@ export class BookkeepingService implements OnModuleInit {
       },
       orderBy: { issueDate: "desc" },
     });
+    const emailed = await this.emailed(invoices.map((i) => i.id));
     return {
       data: invoices.map((inv) => {
         const paid = sumConfirmed(inv.payments);
@@ -1976,6 +1978,7 @@ export class BookkeepingService implements OnModuleInit {
           issueDate: inv.issueDate,
           dueDate: inv.dueDate,
           status: inv.status,
+          emailed: emailed.get(inv.id) ?? null,
           total: Number(inv.total),
           paid,
           // display: the owed balance, clamped (an overpayment stays visible as paid > total)
@@ -2293,6 +2296,11 @@ export class BookkeepingService implements OnModuleInit {
     };
   }
 
+  /** W-3600: which of these invoices were emailed (the word "Sent"); one read per report. */
+  private emailed(ids: string[]) {
+    return emailedByInvoice(this.prisma, this.prisma.getTenantId(), ids);
+  }
+
   // ── AR Aging Details Report ──
   async getArAgingDetails(from?: string, to?: string, customerId?: string) {
     const now = new Date();
@@ -2315,7 +2323,10 @@ export class BookkeepingService implements OnModuleInit {
           !window ||
           ((!window.gte || r.issueDate >= window.gte) && (!window.lt || r.issueDate < window.lt)),
       );
-    const names = await this.customerNames(owed.map((r) => r.customerId));
+    const [names, emailed] = await Promise.all([
+      this.customerNames(owed.map((r) => r.customerId)),
+      this.emailed(owed.map((r) => r.invoiceId)),
+    ]);
 
     const data = owed.map((r) => ({
       id: r.invoiceId,
@@ -2323,6 +2334,7 @@ export class BookkeepingService implements OnModuleInit {
       dueDate: r.dueDate,
       invoiceNumber: r.invoiceNumber,
       status: r.status,
+      emailed: emailed.get(r.invoiceId) ?? null,
       customerName: names.get(r.customerId) ?? "",
       customerId: r.customerId,
       ageDays: r.daysPastDue,
@@ -2458,10 +2470,12 @@ export class BookkeepingService implements OnModuleInit {
       transactionNumber: string;
       type: string;
       status: string;
+      emailed?: boolean | null;
       total: number;
       balance: number;
     }> = [];
 
+    const emailed = await this.emailed(invoices.map((i) => i.id));
     for (const inv of invoices) {
       rows.push({
         customerName: inv.customer.businessName,
@@ -2469,6 +2483,7 @@ export class BookkeepingService implements OnModuleInit {
         transactionNumber: inv.invoiceNumber,
         type: "INVOICE",
         status: inv.status,
+        emailed: emailed.get(inv.id) ?? null,
         total: Number(inv.total),
         // OWNER RULING 2026-10-11 (Receivable Summary only): an overpaid invoice shows its NEGATIVE
         // balance (-10.00 when paid $10 over). Every other report stays on the clamped

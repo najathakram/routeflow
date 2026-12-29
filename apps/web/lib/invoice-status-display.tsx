@@ -1,15 +1,16 @@
 import * as React from "react";
 import {
   INVOICE_STATUS_BUYER_TONE,
-  INVOICE_STATUS_LABEL,
   INVOICE_STATUS_LEGEND,
   INVOICE_STATUS_VALUES,
   invoiceStatusTone,
+  invoiceStatusWord,
   invoiceTwoFactView,
   type InvoiceStatus,
   type InvoiceStatusTone,
   type InvoiceTwoFactInput,
 } from "@routeflow/types";
+import { emailedOf, type InvoiceSendState } from "@routeflow/types/invoice-send-state";
 import { Badge, cn, type BadgeStatus, type BadgeVariant } from "@routeflow/ui/web";
 import { calendarDateFromIso } from "@/lib/calendar-date";
 import { daysPastDue } from "@/lib/days-past-due";
@@ -109,6 +110,9 @@ export function invoiceTwoFactInput(
     balanceDue?: number | string | null;
     isOverdue?: boolean | null;
     dueDate?: string | null;
+    /** W-3600: the list, order and report reads say `emailed`; the detail read says it through `sendState`. */
+    emailed?: boolean | null;
+    sendState?: InvoiceSendState | null;
   },
   tenantDay?: string | null,
 ): Omit<InvoiceTwoFactInput, "status"> | undefined {
@@ -119,6 +123,7 @@ export function invoiceTwoFactInput(
     isOverdue: inv.isOverdue,
     dueDate: inv.dueDate,
     tenantDay,
+    emailed: inv.emailed ?? emailedOf(inv.sendState),
   };
 }
 
@@ -146,7 +151,6 @@ export function InvoiceStatusBadge({
     );
   }
   const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
-  const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
   const tone = view?.tone ?? invoiceStatusTone(status);
   return (
     <Badge
@@ -155,7 +159,7 @@ export function InvoiceStatusBadge({
       data-tone={tone}
       aria-label={view?.ariaLabel}
       variant={INVOICE_STATUS_BADGE_VARIANT[tone]}
-      label={view?.label ?? known ?? status}
+      label={view?.label ?? invoiceStatusWord(status, null)}
     />
   );
 }
@@ -196,9 +200,8 @@ export function staffDetailRibbon(
 } | null {
   if (status === "DRAFT") return null;
   const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
-  const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
   const tone = view?.tone ?? invoiceStatusTone(status);
-  const label = view?.stateLabel ?? known ?? status;
+  const label = view?.stateLabel ?? invoiceStatusWord(status, null);
   const late = view?.time?.kind === "overdue";
   return {
     className: INVOICE_STATUS_RIBBON_CLASS[tone],
@@ -245,6 +248,8 @@ export interface InvoiceStatusContext {
   isOverdue?: boolean;
   /** The tenant's day, YYYY-MM-DD (`useTenantToday`); undefined while the zone loads. */
   tenantDay?: string;
+  /** W-3600: an email of it went out, so the word is "Sent", not "Issued". */
+  emailed?: boolean | null;
 }
 
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
@@ -267,8 +272,10 @@ export function invoiceStatusView(
   dueDate?: string | null,
   ctx: InvoiceStatusContext = {},
 ): InvoiceStatusView {
-  const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
-  const plain: InvoiceStatusView = { label: known ?? status, tone: invoiceStatusTone(status) };
+  const plain: InvoiceStatusView = {
+    label: invoiceStatusWord(status, ctx.emailed),
+    tone: invoiceStatusTone(status),
+  };
   if ((NO_DUE_WORDING as Record<string, boolean | undefined>)[status]) return plain;
 
   const { tenantDay } = ctx;
@@ -311,15 +318,20 @@ export function InvoiceStatusText({
   tenantDay,
   total,
   balanceDue,
+  emailed,
 }: {
   status: string;
   dueDate?: string | null;
   total?: number | string | null;
   balanceDue?: number | string | null;
 } & InvoiceStatusContext) {
-  const twoFact = invoiceTwoFactInput({ total, balanceDue, isOverdue, dueDate }, tenantDay);
+  const twoFact = invoiceTwoFactInput(
+    { total, balanceDue, isOverdue, dueDate, emailed },
+    tenantDay,
+  );
   const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
-  const { label, tone } = view ?? invoiceStatusView(status, dueDate, { isOverdue, tenantDay });
+  const { label, tone } =
+    view ?? invoiceStatusView(status, dueDate, { isOverdue, tenantDay, emailed });
   return (
     <span
       data-invoice-status={status}
@@ -386,8 +398,14 @@ export function CustomerInvoiceStatusText({
 }
 
 /** A stored status as a pill (the finance reports): the stored word and tone, no due-date reading. */
-export function InvoiceStatusPill({ status }: { status: string }) {
-  const { label, tone } = invoiceStatusView(status);
+export function InvoiceStatusPill({
+  status,
+  emailed,
+}: {
+  status: string;
+  emailed?: boolean | null;
+}) {
+  const { label, tone } = invoiceStatusView(status, null, { emailed });
   return (
     <span
       data-invoice-status={status}
@@ -416,7 +434,7 @@ export function InvoiceStatusLegend({ className }: { className?: string }) {
           data-tone={row.tone}
           className={cn("text-xs font-semibold", INVOICE_STATUS_TEXT_CLASS[row.tone])}
         >
-          {row.label}
+          {row.status === "SENT" ? "Issued (Sent once emailed)" : row.label}
         </li>
       ))}
     </ul>

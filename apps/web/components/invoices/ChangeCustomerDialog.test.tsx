@@ -794,7 +794,7 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     expect(
       screen.getByText(
-        "This invoice was sent to Acme Old. Return it to draft to change the customer.",
+        "This invoice was issued to Acme Old. Return it to draft to change the customer.",
       ),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Revert to draft" }));
@@ -1391,7 +1391,7 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     openSent(false);
     expect(
       screen.getByText(
-        "This invoice was sent to Acme Old. Return it to draft to change the customer.",
+        "This invoice was issued to Acme Old. Return it to draft to change the customer.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("An admin can move it in one step.")).toBeInTheDocument();

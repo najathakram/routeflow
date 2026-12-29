@@ -1,6 +1,6 @@
 jest.mock("./pending-mirror", () => ({ resolvePendingMirror: jest.fn() }));
 
-import { BadRequestException, HttpException } from "@nestjs/common";
+import { BadRequestException, HttpException, Logger } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { resolvePendingMirror } from "./pending-mirror";
@@ -16,6 +16,7 @@ import {
   acquireSendSlot,
   decideSendState,
   guardedEmail,
+  readSendState,
   invoiceFingerprint,
   invoiceFingerprintOf,
   isHeaderOnlyEdit,
@@ -235,6 +236,51 @@ describe("decideSendState", () => {
       meta: { fp: cur, to: "x@y.test" },
     };
     expect(decideSendState(after, cur, new Date("2027-01-05T10:00:00Z")).state).toBe("unchanged");
+  });
+});
+
+describe("readSendState: an email known only from its delivery row (W-3600)", () => {
+  const sentAt = new Date("2026-12-28T12:00:00Z");
+  const reminded = { createdAt: new Date("2026-12-29T09:00:00Z"), toAddress: "ap@acme.test" };
+  const read = (emailDelivery: jest.Mock, log: object | null = null) => {
+    const db = {
+      auditLog: { findFirst: jest.fn().mockResolvedValue(log) },
+      emailDelivery: { findFirst: emailDelivery },
+      invoice: { findUnique: jest.fn().mockResolvedValue(base()) },
+    };
+    const prisma = { forTenant: () => db, getTenantId: () => "t1" };
+    const features = { isEnabled: jest.fn().mockResolvedValue(false) };
+    return readSendState(prisma, features, { id: "i1", sentAt });
+  };
+
+  it("E3 the invoice page names the reminder's date and address", async () => {
+    const find = jest.fn().mockResolvedValue(reminded);
+    expect(await read(find)).toEqual({
+      state: "sentBeforeTracking",
+      lastSentAt: "2026-12-29T09:00:00.000Z",
+      lastSentTo: "ap@acme.test",
+    });
+    expect(find.mock.calls[0][0]).toMatchObject({
+      where: { tenantId: "t1", entityType: "Invoice", entityId: "i1", status: "SENT" },
+      orderBy: { createdAt: "desc" },
+    });
+  });
+
+  it("E6 a tracked email, then a reminder: still no changes since", async () => {
+    const meta = { to: "ap@acme.test", fp: invoiceFingerprint({ ...base(), variant: "final" }) };
+    const find = jest.fn().mockResolvedValue(reminded);
+    expect(await read(find, { createdAt: sentAt, meta })).toMatchObject({
+      state: "unchanged",
+      lastSentAt: sentAt.toISOString(),
+    });
+  });
+
+  it("E8 a failed delivery read: the page opens and the log says so", async () => {
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const state = await read(jest.fn().mockRejectedValue(new Error("db down")));
+    expect(state.state).toBe("markedSentNotEmailed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("db down"));
+    warn.mockRestore();
   });
 });
 

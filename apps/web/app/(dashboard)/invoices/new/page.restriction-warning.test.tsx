@@ -120,9 +120,9 @@ beforeEach(() => {
 });
 
 describe("row 510 - New invoice page", () => {
-  it("an invoice create (Other charge, Save and send) warns, then re-sends the same payload plus the ack", async () => {
+  it("an invoice create (Other charge, Save and issue) warns, then re-sends the same payload plus the ack", async () => {
     const user = await openForm(/fee or correction/i);
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     expect(createMutate).toHaveBeenCalledTimes(1);
     const first = createMutate.mock.calls[0][0];
     act(() => createMutate.mock.calls[0][1].onError(warning409));
@@ -168,7 +168,7 @@ describe("row 510 - New invoice page", () => {
 
   it("Go back sends nothing more and raises no error toast", async () => {
     const user = await openForm(/fee or correction/i);
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     act(() => createMutate.mock.calls[0][1].onError(warning409));
     await user.click(await screen.findByRole("button", { name: "Go back" }));
     expect(createMutate).toHaveBeenCalledTimes(1);

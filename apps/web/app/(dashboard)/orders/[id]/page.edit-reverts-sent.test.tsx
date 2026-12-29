@@ -89,7 +89,7 @@ describe("Edit Items on an order with a sent invoice confirms first (B1372 K2)",
     fireEvent.click(saveBtn());
     expect(
       await screen.findByText(
-        "Invoice INV-2026-0007 was already sent. This edit turns it back into a draft. It is sent again when the order is handed over or delivered.",
+        "Invoice INV-2026-0007 was already issued. This edit turns it back into a draft. It is issued again when the order is handed over or delivered.",
       ),
     ).toBeInTheDocument();
     expect(patch).not.toHaveBeenCalled();

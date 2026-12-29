@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Download, Pencil, Printer } from "lucide-react";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES } from "@routeflow/types";
+import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { formatInvoiceLineCounts } from "@routeflow/pricing";
 import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
@@ -13,6 +14,7 @@ import {
   deriveInvoiceVariant,
   useDownloadInvoicePdf,
   useInvoice,
+  useSendInvoice,
   useSendInvoiceEmail,
   type Invoice,
 } from "@/lib/api/invoices";
@@ -35,6 +37,11 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
 import { FailedReloadNotice } from "../../invoices/[id]/FailedReloadNotice";
 import { InvoiceTotalsSummary } from "../../invoices/[id]/InvoiceTotalsSummary";
 import { useIssueDraftSale } from "../../invoices/[id]/IssueDraftSale";
+import {
+  IssueInvoiceAction,
+  canIssueDraft,
+  useFocusAfterIssue,
+} from "../../invoices/[id]/IssueInvoiceAction";
 import { LineTable } from "../LinkedDocPreviewModal";
 import { InvoicePayments, useInvoicePaymentForm } from "./InvoicePayments";
 import { Facts, RecordState } from "./LimitedRecords";
@@ -65,7 +72,10 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
   const rw = useRestrictionWarningRetry();
   const credit = useCreditLimitGuard(invoice.customerId);
   const sale = useIssueDraftSale(invoice, { invoiceFirst: true, rw, credit });
+  const issue = useSendInvoice({ localErrorToast: true });
   const sendEmail = useSendInvoiceEmail({ localErrorToast: true });
+  const sending = React.useRef(false); // a second press before the first settles is dropped
+  useFocusAfterIssue(invoice.status);
   const downloadPdf = useDownloadInvoicePdf();
   const printInvoice = usePrintInvoice();
   const taxSplit = useInvoiceTaxSplit(invoice);
@@ -84,31 +94,53 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
       ((isDraft && !isPendingMirrorInvoice(invoice)) ||
         canEmailAgain(invoice.status) ||
         !!invoice.sendLocked));
+  const canIssue = canIssueDraft(invoice, sale);
   const sendLine = invoiceSendStateLine(invoice.sendState);
 
+  const settles = (title: string) => ({
+    onSettled: () => {
+      sending.current = false;
+    },
+    onError: (err: unknown) =>
+      ownedErrorToast(toast, err, () => {
+        if (isInvoiceStale(err)) return SEND_STOPPED_TOAST;
+        const code = (err as { response?: { data?: { code?: string } } }).response?.data?.code;
+        return {
+          title,
+          description:
+            code === API_ERROR_CODES.EMAIL_SEND_FAILED
+              ? sendFailedCopy(false, !canIssue).description
+              : genericToastCopy(err),
+          variant: "error",
+        };
+      }),
+  });
+  const issueOnly = () => {
+    if (sending.current) return;
+    sending.current = true;
+    issue.mutate(invoice, {
+      ...settles("Couldn't issue this invoice"),
+      onSuccess: () =>
+        toast({
+          title: "Invoice issued",
+          description: "No email was sent.",
+          variant: "success",
+        }),
+    });
+  };
+
   const send = (ccRemove?: string[]) => {
-    if (sendEmail.isPending) return;
+    if (sending.current) return;
+    sending.current = true;
     sendEmail.mutate(
       { shown: invoice, email, variant, ccRemove },
       {
+        ...settles("Couldn't email this invoice"),
         onSuccess: (res) =>
           toast({
             title: "Invoice emailed",
             description: `Sent to ${res.sentTo}.`,
             variant: "success",
-          }),
-        onError: (err) =>
-          ownedErrorToast(toast, err, () => {
-            if (isInvoiceStale(err)) return SEND_STOPPED_TOAST;
-            const code = (err as { response?: { data?: { code?: string } } }).response?.data?.code;
-            return {
-              title: "Couldn't email this invoice",
-              description:
-                code === API_ERROR_CODES.EMAIL_SEND_FAILED
-                  ? sendFailedCopy(false, !isDraft).description
-                  : genericToastCopy(err),
-              variant: "error",
-            };
           }),
       },
     );
@@ -135,6 +167,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
             total={mayRecordPayments ? invoice.total : undefined}
             balanceDue={mayRecordPayments ? invoice.balanceDue : undefined}
             isOverdue={invoice.isOverdue}
+            emailed={emailedOf(invoice.sendState)}
           />
           {sendLine && <p className="mt-1 text-xs text-navy/70">{sendLine}</p>}
         </div>
@@ -143,6 +176,14 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
           className="flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-11"
         >
           {sale.button}
+          {canIssue && (
+            <IssueInvoiceAction
+              secondary={sale.issuable}
+              loading={issue.isPending}
+              disabled={sendEmail.isPending}
+              onClick={issueOnly}
+            />
+          )}
           {payment.button}
           {maySend && noEmail && (
             <p className="text-sm text-navy/70">{STAFF_ACCESS_COPY.noEmail}</p>
@@ -154,9 +195,10 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
               sendLocked={invoice.sendLocked}
               lockedLabel={sendsAfterLabel(null)}
               loading={sendEmail.isPending}
+              disabled={issue.isPending}
               onSend={send}
               to={email}
-              primary={!payment.button}
+              primary={!payment.button && !canIssue}
             />
           )}
           {isDraft && invoice.editableByMe && (
