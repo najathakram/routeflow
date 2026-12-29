@@ -1,4 +1,6 @@
+import { useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { mintSaleKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { isDayClosedRefusal } from "../day-closed-copy";
 import { isCreateReturnRefusal } from "../return-error-text";
@@ -165,12 +167,27 @@ export interface CreateReturnDto {
   items: (CreateReturnItemDto | CreateReturnLineItemDto)[];
 }
 
-export function useCreateReturn() {
+/** `formOpen`: each opening of the form is a new return, so a key left by a lost answer ends with its window. */
+export function useCreateReturn(formOpen = true) {
   const qc = useQueryClient();
+  // W-3465: the server answers a known key with its saved return, whatever the body: changed contents take a new key.
+  const sent = useRef<{ body: string; key: string } | null>(null);
+  useEffect(() => {
+    if (formOpen) sent.current = null;
+  }, [formOpen]);
   return useMutation<Return, Error, CreateReturnDto>({
-    mutationFn: (dto) => apiClient.post("/returns", dto).then((r) => r.data),
+    mutationFn: async (dto) => {
+      const body = JSON.stringify(dto);
+      if (sent.current?.body !== body) sent.current = { body, key: mintSaleKey() };
+      const res = await apiClient.post("/returns", dto, {
+        headers: { "Idempotency-Key": sent.current.key },
+      });
+      sent.current = null;
+      return res.data;
+    },
     meta: { localErrorToast: isCreateReturnRefusal }, // the form toasts these itself, and only it has the sentence
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["returns"] }),
+    // after a lost answer too: the list then shows a return that was saved
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["returns"] }),
   });
 }
 

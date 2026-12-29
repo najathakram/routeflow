@@ -1,5 +1,6 @@
 import { API_ERROR_CODES } from "@routeflow/types";
 import { CODED_COPY } from "./generic-toast-copy";
+import { isInvoiceStale } from "./invoice-stale";
 import { useMutedWhileOpen } from "./use-muted-while-open";
 
 /**
@@ -17,7 +18,7 @@ export const isSendOutOfStep = (err: unknown): boolean =>
  * send-failed modal). The page's send hooks opt the app-wide toast out for exactly these.
  */
 export const invoicePageExplainsSendError = (err: unknown): boolean => {
-  if (isSendOutOfStep(err)) return true;
+  if (isSendOutOfStep(err) || isInvoiceStale(err)) return true;
   const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
   return (
     code === API_ERROR_CODES.EMAIL_NOT_CONFIGURED || code === API_ERROR_CODES.EMAIL_SEND_FAILED
