@@ -460,6 +460,50 @@ describe("PickupCompleteService.complete: Complete at counter (I-120, SA-861)", 
     });
   });
 
+  // W-3600: the invoice is emailed only when asked for; an older page leaves the field out and keeps its email.
+  describe("emailInvoice (W-3600)", () => {
+    const asked = (emailInvoice?: boolean) =>
+      run({ payment: { method: "CASH", amount: 50 }, emailInvoice });
+    const emails = () => calls.filter((c) => c === "completionEmail").length;
+
+    it.each(["PICKUP", "ROUTE", "SHIP"])(
+      "B1 a %s order, false: handed over, paid, issued, 0 emails and no emailOutcome",
+      async (fulfillPath) => {
+        order = orderRow("CONFIRMED", { fulfillPath });
+        const res: any = await asked(false);
+        expect(order.status).toBe("DELIVERED");
+        expect(invoices[0].status).toBe("SENT");
+        expect(res).toMatchObject({ paymentRecorded: true, paid: 50, balanceDue: 0 });
+        expect(emails()).toBe(0);
+        expect("emailOutcome" in res).toBe(false);
+      },
+    );
+
+    it.each([true, undefined])("B2 %s: 1 email, as before", async (emailInvoice) => {
+      const res: any = await asked(emailInvoice);
+      expect(emails()).toBe(1);
+      expect(res.emailOutcome).toBe("EMAILED");
+    });
+
+    it("B3 the same key again: false 0, then true 1, then true still 1, then false still 1; one payment", async () => {
+      const counts: number[] = [];
+      for (const answer of [false, true, true, false]) {
+        await asked(answer);
+        counts.push(emails());
+      }
+      expect(counts).toEqual([0, 1, 1, 1]);
+      expect(inv.recordPayment).toHaveBeenCalledTimes(1);
+    });
+
+    it("B8 payment not recorded, then Retry with the same false: the payment, still 0 emails", async () => {
+      mockLock.tenderNotAcquired = true;
+      expect(((await asked(false)) as any).paymentRecorded).toBe(false);
+      mockLock.tenderNotAcquired = false;
+      expect(((await asked(false)) as any).paymentRecorded).toBe(true);
+      expect(emails()).toBe(0);
+    });
+  });
+
   // W-2060: by the email step the goods are out and the money is stored, so nothing in that step may fail the answer.
   describe("a database error in the email step (W-2060)", () => {
     const { pickupClaimMock } = require("../../testing/pickup-claim-mock");

@@ -456,6 +456,7 @@ export class PickupCompleteService {
       planError,
       user,
       handedOverAt,
+      dto.emailInvoice,
     ).catch((e: unknown): PickupEmailOutcome => {
       this.logger.warn(`pickup complete ${id}: email step failed (${(e as Error)?.message ?? e})`);
       return "NOT_SENT";
@@ -519,7 +520,8 @@ export class PickupCompleteService {
 
   /**
    * I-120 (SA-861 rule 8): the ONE customer email of a completion, the invoice email of every invoice of the order with
-   * the COUNTER_COMPLETE wording. Only a named customer (a walk-in gets nothing), only once the tender outcome is final
+   * the COUNTER_COMPLETE wording. Only a named customer (a walk-in gets nothing) and not when the request says
+   * `emailInvoice: false` (W-3600; nothing is reserved, so the same key may still ask for it later), only once the tender outcome is final
    * (recorded, or on account by choice: no `planError`). SA-909: exactly once PER COMPLETION (keyed on its `completionAt`, SA-919),
    * reserved by one conditional update on the claim row and sent with NO lock held (pickup-complete-claim.ts); the #2088 send
    * record is the delivery fact if the flag never got written. The hand-over is committed: a failed send is logged, never
@@ -533,7 +535,9 @@ export class PickupCompleteService {
     planError: string | undefined,
     user: JwtPayload,
     handedOverAt: Date | null,
+    emailInvoice?: boolean,
   ): Promise<PickupEmailOutcome | undefined> {
+    if (emailInvoice === false) return undefined;
     if (walkIn || planError || invoices.length === 0 || !handedOverAt || !user.tenantId)
       return undefined;
     const tenantId = user.tenantId;
