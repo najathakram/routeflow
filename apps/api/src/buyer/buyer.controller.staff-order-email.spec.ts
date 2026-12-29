@@ -71,6 +71,7 @@ describe("SA-1063 BuyerController tells the office", () => {
       changeStatus: jest.fn().mockResolvedValue({ id: "ord-1" }),
       findOne: jest.fn(async (id: string) => ({ id, lineItems: [] })),
       findOrderIdByIdempotencyKey: jest.fn().mockResolvedValue(null),
+      findReplayCandidateByKey: jest.fn().mockResolvedValue(null),
       replayMergeReconcile: jest.fn().mockResolvedValue(undefined),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       recordIdempotencyKey: jest.fn().mockResolvedValue(undefined),
@@ -201,6 +202,9 @@ describe("SA-1063 BuyerController tells the office", () => {
       svc.findActiveOrder.mockImplementation(async (_id: string, opts: { day?: string }) =>
         opts.day ? null : { id: "ord-friday", status: "DRAFT", lineItems: [] },
       );
+    /** The order the key holds by the time a refusal is looked at. */
+    const twin = (status: string, customerId = CTX.customerId) =>
+      svc.findReplayCandidateByKey.mockResolvedValue({ id: "ord-twin", status, customerId });
     const press = (key?: string) => controller.createOrder(monday() as never, CTX as never, key);
 
     it.each([
@@ -230,6 +234,7 @@ describe("SA-1063 BuyerController tells the office", () => {
 
     it("the same key again finds the draft: a replay, the office isn't told twice", async () => {
       draftWaits();
+      twin("DRAFT");
       svc.create
         .mockRejectedValueOnce(refused("IDEMPOTENCY_KEY_DRAFT_MISMATCH"))
         .mockImplementationOnce(async (_b, _u, options) => {
@@ -240,10 +245,10 @@ describe("SA-1063 BuyerController tells the office", () => {
       expect(staff.notifyStaffEvent).not.toHaveBeenCalled();
     });
 
-    it("the join is refused: a draft at once, never tried as an order", async () => {
-      svc.findActiveOrder.mockImplementation(async (_id: string, opts: { day?: string }) => ({
-        id: opts.day ? "ord-monday" : "ord-friday",
-        status: opts.day ? "PENDING" : "DRAFT",
+    it("the newest order refuses the join: a draft at once, never tried as an order", async () => {
+      svc.findActiveOrder.mockImplementation(async (_id: string, opts: { drafts?: true }) => ({
+        id: opts.drafts ? "ord-friday" : "ord-monday",
+        status: opts.drafts ? "DRAFT" : "PENDING",
         lineItems: [],
       }));
       svc.updateOrderItems.mockRejectedValueOnce(refused("CREDIT_LIMIT_REFUSED"));
@@ -256,11 +261,36 @@ describe("SA-1063 BuyerController tells the office", () => {
     });
 
     it.each([
+      ["REGULATED_AUTH_REQUIRED", 1],
+      ["LINE_CANCELLED_BY_SELLER", 1],
+      ["BUYER_LINE_QTY_OVER_MAX", 1],
+      ["FAMILY_NOT_SELLABLE", 1],
+      ["INVOICE_BUSY", 0], // "try again": the other press could still join
+    ])(
+      "Monday's older order refuses the join (%s): its own order %i times",
+      async (code, times) => {
+        svc.findActiveOrder.mockImplementation(async (_id: string, opts: { day?: string }) => ({
+          id: opts.day ? "ord-monday" : "ord-friday",
+          status: "PENDING",
+          lineItems: [],
+        }));
+        const error = refused(code);
+        svc.updateOrderItems.mockRejectedValueOnce(error);
+        const answer = await press("key-1").catch((e: unknown) => e);
+        expect(svc.create).toHaveBeenCalledTimes(times);
+        if (times) expect(svc.create.mock.calls[0][0]).toMatchObject({ status: "PENDING" });
+        else expect(answer).toBe(error);
+      },
+    );
+
+    it.each([
       ["SELLING_RESTRICTED", 2],
       ["IDEMPOTENCY_KEY_DRAFT_MISMATCH", 3],
     ])("the draft is refused too (%s): created %i times", async (code, times) => {
       draftWaits();
       const error = refused(code);
+      if (times === 3) svc.findReplayCandidateByKey.mockResolvedValueOnce(null);
+      if (times === 3) twin("PENDING"); // it lands between the two refusals
       svc.create
         .mockRejectedValueOnce(refused("CREDIT_LIMIT_REFUSED"))
         .mockRejectedValueOnce(error)
@@ -269,6 +299,24 @@ describe("SA-1063 BuyerController tells the office", () => {
       expect(svc.create).toHaveBeenCalledTimes(times);
       if (times === 2) expect(answer).toBe(error);
       else expect(answer).toMatchObject({ id: "ord-live" }); // the twin's live order replays
+    });
+
+    it("refused, the key holds a live order by now: that order is the answer", async () => {
+      twin("PENDING");
+      svc.create
+        .mockRejectedValueOnce(refused("INSUFFICIENT_STOCK"))
+        .mockResolvedValueOnce({ id: "ord-twin", status: "PENDING", lineItems: [] });
+      expect(await press("key-1")).toMatchObject({ id: "ord-twin" });
+      expect(svc.create).toHaveBeenCalledTimes(2);
+      expect(svc.create.mock.calls[1][0]).toMatchObject({ status: "PENDING" });
+    });
+
+    it("refused, the key's order is another customer's: thrown, asked once", async () => {
+      twin("PENDING", "cust-other");
+      const error = refused("INSUFFICIENT_STOCK");
+      svc.create.mockRejectedValue(error);
+      await expect(press("key-1")).rejects.toBe(error);
+      expect(svc.create).toHaveBeenCalledTimes(1);
     });
 
     it.each(["PRODUCT_NOT_FOUND", undefined])(

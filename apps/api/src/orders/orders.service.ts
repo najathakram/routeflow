@@ -2309,8 +2309,7 @@ export class OrdersService implements OnApplicationBootstrap {
           // Customers send items as { productId, qty } — replace all line items
           const productIds = dto.items.map((i) => i.productId).filter(Boolean) as string[];
           const products = await tx.product.findMany(portalGateArgs(productIds));
-          const heldLines = [...heldItems, ...(opts?.besideOrder?.lineItems ?? [])];
-          assertBuyerLines(user, products, { held: heldLines }); // the LOCKED held lines (n1)
+          assertBuyerLines(user, products, { held: heldItems }); // the LOCKED held lines (n1)
           const productMap = new Map<string, any>(products.map((p: any) => [p.id, p]));
           assertSellableLines(products); // WS8
           // B297 (SA-098a): this pack-line create() is disconnected from `uctx.categoryMap`

@@ -40,8 +40,6 @@ export interface CorrectionEditOpts {
   correction?: CorrectionInput;
   /** W-3578: ONLY the staff Merge. The typed day, saved together with the goods. */
   requestedDeliveryDate?: Date;
-  /** W-3578: ONLY the buyer's cart, when it joins another order than the newest one: that one's lines count as held too. */
-  besideOrder?: import("./order-create-options").CreateOrderOptions["besideOrder"];
 }
 
 export interface CorrectionDryRunFigures {

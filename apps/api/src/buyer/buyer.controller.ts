@@ -6,6 +6,7 @@ import {
   Get,
   Headers,
   HttpCode,
+  HttpException,
   HttpStatus,
   Logger,
   Optional,
@@ -78,7 +79,7 @@ import {
   normalizeBoxUnawareSnapshots,
 } from "../orders/merge-items";
 import { withAdvisoryLock } from "../common/db-locks";
-import { refusalCode, savedAsDraftBefore } from "../orders/merge-candidates";
+import { OWN_ORDER_INSTEAD, refusalCode, savedAsDraftBefore } from "../orders/merge-candidates";
 import type { CreateOrderOptions } from "../orders/order-create-options";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "../orders/merge-discount-guard";
@@ -697,6 +698,7 @@ export class BuyerController {
     // W-3578: the order this cart would have joined before days were kept apart; what it allowed stays allowed.
     let beside = undefined as CreateOrderOptions["besideOrder"];
     let joinRefused = false;
+    let otherOrder = false; // that day's order isn't the one above
     const wasDraft = async (e: unknown) =>
       !dto.forceNew &&
       savedAsDraftBefore(this.ordersService, ctx.customerId, search, e, this.prisma, beside);
@@ -768,6 +770,7 @@ export class BuyerController {
               logDiscountedSkip("buyer.createOrder", ctx.customerId);
               return null;
             }
+            otherOrder = activeOrder.id !== waiting.id;
             // Row 718: the cart's delivery day is a CHANGE of this order's date. A day before the TENANT's today is refused
             // (400 DELIVERY_DATE_IN_PAST) before anything is folded - applyBuyerMergeHeader below is best-effort by design, so
             // it cannot carry the refusal - while the order's own date, resent as it is, is not a change. After the replay
@@ -860,17 +863,13 @@ export class BuyerController {
               lineItems,
               new Map([...capPacks, ...upbByProduct]),
             );
-            const editOpts = {
-              ...(idempotencyKey && {
-                idempotency: { key: idempotencyKey, responseHash: requestHash! },
-              }),
-              ...(beside && beside.id !== activeOrder.id && { besideOrder: beside }),
-            };
             await this.ordersService.updateOrderItems(
               activeOrder.id,
               { items: mergedItems, replaceAll: true } as UpdateOrderItemsDto,
               makePseudoUser(ctx),
-              ...(Object.keys(editOpts).length ? [editOpts] : []),
+              ...(idempotencyKey
+                ? [{ idempotency: { key: idempotencyKey, responseHash: requestHash! } }]
+                : []),
             );
             if (idempotencyKey) {
               // Order-column stamp for create()'s replay path (best-effort; the key row already
@@ -929,8 +928,13 @@ export class BuyerController {
         }
         merged = lock.value;
       } catch (lockErr) {
-        if (!(await wasDraft(lockErr))) mapLockError(lockErr);
-        joinRefused = true;
+        // W-3578: only the newest order, or the cart itself, may refuse it. That day's older order can't: the cart is its own.
+        const code = refusalCode(lockErr);
+        const own =
+          code === API_ERROR_CODES.IDEMPOTENCY_KEY_DRAFT_MISMATCH ||
+          (otherOrder && OWN_ORDER_INSTEAD.includes(code));
+        if (!own && !(await wasDraft(lockErr))) mapLockError(lockErr);
+        joinRefused = !own;
       }
 
       if (merged) {
@@ -1005,7 +1009,7 @@ export class BuyerController {
       ...(idempotencyKey ? { onReplay: () => void (replayed = { replayed: true }) } : {}),
       ...(beside && { besideOrder: beside }),
     };
-    const place = (asDraft: boolean) => {
+    const save = (asDraft: boolean) => {
       const body = asDraft ? { ...createDto, status: "DRAFT" } : createDto;
       const options = { ...createOptions, ...(asDraft && { internalCustomerDraft: true }) };
       return this.ordersService.create(
@@ -1014,18 +1018,21 @@ export class BuyerController {
         ...(Object.keys(options).length ? [options] : []),
       );
     };
-    // W-3578: refused, so a draft that staff check when they confirm it; never live by another way. Only a key whose twin
-    // press made a live order meanwhile goes back to that order: it replays.
-    const placeDraft = () =>
-      place(true).catch((e: unknown) => {
-        if (refusalCode(e) !== API_ERROR_CODES.IDEMPOTENCY_KEY_DRAFT_MISMATCH) throw e;
-        return place(false);
+    // W-3578: refused, but the same key's other press made its order meanwhile: that order is the answer (a replay).
+    const place = (asDraft: boolean) =>
+      save(asDraft).catch(async (e: unknown) => {
+        if (!idempotencyKey || !(e instanceof HttpException) || e.getStatus() >= 500) throw e;
+        const { customerId } = ctx;
+        const twin = await this.ordersService.findReplayCandidateByKey(idempotencyKey, customerId);
+        if (!twin || twin.customerId !== customerId) throw e; // a key can be another customer's
+        return save(twin.status === "DRAFT");
       });
+    // Refused, so a draft that staff check when they confirm it; never live by another way.
     const created = joinRefused
-      ? await placeDraft()
+      ? await place(true)
       : await place(false).catch(async (e: unknown) => {
           if (!(await wasDraft(e))) throw e;
-          return placeDraft();
+          return place(true);
         });
     if (created.status === "DRAFT" && !replayed.replayed)
       void this.staffOrderEmail?.notifyStaffEvent("STAFF_NEW_ORDER", { orderId: created.id });

@@ -25,6 +25,7 @@ import { resolveFulfilPath, type FulfilCaller, type FulfilPathDeps } from "./ful
 import { EDIT_BLOCKING_INVOICE_WHERE } from "../invoices/order-edit-revert-set";
 import { mergeBlockedByDiscount } from "./merge-discount-guard";
 import { OFFLINE_GATE_FINDING_CODES } from "./offline/offline-create";
+import { LINE_CANCELLED_BY_SELLER } from "./order-edit-cancelled";
 
 /** An order's path; a row with none (never the case in production: the column is NOT NULL) is ROUTE. */
 export function effectiveFulfilPath(o: { fulfillPath?: FulfillPath | null }): FulfillPath {
@@ -40,10 +41,7 @@ export function unshipped<T extends { shippedAt?: Date | null }>(orders: T[]): T
   return orders.filter((o) => !o.shippedAt);
 }
 
-type Dated = {
-  requestedDeliveryDate?: Date | null;
-  routeRun?: { scheduledDate: Date } | null;
-};
+type Dated = { requestedDeliveryDate?: Date | null; routeRun?: { scheduledDate: Date } | null };
 
 /**
  * The day an order goes out (W-3578, owner Q57): its route's day, else the day it is wanted; "" for `today` and for no
@@ -220,12 +218,19 @@ export function refusalCode(error: unknown): string {
   return (body as { code?: string } | null)?.code ?? "";
 }
 
-/** What a draft isn't asked, as a buyer is refused it (a hidden item is: it stays refused); and a key saved as a draft. */
+/** What a draft isn't asked, as a buyer is refused it (a hidden item is: it stays refused). */
 const DRAFT_TAKES: readonly string[] = [
   ...OFFLINE_GATE_FINDING_CODES,
   API_ERROR_CODES.CREDIT_LIMIT_REFUSED,
   API_ERROR_CODES.INSUFFICIENT_STOCK,
-  API_ERROR_CODES.IDEMPOTENCY_KEY_DRAFT_MISMATCH,
+];
+
+/** Refusals of the order a cart joins; if that isn't the newest, the cart is its own. Never a "try again" code: saved twice. */
+export const OWN_ORDER_INSTEAD: readonly string[] = [
+  ...DRAFT_TAKES,
+  LINE_CANCELLED_BY_SELLER,
+  API_ERROR_CODES.BUYER_LINE_QTY_OVER_MAX,
+  API_ERROR_CODES.FAMILY_NOT_SELLABLE,
 ];
 
 /**

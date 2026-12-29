@@ -66,6 +66,8 @@ import {
   mapLockError,
 } from "./merge-contention";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "./merge-discount-guard";
+import { refusalCode } from "./merge-candidates";
+import type { CreateOrderOptions } from "./order-create-options";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { calendarStampFromInput, tenantTodayDay } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -190,6 +192,7 @@ export class OrdersController {
 
     // W-762 / SA-918: an order discount on either side never merges — the order is created on its own.
     let separateForDiscount = false;
+    let beside = undefined as CreateOrderOptions["besideOrder"];
     if (isStaff && dto.customerId && !offline) {
       // A merge target must share the incoming order's fulfil path (merge-candidates.ts).
       const mergeAs = {
@@ -256,6 +259,7 @@ export class OrdersController {
           const typed = day ? calendarStampFromInput(day) : undefined;
           const today = typed && tenantTodayDay(await tenantTimeZone(this.ordersService.prisma));
           const typedDay = typed && typed.toISOString().slice(0, 10) >= today! ? typed : undefined;
+          let joining = "";
           let merged:
             | { kind: "merged"; orderId: string; replayed: boolean }
             | { kind: "stale" }
@@ -280,6 +284,7 @@ export class OrdersController {
                 // back instead and let the caller take the create path, exactly as it would have
                 // had the PRE-lock read returned null.
                 if (!current) return { kind: "stale" as const };
+                joining = current.id;
                 // W-762: the open order took a discount while this request queued: keep the new order separate.
                 if (mergeBlockedByDiscount([current])) return { kind: "discounted" as const };
                 // F30/R8 (B196): this branch returns without ever reaching
@@ -435,7 +440,15 @@ export class OrdersController {
           } catch (e) {
             // 55P03 → 409 MERGE_IN_PROGRESS, no lock connection → 503, anything else rethrown.
             // This is PRE-commit: nothing has been written, so a retryable 409 is honest here.
-            mapLockError(e);
+            // W-3578: that day's order holds an item whose license lapsed. Only the newest order, or the cart itself, may
+            // refuse for it: else the cart is its own order (a day gone by is left out, as above).
+            if (refusalCode(e) !== API_ERROR_CODES.REGULATED_AUTH_REQUIRED) mapLockError(e);
+            const anyDay = { forMerge: true, mergeAs };
+            const newest = await this.ordersService.findActiveOrder(dto.customerId, anyDay);
+            if (!newest || newest.id === joining) mapLockError(e);
+            merged = { kind: "stale" };
+            if (!mergeBlockedByDiscount([newest])) beside = newest;
+            dto.requestedDeliveryDate = typedDay && day;
           }
           if (merged.kind === "discounted") {
             separateForDiscount = true;
@@ -446,7 +459,7 @@ export class OrdersController {
             // cart-mismatch 409 for a replayed merge (no second row); pre-lock-null behaviour,
             // unchanged.
             this.logger.warn(
-              `merge target vanished before the lock — creating a new order instead tenant=${user.tenantId} customer=${dto.customerId} staleOrderId=${activeOrder.id}`,
+              `merge target gone or refused — creating a new order instead tenant=${user.tenantId} customer=${dto.customerId} staleOrderId=${activeOrder.id}`,
             );
           } else {
             if (!merged.replayed) {
@@ -490,6 +503,7 @@ export class OrdersController {
         : {
             skipAutoMerge: choice === "separate",
             ...(separateForDiscount && { separateOnce: true }),
+            ...(beside && { besideOrder: beside }),
           },
     );
     // SA-1063 A-1: the customer's pending orders BEFORE the sweep. The sweep keeps the newest order and deletes the
