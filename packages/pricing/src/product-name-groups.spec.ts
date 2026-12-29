@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { summarizeLineCounts, type CountableLine } from "./line-counts";
 import { summarizeByProduct } from "./product-name-groups";
 import { productFamily, type FamilyProduct } from "./product-totals";
@@ -18,7 +19,10 @@ const lines = (...products: Array<string | L["p"]>): L[] =>
     p: typeof p === "string" ? product(p) : p,
   }));
 const rows = (...products: Array<string | L["p"]>) =>
-  summarizeByProduct(lines(...products), (l) => l.p).map((r) => [r.name, r.headline]);
+  summarizeByProduct(lines(...products), (l) => l.p).map((r) => [
+    r.name.replace(/\u00a0/g, " "),
+    r.headline,
+  ]);
 
 describe("summarizeByProduct (W-2719): flavors that are separate products", () => {
   it("adds up what the name says before the dash, whatever its case, spaces and dash", () => {
@@ -55,15 +59,13 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
       (f) => `Acme Juice 60ML - ${f}`,
     );
     expect(rows(...juice)).toEqual([
-      ["Acme Juice 60ML 3MG", "3 pcs"],
-      ["Acme Juice 60ML 6MG", "7 pcs"],
+      ["Acme Juice 60ML - 3MG", "3 pcs"],
+      ["Acme Juice 60ML - 6MG", "7 pcs"],
     ]);
-    const chain = ["Zinc 6''", "Brass 6''"].map((f) => `Acme Steel Chain G70 - ${f}`);
-    expect(rows(...chain)).toEqual([["Acme Steel Chain G70 6''", "3 pcs"]]);
-    const bars = ["Model Mint", "Model Ice", "Model X Mint", "Model X Ice"];
+    const bars = ["Mint", "Ice", "X Mint", "X Ice"];
     expect(rows(...bars.map((f) => `Acme Bar 25K 5CT - ${f}`))).toEqual([
       ["Acme Bar 25K 5CT", "3 pcs"],
-      ["Acme Bar 25K 5CT X", "7 pcs"],
+      ["Acme Bar 25K 5CT - X", "7 pcs"],
     ]);
   });
 
@@ -78,43 +80,26 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ]);
   });
 
-  it("an X joined to a word stays a model, and one size in two colors is one row", () => {
-    const models = ["X-Mint", "X-Lime", "Mint"].map((f) => `Acme Bar 25K 5CT - Model ${f}`);
-    expect(rows(...models)).toEqual([
-      ["Acme Bar 25K 5CT X", "3 pcs"],
-      ["Acme Bar 25K 5CT - Model Mint", "3 pcs"],
-    ]);
-    expect(rows("Acme Glove 8MIL - Black Large", "Acme Glove 8MIL - Blue large")).toEqual([
-      ["Acme Glove 8MIL LARGE", "3 pcs"],
-    ]);
-  });
-
-  it("one extra size is one row, however it is typed", () => {
-    const flavors = ["Black X-Large", "Blue XLarge", "Red Extra Large", "Gray extra-large"];
-    expect(rows(...flavors.map((f) => `Acme Glove 8MIL - ${f}`))).toEqual([
-      ["Acme Glove 8MIL XLARGE", "10 pcs"],
-    ]);
-  });
-
-  it("a flavor with an apostrophe is one word, however it is typed", () => {
+  it("says how many lines a row counts when another line of the same start holds a word not known", () => {
     const flavors = ["S'mores", "S’mores Dark", "L'Orange", "Mint"];
-    expect(rows(...flavors.map((f) => `Acme Glove 8MIL - ${f}`))).toEqual([
-      ["Acme Glove 8MIL", "10 pcs"],
+    expect(rows(...flavors.map((f) => `Acme Pod 30K - ${f}`))).toEqual([
+      ["Acme Pod 30K (2 of 4 lines)", "5 pcs"],
+      ["Acme Pod 30K - S’mores Dark", "2 pcs"],
+      ["Acme Pod 30K - L'Orange", "3 pcs"],
+    ]);
+    const sizes = ["Mint Large", "Lime Large", "Kiwi Larges", "Kiwi Small"];
+    expect(rows(...sizes.map((f) => `Acme Pod 30K - ${f}`)).map(([name]) => name)).toEqual([
+      "Acme Pod 30K - LARGE (2 of 3 lines)",
+      "Acme Pod 30K - Kiwi Larges",
+      "Acme Pod 30K - Kiwi Small",
     ]);
   });
 
   it("a minus typed either way is the same minus", () => {
-    const lens = ["Red -2.00", "Blue (–2.00)", "Gray −2.00"].map(
+    const lens = ["Mint -2.00", "Lime (–2.00)", "Kiwi −2.00"].map(
       (f) => `Acme Lens Pair 1.6 - ${f}`,
     );
-    expect(rows(...lens)).toEqual([["Acme Lens Pair 1.6 -2.00", "6 pcs"]]);
-  });
-
-  it("one letter joined to a word is no model once a plain word stands before it", () => {
-    const flavors = ["Strawberry Z-Pop", "Blue Z-Pop", "Mango", "Lime"];
-    expect(rows(...flavors.map((f) => `Acme Fruit Pod 30K - ${f}`))).toEqual([
-      ["Acme Fruit Pod 30K", "10 pcs"],
-    ]);
+    expect(rows(...lens)).toEqual([["Acme Lens Pair 1.6 - -2.00", "6 pcs"]]);
   });
 
   it("a dash typed before a count is no minus", () => {
@@ -133,43 +118,43 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
   it.each([
     ["quarts and gallons", ["Acme Motor Oil 5W30 - 1 qt", "Acme Motor Oil 5W30 - 1 gal"]],
     ["inches and feet in letters", ["Acme Steel Chain G70 - 6 in", "Acme Steel Chain G70 - 6 ft"]],
-    ["5x7 feet and inches", ["Acme Floor Mat 90 - Red 5x7 ft", "Acme Floor Mat 90 - Blue 5x7 in"]],
+    ["5x7 feet and inches", ["Acme Floor Mat 90 - Kiwi 5x7 ft", "Acme Floor Mat 90 - Lime 5x7 in"]],
     [
       "5x7 feet and inches in full",
-      ["Acme Floor Mat 90 - Red 5x7 feet", "Acme Floor Mat 90 - Blue 5x7 inches"],
+      ["Acme Floor Mat 90 - Kiwi 5x7 feet", "Acme Floor Mat 90 - Lime 5x7 inches"],
     ],
-    ["2.00 and -2.00", ["Acme Reading Lens 1.6 - Blue 2.00", "Acme Reading Lens 1.6 - Red -2.00"]],
+    ["2.00 and -2.00", ["Acme Reading Lens 1.6 - Lime 2.00", "Acme Reading Lens 1.6 - Kiwi -2.00"]],
     [
       "2.00 and a minus in brackets",
-      ["Acme Reading Lens 1.6 - Red 2.00", "Acme Reading Lens 1.6 - Blue (-2.00)"],
+      ["Acme Reading Lens 1.6 - Kiwi 2.00", "Acme Reading Lens 1.6 - Lime (-2.00)"],
     ],
     [
       "2.00 and a minus typed as a long dash",
-      ["Acme Reading Lens 1.6 - Red 2.00", "Acme Reading Lens 1.6 - Blue –2.00"],
+      ["Acme Reading Lens 1.6 - Kiwi 2.00", "Acme Reading Lens 1.6 - Lime –2.00"],
     ],
     [
       "a second figure with and without its minus",
-      ["Acme Lens Pair 1.6 - Red -2.00/1.25", "Acme Lens Pair 1.6 - Blue -2.00/-1.25"],
+      ["Acme Lens Pair 1.6 - Kiwi -2.00/1.25", "Acme Lens Pair 1.6 - Lime -2.00/-1.25"],
     ],
     [
       "sizes joined to a color",
-      ["L", "M", "S"].map((size) => `Acme Glove 8MIL - Size ${size}-Black`),
+      ["L", "M", "S"].map((size) => `Acme Glove 8MIL - Size ${size}-Mint`),
     ],
     [
       "sizes joined to a length",
-      ["Acme Glove 8MIL - Blue L-Long", "Acme Glove 8MIL - Blue m-Long"],
+      ["Acme Glove 8MIL - Lime L-Long", "Acme Glove 8MIL - Lime m-Long"],
     ],
     [
       "sizes after the dash",
       "Small Medium Large XS S M L XL XXL XXXL 2XL 3XL SM MED LG"
         .split(" ")
-        .map((size) => `Acme Glove 8MIL - Black ${size}`),
+        .map((size) => `Acme Glove 8MIL - Mint ${size}`),
     ],
     [
       "sizes before the dash",
       "Small Medium Large XS S M L XL XXL 2XL 3XL"
         .split(" ")
-        .map((size) => `Acme Glove 8MIL ${size} - Black`),
+        .map((size) => `Acme Glove 8MIL ${size} - Mint`),
     ],
     ...[
       ["Large", "Extra Large"],
@@ -180,19 +165,19 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ].flatMap(([a, b]): Array<[string, string[]]> => [
       [
         `${a} and ${b} after the dash`,
-        [`Acme Glove 8MIL - Black ${a}`, `Acme Glove 8MIL - Blue ${b}`],
+        [`Acme Glove 8MIL - Mint ${a}`, `Acme Glove 8MIL - Lime ${b}`],
       ],
       [
         `${a} and ${b} before the dash`,
-        [`Acme Glove 8MIL ${a} - Black`, `Acme Glove 8MIL ${b} - Blue`],
+        [`Acme Glove 8MIL ${a} - Mint`, `Acme Glove 8MIL ${b} - Lime`],
       ],
     ]),
     ...[
-      ["X Mango Large", "Black X-Large"],
-      ["X Large Black", "Blue X-Large"],
-      ["X Mango L", "Black X-L"],
-      ["2X Mango Large", "Black 2X-Large"],
-      ["Extra Mango Small", "Black Extra Small"],
+      ["X Mango Large", "Mint X-Large"],
+      ["X Large Mint", "Lime X-Large"],
+      ["X Mango L", "Mint X-L"],
+      ["2X Mango Large", "Mint 2X-Large"],
+      ["Extra Mango Small", "Mint Extra Small"],
       ["Extra Süß", "Süß"],
       ["Extra Léger", "Léger"],
       ["X-Lémon", "Mango"],
@@ -204,7 +189,7 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
       ["S‘mores", "S Mango"],
       ["L'Orange", "L"],
       ["Extra S\u0301liwka", "XS Mango"], // the accent typed as a character of its own
-      ["Red UPC -2.00", "Blue UPC 2.00"],
+      ["Kiwi UPC -2.00", "Lime UPC 2.00"],
       ["UPC É Mango", "Mango"],
       ["-5ctsé", "5ctsé"],
       ["5ctsé", "5cté"],
@@ -214,7 +199,7 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ]),
     ["SPH-2.00 and SPH 2.00", ["Acme Lens Pair 1.6 - SPH-2.00", "Acme Lens Pair 1.6 - SPH 2.00"]],
     ["SPH–2.00 and SPH 2.00", ["Acme Lens Pair 1.6 - SPH–2.00", "Acme Lens Pair 1.6 - SPH 2.00"]],
-    ["-20 C and -20 F", ["Acme Ice Pack 2X - Blue -20 C", "Acme Ice Pack 2X - Red -20 F"]],
+    ["-20 C and -20 F", ["Acme Ice Pack 2X - Lime -20 C", "Acme Ice Pack 2X - Kiwi -20 F"]],
     ["X-Mango and Mango", ["Acme Fruit Pod 30K - X-Mango", "Acme Fruit Pod 30K - Mango"]],
     ["Pro X-Mango and Pro Mango", ["Acme Bar 30K - Pro X-Mango", "Acme Bar 30K - Pro Mango"]],
     ["5 CT X-Mango and 5 CT Mango", ["Acme Bar 30K - 5 CT X-Mango", "Acme Bar 30K - 5 CT Mango"]],
@@ -226,14 +211,11 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ],
     ["mm and cm", ["Acme Hex Bolt M8 - 20 mm", "Acme Hex Bolt M8 - 20 cm"]],
     ["kg and liter", ["Acme Dog Food 2X - 5 kg", "Acme Dog Food 2X - 5 liter"]],
-    ["inches typed as two marks", ["Acme Steel Chain 6'' - Zinc", "Acme Steel Chain 6' - Zinc"]],
-    ["marks after a space", ['Acme Steel Chain 6 " - Zinc', "Acme Steel Chain 6 ' - Zinc"]],
+    ["inches typed as two marks", ["Acme Steel Chain 6'' - Mint", "Acme Steel Chain 6' - Mint"]],
+    ["marks after a space", ['Acme Steel Chain 6 " - Mint', "Acme Steel Chain 6 ' - Mint"]],
     ["X + and X", ["Acme Bar X + 25K - Mint", "Acme Bar X 25K - Mint"]],
     ["a + after the dash", ["Acme Bar 25K - Mint +", "Acme Bar 25K - Mint"]],
-    [
-      "+2.00 and -2.00",
-      ["Acme Reading Glasses +2.00 - Black", "Acme Reading Glasses -2.00 - Black"],
-    ],
+    ["+2.00 and -2.00", ["Acme Reading Glasses +2.00 - Mint", "Acme Reading Glasses -2.00 - Mint"]],
     ["70% and 70", ["Acme Rubbing Alcohol 70% - Mint", "Acme Rubbing Alcohol 70 - Mint"]],
     ["a brand with a mark", ["Acme # 12oz - Hot Cups", "Acme # 12oz - Lids"]],
     [
@@ -261,27 +243,24 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     [
       "feet and inches before the dash",
       [
-        'Acme Steel Chain 6" - Zinc',
-        "Acme Steel Chain 6' - Zinc",
-        "Acme Steel Chain 6\u201d - Zinc",
-        "Acme Steel Chain 6\u2019 - Zinc",
+        'Acme Steel Chain 6" - Mint',
+        "Acme Steel Chain 6' - Mint",
+        "Acme Steel Chain 6\u201d - Mint",
+        "Acme Steel Chain 6\u2019 - Mint",
       ],
     ],
     ["feet and inches after the dash", ['Acme Chain 5K - 6"', "Acme Chain 5K - 6'"]],
     [
       "fractions before the dash",
       [
-        "Acme Hinge 3 \u00bd in - Brass",
-        "Acme Door Hinge 3 \u00bd in - Brass",
-        "Acme Door Hinge 3 \u00bc in - Brass",
+        "Acme Hinge 3 \u00bd in - Lime",
+        "Acme Door Hinge 3 \u00bd in - Lime",
+        "Acme Door Hinge 3 \u00bc in - Lime",
       ],
     ],
     ["fractions after the dash", ["Acme Hinge 5K - \u00bdin", "Acme Hinge 5K - \u00bcin"]],
     ["sizes behind the word UPC", ["Acme Bar 60ML UPC 3MG - Mint", "Acme Bar 60ML UPC 6MG - Ice"]],
-    [
-      "part numbers of 8 digits",
-      ["Acme Saw 18V 10012345 - Blade", "Acme Saw 18V 10012346 - Blade"],
-    ],
+    ["part numbers of 8 digits", ["Acme Saw 18V 10012345 - Mint", "Acme Saw 18V 10012346 - Mint"]],
     [
       "a model after the dash",
       ["Acme Bar 25K 5CT - Model Mint", "Acme Bar 25K 5CT - Model X Mint"],
@@ -326,6 +305,79 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
   ])("never joins %s", (_case, names) => {
     expect(rows(...names)).toEqual([]);
   });
+
+  // the first of each pair counts with "- Lime Large" or "- Lime" only if every word it adds is known
+  it.each([
+    ["Mint XL's", "Lime L's"],
+    ["Mint Larges", "Lime Mediums"],
+    ["Mint XLs", "Lime Ls"],
+    ["Mint XLs", "Lime"],
+    ["Mini's Mint", "Lime"],
+    ["Mint X-L’s", "Lime X-S’s"],
+    ["Mint Lge", "Lime Mdm"],
+    ["Mint Grande", "Lime Mediano"],
+    ["Mint Pequeño", "Lime"],
+    ["Mint One Size", "Lime"],
+    ["Mint Jumbo", "Lime King"],
+    ["Mint 2XL", "Lime XL"],
+    ["Mint X-Large", "X Lime Large"],
+    ["Extra Small Mint", "Extra Lime Small"],
+    ["Mint 10", "10 Lime"],
+    ["L-Mint", "M-Mint"],
+    ["Extra L-Theanine", "XL Mango"],
+    ["Mint ♂", "Mint ♀"],
+    ["Turbo Mint", "Lime"],
+    ["Turbo Mint", "Turbo Lime"],
+    ["Hot Cups", "Lids"],
+    ["Red Label", "Black Label"],
+    ["Green", "Pink"],
+    ["Black Large", "Blue Large"],
+  ])("a word RouteFlow doesn't know keeps a line apart: %s and %s", (a, b) => {
+    expect(rows(`Acme Pod 30K - ${a}`, `Acme Pod 30K - ${b}`)).toEqual([]);
+  });
+
+  it("holds for words nobody has thought of", () => {
+    fc.assert(
+      fc.property(fc.string({ unit: "grapheme", minLength: 1, maxLength: 8 }), (word) => {
+        const [made] = rows(`Acme Pod 30K - Mint q${word}`, "Acme Pod 30K - Lime");
+        expect(made).toBeUndefined();
+      }),
+    );
+  });
+
+  it.each([
+    ["Mint", "Blue Razz"],
+    ["Cotton Candy", "Peach/Mango"],
+    ["Green Apple", "Mint & Lime"],
+  ])("counts plain flavors together: %s and %s", (a, b) => {
+    expect(rows(`Acme Pod 30K - ${a}`, `Acme Pod 30K - ${b}`)).toEqual([["Acme Pod 30K", "3 pcs"]]);
+  });
+
+  it("counts one size of two flavors together, typed the same way", () => {
+    expect(rows("Acme Pod 30K - Mint Large", "Acme Pod 30K - Green Apple LARGE")).toEqual([
+      ["Acme Pod 30K - LARGE", "3 pcs"],
+    ]);
+  });
+
+  it("reads one start through its spelling, one model, and a size of its own", () => {
+    expect(rows("Acme Pod 30K 5-CT - Mint", "ACME POD (30K) 5 CTS - S’MORES")).toEqual([
+      ["Acme Pod 30K 5-CT", "3 pcs"],
+    ]);
+    expect(rows("Acme Pod 30K - Pro Mint", "Acme Pod 30K - Pro Lime")).toEqual([
+      ["Acme Pod 30K - PRO", "3 pcs"],
+    ]);
+    expect(rows("Acme Pod 30K - Mint", "Acme Pod 30K - Lime", "Acme Pod 30K - Kiwi Large")).toEqual(
+      [
+        ["Acme Pod 30K", "3 pcs"],
+        ["Acme Pod 30K - Kiwi Large", "3 pcs"],
+      ],
+    );
+    expect(rows("Acme Pod 30K Larges - Mint", "Acme Pod 30K Mediums - Lime")).toEqual([]);
+  });
+
+  it("5/8 is not 5-8", () => {
+    expect(rows("Acme Pod Hose 5/8 2X - Mint", "Acme Pod Hose 5-8 2X - Lime")).toEqual([]);
+  });
 });
 
 describe("summarizeByProduct (W-2719): real families", () => {
@@ -350,6 +402,14 @@ describe("summarizeByProduct (W-2719): real families", () => {
       ["Acme Pod 30K 5ct", "3 pcs"],
       [pro, "3 pcs"],
     ]);
+  });
+
+  it("a family's row says so too when an unlinked flavor beside it holds a word not known", () => {
+    const beside = ["Acme Pod 30K 5-CT - Moon Mist", "Acme Bar 30K 5-CT - Moon Mist"];
+    const sold = lines(product("Mint", pod), product("Lime", pod), ...beside);
+    const names = summarizeByProduct(sold, (l) => l.p).map((r) => r.name);
+    // the count is one piece: a narrow receipt wraps in front of it, never inside
+    expect(names).toEqual(["Acme Pod 30K 5ct (2\u00a0of\u00a03\u00a0lines)", ...beside]);
   });
 
   it("an unlinked product with the family's very name is counted in it", () => {
