@@ -292,6 +292,32 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
     expect((manualResult as PromiseFulfilledResult<any>).value.id).toBe(all[0].id);
   });
 
+  it("W-3534: a Los Angeles press at 11 PM (07:00 UTC) leaves the 08:00 UTC run its own order", async () => {
+    await raw.tenantConfig.create({ data: { tenantId, timezone: "America/Los_Angeles" } });
+    jest.useFakeTimers({
+      now: new Date("2027-01-01T07:00:00Z"),
+      doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
+    });
+    try {
+      const pressed = await generate();
+      // out of PENDING, so the customer's waiting orders are not joined and both rows stay readable
+      await raw.order.update({ where: { id: pressed.id }, data: { status: "CONFIRMED" } });
+      for (const hour of ["08", "10"]) {
+        jest.setSystemTime(new Date(`2027-01-01T${hour}:00:00Z`));
+        await cronTemplates.runDailyOrders();
+      }
+      const day = (d: Date | null) => d?.toISOString().slice(0, 10);
+      expect((await orders()).map((o) => [o.createdAt, day(o.requestedDeliveryDate)])).toEqual([
+        [new Date("2027-01-01T07:00:00Z"), "2026-12-31"],
+        [new Date("2027-01-01T08:00:00Z"), "2027-01-01"],
+      ]);
+      expect(await stock()).toBe(START_STOCK - 2 * TEMPLATE_QTY);
+    } finally {
+      jest.useRealTimers();
+      await raw.tenantConfig.delete({ where: { tenantId } });
+    }
+  });
+
   it("pin (accepted limit): an order that lost a merge is no longer a replay target, so a retry places a new one", async () => {
     const other = await makeTemplate(`T2 ${run}`, otherProductId);
     try {
