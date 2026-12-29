@@ -21,7 +21,7 @@ type Read = {
 };
 
 /** 403 and 404 are answers (not his, or gone); any other error is a read that failed. */
-export const didNotLoad = ({ data, error }: Read): boolean =>
+const didNotLoad = ({ data, error }: Read): boolean =>
   !data &&
   !!error &&
   ![403, 404].includes((error as { response?: { status?: number } }).response?.status ?? 0);

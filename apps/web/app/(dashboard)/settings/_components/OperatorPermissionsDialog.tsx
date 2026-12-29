@@ -57,12 +57,9 @@ function refusal(err: unknown): { status?: number; code?: string } {
 export function OperatorPermissionsDialog({
   user,
   onClose,
-  offersAccess = false,
 }: {
   user: { id: string; username: string };
   onClose: () => void;
-  /** W-3531: also offer the ready-made accesses. The settings page asks for it once their pages exist (C3). */
-  offersAccess?: boolean;
 }) {
   const qc = useQueryClient();
   const toast = useOptionalToast()?.toast;
@@ -125,7 +122,7 @@ export function OperatorPermissionsDialog({
   const drawnRows: Group[] = editable.filter((g) => g !== "COUNTER");
   if (editable.includes("COUNTER")) drawnRows.splice(drawnRows.indexOf("ORDERS") + 1, 0, "COUNTER");
   const changed = editable.filter((g) => changes[g] !== undefined && changes[g] !== held.has(g));
-  const offered = offersAccess && !!view.access;
+  const offered = !!view.access;
   const access = picked ?? view.access ?? "EVERYTHING";
   const accessChanged = access !== (view.access ?? "EVERYTHING");
   const off = changed.filter((g) => !isOn(g)).map(label);

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES, type MyPermissions, type StaffAccess } from "@routeflow/types";
 import { useAuth } from "./auth-context";
 import { useMyPermissions, usePermissionDeniedWatcher } from "./api/my-permissions";
@@ -28,11 +29,13 @@ export const STAFF_ACCESS_COPY = {
     },
   } satisfies Record<StaffAccess, { label: string; detail: string }>,
   limitedNote:
-    "Sees all invoices and all customers with their phone and address. Only an admin corrects a finished invoice or a payment. Not included: customer balances, credits, refunds, costs, reports, price changes, settings and other people. Works in the browser.",
+    "Sees all invoices and all customers with their phone and address. Can't correct a finished invoice or a payment. Not included: customer balances, customer credit balances, refunds, costs, reports, price changes, settings and other people. Works in the browser.",
   closedPage: "This isn't part of your access.",
+  askAdmin: "Ask your admin if you need it.",
+  changed: "Your admin changed your access.",
   goToInvoices: "Go to invoices",
   couldNotLoad: (what: string) => `This ${what} couldn't load.`,
-  notFound: (what: string) => `This ${what} wasn't found.`,
+  notFound: (what: string) => `${what[0].toUpperCase()}${what.slice(1)} not found.`,
   paymentsByAdmin: "Payments are recorded by your admin.",
   needChange: "Need a change? Ask your admin.",
   wrongAmount: "Wrong amount? Ask your admin to correct it.",
@@ -89,6 +92,17 @@ export function StaffAccessProvider({
     const timer = setTimeout(() => setLate(user?.id), LONGEST_WAIT_MS);
     return () => clearTimeout(timer);
   }, [waiting, user?.id]);
+  // Said when two answers for the same person differ; after a failed first read there is nothing to compare with.
+  const { toast } = useToast();
+  const known = React.useRef<{ id?: string; access: StaffAccess }>(undefined);
+  React.useEffect(() => {
+    if (!isOperator || !perms.data) return;
+    const now = { id: user?.id, access: perms.data.access ?? "EVERYTHING" };
+    const before = known.current;
+    known.current = now;
+    if (before?.id === now.id && before?.access !== now.access)
+      toast({ title: STAFF_ACCESS_COPY.changed, variant: "info" });
+  }, [isOperator, perms.data, user?.id, toast]);
   if (waiting) return <>{pending}</>;
   return <StaffAccessContext.Provider value={value}>{children}</StaffAccessContext.Provider>;
 }

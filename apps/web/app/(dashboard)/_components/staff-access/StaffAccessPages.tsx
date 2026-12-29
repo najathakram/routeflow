@@ -9,7 +9,7 @@ import { MY_PERMISSIONS_KEY } from "@/lib/api/my-permissions";
 import { usePageTitle } from "@/lib/page-title-context";
 import { STAFF_ACCESS_COPY } from "@/lib/staff-access";
 import { LimitedInvoice } from "./LimitedInvoice";
-import { LimitedCustomer, LimitedProduct, RecordState, didNotLoad } from "./LimitedRecords";
+import { LimitedCustomer, LimitedProduct, RecordState } from "./LimitedRecords";
 
 const ID = "[0-9a-f]{8}-[0-9a-f-]{27}";
 /** W-3531: what an invoicing access opens. A list of what IS open, so a page added later is closed until it is named here. */
@@ -60,6 +60,7 @@ function ClosedPage() {
   return (
     <div role="alert" className="flex flex-col items-center gap-4 p-12 text-center">
       <h1 className="text-base font-medium text-navy">{STAFF_ACCESS_COPY.closedPage}</h1>
+      <p className="text-sm text-navy/70">{STAFF_ACCESS_COPY.askAdmin}</p>
       <Button variant="secondary" href="/invoices" className="min-h-11">
         {STAFF_ACCESS_COPY.goToInvoices}
       </Button>
@@ -71,7 +72,6 @@ function ClosedPage() {
 function OwnDraftOnly({ id, children }: { id: string; children: React.ReactNode }) {
   const query = useInvoice(id);
   const invoice = query.data;
-  if (query.isLoading || didNotLoad(query))
-    return <RecordState query={query} what="invoice" back="/invoices" />;
-  return invoice?.status === "DRAFT" && invoice.editableByMe ? <>{children}</> : <ClosedPage />;
+  if (!invoice) return <RecordState query={query} what="invoice" back="/invoices" />;
+  return invoice.status === "DRAFT" && invoice.editableByMe ? <>{children}</> : <ClosedPage />;
 }

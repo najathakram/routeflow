@@ -138,6 +138,7 @@ describe("an open tab learns of a change", () => {
     answers([EVERYTHING, LIMITED], closed);
     open();
     expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
+    expect(screen.getAllByText(STAFF_ACCESS_COPY.changed)).not.toHaveLength(0);
     await settle(300);
     expect(reads()).toBe(3); // the first, the one the refusal asked for, the closed page's own
   });
@@ -151,12 +152,14 @@ describe("an open tab learns of a change", () => {
     refuse = true;
     await act(() => queryClient.invalidateQueries({ queryKey: ["invoices"] }));
     expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
+    expect(screen.queryByText(STAFF_ACCESS_COPY.changed)).toBeNull(); // nothing to compare with
   });
 
   it("the admin gives it back: a closed page asks once more and opens", async () => {
     answers([LIMITED, EVERYTHING]);
     open();
     expect(await screen.findByText("the page")).toBeInTheDocument();
+    expect(screen.getAllByText(STAFF_ACCESS_COPY.changed)).not.toHaveLength(0);
   });
 
   it("still limited: the closed page asks once, not again and again", async () => {
@@ -165,6 +168,7 @@ describe("an open tab learns of a change", () => {
     expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
     await settle(300);
     expect(reads()).toBe(2);
+    expect(screen.queryByText(STAFF_ACCESS_COPY.changed)).toBeNull();
   });
 });
 
@@ -173,6 +177,7 @@ it("the closed page has a heading and is announced", async () => {
   open();
   const heading = await screen.findByRole("heading", { name: STAFF_ACCESS_COPY.closedPage });
   expect(screen.getByRole("alert")).toContainElement(heading);
+  expect(screen.getByRole("alert")).toHaveTextContent("Ask your admin if you need it.");
 });
 
 it("own draft whose read failed: says so, and Try again opens it", async () => {
@@ -184,4 +189,11 @@ it("own draft whose read failed: says so, and Try again opens it", async () => {
   up = true;
   await userEvent.click(again);
   await waitFor(() => expect(screen.getByText("his page")).toBeInTheDocument());
+});
+
+it("a deleted draft is not found", async () => {
+  answers([LIMITED], () => refusal(404));
+  open(`/invoices/${ID}/edit`);
+  expect(await screen.findByText("Invoice not found.")).toBeInTheDocument();
+  expect(screen.queryByText(STAFF_ACCESS_COPY.closedPage)).toBeNull();
 });

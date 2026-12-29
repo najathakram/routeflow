@@ -36,6 +36,7 @@ import { FailedReloadNotice } from "../../invoices/[id]/FailedReloadNotice";
 import { InvoiceTotalsSummary } from "../../invoices/[id]/InvoiceTotalsSummary";
 import { useIssueDraftSale } from "../../invoices/[id]/IssueDraftSale";
 import { LineTable } from "../LinkedDocPreviewModal";
+import { InvoicePayments, useInvoicePaymentForm } from "./InvoicePayments";
 import { Facts, RecordState } from "./LimitedRecords";
 
 /** The invoice page of an invoicing access: the document, and only the actions that are his. */
@@ -58,6 +59,7 @@ export function LimitedInvoice({ id }: { id: string }) {
 
 function InvoiceBody({ invoice }: { invoice: Invoice }) {
   const { mayRecordPayments } = useStaffAccess();
+  const payment = useInvoicePaymentForm(invoice);
   const { toast } = useToast();
   const tenantDay = useTenantToday();
   const rw = useRestrictionWarningRetry();
@@ -136,6 +138,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
           className="flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-11"
         >
           {sale.button}
+          {payment.button}
           {maySend && (
             <EmailInvoiceAction
               sendState={invoice.sendState}
@@ -144,7 +147,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
               loading={sendEmail.isPending}
               onSend={send}
               to={email}
-              primary={!noEmail}
+              primary={!payment.button && !noEmail}
               noEmail={noEmail}
             />
           )}
@@ -244,6 +247,8 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
           ]}
         />
       </Card>
+      {mayRecordPayments && <InvoicePayments payments={invoice.payments} />}
+      {payment.dialog}
       {sale.dialog}
       {rw.dialog}
       {credit.dialog}

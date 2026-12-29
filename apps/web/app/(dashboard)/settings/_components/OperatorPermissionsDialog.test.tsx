@@ -42,11 +42,9 @@ const refusal = (status: number, code?: string) => ({
 const onClose = jest.fn();
 const USER = { id: "u1", username: "acme-op" };
 
-async function open(v = view(), offersAccess = true) {
+async function open(v = view()) {
   mockGet.mockResolvedValue({ data: v });
-  renderWithProviders(
-    <OperatorPermissionsDialog user={USER} onClose={onClose} offersAccess={offersAccess} />,
-  );
+  renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
   await screen.findByRole("switch", { name: "Dispatch & delivery" });
 }
 const save = () => screen.getByRole("button", { name: "Save" });
@@ -465,12 +463,6 @@ describe("W-3531: the ready-made access above the switches", () => {
   const choice = (name: string) => screen.getByRole("radio", { name });
   const withAccess = (over: Partial<OperatorPermissionsView> = {}) =>
     view({ access: "EVERYTHING", ...over });
-
-  it("is not offered until the page that opens the dialog asks for it (C3)", async () => {
-    await open(withAccess(), false);
-    expect(screen.queryByRole("radio")).toBeNull();
-    expect(sw("Dispatch & delivery")).toBeVisible();
-  });
 
   it("the footer names the change of access", async () => {
     await open(withAccess());
