@@ -405,6 +405,8 @@ describe("W-3458: the average is worked out from the product's own receipts", ()
     ["5 sold, 15 returned, Boxes, voided", "20@3", () => box(new Book().bill("A", 0, 0, lines([10, 4], [10, 8])).sell(5).count(15)).void("A")],
     // The page said 6.00 at the first count and 8.00 at the second: that day the 8 bill still stood before both.
     ["two bills, count, first voided, count, second voided", "20@7", () => bills().void("A").count(10).void("B")],
+    // The first bill B is deleted and its number given out again. That day the page said 7.00.
+    ["count on a day a deleted bill was in stock, its number used again", "30@10.3333", () => new Book().bill("A", 10, 4).bill("B", 10, 10).answer(2, "box", "piece").again("B", today).count(10).back("B").bill("B", 10, 24, { pack: 2 }).void("A")],
     // Right before too.
     ["two bills, only the first voided, with boxes", "40@4", () => box(bills()).void("A")],
     ["the same, no box size", "20@8", () => bills().void("A")],

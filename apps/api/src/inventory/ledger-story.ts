@@ -145,7 +145,8 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
       const told: Told[] = [];
       if (isReceipt(m)) {
         // Goods that come back are the goods that left, and their cost counts in the terms it was first answered in.
-        const came = back.filter((g) => sameBill(g.of.row, m) && g.at >= +(m.billMadeAt ?? 0));
+        const isNow = (t: number) => t >= +(m.billMadeAt ?? 0); // or a deleted bill with this number
+        const came = back.filter((g) => sameBill(g.of.row, m) && isNow(g.at) === isNow(at(m)));
         came.sort((x, y) => stay(y.of.row) - stay(x.of.row)); // what left last comes back first
         const went = [...new Set(came.map((g) => g.of))];
         const olds = went
