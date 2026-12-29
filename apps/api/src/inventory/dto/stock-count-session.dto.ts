@@ -46,7 +46,7 @@ export class UpsertStockCountLineDto {
    * The counted number in base units. Omit when sending `boxes`/`pieces` — the
    * server recomputes qty from the split, exactly like the order builders, so a
    * boxed product can never be counted as loose pieces by accident.
-   * A minus is allowed only with `increment` (undo of a saved scan).
+   * A minus is allowed only with `increment` and an `Idempotency-Key` (undo of a saved scan).
    */
   @IsOptional()
   @IsNumber()

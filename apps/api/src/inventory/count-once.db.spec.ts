@@ -153,19 +153,71 @@ describeDb("W-3467: a scan and a split count once", () => {
       expect(await counted(w)).toBe(0);
     });
 
-    it("-1 on a line of 2 leaves 1, and a minus stops at 0", async () => {
+    it("-1 on a line of 2 leaves 1, and a minus larger than the line changes nothing", async () => {
       const w = await on("minus", 2);
-      await put(w, scan(-1));
+      await put(w, scan(-1), randomUUID());
       expect(await counted(w)).toBe(1);
-      await put(w, scan(-5));
-      expect(await counted(w)).toBe(0);
+      const answer = await put(w, scan(-5), randomUUID());
+      expect(Number(answer.countedQty)).toBe(1);
+      expect(await counted(w)).toBe(1);
+    });
+
+    it("line of 4, I scan 6, a colleague types 4, I undo: 4 stays, and so does its time", async () => {
+      const w = await on("typed-after", 4);
+      await put(w, scan(6), randomUUID());
+      await put(w, { countedQty: 4 }, randomUUID(), h.B);
+      const before = await lineOf(w);
+      const answer = await put(w, scan(-6), randomUUID());
+      expect(Number(answer.countedQty)).toBe(4);
+      expect(await lineOf(w)).toEqual(before);
+    });
+
+    describe("no key (the count page before batch 14): as before W-3467", () => {
+      it.each([1, 2])("+0 on a new product, %i on the count: a line of 0, stock 0", async (n) => {
+        const w = await empty(`zero-scan${n}`, 2);
+        if (n === 2) await put(w, { countedQty: 5 }, undefined, h.A, 2);
+        expect(Number((await put(w, scan(0, { mode: "REPLACE" }))).countedQty)).toBe(0);
+        expect(await counted(w)).toBe(0);
+        await h.commitSession(h.A, w);
+        expect(await h.stockOfId(w.idOf(1))).toBe(0);
+        expect(await h.stockOfId(w.idOf(2))).toBe(n === 2 ? 5 : 100);
+      });
+
+      it("+0 on a line moves its time", async () => {
+        const w = await on("zero-time", 5);
+        const before = await lineOf(w);
+        await put(w, scan(0));
+        expect((await lineOf(w))!.updatedAt.getTime()).toBeGreaterThan(before!.updatedAt.getTime());
+      });
+
+      // The page puts the Undo in place of the scan that waits behind the first one.
+      it.each([
+        ["was saved", true, 6],
+        ["failed", false, 5],
+      ])("line of 5, scan, scan, undo, the first send %s: refused", async (_n, saved, left) => {
+        const w = await on(`undo-${left}`, 5);
+        if (saved) await put(w, scan(1));
+        const refused: any = await put(w, scan(-1)).catch((e) => e);
+        expect(refused.getResponse?.()).toEqual({
+          statusCode: 400,
+          error: "Bad Request",
+          message: ["countedQty must not be less than 0"],
+        });
+        expect(await counted(w)).toBe(left);
+      });
+
+      it("a minus on a line that is gone is refused and makes none", async () => {
+        const w = await empty("minus-gone");
+        await expect(put(w, scan(-1))).rejects.toMatchObject({ status: 400 });
+        expect(await lineOf(w)).toBeNull();
+      });
     });
 
     it("a minus on a boxed line shows the boxes of the result", async () => {
       const w = await empty("boxed");
       await h.A.prisma.product.update({ where: { id: w.idOf(1) }, data: { unitsPerBox: 12 } });
       await put(w, { boxes: 2, pieces: 0 });
-      await put(w, scan(-1));
+      await put(w, scan(-1), randomUUID());
       const { countedQty, boxes, pieces } = (await lineOf(w))!;
       expect([Number(countedQty), boxes, pieces]).toEqual([23, 1, 11]);
     });
@@ -183,7 +235,7 @@ describeDb("W-3467: a scan and a split count once", () => {
         const w = await empty("undo6");
         await put(w, scan(1));
         await put(w, scan(6), undefined, h.B);
-        await put(w, undo);
+        await put(w, undo, randomUUID());
         expect(await counted(w)).toBe(6);
       });
 
@@ -202,7 +254,7 @@ describeDb("W-3467: a scan and a split count once", () => {
       it("a typed 0 stays 0", async () => {
         const w = await empty("undo0");
         await put(w, { countedQty: 0 });
-        await put(w, undo);
+        await put(w, undo, randomUUID());
         expect(await counted(w)).toBe(0);
       });
     });

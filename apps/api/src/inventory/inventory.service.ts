@@ -3974,6 +3974,10 @@ export class InventoryService {
   ) {
     const tenantId = this.prisma.getTenantId();
     const key = this.replayKey(idempotencyKey, { sessionId, ...dto });
+    // The count page without a key puts an Undo in place of a scan that waits: its minus stays refused.
+    if (!key && Number(dto.countedQty) < 0) {
+      throw new BadRequestException(["countedQty must not be less than 0"]);
+    }
     let created = false;
     const line = await this.prisma.tenantTransaction(async (tx) => {
       // The key first: a scan saved just before a colleague finished the count is no error when it is sent again.
@@ -4017,14 +4021,15 @@ export class InventoryService {
       const undone =
         dto.removeWhenEmpty && incoming.lt(0) && existing?.countedQty.eq(incoming.neg());
       if (undone) await tx.stockCountLine.delete({ where: { id: existing!.id } });
-      // "+0" or a minus never makes a line: a new line of 0 would set the stock to 0.
-      const gone = undone || (!existing && dto.increment && incoming.lte(0));
-      created = !existing && !gone;
-      if (key) await this.idempotency!.save(key, tenantId, "stock.countLine", { created }, tx);
-      if (gone) return this.countLineNow(tx, sessionId, dto.productId);
-
+      // With a key, "+0" or a minus never makes a line: a new line of 0 would set the stock to 0.
+      // A minus larger than the line changes nothing: somebody typed the figure after that scan.
       const total = roundCountQty(new Prisma.Decimal(existing?.countedQty ?? 0).add(incoming));
-      const countedQty = dto.increment ? Prisma.Decimal.max(total, 0) : incoming;
+      const skip = undone || (key && dto.increment && (existing ? total.lt(0) : incoming.lte(0)));
+      created = !existing && !skip;
+      if (key) await this.idempotency!.save(key, tenantId, "stock.countLine", { created }, tx);
+      if (skip) return this.countLineNow(tx, sessionId, dto.productId);
+
+      const countedQty = dto.increment ? total : incoming;
       if (incoming.lt(0) && existing?.boxes != null) {
         fromSplit = normalizeBoxesPieces({ qty: Number(countedQty), unitsPerBox: upb });
       }
@@ -4053,8 +4058,8 @@ export class InventoryService {
         // re-stamp there would erase a sale made since the count (SA-767 r-note 5 SA-1). ADD-mode lines
         // never read it.
         const recount = !dto.increment && absoluteCountChanged(existing, data);
-        // W-3428: `updatedAt` is when the figure was typed, so a write that isn't a count keeps it ("+0" too).
-        const same = !recount && countedQty.eq(existing.countedQty);
+        // W-3428: `updatedAt` is when the figure was typed, so a write that isn't a count keeps it (with a key, "+0" too).
+        const same = !recount && (key ? countedQty.eq(existing.countedQty) : !dto.increment);
         if (same) Object.assign(data, { updatedAt: existing.updatedAt });
         return tx.stockCountLine.update({
           where: { id: existing.id },
