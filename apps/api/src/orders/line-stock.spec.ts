@@ -529,6 +529,45 @@ describe("what the model doesn't play: several steps in a save, returns without 
     }
   });
 
+  // Ruled 2026-12-29: what a count finds is first what was left on the truck.
+  it.each<[string, (StockStep[] | number)[], number]>([
+    ["a count finds the 44, line off", [44, [cut("A", 100)]], 0],
+    ["a count finds 20, line off: 24 are still on the truck", [20, [cut("A", 100)]], 24],
+    ["a count finds 60, line off", [60, [cut("A", 100)]], 0],
+    ["a count finds the 44, 100 cut to 60", [44, [cut("A", 40)]], 60],
+    [
+      "a count finds the 44, line off, 48 added",
+      [44, [cut("A", 100)], [{ kind: "newLine", saleId: "1", lineId: "B", pieces: 48, at: 1 }]],
+      48,
+    ],
+    [
+      "a count finds the 44, line off, put back to 100",
+      [44, [cut("A", 100)], [raise("A", 100)]],
+      100,
+    ],
+    [
+      "no count, line off, the truck's return",
+      [[cut("A", 100)], [returned("r", 44, { saleId: "1", lineId: "A" })]],
+      0,
+    ],
+  ])("144 loaded, 100 left there, %s", (_name, saves, out) => {
+    const van = bill(sold(emptyBook(), "1", "A", 144), "A", 100, 100);
+    expect(0 - play(van, saves)).toBe(out);
+  });
+
+  it("3 of A came back, then one save with A 10 to 7 and B 10 to 13: 20 out, as in two saves", () => {
+    const start = one(two(10, 10), back("r", "1", "A", 3)).book; // 17 out
+    const [a, b] = [cut("A", 3), raise("B", 3)];
+    for (const save of [
+      [a, b],
+      [b, a],
+    ])
+      expect(stock(moveLineStock(start, save).parts)).toBe(-3);
+    const first = one(start, a);
+    const second = one(first.book, b);
+    expect(stock([...first.parts, ...second.parts])).toBe(-3);
+  });
+
   it("in tenths, 34,220 stories: some off, some returned, the rest returned: all is back", () => {
     const wrong: number[][] = [];
     let stories = 0;

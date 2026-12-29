@@ -252,6 +252,9 @@ class LineStock {
       const out = this.outNow(l);
       const truck = pos(out - l.held - l.billed - pieces);
       back = out - Math.min(out, l.billed + l.held + truck);
+      // What a count finds is first what was left on the truck; no raise takes that back.
+      for (const f of takeFound(this.book.found, truck, (x) => x.at > sale.firstOutAt))
+        this.pair(l, -f.pieces, "counted", f.at);
       for (const f of takeFound(this.book.found, back, (x) => x.at > sale.firstOutAt)) {
         back -= f.pieces;
         sale.usedFound.push(f);

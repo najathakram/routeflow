@@ -489,6 +489,7 @@ class Design {
         }
         const O = pos(x.N - this.R(w, e.sale, e.line));
         let g = O - Math.min(O, q - e.c + x.K + pos(O - x.K - q));
+        x.N -= shift(this.F, [], pos(O - x.K - q), (c) => c.at > this.left[e.sale]); // found: first what was left on the truck
         {
           const f = shift(this.F, this.cnt[e.sale], g, (c) => c.at > this.left[e.sale]);
           x.N -= f;

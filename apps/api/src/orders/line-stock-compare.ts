@@ -198,7 +198,8 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
       steps,
     );
     const rule = Math.round(parts.reduce((n, p) => n - p.stock, 0) * 1000) / 1000 || 0;
-    // The rule's own guess: a return, then one save that moves pieces between two lines.
+    // Marked, for the papers can't say if the returned pieces were the moved ones: a return, then one save that moves
+    // pieces between two lines. Ruled 2026-12-29: they weren't.
     const guess = returns.length > 0 && cut && steps.some((s) => s.kind !== "cut");
     if (rule === today) this.totals.same++;
     else this.totals.differs++;
