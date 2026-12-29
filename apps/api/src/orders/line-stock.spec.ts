@@ -591,38 +591,74 @@ describe("what the model doesn't play: several steps in a save, returns without 
     expect(Math.min(seen.several, seen.undone)).toBeGreaterThan(750);
   });
 
-  it("the order of the steps in a save never changes stock, whatever came before", () => {
+  it("one save: back to 10 and 8 returned, whichever comes first: 2 out", () => {
+    const off = one(sold(emptyBook(), "1", "A", 10), {
+      ...cut("A", 3),
+      answer: "back",
+    } as StockStep);
+    const save = [raise("A", 3), back("r", "1", "A", 8)];
+    for (const steps of [save, [...save].reverse()])
+      expect(stock(moveLineStock(bill(off.book, "A", 7, 7), steps).parts)).toBe(5); // 7 were out
+  });
+
+  it.each([0, 1, 3])("3 broken returned with Change %i: that many leave stock", (x) => {
+    const some = returned("x", x, { saleId: "1", lineId: "A", restock: false });
+    const rest = returned("y", 3 - x, { saleId: "1", lineId: "A", restock: false });
+    const save = [
+      { ...some, change: "all" },
+      { ...rest, change: "stay" },
+    ] as StockStep[];
+    expect(play(sold(emptyBook(), "1", "A", 10), [save])).toBe(-10 - x);
+  });
+
+  it("the order of the steps in a save never changes stock, whatever the save holds", () => {
     const roll = dice(21);
-    let saves = 0;
-    for (let chain = 0; chain < 1000; chain++) {
+    const seen = { saves: 0, returns: 0, undos: 0, kept: 0 };
+    const answers = [undefined, undefined, "kept", "back"] as const;
+    for (let chain = 0; chain < 3000; chain++) {
       let book = emptyBook();
-      for (const id of ["A", "B", "C"]) book = sold(book, "1", id, 3 + roll(5));
+      for (const id of ["A", "B", "C"]) book = sold(book, "1", id, 1 + roll(6));
       const story: unknown[] = [book.lines.map((l) => l.billed)];
-      for (let n = 0; n < 5; n++) {
-        const what = roll(4);
-        if (what === 0) {
-          const lineId = ["A", "B", "C", null][roll(4)];
-          const step = returned(`r${n}`, 1 + roll(3), { saleId: lineId ? "1" : "none", lineId });
-          story.push(step);
-          book = one(book, step).book;
-        } else if (what === 1) {
+      for (let n = 0; n < 4; n++) {
+        if (!roll(5)) {
           const count = { difference: roll(7) - 3, at: ++at, look: null };
           story.push(count);
           book = countLineStock(book, count);
-        } else {
-          const save = book.lines.flatMap((l) => {
-            const by = roll(8) - l.billed;
-            return by ? [(by < 0 ? cut : raise)(l.id, Math.abs(by))] : [];
-          });
-          story.push(save);
-          const moved = moveLineStock(book, save);
-          same(stock(moveLineStock(book, [...save].reverse()).parts), stock(moved.parts), story);
-          book = moved.book;
-          saves++;
+          continue;
         }
+        const save = book.lines.flatMap((l) => {
+          const by = roll(3) ? roll(7) - l.billed : 0;
+          if (!by) return [];
+          return by > 0 ? [raise(l.id, by)] : [{ ...cut(l.id, 0 - by), answer: answers[roll(4)] }];
+        }) as StockStep[];
+        for (let i = roll(3); i > 0; i--) {
+          const lineId = ["A", "B", "C", null][roll(4)];
+          const saleId = lineId || roll(2) ? "1" : "none";
+          const more = { saleId, lineId, restock: !!roll(4) };
+          save.push(returned(`r${n}${i}`, 1 + roll(4), more));
+          seen.returns++;
+        }
+        for (const r of book.returns.filter(() => !roll(3))) {
+          save.push(undo(r.id));
+          seen.undos++;
+        }
+        if (!roll(6)) {
+          const lineId = `new${n}`;
+          save.push({ kind: "newLine", saleId: "1", lineId, pieces: 1 + roll(3), at: ++at });
+        }
+        seen.kept += Number(book.lines.some((l) => l.kept) && save.length > 1);
+        story.push(save);
+        const moved = moveLineStock(book, save);
+        for (let i = 0; i < 4; i++) {
+          const mixed = save.map((x) => [roll(1000), x] as const).sort((x, y) => x[0] - y[0]);
+          const steps = mixed.map(([, x]) => x);
+          same(stock(moveLineStock(book, steps).parts), stock(moved.parts), [...story, steps]);
+        }
+        book = moved.book;
+        seen.saves++;
       }
     }
-    expect(saves).toBeGreaterThan(1500);
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(1500);
   });
 
   // Every line is cut, none of it came back, a count says so. One save puts back any part of it, in

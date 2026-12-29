@@ -72,10 +72,7 @@ export interface StockBook {
   lookMisses: number;
 }
 
-/**
- * "all": every piece of the step moves. "stay": none does; broken goods returned with "stay" were
- * still in the stock figure and leave it.
- */
+/** "all": every piece of the step moves. "stay": none does. Broken goods on a return move out. */
 type Change = "all" | "stay";
 type Pieces = { lineId: string; pieces: number; change?: Change };
 export type StockStep =
@@ -149,6 +146,10 @@ function takeFound(from: FoundPieces[], max: number, ok = (_: FoundPieces) => tr
     return pieces ? [{ ...f, pieces }] : [];
   });
 }
+
+const KINDS = "undoReturns cut raise newLine neverLeft customerHas takeBack saveOnly return".split(
+  " ",
+);
 
 class LineStock {
   readonly parts: StockPart[] = [];
@@ -288,6 +289,8 @@ class LineStock {
   }
 
   private takeReturn(r: StockReturn, change?: Change) {
+    // Below, "all" leaves the return's own row alone. That row brings broken goods in for 0.
+    if (change && !r.restock) change = change === "all" ? "stay" : "all";
     const sale = this.linesOf(r.saleId);
     const line = this.lines.find((l) => l.id === r.lineId);
     const own = line ? [line] : sale;
@@ -434,9 +437,17 @@ class LineStock {
  */
 export function moveLineStock(book: StockBook, save: StockStep[]) {
   const work = new LineStock(copy(book, thousandths));
-  // First off, then on: pieces that go from one line to another in one save don't leave the shelf.
-  const isCut = (s: StockStep) => Number(s.kind === "cut");
-  const steps = copy(save, thousandths).sort((a, b) => isCut(b) - isCut(a));
+  // One fixed order, so the caller's doesn't matter. First off, then on: pieces that go from one line
+  // to another in one save don't leave the shelf. Returns last: they are of what is out after it.
+  const place = (s: StockStep) => {
+    const paper = s.kind === "return" ? s.paper : null;
+    const id = "lineId" in s ? s.lineId : paper?.lineId;
+    const line = work.lines.findIndex((l) => l.id === id);
+    const kept = s.kind === "cut" && work.lines[line]?.kept ? 1 : 0;
+    const keys = [KINDS.indexOf(s.kind), kept, line + 1, "change" in s && s.change, paper?.at];
+    return keys.map((k) => String(k ?? "").padStart(20)).join() + JSON.stringify(s);
+  };
+  const steps = copy(save, thousandths).sort((a, b) => (place(a) < place(b) ? -1 : 1));
   for (const s of steps) work.apply(s);
   for (const s of steps) {
     if (s.kind === "return") work.endCounts(s.paper.saleId);
