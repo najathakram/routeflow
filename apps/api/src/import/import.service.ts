@@ -1586,22 +1586,8 @@ export class ImportService {
           // records its new invoice under a composite key
           // `${importRef}|${customerId}|${total}` instead of the plain
           // `importRef` key, so it never repoints the plain key away from the
-          // ORIGINAL invoice. Look up the composite key for THIS row's own
-          // customer/total FIRST — that's the exact key a prior mismatched
-          // re-import of this same file would have recorded under — and fall
-          // back to the plain key only when no composite hit exists (the
-          // normal, never-mismatched path).
-          const compositeRef = importRef ? `${importRef}|${customer.id}|${total.toFixed(2)}` : null;
-          const compositePriorId = compositeRef
-            ? await this.externalRefs.findLocalId(
-                ImportEntityType.INVOICE,
-                IMPORT_INVOICE_REF_SOURCE,
-                compositeRef,
-              )
-            : null;
-          const prior = compositePriorId
-            ? await this.prisma.forTenant().invoice.findFirst({ where: { id: compositePriorId } })
-            : owner.stored;
+          // ORIGINAL invoice. findInvoiceOwner looks under both.
+          const prior = owner.stored;
           // F3 (REG-B268-D): the ("import", CSV "Invoice ID") key has no
           // file/job scope, so an unrelated document from a DIFFERENT file
           // whose "Invoice ID" cell happens to collide with a prior import
@@ -1613,8 +1599,9 @@ export class ImportService {
             (prior.customerId !== customer.id || Math.abs(Number(prior.total) - total) > 0.01);
           if (priorMismatch) {
             errors.push(
-              `${rowLabel}: Invoice ID "${importRef}" is already used by a different invoice ` +
-                `(customer or total mismatch) — imported as a new invoice instead of updating it`,
+              `${rowLabel}: Invoice ID "${importRef}" is already used by a different invoice, ${prior.invoiceNumber} of ` +
+                `${prior.customer.businessName} (customer or total mismatch) — imported as a new invoice ` +
+                `instead of updating it. If it is the same invoice, void the new one`,
             );
           } else if (prior) {
             // Same status/dueDate/paidAt sync as the source-numbered branch above.
@@ -1850,7 +1837,8 @@ export class ImportService {
     // file still both import while a re-upload of the same file creates nothing.
     const preRunPayments = new Map<string, { amount: number; method: string; createdAt: Date }[]>();
 
-    for (const [rowIdx, row] of rows.entries()) {
+    const queue: [number, Record<string, string>, string?][] = [...rows.entries()];
+    for (const [rowIdx, row, why] of queue) {
       const invoiceNumber = row["Invoice Number"];
       if (!invoiceNumber) {
         skipped++;
@@ -1913,11 +1901,13 @@ export class ImportService {
         skipped++;
         continue;
       }
-      const why = await otherPayer(this.prisma, row, invoice, amount, createdAt);
-      if (why) {
-        errors.push(`Payment for ${invoiceNumber} skipped: ${why}.`);
-        skipped++;
-        continue;
+      // a row under another name waits for the file's other rows, so it never takes their saved payment as its duplicate
+      if (!why) {
+        const other = await otherPayer(this.prisma, row, invoice, amount, createdAt);
+        if (other) {
+          queue.push([rowIdx, row, other]);
+          continue;
+        }
       }
 
       // Zoho's InvoicePayment ID used as zohoId for deduplication
@@ -1967,6 +1957,12 @@ export class ImportService {
             duplicates++;
             continue;
           }
+        }
+
+        if (why) {
+          errors.push(`Payment for ${invoiceNumber} skipped: ${why}.`);
+          skipped++;
+          continue;
         }
 
         // Also remove any synthetic "zoho-import" placeholder payment for this invoice

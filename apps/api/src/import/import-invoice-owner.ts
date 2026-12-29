@@ -23,6 +23,14 @@ export function normalizeNameKey(name: string): string {
   return name.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+/** Of several, the ones spelled as in the file; else the ones with the same whole name; else all. */
+function closest<T>(found: T[], name: string, nameOf: (t: T) => string): T[] {
+  const spelled = found.filter((t) => nameOf(t) === name);
+  if (spelled.length) return spelled;
+  const same = found.filter((t) => normalizeNameKey(nameOf(t)) === normalizeNameKey(name));
+  return same.length ? same : found;
+}
+
 /** The customers with this whole name. Every word first, then the name: blanks and case never make a second customer. */
 async function customersNamed(prisma: PrismaService, name: string) {
   const words = name.split(/\s+/).map((contains) => ({
@@ -31,14 +39,16 @@ async function customersNamed(prisma: PrismaService, name: string) {
   const found = await prisma
     .forTenant()
     .customer.findMany({ where: excludeWalkIn({ deletedAt: null, AND: words }) });
-  return found.filter((c) => normalizeNameKey(c.businessName) === normalizeNameKey(name));
+  const same = found.filter((c) => normalizeNameKey(c.businessName) === normalizeNameKey(name));
+  return closest(same, name, (c) => c.businessName);
 }
 
 const isOnDay = (stamp: Date, day: Date | null) => +startOfCalendarDay(stamp) === +(day ?? 0);
 
 /**
  * The stored invoice comes first, so an old file with a short or former name makes no customer. `stored` is the invoice
- * the row's number (else its Invoice ID) names; `customer` is null when the row needs a new one; `why` skips the row.
+ * the row's number (else its Invoice ID) names, or the one that looks most like it; `customer` is null when the row
+ * needs a new one; `why` skips the row.
  */
 export async function findInvoiceOwner(
   prisma: PrismaService,
@@ -56,42 +66,83 @@ export async function findInvoiceOwner(
           include: { customer: true },
         })
       : null;
-  const nameKey = normalizeNameKey(row.name);
-  if (stored) {
-    const storedKey = normalizeNameKey(stored.customer.businessName);
-    const sameTotal = Number(stored.total) === roundMoney(row.total);
-    const samePaper = row.number
-      ? storedKey === nameKey ||
-        (sameTotal && isOnDay(stored.issueDate, parseImportInvoiceDate(row.date)))
-      : sameTotal && storedKey.includes(nameKey);
-    if (samePaper) return { stored, customer: stored.customer, why: null };
-    if (row.number) {
-      const why = `this number is already on an invoice for ${stored.customer.businessName}, not ${row.name}`;
-      return { stored, customer: null, why };
-    }
-  }
+  // the ID was used by another invoice before: this row's own one then stands under `ID|customer|total`
+  const ownKey = { startsWith: `${row.ref}|`, endsWith: `|${row.total.toFixed(2)}` };
+  const keys = priorId
+    ? await prisma.forTenant().importExternalRef.findMany({
+        where: {
+          entityType: ImportEntityType.INVOICE,
+          externalSource: IMPORT_INVOICE_REF_SOURCE,
+          externalId: ownKey,
+        },
+      })
+    : [];
+  // the database reads "_" in an ID as any letter, so the start is checked again here
+  const ids = keys.filter((k) => k.externalId.startsWith(ownKey.startsWith)).map((k) => k.entityId);
+  const others = ids.length
+    ? await prisma
+        .forTenant()
+        .invoice.findMany({ where: { id: { in: ids } }, include: { customer: true } })
+    : [];
   const sameName = await customersNamed(prisma, row.name);
-  const why = sameName.length > 1 ? `${sameName.length} customers are named ${row.name}` : null;
-  return { stored, customer: sameName[0] ?? null, why };
+  const nameKey = normalizeNameKey(row.name);
+  type Stored = NonNullable<typeof stored>;
+  const named = (i: Stored) => normalizeNameKey(i.customer.businessName) === nameKey;
+  // a short form of the stored name, or a name nobody has that the import kept as the contact name
+  const alias = (i: Stored) =>
+    normalizeNameKey(i.customer.businessName).includes(nameKey) ||
+    (!sameName.length && normalizeNameKey(i.customer.contactName) === nameKey);
+  const sameTotal = (i: Stored) => Number(i.total) === roundMoney(row.total);
+  const sameDay = (i: Stored) => isOnDay(i.issueDate, parseImportInvoiceDate(row.date));
+  const all = [...(stored ? [stored] : []), ...others];
+  const alike = all.filter((i) => sameTotal(i) && alias(i));
+  const fits = row.number
+    ? all.filter((i) => named(i) || (sameTotal(i) && (alias(i) || sameDay(i))))
+    : alike.filter((i) => named(i) || sameDay(i));
+  const closestFits = closest(fits, row.name, (i) => i.customer.businessName);
+  const papers = closestFits.some(sameDay) ? closestFits.filter(sameDay) : closestFits;
+  if (papers.length && papers.every((i) => i.customerId === papers[0].customerId))
+    return { stored: papers[0], customer: papers[0].customer, why: null };
+  // on another day it can be this invoice with an edited date or another customer's: only a customer of that name tells
+  const canBe = papers.length || sameName.length ? papers : alike;
+  let why: string | null = null;
+  if (stored && row.number)
+    why = `this number is already on an invoice for ${stored.customer.businessName}, not ${row.name}. If this is the same customer, use the name shown in RouteFlow. If not, give this invoice another number. Then import the file again`;
+  else if (sameName.length > 1)
+    why = `${sameName.length} customers are named ${row.name}. Rename one of them in RouteFlow, then import the file again`;
+  else if (canBe.length)
+    why = `${row.name} can be ${canBe.map((i) => i.customer.businessName).join(" or ")}. If so, use the name shown in RouteFlow. If not, ${sameName.length ? "give this invoice a number" : `add ${row.name} as a customer first`}. Then import the file again`;
+  return { stored: alike[0] ?? all[0] ?? null, customer: sameName[0] ?? null, why };
 }
 
 /**
- * Why a payment row is not for this invoice, or null. RouteFlow keeps no former names, so a name nobody has counts as
- * the invoice's customer only when the row pays the whole total and the date fits.
+ * Why a payment row is not for this invoice, or null. With the invoice's own date a shorter or longer form of its
+ * customer's name is enough. A name nobody has is this customer's when the import kept it as the contact name, or when
+ * the row pays the whole total and the date fits.
  */
 export async function otherPayer(
   prisma: PrismaService,
   row: Record<string, string>,
-  invoice: { total: unknown; issueDate: Date; customer: { businessName: string } },
+  invoice: {
+    total: unknown;
+    issueDate: Date;
+    customer: { businessName: string; contactName: string };
+  },
   amount: number,
   paidOn: Date,
 ): Promise<string | null> {
   const payer = (row["Customer Name"] || "").trim();
-  if (!payer || normalizeNameKey(payer) === normalizeNameKey(invoice.customer.businessName))
-    return null;
+  if (!payer) return null;
+  const payerKey = normalizeNameKey(payer);
+  const storedKey = normalizeNameKey(invoice.customer.businessName);
+  if (payerKey === storedKey) return null;
   const fileDay = parseImportInvoiceDate(row["Invoice Date"]);
-  const dayFits = fileDay ? isOnDay(invoice.issueDate, fileDay) : paidOn >= invoice.issueDate;
-  const paysItAll = amount === Number(invoice.total) && dayFits;
-  if (paysItAll && (await customersNamed(prisma, payer)).length === 0) return null;
-  return `this invoice is for ${invoice.customer.businessName}, and the file says ${payer}. If this is the same customer, use the name shown in RouteFlow and import the file again`;
+  const sameDay = isOnDay(invoice.issueDate, fileDay);
+  if (sameDay && (storedKey.includes(payerKey) || payerKey.includes(storedKey))) return null;
+  if ((await customersNamed(prisma, payer)).length === 0) {
+    if (payerKey === normalizeNameKey(invoice.customer.contactName)) return null;
+    const dayFits = fileDay ? sameDay : paidOn >= invoice.issueDate;
+    if (amount === Number(invoice.total) && dayFits) return null;
+  }
+  return `this invoice is for ${invoice.customer.businessName}, and the file says ${payer}. If this is the same customer, use the name shown in RouteFlow and import the file again. If not, check the invoice number`;
 }
