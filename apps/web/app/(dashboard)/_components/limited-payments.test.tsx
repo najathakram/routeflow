@@ -157,6 +157,21 @@ it("what is owed moved meanwhile (409): reads the invoice again and keeps what w
   expect(field).toHaveValue(130);
 });
 
+it("no answer to 130: no second payment, and the status check finds the first one", async () => {
+  mockPost.mockRejectedValueOnce(refused(503, "RAW SERVER TEXT"));
+  show();
+  const { user, dialog } = await type("130");
+  await user.click(dialog.getByRole("button", { name: KEEP }));
+  const check = await dialog.findByRole("button", { name: "Check payment status" });
+  expect(dialog.queryByRole("button", { name: KEEP })).toBeNull();
+  expect(dialog.getByRole("button", { name: "Record payment" })).toBeDisabled();
+  mockPost.mockResolvedValueOnce({ data: { state: "found", payments: [{ id: "p1" }] } });
+  await user.click(check);
+  expect(await screen.findByText("This payment was recorded.")).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mockPost.mock.calls.filter(([url]) => url === RECORD)).toHaveLength(1);
+});
+
 it("the shared walk-in customer keeps no credit", async () => {
   answer = { ...invoice, customer: { ...invoice.customer, isWalkIn: true } };
   show();

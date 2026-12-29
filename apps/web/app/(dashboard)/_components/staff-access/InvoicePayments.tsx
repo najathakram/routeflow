@@ -5,7 +5,6 @@ import { CreditCard } from "lucide-react";
 import { Card, useToast } from "@routeflow/ui/web";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { roundMoney } from "@routeflow/pricing";
-import { checkFieldsOf } from "@/components/PaymentMethodPicker";
 import {
   useInvoice,
   useRecordInvoicePayment,
@@ -21,9 +20,6 @@ import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 import {
-  PAYMENT_PHOTO_LATER_COPY,
-  PAYMENT_STATUS_COPY,
-  finishFoundPayment,
   forgetPaymentProof,
   paymentKeyRefusalCopy,
   paymentKeyScope,
@@ -35,7 +31,11 @@ import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { RecordPaymentModal } from "../../invoices/[id]/_components/RecordPaymentModal";
-import type { PaymentFormState } from "../../invoices/[id]/_components/payment-form";
+import {
+  closeOnFoundPayment,
+  paymentFieldsOf,
+  type PaymentFormState,
+} from "../../invoices/[id]/_components/payment-form";
 
 const PHOTO_FAILED = {
   title: "Payment saved, image upload failed",
@@ -61,18 +61,13 @@ export function useInvoicePaymentForm(invoice: Invoice) {
   const duplicate = useDuplicatePaymentWarning(open ? invoice.customerId : undefined);
   const statusCheck = usePaymentStatusCheck(
     submitKey,
-    async (found) => {
-      const photo = await finishFoundPayment<File>(scope, found, (paymentId, file) =>
-        upload.mutateAsync({ paymentId, file }),
-      );
-      setOpen(false);
-      toast(
-        photo === "later"
-          ? { title: PAYMENT_PHOTO_LATER_COPY, variant: "info" }
-          : { title: PAYMENT_STATUS_COPY.recorded, variant: "success" },
-      );
-      if (photo === "failed") toast(PHOTO_FAILED);
-    },
+    (found) =>
+      closeOnFoundPayment(scope, found, {
+        upload: (paymentId, file) => upload.mutateAsync({ paymentId, file }),
+        close: () => setOpen(false),
+        toast,
+        photoFailed: PHOTO_FAILED,
+      }),
     open,
   );
   const busy = React.useRef(false); // a second click before the first one settles is dropped
@@ -90,12 +85,7 @@ export function useInvoicePaymentForm(invoice: Invoice) {
     rememberPaymentProof(scope, file); // so a status check that finds the payment can attach it
     const paid = roundMoney(parseFloat(form.amount));
     const common = {
-      method: form.method,
-      paidAt: form.paidAt || undefined,
-      settledAt: form.settledAt || undefined,
-      ...checkFieldsOf(form.check),
-      reference: form.method === "CHECK" ? undefined : form.reference.trim() || undefined,
-      notes: form.notes.trim() || undefined,
+      ...paymentFieldsOf(form),
       submitKey,
       ...(recordAnyway && { recordAnyway }),
     };

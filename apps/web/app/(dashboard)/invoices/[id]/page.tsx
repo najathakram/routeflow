@@ -116,7 +116,11 @@ import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { EditPaymentModal } from "./_components/EditPaymentModal";
 import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components/VoidReasonModals";
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
-import { type PaymentFormState } from "./_components/payment-form";
+import {
+  closeOnFoundPayment,
+  paymentFieldsOf,
+  type PaymentFormState,
+} from "./_components/payment-form";
 import { FailedReloadNotice } from "./FailedReloadNotice";
 import { RecordPaymentModal } from "./_components/RecordPaymentModal";
 import { KeepAsCreditPayment } from "./_components/KeepAsCreditPayment";
@@ -145,7 +149,6 @@ import {
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { TenantLogo } from "@/components/TenantLogo";
-import { checkFieldsOf } from "@/components/PaymentMethodPicker";
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -190,8 +193,6 @@ import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { GiveCreditAction } from "./GiveCreditAction";
 import { ChangeCustomerAction } from "@/components/invoices/ChangeCustomerDialog";
 import {
-  PAYMENT_PHOTO_LATER_COPY,
-  finishFoundPayment,
   forgetPaymentProof,
   paymentKeyRefusalCopy,
   rememberPaymentProof,
@@ -199,7 +200,6 @@ import {
   usePaymentSubmitKey,
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
-import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
@@ -639,24 +639,17 @@ export default function InvoiceDetailPage() {
   // selected proof photo to the found payment (the same upload the 2xx path runs).
   const paymentStatus = usePaymentStatusCheck(
     paymentKey,
-    async (payment) => {
-      const photo = await finishFoundPayment<File>(keyScope, payment, (paymentId, file) =>
-        uploadPaymentImage.mutateAsync({ paymentId, file }),
-      );
-      setIsPaymentOpen(false);
-      toast(
-        photo === "later"
-          ? { title: PAYMENT_PHOTO_LATER_COPY, variant: "info" }
-          : { title: PAYMENT_STATUS_COPY.recorded, variant: "success" },
-      );
-      if (photo === "failed") {
-        toast({
+    (payment) =>
+      closeOnFoundPayment(keyScope, payment, {
+        upload: (paymentId, file) => uploadPaymentImage.mutateAsync({ paymentId, file }),
+        close: () => setIsPaymentOpen(false),
+        toast,
+        photoFailed: {
           title: "Payment saved, image upload failed",
           description: "You can attach it later from Payment History.",
           variant: "error",
-        });
-      }
-    },
+        },
+      }),
     isPaymentOpen,
   );
   // Payment row whose "Remove credit" was clicked — confirm before un-applying.
@@ -1060,13 +1053,8 @@ export default function InvoiceDetailPage() {
     recordPayment.mutate(
       {
         id: invoice.id,
-        method: data.method,
+        ...paymentFieldsOf(data),
         amount: parseFloat(data.amount),
-        paidAt: data.paidAt || undefined,
-        settledAt: data.settledAt || undefined,
-        ...checkFieldsOf(data.check),
-        reference: data.method === "CHECK" ? undefined : data.reference.trim() || undefined,
-        notes: data.notes.trim() || undefined,
         submitKey: paymentKey,
         ...(recordAnyway ? { recordAnyway: true } : {}),
       },
