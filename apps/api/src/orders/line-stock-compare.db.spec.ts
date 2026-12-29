@@ -4,6 +4,7 @@
  */
 import { describeDb } from "../common/testing/db-spec";
 import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
+import { applyPackIntroduction } from "../products/pack-intro-apply";
 import { LineStockCompare } from "./line-stock-compare";
 import { stockSaves, type StockSave } from "./line-stock-record";
 
@@ -167,6 +168,21 @@ describeDb("W-3345: the new rule beside today's", () => {
     await settle(o, { [id]: 7 });
     expect(await log()).toMatchObject([{ today: 0, rule: -3, steps: [["cut", id, 3]] }]);
     expect(await w.stockOf(p)).toBe(990);
+  });
+
+  it("sold as 10 singles, then answered Boxes of 12: both sides count in the answer's size", async () => {
+    const { p, o, id } = await place(10);
+    await deliver(o, id, 10);
+    const data: Record<string, unknown> = { unitsPerBox: 12 };
+    await w.inTenant(() =>
+      w.prisma.tenantTransaction(async (tx: any) => {
+        const pack = { from: null, to: 12, reading: "box" as const, data, actorId: null };
+        await applyPackIntroduction(tx, { tenantId: w.tenantId, productId: p, ...pack });
+        await tx.product.update({ where: { id: p }, data });
+      }),
+    );
+    await settle(o, { [id]: 7 });
+    expect(await log()).toMatchObject([{ today: 0, rule: -36, steps: [["cut", id, 36]] }]);
   });
 
   it("a return, then one save that moves pieces between two lines: marked as the rule's guess", async () => {

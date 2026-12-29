@@ -121,8 +121,6 @@ const MERGE = {
     "categoryTaxType categoryTaxRate categoryPriceIncludesTax " +
     // SA-716 MUST 2: the backorder marker is a fact of the sale; the fold CARRIES it (winner += losers').
     "backorderedPieces " +
-    // W-3345: the pieces add up; two packs that differ leave the pack empty (not ruled yet).
-    "packAtSale outPieces " +
     // SA ruling (#3418): the folded line's OWN author (its marker, else its loser order's rule), never the winner's.
     "authorChannel " +
     // W-1187 (D4): a created line takes the next slot after the winner's lines, in the losers' cart order.
@@ -131,7 +129,8 @@ const MERGE = {
     R510_STAMP,
   // #2717 M3: the stamp rides `...compositionStampOf(write.data)` (an opaque local spread, so not checked as
   // carried); the components are rescaled from the winner's own stored rows by syncOrderLineCompositions.
-  rederived: "categoryTaxAmount compositionMode recipeId recipeVersion", // recomputeLineCategoryTaxes after the fold
+  // W-3345: the pieces add up and one size stays, written by mergeLineFigures after the fold.
+  rederived: "categoryTaxAmount compositionMode recipeId recipeVersion" + W3345_STOCK, // recomputeLineCategoryTaxes after the fold
   components: "rederived" as const,
   reset: W3345_STOCK_RESET.trim(),
   na: "deliveredQty invoicedQty name", // a catalog line shows its product's name; only an unlisted line has its own (C9c)

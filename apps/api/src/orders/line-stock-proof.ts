@@ -3,6 +3,7 @@ import {
   boxIntrosIn,
   introsAfter,
   introsAfterLine,
+  isPlainLine,
   packFactor,
   packIntrosByProduct,
   sizeBeforeFirstPack,
@@ -51,18 +52,13 @@ export async function lineFigures(
       l.id &&
       l.productId &&
       l.createdAt &&
-      l.status !== "CANCELLED" &&
-      (l.outPieces === null || l.packAtSale === 1),
+      (l.packAtSale === 1 || (l.outPieces === null && l.status !== "CANCELLED")),
   );
   if (asked.length === 0) return figures;
-  const answers = await packIntrosByProduct(
-    db,
-    asked.map((l) => l.productId as string),
-  );
-  const packs = await loadLiveUnitsPerBoxByProduct(
-    db,
-    asked.map((l) => l.productId as string),
-  );
+  const ids = asked.map((l) => l.productId as string);
+  // The pack first: an answer saved between the two reads is then seen as an answer, never as a pack nobody answered for.
+  const packs = await loadLiveUnitsPerBoxByProduct(db, ids);
+  const answers = await packIntrosByProduct(db, ids);
   for (const l of asked) {
     if (l.packAtSale !== 1 || l.outPieces == null) continue;
     const boxes = boxIntrosIn(answers.get(l.productId as string) ?? []);
@@ -112,10 +108,43 @@ export async function lineFigures(
       if (sizes.has(l.id))
         figures.set(l.id as string, {
           outPieces: round3(holds(l)),
-          packAtSale: sizes.get(l.id) ?? packToday(l.unitsPerBox, live),
+          // A box split without a pack of its own: its rows prove the pieces, nothing says the size.
+          packAtSale:
+            sizes.get(l.id) ??
+            (l.unitsPerBox == null && !isPlainLine(l) ? null : packToday(l.unitsPerBox, live)),
         });
   }
   return figures;
+}
+
+/**
+ * Whether the figures of these lines say what the order's SALE rows say, both in today's pieces, per product; a product with
+ * a line that doesn't know is left out. For the nightly check: an older server that sells or cuts without writing them (both
+ * running during a release, or after a rollback) leaves them behind the rows.
+ * RULE: after the release, after every rollback, and before anything reads `outPieces`, the lines of every order the
+ * nightly check names LINE_STOCK or PIECES_OUT get both figures emptied. The next save that moves them, or a merge, fills them from the rows again.
+ */
+export async function figuresAddUp(db: any, reference: string, lines: readonly Line[]) {
+  const nothingOut = (l: Line) => l.status === "CANCELLED" && !Number(l.deliveredQty);
+  const unknown = new Set(
+    lines.filter((l) => l.outPieces == null && !nothingOut(l)).map((l) => l.productId),
+  );
+  const asked = lines.filter((l) => l.productId && !unknown.has(l.productId));
+  const ids = [...new Set(asked.map((l) => l.productId as string))];
+  const figures = await lineFigures(db, reference, asked);
+  const answers = await packIntrosByProduct(db, ids);
+  const off = new Map<string, number>();
+  const add = (id: string, n: number) => off.set(id, (off.get(id) ?? 0) + n);
+  for (const l of asked)
+    add(l.productId as string, Number(figures.get(l.id as string)?.outPieces ?? l.outPieces ?? 0));
+  for (const r of await db.stockMovement.findMany({
+    where: { reference, type: "SALE", productId: { in: ids } },
+    select: { productId: true, quantity: true, createdAt: true },
+  })) {
+    const later = introsAfter(boxIntrosIn(answers.get(r.productId) ?? []), r.createdAt);
+    add(r.productId, Number(r.quantity) * packFactor(later));
+  }
+  return [...off.values()].every((n) => round3(n) === 0);
 }
 
 /** The lines with their figures of today, stored too. */
@@ -131,51 +160,110 @@ export async function withLineFigures<L extends Line>(
 }
 
 /**
- * A draft moves no stock, but one that was placed before still knows its size. A line that gets another product forgets
- * it; lines a saved list makes again take it over from the ones of the same product and pack, when those agree.
+ * What the lines a saved list deleted had out (`gone`), plus what the save moved, on the lines of the same product it made
+ * in their place (`added`): each its own count, the rest on the first, below 0 too, so the figures still add up to the SALE
+ * rows. They keep the size the goods left in; sizes that disagree leave it empty. Nothing is known when one of `gone` isn't.
  */
-export async function keepDraftSizes(
+export function handOnFigures(
+  gone: readonly Line[],
+  added: readonly Line[],
+  save: { moved: number; live: unknown; draft?: boolean },
+): LineFigures {
+  const figures: LineFigures = new Map();
+  if (added.length === 0 || (save.draft && gone.length === 0)) return figures;
+  const nothingOut = (l: Line) => l.status === "CANCELLED" && !Number(l.deliveredQty);
+  if (gone.some((l) => l.outPieces == null && !nothingOut(l))) return figures;
+  let rest = save.moved + gone.reduce((sum, l) => sum + Number(l.outPieces ?? 0), 0);
+  const sold = gone.filter((l) => Number(l.outPieces) || l.packAtSale != null);
+  const packOf = (l: Line) => l.unitsPerBox ?? null;
+  const samePack = sold.some((l) => added.some((f) => packOf(f) === packOf(l)));
+  for (const f of added) {
+    // A bill fills in a pack on a line sold without one, so with no equal pack at all the product decides.
+    const from = samePack ? sold.filter((l) => packOf(l) === packOf(f)) : sold;
+    const size =
+      from.length > 0
+        ? from[0].packAtSale
+        : save.draft
+          ? null
+          : packToday(f.unitsPerBox, save.live);
+    const outPieces = save.draft ? 0 : toPieces(f, f.qty, size ?? save.live);
+    const agreed = from.every((l) => l.packAtSale === size);
+    figures.set(f.id as string, { outPieces, packAtSale: (agreed && size) || null });
+    rest -= outPieces;
+  }
+  const first = figures.get(added[0].id as string)!;
+  first.outPieces = round3(Number(first.outPieces) + rest);
+  return figures;
+}
+
+/**
+ * A draft moves no stock, but one that was placed before still knows its size and what its rows add up to. A line that
+ * gets another product forgets both; lines a saved list makes again take them over.
+ */
+export async function keepDraftFigures(
   db: any,
   orderId: string,
   held: Line[],
   final: Line[],
   recreated: boolean,
 ): Promise<void> {
-  const before = held.filter((h) => h.packAtSale != null);
-  if (before.length === 0) return;
-  const sized = await withLineFigures(db, orderStockReference(orderId), before);
-  const stays = new Set(final.map((f) => f.id));
+  const known = held.filter((h) => h.outPieces != null);
+  if (known.length === 0) return;
   const figures: LineFigures = new Map();
-  for (const f of final) {
-    const same = sized.find((h) => h.id === f.id);
-    const gone = sized.filter(
-      (h) =>
-        recreated &&
-        !stays.has(h.id) &&
-        h.productId === f.productId &&
-        (h.unitsPerBox ?? null) === (f.unitsPerBox ?? null),
+  for (const f of final)
+    if (known.some((h) => h.id === f.id && h.productId !== f.productId))
+      figures.set(f.id as string, { outPieces: null, packAtSale: null });
+  if (recreated) {
+    const stays = new Set(final.map((f) => f.id));
+    const heldIds = new Set(held.map((h) => h.id));
+    // The new lines are in, and their key to the product keeps a "Boxes" answer waiting: nothing here goes stale.
+    const gone = await withLineFigures(
+      db,
+      orderStockReference(orderId),
+      known.filter((h) => !stays.has(h.id)),
     );
-    const size = gone[0]?.packAtSale;
-    const takes = size != null && gone.every((h) => h.packAtSale === size);
-    if (same ? same.productId !== f.productId : takes)
-      figures.set(f.id as string, { outPieces: null, packAtSale: same ? null : (size as number) });
+    for (const id of new Set(gone.map((h) => h.productId)))
+      for (const [line, own] of handOnFigures(
+        gone.filter((h) => h.productId === id),
+        final.filter((f) => f.productId === id && !heldIds.has(f.id)),
+        { moved: 0, live: null, draft: true },
+      ))
+        figures.set(line, own);
   }
   await writeLineFigures(db, figures);
 }
 
 /**
- * Before two orders are merged, for afterwards their SALE rows stand under two numbers and prove nothing. The lines given
- * take the figures at once; the merge stores them under its lock, once it has seen that no line changed since.
+ * Two orders merged: afterwards their SALE rows stand under two numbers and prove nothing, so every line of the merge gets
+ * its figures now. `lines` are the orders' lines as the merge's lock found them, `made` says which of them each line of the
+ * merged order came from. Runs after the merge's writes: the key of a new line keeps a "Boxes" answer waiting. The pieces add
+ * up, one unknown leaves the sum empty, and two sizes leave the size empty.
  */
-export async function orderLineFigures(
+export async function mergeLineFigures(
   db: any,
-  orders: readonly { id: string; lineItems: Line[] }[],
-): Promise<LineFigures> {
-  const all: LineFigures = new Map();
-  for (const o of orders) {
-    const figures = await lineFigures(db, orderStockReference(o.id), o.lineItems);
-    for (const li of o.lineItems) Object.assign(li, figures.get(li.id as string));
-    for (const [id, f] of figures) all.set(id, f);
+  lines: readonly (Line & { orderId: string })[],
+  made: ReadonlyMap<string, readonly string[]>,
+): Promise<void> {
+  const own: LineFigures = new Map();
+  for (const l of lines)
+    own.set(l.id as string, {
+      outPieces: l.outPieces == null ? null : Number(l.outPieces),
+      packAtSale: l.packAtSale ?? null,
+    });
+  for (const id of new Set(lines.map((l) => l.orderId)))
+    for (const [line, f] of await lineFigures(
+      db,
+      orderStockReference(id),
+      lines.filter((l) => l.orderId === id),
+    ))
+      own.set(line, f);
+  const sums: LineFigures = new Map();
+  for (const [id, from] of made) {
+    const all = from.map((l) => own.get(l) ?? { outPieces: null, packAtSale: null });
+    const known = all.every((f) => f.outPieces != null);
+    const size = all.every((f) => f.packAtSale === all[0].packAtSale) ? all[0].packAtSale : null;
+    const outPieces = known ? round3(all.reduce((sum, f) => sum + Number(f.outPieces), 0)) : null;
+    sums.set(id, { outPieces, packAtSale: size });
   }
-  return all;
+  await writeLineFigures(db, sums);
 }

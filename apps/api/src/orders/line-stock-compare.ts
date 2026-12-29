@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@ne
 import { toPieces } from "@routeflow/pricing";
 import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
 import { PrismaService } from "../prisma/prisma.service";
+import { lineFigures } from "./line-stock-proof";
 import { moveLineStock, type StockReturn, type StockStep } from "./line-stock";
 import { stockSaves, type StockSave } from "./line-stock-record";
 import { orderStockReference } from "./order-stock";
@@ -59,7 +60,7 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     const product = await db.product.findFirst({ where: { id: productId, tenantId } });
     const pieces = (l: StockSave["held"][number], qty: unknown) =>
       toPieces(l, qty, product?.unitsPerBox);
-    const held = save.held.filter((l) => l.productId === productId);
+    let held = save.held.filter((l) => l.productId === productId);
     const final = save.final.filter((l) => l.productId === productId);
     const live = held.filter((l) => l.status !== "CANCELLED");
 
@@ -111,8 +112,15 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     const others = (now?.lineItems ?? []).filter((l) => !seen.has(l.id));
     const old = (l: { outPieces?: unknown; status?: string; deliveredQty?: unknown }) =>
       l.outPieces == null && !(l.status === "CANCELLED" && !Number(l.deliveredQty));
-    if ([...held, ...others].some(old)) return skip("oldLine");
-    const outNow = (now?.lineItems ?? []).filter((l) => seen.has(l.id));
+    // A save that moves no goods doesn't bring a line's figures up to date: here they are worked out like there, only read.
+    const all = [...held, ...others];
+    const figures = await lineFigures(db, orderStockReference(order.id), all as never);
+    const before = new Map(all.map((l) => [l.id, String(l.outPieces)]));
+    const fill = <L extends { id?: string; outPieces?: unknown }>(l: L): L =>
+      before.get(l.id) === String(l.outPieces) ? { ...l, ...figures.get(l.id!) } : l;
+    held = held.map(fill);
+    if ([...held, ...others.map(fill)].some(old)) return skip("oldLine");
+    const outNow = (now?.lineItems ?? []).filter((l) => seen.has(l.id)).map(fill);
     const expected = held.reduce((n, l) => n + Number(l.outPieces ?? 0), today);
     if (Math.abs(outNow.reduce((n, l) => n + Number(l.outPieces), 0) - expected) > 0.0005)
       return skip("undoneOrChanged");
@@ -181,7 +189,7 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     const empty = { back: 0, saidBack: 0, kept: 0, missed: 0, missedBefore: 0, ended: 0 };
     const { parts } = moveLineStock(
       {
-        lines: [...held, ...others].map((l) => ({
+        lines: [...held, ...others.map(fill)].map((l) => ({
           id: idOf(l),
           saleId: order.id,
           billed: l.status === "CANCELLED" ? 0 : pieces(l, l.qty),

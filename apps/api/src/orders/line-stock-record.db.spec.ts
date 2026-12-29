@@ -189,8 +189,8 @@ describeDb("W-3345: a line's own stock", () => {
     });
   });
 
-  /** The product's first box size, 12, with the answer the page asks for. */
-  const answer = (productId: string, reading: "piece" | "box") =>
+  /** The product's first box size, 12, with the answer the page asks for; `hold`: the save takes that long to end. */
+  const answer = (productId: string, reading: "piece" | "box", hold = 0) =>
     w.inTenant(() =>
       w.prisma.tenantTransaction(async (tx: any) => {
         const data: Record<string, unknown> = { unitsPerBox: 12 };
@@ -204,8 +204,32 @@ describeDb("W-3345: a line's own stock", () => {
           actorId: null,
         });
         await tx.product.update({ where: { id: productId }, data });
+        if (hold) await new Promise((done) => setTimeout(done, hold));
       }),
     );
+  /** "Boxes" is being saved, and before that ends somebody else saves. */
+  const during = async (productId: string, other: () => Promise<unknown>) => {
+    const boxes = answer(productId, "box", 1500);
+    await new Promise((done) => setTimeout(done, 700));
+    await Promise.all([boxes, other()]);
+  };
+  const buyer = () => ({ ...w.jwt, role: "CUSTOMER" });
+  /** As `addsUp`, with every row in today's pieces: one from before a "Boxes" answer counts 12 times. */
+  const addsUpNow = async (productId: string) => {
+    const lines = await w.prisma.orderItem.findMany({ where: { productId } });
+    const rows = await w.prisma.stockMovement.findMany({ where: { productId, type: "SALE" } });
+    const boxes = (
+      await w.prisma.auditLog.findMany({
+        where: { entityId: productId, action: "product.pack_introduced" },
+      })
+    ).filter((a) => (a.meta as any).reading === "box");
+    const now = (r: (typeof rows)[number]) =>
+      Number(r.quantity) * 12 ** boxes.filter((b) => b.createdAt > r.createdAt).length;
+    expect(lines.reduce((s, l) => s + Number(l.outPieces), 0)).toBeCloseTo(
+      0 - rows.reduce((s, r) => s + now(r), 0),
+      3,
+    );
+  };
   /** As the server before the release leaves a line. */
   const forget = (orderId: string) =>
     w.prisma.orderItem.updateMany({
@@ -242,7 +266,8 @@ describeDb("W-3345: a line's own stock", () => {
         const q = await product(6);
         await status(o, "DRAFT");
         await save(o, [{ productId: p, qty: 10, unitPrice: 5 }], true);
-        expect(await own(o)).toEqual([[null, 1]]);
+        expect((await own(o))[0][1]).toBe(1);
+        await addsUp(p);
         const id = await lineOf(o);
         await save(o, [{ id, substituteProductId: q, boxes: 3, pieces: 0, qty: 18 }]);
         expect((await own(o))[0][1]).toBeNull();
@@ -280,11 +305,45 @@ describeDb("W-3345: a line's own stock", () => {
         expect(await own(o)).toEqual([[120, 12]]);
       });
 
-      it("only the price changed: known from then on, nothing moves", async () => {
-        const { p, o, shelf } = await sold("piece");
-        await save(o, [{ id: await lineOf(o), productId: p, qty: 10, unitPrice: 4 }]);
-        expect(await own(o)).toEqual([[10, 1]]);
+      it("only the price changed: nothing moves, and the next change still starts from 10", async () => {
+        const { p, o, shelf } = await sold("box");
+        const line = { id: await lineOf(o), productId: p };
+        await save(o, [{ ...line, qty: 10, unitPrice: 4 }]);
+        expect(await own(o)).toEqual([when === "before" ? [null, null] : [10, 1]]);
         expect(await w.stockOf(p)).toBe(shelf);
+        await save(o, [{ ...line, qty: 7 }]);
+        expect(await own(o)).toEqual([[84, 12]]);
+        await addsUpNow(p);
+      });
+
+      it("Pieces: the customer sends 5, then 30: size 1, and the pieces add up below 0 too", async () => {
+        const { p, o } = await sold("piece");
+        const send = async (qty: number) => {
+          await save(o, [{ productId: p, qty }], true, buyer());
+          const [figures] = await own(o);
+          await addsUp(p);
+          return figures;
+        };
+        expect(await send(5)).toEqual([-50, 1]);
+        expect(await send(30)).toEqual([250, 1]);
+      });
+
+      it("Pieces: back to draft, the list saved with 8, placed: the pieces add up", async () => {
+        const { p, o } = await sold("piece");
+        await status(o, "DRAFT");
+        await save(o, [{ productId: p, qty: 8, unitPrice: 5 }], true);
+        await addsUp(p);
+        await status(o, "PENDING");
+        expect((await own(o))[0][1]).toBe(1);
+        await addsUp(p);
+      });
+
+      it("Pieces: a bill filled in the 12, the customer sends the same list: still size 1", async () => {
+        const { p, o } = await sold("piece");
+        const id = await lineOf(o);
+        await w.prisma.orderItem.update({ where: { id }, data: { unitsPerBox: 12 } });
+        await save(o, [{ productId: p, qty: 10 }], true, buyer());
+        expect((await own(o))[0][1]).toBe(1);
       });
     },
   );
@@ -327,6 +386,15 @@ describeDb("W-3345: a line's own stock", () => {
       await addsUp(p);
     });
 
+    it("a split with no pack of its own: its rows prove the pieces, and the size stays empty", async () => {
+      const { p, o, id } = await old(10);
+      await w.prisma.orderItem.update({ where: { id }, data: { boxes: 10, pieces: 0 } });
+      await answer(p, "piece");
+      await save(o, [{ id, productId: p, qty: 9 }]);
+      expect((await own(o))[0][1]).toBeNull();
+      await addsUp(p);
+    });
+
     describe("whose rows say something else", () => {
       const unproved = async () => {
         const made = await old(10);
@@ -349,12 +417,21 @@ describeDb("W-3345: a line's own stock", () => {
         expect(await w.stockOf(p)).toBe(1000);
       });
 
-      it("start their own once nothing of them can be out: cancelled, then reopened", async () => {
+      it("stay empty when cancelled and reopened, also with a first box size in between", async () => {
         const { p, o } = await unproved();
         await status(o, "CANCELLED");
         await w.inTenant(() => w.orders.reopenOrder(o));
-        expect(await own(o)).toEqual([[10, 1]]);
+        expect(await own(o)).toEqual([[null, null]]);
         expect(await w.stockOf(p)).toBe(990);
+        await answer(p, "piece");
+        await status(o, "CANCELLED");
+        await forget(o);
+        await w.prisma.stockMovement.updateMany({
+          where: { productId: p, type: "SALE" },
+          data: { quantity: -8 },
+        });
+        await w.inTenant(() => w.orders.reopenOrder(o));
+        expect(await own(o)).toEqual([[null, null]]);
       });
 
       it("a new line beside one knows its own", async () => {
@@ -368,6 +445,101 @@ describeDb("W-3345: a line's own stock", () => {
         );
       });
     });
+  });
+
+  describe('"Boxes" is saved at the same time', () => {
+    const line = (o: string) => w.prisma.orderItem.findFirstOrThrow({ where: { orderId: o } });
+
+    it("as 10 singles go to 7: 84 out, and a later price change leaves them", async () => {
+      const p = await product();
+      const o = await place([{ productId: p, qty: 10 }]);
+      const { id } = await line(o);
+      await during(p, () => save(o, [{ id, productId: p, qty: 7 }]));
+      expect(await own(o)).toEqual([[84, 12]]);
+      await save(o, [{ id, productId: p, qty: 7, unitPrice: 4 }]);
+      expect(await own(o)).toEqual([[84, 12]]);
+      await addsUpNow(p);
+    });
+
+    it.each(["edit", "draft"])("as a list is saved again (%s)", async (kind) => {
+      const p = await product();
+      const o = await place([{ productId: p, qty: 10 }]);
+      if (kind === "draft") await status(o, "DRAFT");
+      await during(p, () => save(o, [{ productId: p, qty: 7, unitPrice: 5 }], true));
+      if (kind === "draft") await status(o, "PENDING");
+      expect(await own(o)).toEqual([[84, 12]]);
+      await addsUpNow(p);
+    });
+
+    it("as one line gives what another takes", async () => {
+      const p = await product();
+      const o = await place([{ productId: p, qty: 10 }]);
+      await save(o, [{ productId: p, qty: 5 }]);
+      const [a, b] = await w.prisma.orderItem.findMany({
+        where: { orderId: o },
+        orderBy: { qty: "desc" },
+      });
+      await during(p, () =>
+        save(o, [
+          { id: a.id, productId: p, qty: 7 },
+          { id: b.id, productId: p, qty: 8 },
+        ]),
+      );
+      await addsUpNow(p);
+      await save(o, [{ id: a.id, productId: p, qty: 6 }]);
+      await addsUpNow(p);
+    });
+
+    it("as the order is cancelled", async () => {
+      const p = await product();
+      const o = await place([{ productId: p, qty: 10 }]);
+      await during(p, () => status(o, "CANCELLED"));
+      expect(await own(o)).toEqual([[0, 12]]);
+    });
+  });
+
+  it.each(["list", "line"])(
+    'a draft with the size of 1, its %s saved again, "Boxes", placed: 120 out, 0 once cancelled',
+    async (how) => {
+      const [p, q] = [await product(), await product()];
+      const o = await place([{ productId: p, qty: 10 }]);
+      await status(o, "DRAFT");
+      const items = [
+        { productId: p, qty: 10, unitPrice: 5 },
+        { productId: q, qty: 4, unitPrice: 5 },
+      ];
+      if (how === "list") await save(o, items, true);
+      else await save(o, [{ id: await lineOf(o), ...items[0] }, items[1]]);
+      await answer(p, "box");
+      await status(o, "PENDING");
+      const of = async () => {
+        const l = await w.prisma.orderItem.findFirstOrThrow({
+          where: { orderId: o, productId: p },
+        });
+        return [Number(l.outPieces), l.packAtSale];
+      };
+      expect(await of()).toEqual([120, 12]);
+      const other = await w.prisma.orderItem.findFirstOrThrow({
+        where: { orderId: o, productId: q },
+      });
+      await save(o, [{ id: other.id, productId: q, qty: 5, unitPrice: 4 }]);
+      expect(await of()).toEqual([120, 12]);
+      await status(o, "CANCELLED");
+      expect(await of()).toEqual([0, 12]);
+      await addsUpNow(p);
+    },
+  );
+
+  it('a draft, "Boxes", the pack cleared again, placed: 10 out, and 7 after a cut to 7', async () => {
+    const p = await product();
+    const o = await place([{ productId: p, qty: 10 }], { status: "DRAFT" });
+    await answer(p, "box");
+    await w.prisma.product.update({ where: { id: p }, data: { unitsPerBox: null } });
+    await status(o, "PENDING");
+    expect(await own(o)).toEqual([[10, null]]);
+    await save(o, [{ id: await lineOf(o), productId: p, qty: 7 }]);
+    expect((await own(o))[0][0]).toBe(7);
+    await addsUp(p);
   });
 
   describe("two orders of one customer merged", () => {
@@ -411,6 +583,36 @@ describeDb("W-3345: a line's own stock", () => {
       await addsUp(q);
     });
 
+    it.each([false, true])(
+      "free units move onto a line it hasn't written (by hand: %s)",
+      async (hand) => {
+        const p = await product();
+        await place([{ productId: p, qty: 7 }], {}, false);
+        const second = await place([{ productId: p, qty: 5 }], {}, false);
+        await w.prisma.orderItem.updateMany({
+          where: { productId: p },
+          data: { promoFreeUnits: 1 },
+        });
+        // Sold in another category: the two lines stay apart.
+        const cat = await w.prisma.trackedCategory.create({
+          data: { tenantId: w.tenantId, name: `c${hand}` },
+        });
+        await w.prisma.orderItem.updateMany({
+          where: { orderId: second },
+          data: { trackedCategoryId: cat.id, categoryTaxType: "NONE", categoryTaxRate: 0 },
+        });
+        const buy5get1 = { id: "b", type: "BUY_N_GET_M", value: 1, minQty: 5, scope: "ALL" };
+        const rules = jest.spyOn(w.orders, "loadActivePromotions").mockResolvedValue([buy5get1]);
+        const lines = await merged(hand).finally(() => rules.mockRestore());
+        expect(lines.map((l) => Number(l.promoFreeUnits)).sort()).toEqual([0, 2]);
+        expect(lines.map((l) => [Number(l.outPieces), l.packAtSale]).sort()).toEqual([
+          [5, 1],
+          [7, 1],
+        ]);
+        await addsUp(p);
+      },
+    );
+
     it.each([
       ["proved by its rows: the sum is known", -10, [15, 15, 1]],
       ["not proved: neither is the sum", -8, [15, null, null]],
@@ -426,6 +628,24 @@ describeDb("W-3345: a line's own stock", () => {
       const [line] = await merged(false);
       const n = line.outPieces == null ? null : Number(line.outPieces);
       expect([Number(line.qty), n, line.packAtSale]).toEqual(out);
+    });
+
+    it.each([
+      [false, "moved"],
+      [true, "moved"],
+      [false, "folded"],
+      [true, "folded"],
+    ])('"Boxes" saved at the same time (by hand: %s, line %s)', async (hand, kind) => {
+      const [p, q] = [await product(), await product()];
+      await place([{ productId: p, qty: 5 }], {}, false);
+      await place([{ productId: kind === "moved" ? q : p, qty: 3 }], {}, false);
+      await during(p, () => merged(hand));
+      expect(await w.prisma.order.count({ where: { lineItems: { some: { productId: p } } } })).toBe(
+        1,
+      );
+      const l = await w.prisma.orderItem.findFirstOrThrow({ where: { productId: p } });
+      await save(l.orderId, [{ id: l.id, productId: p, qty: Number(l.qty) + 1 }]);
+      await addsUpNow(p);
     });
 
     it("10 singles and 1 box of 12: the pieces add up, and with two sizes there is none", async () => {

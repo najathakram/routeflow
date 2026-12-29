@@ -219,7 +219,7 @@ import {
   type StockLine,
   type StockLineUnits,
 } from "./order-stock";
-import { keepDraftSizes } from "./line-stock-proof";
+import { keepDraftFigures } from "./line-stock-proof";
 import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
@@ -3337,7 +3337,7 @@ export class OrdersService implements OnApplicationBootstrap {
         const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
         if (order.status === "DRAFT")
-          await keepDraftSizes(tx, orderId, heldItems, activeItems, lineIdentity === "recreated");
+          await keepDraftFigures(tx, orderId, heldItems, activeItems, lineIdentity === "recreated");
         else {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
           await this.settleStockForEdit(tx, order, settleHeld, activeItems, user, undefined, {

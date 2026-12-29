@@ -122,6 +122,7 @@ export function allocateSplitFreeUnits(
     out.push({
       kind: "update",
       lineId: key,
+      from: [key],
       data: {
         qty: f.qty,
         boxes: f.boxes,
