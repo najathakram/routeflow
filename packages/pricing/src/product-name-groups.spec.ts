@@ -249,6 +249,16 @@ describe("summarizeByProduct (W-2719): the list is whole or not there", () => {
     expect(rows(...two, { id: "x", name: "Lime", parentProductId: "fam" })).toEqual([]);
   });
 
+  it("a product read without its name never throws and never groups, and its parent still counts it", () => {
+    const nameless = { ...product("x"), name: undefined as unknown as string };
+    expect(rows(...two, nameless)).toEqual([]);
+    expect(rows({} as FamilyProduct, ...two)).toEqual([]);
+    const linked = { ...nameless, parentProductId: "fam", parent: { name: "Acme Tea" } };
+    expect(rows(linked, product("Lime", { id: "fam", name: "Acme Tea" }))).toEqual([
+      ["Acme Tea", "3 pcs"],
+    ]);
+  });
+
   it("a line with no product is in Other lines, and the rows add up to the line count", () => {
     const sold = lines(...two, null, "Acme Tray");
     const out = summarizeByProduct(sold, (l) => l.p);

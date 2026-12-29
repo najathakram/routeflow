@@ -137,6 +137,7 @@ const FLAVORS = [
   loose("n1", "ACME POD 30K 5-CT - MINT"),
   loose("n2", "ACME POD 30K 5-CT - MANGO"),
   loose("n3", "ACME BAR 15K 5CT - ICE"),
+  { ...loose("n4", ""), name: undefined as unknown as string },
 ];
 const block = () => screen.queryByRole("region", { name: "Total by product" });
 const rows = () => within(block()!).getAllByRole("listitem");
@@ -225,8 +226,13 @@ describe("W-2719: Total by product on New invoice", () => {
     await waitFor(() => expect(block()).toHaveTextContent("2 boxes · 2 pcs"));
   });
 
-  /** A saved draft of two flavors at 2.00, restored. */
-  const restore = async () => {
+  /** A saved draft at 2.00, restored: two flavors of one parent, unless told otherwise. */
+  const restore = async (
+    lines: Array<[string, string, number]> = [
+      ["p1", "Acme Pod - Mango", 12],
+      ["p2", "Acme Pod - Mint", 8],
+    ],
+  ) => {
     mockUser = { id: "user-1", role: "SUPER_ADMIN", tenantSlug: "acme" };
     const line = (productId: string, description: string, qty: number) => ({
       productId,
@@ -259,14 +265,14 @@ describe("W-2719: Total by product on New invoice", () => {
           depositPercent: null,
           depositDueDate: "",
           adjustment: 0,
-          lines: [line("p1", "Acme Pod - Mango", 12), line("p2", "Acme Pod - Mint", 8)],
+          lines: lines.map((l) => line(...l)),
         },
       }),
     );
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
-    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod20 pcs"));
+    await screen.findByDisplayValue(lines[0]![1]);
     return user;
   };
   const pickCustomer = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -277,6 +283,7 @@ describe("W-2719: Total by product on New invoice", () => {
   it("a restored draft shows the same totals, and neither the draft nor the sale carries the product", async () => {
     mockCustomers = [{ id: "cust-1", businessName: "Acme Co" }];
     const user = await restore();
+    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod20 pcs"));
     expect(JSON.stringify(window.localStorage)).not.toContain("parentProductId");
     await pickCustomer(user);
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
@@ -285,6 +292,27 @@ describe("W-2719: Total by product on New invoice", () => {
     expect(body).toContain('"productId":"p1"');
     expect(body).not.toContain("parentProductId");
     expect(body).not.toContain('"product":');
+  });
+
+  it("a restored draft of flavors with no parent shows the rows it had when they were scanned", async () => {
+    await restore([
+      ["n1", "ACME POD 30K 5-CT - MINT", 1],
+      ["n2", "ACME POD 30K 5-CT - MANGO", 2],
+      ["n3", "ACME BAR 15K 5CT - ICE", 1],
+    ]);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()[0]).toHaveTextContent("ACME POD 30K 5-CT3 pcs");
+    expect(rows()[1]).toHaveTextContent("ACME BAR 15K 5CT - ICE1 pc");
+  });
+
+  it("a restored product that comes back without its name never breaks the page", async () => {
+    await restore([
+      ["n1", "ACME POD 30K 5-CT - MINT", 1],
+      ["n2", "ACME POD 30K 5-CT - MANGO", 2],
+      ["n4", "Acme Tray", 1],
+    ]);
+    expect(screen.getByDisplayValue("Acme Tray")).toBeInTheDocument();
+    expect(block()).toBeNull();
   });
 
   it("a restored line keeps its price when the customer changes (N2)", async () => {

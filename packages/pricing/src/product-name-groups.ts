@@ -58,8 +58,13 @@ function nameStem(name: string): LineFamily | null {
  */
 export function summarizeByProduct<L extends CountableLine>(
   lines: ReadonlyArray<L>,
-  productOf: (line: L) => FamilyProduct | null | undefined,
+  read: (line: L) => FamilyProduct | null | undefined,
 ): FamilyRow[] {
+  // read without a name for its row: not known, so the list hides as for a product that wasn't read
+  const productOf = (line: L) => {
+    const p = read(line);
+    return p && !productFamily(p)?.name ? undefined : p;
+  };
   const stems = new Map<string, LineFamily>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
   const real = new Map<string, LineFamily | null>(); // a real family by the same key; null = two of them
