@@ -55,7 +55,7 @@ export function linePrefillFor(
   return {
     ...patch,
     packSize: boxed ? String(boxed.packSize) : "",
-    unitCost: boxed?.unitCost ?? piece,
+    unitCost: suspectBlank(p) ? "" : (boxed?.unitCost ?? piece), // a box cost is no piece cost either
     suspectCost: !!boxed && suspectBlank(p),
   };
 }

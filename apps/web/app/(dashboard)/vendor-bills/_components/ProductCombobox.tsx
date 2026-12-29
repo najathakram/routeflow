@@ -81,10 +81,12 @@ export function ProductCombobox({
   const { toast } = useToast();
   const [search, setSearch] = React.useState(value.description);
   const emptied = React.useRef(false); // by hand, while the line has a product: the next code takes its place
+  const asked = React.useRef<AbortController | null>(null); // the lookup of the text in the field, while it is out
   // Follow a change from outside: a scan, the create window, or a line above removed (lines are keyed by position).
   React.useEffect(() => {
     setSearch(value.description);
     emptied.current = false;
+    asked.current = null;
   }, [value.productId, value.description]);
   const line = React.useRef(value);
   line.current = value;
@@ -102,6 +104,7 @@ export function ProductCombobox({
   const products: ProductOption[] = sellableFlat<ProductOption>((data as any)?.data ?? []);
 
   const handleSelect = (p: ProductOption) => {
+    asked.current?.abort(); // the pick takes the place of that scan, or it counts twice
     onChange({ ...pickLineUpdate(p, value), description: displayProductName(p) });
     setSearch(displayProductName(p));
     emptied.current = false;
@@ -151,9 +154,12 @@ export function ProductCombobox({
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  const scanForLine = async (code: string): Promise<ScanMiss | undefined> => {
+  // No `ask` is a camera: its code is not in the field.
+  const scanForLine = async (code: string, ask?: AbortController) => {
     const typed = barcodeInputRef.current?.value;
     const { product, matches, miss } = await resolveBillScan(code);
+    if (asked.current === ask) asked.current = null;
+    if (ask?.signal.aborted) return;
     if (product) {
       if (!onScanned) return void handleSelect(product);
       onScanned(product, value);
@@ -162,13 +168,16 @@ export function ProductCombobox({
       if (line.current.productId === product.id) setSearch(line.current.description);
       return;
     }
-    toast({ title: miss, variant: "error" });
     // Unknown code: list the near ones, never pick one (W-2561). Archived, or the lookup failed: nothing to choose or
-    // create. Nor while the field is another line's by now, or has the next code in it.
+    // create. Nor while the field is another line's by now, has the next code in it, or was left.
     const same =
       line.current.productId === value.productId && line.current.description === value.description;
+    const text = matches && same && ask && !value.productId;
+    const kept = `No product found for ${code.trim()}. The line keeps the text.`;
+    toast({ title: text ? kept : miss, variant: "error" });
     if (same) emptied.current = true; // still waits for its product
-    if (matches && same && barcodeInputRef.current?.value === typed) {
+    const here = !ask || document.activeElement === barcodeInputRef.current;
+    if (matches && same && here && barcodeInputRef.current?.value === typed) {
       setSearch(code);
       setOpen(true);
     }
@@ -182,7 +191,11 @@ export function ProductCombobox({
     }
     emptied.current = false; // one code takes the line, the next one counts
     if (source) barcodeInputRef.current?.select(); // the next scan replaces this code
-    const lookup = scanForLine(code);
+    const ask = source && (asked.current = new AbortController());
+    const ended = new Promise<undefined>((end) =>
+      ask?.signal.addEventListener("abort", () => end(undefined)),
+    );
+    const lookup = Promise.race([scanForLine(code, ask), ended]);
     onLookup?.(code, lookup);
     return lookup;
   };
@@ -196,6 +209,7 @@ export function ProductCombobox({
         value={search}
         onChange={(e) => {
           setSearch(e.target.value);
+          asked.current = null;
           if (!e.target.value) emptied.current = true;
           if (!value.productId) onChange({ description: e.target.value });
           setOpen(true);
@@ -208,6 +222,7 @@ export function ProductCombobox({
         onBlur={leave.inputProps.onBlur}
         onKeyDown={(e) => {
           leave.inputProps.onKeyDown(e); // Tab closes
+          if (e.key.length === 1) asked.current = null; // typed again, also a code that is one character long
           if (e.key === "ArrowDown") setOpen(true);
           // Enter in an empty box shuts the list, off any words under the field. A scan types first.
           if (nav.onKeyDown(e) || e.key !== "Enter") return;
@@ -218,7 +233,7 @@ export function ProductCombobox({
           const code = typedInto(e.currentTarget, named).trim();
           if (!code) return;
           e.preventDefault();
-          void handleBarcodeScanned(code, "field");
+          if (!asked.current) void handleBarcodeScanned(code, "field"); // else a second Enter for the same scan
         }}
         {...nav.inputProps}
         className={cn(

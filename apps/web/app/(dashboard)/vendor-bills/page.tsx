@@ -93,6 +93,7 @@ import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts, useLineProducts } from "@/lib/api/products";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { displayProductName } from "@/lib/product-display";
+import { isTouchFirst } from "@/lib/touch-first";
 import {
   useExpenses,
   useExpenseCategories,
@@ -520,6 +521,10 @@ function CreateBillModal({
         onClose={onClose}
         onEscapeKeyDown={(e) => {
           if (productPopupEscRef.current?.()) e.preventDefault();
+        }}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (isTouchFirst() ? (e.currentTarget as HTMLElement) : scans.box.current)?.focus();
         }}
         onInteractOutside={keepScreenFillingWindow}
         className="supports-[height:100dvh]:max-h-[92dvh]" // W-2971: clear of a phone browser's bars

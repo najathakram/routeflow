@@ -24,10 +24,10 @@ export function useBillScans(holds: boolean) {
   const left = React.useRef<ScanMiss[]>([]);
   const gaveUp = React.useRef(false); // this press waits no longer
   const run = React.useRef<(allowDuplicate: boolean) => void>(() => {});
-  /** The scan box, for a code scanned in a line. */
   const box = React.useRef<{
     scan: (code: string, source?: "field") => void;
     add: (product: ProductOption, source?: "field") => void;
+    focus: () => void;
   } | null>(null);
   React.useEffect(() => () => void (now.current = { formNo: -1, pressed: null, out: [] }), []); // the page is left
   React.useEffect(() => {
@@ -93,16 +93,11 @@ export function useBillScans(holds: boolean) {
     },
     /** After a create that waited: the codes that are not on the bill, unless a line was sent under the code itself. */
     sayLeftOut(items: Array<{ description: string }>) {
+      const title = "The bill was created without this item.";
       left.current
         .splice(0)
         .filter((miss) => !items.some((item) => item.description === miss.code.trim()))
-        .forEach((miss) =>
-          toast({
-            title: "The bill was created without this item.",
-            description: miss.title,
-            variant: "error",
-          }),
-        );
+        .forEach((miss) => toast({ title, description: miss.title, variant: "error" }));
     },
   };
 }

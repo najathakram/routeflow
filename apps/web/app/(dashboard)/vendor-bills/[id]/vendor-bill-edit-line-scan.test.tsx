@@ -49,9 +49,16 @@ const FOUND: Record<string, object> = {
   COLA,
   CASE: { ...CRATE, ...level("CASE", "BOX") },
   PIECE: { ...CRATE, ...level("PIECE", "UNIT") },
+  // Its stored average is really a box cost: 24 x 12.00 is far above the 15.00 a box sells at (W-2135).
+  BULK: {
+    ...{ ...CRATE, id: "p-bulk", name: "Acme Bulk", averageCost: "12", pricePerUnit: "15" },
+    ...level("BULK", "UNIT"),
+  },
 };
 
 let bill: typeof draft;
+/** What the list under a field shows. */
+let listed: object[];
 /** The lookups that are out, oldest first. */
 let answers: Array<() => void>;
 const mockPatch = jest.fn();
@@ -64,7 +71,7 @@ const mockGet = jest.fn((url: string) => {
         FOUND[code] ? resolve({ data: FOUND[code] }) : reject({ response: { status: 404 } }),
       ),
     );
-  return Promise.resolve({ data: url.startsWith("/products") ? { data: [] } : [] });
+  return Promise.resolve({ data: url.startsWith("/products") ? { data: listed } : [] });
 });
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -77,6 +84,7 @@ jest.mock("@/lib/api-client", () => ({
 }));
 beforeEach(() => {
   answers = [];
+  listed = [];
   mockPatch.mockReset().mockImplementation(() => Promise.resolve({ data: bill }));
 });
 
@@ -180,6 +188,68 @@ it("a piece code in an added line is one piece", async () => {
   scan(screen.getByPlaceholderText<HTMLInputElement>(/Search products/), "PIECE");
   await answer();
   expect(await saved()).toEqual([COLA_1, "new p-crate 1 x 0.5"]);
+});
+
+it("a piece code whose stored average is a box cost: the cost is left to type", async () => {
+  await edit(COLA_LINE);
+  fireEvent.click(button(/add item/i));
+  scan(screen.getByPlaceholderText<HTMLInputElement>(/Search products/), "BULK");
+  await answer();
+  expect(screen.getByDisplayValue("Acme Bulk")).toBeInTheDocument();
+  pressSave();
+  await settle();
+  expect(mockPatch).not.toHaveBeenCalled();
+});
+
+describe("one scan counts once", () => {
+  const enter = () => fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+  const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+  /** A code scanned in an added line, its answer still out. */
+  async function scanAdded() {
+    await edit(COLA_LINE);
+    fireEvent.click(button(/add item/i));
+    scan(screen.getByPlaceholderText<HTMLInputElement>(/Search products/), "CASE");
+  }
+
+  it("the scanned product tapped in the open list before the answer", async () => {
+    listed = [CRATE];
+    await scanAdded();
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Crate/ }));
+    await answer();
+    expect(await saved()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it.each([0, 400])("Enter twice in an added line, %i ms apart", async (ms) => {
+    listed = [COLA]; // Enter must not pick the first row either
+    await scanAdded();
+    await wait(ms);
+    enter();
+    await answer();
+    expect(await saved()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it("Enter twice, the line's own code", async () => {
+    await edit(COLA_LINE);
+    scan(cola(), "COLA");
+    enter();
+    await answer();
+    expect(await saved()).toEqual(["i1 p1 2 x 40"]);
+  });
+
+  it("Escape ends the lookup: nothing is added", async () => {
+    await edit(COLA_LINE);
+    scan(cola(), "CASE");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await answer();
+    expect(await saved()).toEqual([COLA_1]);
+  });
+
+  it("the same code scanned twice, fast, in an added line is 2", async () => {
+    await scanAdded();
+    scan(document.activeElement as HTMLInputElement, "CASE");
+    await answer();
+    expect(await saved()).toEqual([COLA_1, CRATE_1, CRATE_1]);
+  });
 });
 
 it("Save with a line's lookup out waits, then sends once with it", async () => {

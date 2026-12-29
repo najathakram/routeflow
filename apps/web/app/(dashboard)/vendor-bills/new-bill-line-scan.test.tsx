@@ -69,6 +69,11 @@ const FOUND: Record<string, object> = {
   "BAG-01": BAG,
   "7": BAG,
   "CRATE-PC": { ...CRATE, ...level("CRATE-PC", "UNIT") },
+  // Its stored average is really a box cost: 24 x 12.00 is far above the 15.00 a box sells at (W-2135).
+  "BULK-PC": {
+    ...{ ...CRATE, id: "bulk", name: "Acme Bulk", averageCost: "12", pricePerUnit: "15" },
+    ...level("BULK-PC", "UNIT"),
+  },
 };
 /** What the search gives for a code that is no product's own. */
 let near: Record<string, object[]>;
@@ -296,6 +301,15 @@ describe("a scan in a line's own field", () => {
     expect(shown()[1]).toBe("Acme Cola | 1 |  | 9");
   });
 
+  it("a piece code whose stored average is a box cost: one piece, the cost left to type", async () => {
+    await open();
+    scan(fields()[0], "BULK-PC");
+    await answer();
+    expect(shown()).toEqual(["Acme Bulk | 1 |  | "]);
+    create();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+  });
+
   it("a short code typed slowly is looked up on Enter", async () => {
     await open();
     scan(fields()[0], "7", { slow: true });
@@ -308,7 +322,9 @@ describe("a scan in a line's own field", () => {
     await open();
     scan(fields()[0], "NEAR-1");
     await answer();
-    expect(screen.getByText("Item not found: NEAR-1")).toBeInTheDocument();
+    expect(
+      screen.getByText("No product found for NEAR-1. The line keeps the text."),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Create "NEAR-1"/)).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Did you mean" })).toBeNull();
     await pick("Acme Cola");
@@ -327,6 +343,122 @@ describe("a scan in a line's own field", () => {
     await openForm();
     await answer();
     expect(shown()).toEqual([" | 1 |  | "]);
+  });
+});
+
+describe("one scan counts once", () => {
+  const BAG_1 = "Acme Bag | 1 |  | 2.5000";
+  const enter = () => fireEvent.keyDown(fields()[0], { key: "Enter" });
+
+  it("the scanned product tapped in the open list before the answer", async () => {
+    await open();
+    scan(fields()[0], "BAG-01");
+    await pick("Acme Bag");
+    await answer();
+    expect(shown()).toEqual([BAG_1]);
+  });
+
+  it("tapped, then Create at once: sent once, and no code is named as left out", async () => {
+    await open();
+    scan(fields()[0], "BAG-01");
+    await pick("Acme Bag");
+    await settle();
+    create();
+    await answer();
+    expect(mockCreateBill).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(["bag 1 x 2.5"]);
+    expect(screen.queryByText("The bill was created without this item.")).toBeNull();
+  });
+
+  it.each([
+    ["a fast scanner", false],
+    ["a code typed by hand", true],
+  ])("%s, Enter twice", async (_n, slow) => {
+    await open();
+    scan(fields()[0], "BAG-01", { slow });
+    enter();
+    await answer();
+    expect(shown()).toEqual([BAG_1]);
+  });
+
+  it("Enter twice in an emptied field", async () => {
+    await open();
+    await pick("Acme Cola");
+    empty(0);
+    scan(fields()[0], "BAG-01");
+    enter();
+    await answer();
+    expect(shown()).toEqual([BAG_1]);
+  });
+
+  it.each(["BAG-01", "7"])("the same code %s scanned twice, fast, is 2", async (code) => {
+    await open();
+    scan(fields()[0], code);
+    scan(fields()[0], code);
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 2 |  | 2.5000"]);
+  });
+
+  it("a code overtaken by the next one still counts when the next one is tapped", async () => {
+    await open();
+    scan(fields()[0], "COLA-CASE");
+    scan(fields()[0], "BAG-01");
+    await pick("Acme Bag");
+    await answer();
+    expect(shown()).toEqual([BAG_1, "Acme Cola | 1 | 5 | 41.2500"]);
+  });
+
+  it("Enter after a failed lookup looks the code up again", async () => {
+    await open();
+    scan(fields()[0], "DOWN");
+    await answer();
+    enter();
+    expect(answers).toHaveLength(1);
+  });
+});
+
+describe("free text in a line", () => {
+  const FREIGHT = "No product found for Freight. The line keeps the text.";
+  const listed = () => fields()[0].getAttribute("aria-expanded");
+
+  it("Enter, then on to the count: the answer leaves the list shut", async () => {
+    await open();
+    scan(fields()[0], "Freight", { slow: true });
+    const qty = document.getElementById("vb-qty-0")!;
+    fireEvent.blur(fields()[0], { relatedTarget: qty });
+    act(() => qty.focus());
+    expect(listed()).toBe("false");
+    await answer();
+    expect(screen.getByText(FREIGHT)).toBeInTheDocument();
+    expect(listed()).toBe("false");
+    expect(shown()).toEqual(["Freight | 1 |  | "]);
+  });
+
+  it("the cursor still in the field: the list opens", async () => {
+    await open();
+    scan(fields()[0], "Freight", { slow: true });
+    await answer();
+    expect(screen.getByText(FREIGHT)).toBeInTheDocument();
+    expect(listed()).toBe("true");
+  });
+});
+
+describe("the first focus of the window", () => {
+  const { matchMedia } = window;
+  afterEach(() => void (window.matchMedia = matchMedia));
+
+  it("is the scan box, so a scan before any click counts", async () => {
+    await open();
+    expect(box()).toHaveFocus();
+    scan(document.activeElement as HTMLInputElement, "BAG-01");
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("is the window itself on a phone, where a field would open the keyboard", async () => {
+    window.matchMedia = ((query: string) => ({ matches: query.includes("coarse") })) as never;
+    const dialog = await open();
+    expect(dialog).toHaveFocus();
   });
 });
 

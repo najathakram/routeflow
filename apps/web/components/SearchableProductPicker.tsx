@@ -262,13 +262,15 @@ export function SearchableProductPicker({
 
   const arrowedRows = React.useRef<PickerProduct[] | null>(null);
   const lookup = React.useRef(0);
-  const entered = React.useRef(0); // the newest lookup, also when typing or a pick has ended it
+  const entered = React.useRef(-1); // the newest lookup, also when typing or a pick has ended it
+  const dropped = React.useRef(-1); // the lookup of the text in the field, ended by a pick or Escape: it never counts
+  const drop = () => void (dropped.current = lookup.current++);
   const [lookupNote, setLookupNote] = React.useState("");
   const held = React.useRef(value);
   held.current = value;
 
   const handleSelect = (p: PickerProduct, from?: PickerProduct) => {
-    lookup.current++; // any pick ends a pending lookup
+    drop(); // any pick ends a pending lookup
     setLookupNote("");
     if (from) onChange(p.id, p, from);
     else onChange(p.id, p);
@@ -291,7 +293,9 @@ export function SearchableProductPicker({
     const gone = pickersGone;
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
+    if (asked === dropped.current) return;
     const newest = asked === lookup.current;
+    if (newest) lookup.current++; // it is out no more
     const one = hit?.notFound || hit?.ambiguous || hit?.archived ? undefined : hit?.product;
     const usable = one && !isFamilyProduct(one) && !excludeSet.has(one.id) && one.id !== named?.id;
     const here = newest && held.current === expected && gone === pickersGone;
@@ -321,7 +325,8 @@ export function SearchableProductPicker({
     // scanner via `inputRef`) already called preventDefault() and handled itself — this handler
     // must not also treat it as a manual Enter (opening the dropdown / picking the highlighted
     // row), or a real scan double-fires.
-    if (e.key === "Escape") lookup.current++;
+    if (e.key === "Escape") drop();
+    if (onCode && e.key.length === 1) lookup.current++; // typed again, also a code that is one character long
     if (e.defaultPrevented && e.key !== "Escape") return; // Escape: see use-listbox-nav (a window marks it handled)
     if (open && e.key === "Tab") {
       setOpen(false); // W-694: keyboard focus leaves the field, so the list must not stay open
@@ -334,10 +339,12 @@ export function SearchableProductPicker({
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") arrowedRows.current = sourceProducts;
     const arrowed = arrowedRows.current === sourceProducts;
-    if (open && e.key === "Enter" && unsettled() && !arrowed && search.trim()) {
+    const again = !!onCode && entered.current === lookup.current; // a second Enter for the same scan
+    if (open && e.key === "Enter" && (again || unsettled()) && !arrowed && search.trim()) {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       e.stopPropagation();
+      if (again) return;
       e.currentTarget.select(); // the next scan replaces this code instead of adding to it
       const row = visibleProducts[highlight];
       const text = search.trim().toLowerCase();

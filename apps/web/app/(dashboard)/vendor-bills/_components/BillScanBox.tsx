@@ -45,7 +45,7 @@ export function BillScanBox({
       }),
     );
   }
-  scans.box.current = { scan, add };
+  scans.box.current = { scan, add, focus: () => scanInputRef.current?.focus() };
 
   return (
     <>
