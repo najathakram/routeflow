@@ -76,6 +76,7 @@ import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
+import { dropInvoiceNote } from "@/lib/held-invoice-note";
 import { auditHistoryKey } from "./audit";
 
 /**
@@ -297,6 +298,8 @@ export interface Invoice extends Pick<
   total: number;
   notes?: string;
   internalNotes?: string;
+  /** W-3530: the staff's private note; staff reads only (absent for a customer or driver). */
+  staffNote?: string | null;
   referenceNumber?: string;
   subject?: string;
   terms?: string;
@@ -393,6 +396,20 @@ interface PaginatedResponse<T> {
 /** The cache key of the list read below, shared with callers that reset it. */
 export const invoicesKey = (params?: unknown) => ["invoices", params] as const;
 
+/**
+ * W-3532: the invoice list, for the page and its CSVs. An older API answers 400 to `searchProducts`; ask once more
+ * without it, so the search still works by number, customer and tracking.
+ */
+export async function getInvoiceList<P extends { searchProducts?: boolean }>(params?: P) {
+  try {
+    return await apiClient.get("/invoices", { params });
+  } catch (err) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (!params?.searchProducts || status !== 400) throw err;
+    return apiClient.get("/invoices", { params: { ...params, searchProducts: undefined } });
+  }
+}
+
 export function useInvoices(
   params?: {
     customerId?: string;
@@ -405,6 +422,8 @@ export function useInvoices(
      */
     statuses?: string[];
     search?: string;
+    /** W-3532: `search` also finds invoices by a product on one line; staff only, honoured by the server. */
+    searchProducts?: boolean;
     dateFrom?: string;
     dateTo?: string;
     /** Due-date window (YYYY-MM-DD, inclusive) — the invoices-page due-soon chips. */
@@ -433,7 +452,7 @@ export function useInvoices(
 ) {
   return useQuery<PaginatedResponse<Invoice>>({
     queryKey: invoicesKey(params),
-    queryFn: () => apiClient.get("/invoices", { params }).then((r) => r.data),
+    queryFn: () => getInvoiceList(params).then((r) => r.data),
     ...options,
   });
 }
@@ -702,6 +721,26 @@ export function useUpdateInvoiceShipment() {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["invoices", id] });
     },
+  });
+}
+
+/** W-3530: the private note, on an invoice of any status. It moves no figure; `expected` is the note this person saw. */
+export function useSaveInvoiceNote() {
+  const qc = useQueryClient();
+  return useMutation<
+    { id: string; staffNote: string | null },
+    Error,
+    { id: string; note: string; expected: string | null }
+  >({
+    meta: { localErrorToast: true }, // the note's own box words every refusal
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.patch(`/invoices/${id}/note`, dto).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      dropInvoiceNote(id);
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", id) });
+    },
+    onError: () => qc.invalidateQueries({ queryKey: ["invoices"] }), // someone else's note: the list shows it too
   });
 }
 

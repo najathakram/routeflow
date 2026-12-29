@@ -2228,10 +2228,12 @@ export default function EditInvoicePage() {
                 </div>
               </div>
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">Notes</label>
+                <label className="mb-1.5 block text-sm font-medium text-navy/80">
+                  Customer notes
+                </label>
                 <textarea
                   rows={3}
-                  aria-label="Notes"
+                  aria-label="Customer notes"
                   placeholder="Add any notes for the customer…"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

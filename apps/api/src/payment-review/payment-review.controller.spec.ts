@@ -83,7 +83,11 @@ describe("PaymentReviewController write routes through the real guard (W-1491 P2
     }) as never;
   const operator = { sub: "u1", role: "OPERATOR", tenantId: "t1" };
   const permissions = (held: boolean) =>
-    ({ mode: () => "live", hasAny: jest.fn().mockResolvedValue(held) }) as never;
+    ({
+      mode: () => "live",
+      hasAny: jest.fn().mockResolvedValue(held),
+      effective: async () => ({ groups: [], version: 1 }),
+    }) as never;
 
   it.each(ROUTES)("%s is a POST that names FINANCE and OPERATOR itself", (name) => {
     const handler = (PaymentReviewController.prototype as never as Record<string, unknown>)[name];

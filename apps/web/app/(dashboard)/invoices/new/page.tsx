@@ -50,6 +50,7 @@ import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import { invoiceCreateKeyCopy, type UnknownSale } from "@routeflow/types/sale-attempt";
+import { InvoiceNoteCards } from "./_components/InvoiceNoteCards";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
 import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/InvoiceLicenseGuard";
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
@@ -278,6 +279,7 @@ export default function NewInvoicePage() {
       }
       lostSave.current = false;
       draftToken.current = saved?.updatedAt;
+      router.keepNote(liveId);
       return liveId;
     }
     const created: any = await answer.create(
@@ -290,6 +292,7 @@ export default function NewInvoicePage() {
     draftCustomer.current = (dto as { customerId?: string }).customerId;
     setCurrentDraftId(created.id);
     draft.clear(); // the invoice now exists as a server draft (ROW 447)
+    router.keepNote(created.id);
     return created.id;
   }
   /** After a lost answer or a stopped save, says so with the way to check; false when it is neither. */
@@ -705,6 +708,7 @@ export default function NewInvoicePage() {
             dueDateEdited: dueDateEditedRef.current,
             termsText,
             notes,
+            staffNote: router.note,
             deliveredNow,
             deliveredOn,
             depositOpen,
@@ -727,6 +731,7 @@ export default function NewInvoicePage() {
       dueDate,
       termsText,
       notes,
+      router.note,
       deliveredNow,
       deliveredOn,
       depositOpen,
@@ -788,6 +793,7 @@ export default function NewInvoicePage() {
       setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
       setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
       setNotes(s.notes, !!s.submitKey && s.notesCleared);
+      router.setNote(s.staffNote ?? "");
       setDeliveredNow(s.deliveredNow);
       if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
       setDeliveredOn(s.deliveredOn || saleToday || "");
@@ -1685,6 +1691,7 @@ export default function NewInvoicePage() {
       {saleUnknown ? (
         <SaleUnknownPanel
           unknown={saleUnknown}
+          note={router.note}
           busy={createSale.isPending}
           onTryAgain={() => {
             const last = lastSaleRef.current;
@@ -2580,27 +2587,11 @@ export default function NewInvoicePage() {
               </div>
             </Card>
 
-            {/* Notes */}
-            <Card title="Customer notes">
-              <textarea
-                rows={3}
-                placeholder="Add any notes visible to the customer…"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </Card>
-
-            {/* Terms & Conditions */}
-            <Card title="Terms & Conditions">
-              <textarea
-                rows={3}
-                placeholder="Terms and conditions for this invoice…"
-                value={termsText}
-                onChange={(e) => setTermsText(e.target.value)}
-                className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </Card>
+            <InvoiceNoteCards
+              notes={{ value: notes, onChange: setNotes }}
+              privateNote={{ value: router.note, onChange: router.setNote }}
+              terms={{ value: termsText, onChange: setTermsText }}
+            />
           </div>
 
           {/* ── Right column (2/5) ── */}

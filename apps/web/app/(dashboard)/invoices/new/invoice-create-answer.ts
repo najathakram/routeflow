@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import type { useToast } from "@routeflow/ui/web";
+import { useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@routeflow/ui/web";
 import { isInvoiceCreateKeyReused } from "@routeflow/types/sale-attempt";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
@@ -8,6 +9,7 @@ import { isDraftChanged } from "@/lib/invoice-stale";
 import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { keptDraftToast } from "@/lib/kept-draft-invoice";
 import { apiClient } from "@/lib/api-client";
+import { holdInvoiceNote } from "@/lib/held-invoice-note";
 
 /** W-3358: marks the invoice as sent; the server waits for no mail here, so a minute without an answer is a lost one. */
 export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
@@ -48,20 +50,59 @@ export const StartOver = React.createContext<() => void>(() => undefined);
  * The page's router. From the press that opens an invoice until it is on screen `opening` is true, and the form is done:
  * its lines are saved and its key is a new one, so another press would make a second invoice. New Invoice pressed
  * meanwhile cancels the opening without leaving this page, whichever door it came from: then the form starts over.
+ * W-3530: it holds the private note, so every door to an invoice hands it to that invoice's page, which saves it.
  */
 export function useOpeningRouter() {
   const router = useRouter();
+  const { toast, dismiss } = useToast();
+  const qc = useQueryClient();
   const startOver = React.useContext(StartOver);
   const [opening, setOpening] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  // A save's answer holds an older render: it must hand over what is typed by then.
+  const typed = React.useRef(note);
+  typed.current = note;
   const [moving, move] = React.useTransition();
   React.useEffect(() => {
     if (opening && !moving) startOver(); // an invoice that opened took this page away before
   }, [opening, moving, startOver]);
+  // On the form the "not saved" message stays until the note is saved, it is dismissed or the page is left.
+  const said = React.useRef<string>(undefined);
+  const left = React.useRef(false);
+  const unsay = () => void (said.current && dismiss(said.current));
+  React.useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      unsay();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on leaving only
+  }, []);
+  /** `finished`: until then nothing may lead away from what is typed on the form. */
+  const keepNote = (id: string, finished = false) =>
+    void holdInvoiceNote(id, typed.current).then((saved) => {
+      unsay();
+      const done = finished || left.current;
+      if (saved) return qc.invalidateQueries({ queryKey: ["invoices"] });
+      if (saved === undefined || window.location.pathname.endsWith(id)) return; // the invoice's own page says it
+      const shown = toast({
+        title: `Your private note isn't saved.${done ? " Open the invoice to save it." : ""}`,
+        variant: "warning",
+        duration: done ? LONG_TOAST_MS : Infinity,
+        action: done
+          ? { label: "Open invoice", onClick: () => router.push(`/invoices/${id}`) }
+          : { label: "Try again", onClick: () => keepNote(id) },
+      });
+      if (!done) said.current = shown;
+    });
   const push = (to: string) => {
-    if (to.startsWith("/invoices/")) setOpening(true);
+    if (to.startsWith("/invoices/")) {
+      setOpening(true);
+      keepNote(to.slice("/invoices/".length), true);
+    }
     move(() => router.push(to));
   };
-  return { ...router, push, opening };
+  return { ...router, push, opening, note, setNote, keepNote };
 }
 
 export function useInvoiceCreateAnswer(

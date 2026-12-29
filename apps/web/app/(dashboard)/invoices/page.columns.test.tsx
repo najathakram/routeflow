@@ -44,6 +44,7 @@ jest.mock("@/lib/api/invoices", () => ({
             issueDate: "2026-01-05T00:00:00.000Z",
             dueDate: "2099-02-05T00:00:00.000Z",
             customer: { businessName: "Acme Foods" },
+            staffNote: "Call Acme first",
           },
         ];
     return {
@@ -109,7 +110,9 @@ describe("invoices list: the business's columns", () => {
     for (const where of [row(), card(container)]) {
       expect(where).toHaveTextContent("INV1001");
       expect(where).toHaveTextContent("Acme Foods");
-      expect(where).not.toHaveTextContent(/\$|2026|2099|Sent|To collect|Manual|Balance|Due/);
+      expect(where).not.toHaveTextContent(
+        /\$|2026|2099|Sent|To collect|Manual|Balance|Due|Call Acme|note/i,
+      );
     }
   });
 
@@ -135,6 +138,18 @@ describe("invoices list: the business's columns", () => {
     expect(headers()).not.toContain("Status");
     expect(row()).toHaveTextContent("To collect");
     expect(row()).not.toHaveTextContent("Sent");
+  });
+
+  it("W-3530: staff read the note in the row and on the card, and open its box there", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(row()).toHaveTextContent("Call Acme first");
+    expect(card(container)).toHaveTextContent("Call Acme first");
+    await user.click(within(row()).getByRole("button", { name: /^Edit, private note/ }));
+    expect(within(row()).getByRole("textbox", { name: "Private note" })).toHaveValue(
+      "Call Acme first",
+    );
   });
 
   it("the empty row spans the columns that show", async () => {
@@ -171,7 +186,8 @@ describe("invoices list: the business's columns", () => {
     mockRole = "CUSTOMER";
     stored = INVOICE_COLUMNS.map((c) => c.id);
     renderWithProviders(<InvoicesPage />);
-    expect(headers()).toEqual(HEADED.map((c) => c.label));
+    expect(headers()).toEqual(HEADED.map((c) => c.label).filter((l) => l !== "Note"));
+    expect(row()).not.toHaveTextContent("Call Acme first"); // W-3530: staff only, whatever the answer holds
     expect(row()).toHaveTextContent("$40.00");
     expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();
     expect(mockGet).not.toHaveBeenCalledWith("/settings");

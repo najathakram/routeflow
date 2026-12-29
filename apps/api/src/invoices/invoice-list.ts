@@ -8,6 +8,7 @@ import { computeDepositFields } from "./deposit-fields";
 import { listAuditFacts } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { listRowFlags } from "./invoice-row-flags";
+import { seesStaffNote } from "./invoice-staff-note";
 import { splitConfirmed } from "./payment-predicates";
 import { overpaidByOf } from "./invoice-status";
 import { DISPUTE_FLAG_INCLUDE, disputeFlagOf } from "../collections/dispute-flags";
@@ -67,7 +68,8 @@ export async function listInvoices(
   } else if (customerId) {
     where.customerId = customerId;
   }
-  applyInvoiceSearchAndDateFilters(where, query);
+  const productsOf = query.searchProducts && !isBuyer ? deps.prisma.getTenantId() : null;
+  applyInvoiceSearchAndDateFilters(where, query, productsOf);
   // W-1985: staff only, ANDed so it intersects every other filter.
   const byCollector = isBuyer ? null : collectorWhere(query.collector, user?.sub);
   if (byCollector) where.AND = [...(where.AND ?? []), byCollector];
@@ -83,6 +85,7 @@ export async function listInvoices(
 
   const [data, total] = await Promise.all([
     deps.prisma.forTenant().invoice.findMany({
+      omit: { staffNote: !seesStaffNote(user) }, // W-3530
       where,
       include: {
         customer: {

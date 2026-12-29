@@ -24,7 +24,7 @@ template and a number per UTC day. No tenant, user, IP, URL, query, header or bo
 REDIS_URL=redis://… node apps/api/scripts/report-zero-call-routes.mjs --days 14
 ```
 
-It reads the 111 routes the dead-weight audit found with no in-repo caller
+It reads the 109 routes the dead-weight audit found with no in-repo caller
 (`apps/api/scripts/data/no-caller-routes.json`) and prints those with **zero** calls over the window, with the
 audit's dead-confidence. It issues only `HGETALL`. If fewer than `--days` days were observed it says zero is
 **not conclusive**. Zero in 14 days is evidence for the high-confidence routes; a monthly or old-mobile-build

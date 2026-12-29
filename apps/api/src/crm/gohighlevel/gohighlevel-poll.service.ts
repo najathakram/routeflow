@@ -16,6 +16,7 @@ import { ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { acceptsAutomatedWrites } from "../../tenant/tenant-automation";
 import { routeflowNotice } from "../../email/routeflow-mail";
 import type { EmailService } from "../../email/email.service";
+import { NOT_LIMITED_STAFF } from "../../auth/access/invoices-only";
 
 export interface GoHighLevelPollOptions {
   ignoreCutoff?: boolean;
@@ -174,6 +175,7 @@ export class GoHighLevelPollService {
     const users = await this.prisma.user.findMany({
       where: {
         tenantId: connection.tenantId,
+        ...NOT_LIMITED_STAFF,
         role: { in: ["OPERATOR", "TENANT_ADMIN"] },
         status: "ACTIVE",
       },
