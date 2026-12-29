@@ -5,8 +5,10 @@ import type { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
 type Found = Awaited<ReturnType<typeof resolveBillScan>>;
-/** `title`: why it is not on the bill. `quiet`: no end key (W-3592), so no Save is taken back; false: not to be named. */
-type Scan = { title: string; said?: boolean; quiet?: () => boolean };
+/** `title`: why it is not on the bill. `quiet`: no end key, so no Save is taken back (W-3592). */
+type Scan = { title: string; said?: boolean; quiet?: Quiet };
+/** `calm`: no scan is being typed now. `left`: its text is still in the box, so there is something to name. */
+type Quiet = { calm: () => Promise<void>; left: () => boolean };
 
 /**
  * W-3302: the scan box's lookups of one bill form. Save or Create waits for them, 6 seconds at most, then runs once
@@ -31,7 +33,9 @@ export function useBillScans(holds: boolean) {
 
   /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
   function miss(scan: Scan, waits: boolean) {
-    if (scan.said || (scan.quiet && !(waits && scan.quiet()))) return;
+    // The line under the box names one code, once nothing else is looked up. More than that needs a message.
+    const seen = !waits && !scans.current.length && !scan.title.includes(", ");
+    if (scan.said || (scan.quiet && (seen || !scan.quiet.left()))) return;
     scan.said = true;
     const back = waits && holds && !scan.quiet;
     if (back) setPressed(null);
@@ -54,7 +58,7 @@ export function useBillScans(holds: boolean) {
         return keep([]); // said to be left out, so a late answer adds nothing
       }
       gaveUp.current = true;
-      left.current.push(...scans.current.filter((scan) => !scan.quiet || scan.quiet()));
+      left.current.push(...scans.current.filter((scan) => !scan.quiet || scan.quiet.left()));
       keep([...scans.current]); // wakes the effect above
     }, SCAN_LOOKUP_TIMEOUT_MS);
     return () => clearTimeout(end);
@@ -77,15 +81,19 @@ export function useBillScans(holds: boolean) {
     code: string,
     find: Promise<Omit<Found, "product"> & { product?: P }>,
     add: (product: P) => string | void,
-    quiet?: Scan["quiet"],
+    quiet?: Quiet,
   ) {
     const scan: Scan = { title: `${code.trim()} was not added in time.`, quiet };
     const before = turn.current;
     const late = new Promise((end) => setTimeout(end, SCAN_LOOKUP_TIMEOUT_MS));
-    turn.current = Promise.race([Promise.all([find, before]), late]);
+    const ready = Promise.all([find, before]).then(async ([answer]) => {
+      await quiet?.calm();
+      return answer;
+    });
+    turn.current = Promise.race([ready, late]);
     keep([...scans.current, scan]);
     setStatus("");
-    const [found] = await Promise.all([find, before]);
+    const found = await ready;
     const open = scans.current.includes(scan);
     keep(scans.current.filter((s) => s !== scan));
     const missing = found.product && open && add(found.product);

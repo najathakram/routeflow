@@ -4,7 +4,7 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { askRest, codeLike, createScanRest, PRESS_ENTER } from "@/lib/scan-rest";
+import { askRest, codeLike, createScanRest, type Piece, PRESS_ENTER } from "@/lib/scan-rest";
 import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 import type { useBillScans } from "./use-bill-scans";
@@ -29,7 +29,7 @@ export function BillScanBox({
   const scanInputRef = scans.box;
   const onRest = React.useRef(rested);
   onRest.current = rested;
-  const [rest] = React.useState(() => createScanRest((...keys) => onRest.current(...keys)));
+  const [rest] = React.useState(() => createScanRest((run) => onRest.current(run)));
   React.useEffect(() => rest.end, [rest]);
 
   // No `source` is a camera: the cursor stays out of the box, or a phone opens its keyboard.
@@ -49,31 +49,22 @@ export function BillScanBox({
   }
 
   /** W-3592: the keys stopped without an end key. What is exactly a saved code counts and leaves the box, no more. */
-  async function rested(pieces: string[], still: () => boolean) {
-    const typed = pieces.join("");
-    const codes = pieces.filter(codeLike).join(", ");
-    if (!codes || busy) return scans.setStatus(PRESS_ENTER);
-    const asked = askRest(pieces, (code) => resolveBillScan(code, scans), scans.timeoutMs);
+  async function rested(run: Piece[]) {
+    const codes = run.map((p) => p.text).filter(codeLike);
+    if (!codes.length || busy) return scans.setStatus(PRESS_ENTER);
+    const asked = askRest(run, (code) => resolveBillScan(code, scans), scans.timeoutMs);
     const find = asked.then((product) => ({ product, miss: "" }));
-    const box = () => scanInputRef.current?.value ?? "";
-    const left = () => still() || (box().includes(typed) && !rest.asks(typed)); // no newer question has them
-    let taken: string | undefined; // the text without the codes that count
-    const take = (parts: Awaited<typeof asked>) => {
-      if (!still()) return codes;
-      const stay = parts.filter((p) => !p.product);
-      if (stay.length < parts.length) {
-        rest.end();
-        taken = box().slice(0, -typed.length) + stay.map((p) => p.text).join("");
-        parts.forEach((p) => p.product && add(p.product));
-      }
-      const missed = stay.filter((p) => p.code);
-      const why = missed.at(-1)?.why?.((taken ?? box()).trim());
-      if (why) scans.setStatus((was) => [was, why].filter(Boolean).join(". "));
-      return missed.map((p) => p.code).join(", ");
+    const take = (answers: Awaited<typeof asked>) => {
+      const stay = answers.filter((a) => !a.product || !rest.take(a.of));
+      answers.forEach((a) => a.product && !stay.includes(a) && add(a.product));
+      const why = rest.why();
+      if (why) scans.setStatus((was) => (stay.length < answers.length ? `${was}. ${why}` : why));
+      return stay.flatMap((a) => (a.code && a.of.some(rest.has) ? a.code : [])).join(", ");
     };
-    await scans.place(codes, find, take, left);
+    const quiet = { calm: rest.calm, left: () => run.some(rest.has) };
+    await scans.place(codes.join(", "), find, take, quiet);
     // At once: an Enter that comes now must not find the code in the box again. After `place`, which a Save may wait for.
-    if (taken !== undefined) flushSync(() => setScanInput(taken!));
+    flushSync(() => setScanInput(rest.text()));
   }
 
   return (
@@ -90,7 +81,7 @@ export function BillScanBox({
             value={scanInput}
             readOnly={busy}
             onChange={(e) => {
-              rest.push(scanInput, e.target.value, e.timeStamp);
+              rest.push(e.target.value, e.timeStamp);
               setScanInput(e.target.value);
               if (!e.target.value || scans.status !== PRESS_ENTER) scans.setStatus(""); // said once, not at every key
             }}
@@ -125,8 +116,10 @@ export function BillScanBox({
             onConfirm={(m) => {
               const picked = offer.matches.find((p) => p.id === m.id);
               if (!picked || busy) return;
-              rest.end();
-              setScanInput(""); // what is left in the box must not join the next scan
+              if (!scans.looking) {
+                rest.end();
+                setScanInput(""); // what is left in the box must not join the next scan
+              }
               setOffers((prev) => prev.slice(1));
               add(picked, offer.source);
             }}

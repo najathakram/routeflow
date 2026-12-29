@@ -78,6 +78,7 @@ let near: Record<string, object[]>;
 let answers: Array<() => void>;
 let down: string; // a code whose lookup fails
 let noList: boolean;
+let lag: ((code: string) => number) | null; // a lookup answers by itself after so many ms
 beforeEach(() => {
   jest.clearAllMocks();
   window.localStorage.clear();
@@ -85,6 +86,7 @@ beforeEach(() => {
   answers = [];
   down = "DOWN";
   noList = false;
+  lag = null;
   mockCreateBill.mockImplementation((_bill, on) => on?.onSuccess?.({ id: "b1" }));
   mockGet.mockImplementation((url: string, opts?: { params?: { scanCode?: string } }) => {
     const code = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
@@ -92,13 +94,14 @@ beforeEach(() => {
       // the API takes 64
       return Promise.reject(new Error("no network"));
     if (!code) return Promise.resolve({ data: { data: near[opts?.params?.scanCode ?? ""] ?? [] } });
-    return new Promise((resolve, reject) =>
-      answers.push(() =>
-        FOUND[code]
+    return new Promise((resolve, reject) => {
+      const reply = () =>
+        FOUND[code] && code !== down
           ? resolve({ data: FOUND[code] })
-          : reject({ response: { status: code === down ? 500 : 404 } }),
-      ),
-    );
+          : reject({ response: { status: code === down ? 500 : 404 } });
+      if (lag) setTimeout(reply, lag(code));
+      else answers.push(reply);
+    });
   });
 });
 
@@ -658,6 +661,40 @@ describe("a scanner that sends no end key", () => {
     expect(box()).toHaveValue("");
   });
 
+  it("a failed lookup, then the same item scanned again: 1, the failed one stays and is named", async () => {
+    down = A;
+    await count(A);
+    down = "";
+    await wait(1_000);
+    await count(A);
+    expect(shown()).toEqual([COLA_1]);
+    expect(box()).toHaveValue(A);
+    expect(line()).toBe(`Added Acme Cola. ${A}: scan lookup failed. Press Enter to try again.`);
+  });
+
+  it("a failed lookup is named also while a later scan is looked up", async () => {
+    down = A;
+    await keys(A);
+    await wait(1_000);
+    await keys(B);
+    await wait(300);
+    await reply(1);
+    await wait(100);
+    expect(screen.getAllByText(`Not on the bill: ${A}`).length).toBeGreaterThan(0);
+  });
+
+  it("two of three codes scanned at once stay: both are named", async () => {
+    for (const code of ["999000111222", A, "888000111222"]) {
+      await wait(200);
+      await keys(code);
+    }
+    await wait(300);
+    await reply();
+    expect(
+      screen.getAllByText("Not on the bill: 999000111222, 888000111222").length,
+    ).toBeGreaterThan(0);
+  });
+
   it("no answer for a code behind another: no Enter for both together", async () => {
     down = A + A;
     await keys(A);
@@ -705,7 +742,7 @@ describe("a scanner that sends no end key", () => {
     expect(named()).toBeNull();
   });
 
-  it("the same, and the first question never answers", async () => {
+  it("the same, and the first question never answers: only its code is named", async () => {
     await keys(A);
     await wait(1_000);
     await keys(B);
@@ -714,8 +751,9 @@ describe("a scanner that sends no end key", () => {
     answers.shift();
     await reply();
     await wait(6_000);
-    expect(sent()).toEqual(["cola 1 x 41.25 pack 5", "crate 1 x 0.5"]);
-    expect(named()).toBeNull();
+    expect(sent()).toEqual(["crate 1 x 0.5"]);
+    expect(screen.getAllByText(`${A} was not added in time.`).length).toBeGreaterThan(0);
+    expect(screen.queryByText(new RegExp(`Not on the bill|${B}`))).toBeNull();
   });
 
   it("Enter while the question is out, the same code again, then Create: 2, none is named", async () => {
@@ -727,6 +765,82 @@ describe("a scanner that sends no end key", () => {
     create();
     await reply();
     expect(sent()).toEqual(["cola 2 x 41.25 pack 5"]);
+    expect(named()).toBeNull();
+  });
+
+  /** Scans one a second, 10 ms a key or in one piece. */
+  async function steady(codes: string[], piece = false) {
+    for (const code of codes) {
+      if (piece) put(box().value + code);
+      else await keys(code);
+      await wait(1_000 - (piece ? 0 : 10 * code.length));
+    }
+  }
+  const lookups = () => mockGet.mock.calls.filter(([url]) => /\/products\/barcode\//.test(url));
+
+  it.each([800, 2_000])("25 scans one a second, answers of %i ms: 25", async (ms) => {
+    lag = () => ms;
+    await steady(
+      Array.from({ length: 25 }, (_, i) => (i % 2 ? B : A)),
+      true,
+    );
+    await wait(3_000);
+    expect(shown()).toEqual(["Acme Cola | 13 | 5 | 41.2500", "Acme Crate | 12 |  | 0.5000"]);
+    expect(box()).toHaveValue("");
+    expect(lookups()).toHaveLength(25);
+  });
+
+  it("the same product 10 times, answers of 2 s: 10", async () => {
+    lag = () => 2_000;
+    await steady(Array(10).fill(A));
+    await wait(3_000);
+    expect(shown()).toEqual(["Acme Cola | 10 | 5 | 41.2500"]);
+    expect(lookups()).toHaveLength(10);
+  });
+
+  it("answers in the wrong order: every scan counts, in the order of the scans", async () => {
+    lag = (code) => (code === B ? 2_500 : 200);
+    await steady([B, A, A]);
+    await wait(3_000);
+    expect(shown()).toEqual([CRATE_1, COLA_2]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("an unknown code in the middle stays alone and is named", async () => {
+    lag = () => 1_500;
+    await steady([A, "999000111222", B, A]);
+    await wait(3_000);
+    expect(shown()).toEqual([COLA_2, CRATE_1]);
+    expect(box()).toHaveValue("999000111222");
+    expect(line()).toMatch(/999000111222 is not on the bill\. Press Enter to look it up\.$/);
+    expect(lookups()).toHaveLength(4);
+  });
+
+  it("a scan that comes while an older answer is due is not cut", async () => {
+    lag = () => 640; // the answer is there in the middle of the next scan
+    await steady([A, B]);
+    await wait(3_000);
+    expect(shown()).toEqual([COLA_1, CRATE_1]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("a lookup that never answers holds the next scans 6 seconds, then they count", async () => {
+    let first = true;
+    lag = () => (first ? ((first = false), 1e9) : 300);
+    await steady([A, B, B]);
+    await wait(6_000);
+    expect(shown()).toEqual(["Acme Crate | 2 |  | 0.5000"]);
+    expect(box()).toHaveValue(A);
+  });
+
+  it("Create while the last of three is open: all three are sent", async () => {
+    lag = () => 1_500;
+    await steady([A, B, A]);
+    fireEvent.blur(box());
+    create();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+    await wait(2_000);
+    expect(sent()).toEqual(["cola 2 x 41.25 pack 5", "crate 1 x 0.5"]);
     expect(named()).toBeNull();
   });
 
