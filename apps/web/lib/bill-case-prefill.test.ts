@@ -183,7 +183,7 @@ describe("boxCostOnPieces (W-3581)", () => {
   ])("%s", (_name, pack, linked, use) => {
     const note = boxCostOnPieces(row(pack), p, linked);
     expect(note).toMatchObject({ box: 12, pieces: pack ?? 1 });
-    expect(note?.use).toBe(use);
+    expect(note?.use && Number(note.use.toFixed(4))).toBe(use);
   });
 
   it.each([
@@ -193,7 +193,19 @@ describe("boxCostOnPieces (W-3581)", () => {
     ["an order's line", { ...row(), orderCost: true }, undefined],
     ["a line with its own unit", { ...row(), unitLabel: "lot" }, undefined],
     ["another figure", { ...row(), unitCost: "40.0000" }, undefined],
+    ["a cost the button set", { ...row(), boxCost: 4.7 }, undefined],
   ])("nothing for %s", (_name, line, linked) => {
     expect(boxCostOnPieces(line, p, linked)).toBeNull();
+  });
+
+  it.each([
+    ["12.53 beside a 48.00 box", "12.53", "48", null],
+    ["just under half the box price", "23.99", "48", null],
+    ["half the box price", "24", "48", 2],
+    ["a price entered per piece", "3.9", "5", 0.325],
+  ])("%s", (_name, averageCost, pricePerUnit, use) => {
+    const line = { ...row(), unitCost: Number(averageCost).toFixed(4) };
+    const note = boxCostOnPieces(line, { averageCost, unitsPerBox: 12, pricePerUnit }, undefined);
+    expect(note?.use ?? null).toEqual(use === null ? null : expect.closeTo(use, 6));
   });
 });

@@ -740,7 +740,8 @@ function EditLineItems({
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
                 if (from) return update(i, swapPrefill(product, from, row));
-                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
+                const filled = !row.touched || !!row.boxCost;
+                update(i, { ...linePrefillFor(product, row), filled });
               }}
             />
             {!row.productId && (
@@ -801,7 +802,6 @@ function EditLineItems({
                   : "Unit Cost ($)"}
             </label>
             <input
-              id={`vb-edit-cost-${i}`}
               type="number"
               // B469: no `min` — a negative cost is a legitimate discount/deposit
               // line (mirrors mobile scan-to-bill since #791); the server-side
