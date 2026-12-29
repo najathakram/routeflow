@@ -1,17 +1,20 @@
 import type { CountableLine } from "./line-counts";
-import { summarizeByProduct } from "./product-name-groups";
+import { findProductLines, nestProductLines, summarizeByProduct } from "./product-name-groups";
 import { parseProductLineNames, type FamilyProduct } from "./product-totals";
 
-type L = CountableLine & { p: FamilyProduct };
-const product = (name: string, over: Partial<FamilyProduct> = {}): FamilyProduct => ({
+type Sold = FamilyProduct & { isActive?: boolean; pricePerUnit?: string };
+type L = CountableLine & { p: Sold };
+const product = (name: string, over: Partial<Sold> = {}): Sold => ({
   id: name,
   name,
   parentProductId: null,
   parent: null,
+  isActive: true,
+  pricePerUnit: "10.00",
   ...over,
 });
 /** "row name: how many lines" for one line of each product, one piece each; [] = no list. */
-const rows = (picked: string[], ...products: Array<string | FamilyProduct>) =>
+const rows = (picked: string[], ...products: Array<string | Sold>) =>
   summarizeByProduct(
     products.map((p): L => ({
       qty: 1,
@@ -107,12 +110,145 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
   });
 });
 
+describe("findProductLines (W-2719)", () => {
+  const find = (names: Array<string | Sold>, picked: string[] = []) =>
+    findProductLines(
+      names.map((n) => (typeof n === "string" ? product(n) : n)),
+      picked,
+    ).map((l) => ({ names: l.names, products: l.products.length, sure: l.sure }));
+  const kits = ["Mango", "Lime", "Blue Ice", "Grape"].map((f) => `Acme Kit 30K ${f} 5-CT`);
+
+  it("finds names that start the same way, sure when they have one price and a number", () => {
+    expect(find(kits)).toEqual([{ names: ["Acme Kit 30K"], products: 4, sure: true }]);
+    const dearer = product(kits[3], { pricePerUnit: "12.00" });
+    expect(find([...kits.slice(0, 3), dearer])).toEqual([
+      { names: ["Acme Kit 30K"], products: 4, sure: false },
+    ]);
+    const same = product(kits[3], { pricePerUnit: "10" }); // the same amount typed another way
+    expect(find([...kits.slice(0, 3), same])[0].sure).toBe(true);
+    expect(find(["Rose", "Oud", "Musk"].map((f) => `Acme Scent - ${f}`))).toEqual([
+      { names: ["Acme Scent"], products: 3, sure: false },
+    ]);
+  });
+
+  it("each size has its own price: two rows of one price each are still sure", () => {
+    const tens = ["Mango", "Lime", "Grape"].map((f) =>
+      product(`Acme Kit 30K ${f} 10-CT`, { pricePerUnit: "18.00" }),
+    );
+    expect(find([...kits, ...tens])).toEqual([
+      { names: ["Acme Kit 30K"], products: 7, sure: true },
+    ]);
+  });
+
+  it("adds the words they all share, and a pack at the end is not a size to cut at", () => {
+    const drops = ["Mint", "Lime", "Grape"].map((f) => `Acme Drops 100MG-10CT JAR ${f}`);
+    expect(find(drops)).toEqual([
+      { names: ["Acme Drops 100MG-10CT JAR"], products: 3, sure: true },
+    ]);
+    const boxed = ["Mint", "Lime", "Grape"].map((f) => `Acme Gum 2g ${f} 15/Box`);
+    expect(find(boxed)).toEqual([{ names: ["Acme Gum 2g"], products: 3, sure: true }]);
+    const cased = boxed.map((n) => `${n} (10/Case)`);
+    expect(find(cased)).toEqual([{ names: ["Acme Gum 2g"], products: 3, sure: true }]);
+    const between = ["Mint", "Lime", "Grape"].map((f) => `Acme Gum 2g 30/Box ${f}`);
+    expect(find(between)).toEqual([{ names: ["Acme Gum 2g 30/Box"], products: 3, sure: true }]);
+  });
+
+  it("a barcode's dash is no flavor dash, and a joined number keeps its unit", () => {
+    const tabs = ["Mint", "Lime", "Grape"].map(
+      (f, i) => `Acme Tab 5MG X 5 TABLET ${f} UPC:- 85008092569${i}`,
+    );
+    expect(find(tabs)).toEqual([{ names: ["Acme Tab 5MG X 5 TABLET"], products: 3, sure: true }]);
+    const rolls = ["- 20 CTS Mint", "- 20 CTS Lime", "-20 CTS Grape"].map(
+      (f) => `Acme Fruit Roll 2G ${f}`,
+    );
+    rolls[2] = rolls[2].replace(" -20", "-20");
+    expect(find(rolls)).toEqual([
+      { names: ["Acme Fruit Roll 2G-20 CTS"], products: 3, sure: true },
+    ]);
+  });
+
+  it("one stray joins a group that is there already", () => {
+    const pods = ["- Mango", "- Lime", "Assorted"].map((f) => `Acme Fruit Pod 30K ${f}`);
+    expect(find(pods)).toEqual([{ names: ["Acme Fruit Pod 30K"], products: 3, sure: true }]);
+  });
+
+  it("one line holds a beginning and the longer one inside it, so the two never mix", () => {
+    expect(find(jars)).toEqual([
+      { names: ["Acme Jar 30ct 2g", "Acme Jar 30ct 2g Twin Roll"], products: 6, sure: true },
+    ]);
+    // the longer one is grouped already: its name still comes along, its products don't change
+    expect(find(jars.slice(0, 5))).toEqual([
+      { names: ["Acme Jar 30ct 2g", "Acme Jar 30ct 2g Twin Roll"], products: 3, sure: true },
+    ]);
+  });
+
+  it("a sure line is not hidden inside a whole brand", () => {
+    const scents = ["Rose", "Oud", "Musk"].map((f) => `Acme - ${f}`);
+    expect(find([...scents, ...kits])).toEqual([
+      { names: ["Acme", "Acme Kit 30K"], products: 7, sure: false },
+      { names: ["Acme Kit 30K"], products: 4, sure: true },
+    ]);
+  });
+
+  it.each<[string, Array<string | Sold>]>([
+    ["two names", kits.slice(0, 2)],
+    ["one name typed three ways", [kits[0], "ACME KIT 30K MANGO 5CT", "Acme Kit 30k Mango 5 ct"]],
+    ["names whose numbers all differ", ["3", "5", "10"].map((n) => `Acme Kit 30K Mango ${n}-CT`)],
+    ["inactive products", kits.map((n) => product(n, { isActive: false }))],
+    [
+      "products in a real family",
+      kits.map((n) => product(n, { parentProductId: "fam", parent: { name: "Acme Jar" } })),
+    ],
+    ["products that group by their dash", kits.map((n) => n.replace("30K ", "30K 5-CT - "))],
+    ["names that start with the number", ["5 Star Pad", "5 Alarm Sauce", "5 Point Tape"]],
+    ["nothing", []],
+  ])("finds nothing in %s", (_case, products) => {
+    expect(find(products)).toEqual([]);
+  });
+
+  it("shows what the invoice will show, and nothing new once it is picked", () => {
+    const catalog = [...kits, ...jars, "Acme Tray", "Acme Lighter Red"].map((n) => product(n));
+    const lines = findProductLines(catalog, []);
+    const names = lines.flatMap((l) => l.names);
+    for (const line of lines) {
+      const counted = rows(names, ...line.products).map((r) => Number(r.split(": ")[1]));
+      expect(counted.reduce((a, b) => a + b, 0)).toBe(line.products.length);
+      expect(Math.min(...counted)).toBeGreaterThan(1);
+    }
+    expect(findProductLines(catalog, names)).toEqual([]);
+  });
+
+  it("reads 10,000 products in a moment", () => {
+    const catalog = Array.from({ length: 10_000 }, (_, i) =>
+      product(`Acme Model${i % 700} Kit 30K Flavor${String.fromCharCode(97 + (i % 26))} ${i} 5-CT`),
+    );
+    const start = Date.now();
+    findProductLines(catalog, []);
+    expect(Date.now() - start).toBeLessThan(10_000);
+  });
+});
+
 describe("the picked beginnings as they are stored (W-2719)", () => {
   it("never saved or unreadable is none; texts are trimmed, blanks and repeats dropped", () => {
     for (const raw of [null, undefined, "", "{", "{}", '"Acme"'])
       expect(parseProductLineNames(raw)).toEqual([]);
     expect(parseProductLineNames('[" Acme Kit 30K ","Acme Kit 30K",""," ",3,null]')).toEqual([
       "Acme Kit 30K",
+    ]);
+  });
+
+  it("lists a beginning with the longer ones inside it", () => {
+    const stored = [
+      "Acme Jar 2g Twin",
+      "Acme Pod 5K",
+      "Acme Jar 2g",
+      "Acme Jar 2gs",
+      "ACME JAR 2G",
+    ];
+    expect(nestProductLines(stored)).toEqual([
+      ["Acme Jar 2g", "ACME JAR 2G", "Acme Jar 2g Twin"],
+      ["Acme Jar 2gs"],
+      ["Acme Pod 5K"],
     ]);
   });
 });

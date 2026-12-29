@@ -3,8 +3,13 @@
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import type { ProductTotalsPlace } from "@routeflow/pricing";
-import { useInvoiceSettings, useUpdateInvoiceSettings } from "@/lib/api/invoices";
+import {
+  useInvoiceSettings,
+  useUpdateInvoiceSettings,
+  type InvoiceSettingsUpdate,
+} from "@/lib/api/invoices";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { ProductLinesPicker } from "./ProductLinesPicker";
 import { SettingsCardLoadState } from "./SettingsCardLoadState";
 
 /** Screens first; the paper ones reach the business's customers, so they sit apart. */
@@ -33,30 +38,37 @@ export function ProductTotalsCard() {
     saving?.productTotalsOn === place ||
     (saving?.productTotalsOff !== place && !!settings.data?.productTotalsPlaces?.includes(place));
 
-  const tick = (place: ProductTotalsPlace, on: boolean) => {
+  const save = (
+    change: InvoiceSettingsUpdate,
+    saved = "Total by product saved",
+    failed = "Couldn't save Total by product",
+  ) => {
     if (update.isPending) return;
-    update.mutate(on ? { productTotalsOn: place } : { productTotalsOff: place }, {
-      onSuccess: () => toast({ variant: "success", title: "Total by product saved" }),
-      onError: (err) =>
-        ownedErrorToast(toast, err, () => ({
-          variant: "error",
-          title: "Couldn't save Total by product",
-        })),
+    update.mutate(change, {
+      onSuccess: () => toast({ variant: "success", title: saved }),
+      onError: (err) => ownedErrorToast(toast, err, () => ({ variant: "error", title: failed })),
     });
   };
 
-  const box = ([place, label]: [ProductTotalsPlace, string]) => (
-    <label key={place} className="flex min-h-[44px] items-center gap-3 text-sm text-navy">
+  const box = (label: string, on: boolean, tick: (on: boolean) => void, note?: string) => (
+    <label key={label} className="flex min-h-[44px] items-center gap-3 text-sm text-navy">
       <input
         type="checkbox"
-        checked={ticked(place)}
+        checked={on}
         aria-disabled={update.isPending} // not `disabled`: that drops the keyboard focus
-        onChange={(e) => tick(place, e.target.checked)}
-        className="h-4 w-4 rounded border-surface-border aria-disabled:opacity-60"
+        onChange={(e) => !update.isPending && tick(e.target.checked)}
+        className="h-4 w-4 shrink-0 rounded border-surface-border aria-disabled:opacity-60"
       />
-      {label}
+      <span className="min-w-0 break-words">
+        {label}
+        {note && <span className="block text-xs text-navy/70"> {note}</span>}
+      </span>
     </label>
   );
+  const placeBox = ([place, label]: [ProductTotalsPlace, string]) =>
+    box(label, ticked(place), (on) =>
+      save(on ? { productTotalsOn: place } : { productTotalsOff: place }),
+    );
 
   return (
     <SettingsCardLoadState
@@ -70,7 +82,7 @@ export function ProductTotalsCard() {
       <p className="text-xs text-navy/70">Adds up every flavor of a product under the lines.</p>
       <fieldset>
         <legend className="mt-3 text-sm font-medium text-navy">Show it on</legend>
-        {PLACES.map(box)}
+        {PLACES.map(placeBox)}
       </fieldset>
       <fieldset aria-describedby="product-totals-printed-note" className="mt-3">
         <legend className="text-sm font-medium text-navy">Printed</legend>
@@ -78,8 +90,14 @@ export function ProductTotalsCard() {
           Your customers see these. Older invoice PDFs show the list too when downloaded, printed or
           sent again.
         </p>
-        {PRINTED.map(box)}
+        {PRINTED.map(placeBox)}
       </fieldset>
+      <ProductLinesPicker
+        picked={settings.data?.productLineNames ?? []}
+        saving={saving}
+        save={save}
+        box={box}
+      />
     </SettingsCardLoadState>
   );
 }

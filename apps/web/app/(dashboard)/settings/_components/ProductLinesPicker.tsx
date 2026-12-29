@@ -1,0 +1,125 @@
+"use client";
+
+import * as React from "react";
+import { Button } from "@routeflow/ui/web";
+import { findProductLines, nestProductLines, type FamilyProduct } from "@routeflow/pricing";
+import { useCatalogWhenOpen } from "@/lib/api/catalog-when-open";
+import type { InvoiceSettingsUpdate } from "@/lib/api/invoices";
+
+/**
+ * W-2719: RouteFlow finds the beginnings product names share, the business adds them in one tap, and
+ * "Total by product" adds up by them. The whole catalog is read only after the button is pressed.
+ */
+export function ProductLinesPicker({
+  picked,
+  saving,
+  save,
+  box,
+}: {
+  picked: string[];
+  /** What the card is saving now. */
+  saving?: InvoiceSettingsUpdate;
+  save: (change: InvoiceSettingsUpdate, saved: string, failed: string) => void;
+  box: (label: string, on: boolean, tick: (on: boolean) => void, note?: string) => React.ReactNode;
+}) {
+  const [asked, setAsked] = React.useState(false);
+  const catalog = useCatalogWhenOpen(asked, { isActive: true });
+  const [ticks, setTicks] = React.useState<Record<string, boolean>>({});
+  const heading = React.useRef<HTMLHeadingElement>(null);
+  const pressed = React.useRef(false);
+  const products = catalog.data?.data;
+  const found = React.useMemo(
+    () => findProductLines<FamilyProduct>(products ?? [], picked),
+    [products, picked],
+  );
+  const lines = found.map((line) => ({ ...line, on: ticks[line.names[0]] ?? line.sure }));
+  const chosen = lines.filter((line) => line.on);
+  const unsure = lines.filter((line) => !line.sure);
+
+  const change = (names: InvoiceSettingsUpdate) => {
+    pressed.current = true;
+    save(names, "Product lines saved", "Couldn't save the product lines");
+  };
+  React.useEffect(() => {
+    // the row or button that was pressed is gone: keep the keyboard here
+    if (pressed.current && document.activeElement === document.body) heading.current?.focus();
+  }, [picked]);
+
+  const offer = ({ names: [name], products: inLine, on }: (typeof lines)[number]) => (
+    <div key={name}>
+      {box(name, on, (tick) => setTicks({ ...ticks, [name]: tick }), `${inLine.length} products`)}
+      <details className="ml-7 text-xs text-navy/70">
+        <summary className="cursor-pointer py-1">
+          Show products<span className="sr-only"> of {name}</span>
+        </summary>
+        {inLine.map((p) => (
+          <p key={p.id} className="break-words py-0.5">
+            {p.name}
+          </p>
+        ))}
+      </details>
+    </div>
+  );
+
+  return (
+    <section aria-labelledby="product-lines" className="mt-4 border-t border-surface-border pt-4">
+      <h4 id="product-lines" ref={heading} tabIndex={-1} className="text-sm font-medium text-navy">
+        Product lines
+      </h4>
+      <p className="mb-3 text-xs text-navy/70">
+        Adds up products whose names start the same way, like every flavor of Acme Kit 30K.
+      </p>
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-disabled={catalog.isFetching}
+        onClick={() => (asked ? !catalog.isFetching && catalog.refetch() : setAsked(true))}
+      >
+        Find product lines
+      </Button>
+      <p role="status" className="mt-2 text-xs text-navy/70">
+        {catalog.isFetching
+          ? "Reading your products…"
+          : catalog.isError
+            ? "Couldn't read your products."
+            : products && !lines.length && "No new product lines found."}
+      </p>
+      {lines.filter((line) => line.sure).map(offer)}
+      {unsure.length > 0 && (
+        <fieldset aria-describedby="product-lines-check" className="mt-3">
+          <legend className="text-sm font-medium text-navy">Check these first</legend>
+          <p id="product-lines-check" className="text-xs text-navy/70">
+            Their prices differ, or the name has no size.
+          </p>
+          {unsure.map(offer)}
+        </fieldset>
+      )}
+      {lines.length > 0 && (
+        <Button
+          size="sm"
+          className="mt-3 aria-disabled:opacity-50"
+          aria-disabled={!!saving || !chosen.length}
+          onClick={() =>
+            chosen.length &&
+            change({ productLinesOn: [...new Set(chosen.flatMap((line) => line.names))] })
+          }
+        >
+          {`Add ${chosen.length} product ${chosen.length === 1 ? "line" : "lines"}`}
+        </Button>
+      )}
+      {picked.length > 0 && (
+        <fieldset className="mt-3">
+          <legend className="text-sm font-medium text-navy">Added</legend>
+          {nestProductLines(picked).map(([name, ...inside]) =>
+            box(
+              name,
+              !saving?.productLinesOff?.includes(name),
+              () => change({ productLinesOff: [name, ...inside] }),
+              inside.join(", "),
+            ),
+          )}
+        </fieldset>
+      )}
+    </section>
+  );
+}

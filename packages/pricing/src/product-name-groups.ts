@@ -20,10 +20,17 @@ const KIND = /^(?:kit|pod|battery|batterie|device|refill|cartridge|charger|jar|b
 /** A unit `wordsOf` leaves apart from its number ("5 qt"). */
 const LOOSE_UNIT =
   /^(?:mm|cm|qt|quart|gal|gallon|liter|litre|pt|pint|yd|yard|inch|inche|feet|foot)s?$/;
+const isUnit = (word: string): boolean => UNIT.test(word) || LOOSE_UNIT.test(word);
+/** Packs at the very end ("15/Box (10/Case)") are no size to cut at. */
+const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
 
 const BARE_NUMBER = /^[\p{N}.,]+$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g, " ").trim();
+
+const keyOf = (text: string): string => wordsOf(tidy(text)).join(" ");
+/** A name's group; `start` is its text before the flavor. */
+type Stem = LineFamily & { start: string };
 
 /** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, ".5" is "0.5", 6" is not 6', "X+" is not "X". */
 const wordsOf = (text: string): string[] =>
@@ -39,7 +46,7 @@ const wordsOf = (text: string): string[] =>
  * What a name says before its flavor, plus any size ("1 qt") or version the flavor holds. Only with a dash,
  * and only when two plain words and a size or model number come before it: in doubt, no group.
  */
-function nameStem(name: string): LineFamily | null {
+function nameStem(name: string): Stem | null {
   const clean = tidy(name);
   const dash = LAST_DASH.exec(clean);
   if (!dash) return null;
@@ -52,25 +59,27 @@ function nameStem(name: string): LineFamily | null {
     (w, i, all) => hasNumber(w) || VERSION.test(w) || BARE_NUMBER.test(all[i - 1] ?? ""),
   );
   return {
+    start: text,
     key: [...stem, ...more].join(" "),
     name: [text, ...more.map((w) => w.toUpperCase())].join(" "),
   };
 }
 
 /** The longest picked beginning a name starts with, word for word. Sizes, versions and kinds stay in the key. */
-function pickedStem(name: string, picked: ReadonlySet<string>): LineFamily | null {
+function pickedStem(raw: string, picked: Pick<Set<string>, "has">): Stem | null {
+  const name = tidy(raw);
   const all = wordsOf(name);
   for (const { index } of [...name.matchAll(/\s|$/g)].reverse()) {
     const text = name.slice(0, index).replace(/[\s,:;|\-–—\uFFFD]+$/, "");
     const start = wordsOf(text);
     const key = start.join(" ");
     if (!picked.has(key) || !`${all.join(" ")} `.startsWith(`${key} `)) continue;
-    const isUnit = (w: string) => UNIT.test(w) || LOOSE_UNIT.test(w);
     const more = all.slice(start.length).filter((w, i, rest) => {
       if (hasNumber(w) || VERSION.test(w) || KIND.test(w)) return true;
       return i ? BARE_NUMBER.test(rest[i - 1]) : BARE_NUMBER.test(start.at(-1)!) && isUnit(w);
     });
     return {
+      start: text,
       key: [key, ...more].join(" "),
       name: [text, ...more.map((w) => w.toUpperCase())].join(" "),
     };
@@ -89,7 +98,16 @@ export function summarizeByProduct<L extends CountableLine>(
   productOf: (line: L) => FamilyProduct | null | undefined,
   picked: ReadonlyArray<string> = [],
 ): FamilyRow[] {
-  const beginnings = new Set(picked.map((text) => wordsOf(tidy(text)).join(" ")));
+  return summarizeByFamily(lines, familyByName(lines, productOf, picked));
+}
+
+/** The family each line counts under, by the rule above. */
+function familyByName<L>(
+  lines: ReadonlyArray<L>,
+  productOf: (line: L) => FamilyProduct | null | undefined,
+  picked: ReadonlyArray<string>,
+): (line: L) => LineFamily | null | undefined {
+  const beginnings = new Set(picked.map(keyOf));
   const undashed: string[] = []; // product ids
   const stems = new Map<string, LineFamily>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
@@ -122,7 +140,7 @@ export function summarizeByProduct<L extends CountableLine>(
     stems.set(id, stem);
     groups.set(stem.key, (groups.get(stem.key) ?? new Set()).add(id));
   }
-  return summarizeByFamily(lines, (line) => {
+  return (line) => {
     const p = productOf(line);
     if (p === null) return null;
     const own = productFamily(p);
@@ -132,5 +150,99 @@ export function summarizeByProduct<L extends CountableLine>(
     if (family) return family;
     const size = groups.get(stem.key)?.size ?? 0;
     return size > 1 ? { ...stem, key: `name:${stem.key}` } : own;
+  };
+}
+
+/** The text before the last dash, else up to the last number with a flavor behind it. */
+function cutAt(name: string): string {
+  const dash = LAST_DASH.exec(name);
+  if (dash) return name.slice(0, dash.index);
+  const parts = name.replace(LAST_PACK, "").split(" ");
+  const isFlavor = (w: string) => !hasNumber(w) && !isUnit(w) && !VERSION.test(w) && !KIND.test(w);
+  let n = parts.length - 1;
+  while (n > 0 && !wordsOf(parts[n]).some(isFlavor)) n--;
+  while (n > 0 && !hasNumber(parts[n - 1])) n--;
+  if (n > 0 && BARE_NUMBER.test(wordsOf(parts[n - 1]).at(-1)!) && isUnit(parts[n].toLowerCase()))
+    n++;
+  return parts.slice(0, n).join(" ");
+}
+
+/**
+ * W-2719: the beginnings worth picking in a whole catalog, the biggest first: three or more names that start
+ * the same way, or one that belongs to a group already there. `names`: the beginning and every longer one
+ * inside it, picked and removed together. `sure`: one price in each row, and a number in the beginning.
+ */
+export function findProductLines<
+  P extends FamilyProduct & { isActive?: boolean; pricePerUnit?: unknown },
+>(catalog: ReadonlyArray<P>, picked: ReadonlyArray<string>) {
+  const active = catalog.filter((p) => p.isActive !== false);
+  const unlinked = active.filter((p) => !p.parentProductId);
+  const now = familyByName(active, (p) => p, picked);
+  const isGrouped = (p: P) => now(p)!.key !== p.id;
+  const heads = new Map<string, string>(); // the beginnings of the groups there already
+  for (const p of unlinked) {
+    const stem = isGrouped(p) && nameStem(p.name);
+    if (stem) heads.set(keyOf(stem.start), stem.start);
+  }
+
+  const rows = new Map<string, Array<{ p: P; key: string; start?: string }>>();
+  for (const p of unlinked) {
+    const dashed = nameStem(p.name);
+    const cut =
+      !dashed && !isGrouped(p)
+        ? (pickedStem(p.name, heads) ?? pickedStem(p.name, new Set([keyOf(cutAt(tidy(p.name)))])))
+        : null;
+    const key = keyOf(p.name);
+    const row = isGrouped(p) ? now(p)!.key : `name:${(cut ?? dashed)?.key ?? key}`;
+    if (!rows.has(row)) rows.set(row, []);
+    rows.get(row)!.push({ p, key, start: cut?.start });
+  }
+  const found = new Map<string, string>();
+  for (const members of rows.values()) {
+    let [start] = members.flatMap((m) => m.start ?? []).sort((a, b) => a.length - b.length);
+    const joins = members.some((m) => isGrouped(m.p));
+    if (!start || (!joins && new Set(members.map((m) => m.key)).size < 3)) continue;
+    if (!joins && !members.some((m) => LAST_DASH.test(tidy(m.p.name)))) {
+      const all = members.map((m) => m.key.split(" ")); // the words they all share come along
+      let n = wordsOf(start).length;
+      while (all.every((w) => w[n] && w[n] === all[0][n] && !hasNumber(w[n]))) n++;
+      start =
+        pickedStem(members[0].p.name, new Set([all[0].slice(0, n).join(" ")]))?.start ?? start;
+    }
+    // a beginning has a plain word, and fits the setting
+    if (start.length <= 200 && /(?<!\S)\p{L}{2,}(?!\S)/u.test(keyOf(start)))
+      found.set(keyOf(start), start);
+  }
+
+  const known = [...new Map([...heads, ...found])];
+  const then = familyByName(active, (p) => p, [...picked, ...known.map(([, text]) => text)]);
+  const fresh = unlinked
+    .filter((p) => !isGrouped(p) && then(p)!.key !== p.id)
+    .map((p) => ({ key: keyOf(p.name), row: then(p)!.key }));
+  const isUnder = (key: string, start: string) => `${key} `.startsWith(`${start} `);
+  const lines = [...found].map(([key, start]) => {
+    const prices = new Map<string, Set<number>>(); // by row this line makes or adds to
+    for (const p of fresh) if (isUnder(p.key, key)) prices.set(p.row, new Set());
+    const products = unlinked.filter((p) => prices.get(then(p)!.key)?.add(Number(p.pricePerUnit)));
+    const inside = known.filter(([k]) => k !== key && isUnder(k, key)).map(([, text]) => text);
+    const sure = hasNumber(key) && [...prices.values()].every((each) => each.size === 1);
+    return { names: [start, ...inside], products, sure };
   });
+  return lines
+    .filter((a) => a.products.length > 1)
+    .filter(
+      (a) => !lines.some((b) => b !== a && b.names.includes(a.names[0]) && (b.sure || !a.sure)),
+    )
+    .sort((a, b) => b.products.length - a.products.length);
+}
+
+/** The picked beginnings as the lines they make: each with the longer ones inside it, by name. */
+export function nestProductLines(names: ReadonlyArray<string>): string[][] {
+  const lines: string[][] = [];
+  for (const name of [...names].sort((a, b) => keyOf(a).length - keyOf(b).length)) {
+    const outer = lines.find(([first]) => `${keyOf(name)} `.startsWith(`${keyOf(first)} `));
+    if (outer) outer.push(name);
+    else lines.push([name]);
+  }
+  return lines.sort((a, b) => a[0].localeCompare(b[0]));
 }

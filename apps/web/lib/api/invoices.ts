@@ -1479,6 +1479,9 @@ export type InvoiceSettings = InvoiceSettingsDto;
 export type InvoiceSettingsUpdate = Partial<InvoiceSettings> & {
   productTotalsOn?: ProductTotalsPlace;
   productTotalsOff?: ProductTotalsPlace;
+  /** W-2719: product lines to add or take off, the rest of the stored list as it stands. */
+  productLinesOn?: string[];
+  productLinesOff?: string[];
 };
 
 export function useInvoiceSettings() {
