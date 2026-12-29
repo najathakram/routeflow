@@ -389,5 +389,199 @@ describeDb(
         expect(await state(inv.id)).toEqual({ status: InvoiceStatus.VOID, payments: 0 });
       }, 30_000);
     });
+
+    // W-3479: a file's row never lands on, or settles, another customer's invoice.
+    describe("W-3479 the right customer", () => {
+      const DAY = new Date("2026-09-15T00:00:00Z");
+      const addCustomer = async (tenantId: string, businessName: string, deletedAt?: Date) => {
+        const username = `c_${randomUUID().slice(0, 12)}`;
+        const user = await prisma.user.create({
+          data: { email: `${username}@example.invalid`, username, role: "CUSTOMER", tenantId },
+        });
+        return prisma.customer.create({
+          data: { userId: user.id, businessName, contactName: "QA", tenantId, deletedAt },
+        });
+      };
+      /** A stored, sent invoice dated 2026-09-15. */
+      const stored = (tenantId: string, customerId: string, invoiceNumber: string, total: number) =>
+        prisma.invoice.create({
+          data: {
+            tenantId,
+            customerId,
+            invoiceNumber,
+            status: InvoiceStatus.SENT,
+            subtotal: total,
+            taxAmount: 0,
+            total,
+            issueDate: DAY,
+          },
+        });
+      const file = (number: string, name: string, total: string, status = "Paid", key = "Number") =>
+        `Invoice ${key},Customer Name,Invoice Date,Total,Invoice Status\n${number},${name},2026-09-15,${total},${status}\n`;
+      const payments = (tenantId: string, csv: string) =>
+        tenantCtx.run(tenantId, () =>
+          importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
+        );
+      const invoicesOf = async (tenantId: string) =>
+        (
+          await prisma.invoice.findMany({
+            where: { tenantId },
+            include: { customer: true },
+            orderBy: { invoiceNumber: "asc" },
+          })
+        ).map((i) => `${i.invoiceNumber} ${i.customer.businessName} ${i.total} ${i.status}`);
+      const customerCount = (tenantId: string) => prisma.customer.count({ where: { tenantId } });
+
+      it("a name that is only part of another customer's name makes its own customer, once", async () => {
+        const { tenantId } = await seed("short-new");
+        await addCustomer(tenantId, "Acme Deli Downtown");
+        const csv = file("INV-1", "Acme Deli", "1200.00", "Sent");
+        const first = await importInvoices(tenantId, csv);
+        expect(await invoicesOf(tenantId)).toEqual(["INV-1 Acme Deli 1200 SENT"]);
+        expect(first.errors).toEqual([]);
+        expect(first.customersCreated).toEqual(["Acme Deli"]);
+
+        const again = await importInvoices(tenantId, csv);
+        expect(again).toMatchObject({ imported: 0, updated: 0, errors: [] });
+        expect(await customerCount(tenantId)).toBe(3);
+      }, 30_000);
+
+      it("a number that is another customer's invoice is reported and left alone; no customer is made", async () => {
+        const { tenantId } = await seed("number-taken");
+        const deli = await addCustomer(tenantId, "Acme Deli");
+        await stored(tenantId, deli.id, "INV-1201", 640);
+        const r = await importInvoices(tenantId, file("INV-1201", "Acme Market", "80.00"));
+        expect(await invoicesOf(tenantId)).toEqual(["INV-1201 Acme Deli 640 SENT"]);
+        expect(r).toMatchObject({ imported: 0, updated: 0, skipped: 1, customersCreated: [] });
+        expect(r.errors).toEqual([expect.stringMatching(/INV-1201.*Acme Deli.*Acme Market/)]);
+        expect(await customerCount(tenantId)).toBe(2);
+      }, 30_000);
+
+      it.each([
+        ["renamed in RouteFlow, same total and date", "Acme Old Name", "640.00"],
+        ["same name in another case with extra blanks, other total", "ACME   deli", "600.00"],
+      ])(
+        "still updated: %s",
+        async (_why, name, total) => {
+          const { tenantId } = await seed("same-paper");
+          const deli = await addCustomer(tenantId, "Acme Deli");
+          await stored(tenantId, deli.id, "INV-1201", 640);
+          const r = await importInvoices(tenantId, file("INV-1201", name, total));
+          expect(r).toMatchObject({ updated: 1, errors: [] });
+          expect(await invoicesOf(tenantId)).toEqual(["INV-1201 Acme Deli 640 PAID"]);
+          expect(await customerCount(tenantId)).toBe(2);
+        },
+        30_000,
+      );
+
+      it.each(["Number", "ID"])(
+        "an old file with a short name, imported again by Invoice %s: no new customer or invoice",
+        async (key) => {
+          const { tenantId } = await seed(`short-old-${key}`);
+          const downtown = await addCustomer(tenantId, "Acme Deli Downtown");
+          await addCustomer(tenantId, "Acme Deli");
+          const inv = await stored(tenantId, downtown.id, "INV-7", 1200);
+          if (key === "ID")
+            await prisma.importExternalRef.create({
+              data: {
+                tenantId,
+                entityType: "INVOICE",
+                entityId: inv.id,
+                externalSource: "import",
+                externalId: "INV-7",
+              },
+            });
+          const r = await importInvoices(
+            tenantId,
+            file("INV-7", "Acme Deli", "1200.00", "Paid", key),
+          );
+          expect(r).toMatchObject({ imported: 0, updated: 1, errors: [] });
+          expect(await invoicesOf(tenantId)).toEqual(["INV-7 Acme Deli Downtown 1200 PAID"]);
+          expect(await customerCount(tenantId)).toBe(3);
+        },
+        30_000,
+      );
+
+      it.each(["Number", "ID"])(
+        "the same Paid file twice by Invoice %s: the second run adds nothing and changes no amount",
+        async (key) => {
+          const { tenantId } = await seed(`twice-${key}`);
+          await addCustomer(tenantId, "Acme Deli Downtown");
+          const csv = file("INV-9", "Acme Deli", "75.50", "Paid", key);
+          const state = async () => ({
+            invoices: await invoicesOf(tenantId),
+            customers: await customerCount(tenantId),
+            payments: (await prisma.invoicePayment.findMany({ where: { tenantId } })).map((p) =>
+              Number(p.amount),
+            ),
+          });
+          expect((await importInvoices(tenantId, csv)).imported).toBe(1);
+          const before = await state();
+          expect(before).toMatchObject({ customers: 3, payments: [75.5] });
+          expect(await importInvoices(tenantId, csv)).toMatchObject({
+            imported: 0,
+            updated: 0,
+            errors: [],
+          });
+          expect(await state()).toEqual(before);
+        },
+        30_000,
+      );
+
+      it("a deleted customer of the same name is not used", async () => {
+        const { tenantId } = await seed("deleted");
+        const gone = await addCustomer(tenantId, "Acme Deli", new Date());
+        const r = await importInvoices(tenantId, file("INV-1", "Acme Deli", "50.00", "Sent"));
+        expect(await prisma.invoice.count({ where: { customerId: gone.id } })).toBe(0);
+        expect(r).toMatchObject({ imported: 1, errors: [], customersCreated: ["Acme Deli"] });
+      }, 30_000);
+
+      it("a stored name with odd blanks is found; two customers of the same name report the row", async () => {
+        const { tenantId } = await seed("two-equal");
+        await addCustomer(tenantId, " acme  DELI ");
+        const one = await importInvoices(tenantId, file("INV-1", "Acme Deli", "50.00", "Sent"));
+        expect(one).toMatchObject({ imported: 1, errors: [] });
+
+        await addCustomer(tenantId, "Acme Deli");
+        const two = await importInvoices(tenantId, file("INV-2", "Acme Deli", "60.00", "Sent"));
+        expect(two).toMatchObject({ imported: 0, skipped: 1, customersCreated: [] });
+        expect(two.errors).toEqual([expect.stringMatching(/INV-2.*2 customers.*Acme Deli/)]);
+        expect(await prisma.invoice.count({ where: { tenantId } })).toBe(1);
+      }, 30_000);
+
+      it.each([
+        ["another customer", "Customer Name", "Acme Market", "80.00", 0],
+        [
+          "another customer, equal amount, other invoice date",
+          "Customer Name,Invoice Date",
+          "Acme Market,2026-08-01",
+          "640.00",
+          0,
+        ],
+        ["the renamed customer's whole invoice", "Customer Name", "Acme Old Name", "640.00", 1],
+        ["the same name in another case", "Customer Name", "ACME  deli", "80.00", 1],
+        ["no customer column", "Notes", "x", "80.00", 1],
+      ])(
+        "payments file: %s",
+        async (_why, column, cell, amount, written) => {
+          const { tenantId } = await seed("pay");
+          const deli = await addCustomer(tenantId, "Acme Deli");
+          const inv = await stored(tenantId, deli.id, "INV-1201", 640);
+          const r = await payments(
+            tenantId,
+            `Invoice Number,Amount,Mode,Date,${column}\nINV-1201,${amount},Cash,2026-09-20,${cell}\n`,
+          );
+          expect(await prisma.invoicePayment.count({ where: { invoiceId: inv.id } })).toBe(written);
+          expect({ imported: r.imported, skipped: r.skipped }).toEqual({
+            imported: written,
+            skipped: 1 - written,
+          });
+          expect(r.errors).toEqual(
+            written ? [] : [expect.stringMatching(/INV-1201.*Acme Deli.*Acme Market/)],
+          );
+        },
+        30_000,
+      );
+    });
   },
 );

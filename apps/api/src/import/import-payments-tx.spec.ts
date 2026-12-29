@@ -116,7 +116,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
       writes.push({ op: "invoiceCreate", tx: currentTx, invoiceId: "inv-new" });
       return { id: "inv-new" };
     });
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
   });
 
   /** Every payment write ran in a tx that also wrote THAT invoice's row (update or create). */
@@ -139,10 +139,13 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
   });
 
   it("importInvoices: a numberless RE-import that flips to PAID updates the invoice and adds its payment in one tx", async () => {
-    externalRefs.findLocalId.mockResolvedValueOnce(null).mockResolvedValueOnce("inv-prior");
+    externalRefs.findLocalId.mockImplementation(async (_type, _source, ref) =>
+      ref === "zoho-77" ? "inv-prior" : null,
+    );
     prisma.invoice.findFirst.mockResolvedValue({
       id: "inv-prior",
       customerId: "cust-1",
+      customer: { id: "cust-1", businessName: "Acme Corp" },
       total: 100,
       status: InvoiceStatus.SENT,
       dueDate: null,

@@ -133,7 +133,7 @@ describe("#2190 invoice importer: a bad money cell refuses the file, never impor
       return { id: "inv-new", invoiceNumber: a.data.invoiceNumber };
     });
     prisma.invoicePayment.create.mockResolvedValue({ id: "pay-1" });
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
   });
 
   const run = (text: string) => service.importInvoices(Buffer.from(text), "user-1", TEST_RECORDER);

@@ -117,7 +117,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       writes.push({ op: "invoiceCreate", tx: currentTx, invoiceId: "inv-new" });
       return { id: "inv-new" };
     });
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
   });
 
   const numberless = (status = "Paid", balance = "0") =>
@@ -130,6 +130,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
     id: "inv-prior",
     invoiceNumber: "INV-8801",
     customerId: "cust-1",
+    customer: { id: "cust-1", businessName: "Acme Corp" },
     total: 100,
     status,
     dueDate: null,
@@ -139,7 +140,9 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
 
   describe("numberless re-import (Invoice ID)", () => {
     beforeEach(() => {
-      externalRefs.findLocalId.mockResolvedValueOnce(null).mockResolvedValueOnce("inv-prior");
+      externalRefs.findLocalId.mockImplementation(async (_type, _source, ref) =>
+        ref === "zoho-77" ? "inv-prior" : null,
+      );
       prisma.invoicePayment.findFirst.mockResolvedValue(null);
     });
 
@@ -318,7 +321,9 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
     });
 
     it("numberless branch: an order-linked flip locks Order before Invoice", async () => {
-      externalRefs.findLocalId.mockResolvedValueOnce(null).mockResolvedValueOnce("inv-prior");
+      externalRefs.findLocalId.mockImplementation(async (_type, _source, ref) =>
+        ref === "zoho-77" ? "inv-prior" : null,
+      );
       prisma.invoice.findFirst.mockResolvedValue(linked(InvoiceStatus.SENT, "ord-1"));
       const r = await service.importInvoices(
         Buffer.from(numberless("Written Off")),

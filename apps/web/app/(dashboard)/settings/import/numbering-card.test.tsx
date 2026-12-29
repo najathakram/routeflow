@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen, within } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
 import SettingsImportPage from "./page";
 
 // This card has no `next/navigation` dependency, unlike other settings pages —
@@ -145,5 +146,33 @@ describe("SettingsImportPage — NumberingCard (B861)", () => {
     expect(save).toBeDisabled();
     await user.click(save);
     expect(mockUpdateMutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("SettingsImportPage: the invoice import's result (W-3479)", () => {
+  it("names the customers it made and shows a skipped row in full", async () => {
+    const skipped =
+      "INV-1201 skipped: this number is already on an invoice for Acme Deli, not Acme Market.";
+    jest.mocked(apiClient.post).mockResolvedValueOnce({
+      data: {
+        imported: 1,
+        updated: 0,
+        skipped: 1,
+        errors: [skipped],
+        customersCreated: ["Acme Bakery"],
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsImportPage />);
+    const button = await screen.findByRole("button", { name: "Import Invoices" });
+    await user.upload(
+      button.parentElement!.querySelector<HTMLInputElement>('input[type="file"]')!,
+      new File(["x"], "invoices.csv", { type: "text/csv" }),
+    );
+    await user.click(button);
+
+    expect(await screen.findByText("New customers: Acme Bakery")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "1 error during import" }));
+    expect(screen.getByText(new RegExp(skipped))).not.toHaveClass("truncate");
   });
 });

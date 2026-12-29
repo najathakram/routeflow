@@ -211,7 +211,7 @@ describe("ImportService — import robustness (F17)", () => {
 
   describe("REG-B98 — comma-thousands and currency-symbol money parsing", () => {
     it("REG-B98 (T-B98): importInvoices stores comma/currency money cent-exact across total/subtotal/discount/shipping/line unitPrice", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       const csv =
         "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,SubTotal,Entity Discount Amount,Shipping Charge,Item Name,Quantity,Item Price,Item Total\n" +
@@ -236,7 +236,7 @@ describe("ImportService — import robustness (F17)", () => {
     });
 
     it("REG-B98 (T-B98): a comma/currency Discount Amount is read cent-exact and applied once on the invoice, never on the line", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       // No "Item Total" column, so the line subtotal must come from the
       // `qty * unitPrice - itemDiscount` fallback — the only path that reads
@@ -478,7 +478,7 @@ describe("ImportService — import robustness (F17)", () => {
     });
 
     it("REG-B98 (T-B98): a comma/currency Balance Due drives PAID vs PARTIAL, and an absent Balance Due still falls back to the Zoho status label", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       const csv =
         "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
@@ -504,7 +504,7 @@ describe("ImportService — import robustness (F17)", () => {
 
   describe("REG-B779 — the synthetic PAID/PARTIAL payment amount is rounded to the cent", () => {
     it("REG-B779: a PARTIAL invoice's synthetic payment (total - balanceDue) is cent-exact, not a float artifact", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       // 100.10 - 55.33 === 44.769999999999996 in plain JS float subtraction —
       // both operands are already individually cent-rounded by parseImportMoney,
@@ -1297,7 +1297,7 @@ describe("ImportService — import robustness (F17)", () => {
 
   describe("REG-B268 — a fallback row whose number reservation fails is a labelled error row", () => {
     it("REG-B268-E: importInvoices reports a source-numberless row whose reserveNext throws as ONE error row identified by its 'Invoice ID', and writes no invoice", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
       // The number-space is exhausted / contended: reserveNext gives up rather than
       // returning a number. Before B268/D4 the row still carried a synthesized
       // number, so the error line at least named the row; the fix must keep an
@@ -1335,7 +1335,7 @@ describe("ImportService — import robustness (F17)", () => {
   // twice.
   describe("REG-B268-E — whitespace-only Invoice ID is rejected, never minted twice", () => {
     it("a space-only 'Invoice ID' cell is reported as a missing-id error row and mints nothing, on either import", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       // A single space in the "Invoice ID" column — truthy before `.trim()`.
       const csv =
@@ -1364,7 +1364,7 @@ describe("ImportService — import robustness (F17)", () => {
     // id". Only a row where BOTH sources are blank after their OWN trim is
     // actually missing.
     it("a whitespace-only 'Invoice ID' alongside a valid 'Invoice Number' still imports normally", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
       prisma.invoice.findFirst.mockResolvedValue(null);
       prisma.invoice.create.mockResolvedValue({ id: "inv-1" });
 
@@ -1383,7 +1383,7 @@ describe("ImportService — import robustness (F17)", () => {
     });
 
     it("both 'Invoice ID' and 'Invoice Number' whitespace-only is reported as a missing-id error row", async () => {
-      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+      prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
 
       const csv =
         'Invoice Number,Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\n" "," ",Acme Corp,2026-09-15,100,Open\n';

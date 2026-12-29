@@ -57,6 +57,8 @@ interface ImportResult {
   skipped?: number;
   duplicates?: number;
   errors: string[];
+  /** The invoices file only: the customers it had to make. */
+  customersCreated?: string[];
   suppliersCreated?: number;
   suppliersUpdated?: number;
   /** The stock file only: what was done with each row. */
@@ -427,6 +429,12 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
 
       {check.list}
 
+      {!!result?.customersCreated?.length && (
+        <p className="max-h-32 overflow-y-auto break-words text-xs text-navy/70">
+          New customers: {result.customersCreated.join(", ")}
+        </p>
+      )}
+
       {/* Errors */}
       {result && result.errors.length > 0 && (
         <div className="rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2">
@@ -446,7 +454,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
           {showErrors && (
             <ul className="mt-2 space-y-0.5 text-xs text-navy/70 max-h-32 overflow-y-auto">
               {result.errors.slice(0, 20).map((e, i) => (
-                <li key={i} className="truncate">
+                <li key={i} className="break-words">
                   • {e}
                 </li>
               ))}

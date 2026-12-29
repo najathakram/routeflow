@@ -37,6 +37,12 @@ import {
   productNameViolation,
 } from "../common/text-cell-guards";
 import { NumberingService } from "./numbering.service";
+import {
+  findInvoiceOwner,
+  IMPORT_INVOICE_REF_SOURCE,
+  normalizeNameKey,
+  otherPayer,
+} from "./import-invoice-owner";
 import { ExternalRefService } from "./external-ref.service";
 import { onePriceLine, ProductsService } from "../products/products.service";
 import {
@@ -95,11 +101,6 @@ const PRODUCT_MONEY_FIELDS = new Set([
   "standardCost",
   "msrp",
 ]);
-
-/** Lowercase + collapse whitespace — the "unique within the file" key for name-only matching. */
-function normalizeNameKey(name: string): string {
-  return name.toLowerCase().replace(/\s+/g, " ").trim();
-}
 
 /**
  * B858/B859 file-level entitlement gate (import.service.ts's `importProducts`): tells a genuine
@@ -184,16 +185,6 @@ const MAX_IMPORT_ROWS = 20_000;
  */
 const IMPORT_REVIEW_REQUIRED_REASON =
   "This order has a price change to review. Review it, then import this row again.";
-
-/**
- * B268/D4: the external-ref source recorded for invoice CSV rows that carry NO
- * source "Invoice Number". Such a row's only durable identity is the CSV's
- * "Invoice ID" group key, so it is recorded against this source when the invoice
- * is created and looked up before any mint — otherwise every re-upload of the
- * same file reserves a fresh number and duplicates the invoice (and its
- * synthetic payment).
- */
-const IMPORT_INVOICE_REF_SOURCE = "import";
 
 /** Category name substrings (lower-cased) that map to the INVENTORY_PURCHASE system code */
 const INVENTORY_PURCHASE_KEYWORDS = [
@@ -1222,6 +1213,7 @@ export class ImportService {
     updated: number;
     skipped: number;
     errors: string[];
+    customersCreated: string[];
     restrictedLines: ImportRestrictedLine[];
   }> {
     // B1405: judge the decoded rows against what this importer reads, before any write (invoice-import-preconditions.ts);
@@ -1246,7 +1238,7 @@ export class ImportService {
     // the CUSTOMERS grace window still opens if those rows push the tenant over cap.
     // No pre-check here — the soft cap blocks only a deliberate new-customer create,
     // never a finance import.
-    let autoCreatedCustomers = false;
+    const customersCreated: string[] = [];
     const errors: string[] = [];
 
     // Group by Invoice ID
@@ -1327,12 +1319,21 @@ export class ImportService {
         continue;
       }
 
-      // Try to find existing customer
-      let customer = await this.prisma.forTenant().customer.findFirst({
-        where: excludeWalkIn({
-          businessName: { contains: customerName, mode: "insensitive" as const },
-        }),
+      const numberFromSource = (first["Invoice Number"] || "").trim();
+      const importRef = (first["Invoice ID"] || "").trim();
+      const owner = await findInvoiceOwner(this.prisma, this.externalRefs, {
+        number: numberFromSource,
+        ref: importRef,
+        date: first["Invoice Date"],
+        name: customerName,
+        total: money.total,
       });
+      if (owner.why) {
+        skipped++;
+        errors.push(`${numberFromSource || importRef} skipped: ${owner.why}.`);
+        continue;
+      }
+      let customer = owner.customer;
 
       // Auto-create customer if not found
       if (!customer) {
@@ -1414,7 +1415,7 @@ export class ImportService {
               });
             }
           });
-          autoCreatedCustomers = true;
+          customersCreated.push(customerName);
         } catch (e: any) {
           skipped++;
           this.pushRowError(errors, customerName, e);
@@ -1431,15 +1432,6 @@ export class ImportService {
       const subtotal = money.subtotal || total;
       const discount = money.discount;
       const shippingFee = money.shippingFee;
-      // B268/D4: a row carrying a source number keeps it verbatim (the upsert-by-number
-      // branch below repairs status drift on re-import). A row with NO source number is a
-      // live mint, not a preserved import — reserved further down, inside the try, via
-      // NumberingService so it never collides with a real tenant invoice.
-      const numberFromSource = (first["Invoice Number"] || "").trim();
-      // The CSV's own group key. For a source-numberless row this is the ONLY
-      // durable identity the created invoice has (nothing else from the row is
-      // persisted), so re-import idempotency keys on it (B268/D4).
-      const importRef = (first["Invoice ID"] || "").trim();
       const notes = first["Notes"] || null;
       const terms = first["Terms & Conditions"] || null;
 
@@ -1539,9 +1531,7 @@ export class ImportService {
           // Overdue by an earlier buggy recalc). This upsert-by-number branch is
           // ONLY for rows carrying their ORIGINAL source number — never for a
           // synthesized fallback number (B268/D4).
-          const existing = await this.prisma
-            .forTenant()
-            .invoice.findFirst({ where: { invoiceNumber } });
+          const existing = owner.stored;
           if (existing) {
             // #2468 / SA-468: the sync runs under the invoice's row lock and re-reads it there — an
             // invoice the app VOIDed or WROTE OFF is never resurrected by the external file (a
@@ -1609,18 +1599,9 @@ export class ImportService {
                 compositeRef,
               )
             : null;
-          const priorId =
-            compositePriorId ||
-            (importRef
-              ? await this.externalRefs.findLocalId(
-                  ImportEntityType.INVOICE,
-                  IMPORT_INVOICE_REF_SOURCE,
-                  importRef,
-                )
-              : null);
-          const prior = priorId
-            ? await this.prisma.forTenant().invoice.findFirst({ where: { id: priorId } })
-            : null;
+          const prior = compositePriorId
+            ? await this.prisma.forTenant().invoice.findFirst({ where: { id: compositePriorId } })
+            : owner.stored;
           // F3 (REG-B268-D): the ("import", CSV "Invoice ID") key has no
           // file/job scope, so an unrelated document from a DIFFERENT file
           // whose "Invoice ID" cell happens to collide with a prior import
@@ -1816,7 +1797,7 @@ export class ImportService {
     }
     // Never throws — opens a grace window only if the auto-created customers took
     // the tenant over cap, so the next deliberate create is gated as it should be.
-    if (autoCreatedCustomers) await this.customersService.maybeStartCustomerGrace();
+    if (customersCreated.length > 0) await this.customersService.maybeStartCustomerGrace();
 
     // F-05 (#2093): IMPORT IS EXEMPT — every row above already imported unchanged. ONE
     // checkLinesSellable call per customer (never per row), then ONE audit row for the
@@ -1849,7 +1830,7 @@ export class ImportService {
       );
     }
 
-    return { imported, updated, skipped, errors, restrictedLines };
+    return { imported, updated, skipped, errors, customersCreated, restrictedLines };
   }
 
   async importPayments(
@@ -1876,7 +1857,9 @@ export class ImportService {
         continue;
       }
 
-      const invoice = await this.prisma.forTenant().invoice.findFirst({ where: { invoiceNumber } });
+      const invoice = await this.prisma
+        .forTenant()
+        .invoice.findFirst({ where: { invoiceNumber }, include: { customer: true } });
       if (!invoice) {
         skipped++;
         continue;
@@ -1927,6 +1910,12 @@ export class ImportService {
       const bad = unreadableCell(row, "payment", amount, createdAt);
       if (bad) {
         errors.push(`Row ${rowIdx + 1} (payment for ${invoiceNumber}): ${bad}`);
+        skipped++;
+        continue;
+      }
+      const why = otherPayer(row, invoice, amount, createdAt);
+      if (why) {
+        errors.push(`Payment for ${invoiceNumber} skipped: ${why}.`);
         skipped++;
         continue;
       }
