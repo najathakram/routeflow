@@ -257,3 +257,31 @@ export function editBody({
     }),
   };
 }
+
+const blank = (v: unknown) => v == null || v === "" || v === 0;
+
+/**
+ * W-3531: the same body for a ready-made access, whose invoice answer is a list of open fields. A stored field the answer
+ * did not carry is left out, never sent back as empty or zero: the server keeps what it has. A new line has no stored
+ * field: it goes as typed, a price of 0 too, but for the tax rate, which the server sets.
+ */
+export function servedOnly(input: Parameters<typeof editBody>[0]): ReturnType<typeof editBody> {
+  const served = <T extends object>(sent: T, stored: object = {}): T =>
+    Object.fromEntries(
+      Object.entries(sent).filter(
+        // boxes and pieces are his own count
+        ([key, v]) => !blank(v) || key in stored || key === "boxes" || key === "pieces",
+      ),
+    ) as T;
+  const body = served(editBody(input), input.current);
+  const lines = input.current?.items ?? [];
+  return {
+    ...body,
+    items: body.items.map((it) => {
+      const stored = it.id && lines.find((l) => l.id === it.id);
+      if (stored) return served(it, stored);
+      const { taxRate: _server, ...line } = it;
+      return line;
+    }),
+  };
+}

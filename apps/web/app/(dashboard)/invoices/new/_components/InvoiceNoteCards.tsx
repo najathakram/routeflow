@@ -1,5 +1,6 @@
 import { Card } from "@routeflow/ui/web";
 import { PrivateNoteField } from "@/components/InvoiceNote";
+import { useStaffAccess } from "@/lib/staff-access";
 
 const BOX =
   "w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500";
@@ -19,6 +20,7 @@ export function InvoiceNoteCards({
   privateNote: Text;
   terms: Text;
 }) {
+  const { limited } = useStaffAccess(); // W-3531: the private note is for the rest of the team
   return (
     <>
       <Card title="Customer notes">
@@ -31,9 +33,11 @@ export function InvoiceNoteCards({
         />
       </Card>
 
-      <Card title="Private note">
-        <PrivateNoteField {...privateNote} />
-      </Card>
+      {!limited && (
+        <Card title="Private note">
+          <PrivateNoteField {...privateNote} />
+        </Card>
+      )}
 
       <Card title="Terms & Conditions">
         <textarea

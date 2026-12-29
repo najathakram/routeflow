@@ -10,6 +10,7 @@ import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { keptDraftToast } from "@/lib/kept-draft-invoice";
 import { apiClient } from "@/lib/api-client";
 import { holdInvoiceNote } from "@/lib/held-invoice-note";
+import { useStaffAccess } from "@/lib/staff-access";
 
 /** W-3358: marks the invoice as sent; the server waits for no mail here, so a minute without an answer is a lost one. */
 export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
@@ -58,7 +59,9 @@ export function useOpeningRouter() {
   const qc = useQueryClient();
   const startOver = React.useContext(StartOver);
   const [opening, setOpening] = React.useState(false);
-  const [note, setNote] = React.useState("");
+  const [entered, setNote] = React.useState("");
+  const { limited } = useStaffAccess();
+  const note = limited ? "" : entered; // W-3531: not part of a ready-made access, also when it was typed before
   // A save's answer holds an older render: it must hand over what is typed by then.
   const typed = React.useRef(note);
   typed.current = note;

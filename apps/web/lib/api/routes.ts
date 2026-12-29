@@ -340,10 +340,11 @@ export function useRoutePackingList(id: string) {
 }
 
 // Customer Route Assignments
-export function useCustomerRouteAssignments() {
+export function useCustomerRouteAssignments(options?: { enabled?: boolean }) {
   return useQuery<Record<string, { routeId: string; routeName: string }[]>>({
     queryKey: ["customer-route-assignments"],
     queryFn: () => apiClient.get("/routes/customer-assignments").then((r) => r.data),
+    enabled: options?.enabled,
   });
 }
 

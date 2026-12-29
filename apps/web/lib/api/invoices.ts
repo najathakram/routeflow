@@ -345,6 +345,8 @@ export interface Invoice extends Pick<
     /** True for a counter (till) sale. Lets the invoice page leave out terms / due date on a sale paid at the till. */
     counterSale?: boolean | null;
   };
+  /** W-3531: a person with an invoicing access may change this draft (his own). Only his answers carry it. */
+  editableByMe?: boolean;
   /** The server's default PDF stage (detail endpoint): a shipment invoice is "final" before delivery. */
   pdfVariant?: InvoicePdfVariant;
   recurringInvoiceId?: string;
@@ -1055,12 +1057,12 @@ export function useRecordInvoicePayment() {
       ),
     // SA-750r3: the invoice page answers a closed-day refusal with its own fixed copy (dayClosedCopy): no second toast.
     // Row 498: and a duplicate-reference refusal with its own "Record anyway" toast.
-    // W-2858: the page also says a 400's own sentence (paying more than is owed), so one toast.
+    // W-2858: the page also says a 400's own sentence (paying more than is owed), W-3531: and a 403's, so one toast.
     meta: {
       localErrorToast: (err: unknown) =>
         open.current &&
         (isRecordPaymentLocalRefusal(err) ||
-          (err as { response?: { status?: number } }).response?.status === 400),
+          [400, 403].includes((err as { response?: { status?: number } }).response?.status ?? 0)),
     },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);

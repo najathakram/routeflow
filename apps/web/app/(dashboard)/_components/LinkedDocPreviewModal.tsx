@@ -55,10 +55,16 @@ export function DivergenceNote({
   );
 }
 
-function LineTable({
+export function LineTable({
   rows,
 }: {
-  rows: Array<{ id: string; label: string; qtyLabel: string; unitPrice: number; subtotal: number }>;
+  rows: Array<{
+    id: string;
+    label: React.ReactNode;
+    qtyLabel: string;
+    unitPrice: number;
+    subtotal: number;
+  }>;
 }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-surface-border">

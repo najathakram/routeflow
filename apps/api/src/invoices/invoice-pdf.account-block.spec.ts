@@ -330,16 +330,13 @@ describe("InvoicePdfService: the account block (SA-1197)", () => {
     expect(everyone.uploads).toEqual(["invoice-pdfs/inv-1.pdf"]);
     expect(everyone.pointerWrites).toBe(1);
 
-    const only = await print("INVOICES_ONLY");
-    expect(only.props).toMatchObject({ total: 50, totalPaid: 0, payments: [], paidAt: null });
-    expect(only.props).toMatchObject({ hideAmountPaid: true, hideBalanceDue: true });
-    const both = await print("INVOICES_AND_PAYMENTS");
-    expect(both.props).toMatchObject({ totalPaid: 20, balanceDue: 30, hideAmountPaid: false });
-    expect(both.props.payments).toHaveLength(1);
-    for (const [his, file] of [
-      [only, "invoice-pdfs/inv-1-staff.pdf"],
-      [both, "invoice-pdfs/inv-1-staff-pay.pdf"],
-    ] as const) {
+    const file = "invoice-pdfs/inv-1-staff.pdf";
+    for (const access of ["INVOICES_ONLY", "INVOICES_AND_PAYMENTS"] as const) {
+      const his = await print(access);
+      // the customer's own paper: what was paid and what is left on this invoice
+      expect(his.props).toMatchObject({ total: 50, totalPaid: 20, balanceDue: 30 });
+      expect(his.props).toMatchObject({ hideAmountPaid: false, hideBalanceDue: false });
+      expect(his.props.payments).toHaveLength(1);
       expect(his.props).not.toHaveProperty("accountRows");
       expect(his.findMany).not.toHaveBeenCalled();
       expect([his.uploads, his.signed, his.pointerWrites]).toEqual([[file], [file], 0]);

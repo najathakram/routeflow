@@ -12,7 +12,7 @@ import { isRow, shape } from "../../common/staff-only-fields";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { JwtPayload } from "../jwt-payload.interface";
 import { accessOf, OPEN_HANDLERS, type AccessLimit } from "./invoices-only";
-import { plainError } from "./open-answers";
+import { fieldNotIncluded, plainError } from "./open-answers";
 import { listedQuery, OPEN_RULES } from "./open-rules";
 import { ownSavedDraft } from "./own-draft";
 
@@ -73,15 +73,9 @@ export class AccessInterceptor implements NestInterceptor {
   }
 }
 
-const refused = (code: string, message: string) =>
-  new ForbiddenException({ statusCode: 403, code, message });
 const notIncluded = () =>
-  refused(
-    API_ERROR_CODES.ACCESS_NOT_INCLUDED,
-    "This isn't part of your access. Ask your account admin.",
-  );
-const fieldNotIncluded = () =>
-  refused(
-    API_ERROR_CODES.ACCESS_FIELD_NOT_INCLUDED,
-    "Your access doesn't include this change. Ask your account admin to make it.",
-  );
+  new ForbiddenException({
+    statusCode: 403,
+    code: API_ERROR_CODES.ACCESS_NOT_INCLUDED,
+    message: "This isn't part of your access. Ask your account admin.",
+  });

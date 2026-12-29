@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@/lib/i18n";
 import { createTestQueryClient } from "@/test-utils/render";
@@ -146,8 +146,8 @@ describe("shell Counter entries and the operator's till permission", () => {
     mockGroups = ["PRICING", "FINANCE"];
     renderShell();
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/users/me/permissions"));
-    await act(async () => {}); // the answer has landed: the entry must still be absent
-    fireEvent.click(screen.getByLabelText("Open navigation menu"));
+    // the shell draws once the answer has landed: the entry must still be absent
+    fireEvent.click(await screen.findByLabelText("Open navigation menu"));
     expect(within(screen.getByTestId("sidebar-aside")).queryByText("Counter")).toBeNull();
     expect(within(screen.getByTestId("sidebar-drawer-aside")).queryByText("Counter")).toBeNull();
     fireEvent.keyDown(window, { key: "g" });
@@ -160,7 +160,7 @@ describe("shell Counter entries and the operator's till permission", () => {
 
   it("an operator with ORDERS: Counter is in the sidebar and drawer, and g t opens it", async () => {
     renderShell();
-    fireEvent.click(screen.getByLabelText("Open navigation menu"));
+    fireEvent.click(await screen.findByLabelText("Open navigation menu"));
     for (const id of ["sidebar-aside", "sidebar-drawer-aside"]) {
       const link = await within(screen.getByTestId(id)).findByText("Counter");
       expect(link.closest("a")).toHaveAttribute("href", "/orders/counter-sale");

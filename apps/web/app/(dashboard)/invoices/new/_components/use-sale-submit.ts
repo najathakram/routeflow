@@ -1,4 +1,4 @@
-import type * as React from "react";
+import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import { useRouter } from "next/navigation";
 import type { CreateSaleDto } from "@/lib/api/orders";
@@ -7,6 +7,7 @@ import type { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-r
 import type { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import { isSaleVoided, type UnknownSale } from "@routeflow/types/sale-attempt";
 import { roundMoney } from "@routeflow/pricing";
+import { keepHeldSale, readHeldSale, type InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
 import { buildSaleDto } from "@/lib/sale-dto";
 import { codedToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { saleLineStaffPriced } from "@/lib/sale-line-pricing";
@@ -14,6 +15,7 @@ import { priceRightsRefusalCopy } from "@/lib/price-rights-copy";
 import { useInvoiceCreateAnswer } from "../invoice-create-answer";
 import { saleUndoAction } from "../sale-undo";
 import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import {
   saleUnitPriceField,
   unitPayload,
@@ -100,11 +102,10 @@ interface SaleSubmitDeps {
   deliveredOn: string;
   setErrors: (errors: Record<string, string>) => void;
   setSaleUnknown: (unknown: UnknownSale | null) => void;
-  lastSaleRef: React.MutableRefObject<{
-    saleDto: SaleRequest;
-    saleLines: LineItemState[];
-    send: boolean;
-  } | null>;
+  /** Where this person's unknown sale is kept, the form as it stands, and the way to fill it again. */
+  heldKey: string | null;
+  formRef: React.MutableRefObject<object | null>;
+  fillForm: (form: InvoiceDraftSnapshot) => void;
   saleKey: ReturnType<typeof useSaleAttemptKey>;
   createSale: {
     mutate: (
@@ -116,7 +117,7 @@ interface SaleSubmitDeps {
     ) => void;
   };
   rw: ReturnType<typeof useRestrictionWarningRetry>;
-  draft: { clear: () => void };
+  draft: { clear: () => void; close: () => void };
   revertToDraft: { mutateAsync: (id: string) => Promise<unknown> };
   toast: ReturnType<typeof useToast>["toast"];
   router: ReturnType<typeof useRouter>;
@@ -143,7 +144,9 @@ export function useSaleSubmit({
   deliveredOn,
   setErrors,
   setSaleUnknown,
-  lastSaleRef,
+  heldKey,
+  formRef,
+  fillForm,
   saleKey,
   createSale,
   rw,
@@ -156,12 +159,44 @@ export function useSaleSubmit({
   const answer = useInvoiceCreateAnswer(useToast(), router); // W-3296: its message closes on the next press
   // W-2616: a sale's invoice is edited as it stands, so the toast has no Undo (W-2604 brings a true one).
   const invoiceLed = useInvoiceLedSwitch() === true;
+  const { limited } = useStaffAccess(); // W-3531: moving it back to a draft is the admin's
+  const lastSaleRef = React.useRef<{
+    saleDto: SaleRequest;
+    saleLines: LineItemState[];
+    send: boolean;
+  } | null>(null);
+  // Back on the page after leaving an unknown sale: the same lock, cart and key.
+  React.useEffect(() => {
+    const held = readHeldSale(heldKey);
+    if (!held) return;
+    saleKey.resume(held.saleKey, held.unknown);
+    lastSaleRef.current = {
+      saleDto: held.saleDto as SaleRequest,
+      saleLines: held.form.lines as LineItemState[],
+      send: held.send,
+    };
+    fillForm(held.form);
+    setSaleUnknown(held.unknown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per person, on opening
+  }, [heldKey]);
+  function tryAgain() {
+    const last = lastSaleRef.current;
+    if (last) postSale(last.saleDto, last.saleLines, last.send);
+  }
+  function startNew() {
+    saleKey.startNew();
+    setSaleUnknown(null);
+    keepHeldSale(heldKey, null);
+    draft.close(); // the cart still on the page may be that sale: never offer it later
+  }
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
   function saleBodyOf(lines: LineItemState[], send: boolean, asDraft?: boolean) {
     // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
     // server uses it as deliveredAt, so an untouched date must stay unsent to keep
     // deliveredAt at the full current timestamp rather than midnight UTC.
-    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
+    const backdatedTo = !limited && issueDate && issueDate !== saleToday ? issueDate : undefined;
+    // W-3531: handed over now needs no day, and the business's day may have turned since this page last looked
+    const deliveredToday = limited && deliveredNow && deliveredOn <= (saleToday ?? "");
     return buildSaleDto({
       customerId: customer?.id ?? "",
       items: soldLinesOf(lines).map((it) => {
@@ -192,7 +227,7 @@ export function useSaleSubmit({
       subject,
       // W-2627: a draft has no delivery and no delivery day (the server refuses one today or before).
       deliveredNow: asDraft ? false : deliveredNow,
-      deliveredOn: asDraft ? undefined : deliveredOn || undefined,
+      deliveredOn: asDraft || deliveredToday ? undefined : deliveredOn || undefined,
       asDraft,
       notes: notesWire(),
       orderDate: backdatedTo,
@@ -215,8 +250,11 @@ export function useSaleSubmit({
     if (!customer) errs.customer = "Please select a customer.";
     // charges alone are a fee: an order needs a product
     if (!saleLines.some((it) => it.productId))
-      errs.items =
-        "Add at least one product. (For a fee or charge with no products, go back and choose “Fee or correction”.)";
+      errs.items = limited
+        ? "Add at least one product."
+        : "Add at least one product. (For a fee or charge with no products, go back and choose “Fee or correction”.)";
+    const charge = limited && saleLines.find(isCharge); // typed before the limit arrived
+    if (charge) errs.items = STAFF_ACCESS_COPY.noCharge(charge.description.trim());
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       toast({ title: errs.customer ?? errs.items, variant: "error" });
@@ -251,6 +289,7 @@ export function useSaleSubmit({
         onSuccess: (inv) => {
           saleKey.settle({ ok: true });
           setSaleUnknown(null);
+          keepHeldSale(heldKey, null);
           draft.clear(); // the sale exists now (ROW 447)
           // Read from the posted body: Try again resends it, whatever the form says by then.
           toast(
@@ -259,7 +298,7 @@ export function useSaleSubmit({
               : {
                   title: deliveredNow || send ? "Invoice issued" : "Invoice saved",
                   variant: "success",
-                  ...(invoiceLed
+                  ...(invoiceLed || limited
                     ? {}
                     : saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push)),
                 },
@@ -270,9 +309,14 @@ export function useSaleSubmit({
           saleKey.settle({ ok: false, error: err });
           const unknown = saleKey.unknown();
           setSaleUnknown(unknown);
+          const form = formRef.current as InvoiceDraftSnapshot;
+          keepHeldSale(
+            heldKey,
+            unknown && { saleKey: idempotencyKey, unknown, saleDto: body, send, form },
+          );
           if (unknown) {
             // SA ruling (train S2): the outcome is unknown, so the sale may be committed. Drop the local draft:
-            // the in-memory locked cart keeps "Try again" with the held key, while a restore on a fresh page
+            // the locked cart (kept for this tab) keeps "Try again" with the held key, while a restored draft
             // would mint a new key and could duplicate a committed sale.
             draft.clear();
             return; // locked: the panel offers Try again / Open / Start a new sale
@@ -280,8 +324,7 @@ export function useSaleSubmit({
           if (isSaleVoided(err)) {
             answer.ask({
               title: "Your earlier sale was voided, cancelled or written off",
-              description:
-                "Nothing new was saved, and everything you entered is still here. Check recent orders in another tab first. Saving again makes a new sale.",
+              description: `Nothing new was saved, and everything you entered is still here. Check recent ${limited ? "invoices" : "orders"} in another tab first. Saving again makes a new sale.`,
               variant: "warning",
               duration: LONG_TOAST_MS,
             });
@@ -302,5 +345,5 @@ export function useSaleSubmit({
     );
   }
 
-  return { saleBodyOf, handleSubmitSale, postSale };
+  return { saleBodyOf, handleSubmitSale, tryAgain, startNew };
 }

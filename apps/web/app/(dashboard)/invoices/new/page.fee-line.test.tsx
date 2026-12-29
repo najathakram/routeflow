@@ -166,6 +166,7 @@ async function restore(): Promise<User> {
 beforeEach(() => {
   jest.clearAllMocks();
   window.localStorage.clear();
+  window.sessionStorage.clear(); // a sale left unknown is kept for the tab
   mockPriceRights = true;
   mockProducts = [];
   mockInvoiceLed = true;

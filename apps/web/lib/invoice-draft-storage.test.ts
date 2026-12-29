@@ -7,6 +7,8 @@ import {
   clearInvoiceDraft,
   invoiceDraftKey,
   isPristineSnapshot,
+  keepHeldSale,
+  readHeldSale,
   readInvoiceDraft,
   resumeInvoiceDraftWrites,
   sanitizeSnapshot,
@@ -62,6 +64,22 @@ describe("invoiceDraftKey", () => {
   it("cannot be spoofed by a colon in a part", () => {
     expect(invoiceDraftKey("a:b", "c")).not.toBe(invoiceDraftKey("a", "b:c"));
   });
+});
+
+it("a kept sale holds no cost, not under a picked unit nor a replaced product, and no private note (W-3530)", () => {
+  const old = { ...form().lines[0], avgCost: 6.25, packBase: { unit: "case", unitCost: 6.25 } };
+  const line = { ...old, was: old };
+  const sale = {
+    saleKey: "k",
+    unknown: {},
+    saleDto: {},
+    send: false,
+    form: form({ lines: [line], staffNote: "Slow payer" }),
+  };
+  keepHeldSale(KEY, sale as unknown as Parameters<typeof keepHeldSale>[1]);
+  expect(window.sessionStorage.getItem(KEY)).not.toMatch(/6\.25|cost|slow payer/i);
+  expect(readHeldSale(KEY)?.form.lines[0].packBase).toEqual({ unit: "case" });
+  window.sessionStorage.clear();
 });
 
 describe("invoice draft storage", () => {

@@ -11,6 +11,11 @@ import DashboardLayout from "./layout";
  * nav, aside and skip link are the real ones.
  */
 
+// W-3531: this suite has no server, so an operator's access read would wait for ever.
+jest.mock("@/lib/staff-access", () => ({
+  ...jest.requireActual("@/lib/staff-access"),
+  StaffAccessProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 jest.mock("next/navigation", () => ({
   usePathname: () => "/orders",
   useSearchParams: () => new URLSearchParams(),

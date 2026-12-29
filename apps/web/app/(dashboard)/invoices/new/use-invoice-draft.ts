@@ -125,9 +125,14 @@ export function useInvoiceDraft<S extends { submitKey?: string } = InvoiceDraftS
     heldKey: () => submitKey.peek(),
     /** Write now, not at the next change. */
     flush: () => submitKey.write(key),
+    /** This form is no draft any more: stop writing it. A stored draft (another tab's) stays, and Restore writes again. */
+    close: () => void (closedRef.current = true),
     /** The offer was applied (or answered): writes resume. */
     resolveOffer: React.useCallback(() => {
-      if (live.current.offer) submitKey.adopt(live.current.offer.snapshot.submitKey);
+      if (live.current.offer) {
+        submitKey.adopt(live.current.offer.snapshot.submitKey);
+        closedRef.current = false;
+      }
       setOffer(null);
     }, [submitKey]),
     /** Discard: remove the entry and close the offer. */
