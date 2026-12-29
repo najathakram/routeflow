@@ -3157,7 +3157,7 @@ export class InvoicesService {
     const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, ...send);
     const { stage, fingerprint } = await fingerprintOfSnapshot(
       this.featureConfig,
-      this.prisma.getTenantId(),
+      this.prisma,
       snapshot,
       variant,
     ); // #2088: what this email shows

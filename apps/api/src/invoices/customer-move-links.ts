@@ -42,7 +42,8 @@ export const CUSTOMER_MOVE_LINKS: Readonly<Record<string, CustomerMoveLink>> = {
   CreditNote: { shut: "CREDIT_MEMO_LINKED", pr: 6 },
   CreditNoteApplyBlock: { shut: "CREDIT_MEMO_LINKED", pr: 6 },
   OrderCreditNote: { shut: "CREDIT_NOTE", pr: 6 },
-  CustomerRefund: { shut: "PAID_MONEY_LINKED", pr: 6 },
+  CustomerRefund: { shut: "CREDIT_MEMO_LINKED", pr: 6 }, // a refund names an invoice only through its credit memo
+  // Refused only while the invoice is PAID (a WRITTEN_OFF one refuses NOT_DRAFT); a reversed write-off stays as history.
   InvoiceWriteOffEvent: { shut: "PAID_MONEY_LINKED", pr: 6 },
 
   // The old customer's own: their money, prices, record, messages and plans.

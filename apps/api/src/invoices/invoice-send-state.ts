@@ -8,7 +8,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resolvePendingMirror } from "./pending-mirror";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
 import { invoiceItemCode } from "./invoice-item-code";
-import { resolveInvoiceVariant } from "./invoice-stage";
+import { issuedBefore, resolveInvoiceVariant } from "./invoice-stage";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 
 /**
@@ -270,13 +270,15 @@ export async function invoiceFingerprintOf(
   invoiceId: string,
   variant?: string,
 ): Promise<string | null> {
-  const inv = await prisma.forTenant().invoice.findUnique({
+  const db = prisma.forTenant();
+  const inv = await db.invoice.findUnique({
     where: { id: invoiceId },
     include: FINGERPRINT_INCLUDE,
   });
   if (!inv) return null;
   const stage =
-    variant ?? (await resolveInvoiceVariant(featureConfig, prisma.getTenantId(), inv, inv.order));
+    variant ??
+    (await resolveInvoiceVariant(featureConfig, prisma.getTenantId(), inv, inv.order, db));
   return invoiceFingerprint({ ...inv, variant: stage });
 }
 
@@ -578,22 +580,6 @@ export async function sendLockedByOrder(
   return Boolean(
     await resolvePendingMirror(deps.featureConfig, deps.tenantId, inv as never, order as never),
   );
-}
-
-/**
- * W-3620: this DRAFT was issued before and taken back (a customer move, Revert, Reopen), so the pre-delivery lock never
- * stops it from going out again. The row is written in the same transaction as the return to draft.
- */
-async function issuedBefore(db: any, invoiceId: string): Promise<boolean> {
-  const back = await db.auditLog.findFirst({
-    where: {
-      entityType: "invoice",
-      entityId: invoiceId,
-      action: { in: ["invoice.reverted-to-draft", "invoice.reopened"] },
-    },
-    select: { id: true },
-  });
-  return back != null;
 }
 
 /** `sendEmail`'s guard: the per-invoice throttle around the whole delivery. */

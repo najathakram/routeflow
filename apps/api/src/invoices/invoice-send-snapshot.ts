@@ -93,12 +93,19 @@ export class SendSnapshotRollback extends Error {
 /** What the snapshot shows to the customer, as the record stores it: the resolved stage and the fingerprint of that stage. */
 export async function fingerprintOfSnapshot(
   featureConfig: any,
-  tenantId: string | null | undefined,
+  prisma: { forTenant(): any; getTenantId(): string | null | undefined },
   snapshot: SendSnapshot,
   variant?: string,
 ): Promise<{ stage: string; fingerprint: string }> {
   const stage =
-    variant ?? (await resolveInvoiceVariant(featureConfig, tenantId, snapshot, snapshot.order));
+    variant ??
+    (await resolveInvoiceVariant(
+      featureConfig,
+      prisma.getTenantId(),
+      snapshot,
+      snapshot.order,
+      prisma.forTenant(),
+    ));
   return { stage, fingerprint: invoiceFingerprint({ ...snapshot, variant: stage }) };
 }
 

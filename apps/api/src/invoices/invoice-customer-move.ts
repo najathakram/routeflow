@@ -19,6 +19,7 @@ import type {
 import { assertReasonGiven, writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import {
@@ -33,6 +34,7 @@ import { assertChangeCustomerOn } from "./change-customer-switch";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CLEARED_OVERRIDE_STAMP } from "../common/restriction-override-columns";
 import { withAdvisoryLocks } from "../common/db-locks";
+import { TERMINAL_ORDER_STATUSES } from "../common/terminal-order-statuses";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
 import { creationChannelOf } from "../orders/line-author-channel";
@@ -42,6 +44,7 @@ import { findFiledPeriod, findGeneratedTobaccoReport } from "../regulated/filed-
 import { lockReturnCustomer, returnCustomerLockKey } from "../returns/return-customer-lock";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { orderFulfilmentKind } from "../selling-restrictions/sale-fulfilment";
+import { stampRestrictionOverrides } from "../selling-restrictions/restriction-override-stamps";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import type { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
 import { editedItemsTotals } from "./invoice-edit-figures";
@@ -288,6 +291,13 @@ export const isOnTheRoad = (o: MoveOrderFacts): boolean =>
   (o.status !== "DELIVERED" || o.stop.status !== "COMPLETED" || o.stop.runStatus !== "COMPLETED") &&
   o.status !== "CANCELLED" &&
   o.status !== "REFUSED";
+
+/**
+ * W-3620: this order's goods are still to be handed over, so the law asks about the new customer's licence, as a new order
+ * for them does. A DRAFT order is asked when it becomes a sale.
+ */
+const goodsToGo = (o: MoveOrderFacts | null): boolean =>
+  o != null && o.status !== "DRAFT" && !TERMINAL_ORDER_STATUSES.some((t) => t === o.status);
 
 /**
  * The admission set for a New-sale (office, single-invoice) order, delivered or not (W-3620): the invoice moves with its order only when
@@ -1016,6 +1026,7 @@ export class InvoiceCustomerMove {
     private readonly commissionEngine: CommissionEngineService,
     private readonly sellingRestrictions: SellingRestrictionsService,
     private readonly authority: EntitlementAuthority,
+    private readonly authGuard: AuthorizationGuardService,
     /** W-1954 A3: the `invoice_change_customer` switch; absent (a spec) reads as on. */
     @Optional() private readonly featureConfig?: FeatureConfigService,
     /** W-1963 C2: read the credit mode so a move that takes the new customer over the limit is recorded (never refused). */
@@ -1042,14 +1053,15 @@ export class InvoiceCustomerMove {
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
     // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
     if (moveNeedsReason(pre.facts)) assertReasonGiven(dto.reason); // before any write
+    if (goodsToGo(pre.facts.order) && !pre.facts.undoExempt)
+      await this.askLicence(pre.inv.orderId, pre.targetId);
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
-        // A VOID invoice of an order is unvoided at the order's kind (unvoidParams), so it is judged there now too.
-        fulfilmentKind:
-          pre.inv.status === InvoiceStatus.VOID && pre.inv.orderId
-            ? await orderFulfilmentKind(this.prisma.forTenant(), pre.inv.orderId)
-            : await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
+        // An order says itself how its goods change hands (as in unvoidParams); only an invoice without one is judged as the customer's next order.
+        fulfilmentKind: pre.inv.orderId
+          ? await orderFulfilmentKind(this.prisma.forTenant(), pre.inv.orderId)
+          : await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
       }),
       channel: "STAFF",
     });
@@ -1090,6 +1102,18 @@ export class InvoiceCustomerMove {
     );
   }
 
+  /** The licence question of a new order (409 REGULATED_AUTH_REQUIRED: add it, or take responsibility), for this order. */
+  private async askLicence(orderId: string, customerId: string) {
+    const items = await this.prisma.forTenant().orderItem.findMany({
+      where: { orderId, status: { not: "CANCELLED" } },
+      select: { trackedCategoryId: true, product: { select: { trackedCategoryId: true } } },
+    });
+    const lines = items.map((i) => ({
+      trackedCategoryId: i.trackedCategoryId ?? i.product?.trackedCategoryId ?? null,
+    }));
+    await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
+  }
+
   private async writeMove(
     tx: any,
     tenantId: string,
@@ -1097,7 +1121,7 @@ export class InvoiceCustomerMove {
     dto: ChangeInvoiceCustomerDto,
     user: JwtPayload,
     pre: Awaited<ReturnType<typeof readMoveFacts>>,
-    restriction: { stamp: (tx: any, id: string) => Promise<unknown> } | undefined,
+    restriction: iGate.Decision | undefined,
     creditCheck?: ResolvedCreditMode,
   ) {
     {
@@ -1109,7 +1133,8 @@ export class InvoiceCustomerMove {
       if (
         now.inv.orderId !== pre.inv.orderId ||
         now.inv.customerId !== pre.inv.customerId ||
-        (now.facts.order?.customerId ?? null) !== (pre.facts.order?.customerId ?? null)
+        (now.facts.order?.customerId ?? null) !== (pre.facts.order?.customerId ?? null) ||
+        (goodsToGo(now.facts.order) && !goodsToGo(pre.facts.order)) // became a sale meanwhile: the licence wasn't asked
       )
         throw new ConflictException({
           code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
@@ -1162,7 +1187,8 @@ export class InvoiceCustomerMove {
       }
       // W-1909 D3: a VOID invoice's lines hold stamps judged for the OLD customer, and unvoid counts held stamps as coverage
       // (sticky). Cleared here, so only the mover's own acknowledgement below survives and unvoid judges the rest live.
-      if (now.inv.status === InvoiceStatus.VOID) {
+      const undelivered = !!now.inv.orderId && now.facts.order?.status !== "DELIVERED";
+      if (now.inv.status === InvoiceStatus.VOID || undelivered) {
         await tx.invoiceItem.updateMany({
           where: { invoiceId: id },
           data: { ...CLEARED_OVERRIDE_STAMP },
@@ -1184,6 +1210,19 @@ export class InvoiceCustomerMove {
           },
         );
       await restriction?.stamp(tx, id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
+      // W-3620: delivery bills from the order's lines, so they carry what was said for the new customer, not for the old one.
+      if (undelivered) {
+        const orderId: string = now.inv.orderId;
+        await tx.orderItem.updateMany({ where: { orderId }, data: { ...CLEARED_OVERRIDE_STAMP } });
+        await stampRestrictionOverrides(tx, restriction, {
+          model: "orderItem",
+          parentId: orderId,
+          documentType: "ORDER",
+          tenantId,
+          by: user.sub,
+          impersonatedBy: user.impersonatedBy ?? null,
+        });
+      }
       await this.restampMsrp(tx, now.targetId, now.inv.items);
       // An unclaimed accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the
       // stamp follows the invoice; a claimed or adjusted one refused the move above (COMMISSION_CLAIMED).

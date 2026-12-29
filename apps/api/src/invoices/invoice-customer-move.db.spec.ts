@@ -66,6 +66,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       h.ctx.commission as never,
       restrictions as never,
       authority as never,
+      { assertAuthorizedOrThrow: async () => undefined } as never,
     );
     realCommission = new CommissionEngineService(
       prisma,
@@ -77,6 +78,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       realCommission,
       restrictions as never,
       authority as never,
+      { assertAuthorizedOrThrow: async () => undefined } as never,
     );
     await warmLockPool("order-merge", 2);
   });
@@ -1910,6 +1912,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         } as never,
         restrictions as never,
         authority as never,
+        { assertAuthorizedOrThrow: async () => undefined } as never,
       );
       const moving = move(s, b.id, { reason: "wrong account" }, gated);
       await reached; // the move holds the row inside its transaction
