@@ -131,8 +131,10 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     const old = (l: { outPieces?: unknown; status?: string; deliveredQty?: unknown }) =>
       l.outPieces == null && !(l.status === "CANCELLED" && !Number(l.deliveredQty));
     // A save that moves no goods doesn't bring a line's figures up to date: here they are worked out like there, only read.
+    // This save's pieces count too: its SALE rows are in.
     const all = [...held, ...others];
-    const figures = await lineFigures(db, orderStockReference(order.id), all as never);
+    const moved = { productId, qty: 0, outPieces: today };
+    const figures = await lineFigures(db, orderStockReference(order.id), [...all, moved] as never);
     const before = new Map(all.map((l) => [l.id, String(l.outPieces)]));
     const fill = <L extends { id?: string; outPieces?: unknown }>(l: L): L =>
       before.get(l.id) === String(l.outPieces) ? { ...l, ...figures.get(l.id!) } : l;
@@ -146,7 +148,6 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
     const off = outNow.reduce((n, l) => n + Number(l.outPieces), -expected);
     if (allThere && Math.abs(off) > 0.0005) return skip("changed");
     // An older server sells without writing the figures: what the lines held, and this save's pieces, against the rows.
-    const moved = { productId, qty: 0, outPieces: today };
     if (!(await figuresAddUp(db, orderStockReference(order.id), [...lines, moved] as never)))
       return skip("figuresBehind");
     live = held.filter((l) => l.status !== "CANCELLED");

@@ -188,6 +188,7 @@ describeDb("W-3345: the new rule beside today's", () => {
     "sold as 10 singles, then answered %s for 12: both sides count in the answer's size",
     async (_, reading, back) => {
       const { p, o, id } = await place(10);
+      const open = await place(10, p);
       await deliver(o, id, 10);
       const data: Record<string, unknown> = { unitsPerBox: 12 };
       await w.inTenant(() =>
@@ -199,6 +200,9 @@ describeDb("W-3345: the new rule beside today's", () => {
       );
       await settle(o, { [id]: 7 });
       expect(await log()).toMatchObject([{ today: 0, rule: -back, steps: [["cut", id, back]] }]);
+      // A save that moves goods after the answer is compared too: its own SALE row is in by then.
+      await save(open.o, [{ id: open.id, productId: p, qty: 12 }]);
+      expect(await log()).toEqual([]);
     },
   );
 
