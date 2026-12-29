@@ -376,6 +376,7 @@ async function buildStockTodayWorld() {
       return t ? { boxes: t.boxes, pieces: t.pieces } : {};
     };
 
+    let rowsGone = false;
     const s = {
       tenantId,
       customerId,
@@ -405,7 +406,10 @@ async function buildStockTodayWorld() {
         });
         return (productId === a ? opening : OPENING) - Number(sum._sum.quantity ?? 0);
       },
-      /** W-3345: [pieces out by the order lines, by the SALE rows]; a line sold before the field makes the first null. */
+      /**
+       * W-3345: [pieces out by the order lines, by the SALE rows]; a line that doesn't know makes the first null. An order
+       * from before the stock rows never knows, and a deleted one takes its figure with it: there is nothing to compare.
+       */
       async byLines(productId = a) {
         const lines = await prisma.orderItem.findMany({
           where: { productId },
@@ -415,6 +419,8 @@ async function buildStockTodayWorld() {
           where: { productId, type: "SALE" },
           _sum: { quantity: true },
         });
+        if (rowsGone) return [lines.filter((l) => l.outPieces != null).length, 0];
+        if (s.orderId && !(await prisma.order.count({ where: { id: s.orderId } }))) return [0, 0];
         const nothingOut = (l: (typeof lines)[number]) =>
           !Number(l.deliveredQty) && (l.status === "CANCELLED" || l.order.status === "DRAFT");
         const old = lines.some((l) => l.outPieces == null && !nothingOut(l));
@@ -518,6 +524,9 @@ async function buildStockTodayWorld() {
 
       /** An order from before sales wrote stock rows: its goods are gone from the count, no row says so. */
       async beforeStockRows() {
+        rowsGone = true;
+        const never = { outPieces: null, packAtSale: null };
+        await prisma.orderItem.updateMany({ where: { tenantId }, data: never });
         const gone = await prisma.stockMovement.findMany({ where: { tenantId, type: "SALE" } });
         for (const row of gone) {
           const first = await prisma.stockMovement.findFirstOrThrow({

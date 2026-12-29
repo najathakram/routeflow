@@ -5,9 +5,14 @@ export interface LineMove {
   id: string;
   pieces: number;
   fresh?: boolean;
-  /** The product's pack today, 1 = none; stored when the line's first goods leave. */
+  /** The product's pack today, 1 = none; stored when the line's first goods leave, and then it stays. */
   pack?: number | null;
+  /** The line has another product now: its pack is stored anew. */
+  swapped?: boolean;
 }
+
+/** `StockMovement.reference` of an order's SALE rows. */
+export const orderStockReference = (orderId: string) => `ORDER:${orderId}`;
 
 /** The pack goods leave in: the line's own, else the product's, else 1 for none. */
 export const packToday = (own: unknown, live: unknown): number => Number(own ?? live) || 1;
@@ -23,15 +28,35 @@ export async function recordLineMoves(db: any, moves: LineMove[]): Promise<void>
     if (round.length === 0) continue;
     await db.$executeRaw`
       UPDATE "OrderItem" i
-      SET "packAtSale" = CASE WHEN v.pieces > 0 AND COALESCE(i."outPieces", 0) = 0 THEN v.pack ELSE i."packAtSale" END,
+      SET "packAtSale" = CASE WHEN v.pieces > 0 AND COALESCE(i."outPieces", 0) = 0 AND (i."packAtSale" IS NULL OR v.swapped)
+            THEN v.pack ELSE i."packAtSale" END,
           "outPieces" = COALESCE(i."outPieces", 0) + v.pieces
       FROM unnest(
         ${round.map((m) => m.id)}::text[],
         ${round.map((m) => String(m.pieces))}::numeric[],
-        ${round.map((m) => m.pack ?? null)}::int[]
-      ) AS v(id, pieces, pack)
+        ${round.map((m) => m.pack ?? null)}::int[],
+        ${round.map((m) => !!m.swapped)}::boolean[]
+      ) AS v(id, pieces, pack, swapped)
       WHERE i.id = v.id AND (i."outPieces" IS NOT NULL OR (${fresh} AND i."deliveredQty" = 0))`;
   }
+}
+
+/** Both figures of a line, by its id. Empty = not known. */
+export type LineFigures = Map<string, { outPieces: number | null; packAtSale: number | null }>;
+
+/** W-3345: stores figures worked out by line-stock-proof.ts, under the order's lock and before the save moves anything. */
+export async function writeLineFigures(db: any, figures: LineFigures): Promise<void> {
+  if (figures.size === 0) return;
+  const all = [...figures.values()];
+  await db.$executeRaw`
+    UPDATE "OrderItem" i
+    SET "outPieces" = v.pieces, "packAtSale" = v.pack
+    FROM unnest(
+      ${[...figures.keys()]}::text[],
+      ${all.map((f) => f.outPieces?.toString() ?? null)}::numeric[],
+      ${all.map((f) => f.packAtSale)}::int[]
+    ) AS v(id, pieces, pack)
+    WHERE i.id = v.id`;
 }
 
 type SavedLine = StockLineUnits & {

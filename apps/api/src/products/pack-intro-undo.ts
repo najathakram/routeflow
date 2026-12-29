@@ -1,7 +1,9 @@
 import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
+import type { StockLineUnits } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { chunks } from "../common/id-chunks";
 import { reverseAverageCost } from "../inventory/costing";
 import type { LockedStock, StockMovementRow } from "../inventory/stock-movements";
 import { scaleLotShape } from "./pack-intro";
@@ -25,6 +27,36 @@ export interface PackIntroRow {
   at: Date;
   reading: unknown;
   to: unknown;
+}
+
+/** `packIntrosOf` for many products in one read per batch; a product with no answer has no key. */
+export async function packIntrosByProduct(
+  tx: IntroTx,
+  productIds: readonly string[],
+): Promise<Map<string, PackIntroRow[]>> {
+  const out = new Map<string, PackIntroRow[]>();
+  for (const ids of chunks([...new Set(productIds)])) {
+    const rows = (await tx.auditLog.findMany({
+      where: {
+        entityType: "Product",
+        entityId: { in: ids },
+        action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+      },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, entityId: true, createdAt: true, meta: true },
+    })) as {
+      id: string;
+      entityId: string;
+      createdAt: Date;
+      meta: { reading?: unknown; to?: unknown } | null;
+    }[];
+    for (const r of rows)
+      out.set(r.entityId, [
+        ...(out.get(r.entityId) ?? []),
+        { id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to },
+      ]);
+  }
+  return out;
 }
 
 /**
@@ -85,6 +117,29 @@ export function introsAfterLine(
   if (snapshot <= 1) return after;
   if (snapshot === todaysPack) return [];
   return after.slice(after.map((i) => i.to).lastIndexOf(snapshot) + 1);
+}
+
+/** A line that says nothing of its own unit: no split and no unit label. */
+export const isPlainLine = (l: StockLineUnits): boolean =>
+  l.boxes == null &&
+  l.pieces == null &&
+  !(typeof l.unitLabel === "string" && l.unitLabel.trim() !== "");
+
+/**
+ * W-3357: how many pieces one of a plain line's units is, going by its product's first pack answer, when the line is older
+ * than that: N after Boxes, 1 after Pieces. Undefined = not such a line. An invoice save fills in the pack it bills at
+ * (`order-backsync-lines.ts`), so that answer's own size on the line says nothing.
+ */
+export function sizeBeforeFirstPack(
+  answers: readonly PackIntroRow[] | undefined,
+  line: StockLineUnits & { createdAt?: Date | null },
+): number | undefined {
+  const first = answers?.[0];
+  if (!first || !line.createdAt || line.createdAt >= first.at || !isPlainLine(line))
+    return undefined;
+  const own = Number(line.unitsPerBox ?? 1);
+  if (own > 1 && own !== first.to) return undefined;
+  return packFactor(boxIntrosIn(answers ?? []));
 }
 
 export const packFactor = (intros: readonly BoxIntro[]): number =>

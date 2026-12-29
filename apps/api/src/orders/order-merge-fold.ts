@@ -31,6 +31,8 @@ import {
   type MergeLine,
   type MergeWarning,
 } from "./merge-line-writes";
+import { orderLineFigures } from "./line-stock-proof";
+import { writeLineFigures } from "./line-stock-record";
 import { reportPackWarnings } from "./merge-pack-warnings";
 import type { MergePush, MergeWarnOpts } from "./merge-restriction-warning";
 import { collectUnlistedLoserItems, createUnlistedLoserLine } from "./merge-unlisted-lines";
@@ -174,6 +176,7 @@ export async function mergeAllPendingForCustomerImpl(
         // B776 (SA-101(1)): group every contributing line by the PACK it was actually priced
         // at (never the live product row) before folding — a disagreeing pack never merges
         // into another, it gets its own line, at its own snapshot and price, with a warn.
+        const figures = await orderLineFigures(self.prisma.forTenant(), [winner, ...losers]);
         const { writes: mergeWrites, warnings: packWarnings } = buildMergeLineWrites(
           winner.lineItems.filter((li) => li.productId) as unknown as MergeLine[],
           withAppendRanks(authorship.loserLinesOf(losers), loserRanks) as unknown as MergeLine[],
@@ -196,6 +199,7 @@ export async function mergeAllPendingForCustomerImpl(
             focusOrderId: options.focusOrderId,
             pre: pendingOrders,
           });
+          await writeLineFigures(tx, figures);
           // 1/2. Apply every pack-group write: an UPDATE onto the winner's own existing line
           // for its own pack group, a CREATE for every other group (SA-101(1)(b)/(c)).
           for (const write of mergeWrites) {
@@ -427,6 +431,7 @@ export async function forceConsolidateCustomerImpl(
 
         // B776 (SA-101(1)): group every contributing line by the PACK it was actually priced
         // at (never the live product row) before folding — see mergeAllPendingForCustomer.
+        const figures = await orderLineFigures(self.prisma.forTenant(), [winner, ...losers]);
         const { writes: mergeWrites, warnings: packWarnings } = buildMergeLineWrites(
           winner.lineItems.filter((li) => li.productId) as unknown as MergeLine[],
           withAppendRanks(authorship.loserLinesOf(losers), loserRanks) as unknown as MergeLine[],
@@ -442,6 +447,7 @@ export async function forceConsolidateCustomerImpl(
 
         await withAfterCommit(self.prisma, async (tx, after) => {
           await lockAndRecheckMergeInputs(tx, { customerId, kind: "force", pre: orders });
+          await writeLineFigures(tx, figures);
           const before = await tx.orderItem.findMany(heldLinesOf(winner.id));
           const joined: LineBeforeEdit[] = [];
           for (const loser of losers) joined.push(...(await shortLinesOf(tx, loser.id)));

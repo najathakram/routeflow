@@ -10,6 +10,7 @@ import { stockSaves, type StockSave } from "./line-stock-record";
 describeDb("W-3345: the new rule beside today's", () => {
   let w: OrderStockWorld;
   let compare: LineStockCompare;
+  let made = 0;
   let saves: Array<{ save: StockSave; at: Date }> = [];
   beforeAll(async () => {
     w = await buildOrderStockWorld("w3345c", "line-stock-compare.db.spec.ts");
@@ -36,14 +37,14 @@ describeDb("W-3345: the new rule beside today's", () => {
     return lines;
   }
   const place = async (qty: number, productId?: string) => {
-    const p = productId ?? (await w.product("p", 1000));
-    const order = await w.inTenant(() =>
+    const p = productId ?? (await w.product(`p${++made}`, 1000));
+    const order = await w.inTenant<{ id: string }>(() =>
       w.orders.create({ customerId: w.customerId, items: [{ productId: p, qty }] }, w.jwt, {
         skipAutoMerge: true,
       }),
     );
     const line = await w.prisma.orderItem.findFirstOrThrow({ where: { orderId: order.id } });
-    return { p, o: order.id as string, id: line.id };
+    return { p, o: order.id, id: line.id };
   };
   const save = (o: string, items: object[], replaceAll = false) =>
     w.inTenant(() => w.orders.updateOrderItems(o, { items, replaceAll }, w.jwt));
@@ -71,7 +72,7 @@ describeDb("W-3345: the new rule beside today's", () => {
         tenantId: w.tenantId,
         orderId: o,
         customerId: w.customerId,
-        reason: "OTHER",
+        reason: "DAMAGED",
         status: "RECEIVED",
         items: {
           create: {
@@ -142,7 +143,13 @@ describeDb("W-3345: the new rule beside today's", () => {
     ],
     [
       "oldLine",
-      ({ id }) => w.prisma.orderItem.update({ where: { id }, data: { outPieces: null } }),
+      async ({ p, id }) => {
+        await w.prisma.orderItem.update({ where: { id }, data: { outPieces: null } });
+        await w.prisma.stockMovement.updateMany({
+          where: { productId: p, type: "SALE" },
+          data: { quantity: -9 },
+        });
+      },
     ],
   ])("%s: named as not compared, never guessed", async (why, first) => {
     const sale = await place(10);
@@ -151,6 +158,15 @@ describeDb("W-3345: the new rule beside today's", () => {
     await settle(sale.o, { [sale.id]: 3 });
     expect((await log()).map((l) => l.notCompared)).toEqual([why]);
     expect(compare.totals).toEqual({ same: 0, differs: 0, notCompared: 1, failed: 0 });
+  });
+
+  it("an old line whose stock rows prove what it took is compared like any other", async () => {
+    const { p, o, id } = await place(10);
+    await deliver(o, id, 10);
+    await w.prisma.orderItem.update({ where: { id }, data: { outPieces: null, packAtSale: null } });
+    await settle(o, { [id]: 7 });
+    expect(await log()).toMatchObject([{ today: 0, rule: -3, steps: [["cut", id, 3]] }]);
+    expect(await w.stockOf(p)).toBe(990);
   });
 
   it("a return, then one save that moves pieces between two lines: marked as the rule's guess", async () => {

@@ -27,6 +27,7 @@ import type {
 } from "../selling-restrictions/selling-restrictions.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { ORDER_LINE_ORDER_BY } from "./line-position";
+import { LINE_STOCK_SELECT } from "./line-stock-proof";
 import { STORED_UNIT_LINE_SELECT } from "./unit-line-build";
 
 /**
@@ -57,6 +58,7 @@ import { STORED_UNIT_LINE_SELECT } from "./unit-line-build";
 /** The `OrderItem` columns the edit decision reads; the service's lock-time read selects the same. */
 export const EXISTING_LINE_SELECT = {
   id: true,
+  ...LINE_STOCK_SELECT, // W-3345: the stock settle reads them, and hands them to the lines a saved list makes again
   productId: true,
   qty: true,
   boxes: true,
@@ -83,8 +85,6 @@ export const HELD_LINE_SELECT = {
   // W-2667: the invoice rows a full list that leaves this line out takes off (relinkFullList)
   name: true,
   invoiceItems: { select: { id: true, invoiceId: true, invoice: { select: { status: true } } } },
-  outPieces: true, // W-3345: the stock settle hands both to the lines a saved list makes again
-  packAtSale: true,
 } as const;
 
 /** The at-stop door's held read (narrower than `heldLinesOf`), taken before a sent invoice goes back to draft. */
