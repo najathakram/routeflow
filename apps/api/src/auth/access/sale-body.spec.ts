@@ -155,6 +155,7 @@ describe("mail, customers and lists", () => {
     // the Overdue tab and "Due soon": status and due date, which he sees; dropped, the tab would list every invoice
     ["InvoicesController.findAll", { isOverdue: "true", page: "1" }, {}],
     ["InvoicesController.findAll", { dueWithinDays: "7", page: "1" }, {}],
+    ["InvoicesController.findAll", { search: "mint pod", searchProducts: "true" }, {}], // W-3532
     ["CustomersController.findAll", { sortBy: "pricingTier", sortDir: "asc" }, {}],
     [
       "CustomersController.findAll",

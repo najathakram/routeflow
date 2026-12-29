@@ -178,6 +178,13 @@ describe("lists: the existing page, without the closed parts", () => {
     expect(await screen.findByRole("button", { name: "Overdue" })).toBeInTheDocument();
     await waitFor(() => expect(mockParams.at(-1)).toMatchObject({ isOverdue: true }));
   });
+  it("invoices: the search also asks for products (W-3532)", async () => {
+    mockSearch = new URLSearchParams("search=mint+pod");
+    show(<InvoicesPage />);
+    expect(await screen.findByPlaceholderText("Number, name, product")).toBeInTheDocument();
+    const asked = { search: "mint pod", searchProducts: true };
+    await waitFor(() => expect(mockParams.at(-1)).toMatchObject(asked));
+  });
   it("customers: Add customer is there; export, removed, regulated and restore are not", async () => {
     show(<CustomersPage />);
     expect(await screen.findAllByText("Acme Co")).not.toHaveLength(0);

@@ -179,6 +179,13 @@ describeDb("W-3531: from the admin's choice to the payment", () => {
     expect(shown.body).toMatchObject({ status: "SENT", balanceDue: 100 });
     expect(Number(shown.body.total)).toBe(100);
 
+    // W-3532: a word of the product on a line finds the invoice for him as for the admin
+    for (const who of [admin, his]) {
+      // eslint-disable-next-line no-await-in-loop
+      const found = await call("get", "/invoices?search=widget&searchProducts=true", who);
+      expect(found.body.data.map((i: { id: string }) => i.id)).toEqual([id]);
+    }
+
     const sent = await call("post", `/invoices/${id}/send-email`, his, {
       email: "ap@example.invalid",
       variant: "final",
