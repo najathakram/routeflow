@@ -952,11 +952,11 @@ export default function VendorBillDetailPage() {
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
+  const saveNow = React.useRef<(allowDuplicate: boolean) => void>(() => {});
   // W-3341: Save waits for the scans that are still being looked up. `pressed` is its `allowDuplicate`, null when no
   // Save waits.
   const [scansOut, setScansOut] = React.useState(0);
   const [pressed, setPressed] = React.useState<boolean | null>(null);
-  const saveNow = React.useRef<(allowDuplicate: boolean) => void>(() => {});
   React.useEffect(() => {
     if (pressed === null || scansOut > 0) return;
     setPressed(null);
