@@ -499,6 +499,16 @@ jobs:
           JEST_MAX_WORKERS: "2"
           TURBO_RUN_SUMMARY: "true"
 
+      # W-3450 part 3, REPORT ONLY: how many spec files this PR's changes can reach (scripts/ci-related.mjs). Nothing
+      # is skipped on it and it can't fail the lane. Here because this is the shortest lane with an install.
+      - name: Tests this change can reach (report only)
+        if: "!cancelled() && matrix.lane == 'api-repo-truth' && needs.resolve.outputs.base != ''"
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          BASE: ${{ needs.resolve.outputs.base }}
+        run: node scripts/ci-related.mjs --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Upload turbo run summary
         # SA-1195 K2: each turbo task's duration, kept even when the lane fails or hits its budget.
         # Named by job index: a lane id holds "/", which an artifact name may not.
