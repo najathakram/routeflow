@@ -89,6 +89,13 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ]);
   });
 
+  it("one extra size is one row, however it is typed", () => {
+    const flavors = ["Black X-Large", "Blue XLarge", "Red Extra Large", "Gray extra-large"];
+    expect(rows(...flavors.map((f) => `Acme Glove 8MIL - ${f}`))).toEqual([
+      ["Acme Glove 8MIL XLARGE", "10 pcs"],
+    ]);
+  });
+
   it("a minus typed either way is the same minus", () => {
     const lens = ["Red -2.00", "Blue (–2.00)", "Gray −2.00"].map(
       (f) => `Acme Lens Pair 1.6 - ${f}`,
@@ -172,6 +179,16 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
         `${a} and ${b} before the dash`,
         [`Acme Glove 8MIL ${a} - Black`, `Acme Glove 8MIL ${b} - Blue`],
       ],
+    ]),
+    ...[
+      ["X Mango Large", "Black X-Large"],
+      ["X Large Black", "Blue X-Large"],
+      ["X Mango L", "Black X-L"],
+      ["2X Mango Large", "Black 2X-Large"],
+      ["Extra Mango Small", "Black Extra Small"],
+    ].map((pair): [string, string[]] => [
+      pair.join(" and "),
+      pair.map((flavor) => `Acme Glove 8MIL - ${flavor}`),
     ]),
     ["SPH-2.00 and SPH 2.00", ["Acme Lens Pair 1.6 - SPH-2.00", "Acme Lens Pair 1.6 - SPH 2.00"]],
     ["SPH–2.00 and SPH 2.00", ["Acme Lens Pair 1.6 - SPH–2.00", "Acme Lens Pair 1.6 - SPH 2.00"]],

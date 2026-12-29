@@ -28,6 +28,11 @@ const wordsOf = (text: string): string[] =>
   text
     .toLowerCase()
     .replace(/[−–—]/g, "-")
+    // "X-Large" and "Extra Large" are one word: a model X named apart from its size is not
+    .replace(
+      /(?<![\p{L}\p{N}])(?:(\d*x+)-|extra[\s-]+)(?=(?:[sl]|small|large)\b)/gu,
+      (_, x) => x ?? "x",
+    )
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, "$10.")
     .replace(
       /(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t)s?\b)/g,
