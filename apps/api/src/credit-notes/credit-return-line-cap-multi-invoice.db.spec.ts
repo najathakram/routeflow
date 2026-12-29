@@ -418,10 +418,8 @@ describeDb(
       );
     }
 
-    it("11. THIRD DOOR: A billed x2 on X only, a refund of 1 (lump on X, SA-1051), a $100 credit note item on X's A line, then an INLINE return of the last piece is REFUSED by the per-line check (the lump now sits on X where A is billed, so X's own check sees it)", async () => {
-      // The inline quote sources the piece to X's A line (A is billed on X only). Before SA-1051 the $100 refund lump sat on Y,
-      // invisible to the per-invoice check, and only the ORDER POOL ($100 lump + $100 item + $100 take = $300 of $200) refused it
-      // ("order's invoice lines"). The lump is now minted on X, so the per-line check on X refuses first, with its own message.
+    it("11. THIRD DOOR: A billed x2 on X only, a refund of 1 (lump on X, SA-1051), a $100 credit note item on X's A line, then an INLINE return of the last piece is REFUSED by the order pool (W-3361: a lump can be for goods of several invoices, so only the pool counts it)", async () => {
+      // The inline quote sources the piece to X's A line (A is billed on X only): $100 lump + $100 item + $100 take = $300 of $200.
       const s = await seed("refund-then-inline");
       await prisma.invoiceItem.update({
         where: { id: s.lineA.id },
@@ -440,8 +438,7 @@ describeDb(
       console.info(
         `SA1051 OBSERVED ${JSON.stringify({ case: 11, message: err.getResponse().message })}`,
       );
-      expect(err.getResponse().message).toMatch(/more than the invoice line is worth/);
-      expect(err.getResponse().message).not.toMatch(/order's invoice lines/);
+      expect(err.getResponse().message).toMatch(/more than the order's invoice lines are worth/);
     }, 60_000);
 
     it("12. B960 one headroom: A billed on BOTH invoices, a $100 refund lump of A (on X, where the fill takes it first, SA-1051), then a $100 credit note item on Y's own A line is ALLOWED ($200 of $200 across the pool); a further $100 anywhere is REFUSED", async () => {
