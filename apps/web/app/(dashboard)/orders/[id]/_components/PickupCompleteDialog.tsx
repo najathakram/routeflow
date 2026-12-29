@@ -64,8 +64,8 @@ import {
 const money = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 
-/** W-3600: how the invoice email's tick starts. The owner decides; `true` is what the hand-over always did. */
-const EMAIL_INVOICE_STARTS_ON = true;
+/** W-3600: how the invoice email's tick starts. Owner 12-29: off, for every business. */
+const EMAIL_INVOICE_STARTS_ON = false;
 
 /** The key of an attempt whose outcome is UNKNOWN, held by the parent across close/reopen, per order. */
 export type HeldPickupKey = ({ orderId: string } & HeldPickup) | null;
@@ -190,6 +190,7 @@ export function PickupCompleteDialog({
   const [errorInvoiceId, setErrorInvoiceId] = React.useState<string | null>(null); // B1659: the invoice to fix
   const [outcome, setOutcome] = React.useState<PickupCompleteResponse | null>(null);
   const lastBody = React.useRef<Body>({});
+  const [sentBare, setSentBare] = React.useState(false); // the last send had no address to email
   // SA-1026 D: "Change check number" returns to the tender with the number field focused.
   const numberRef = React.useRef<HTMLInputElement>(null);
   const [focusNumber, setFocusNumber] = React.useState(0);
@@ -273,10 +274,12 @@ export function PickupCompleteDialog({
     setErrorRunId(null);
     setErrorInvoiceId(null);
     lastBody.current = body;
+    // Held with a lost key: the tick's answer, or the one held before when there is no tick now.
+    const answer = asksEmail ? emailInvoice : held.current?.emailInvoice;
     try {
       const res = await complete.mutateAsync({
-        // every send, a retry too; "no" goes along even if the address is gone since, because a left-out answer emails
-        body: rw.attach(asksEmail || !emailInvoice ? { ...body, emailInvoice } : body),
+        // Always said: a left-out answer emails, even to an address saved after this window opened.
+        body: rw.attach({ ...body, emailInvoice: asksEmail && emailInvoice }),
         idempotencyKey: keyRef.current,
       });
       const code = res.paymentRecorded ? undefined : res.paymentErrorCode;
@@ -294,13 +297,14 @@ export function PickupCompleteDialog({
       }
       held.current = null;
       clearHeldPickupKey(storeKey);
+      setSentBare(!asksEmail && answer !== true);
       setOutcome(res);
     } catch (err) {
       // W-775: a RESTRICTION_WARNING wrote nothing (pre-judged before the claim): the dialog re-sends THIS hand-over, same key
       if (rw.handle(err, () => send(lastBody.current))) return;
       const status = (err as { response?: { status?: number } } | null)?.response?.status;
       const unknown = status === undefined || status >= 500;
-      const attempt = { key: keyRef.current, emailInvoice };
+      const attempt = { key: keyRef.current, emailInvoice: answer };
       held.current = unknown ? { orderId, ...attempt } : null;
       if (unknown) writeHeldPickupKey(storeKey, attempt);
       else clearHeldPickupKey(storeKey);
@@ -355,6 +359,8 @@ export function PickupCompleteDialog({
     intent === "WALK_IN_SHORT" &&
     !(error && isTenderShortCopy(error));
   const unrecorded = outcome !== null && !outcome.paymentRecorded;
+  // Judged when drawn: the order is re-read after a success, and an "already picked up" order may have been emailed.
+  const noEmail = sentBare && !isWalkIn && !asksEmail && !outcome?.alreadyPickedUp;
   // SA-1026 B: after the hand-over the invoices are issued and numbered, so Print invoice prints the final copies (every non-void invoice of the order, from the response)
   const printInvoice = usePrintInvoice();
   // SA-837b item 3: the payment was refused as a duplicate reference. The shared sentence names the existing payment, and a
@@ -523,7 +529,9 @@ export function PickupCompleteDialog({
             ) : (
               <p className="text-sm font-semibold text-navy">
                 {completeMode
-                  ? completedCopy(outcome)
+                  ? completedCopy(
+                      noEmail ? { ...outcome, emailOutcome: "NO_EMAIL_ON_FILE" } : outcome,
+                    )
                   : outcome.toCollect === "TO_COLLECT" && outcome.balanceDue > 0
                     ? `Picked up. To collect: ${money(outcome.balanceDue)}.`
                     : outcome.balanceDue > 0
@@ -543,7 +551,7 @@ export function PickupCompleteDialog({
             {/* W-1286 (SA-1202 C28): no email on file: one step to the customer, where the address is added. */}
             {!unrecorded &&
               completeMode &&
-              outcome.emailOutcome === "NO_EMAIL_ON_FILE" &&
+              (noEmail || outcome.emailOutcome === "NO_EMAIL_ON_FILE") &&
               customerId && (
                 <Link
                   href={`/customers/${customerId}`}
