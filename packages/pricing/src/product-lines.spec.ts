@@ -317,6 +317,11 @@ describe("findProductLines (W-2719)", () => {
     expect(rows(both, ...chains)).toEqual(['Acme Steel Chain 6 ": 3', "Acme Steel Chain 6 ': 3"]);
     const lamps = ["Lime", "Mint", "Grape", "- Kit Blue Ice"].map((f) => `Acme Lamp 30K ${f}`);
     expect(find(lamps)).toEqual([{ names: ["Acme Lamp 30K"], products: 3, sure: true }]);
+    // the kit's size stands last: it is no flavor of the lamp, and no third name for it
+    const sized = ["5-CT Mint", "5-CT Lime", "5-CT Mango", "- Kit Ice 5-CT"];
+    const catalog = sized.map((f) => `Acme Lamp 30K ${f}`);
+    expect(find(catalog)).toEqual([{ names: ["Acme Lamp 30K 5-CT"], products: 3, sure: true }]);
+    expect(find(catalog.slice(1))).toEqual([]);
     // a dashed name counted under a pick is no beginning of its own
     const ice = ["Lime", "Mango - Ice", "Mango Grape"].map((f) => `Acme Kit 30K ${f}`);
     expect(find(ice, ["Acme Kit 30K"])).toEqual([]);

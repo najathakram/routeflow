@@ -30,17 +30,17 @@ const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
 /** "Strawberry Z-Pop": a plain word, then one letter joined to a longer word. S, M, L and X are sizes or models. */
 const JOINED_LETTER = /(?<![\p{L}\p{N}]|\p{N}\s*)(\p{L}{2,})\s+(?![smlx]-)(\p{L})-(?=\p{L}{2})/giu;
 
-/** `hides`: the flavor holds a kind, or a unit for the number before it, that the key leaves out. */
-type Stem = LineFamily & { hides?: boolean };
-
 const BARE_NUMBER = /^-?[\p{N}.,]+$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 const tidy = (name: string): string =>
   name.normalize("NFC").replace(BARCODE, " ").replace(/\s+/g, " ").trim();
 
 const keyOf = (text: string): string => wordsOf(tidy(text)).join(" ");
-/** A name's group; `start` is its text before the flavor. */
-type Stem = LineFamily & { start: string };
+/**
+ * A name's group; `start` is its text before the flavor. `hides`: the flavor holds a kind, or a unit for the
+ * number before it, that the key leaves out.
+ */
+type Stem = LineFamily & { start: string; hides?: boolean };
 
 /** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, ".5" is "0.5", 6" is not 6', "X+" is not "X", -2 is not 2. */
 const wordsOf = (text: string): string[] =>
@@ -155,7 +155,7 @@ function familyByName<L>(
   };
   const beginnings = new Set(picked.map(keyOf).filter((key) => plainWords(key.split(" ")).length));
   const names = new Map<string, string>(); // by product id, those in no real family
-  const stems = new Map<string, Stem>(); // by product id
+  const stems = new Map<string, LineFamily & Partial<Stem>>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
   const real = new Map<string, LineFamily | null>(); // a real family by the same key; null = two of them
   const parents = new Set(lines.map((line) => productOf(line)?.parentProductId));
@@ -193,7 +193,10 @@ function familyByName<L>(
     if (isGroup(key)) {
       if (hides || (stem && stem.key !== key && groups.get(key)!.has(id))) mixed.add(key);
     } else if (stem) alone.push([id, stem]);
-    else if (hides) groups.get(key)!.delete(id); // no pick may join it either
+    else if (hides) {
+      stems.delete(id); // it stays alone: no pick may join it either
+      groups.delete(key);
+    }
   }
   for (const [id, stem] of alone) {
     if (mixed.has(stem.key)) continue;
@@ -257,7 +260,9 @@ export function findProductLines<
         ? (pickedStem(p.name, heads) ?? pickedStem(p.name, new Set([keyOf(cutAt(tidy(p.name)))])))
         : null;
     const key = keyOf(p.name);
-    const row = isGrouped(p) ? now(p)!.key : `name:${(cut ?? dashed)?.key ?? key}`;
+    const row = isGrouped(p)
+      ? now(p)!.key
+      : `name:${(cut ?? (dashed?.hides ? null : dashed))?.key ?? key}`;
     if (!rows.has(row)) rows.set(row, []);
     rows.get(row)!.push({ p, key, start: cut?.start });
   }
