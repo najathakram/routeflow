@@ -1330,7 +1330,7 @@ export class ImportService {
       });
       if (owner.why) {
         skipped++;
-        errors.push(`${numberFromSource || importRef} skipped: ${owner.why}.`);
+        errors.push(`${numberFromSource || `Invoice ID ${importRef}`} skipped: ${owner.why}.`);
         continue;
       }
       let customer = owner.customer;

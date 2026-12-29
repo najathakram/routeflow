@@ -111,7 +111,7 @@ export async function findInvoiceOwner(
   else if (sameName.length > 1)
     why = `${sameName.length} customers are named ${row.name}. Rename one of them in RouteFlow, then import the file again`;
   else if (canBe.length)
-    why = `${row.name} can be ${canBe.map((i) => i.customer.businessName).join(" or ")}. If so, use the name shown in RouteFlow. If not, ${sameName.length ? "give this invoice a number" : `add ${row.name} as a customer first`}. Then import the file again`;
+    why = `${row.name} can be ${canBe.map((i) => i.customer.businessName).join(" or ")}. If so, use the name shown in RouteFlow. If not, ${papers.length ? "give this invoice a number" : `add ${row.name} as a customer first`}. Then import the file again`;
   return { stored: alike[0] ?? all[0] ?? null, customer: sameName[0] ?? null, why };
 }
 
@@ -144,5 +144,5 @@ export async function otherPayer(
     const dayFits = fileDay ? sameDay : paidOn >= invoice.issueDate;
     if (amount === Number(invoice.total) && dayFits) return null;
   }
-  return `this invoice is for ${invoice.customer.businessName}, and the file says ${payer}. If this is the same customer, use the name shown in RouteFlow and import the file again. If not, check the invoice number`;
+  return `this invoice is for ${invoice.customer.businessName}, and the file says ${payer}. If the payment is for this invoice, use the name shown in RouteFlow and import the file again. If not, correct the invoice number`;
 }

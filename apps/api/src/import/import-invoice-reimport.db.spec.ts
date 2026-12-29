@@ -640,7 +640,26 @@ describeDb(
         ]);
         expect(r).toMatchObject({ imported: 0, updated: 0, skipped: 1, customersCreated: [] });
         expect(r.errors).toEqual([
-          "1 skipped: Acme Deli can be Acme Deli Downtown or Acme Deli Uptown. If so, use the name shown in RouteFlow. If not, add Acme Deli as a customer first. Then import the file again.",
+          "Invoice ID 1 skipped: Acme Deli can be Acme Deli Downtown or Acme Deli Uptown. If so, use the name shown in RouteFlow. If not, give this invoice a number. Then import the file again.",
+        ]);
+      }, 30_000);
+
+      it("two invoices fit a short name and the invoice is neither: with a number it lands on its own customer", async () => {
+        const { tenantId } = await seed("give-number");
+        for (const [i, name] of ["Acme Deli Downtown", "Acme Deli Uptown"].entries()) {
+          const c = await addCustomer(tenantId, name);
+          const inv = await stored(tenantId, c.id, `INV-${i}`, 50);
+          await keyOf(tenantId, i ? `1|${c.id}|50.00` : "1", inv.id);
+        }
+        await addCustomer(tenantId, "Acme Deli");
+        const r = await importInvoices(tenantId, file("1", "Acme Deli", "50.00", "Paid", "ID"));
+        expect(r.errors).toEqual([expect.stringMatching(/If not, give this invoice a number\./)]);
+        const numbered = await importInvoices(tenantId, file("INV-9", "Acme Deli", "50.00"));
+        expect(numbered).toMatchObject({ imported: 1, errors: [], customersCreated: [] });
+        expect(await invoicesOf(tenantId)).toEqual([
+          "INV-0 Acme Deli Downtown 50 SENT",
+          "INV-1 Acme Deli Uptown 50 SENT",
+          "INV-9 Acme Deli 50 PAID",
         ]);
       }, 30_000);
 
@@ -658,7 +677,7 @@ describeDb(
         ]);
         expect(r).toMatchObject({ imported: 0, updated: 0, skipped: 1, customersCreated: [] });
         expect(r.errors).toEqual([
-          "1 skipped: Acme Deli can be Acme Deli Downtown. If so, use the name shown in RouteFlow. If not, add Acme Deli as a customer first. Then import the file again.",
+          "Invoice ID 1 skipped: Acme Deli can be Acme Deli Downtown. If so, use the name shown in RouteFlow. If not, add Acme Deli as a customer first. Then import the file again.",
         ]);
         expect(await customerCount(tenantId)).toBe(3);
 
@@ -716,7 +735,7 @@ describeDb(
             written
               ? []
               : [
-                  `Payment for INV-1201 skipped: this invoice is for Acme Deli, and the file says ${cell.split(",")[0]}. If this is the same customer, use the name shown in RouteFlow and import the file again. If not, check the invoice number.`,
+                  `Payment for INV-1201 skipped: this invoice is for Acme Deli, and the file says ${cell.split(",")[0]}. If the payment is for this invoice, use the name shown in RouteFlow and import the file again. If not, correct the invoice number.`,
                 ],
           );
         },
