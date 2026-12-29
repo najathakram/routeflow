@@ -78,6 +78,24 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ]);
   });
 
+  it("an X joined to a word stays a model, and one size in two colors is one row", () => {
+    const models = ["X-Mint", "X-Lime", "Mint"].map((f) => `Acme Bar 25K 5CT - Model ${f}`);
+    expect(rows(...models)).toEqual([
+      ["Acme Bar 25K 5CT X", "3 pcs"],
+      ["Acme Bar 25K 5CT - Model Mint", "3 pcs"],
+    ]);
+    expect(rows("Acme Glove 8MIL - Black Large", "Acme Glove 8MIL - Blue large")).toEqual([
+      ["Acme Glove 8MIL LARGE", "3 pcs"],
+    ]);
+  });
+
+  it("a minus typed either way is the same minus", () => {
+    const lens = ["Red -2.00", "Blue (–2.00)", "Gray −2.00"].map(
+      (f) => `Acme Lens Pair 1.6 - ${f}`,
+    );
+    expect(rows(...lens)).toEqual([["Acme Lens Pair 1.6 -2.00", "6 pcs"]]);
+  });
+
   it("one letter joined to a word is no model once a plain word stands before it", () => {
     const flavors = ["Strawberry Z-Pop", "Blue Z-Pop", "Mango", "Lime"];
     expect(rows(...flavors.map((f) => `Acme Fruit Pod 30K - ${f}`))).toEqual([
@@ -107,6 +125,38 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
       ["Acme Floor Mat 90 - Red 5x7 feet", "Acme Floor Mat 90 - Blue 5x7 inches"],
     ],
     ["2.00 and -2.00", ["Acme Reading Lens 1.6 - Blue 2.00", "Acme Reading Lens 1.6 - Red -2.00"]],
+    [
+      "2.00 and a minus in brackets",
+      ["Acme Reading Lens 1.6 - Red 2.00", "Acme Reading Lens 1.6 - Blue (-2.00)"],
+    ],
+    [
+      "2.00 and a minus typed as a long dash",
+      ["Acme Reading Lens 1.6 - Red 2.00", "Acme Reading Lens 1.6 - Blue –2.00"],
+    ],
+    [
+      "a second figure with and without its minus",
+      ["Acme Lens Pair 1.6 - Red -2.00/1.25", "Acme Lens Pair 1.6 - Blue -2.00/-1.25"],
+    ],
+    [
+      "sizes joined to a color",
+      ["L", "M", "S"].map((size) => `Acme Glove 8MIL - Size ${size}-Black`),
+    ],
+    [
+      "sizes joined to a length",
+      ["Acme Glove 8MIL - Blue L-Long", "Acme Glove 8MIL - Blue m-Long"],
+    ],
+    [
+      "sizes after the dash",
+      "Small Medium Large XS S M L XL XXL XXXL 2XL 3XL SM MED LG"
+        .split(" ")
+        .map((size) => `Acme Glove 8MIL - Black ${size}`),
+    ],
+    [
+      "sizes before the dash",
+      "Small Medium Large XS S M L XL XXL 2XL 3XL"
+        .split(" ")
+        .map((size) => `Acme Glove 8MIL ${size} - Black`),
+    ],
     ["-20 C and -20 F", ["Acme Ice Pack 2X - Blue -20 C", "Acme Ice Pack 2X - Red -20 F"]],
     ["X-Mango and Mango", ["Acme Fruit Pod 30K - X-Mango", "Acme Fruit Pod 30K - Mango"]],
     ["Pro X-Mango and Pro Mango", ["Acme Bar 30K - Pro X-Mango", "Acme Bar 30K - Pro Mango"]],
