@@ -23,6 +23,7 @@ import { appendStatusNoteInTx, claimData } from "./order-status-claim";
 import { throwIfInTransitUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
 import { STOCK_SETTLE_SELECT, type StockArgs, type settleStockForEdit } from "./order-stock";
 import type { VoidSaleRecord } from "../invoices/correction/void-sale-record";
+import { STOCK_MARK } from "../inventory/stock-mark";
 import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 
 /** The collaborators the cancel unwind needs, bound by the caller (OrdersService passes its own). */
@@ -293,13 +294,13 @@ export async function orderHasDeliveredUnits(tx: any, orderId: string): Promise<
  * B284: the lock half of a hard DELETE's stock release. Locks the Order row FIRST (the cancel tx's lock
  * order: Order, then everything else; never take it after an Invoice row), reads the status UNDER the lock
  * and, for an order that holds stock, the lines still booked. Returns them for the caller to hand to
- * `settleStockForEdit(tx, order, lines, [], user, { notes: "DELETE" })` — the SAME unwind the cancel runs —
+ * `settleStockForEdit(tx, order, lines, [], user, event, opts)` — the SAME unwind the cancel runs —
  * right after the read-only credit pre-check and BEFORE the credit/wallet releases (house order in
  * common/product-locks.ts: Order, then Products, then everything else; the cancel settles before its
  * releases too). Returns null when nothing is booked: a DRAFT never took a decrement, a CANCELLED order
  * was already credited by its cancel, and a DELIVERED order's goods are gone. A REFUSED order still holds its goods
- * (W-3410); they were on their way back, so a count may have found them (`lessCounted`) or a
- * person put them back by hand (`lessAdded`).
+ * (W-3410): `opts` has them given back by the rule in refused-goods.ts, and the row is marked, because the person
+ * deleting makes no stock entry.
  */
 export async function lockDeleteLines(tx: any, id: string) {
   // $queryRaw, not $executeRaw: deleteOrder's lock-order pins count its $executeRaw row locks (none now: the Invoice lock lists rows too).
@@ -324,26 +325,16 @@ export async function lockDeleteLines(tx: any, id: string) {
     where: { orderId: id, status: { not: "CANCELLED" } },
     select: STOCK_SETTLE_SELECT,
   });
+  const order = { id, status };
+  if (!refused) return { order, lines, event: { notes: "DELETE" } };
   // An invoice of a refused order can be returned on another sale: those goods are back already.
-  const returned = refused
-    ? await tx.returnItem.findMany({
-        where: { sourceOrderId: id, return: { status: { notIn: DEAD_RETURN_STATUSES } } },
-        select: { productId: true, qty: true },
-      })
-    : [];
-  const lessReturned = new Map<string, number>();
-  for (const { productId, qty } of returned)
-    lessReturned.set(productId, (lessReturned.get(productId) ?? 0) + Number(qty));
-  const opts = { lessCounted: refused, lessAdded: refused, lessReturned };
-  return { order: { id, status }, lines, event: { notes: "DELETE" }, opts };
-}
-
-/** What a step back from PENDING to DRAFT gives back, less what a count already found (W-3410). Under the claim's row lock. */
-export async function demotedLines(tx: any, id: string) {
-  const lines = await tx.orderItem.findMany({
-    where: { orderId: id, status: { not: "CANCELLED" } },
-    select: STOCK_SETTLE_SELECT,
+  const returned = await tx.returnItem.findMany({
+    where: { sourceOrderId: id, return: { status: { notIn: DEAD_RETURN_STATUSES } } },
+    select: { productId: true, qty: true },
   });
-  const order = { id, status: OrderStatus.PENDING };
-  return { order, lines, event: { notes: "DEMOTE" }, opts: { lessCounted: true } };
+  const refusedReturned = new Map<string, number>();
+  for (const { productId, qty } of returned)
+    refusedReturned.set(productId, (refusedReturned.get(productId) ?? 0) + Number(qty));
+  const event = { notes: `${STOCK_MARK}the refused order was deleted` };
+  return { order, lines, event, opts: { refusedReturned } };
 }

@@ -42,6 +42,7 @@ import { NumberingService } from "../../import/numbering.service";
 import { InventoryService } from "../../inventory/inventory.service";
 import { STOCK_MARK } from "../../inventory/stock-mark";
 import { applyStockMovements } from "../../inventory/stock-movements";
+import { COUNTED } from "../../orders/refused-goods";
 import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
 import { paymentAuditActor } from "../payment-audit";
@@ -2044,7 +2045,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
 
     it("W-3410 another order given back after the void, its goods counted before it: A stays named", async () => {
       const s = await voided();
-      const notes = `${STOCK_MARK}3 already counted on the shelf, not added again`;
+      const notes = `${STOCK_MARK}3 ${COUNTED}`;
       await as(s, () =>
         h.prisma.tenantTransaction((tx: any) =>
           applyStockMovements(tx, s.tenantId, [
@@ -2203,7 +2204,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect(await sign(s)).toBeNull(); // 100 pieces are out, the rows say 10
     }, 90_000);
 
-    it("C-15 set back to Draft, sent out and voided again (W-3410): taken once, so its 10 are named", async () => {
+    it("C-15 set back to Draft, sent out and voided again (W-3410): taken twice (80), so 20 for a sale of 10 isn't named", async () => {
       const s = await voided();
       await move(s, s.order.id, "CONFIRMED", "PENDING", "DRAFT", "PENDING", "CONFIRMED");
       await move(s, s.order.id, "DELIVERED");
@@ -2211,8 +2212,8 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         where: { orderId: s.order.id, status: { not: "VOID" } },
       });
       await plainVoid(s, fresh.id);
-      expect([await onHand(s.pA.id), await sign(s)]).toEqual([90, ["A 10"]]);
-      // a box of 2 given later makes the line read 20: not a figure to name
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([80, null]);
+      // a box of 2 given later makes the line read 20 as well: still not a figure to name
       await h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 2 } });
       expect(await sign(s)).toBeNull();
     }, 90_000);

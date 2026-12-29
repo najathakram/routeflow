@@ -1,4 +1,5 @@
 // The harness FIRST: it jest.mock()s modules that orders.service also imports.
+import { STOCK_MARK } from "../inventory/stock-mark";
 import { buildOrdersService, operatorPayload } from "./testing/orders-service-harness";
 import { OrderStatus } from "@prisma/client";
 import { cancelImpact } from "./order-cancel-impact";
@@ -172,15 +173,15 @@ describe("(g) a hard delete refuses a legacy delivered row under the lock", () =
     expect(confirmed.deliveryMutation.findMany).toHaveBeenCalledTimes(1); // SA-1089: the rows are read too
   });
 
-  it("W-3410: a REFUSED order's goods are given back on delete, less what a count found; a draft has none", async () => {
+  it("W-3410: a REFUSED order's goods are given back on delete, less a return; a draft or a cancelled one has none", async () => {
     const at = (status: string) =>
       lockDeleteLines(makeTx({ status, lines: [{ qty: 10, deliveredQty: 0 }] }), "o1");
-    expect((await at("REFUSED"))?.opts).toEqual({
-      lessCounted: true,
-      lessAdded: true,
-      lessReturned: new Map([["p1", 4]]), // on another sale's return: back already
+    expect(await at("REFUSED")).toMatchObject({
+      event: { notes: expect.stringMatching(new RegExp(`^${STOCK_MARK}`)) },
+      opts: { refusedReturned: new Map([["p1", 4]]) }, // on another sale's return: back already
     });
-    expect(await at("CONFIRMED")).toMatchObject({ opts: { lessCounted: false } });
+    const confirmed = await at("CONFIRMED");
+    expect([confirmed?.event, confirmed?.opts]).toEqual([{ notes: "DELETE" }, undefined]);
     for (const status of ["DRAFT", "CANCELLED"]) expect(await at(status)).toBeNull();
   });
 

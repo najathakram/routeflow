@@ -3411,7 +3411,6 @@ describe("OrdersService", () => {
         [],
         operatorPayload, // B562 PR-2: the acting user and the event the SALE rows record
         { notes: "DEMOTE" },
-        { lessCounted: true }, // W-3410: pieces a count found already are not added again
       );
 
       // Now the credit-back itself rejects — the claim already flipped the row

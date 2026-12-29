@@ -111,7 +111,6 @@ import { RecordPurchaseDto } from "./dto/record-purchase.dto";
 import { UpsertStockCountLineDto } from "./dto/stock-count-session.dto";
 import { VariantAssignDto } from "./dto/variant-assign.dto";
 import { InventoryService } from "./inventory.service";
-import { STOCK_MARK } from "./stock-mark";
 
 /**
  * One shop over one real database. It lives in this file because the source censuses read every non-spec file as product
@@ -334,9 +333,11 @@ async function buildStockTodayWorld() {
       pieces: number,
       pack: number | null,
       key?: string,
+      effectiveDate?: string,
     ) => {
       const dto = await body(ProductCountDto, {
         mode: "SET",
+        effectiveDate,
         parts: countParts(pieces, pack),
         reason: "COUNT_CORRECTION",
       });
@@ -898,27 +899,35 @@ async function buildStockTodayWorld() {
 
       // ── Stock pages ──
       /** inventory/_components/QuickRestockModal.tsx:135; `reference` is what its list of open orders and bills fills in. */
-      async restock(pieces: number, reference?: string, key: string = randomUUID()) {
+      async restock(
+        pieces: number,
+        reference?: string,
+        key: string = randomUUID(),
+        effectiveDate?: string,
+      ) {
         const t = split(pieces, await packOf());
         const dto = await body(RecordPurchaseDto, {
           productId: a,
           unitCost: 2,
+          effectiveDate,
           ...(reference ? { reference, supplierId } : {}),
           ...(t ? { boxes: t.boxes, pieces: t.pieces } : { quantity: pieces }),
         });
         return as(() => inventory.recordPurchase(dto, admin.sub, key));
       },
       /** inventory/page.tsx:180 */
-      async adjust(quantity: number, key: string = randomUUID()) {
+      async adjust(quantity: number, key: string = randomUUID(), effectiveDate?: string) {
         const dto = await body(RecordAdjustmentDto, {
           productId: a,
           quantity,
           reason: "COUNT_CORRECTION",
+          effectiveDate,
         });
         return as(() => inventory.recordAdjustment(dto, admin.sub, key));
       },
       /** products/[id]/CountAdjustModal.tsx:137, "Set to" */
-      countTo: async (pieces: number, key?: string) => setCount(a, pieces, await packOf(), key),
+      countTo: async (pieces: number, key?: string, effectiveDate?: string) =>
+        setCount(a, pieces, await packOf(), key, effectiveDate),
       /** The same form, "Add" or "Remove". */
       async countBy(pieces: number, key: string = randomUUID()) {
         const dto = await body(ProductCountDto, {
@@ -947,6 +956,7 @@ async function buildStockTodayWorld() {
           added: (countedQty: number) => line({ countedQty, mode: "ADD" }),
           scanned: (countedQty: number) => line({ countedQty, increment: true }),
           commit: () => as(() => inventory.commitStockCountSession(id, {}, admin)),
+          discard: () => as(() => inventory.discardStockCountSession(id)),
         };
       },
       /** vendor-bills/page.tsx:425 with lib/po-prefill.ts:83 `billItemFromRow` (`packSize` = the row's box size). */
@@ -1119,16 +1129,13 @@ const refusedVisit = async (s: Shop, qty: number) => {
   await s.onTruck();
   await s.visit(0);
 };
-const partDelivered = async (s: Shop, qty: number, left: number) => {
-  await s.newOrder(qty);
-  await s.deliverPart(left);
-  for (const status of ["OUT_FOR_DELIVERY", "CONFIRMED", "PENDING"])
-    // eslint-disable-next-line no-await-in-loop -- one step back at a time, as the page does
-    await s.status(status, { reason: "Goes out again" });
-};
-const partDeliveredDraft = async (s: Shop, qty: number, left: number) => {
-  await partDelivered(s, qty, left);
-  await s.status("DRAFT", { reason: "Goes out again" });
+/** An order of A only, so a merge has nothing of B to add up. */
+const onlyA = (s: Shop, qty: number) => s.newOrder(qty, { items: [{ productId: s.a, qty }] });
+/** The open orders become one, the newest; the customer refuses it. */
+const mergedRefused = async (s: Shop) => {
+  await s.mergeOrders();
+  await s.onTruck();
+  await s.visit(0);
 };
 /** What the order's own stock rows say is out (a return's limit reads them). */
 const rowsOut = async (s: Shop) =>
@@ -1883,7 +1890,18 @@ const WORKS: Story[] = [
   },
   {
     name: "order deleted",
-    run: (s) => s.newOrder(10).then(() => s.deleteOrder()),
+    run: async (s) => {
+      await s.newOrder(10);
+      await s.deleteOrder();
+      const rows = await s.prisma.stockMovement.findMany({
+        where: { productId: s.a, type: "SALE" },
+        orderBy: { createdAt: "asc" },
+      });
+      expect(rows.map((r) => [Number(r.quantity), r.notes])).toEqual([
+        [-10, expect.anything()],
+        [10, "DELETE"],
+      ]);
+    },
     out: 0,
     outB: 0,
   },
@@ -1893,7 +1911,7 @@ const WORKS: Story[] = [
     out: 0,
     outB: 0,
   },
-  // ── W-3410: a refused order deleted, a draft with delivered pieces placed again; a typed count is believed once ──
+  // ── W-3410: a refused order deleted. A stock figure typed since its goods left stands ──
   {
     name: "refused visit, all 144 back on the truck, the order deleted from the list",
     run: (s) => refusedVisit(s, 144).then(() => s.deleteOrder()),
@@ -1901,224 +1919,132 @@ const WORKS: Story[] = [
     outB: 0,
   },
   {
-    name: "refused 10, A counted with the 10 back, the order deleted: they don't come back twice",
+    name: "refused 10, counted with the 10 back, deleted: they don't come back twice",
     run: async (s) => {
       await refusedVisit(s, 10);
       await s.countTo(OPENING);
       await s.deleteOrder();
-    },
-    out: 0,
-    outB: 0,
-  },
-  {
-    name: "refused 10, counted with 5 of them back, the order deleted: the other 5 come back",
-    run: async (s) => {
-      await refusedVisit(s, 10);
-      await s.countTo(OPENING - 5);
-      await s.deleteOrder();
-    },
-    out: 0,
-    outB: 0,
-  },
-  {
-    name: "refused 10, counted before they were back and it fitted, the order deleted",
-    run: async (s) => {
-      await refusedVisit(s, 10);
-      await s.countTo(OPENING - 10);
-      await s.deleteOrder();
-    },
-    out: 0,
-    outB: 0,
-  },
-  {
-    name: "refused 2 boxes of 12 and 6 pieces, counted with one box back, the order deleted",
-    shop: { pack: 12 },
-    run: async (s) => {
-      await refusedVisit(s, 30);
-      await s.countTo(OPENING - 18);
-      await s.deleteOrder();
-    },
-    out: 0,
-    outB: 0,
-  },
-  ...([undefined, 12] as const).flatMap((pack): Story[] => [
-    {
-      name: `4 of 10 delivered, back to draft, placed again, ${pack ?? "no"} box size`,
-      shop: { pack },
-      run: async (s) => {
-        await partDeliveredDraft(s, 10, 4);
-        await s.status("PENDING");
-      },
-      out: 10,
-    },
-    {
-      name: `4 of 10 delivered, back to draft, raised to 12, placed again, ${pack ?? "no"} box size`,
-      shop: { pack },
-      run: async (s) => {
-        await partDeliveredDraft(s, 10, 4);
-        await s.orderTo(12);
-        await s.status("PENDING");
-      },
-      out: 12,
-    },
-  ]),
-  {
-    name: "4 of 10 delivered, back to draft, placed again, saved once more as it is, then raised to 12",
-    run: async (s) => {
-      await partDeliveredDraft(s, 10, 4);
-      await s.status("PENDING");
-      await s.orderTo(10);
-      expect([await s.out(), await rowsOut(s)]).toEqual([10, 10]);
-      await s.orderTo(12);
-    },
-    out: 12,
-  },
-  {
-    name: "4 of 10 delivered, back to draft, placed again with 3 on the shelf: 6 leave, 3 of them on backorder",
-    run: async (s) => {
-      await partDeliveredDraft(s, 10, 4);
-      await s.adjust(-(OPENING - 4 - 3));
-      await s.status("PENDING");
-      const line = await s.prisma.orderItem.findFirstOrThrow({
-        where: { orderId: s.orderId, productId: s.a },
-      });
-      expect(Number(line.backorderedPieces)).toBe(3);
-      await s.adjust(OPENING - 4 - 3);
-    },
-    out: 10,
-  },
-  {
-    name: "4 of 10 delivered, back to draft, placed twice at once: one",
-    run: async (s) => {
-      await partDeliveredDraft(s, 10, 4);
-      const both = await Promise.allSettled([s.status("PENDING"), s.status("PENDING")]);
-      expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
-    },
-    out: 10,
-  },
-  {
-    name: "10 ordered, counted with the 10 still there, back to draft: they don't come back twice",
-    run: async (s) => {
-      await s.newOrder(10);
-      await s.countTo(OPENING);
-      await s.status("DRAFT", { reason: "Not sure yet" });
       expect(await rowsOut(s)).toBe(0);
     },
     out: 0,
     outB: 0,
   },
   {
-    name: "the same, placed again: the 10 leave, and the order's own rows say 10",
+    name: "refused 10, all back, 5 others lost, counted, deleted: the count stands",
     run: async (s) => {
-      await s.newOrder(10);
-      await s.countTo(OPENING);
-      await s.status("DRAFT", { reason: "Not sure yet" });
-      await s.status("PENDING");
-      expect(await rowsOut(s)).toBe(10);
-    },
-    out: 10,
-  },
-  {
-    name: "the same, back to draft once more: that count is used up, the 10 come back",
-    run: async (s) => {
-      await s.newOrder(10);
-      await s.countTo(OPENING);
-      await s.status("DRAFT", { reason: "Not sure yet" });
-      await s.status("PENDING");
-      await s.status("DRAFT", { reason: "Not sure yet" });
-    },
-    out: 0,
-    outB: 0,
-  },
-  {
-    name: "4 of 10 delivered, counted with 2 of the other 6 there, back to draft: 4 come back",
-    run: async (s) => {
-      await partDelivered(s, 10, 4);
-      await s.countTo(OPENING - 8);
-      await s.status("DRAFT", { reason: "Not sure yet" });
-    },
-    out: 4,
-  },
-  {
-    name: "two orders of 10, a count finds 10, both back to draft: found once, the other 10 come back",
-    run: async (s) => {
-      await s.newOrder(10);
-      const first = s.orderId;
-      await s.newOrder(10, { items: [{ productId: s.a, qty: 10 }] });
-      await s.countTo(OPENING - 10);
-      await s.status("DRAFT", { reason: "Not sure yet" });
-      s.orderId = first;
-      await s.status("DRAFT", { reason: "Not sure yet" });
-    },
-    out: 0,
-    outB: 0,
-  },
-  {
-    name: "10 ordered, counted with the 10 there, 5 taken off by hand with RouteFlow's own words as the note, back to draft",
-    run: async (s) => {
-      await s.newOrder(10);
-      await s.countTo(OPENING);
-      await s.adjust(-5);
-      await s.prisma.stockMovement.updateMany({
-        where: { productId: s.a, type: "ADJUSTMENT", quantity: -5 },
-        data: { notes: `${STOCK_MARK}5 already counted on the shelf, not added again` },
-      });
-      await s.status("DRAFT", { reason: "Not sure yet" });
+      await refusedVisit(s, 10);
+      await s.countTo(OPENING - 5);
+      await s.deleteOrder();
+      expect(await rowsOut(s)).toBe(0);
     },
     out: 5,
     outB: 0,
   },
   {
-    name: "10 ordered, a count typed 1,000 too high and put right, back to draft",
+    name: "refused 10, Add 4, 3 others lost, counted, deleted: the count stands",
     run: async (s) => {
-      await s.newOrder(10);
-      await s.countTo(2 * OPENING - 10);
-      await s.countTo(OPENING - 10);
-      await s.status("DRAFT", { reason: "Not sure yet" });
+      await refusedVisit(s, 10);
+      await s.countBy(4);
+      await s.countTo(OPENING - 3);
+      await s.deleteOrder();
+      expect(await rowsOut(s)).toBe(0);
+    },
+    out: 3,
+    outB: 0,
+  },
+  ...["the first", "the second"].map((which): Story => ({
+    name: `two refused orders of 10, counted with all 20 back, both deleted, ${which} one first`,
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const first = s.orderId;
+      await refusedVisit(s, 10);
+      const second = s.orderId;
+      await s.countTo(OPENING);
+      s.orderId = which === "the first" ? first : second;
+      await s.deleteOrder();
+      s.orderId = which === "the first" ? second : first;
+      await s.deleteOrder();
     },
     out: 0,
     outB: 0,
-  },
+  })),
   {
-    name: "a count that found 5 while the order was a draft says nothing about goods that left later",
+    name: "refused 10, counted in an open count, deleted, the count saved",
     run: async (s) => {
-      await s.newOrder(10, { draft: true });
-      await s.countTo(OPENING + 5);
-      await s.status("PENDING");
-      await s.status("DRAFT", { reason: "Not sure yet" });
-    },
-    out: -5,
-    outB: 0,
-  },
-  {
-    name: "10 ordered, 5 more added by hand, back to draft: added is not counted",
-    run: async (s) => {
-      await s.newOrder(10);
-      await s.countBy(5);
-      await s.status("DRAFT", { reason: "Not sure yet" });
-    },
-    out: -5,
-    outB: 0,
-  },
-  {
-    name: "10 ordered, counted with the 10 there in an open count, back to draft, the count saved",
-    run: async (s) => {
-      await s.newOrder(10);
+      await refusedVisit(s, 10);
       const c = await s.stockCount();
       await c.typed(OPENING);
-      await s.status("DRAFT", { reason: "Not sure yet" });
+      await s.deleteOrder();
       await c.commit();
     },
     out: 0,
     outB: 0,
   },
   {
-    name: "an order from before stock rows, counted with its 10 there, back to draft",
+    name: "refused 10, counted in an open count, the count discarded, deleted",
     run: async (s) => {
-      await s.newOrder(10);
-      await s.beforeStockRows();
+      await refusedVisit(s, 10);
+      const c = await s.stockCount();
+      await c.typed(OPENING);
+      await c.discard();
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "7 ordered, counted, 10 more ordered, merged, refused, counted with all 17 back, deleted",
+    run: async (s) => {
+      await onlyA(s, 7);
       await s.countTo(OPENING);
-      await s.status("DRAFT", { reason: "Not sure yet" });
+      await onlyA(s, 10);
+      await mergedRefused(s);
+      await s.countTo(OPENING);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "10 ordered, counted, merged into an order without the product, refused, deleted",
+    run: async (s) => {
+      await onlyA(s, 10);
+      await s.countTo(OPENING);
+      await s.newOrder(0, { items: [{ productId: s.b, qty: 1 }] });
+      await mergedRefused(s);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "10 ordered, counted, merged into an order of 7, refused, deleted",
+    run: async (s) => {
+      await onlyA(s, 10);
+      await s.countTo(OPENING);
+      await onlyA(s, 7);
+      await mergedRefused(s);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "refused 10 single pieces, then a first box size of 12 (pieces), deleted: 10 come back, not 120",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.boxSize(12, "piece");
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "refused 10, deleted twice at once: once",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const both = await Promise.allSettled([s.deleteOrder(), s.deleteOrder()]);
+      expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     },
     out: 0,
     outB: 0,
@@ -2243,21 +2169,17 @@ const WORKS: Story[] = [
     outB: 0,
   },
   {
-    name: "refused 10 and 10 that never left, Add 10, a count finds 10, the refused deleted, the other back to draft",
+    name: "refused 10 and 10 that never left, Add 10, a count finds 10, the refused one deleted",
     run: async (s) => {
       await refusedVisit(s, 10);
       const first = s.orderId;
       await s.newOrder(10);
-      const other = s.orderId;
       await s.countBy(10);
       await s.countTo(OPENING);
       s.orderId = first;
       await s.deleteOrder();
-      s.orderId = other;
-      await s.status("DRAFT", { reason: "Not sure yet" });
     },
     out: 0,
-    outB: 0,
   },
   // W-3036: "cancel after a received return puts the goods back twice" can't be reached: the return stops the step before it.
   {
@@ -3072,6 +2994,71 @@ const WORKS: Story[] = [
 ];
 
 const WRONG_TODAY: Fault[] = [
+  // W-3410: right only for who knows what the count saw, so a typed figure stands, as before.
+  {
+    name: "refused 10, counted with 5 not back yet, deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.countTo(OPENING - 5);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: 5,
+    ref: "W-3410",
+  },
+  {
+    name: "refused 10, counted with none back yet, deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.countTo(OPENING - 10);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: 10,
+    ref: "W-3410",
+  },
+  {
+    name: "refused 2 boxes of 12 and 6 pieces, counted with one box back, deleted",
+    shop: { pack: 12 },
+    run: async (s) => {
+      await refusedVisit(s, 30);
+      await s.countTo(OPENING - 18);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: 18,
+    ref: "W-3410",
+  },
+  {
+    name: "refused 10, counted in an open count, deleted, the count discarded",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const c = await s.stockCount();
+      await c.typed(OPENING);
+      await s.deleteOrder();
+      await c.discard();
+    },
+    out: 0,
+    outB: 0,
+    today: 10,
+    ref: "W-3410",
+  },
+  {
+    name: "orders of 7 and 10 merged, refused, deleted: the merge moves no stock rows, so its 7 stay out",
+    run: async (s) => {
+      await onlyA(s, 7);
+      await onlyA(s, 10);
+      await mergedRefused(s);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: 7,
+    ref: "W-3410",
+  },
   // ── The blind audit's five ──
   {
     name: "one delivery received on its purchase order and on a bill nobody tied to it",
@@ -3372,6 +3359,32 @@ describeDb("W-3414: today's stock, kept", () => {
     it.each(WORKS.map((w) => [w.name, w] as const))(
       "%s",
       async (_name, story) => expect(await play(story)).toBe(story.out),
+      60_000,
+    );
+  });
+
+  describe("a stock entry dated before the delete of a refused order, on a product whose stock rows don't add up", () => {
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
+    const doors: [string, (s: Shop, day: string) => Promise<unknown>, number][] = [
+      ["Quick Restock", (s, day) => s.restock(50, undefined, undefined, day), -50],
+      ["Adjust", (s, day) => s.adjust(2, undefined, day), -2],
+      ["Set count", (s, day) => s.countTo(OPENING - 20, undefined, day), 20],
+    ];
+    it.each(doors)(
+      "%s saves, as before",
+      async (_name, press, out) => {
+        const s = await world.shop();
+        await refusedVisit(s, 10);
+        const rows = { productId: s.a };
+        await s.prisma.stockMovement.deleteMany({ where: { ...rows, type: "ADJUSTMENT" } });
+        await s.prisma.stockMovement.updateMany({
+          where: rows,
+          data: { effectiveAt: daysAgo(20) },
+        });
+        await s.deleteOrder();
+        await press(s, daysAgo(7).toISOString()); // unmarked, the delete's row answers 409 INVENTORY_LEDGER_GAP
+        expect(await s.out()).toBe(out);
+      },
       60_000,
     );
   });

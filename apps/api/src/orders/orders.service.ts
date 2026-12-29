@@ -161,12 +161,7 @@ import {
   assertDeleteKeepsOutsideMoney,
   cancelImpact,
 } from "./order-cancel-impact";
-import {
-  cancelOrderInTx,
-  demotedLines,
-  lockDeleteLines,
-  type CancelOrderTxOptions,
-} from "./order-cancel-tx";
+import { cancelOrderInTx, lockDeleteLines, type CancelOrderTxOptions } from "./order-cancel-tx";
 import { claimReopenInTx } from "./order-reopen-claim";
 import { judgeUnlessDraft, reopenTarget } from "./offline/reopen-target";
 import { assertNoCashRefundOnOrder } from "../invoices/invoice-cash-refund-guard";
@@ -218,6 +213,7 @@ import {
   restoreStockForReopen,
   settleStockForEdit,
   STOCK_SALE_LINE_SELECT,
+  STOCK_SETTLE_SELECT,
   type StockArgs,
   type StockLine,
   type StockLineUnits,
@@ -1735,8 +1731,12 @@ export class OrdersService implements OnApplicationBootstrap {
               );
             }
             await appendStatusNoteInTx(tx, id, statusUpdateData.statusNote); // B1624: under the claim's row lock
-            const { order: was, lines, event, opts } = await demotedLines(tx, id);
-            await this.settleStockForEdit(tx, was, lines, [], user, event, opts);
+            const activeItems = await tx.orderItem.findMany({
+              where: { orderId: id, status: { not: "CANCELLED" } },
+              select: STOCK_SETTLE_SELECT,
+            });
+            const demoted = { id, status: OrderStatus.PENDING };
+            await this.settleStockForEdit(tx, demoted, activeItems, [], user, { notes: "DEMOTE" });
             return tx.order.findUniqueOrThrow({ where: { id } });
           },
           { isolationLevel: "Serializable", timeout: 15_000 },
