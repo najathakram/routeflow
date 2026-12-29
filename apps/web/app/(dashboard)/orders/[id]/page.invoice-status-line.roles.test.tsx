@@ -81,11 +81,11 @@ afterEach(() => seedSession(null));
 
 describe("order card invoice status line, per role (R-517 L1)", () => {
   it.each(["OPERATOR", "TENANT_ADMIN", "SUPER_ADMIN"] as const)(
-    "a %s reads the staff tone (Sent is info)",
+    "a %s reads the staff tone (Issued is info)",
     async (role) => {
       const badge = await openCard(role);
       expect(badge).toHaveAttribute("data-tone", "info");
-      expect(badge).toHaveTextContent("Sent");
+      expect(badge).toHaveTextContent("Issued");
     },
   );
 });

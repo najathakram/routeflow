@@ -100,7 +100,7 @@ jest.mock("@routeflow/ui/web", () => ({
 const WIDGET = { id: "prod-1", name: "Widget", pricePerUnit: "9.99" };
 /** An axios-shaped error: any code (or none), the committed draft's id in the body. */
 const sendFailure = (data: Record<string, unknown>) => ({ response: { status: 400, data } });
-const KEPT_TITLE = "Saved as a draft, not sent";
+const KEPT_TITLE = "Saved as a draft, not issued";
 
 async function openStandaloneWithLine() {
   const user = userEvent.setup();
@@ -136,7 +136,7 @@ describe("row 466 — create-and-send opens the kept draft on ANY send failure",
     ["EMAIL_SEND_FAILED", { code: "EMAIL_SEND_FAILED", message: "smtp", invoiceId: "inv-kept" }],
   ])("Save and Send + %s -> opens the draft, one create, fixed copy", async (_n, body) => {
     const user = await openStandaloneWithLine();
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalledTimes(1));
     expect(createInvoiceMutate.mock.calls[0][0]).toMatchObject({ send: true });
 
@@ -155,7 +155,7 @@ describe("row 466 — create-and-send opens the kept draft on ANY send failure",
 
   it("control: a create failure with NO invoiceId stays on the form with the create-failed toast", async () => {
     const user = await openStandaloneWithLine();
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());
     const opts = createInvoiceMutate.mock.calls[0][1] as { onError: (e: unknown) => void };
     opts.onError(sendFailure({ statusCode: 400, message: "Customer not found" }));
@@ -178,10 +178,12 @@ describe("row 466 — create-and-send opens the kept draft on ANY send failure",
     mockApiPost.mockRejectedValue(sendFailure({ statusCode: 400, message: "boom" }));
     mockToast.mockClear();
 
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-9"));
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: KEPT_TITLE }));
-    expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Invoice sent" }));
+    expect(mockToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Invoice issued" }),
+    );
     expect(createInvoiceMutate).not.toHaveBeenCalled();
   });
 });

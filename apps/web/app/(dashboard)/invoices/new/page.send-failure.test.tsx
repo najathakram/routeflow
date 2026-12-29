@@ -6,7 +6,7 @@ import NewInvoicePage from "./page";
 /**
  * Row 448 — "Save and Send" on a form that already has a preview draft updates the draft and then
  * POSTs /invoices/:id/send. The send's failure was swallowed by an empty catch and the page still
- * toasted "Invoice sent", falsely claiming delivery. A failed send must say the invoice was saved
+ * toasted "Invoice issued", falsely claiming delivery. A failed send must say the invoice was saved
  * as a draft but NOT sent (fixed copy only — never the server text), then still open the invoice.
  */
 
@@ -119,7 +119,7 @@ async function previewThenSaveAndSend() {
   // Preview creates the draft (sets currentDraftId).
   await user.click(screen.getByRole("button", { name: /^preview$/i }));
   await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/invoices/draft-1/pdf"));
-  await user.click(screen.getByRole("button", { name: /save and send/i }));
+  await user.click(screen.getByRole("button", { name: /save and issue/i }));
 }
 
 describe("row 448 — Save and Send on an existing preview draft", () => {
@@ -138,7 +138,7 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
         answer = (sent) => (sent ? ok({ data: {} }) : no(new Error("Network Error")));
       });
       await previewThenSaveAndSend();
-      const names = [/save and send/i, /^save as draft$/i, /^preview$/i, /^download$/i];
+      const names = [/save and issue/i, /^save as draft$/i, /^preview$/i, /^download$/i];
       for (const name of names) {
         const button = screen.getByRole("button", { name });
         expect(button).toBeDisabled();
@@ -161,7 +161,7 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-1"));
     const titles = mockToast.mock.calls.map((c) => c[0].title);
-    expect(titles).not.toContain("Invoice sent");
+    expect(titles).not.toContain("Invoice issued");
     const notSent = mockToast.mock.calls.map((c) => c[0]).find((t) => /not sent/i.test(t.title));
     expect(notSent).toBeDefined();
     expect(notSent.variant).not.toBe("success");
@@ -174,7 +174,7 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-1"));
     expect(mockSendConfig).toEqual({ timeout: 60_000 });
     const titles = mockToast.mock.calls.map((c) => c[0].title);
-    expect(titles).toEqual(["We couldn't confirm that your invoice was sent"]);
+    expect(titles).toEqual(["We couldn't confirm that your invoice was issued"]);
   });
 
   it("control: a successful /send toasts 'Invoice sent' and opens the invoice", async () => {
@@ -183,7 +183,7 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-1"));
     expect(mockPost).toHaveBeenCalledWith("/invoices/draft-1/send");
     expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Invoice sent", variant: "success" }),
+      expect.objectContaining({ title: "Invoice issued", variant: "success" }),
     );
   });
 });

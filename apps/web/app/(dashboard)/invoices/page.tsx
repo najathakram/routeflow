@@ -358,7 +358,7 @@ const STATUS_TABS = [
   { value: "", label: "All" },
   ...INVOICE_STATUS_TAB_ORDER.map((value) => ({
     value: value as string,
-    label: INVOICE_STATUS_LABEL[value],
+    label: value === "SENT" ? "Issued and sent" : INVOICE_STATUS_LABEL[value], // W-3600: one filter, both words
   })),
 ];
 
@@ -986,6 +986,7 @@ export default function InvoicesPage() {
                       tenantDay={tenantDay}
                       total={inv.total}
                       balanceDue={inv.balanceDue}
+                      emailed={inv.emailed}
                     />
                   )}
                   {showToCollect && <ToCollectChip state={inv.toCollect} />}
@@ -1206,6 +1207,7 @@ export default function InvoicesPage() {
                                 tenantDay={tenantDay}
                                 total={inv.total}
                                 balanceDue={inv.balanceDue}
+                                emailed={inv.emailed}
                               />
                             )}
                             {showToCollect && <ToCollectChip state={inv.toCollect} />}

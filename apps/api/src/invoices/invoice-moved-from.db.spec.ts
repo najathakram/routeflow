@@ -1,6 +1,7 @@
 import { describeDb } from "../common/testing/db-spec";
 import { writeAuditEvent } from "../audit/audit-event";
 import { readAuditHistory } from "../audit/audit-history-query";
+import { emailedByInvoice } from "./invoice-send-state";
 import { issuedEditDbHarness } from "./testing/issued-edit-db-harness";
 
 jest.mock("./invoice-pdf.service", () => ({
@@ -101,6 +102,35 @@ describeDb("W-1949: movedFrom on the invoices list and the move in History - rea
       (r) => r.id === stay.inv.id,
     );
     expect(other?.movedFrom ?? null).toBeNull();
+  });
+
+  it("W-3600 C5: the list and the one helper of the other screens agree on what was emailed", async () => {
+    const s = await h.seed("w3600", { status: "SENT" });
+    const other = await h.seed("w3600-other", { status: "SENT" });
+    const read = async (sentAt: string | null) => {
+      await prisma.invoice.update({
+        where: { id: s.inv.id },
+        data: { sentAt: sentAt && new Date(sentAt) },
+      });
+      const row = (await list(s.tenantId, s.customerId)).data.find((r) => r.id === s.inv.id);
+      const ids = [s.inv.id, other.inv.id];
+      const map = await emailedByInvoice(prisma as never, s.tenantId, ids);
+      expect([...map.keys()]).toEqual([s.inv.id]); // never another business's invoice
+      expect(map.get(s.inv.id)).toBe((row as { emailed?: boolean }).emailed);
+      return map.get(s.inv.id);
+    };
+    expect(await read(null)).toBe(false);
+    expect(await read("2026-10-01T12:00:00Z")).toBe(true);
+    expect(await read("2026-12-28T12:00:00Z")).toBe(false);
+    await prisma.auditLog.create({
+      data: {
+        tenantId: s.tenantId,
+        action: "invoice.emailed",
+        entityType: "invoice",
+        entityId: s.inv.id,
+      },
+    });
+    expect(await read("2026-12-28T12:00:00Z")).toBe(true);
   });
 
   it("W2: an Undo (back to the starting customer) shows no label", async () => {

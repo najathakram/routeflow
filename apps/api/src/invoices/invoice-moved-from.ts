@@ -4,6 +4,7 @@
  * here writes, and the writer is not touched. Ids come from the row; names come from the customers' rows.
  */
 import { Prisma } from "@prisma/client";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { INVOICE_REVISED_ACTION, revisedAtByInvoice } from "./invoice-detail-read";
 
 export const CUSTOMER_MOVE_ACTION = "invoice.customer-changed";
@@ -83,6 +84,7 @@ type AuditFactRow = {
  *  - revisions: `DISTINCT ON ("entityId", action) ... ORDER BY "entityId", action, "createdAt" DESC`, so one row per invoice,
  *    its latest `invoice.revised`; only its `createdAt` is selected (never its meta: it holds the line snapshots), which
  *    is exactly the groupBy's `_max(createdAt)`;
+ *  - emails (staff only, W-3600): the same branch, one row per invoice that was ever emailed;
  *  - moves (staff only): every move of the page's invoices, oldest first (`rn` is its place in that invoice's chain), with
  *    only the ids and flags the reader uses pulled out of the meta with `#>>`, so `returnFlags` can walk the whole chain
  *    (a move row holds ids only and an invoice has a handful).
@@ -100,7 +102,7 @@ async function readAuditFacts(
       NULL::text AS "fromId", NULL::text AS "toId", NULL::text AS "paidBy", NULL::text AS "undoOf", 1::int AS rn
     FROM "AuditLog"
     WHERE "tenantId" = ${tenantId} AND "entityType" = 'invoice'
-      AND action = ${INVOICE_REVISED_ACTION} AND "entityId" = ANY(${ids}::text[])
+      AND action = ANY(${withMoves ? [INVOICE_REVISED_ACTION, AUDIT_ACTIONS.INVOICE_EMAILED] : [INVOICE_REVISED_ACTION]}::text[]) AND "entityId" = ANY(${ids}::text[])
       AND meta #>> '{unsent}' IS DISTINCT FROM 'true'
     ORDER BY "entityId", action, "createdAt" DESC`;
   if (!withMoves) return (await raw.$queryRaw(revisions)) as AuditFactRow[];
@@ -130,12 +132,17 @@ export async function listAuditFacts(
   tenantId: string | null,
   rows: Array<{ id: string; customerId: string }>,
   withMoves: boolean,
-): Promise<{ revisedAt: Map<string, Date>; movedFrom: Map<string, MovedFrom> }> {
+): Promise<{
+  revisedAt: Map<string, Date>;
+  movedFrom: Map<string, MovedFrom>;
+  emailedIds: Set<string>;
+}> {
   const revisedAt = new Map<string, Date>();
   const movedFrom = new Map<string, MovedFrom>();
-  if (!rows.length) return { revisedAt, movedFrom };
+  const emailedIds = new Set<string>(); // W-3600: has an email row (staff read only)
+  if (!rows.length) return { revisedAt, movedFrom, emailedIds };
   const ids = rows.map((r) => r.id);
-  if (!tenantId) return { revisedAt: await revisedAtByInvoice(tdb, ids), movedFrom };
+  if (!tenantId) return { revisedAt: await revisedAtByInvoice(tdb, ids), movedFrom, emailedIds };
   const facts = await readAuditFacts(raw, tenantId, ids, withMoves);
   const customerOf = new Map(rows.map((r) => [r.id, r.customerId]));
   const chains = new Map<string, Array<{ rn: number; m: MoveMeta }>>();
@@ -143,6 +150,8 @@ export async function listAuditFacts(
     if (!f.entityId) continue;
     if (f.action === INVOICE_REVISED_ACTION) {
       if (!revisedAt.has(f.entityId)) revisedAt.set(f.entityId, f.createdAt);
+    } else if (f.action === AUDIT_ACTIONS.INVOICE_EMAILED) {
+      emailedIds.add(f.entityId);
     } else if (withMoves && f.action === CUSTOMER_MOVE_ACTION && f.fromId && f.toId) {
       const m: MoveMeta = {
         fromId: f.fromId,
@@ -163,7 +172,7 @@ export async function listAuditFacts(
     if (last.toId === customerOf.get(id) && !returnFlags(moves)[moves.length - 1])
       shown.push([id, last]);
   }
-  if (!shown.length) return { revisedAt, movedFrom };
+  if (!shown.length) return { revisedAt, movedFrom, emailedIds };
   const names = await customerNames(
     tdb,
     tenantId,
@@ -173,5 +182,5 @@ export async function listAuditFacts(
     const businessName = names.get(m.fromId);
     if (businessName) movedFrom.set(id, { customerId: m.fromId, businessName });
   }
-  return { revisedAt, movedFrom };
+  return { revisedAt, movedFrom, emailedIds };
 }

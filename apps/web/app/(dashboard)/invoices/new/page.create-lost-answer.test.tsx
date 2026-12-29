@@ -24,7 +24,7 @@ const REPLAYED = "Your earlier invoice had already been saved. No second invoice
 const CHANGED =
   "Your earlier invoice was already saved and has been updated since. Here is the latest.";
 const CHANGED_UNSENT =
-  "Your earlier invoice was already saved and has been updated since, so nothing was sent. Here is the latest.";
+  "Your earlier invoice was already saved and has been updated since, so it wasn't issued. Here is the latest.";
 const ELSEWHERE =
   "This invoice was changed somewhere else after you last saved it, so this save didn't go through. Open it to see the latest. What you typed stays here.";
 const REPLACED = "Your earlier invoice was voided or deleted, so this is a new one.";
@@ -132,7 +132,7 @@ const fail = (status?: number, data: object = {}) =>
 const SAVE = /save as draft/i;
 const BUTTONS: Array<[string, RegExp]> = [
   ["Save as draft", SAVE],
-  ["Save and send", /save and send/i],
+  ["Save and issue", /save and issue/i],
   ["Preview", /^preview$/i],
   ["Download", /^download$/i],
 ];
@@ -235,7 +235,7 @@ describe("W-2762: the create key survives a lost answer", () => {
     async (_n, error) => {
       mockPost.mockRejectedValueOnce(error());
       const { user, view } = await open();
-      await press(user, /save and send/i);
+      await press(user, /save and issue/i);
       await waitFor(() => expect(creates()).toHaveLength(1));
       expect(bodyOf(0)).not.toHaveProperty("depositPercent");
       const again = await reload(view);
@@ -243,7 +243,7 @@ describe("W-2762: the create key survives a lost answer", () => {
       await again.click(screen.getByPlaceholderText(/search customers/i));
       await again.click(await screen.findByText("Acme Gamma")); // 20%
       expect(screen.queryByText("Deposit %")).not.toBeInTheDocument();
-      await press(again, /save and send/i);
+      await press(again, /save and issue/i);
       await waitFor(() => expect(creates()).toHaveLength(2));
       expect(bodyOf(1)).toMatchObject({ customerId: "cust-3", depositPercent: null });
     },
@@ -403,7 +403,7 @@ describe("W-2762: the create key survives a lost answer", () => {
     await press(user, b);
     await waitFor(() => expect(said(REPLAYED)).toHaveLength(1));
     expect(said("Draft saved")).toHaveLength(0);
-    expect(said("Invoice sent")).toHaveLength(0);
+    expect(said("Invoice issued")).toHaveLength(0);
   });
 
   it("customer switch: the fresh create has a new key and says a replay", async () => {
@@ -433,7 +433,7 @@ describe("W-2762: the create key survives a lost answer", () => {
       await press(user, b);
       await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
       expect(toasts().map((t) => t.title)).toEqual([
-        n === "Save and send" ? CHANGED_UNSENT : CHANGED,
+        n === "Save and issue" ? CHANGED_UNSENT : CHANGED,
       ]);
       expect(mockGet).not.toHaveBeenCalledWith("/invoices/inv-1/pdf");
       expect(window.localStorage.getItem(KEY)).toBeNull(); // else a restore would make a second one
@@ -656,7 +656,7 @@ describe("W-2977: a draft's save answer is lost", () => {
 
   describe("W-3358: Send invoice in the preview window", () => {
     const UNSENT =
-      "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
+      "The invoice changed after your preview, so it wasn't issued. Here is the latest.";
     const sends = () => mockPost.mock.calls.filter((c) => String(c[0]).endsWith("/send"));
     /** The window open on an invoice of 9.99, made as version T1. */
     async function previewed(answer: () => Promise<unknown>) {
@@ -668,7 +668,7 @@ describe("W-2977: a draft's save answer is lost", () => {
           : Promise.resolve({ data: { id: "inv-1", updatedAt: "T1" } }),
       );
       await press(user, /^preview$/i);
-      const send = await screen.findByRole("button", { name: /send invoice/i });
+      const send = await screen.findByRole("button", { name: /issue invoice/i });
       await waitFor(() => expect(send).toBeEnabled());
       return { user, send };
     }
@@ -687,7 +687,7 @@ describe("W-2977: a draft's save answer is lost", () => {
       const { user, send } = await previewed(() => Promise.resolve({ data: {} }));
       await user.click(send);
       await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
-      expect(toasts().map((t) => t.title)).toEqual(["Invoice sent"]);
+      expect(toasts().map((t) => t.title)).toEqual(["Invoice issued"]);
     });
 
     it("two quick presses are one send; a failed one can be pressed again", async () => {
@@ -696,7 +696,7 @@ describe("W-2977: a draft's save answer is lost", () => {
       await user.dblClick(send);
       expect(sends()).toHaveLength(1);
       await act(async () => drop(fail(409, { code: "CREDIT_LIMIT_EXCEEDED" })));
-      await waitFor(() => expect(said("Send failed")).toHaveLength(1));
+      await waitFor(() => expect(said("Couldn't issue the invoice")).toHaveLength(1));
       expect(send).toBeEnabled();
       expect(mockPush).not.toHaveBeenCalled();
     });
@@ -712,12 +712,12 @@ describe("W-2977: a draft's save answer is lost", () => {
         await user.keyboard("{Escape}");
         if (shown()) await user.click(shown()!.parentElement!);
       };
-      expect(send).toHaveTextContent("Sending…");
+      expect(send).toHaveTextContent("Issuing…");
       expect(close).toBeDisabled();
       await tryAll();
       expect(shown()).toBeInTheDocument();
       await act(async () => drop(fail(409, { code: "CREDIT_LIMIT_EXCEEDED" })));
-      await waitFor(() => expect(send).toHaveTextContent("Send invoice"));
+      await waitFor(() => expect(send).toHaveTextContent("Issue invoice"));
       await tryAll();
       expect(shown()).toBeNull();
     });
@@ -750,21 +750,21 @@ describe("W-2977: a draft's save answer is lost", () => {
       await user.click(send);
       await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
       expect(toasts().map((t) => t.title)).toEqual([
-        "We couldn't confirm that your invoice was sent",
+        "We couldn't confirm that your invoice was issued",
       ]);
       expect(send).toBeDisabled(); // until the invoice is open
       expect(window.localStorage.getItem(KEY)).toBeNull();
     });
   });
 
-  it("W-3358: Save and send on a previewed draft sends the version its own save made", async () => {
+  it("W-3358: Save and issue on a previewed draft sends the version its own save made", async () => {
     const user = await draftOpen();
     mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
-    await press(user, /save and send/i);
+    await press(user, /save and issue/i);
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
     const seen = { expectedUpdatedAt: "T2" };
     expect(mockPost).toHaveBeenLastCalledWith("/invoices/inv-1/send", seen, { timeout: 60_000 });
-    expect(said("Invoice sent")).toHaveLength(1);
+    expect(said("Invoice issued")).toHaveLength(1);
   });
 
   it.each([
@@ -774,15 +774,15 @@ describe("W-2977: a draft's save answer is lost", () => {
     const user = await draftOpen();
     mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
     mockPost.mockRejectedValue(err());
-    await press(user, /save and send/i);
+    await press(user, /save and issue/i);
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
     await expectDone(user);
   });
 
   it.each([
     ["made", /save as draft/i, undefined],
-    ["made and sent", /save and send/i, undefined],
-    ["made but not sent", /save and send/i, { code: "CREDIT_LIMIT_EXCEEDED", invoiceId: "inv-1" }],
+    ["made and sent", /save and issue/i, undefined],
+    ["made but not sent", /save and issue/i, { code: "CREDIT_LIMIT_EXCEEDED", invoiceId: "inv-1" }],
   ])(
     "W-3358: a first invoice %s: no press can make a second while it opens",
     async (_n, b, kept) => {
@@ -804,7 +804,7 @@ describe("W-2977: a draft's save answer is lost", () => {
 
   it.each([
     ["a first save", SAVE, undefined],
-    ["a refused send", /save and send/i, { code: "CREDIT_LIMIT_EXCEEDED", invoiceId: "inv-1" }],
+    ["a refused send", /save and issue/i, { code: "CREDIT_LIMIT_EXCEEDED", invoiceId: "inv-1" }],
     ["the preview's Send", /^preview$/i, undefined],
   ])(
     "W-3431: New Invoice while %s opens its invoice: an empty form that saves",
@@ -823,7 +823,7 @@ describe("W-2977: a draft's save answer is lost", () => {
       );
       await press(user, b);
       if (/preview/.test(_n)) {
-        const send = await screen.findByRole("button", { name: /send invoice/i });
+        const send = await screen.findByRole("button", { name: /issue invoice/i });
         await waitFor(() => expect(send).toBeEnabled());
         await user.click(send);
       }

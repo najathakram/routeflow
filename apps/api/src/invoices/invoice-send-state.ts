@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { BadRequestException, HttpException, HttpStatus, Logger } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import { InvoiceStatus, Prisma } from "@prisma/client";
 import { CONFIRMED_PAYMENT, round4, roundMoney, splitConfirmed } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
@@ -289,6 +289,37 @@ const metaOf = (row: EmailRow): { to: string | null; fp: string | null } => {
   };
 };
 
+/** W-3600, the one rule: an email row, or a sent date from before emails were recorded (nobody can say, so it keeps "Sent"). */
+export const wasEmailed = (hasEmailRow: boolean, sentAt: Date | null): boolean =>
+  hasEmailRow || (sentAt != null && sentAt < TRACKING_SINCE);
+
+/** The same fact for one page of invoices, in one read. A failed read leaves the ids out: the word is then "Issued". */
+export async function emailedByInvoice(
+  db: { $queryRaw: (sql: Prisma.Sql) => Promise<unknown> },
+  tenantId: string | null | undefined,
+  ids: string[],
+): Promise<Map<string, boolean>> {
+  if (!tenantId || !ids.length) return new Map();
+  try {
+    const rows = (await db.$queryRaw(Prisma.sql`
+      SELECT i.id, i."sentAt", EXISTS (
+        SELECT 1 FROM "AuditLog" a
+        WHERE a."tenantId" = ${tenantId} AND a."entityType" = 'invoice' AND a."entityId" = i.id
+          AND a.action = ${AUDIT_ACTIONS.INVOICE_EMAILED}
+      ) AS "hasRow"
+      FROM "Invoice" i
+      WHERE i."tenantId" = ${tenantId} AND i.id = ANY(${ids}::text[])`)) as Array<{
+      id: string;
+      sentAt: Date | null;
+      hasRow: boolean;
+    }>;
+    return new Map(rows.map((r) => [r.id, wasEmailed(r.hasRow, r.sentAt)]));
+  } catch (err) {
+    logger.warn(`emailed read skipped: ${(err as Error)?.message ?? err}`);
+    return new Map();
+  }
+}
+
 /**
  * The pure decision. `last` = the newest tracked email row (or null); `current` = the invoice's fingerprint now;
  * `legacySentAt` = `Invoice.sentAt` (an invoice emailed before tracking has it but no row).
@@ -315,7 +346,7 @@ export function decideSendState(
     // No row: before tracking began this may well have been an email (changes cannot be checked); on/after it every
     // real email has a row, so this send was only MARKED (Mark as Sent, counter sale, pickup hand-over, deposit).
     return {
-      state: legacySentAt < TRACKING_SINCE ? "sentBeforeTracking" : "markedSentNotEmailed",
+      state: wasEmailed(false, legacySentAt) ? "sentBeforeTracking" : "markedSentNotEmailed",
       lastSentAt: legacySentAt.toISOString(),
       lastSentTo: null,
     };

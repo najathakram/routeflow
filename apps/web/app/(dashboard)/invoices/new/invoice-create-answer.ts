@@ -18,8 +18,8 @@ export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
 export const sendFailedToast = (err: unknown) =>
   outcomeUnknown(err)
     ? {
-        title: "We couldn't confirm that your invoice was sent",
-        description: "Here it is. Check it before you send it again.",
+        title: "We couldn't confirm that your invoice was issued",
+        description: "Here it is. Check it before you issue it again.",
       }
     : keptDraftToast(err);
 
@@ -30,7 +30,7 @@ const ALREADY_SAVED_COPY =
   "Your earlier invoice was saved. Open it, or press Save again to make a second one.";
 const REPLAYED_COPY = "Your earlier invoice had already been saved. No second invoice was made.";
 const changedCopy = (send: boolean) =>
-  `Your earlier invoice was already saved and has been updated since${send ? ", so nothing was sent" : ""}. Here is the latest.`;
+  `Your earlier invoice was already saved and has been updated since${send ? ", so it wasn't issued" : ""}. Here is the latest.`;
 /** Thrown once an invoice was opened, or offered in a message; the caller stops without a word. */
 export const OPENED = new Error("opened");
 const REPLACED_COPY = "Your earlier invoice was voided or deleted, so this is a new one.";

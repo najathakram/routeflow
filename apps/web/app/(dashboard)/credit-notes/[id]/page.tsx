@@ -15,6 +15,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { Button, Badge, Card, Modal, cn, useToast, badgeStatusLabel } from "@routeflow/ui/web";
+import { invoiceStatusWord } from "@routeflow/types";
 import { usePageTitle } from "@/lib/page-title-context";
 import {
   useCreditNote,
@@ -163,7 +164,7 @@ function ApplyToInvoiceModal({
               {invoices.map((inv) => (
                 <option key={inv.id} value={inv.id}>
                   {inv.invoiceNumber} — {fmt(Number(inv.balanceDue))} due (
-                  {badgeStatusLabel(inv.status)})
+                  {invoiceStatusWord(inv.status, inv.emailed)})
                 </option>
               ))}
             </select>

@@ -365,7 +365,7 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     );
     fireEvent.click(screen.getByText("save"));
     const notice = screen.getByTestId("order-invoice-sync-notice");
-    expect(notice).toHaveTextContent("has already been sent");
+    expect(notice).toHaveTextContent("has already been issued");
     expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
       "href",
       "/invoices/inv-sent",
@@ -431,7 +431,7 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
  * a void. A live draft keeps today's words and the sheet. Drivers and buyers keep the global toast.
  */
 const NOTICE_SENT =
-  "Not saved. This order's invoice has already been sent, so this change can't reach it. Open the invoice to void it or make a credit memo, then save again.";
+  "Not saved. This order's invoice has already been issued, so this change can't reach it. Open the invoice to void it or make a credit memo, then save again.";
 const NOTICE_PAID =
   "Not saved. This order's invoice already has a payment, so this change can't reach it. Open the invoice to make a credit memo or move the payment.";
 

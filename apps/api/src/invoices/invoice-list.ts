@@ -7,6 +7,7 @@ import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { computeDepositFields } from "./deposit-fields";
 import { listAuditFacts } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
+import { wasEmailed } from "./invoice-send-state";
 import { listRowFlags } from "./invoice-row-flags";
 import { seesStaffNote } from "./invoice-staff-note";
 import { splitConfirmed } from "./payment-predicates";
@@ -116,7 +117,7 @@ export async function listInvoices(
   // ONE audit read for the page: each row's revisedAt, and (staff only, W-1949) "Moved from {A}" (invoice-moved-from.ts).
   // A buyer is a CUSTOMER, or the buyer portal's OPERATOR pseudo-user (`type: "BUYER"`): no move rows, no name read.
   const tenantId = deps.prisma.getTenantId();
-  const { revisedAt, movedFrom } = await listAuditFacts(
+  const { revisedAt, movedFrom, emailedIds } = await listAuditFacts(
     deps.prisma,
     deps.prisma.forTenant(),
     tenantId,
@@ -153,7 +154,12 @@ export async function listInvoices(
       pendingAmount: pendingAmountOf(inv.payments), // P-30: shown beside balanceDue, never subtracted
       overpaidBy: overpaidByOf(inv.total, paidAmount), // SA-763r P-3
       revisedAt: revisedAt.get(inv.id) ?? null,
-      ...(!isBuyer && tenantId ? { movedFrom: movedFrom.get(inv.id) ?? null } : {}),
+      ...(!isBuyer && tenantId
+        ? {
+            movedFrom: movedFrom.get(inv.id) ?? null,
+            emailed: wasEmailed(emailedIds.has(inv.id), inv.sentAt),
+          }
+        : {}),
       ...(isBuyer ? {} : { ...disputeFlagOf(inv), followUpState: undefined }),
       paidAmount,
       creditApplied,

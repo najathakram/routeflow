@@ -1,6 +1,6 @@
 import {
-  INVOICE_STATUS_LABEL,
   INVOICE_STATUS_TONE,
+  invoiceStatusWord,
   type InvoiceStatusTone,
 } from "./invoice-status-tone";
 import { INVOICE_STATUS_VALUES, OPEN_INVOICE_STATUS_VALUES, type InvoiceStatus } from "./api/enums";
@@ -34,6 +34,8 @@ export interface InvoiceTwoFactInput {
   dueDate: string | null | undefined;
   /** The tenant's "today", YYYY-MM-DD; null while unknown. */
   tenantDay: string | null | undefined;
+  /** Did an email of it go out? Staff reads only; null = the read does not say ("Issued"). */
+  emailed: boolean | null;
 }
 
 export type InvoiceTimeFact =
@@ -99,7 +101,7 @@ export function invoiceTwoFactView(input: InvoiceTwoFactInput): InvoiceTwoFactVi
     // reads Sent; with nothing owed it keeps its own state.
     else if (status === "PARTIAL" && balance >= total) state = "SENT";
   }
-  const stateLabel = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[state] ?? state;
+  const stateLabel = invoiceStatusWord(state, input.emailed);
 
   // Fact 2.
   let time: InvoiceTimeFact | null = null;

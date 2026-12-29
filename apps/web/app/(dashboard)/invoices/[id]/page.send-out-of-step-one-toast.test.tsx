@@ -89,8 +89,8 @@ jest.mock("@/lib/use-duplicate-invoice-action", () => ({
 }));
 
 const PAGE_TOAST = {
-  title: "This invoice can't be sent yet",
-  description: "It doesn't match its order. Update it from the order, then send it again.",
+  title: "This invoice can't be issued or emailed yet",
+  description: "It doesn't match its order. Update it from the order, then try again.",
   variant: "error",
   // lens-0845 (a): one control, which opens the update sheet in place; never "Open the invoice".
   action: { label: "Update from order", onClick: expect.any(Function) },

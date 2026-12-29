@@ -13,7 +13,7 @@ describe("OrderInvoiceStatusLine", () => {
     render(<OrderInvoiceStatusLine status="SENT" dueDate="2026-12-01" staff />);
     const badge = screen.getByTestId("invoice-status-badge");
     expect(badge.className).toMatch(/bg-info-bg/);
-    expect(badge).toHaveTextContent("Sent");
+    expect(badge).toHaveTextContent("Issued");
   });
 
   it("a customer keeps master's amber Sent", () => {
@@ -79,7 +79,7 @@ describe("OrderInvoiceStatusLine", () => {
 
   it("an old payload without the facts keeps the stored word", () => {
     render(<OrderInvoiceStatusLine status="SENT" dueDate="2026-12-10" staff />);
-    expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent("Sent");
+    expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent("Issued");
   });
 
   it("a customer keeps master's Badge even when facts are present", () => {

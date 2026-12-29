@@ -1458,8 +1458,8 @@ export default function NewInvoicePage() {
       await sendDraft(currentDraftId, draftToken.current);
       draft.clear();
       toast({
-        title: "Invoice sent",
-        description: "The draft has been sent.",
+        title: "Invoice issued",
+        description: "No email was sent.",
         variant: "success",
       });
       router.push(`/invoices/${currentDraftId}`);
@@ -1468,13 +1468,13 @@ export default function NewInvoicePage() {
       if (lost || isInvoiceStale(err)) {
         draft.clear();
         const title =
-          "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
+          "The invoice changed after your preview, so it wasn't issued. Here is the latest.";
         const said = lost ? sendFailedToast(err) : { title };
         toast({ ...said, variant: lost ? "warning" : "info", duration: LONG_TOAST_MS });
         return router.push(`/invoices/${currentDraftId}`);
       }
       toast({
-        title: "Send failed",
+        title: "Couldn't issue the invoice",
         description: "Please try again from the invoice detail page.",
         variant: "error",
       });
@@ -1521,8 +1521,8 @@ export default function NewInvoicePage() {
             if (sendFailed) toast({ ...sendFailedToast(sendFailed.err), variant: "warning" });
             else
               toast({
-                title: sendNow ? "Invoice sent" : "Draft saved",
-                description: `Billed to ${customer?.businessName}.`,
+                title: sendNow ? "Invoice issued" : "Draft saved",
+                description: `Billed to ${customer?.businessName}.${sendNow ? " No email was sent." : ""}`,
                 variant: "success",
               });
             router.push(`/invoices/${live}`);
@@ -1554,9 +1554,9 @@ export default function NewInvoicePage() {
         draft.clear();
         if (!answer.replayed(invoice, sendNow))
           toast({
-            title: sendNow ? "Invoice sent" : "Draft saved",
+            title: sendNow ? "Invoice issued" : "Draft saved",
             description: sendNow
-              ? `Invoice ${invoice.invoiceNumber} has been sent.`
+              ? `${invoice.invoiceNumber} was issued. No email was sent.`
               : `Invoice ${invoice.invoiceNumber} saved as draft.`,
             variant: "success",
           });
@@ -2735,7 +2735,7 @@ export default function NewInvoicePage() {
                   loading={createInvoice.isPending || updateInvoice.isPending}
                   disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
                 >
-                  Save and send
+                  Save and issue
                 </WriteButton>
               </>
             )}
@@ -2816,7 +2816,7 @@ export default function NewInvoicePage() {
                   onClick={handleSendFromPreview}
                   disabled={previewLoading || priceBlocked || sending || downloadLoading}
                 >
-                  {sending ? "Sending…" : "Send invoice"}
+                  {sending ? "Issuing…" : "Issue invoice"}
                 </Button>
               </div>
             </div>

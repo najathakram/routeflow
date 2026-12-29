@@ -259,6 +259,8 @@ export interface Invoice extends Pick<
   overpaidBy?: number | null;
   /** #2088: the tracked email state ("emailed, modified since" ...) and the pre-delivery lock; staff reads only. */
   sendState?: InvoiceSendState;
+  /** W-3600: an email of it really went out (staff list read); the detail says it through `sendState`. */
+  emailed?: boolean | null;
   sendLocked?: InvoiceSendLock | null;
   /** IF-2.13: the server's edit decision for the viewing staff user (never derived here), the switch, and the money-edit count. */
   editAction?: InvoiceEditAction | null;

@@ -180,7 +180,7 @@ import {
   writtenOffGrowAsk,
   writtenOffLockedCopy,
 } from "@/lib/written-off-locked";
-import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -1049,6 +1049,7 @@ export default function InvoiceDetailPage() {
             description:
               paymentKeyRefusalCopy(err) ??
               dayClosedCopy(err) ??
+              codedToastCopy(err) ??
               err?.response?.data?.message ??
               "Please try again.",
             variant: "error",
@@ -1353,7 +1354,8 @@ export default function InvoiceDetailPage() {
             {!invoiceFirst && (invoice as any).orderNumber
               ? ` · from ${(invoice as any).orderNumber}`
               : ""}{" "}
-            · issued {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
+            · {isStaff ? "dated" : "issued"}{" "}
+            {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
             {invoice.dueDate && showTerms ? ` · due ${fmtCalendarDate(invoice.dueDate)}` : ""}
           </p>
           {/* Row 342: where and by whom the linked order was handed over (staff reads only) */}

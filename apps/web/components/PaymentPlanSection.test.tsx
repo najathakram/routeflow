@@ -5,7 +5,7 @@ import { previewRoute } from "@/test-utils/payment-preview-fake";
 import { CustomerRecordPaymentModal } from "./CustomerRecordPaymentModal";
 
 /**
- * W-2158: a post-delivery draft is listed as "Not sent yet" with "Mark sent and pay". The tap is the existing no-email
+ * W-2158: a post-delivery draft is listed as "Not issued yet" with "Issue and pay". The tap is the existing no-email
  * send (POST /invoices/:id/send), then the plan is read again with the typed amount kept.
  */
 jest.mock("next/navigation", () => ({
@@ -86,7 +86,7 @@ function Host() {
 const renderModal = () =>
   renderWithProviders(<CustomerRecordPaymentModal customerId="c1" onClose={jest.fn()} />);
 const markButton = async () => {
-  const button = await screen.findByRole("button", { name: "Mark INV-123 sent and pay" });
+  const button = await screen.findByRole("button", { name: "Issue INV-123 and pay" });
   await waitFor(() => expect(button).toBeEnabled()); // off while a newer plan loads
   return button;
 };
@@ -110,8 +110,8 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
   it("shows the row, and the tap marks it sent without email and refetches with the typed amount", async () => {
     renderModal();
     await markButton();
-    expect(screen.getByText("INV-123 · Not sent yet · $45.00")).toBeInTheDocument();
-    expect(screen.getByText("Marks it sent without emailing the customer.")).toBeInTheDocument();
+    expect(screen.getByText("INV-123 · Not issued yet · $45.00")).toBeInTheDocument();
+    expect(screen.getByText("Issues it without emailing the customer.")).toBeInTheDocument();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "120" } });
     await waitFor(() =>
       expect(mockPreview).toHaveBeenCalledWith(
@@ -123,7 +123,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
     expect(mockSend.mock.calls[0][0]).toBe("/invoices/d/send"); // the send door, not send-email
     expect(mockSend.mock.calls[0][1]).toEqual({ expectedUpdatedAt: "2026-09-02T00:00:00.000Z" }); // W-3459
-    await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Not issued yet/)).not.toBeInTheDocument());
     expect(mockPreview).toHaveBeenLastCalledWith(
       "/invoices/payments/preview",
       expect.objectContaining({ totalAmount: 120 }),
@@ -138,7 +138,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     renderModal();
     fireEvent.click(await markButton());
     expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(screen.getByText("INV-123 · Not sent yet · $45.00")).toBeInTheDocument();
+    expect(screen.getByText("INV-123 · Not issued yet · $45.00")).toBeInTheDocument();
     expect(mockPreview.mock.calls.every(([u]) => u === "/invoices/payments/preview")).toBe(true);
   });
 
@@ -168,7 +168,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
       changeTo(30);
       fireEvent.click(await markButton());
       expect(await screen.findByText(STOP)).toBeInTheDocument();
-      expect(await screen.findByText("INV-123 · Not sent yet · $30.00")).toBeInTheDocument();
+      expect(await screen.findByText("INV-123 · Not issued yet · $30.00")).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(mockSend).toHaveBeenCalledTimes(1);
       fireEvent.click(await markButton());
@@ -202,7 +202,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
       ).toBeInTheDocument();
       expect(await screen.findByRole("cell", { name: "INV-123" })).toBeInTheDocument();
       fireEvent.click(screen.getByText("Close it"));
-      expect(await screen.findByText("INV-123 is now sent and unpaid")).toBeInTheDocument();
+      expect(await screen.findByText("INV-123 is now issued and unpaid")).toBeInTheDocument();
     });
 
     it("stopped, then marked sent: closing names it once; stopped and left: closing says nothing of it", async () => {
@@ -214,7 +214,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
         await markButton();
         changeTo(30);
         fireEvent.click(await markButton());
-        expect(await screen.findByText("INV-123 · Not sent yet · $30.00")).toBeInTheDocument();
+        expect(await screen.findByText("INV-123 · Not issued yet · $30.00")).toBeInTheDocument();
         afterBalance = 30;
         if (again) {
           fireEvent.click(await markButton());
@@ -222,41 +222,39 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
         }
         fireEvent.click(screen.getByText("Close it"));
         if (again)
-          expect(await screen.findByText("INV-123 is now sent and unpaid")).toBeInTheDocument();
+          expect(await screen.findByText("INV-123 is now issued and unpaid")).toBeInTheDocument();
         else {
           await new Promise((r) => setTimeout(r, 100));
-          expect(screen.queryByText(/is now sent/)).not.toBeInTheDocument();
+          expect(screen.queryByText(/is now issued/)).not.toBeInTheDocument();
         }
         unmount();
       }
     });
   });
 
-  it("closing after a mark-sent without Save says it is now sent and unpaid", async () => {
+  it("closing after a mark-sent without Save says it is now issued and unpaid", async () => {
     renderWithProviders(<Host />);
     fireEvent.click(await markButton());
-    await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Not issued yet/)).not.toBeInTheDocument());
     fireEvent.click(screen.getByText("Close it"));
-    expect(await screen.findByText("INV-123 is now sent and unpaid")).toBeInTheDocument();
+    expect(await screen.findByText("INV-123 is now issued and unpaid")).toBeInTheDocument();
   });
 
   it("the kept-as-credit line names the unsent invoice", async () => {
     renderModal();
     await markButton();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "150" } });
-    expect(await screen.findByText("Not applied to INV-123: not sent yet.")).toBeInTheDocument();
+    expect(await screen.findByText("Not applied to INV-123: not issued yet.")).toBeInTheDocument();
   });
 
   it("the button is hidden without send permission, the row stays", async () => {
     mockDenied = ["FINANCE"];
     renderModal();
-    await screen.findByText("INV-123 · Not sent yet · $45.00");
-    expect(
-      screen.queryByRole("button", { name: "Mark INV-123 sent and pay" }),
-    ).not.toBeInTheDocument();
+    await screen.findByText("INV-123 · Not issued yet · $45.00");
+    expect(screen.queryByRole("button", { name: "Issue INV-123 and pay" })).not.toBeInTheDocument();
   });
 
-  it("W-2139: Mark sent and pay sends firstInvoiceId for the tapped invoice, any role, and no client pin or scope; the hint says so", async () => {
+  it("W-2139: Issue and pay sends firstInvoiceId for the tapped invoice, any role, and no client pin or scope; the hint says so", async () => {
     for (const role of ["OPERATOR", "STAFF"]) {
       mockRole = role;
       sent = false;
@@ -306,9 +304,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Save as paid" })).toBeDisabled(),
     );
-    expect(
-      screen.queryByRole("button", { name: "Mark INV-123 sent and pay" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Issue INV-123 and pay" })).not.toBeInTheDocument();
     expect(mockSend).toHaveBeenCalledTimes(1);
     finish();
     await waitFor(() => expect(screen.getByRole("button", { name: "Save as paid" })).toBeEnabled());
@@ -317,7 +313,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
   it("tap first, then type 45: the amount still goes to the tapped invoice (firstInvoiceId stays on an edit)", async () => {
     renderModal();
     fireEvent.click(await markButton());
-    await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Not issued yet/)).not.toBeInTheDocument());
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "45" } });
     await waitFor(() =>
       expect(mockPreview).toHaveBeenLastCalledWith(
@@ -347,8 +343,8 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     afterBalance = null;
     renderWithProviders(<Host />);
     fireEvent.click(await markButton());
-    await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Not issued yet/)).not.toBeInTheDocument());
     fireEvent.click(screen.getByText("Close it"));
-    expect(await screen.findByText("INV-123 is now sent and paid by credit")).toBeInTheDocument();
+    expect(await screen.findByText("INV-123 is now issued and paid by credit")).toBeInTheDocument();
   });
 });

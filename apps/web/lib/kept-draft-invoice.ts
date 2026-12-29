@@ -21,8 +21,8 @@ export function keptDraftInvoiceId(err: unknown): string | null {
 
 /** Fixed copy (B980): the invoice exists, it just was not sent. */
 export const KEPT_DRAFT_TOAST = {
-  title: "Saved as a draft, not sent",
-  description: "The invoice was saved but could not be sent. Open it to send it.",
+  title: "Saved as a draft, not issued",
+  description: "The invoice was saved but couldn't be issued. Open it to issue it.",
 } as const;
 
 /**

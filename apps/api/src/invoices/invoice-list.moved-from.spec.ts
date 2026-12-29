@@ -84,6 +84,32 @@ describe("W-1949 list rows carry movedFrom", () => {
     expect(h.customerFindMany).not.toHaveBeenCalled();
   });
 
+  it("W-3600 C5: each row says whether it was emailed, from the same one History read", async () => {
+    const row = (id: string, sentAt: string | null) => ({
+      ...inv(id),
+      sentAt: sentAt && new Date(`${sentAt}T12:00:00Z`),
+    });
+    const rows = [row("mail", "2026-12-28"), row("issued", "2026-12-28")];
+    rows.push(row("old", "2026-10-01"), row("import", null));
+    const h = harness(rows, [{ ...moved, entityId: "mail", action: "invoice.emailed" }]);
+    const out = (await listInvoices(h.deps, {} as never, { role: "TENANT_ADMIN" } as never)) as any;
+    expect(out.data.map((r: any) => r.emailed)).toEqual([true, false, true, false]);
+    expect(h.queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { role: "CUSTOMER", sub: "u1" },
+    { role: "OPERATOR", type: "BUYER", sub: "" },
+  ])(
+    "W-3600 C6: a customer's own list has no `emailed` and does not ask for it: %j",
+    async (who) => {
+      const h = harness([inv("i1")], []);
+      const out = (await listInvoices(h.deps, {} as never, who as never)) as any;
+      expect(out.data[0]).not.toHaveProperty("emailed");
+      expect(JSON.stringify(h.queryRaw.mock.calls)).not.toContain("invoice.emailed");
+    },
+  );
+
   it("no tenant id: no label, no move query, and revisedAt still reads through the tenant client", async () => {
     const h = harness([inv("i1")], [moved]);
     (h.deps.prisma as any).getTenantId = () => null;

@@ -36,7 +36,7 @@ export const invoice = only(
   `id invoiceNumber status issueDate dueDate createdAt updatedAt sentAt viewedAt customerId orderId subtotal taxAmount
   discount discountTaxBase shippingFee total notes terms paymentTermsLabel referenceNumber subject lineGrouping
   issueSaleOffered deliverLater pendingMirror sendLocked orderRevisionNumber leftAsDraft pdfVariant hideOriginalPrice
-  hidePerPiece showCategorySummary editAction linesEditableBeforeDelivery`,
+  hidePerPiece showCategorySummary editAction linesEditableBeforeDelivery emailed`,
   {
     customer: only(CUSTOMER),
     order: only("orderNumber status"),

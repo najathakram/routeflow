@@ -138,10 +138,8 @@ function valueLines(entry: AuditHistoryEntry): string[] {
     ? entry.refs.map((r) => `${r.type === "Customer" ? "Customer" : "Agent"}: ${r.label ?? "—"}`)
     : [];
   const text = (v: unknown, f: (typeof VALUE_FIELDS)[number]) =>
-    // W-3600: SENT is the stored word for issued, and this line is the one with no email
-    entry.action === "invoice.marked-sent" && v === "SENT"
-      ? "Issued"
-      : valueText(v, f.key, f.money);
+    // W-3600: SENT is the stored word for issued; only the email's own line (factLines) says "Sent"
+    /^invoice\./.test(entry.action) && v === "SENT" ? "Issued" : valueText(v, f.key, f.money);
   return about.concat(
     VALUE_FIELDS.filter((f) => f.key in before || f.key in after).map(
       (f) => `${f.label}: ${text(before[f.key], f)} → ${text(after[f.key], f)}`,

@@ -411,6 +411,7 @@ export function CustomerInvoiceHistory({
                         {renderInvoiceStatus(inv.status, inv.dueDate, {
                           isOverdue: inv.isOverdue,
                           tenantDay,
+                          emailed: inv.emailed,
                         })}
                       </td>
                       <td className="px-3 py-3">

@@ -27,6 +27,10 @@ export interface InvoiceSendState {
   lastSentTo: string | null;
 }
 
+/** W-3600: did an email go out, as the detail read says it? null = the read has no `sendState`. */
+export const emailedOf = (s: InvoiceSendState | null | undefined): boolean | null =>
+  s ? s.state !== "never" && s.state !== "markedSentNotEmailed" : null;
+
 /** Why the Send action is locked, from the server (`sendLocked`); null/absent = not locked. */
 export interface InvoiceSendLock {
   reason: "SENDS_AFTER_DELIVERY";
