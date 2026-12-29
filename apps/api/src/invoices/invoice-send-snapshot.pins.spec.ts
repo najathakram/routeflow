@@ -59,7 +59,7 @@ describe("W-702 the email snapshot (SA-860)", () => {
   it("R7: the PDF service reads the invoice itself only when it got no model", () => {
     const pdf = read("invoice-pdf.service.ts");
     expect(pdf).toMatch(
-      /const inv =\s*model \?\?\s*\(await this\.prisma\.forTenant\(\)\.invoice\.findUnique\(/,
+      /const found =\s*model \?\?\s*\(await this\.prisma\.forTenant\(\)\.invoice\.findUnique\(/,
     );
     expect(pdf.match(/invoice\.findUnique\(/g)).toHaveLength(1);
   });
