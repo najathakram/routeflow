@@ -194,4 +194,37 @@ describeDb("W-1496 T0-web: operator permissions writer (real Postgres)", () => {
     expect(await auditRows(t.tenantId, op.id)).toHaveLength(3);
     expect((await asAdmin(t, () => writer.read(op.id))).access).toBe("EVERYTHING");
   });
+
+  it("W-3599: the price switch is saved alone, kept, and cleared by Everything", async () => {
+    const t = await seedTenant("prices");
+    const op = await mkUser(t.tenantId, "op", UserRole.OPERATOR);
+    let version = op.permissionsVersion;
+    const at = version;
+    const save = async (change: object) => {
+      const body = { drawn: ALL, granted: ALL, expectedVersion: version, ...change } as never;
+      const view = await asAdmin(t, () => writer.write(op.id, body));
+      version = view.version;
+      const row = await prisma.user.findUniqueOrThrow({ where: { id: op.id } });
+      return [view.mayChangePrices, ...row.grantedCapabilities, version - at];
+    };
+    const ON = "EDIT_LINE_PRICE";
+    expect(await save({ mayChangePrices: true })).toEqual([false, 0]); // no access: ignored
+    expect(await save({ access: "INVOICES_ONLY" })).toEqual([false, 1]);
+    expect(await save({ mayChangePrices: true })).toEqual([true, ON, 2]);
+    const rows = await auditRows(t.tenantId, op.id);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.meta)).toContainEqual(
+      expect.objectContaining({
+        before: { grantedCapabilities: [] },
+        after: { grantedCapabilities: [ON] },
+      }),
+    );
+    expect(await save({ mayChangePrices: true })).toEqual([true, ON, 2]); // the same again
+    expect(await save({})).toEqual([true, ON, 2]); // an old web client
+    expect(await save({ access: "INVOICES_AND_PAYMENTS" })).toEqual([true, ON, 3]);
+    expect(await save({ access: "EVERYTHING", mayChangePrices: true })).toEqual([false, 4]);
+    expect(await save({ access: "INVOICES_ONLY", mayChangePrices: true })).toEqual([true, ON, 5]);
+    expect(await save({ mayChangePrices: false })).toEqual([false, 6]);
+    expect(await auditRows(t.tenantId, op.id)).toHaveLength(6);
+  });
 });

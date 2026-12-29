@@ -1,4 +1,13 @@
-import { ArrayUnique, IsArray, IsEnum, IsIn, IsInt, IsOptional, Min } from "class-validator";
+import {
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsOptional,
+  Min,
+} from "class-validator";
 import { OperatorPermissionGroup } from "@prisma/client";
 import type { StaffAccess } from "@routeflow/types";
 import { STAFF_ACCESSES } from "../../auth/access/invoices-only";
@@ -24,4 +33,9 @@ export class SetOperatorPermissionsDto {
   @IsOptional()
   @IsIn(STAFF_ACCESSES)
   access?: StaffAccess;
+
+  /** W-3599: the price switch on that access; absent leaves the stored one, without an access it is ignored. */
+  @IsOptional()
+  @IsBoolean()
+  mayChangePrices?: boolean;
 }

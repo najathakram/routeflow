@@ -9,7 +9,7 @@ import {
 } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
-import { accessOf, withAccess } from "../auth/access/invoices-only";
+import { accessOf, withAccess, withPrices } from "../auth/access/invoices-only";
 import { operatorEntryStamp } from "../auth/permissions/operator-default-denied";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { emailIs } from "../common/any-case";
@@ -387,6 +387,11 @@ export class UsersService {
     const tempPassword = `${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const hashedPassword = await bcrypt.hash(tempPassword, 10);
 
+    const access = dto.access ?? "EVERYTHING";
+    const rights = {
+      deniedCapabilities: withAccess([], access),
+      grantedCapabilities: withPrices([], access !== "EVERYTHING" && !!dto.mayChangePrices),
+    };
     // W-1504 PR-5b (R10): the account and its `user.created` row commit together.
     const user = await this.prisma.tenantTransaction(async (tx) => {
       const row = await tx.user.create({
@@ -396,7 +401,7 @@ export class UsersService {
           password: hashedPassword,
           role: UserRole.OPERATOR,
           forcePasswordChange: true,
-          deniedCapabilities: withAccess([], dto.access ?? "EVERYTHING"),
+          ...rights,
         },
         select: {
           id: true,
@@ -413,7 +418,7 @@ export class UsersService {
           tenantId: row.tenantId,
           userId: row.id,
           actor: requestAuditActor(),
-          after: row,
+          after: { ...row, ...rights },
         });
       return row;
     });
