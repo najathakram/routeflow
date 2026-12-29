@@ -269,6 +269,16 @@ describe("findProductLines", () => {
     expect(ticked(["Mint", "Lime", "Kiwi"].map((f) => `Acme Tea 5 - ${f}`))).toHaveLength(1);
   });
 
+  it("names no product when the word after the number has no usual", () => {
+    const nimbus = (...flavors: string[]) => flavors.map((f) => `Nimbus 5000 ${f}`);
+    const names = nimbus("Apple", "Berry", "Kiwi");
+    expect(offers(priced(names))).toEqual(["Nimbus 5000 [words: ] Apple · Berry · Kiwi"]);
+    expect(offers(priced([...names, ...nimbus("Apple Ice", "Lime")]))[0]).toContain("[words: ]");
+    expect(offers(priced([...names, ...nimbus("Plum")]), [line("Nimbus 5000", names)])).toEqual([
+      "Nimbus 5000 [word: Plum] known Plum",
+    ]);
+  });
+
   it("gives no tick when the products share only a brand and a pack count", () => {
     const goods = (brand: string) =>
       ["Cones", "Grinder", "Papers"].map((g) => `${brand} - ${g} 32pk`);
@@ -289,8 +299,35 @@ describe("findProductLines", () => {
     ]);
     // without a dash the flavor may be a measure, so a person looks first
     expect(offers(priced(names.map((f) => `Nimbus 5000 ${f}`)))[0]).toBe(
-      "Nimbus 5000 [word: Lime Ice, Kiwi Ice] Kiwi Ice · Lime Ice · Mint Ice",
+      "Nimbus 5000 [words: ] Kiwi Ice · Lime Ice · Mint Ice",
     );
+  });
+
+  it.each([
+    ["as typed", (n: string) => n],
+    ["in capitals", (n: string) => n.toUpperCase()],
+  ])("a unit before or after the flavor gives one offer, not two of one name: %s", (_case, put) => {
+    const flavors = ["Mint", "Lime", "Kiwi"];
+    const after = flavors.map((f) => put(`Acme Wave 2 - ${f} Case`));
+    const before = flavors.map((f) => put(`Acme Wave 2 Case - ${f}`));
+    const found = findProductLines([...priced(after, 100), ...priced(before, 190)], []);
+    expect(found.map((l) => l.name)).toEqual([put("Acme Wave 2") + " CASE"]);
+    expect(found[0].doubts).toEqual([{ why: "price", odd: before }]);
+    expect(found[0].products).toHaveLength(6);
+  });
+
+  it("two offers never have the same name, whatever the capitals", () => {
+    let seed = 7; // the same made-up names on every run
+    const pick = (from: string[]) => from[(seed = (seed * 48271) % 2147483647) % from.length];
+    for (let set = 0; set < 2000; set++) {
+      const names = [1, 2, 3].flatMap(() => {
+        const size = pick(["2", "2 Case", "5 kg", "5", "12ct Box", "Kit 2"]);
+        const end = pick(["", " Case", " kg", " Box", " 2", " Kit"]);
+        return ["Mint", "Lime"].map((f) => `Acme Wave ${size} - ${f}${end}`);
+      });
+      const found = findProductLines(priced(names), []).map((l) => l.name.toLowerCase());
+      expect([names, found]).toEqual([names, [...new Set(found)]]);
+    }
   });
 
   it("writes a line the way most of its products do", () => {
@@ -350,6 +387,19 @@ describe("findProductLines", () => {
     const names = ["ACME POD (30K) 5 CTS - Apple", ...pod("Mint", "Lime")];
     expect(offers(priced(names), [line("Mine", pod("Mint", "Lime"))])).toEqual([
       "Mine [tick] known ACME POD (30K) 5 CTS - Apple",
+    ]);
+  });
+
+  it("shows the whole name of what isn't written like the title, first in the list or not", () => {
+    const pods = (start: string, ...flavors: string[]) => flavors.map((f) => `${start} - ${f}`);
+    const odd = pods("Acme Pod (30K)", "Apple", "Berry");
+    const usual = pods("Acme Pod 30K", "Mint", "Lime", "Kiwi");
+    expect(offers(priced([...odd, ...usual]))).toEqual([
+      `Acme Pod 30K [tick] ${odd.join(" · ")} · Kiwi · Lime · Mint`,
+    ]);
+    const one = usual.slice(0, 1);
+    expect(offers(priced([...odd, ...one]), [line("Acme Pod 30K", one)])).toEqual([
+      `Acme Pod 30K [tick] known ${odd.join(" · ")}`,
     ]);
   });
 

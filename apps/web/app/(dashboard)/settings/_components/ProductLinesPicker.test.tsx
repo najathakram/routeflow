@@ -141,6 +141,16 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(button("Add 1 product line")).toBeVisible();
   });
 
+  it("a flavor right after the number: says what to check, not every name", async () => {
+    mockProducts = ["Apple", "Berry", "Kiwi"].map((f) => product(`Nimbus 5000 ${f}`));
+    await find();
+    const why = "Check that the word after the number isn't a size.";
+    expect(
+      await screen.findByRole("checkbox", { name: `Nimbus 5000 3 products. ${why}` }),
+    ).not.toBeChecked();
+    expect(list("Apple · Berry · Kiwi")).toBeVisible();
+  });
+
   it("no tick without a size, or with only two products", async () => {
     const creams = ["Acme Cream - Aloe", "Acme Cream - Mint"].map((n) => product(n));
     mockProducts = [...SCENTS, ...KITS.slice(0, 2), ...creams];

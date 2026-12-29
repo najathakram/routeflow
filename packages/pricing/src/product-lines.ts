@@ -154,15 +154,22 @@ function splitName(raw: string) {
       .filter((w) => hasNumber(w) || UNIT.test(w)),
     ...wordsOf(flavor).filter((w) => !hasNumber(w) && KEEPS_APART.test(w)),
   ];
-  return { key: [textOf(start), ...more].join(" "), name, start, more, flavor };
+  return { key: textOf([start, ...more].join(" ")), name, start, more, flavor };
 }
 
 const wordsAfterNumbers = (name: string): string =>
   [...joinUnits(name).matchAll(NUMBER_AND_WORD)].map((m) => m[1]).join(" ");
 
+/** The value most of them have; the first one of two that are even. */
+function mostUsed<T>(values: T[]): T {
+  const counts = new Map<T, number>();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0][0];
+}
+
 /** Why a line comes without its tick; `odd`: the flavors that differ from most of the line. */
 export interface ProductLineDoubt {
-  why: "price" | "pack" | "word" | "size" | "brand" | "two";
+  why: "price" | "pack" | "word" | "words" | "size" | "brand" | "two";
   odd: string[];
 }
 
@@ -176,39 +183,40 @@ export function findProductLines<
 >(catalog: ReadonlyArray<P>, picked: ReadonlyArray<ProductLine>) {
   const lineOf = lineByProduct(picked);
   const parents = new Set(catalog.map((p) => p.parentProductId));
-  type Member = { p: P; text: string };
-  const groups = new Map<string, { names: Map<string, number>; start: string; all: Member[] }>();
-  // the products of saved lines first: a new one whose beginning is typed another way shows its whole name
-  const isNew = (p: P) => Number(!lineOf.has(same(p.name)));
-  for (const p of [...catalog].sort((a, b) => isNew(a) - isNew(b))) {
+  type Member = NonNullable<ReturnType<typeof splitName>> & { p: P; line: string };
+  const groups = new Map<string, Member[]>();
+  for (const p of catalog) {
     const split = p.parentProductId || parents.has(p.id) ? null : splitName(p.name);
     if (!split) continue;
-    const { key, start, more } = split;
-    const name = [start, ...more.map((w) => w.toUpperCase())].join(" ");
-    const group = groups.get(key) ?? { names: new Map<string, number>(), start, all: [] };
-    groups.set(key, group);
-    group.names.set(name, (group.names.get(name) ?? 0) + 1);
-    group.all.push({ p, text: (same(start) === same(group.start) && split.flavor) || split.name });
+    const line = [split.start, ...split.more.map((w) => w.toUpperCase())].join(" ");
+    const group = groups.get(split.key) ?? [];
+    groups.set(split.key, group);
+    group.push({ ...split, p, line });
   }
+  const isNew = ({ p }: Member) => !lineOf.has(same(p.name));
   return [...groups.values()]
-    .flatMap(({ names, all }) => {
-      const [[name]] = [...names].sort((a, b) => b[1] - a[1]); // the spelling most products use
-      const fresh = all.filter(({ p }) => !lineOf.has(same(p.name)));
-      if (all.length < 2 || !fresh.length) return [];
+    .flatMap((all) => {
+      if (all.length < 2 || !all.some(isNew)) return [];
       const known = all.map(({ p }) => lineOf.get(same(p.name))).find((n) => n !== undefined);
       // a saved line is measured by what a person confirmed: many new products can't become the usual
-      const base = known ? all.filter((m) => !fresh.includes(m)) : all;
+      const base = known ? all.filter((m) => !isNew(m)) : all;
+      const name = mostUsed(base.map((m) => m.line));
+      const start = same(base.find((m) => m.line === name)!.start);
+      const fresh = all
+        .filter(isNew)
+        .map((m) => ({ p: m.p, text: (same(m.start) === start && m.flavor) || m.name }));
       const oddBy = (of: (p: P) => unknown) => {
-        const counts = new Map<unknown, number>();
-        for (const { p } of base) counts.set(of(p), (counts.get(of(p)) ?? 0) + 1);
-        const [usual] = [...counts].sort((a, b) => b[1] - a[1])[0];
+        const usual = mostUsed(base.map(({ p }) => of(p)));
         return fresh.filter(({ p }) => of(p) !== usual).map((f) => f.text);
       };
+      const words = oddBy((p) => wordsAfterNumbers(p.name));
+      const isMixed = words.length * 2 >= all.length; // no usual word: naming most of the line says nothing
       const doubts: ProductLineDoubt[] = [
         { why: "price", odd: oddBy((p) => Number(p.pricePerUnit ?? 1)) } as const,
         { why: "pack", odd: oddBy((p) => Number(p.unitsPerBox ?? 1)) } as const,
-        { why: "word", odd: oddBy((p) => wordsAfterNumbers(p.name)) } as const,
+        { why: "word", odd: isMixed ? [] : words } as const,
       ].filter((d) => d.odd.length);
+      if (isMixed) doubts.push({ why: "words", odd: [] });
       if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
       else if (
         !known &&
