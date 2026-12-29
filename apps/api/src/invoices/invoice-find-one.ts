@@ -27,6 +27,7 @@ import * as iGate from "./invoice-restriction-gate";
 import { revisionFieldsOf } from "./invoice-revisions";
 import { listRowFlags } from "./invoice-row-flags";
 import { resolveInvoiceVariant } from "./invoice-stage";
+import { seesStaffNote } from "./invoice-staff-note";
 import { resolvePendingMirror } from "./pending-mirror";
 import { onlinePaymentGroups } from "../payment-requests/online-payment-kind";
 import { latestEditRevisionNumber } from "../orders/order-revisions";
@@ -46,6 +47,7 @@ export interface InvoiceFindOneDeps {
 
 export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?: JwtPayload) {
   const inv = await deps.prisma.forTenant().invoice.findUnique({
+    ...(seesStaffNote(user) && { omit: { staffNote: false } }), // W-3530
     where: { id }, // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
     include: {
       customer: {

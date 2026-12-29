@@ -55,6 +55,8 @@ import { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { KpiSummaryDto } from "./dto/kpi-summary.dto";
 import { PriceAdjustmentDto } from "./dto/price-adjustment.dto";
 import { UpdateInvoiceTermsDto } from "./dto/update-invoice-terms.dto";
+import { SaveInvoiceNoteDto } from "./dto/save-invoice-note.dto";
+import { saveInvoiceStaffNote } from "./invoice-staff-note";
 import { UpdateShipmentDto } from "../orders/dto/update-shipment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
 
@@ -261,6 +263,17 @@ export class InvoicesController {
    */
   @Patch(":id/shipment") updateShipment(@Param("id") id: string, @Body() dto: UpdateShipmentDto) {
     return this.invoicesService.updateInvoiceShipment(id, dto);
+  }
+
+  /** W-3530: the staff's private note, on any status. FINANCE or ORDERS, like the read: whoever makes a sale can note it. */
+  @RequirePermission("FINANCE", "ORDERS")
+  @Patch(":id/note")
+  saveNote(
+    @Param("id") id: string,
+    @Body() dto: SaveInvoiceNoteDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return saveInvoiceStaffNote(this.prisma, id, dto, user);
   }
 
   /**

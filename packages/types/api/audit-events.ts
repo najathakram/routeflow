@@ -137,6 +137,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.written_off", "required", "Invoice written off"],
     ["invoice.terms-changed", "none", "Payment terms changed"],
     ["invoice.marked-sent", "none", "Invoice marked as sent"], // issued with no email
+    ["invoice.note-changed", "none", "Private note changed"], // W-3530: that it changed, never the text
   ]),
   // W-1913 PR-B: a delivered route order moved to another customer marks its stop (the guard reads this row).
   ...area("INVOICES", "route-stop", FINANCE, [

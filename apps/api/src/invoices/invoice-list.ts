@@ -8,6 +8,7 @@ import { computeDepositFields } from "./deposit-fields";
 import { listAuditFacts } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { listRowFlags } from "./invoice-row-flags";
+import { seesStaffNote } from "./invoice-staff-note";
 import { splitConfirmed } from "./payment-predicates";
 import { overpaidByOf } from "./invoice-status";
 import { DISPUTE_FLAG_INCLUDE, disputeFlagOf } from "../collections/dispute-flags";
@@ -83,6 +84,7 @@ export async function listInvoices(
 
   const [data, total] = await Promise.all([
     deps.prisma.forTenant().invoice.findMany({
+      ...(seesStaffNote(user) && { omit: { staffNote: false } }), // W-3530
       where,
       include: {
         customer: {

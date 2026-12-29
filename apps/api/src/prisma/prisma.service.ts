@@ -5,6 +5,7 @@ import { Pool } from "pg";
 import { TenantContextService, type TenantContextKind } from "../tenant/tenant-context.service";
 import { utcPoolConfig } from "../common/pg-session";
 import { CUSTOMER_IDENTITY_OMIT } from "../customers/customer-identity-fields";
+import { INVOICE_STAFF_OMIT } from "../invoices/invoice-staff-note";
 import { callPlace } from "../common/call-place";
 import { refuseAfterEnd } from "./finished-tx-guard";
 import {
@@ -185,11 +186,13 @@ export function isTxClient(db: unknown): boolean {
   return db != null && typeof (db as { $connect?: unknown }).$connect !== "function";
 }
 
-/** The client options this service is built with: the stock options plus the SA-1084 global omit, as a literal type. */
+/** Customer identity values (SA-1084) and the staff's private invoice note (W-3530). */
+const GLOBAL_OMIT = { ...CUSTOMER_IDENTITY_OMIT, ...INVOICE_STAFF_OMIT } as const;
+/** The client options this service is built with: the stock options plus the global omit, as a literal type. */
 export type RfClientOptions = Omit<Prisma.PrismaClientOptions, "omit"> & {
-  omit: typeof CUSTOMER_IDENTITY_OMIT;
+  omit: typeof GLOBAL_OMIT;
 };
-/** The app's client type: query results leave out the customer identity fields (types follow the runtime omit). */
+/** The app's client type: query results leave out the GLOBAL_OMIT fields (types follow the runtime omit). */
 export type RfPrismaClient = PrismaClient<RfClientOptions>;
 /** A helper that only needs the tables: it accepts a plain transaction client or the app client (SA-1084). */
 export type TxOrClient = Prisma.TransactionClient | RfPrismaClient;
@@ -207,8 +210,8 @@ export class PrismaService
     // Row 361: the session time zone is pinned to UTC on every connection (common/pg-session.ts).
     const pool = new Pool(utcPoolConfig({ connectionString: process.env.DATABASE_URL }));
     const adapter = refuseAfterEnd(new PrismaPg(pool));
-    // SA-1084: customer identity values leave every query unless a reader names them (customer-identity-fields.ts).
-    super({ adapter, omit: CUSTOMER_IDENTITY_OMIT });
+    // SA-1084, W-3530: these leave every query unless a reader names them (see GLOBAL_OMIT).
+    super({ adapter, omit: GLOBAL_OMIT });
     this.pgPool = pool;
   }
 
