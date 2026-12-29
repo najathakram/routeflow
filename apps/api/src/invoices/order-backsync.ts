@@ -79,15 +79,16 @@ export async function recomputeOrderFromInvoices(
   if (invoices.length === 0) return null;
 
   const tenantId = host.prisma.getTenantId();
+  // W-2900: another visit can bring what this one left, so a line billed short of its count stays on the order
+  const revisit = order.status === "REFUSED" || order.status === "PARTIALLY_DELIVERED";
   // SA-093 / row 373: which order line each invoice line bills (ONE helper, order-backsync-aggregate.ts).
   const { existingById, ambiguousLineIds, byTarget, freeformSkipped } = aggregateInvoiceLines(
     order.lineItems as any[],
     invoices as any[],
+    revisit,
   );
 
   const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
-  // W-2900: another visit can bring what this one left, so a line billed short of its count stays on the order
-  const revisit = order.status === "REFUSED" || order.status === "PARTIALLY_DELIVERED";
   // B667: coverage decided BEFORE any line is rewritten — see checkOrderCoverage's doc.
   // B1659 R1: the sale's one live invoice, billed whole, restated: the order follows it (decided before any counter moves).
   const coverage = isWholeSaleRestatement(order.lineItems as any[], invoices as any[])
@@ -109,8 +110,9 @@ export async function recomputeOrderFromInvoices(
   if (!coverage.fullyCovered) {
     await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
     // W-3234: where the invoice leads, the next order save rebuilds the invoices from the order, so what was typed beside a
-    // line billed short must be on it. A line two order lines could mean: nothing is guessed, as today.
-    const follows = coverage.skippedAmbiguousLineIds.length === 0 && (led || revisit);
+    // line billed short must be on it. A line two order lines could mean: nothing is guessed, as today; W-2900: before
+    // another visit each row has its line.
+    const follows = revisit || (led && coverage.skippedAmbiguousLineIds.length === 0);
     if (!follows) {
       await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
       return coverage.totals;

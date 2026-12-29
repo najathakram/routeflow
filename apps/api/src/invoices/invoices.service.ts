@@ -93,7 +93,7 @@ import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
 import type { OverpayJudgeScope } from "../orders/edit-overpay-judge";
-import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
+import { billedCountOf, billedCounts, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import {
@@ -240,6 +240,7 @@ import {
   loadResyncInputs,
   planResync,
   shippingLeft,
+  shippingOnce,
 } from "./resync-plan";
 import { pickupDueOf } from "./pickup-due";
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
@@ -1470,8 +1471,7 @@ export class InvoicesService {
     // SA-113a/B785: "delivered" bills the evidence-keyed basis (SA-345a). W-2900: a REFUSED order's lines stay as billed.
     const evidenceBasis =
       opts.basis === "delivered" ? await deliveredBasisByLine(db, orderId) : null;
-    if (order.status === "REFUSED")
-      held = new Map(order.lineItems.map((li: any) => [li.id, Number(li.invoicedQty)]));
+    if (order.status === "REFUSED") held = billedCounts(order.lineItems, held);
     const billable = order.lineItems
       .map((li: any) => ({
         li,
@@ -3458,10 +3458,8 @@ export class InvoicesService {
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these
       // goods (or the line is CANCELLED) it throws 409 ORDER_BILLING_CHANGED before the status flip writes.
       await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, 1);
-      const restored = await tx.invoice.update({
-        where: { id },
-        data: { status: InvoiceStatus.DRAFT },
-      });
+      const back = { where: { id }, data: { status: InvoiceStatus.DRAFT } };
+      const restored = await shippingOnce(tx, await tx.invoice.update(back)); // W-3591
       await overridden?.stamp(tx, id); // row 460: the staff override of a restricted line
       await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason); // W-1504 PR-2
       if (inv.orderId) await shiftDiscount(tx, inv.orderId, [id], undefined, "invoice-edit"); // W-3086

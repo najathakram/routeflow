@@ -903,6 +903,66 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       typed(s, id, { description: "Acme Charge", qty: 1, unitPrice: 15 });
     const send = (_s: Seeded, id: string) =>
       prisma.invoice.update({ where: { id }, data: { status: "SENT", sentAt: new Date() } });
+    it.each([
+      ["another unlisted line in its place", false, true],
+      ["another unlisted line in its place", false, false],
+      ["the whole list written anew", true, true],
+      ["the whole list written anew", true, false],
+    ])(
+      "the refused lines are gone, %s (%s), a typed charge, a note first: %s; the next visit bills all of it once",
+      async (_n, anew, note) => {
+        const s = await seedStop(tag(`r${+anew}${+note}`), [
+          {
+            key: "A",
+            lines: [...(anew ? [{ qty: SOLD, price: 5 }] : []), { qty: SOLD, price: 2 }],
+          },
+        ]);
+        const { id: orderId, lineIds } = s.orders.A;
+        const { id } = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+        // the 20.00 line is an unlisted one
+        const unlisted = lineIds[lineIds.length - 1];
+        await prisma.orderItem.update({
+          where: { id: unlisted },
+          data: { productId: null, name: "Acme Setup" },
+        });
+        await prisma.invoiceItem.updateMany({
+          where: { orderItemId: unlisted },
+          data: { productId: null, description: "Acme Setup" },
+        });
+        const lines = () =>
+          prisma.orderItem.findMany({ where: { orderId, status: { not: "CANCELLED" } } });
+        const was = await lines();
+        await visit(
+          s,
+          was.map((l) => refuse(l.id)),
+        );
+        const other = { name: "Acme Other", qty: SOLD, unitPrice: 3 };
+        await staffEdit(
+          s,
+          orderId,
+          anew
+            ? {
+                replaceAll: true,
+                items: was.map((l) => ({
+                  ...(l.productId ? { productId: l.productId } : { name: l.name }),
+                  qty: SOLD,
+                  unitPrice: Number(l.unitPrice),
+                })),
+              }
+            : { replaceAll: false, items: [other, { id: was[0].id, action: "DELETE" }] },
+          led,
+        );
+        await charge(s, id);
+        if (note) await notes(s, orderId, 15);
+        const [first, ...rest] = await lines();
+        await deliverAgainAndCloseInFull(
+          s,
+          first.id,
+          rest.map((l) => deliver(l.id, SOLD)),
+        );
+        expect(await liveInvoiceTotal(orderId)).toBe(anew ? 85 : 45);
+      },
+    );
     /** A second invoice of the order that is void, or a draft deleted since. */
     const another = async (s: Seeded, id: string, status: "VOID" | "DRAFT") => {
       const { invoiceNumber, customerId, orderId } = await prisma.invoice.findUniqueOrThrow({

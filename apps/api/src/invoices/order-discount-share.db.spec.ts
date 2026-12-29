@@ -193,6 +193,11 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         return s.edit({ productId: id, qty, unitPrice });
       },
       off: (i: number) => s.edit({ id: ids[i], action: "CANCEL" }),
+      /** Shipping on the order page: sent only when it was changed. */
+      ship: (shippingFee: number, ...items: any[]) => {
+        const dto = { items, shippingFee, replaceAll: false, ackSentRevert: true };
+        return run<any>(() => h.orders.updateOrderItems(order.id, dto, user));
+      },
       list: (items: any[]) => {
         const dto = { items, replaceAll: true, ackSentRevert: true };
         return run(() => h.orders.updateOrderItems(order.id, dto, user));
@@ -2118,6 +2123,60 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         60_000,
       );
 
+      // W-2938: the un-void has the other draft give its goods back; switch off it is refused, as before
+      const gives = [
+        ["A", false],
+        ["A, already on the other draft by an old note", true],
+        ["B, regulated", false],
+      ] as const;
+      if (led)
+        it.each(gives)(
+          "refused, un-void of the invoice of %s: billed on it alone",
+          async (name, old) => {
+            const cat = name === "B, regulated";
+            const s = await world({ exempt: true, disc: 0, led, cat });
+            await s.part(cat ? A : B, C);
+            await s.rest();
+            await s.book();
+            await s.sent(1);
+            await s.deliver(...NONE);
+            await s.void(1);
+            const { id } = await s.order();
+            const goods = cat ? 20 : 50;
+            if (old) {
+              // a note of before W-2900 billed the goods of a refused order
+              const status = (to: string) =>
+                h.prisma.order.update({ where: { id }, data: { status: to } });
+              await status("CONFIRMED");
+              await s.note("old");
+              await status("REFUSED");
+            } else {
+              const li = await h.prisma.orderItem.findUnique({ where: { id: s.ids[cat ? 1 : 0] } });
+              const [qty, unitPrice] = [Number(li.qty), Number(li.unitPrice)];
+              const row = { productId: li.productId, description: "goods", qty, unitPrice };
+              await s.save(0, { items: [{ ...row, taxRate: 0 }] });
+            }
+            expect(await s.sum()).toBe(goods);
+            await s.unvoid(1);
+            const right = ["0.00 (0.00)", `${goods}.00 (0.00)`];
+            expect(await s.bills()).toEqual(right);
+            for (const text of ["one", "two"]) {
+              await s.note(text);
+              expect(await s.bills()).toEqual(right);
+            }
+            const sold = { where: { orderId: id }, _sum: { qty: true } };
+            const { _sum } = await h.prisma.regulatedSalesLedger.aggregate(sold);
+            expect(Number(_sum.qty ?? 0)).toBe(cat ? 5 : 0);
+          },
+          90_000,
+        );
+
+      /** A is two boxes of 12 at 60.00. */
+      const boxes = (w: World) =>
+        h.prisma.orderItem.update({
+          where: { id: w.ids[0] },
+          data: { boxes: 2, pieces: 0, unitsPerBox: 12, unitPrice: 60 },
+        });
       it("9: two boxes of 12 with tax and a category tax: the box left behind keeps the invoice's price", async () => {
         const s = await visited(
           [12, 5],
@@ -2129,11 +2188,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
               [5, 4],
             ],
           },
-          (w) =>
-            h.prisma.orderItem.update({
-              where: { id: w.ids[0] },
-              data: { boxes: 2, pieces: 0, unitsPerBox: 12, unitPrice: 60 },
-            }),
+          boxes,
         );
         const [bill, order] = await out(s);
         await s.typeA({ unitPrice: 48 });
@@ -2156,6 +2211,237 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         await s.note("call first");
         expect(await s.bills()).toEqual(now);
       }, 60_000);
+
+      it.each<[string, Qty[]]>([
+        ["6 of A", [[0, 6]]],
+        ["2 of that product", [[3, 2]]],
+        [
+          "1 of that product, 6 of A",
+          [
+            [3, 1],
+            [0, 6],
+          ],
+        ],
+        [
+          "both lines of that product",
+          [
+            [3, 2],
+            [4, 2],
+          ],
+        ],
+      ])(
+        "refused, a product on two lines of the order, %s typed on the draft: a note saves, the next visit bills all of it once",
+        async (_n, typed) => {
+          const s = await visited(NONE);
+          await s.add(9.99, 2);
+          const orderId = (await s.order()).id;
+          const last = () =>
+            h.prisma.orderItem.findFirst({ where: { orderId, id: { notIn: s.ids } } });
+          const first = await last();
+          s.ids.push(first.id);
+          await s.edit({ productId: first.productId, qty: 2, unitPrice: 9.99 });
+          s.ids.push((await last()).id);
+          const items: any[] = [];
+          for (const [i, qty] of typed) {
+            const li = await h.prisma.orderItem.findUnique({ where: { id: s.ids[i] } });
+            const row = { productId: li.productId, description: "goods", qty, taxRate: 0 };
+            items.push({ ...row, unitPrice: Number(li.unitPrice) });
+          }
+          await s.save(0, { items });
+          const bill = items.reduce((t, it) => t + it.qty * it.unitPrice, 0).toFixed(2);
+          expect((await out(s)).slice(0, 2)).toEqual([bill, 115.96]);
+          await s.note("call first");
+          expect((await out(s)).slice(0, 2)).toEqual([bill, 115.96]);
+          await s.deliver(10, 5, 2, 2, 2);
+          expect((await out(s)).slice(0, 2)).toEqual(["115.96", 115.96]);
+        },
+        90_000,
+      );
+
+      const at4 = (s: World) => s.typeA({ unitPrice: 4 });
+      it.each<[string, number[], ((s: World) => Promise<unknown>)[], string, number]>([
+        ["draft saved at 4.00, then 7.00", SHORT, [at4, (s) => s.ship(7)], "57.00", 73],
+        [
+          "then 3.00 on the draft",
+          SHORT,
+          [at4, (s) => s.ship(7), (s) => s.typeA({ unitPrice: 3 })],
+          "51.00",
+          63,
+        ],
+        [
+          "then the other 4 come",
+          SHORT,
+          [at4, (s) => s.ship(7), (s) => s.deliver(10, 5, 2)],
+          "73.00",
+          73,
+        ],
+        ["draft never saved", SHORT, [(s) => s.ship(7)], "63.00", 83],
+        ["shipping first, then 4.00", SHORT, [(s) => s.ship(7), at4], "57.00", 73],
+        [
+          "A refused, draft saved once, 9.00",
+          [0, 5, 2],
+          [(s) => s.save(0, { discount: 0 }), (s) => s.ship(9)],
+          "35.00",
+          85,
+        ],
+        [
+          "all refused, 3 of A billed on the draft",
+          NONE,
+          [
+            async (s) => {
+              const li = await h.prisma.orderItem.findUnique({ where: { id: s.ids[0] } });
+              const row = { productId: li.productId, description: "A", qty: 3, unitPrice: 5 };
+              await s.save(0, { items: [{ ...row, taxRate: 0 }] });
+            },
+            (s) => s.ship(7),
+          ],
+          "22.00",
+          83,
+        ],
+        ["to 9.00", SHORT, [at4, (s) => s.ship(7), (s) => s.ship(9)], "59.00", 75],
+        ["to 9.00, then to 0", SHORT, [at4, (s) => s.ship(9), (s) => s.ship(0)], "50.00", 66],
+      ])(
+        "W-3591: shipping saved on the order, %s",
+        async (_n, came, steps, bill, order) => {
+          const s = await visited(came);
+          for (const step of steps) await step(s);
+          expect((await out(s)).slice(0, 2)).toEqual([bill, order]);
+          const { shippingFee } = await s.order();
+          for (const again of [
+            () => s.ship(Number(shippingFee)),
+            () => s.note("call first"),
+            () => s.save(0, { discount: 0 }),
+          ]) {
+            await again();
+            expect((await out(s)).slice(0, 2)).toEqual([bill, order]);
+          }
+        },
+        90_000,
+      );
+
+      it.each([0, 50])(
+        "W-3591: shipping saved on the order after the invoice was sent, %s paid: on it, and the person is told",
+        async (paid) => {
+          const s = await visited(SHORT);
+          await at4(s);
+          await s.sent(0);
+          if (paid) await s.paidOn(0, paid);
+          const { id } = await s.at(0);
+          const said = await s.ship(7);
+          expect(said.invoicesRestated).toMatchObject([{ invoiceId: id, totalAfter: 57 }]);
+          const right = {
+            bills: [`${paid ? "PARTIAL" : "SENT"} 57.00 paid ${paid}.00`],
+            credit: 0,
+          };
+          expect(await s.money()).toMatchObject({ ...right, order: 73 });
+          await s.ship(7);
+          await s.note("call first");
+          expect(await s.money()).toMatchObject({ ...right, order: 73 });
+        },
+        60_000,
+      );
+
+      it("W-3591: shipping taken to 0 with the invoice paid in full: never below what was paid without a word", async () => {
+        const s = await visited(SHORT);
+        await at4(s);
+        await s.ship(7);
+        await s.paidOn(0, 57);
+        const { id } = await s.at(0);
+        const was = await s.money();
+        const said = await s.ship(0);
+        const { bills, credit } = await s.money();
+        if (led) {
+          // that road restates the invoice in the save, as before: the 7.00 is the customer's credit
+          expect([bills, credit]).toEqual([["DRAFT 50.00 paid 50.00"], 7]);
+          expect(said.invoicesRestated).toMatchObject([{ invoiceId: id, totalAfter: 50 }]);
+        } else {
+          expect([bills, credit]).toEqual([was.bills, was.credit]);
+          expect(said.invoiceOutOfStep).toMatchObject({ invoiceId: id });
+        }
+      }, 60_000);
+
+      it("W-3591: shipping taken to 0 with 20.00 paid: it comes off the invoice", async () => {
+        const s = await visited(SHORT);
+        await at4(s);
+        await s.sent(0);
+        await s.ship(7);
+        await s.paidOn(0, 20);
+        await s.ship(0);
+        const bills = ["PARTIAL 50.00 paid 20.00"];
+        expect(await s.money()).toMatchObject({ bills, credit: 0, order: 66 });
+      }, 60_000);
+
+      it("W-3591: void, the rest billed with the shipping, un-void: 7.00 once", async () => {
+        const s = await visited(SHORT);
+        await s.ship(7);
+        await s.void(0);
+        await s.part([0, 4]);
+        expect(await s.sum()).toBe(27);
+        await s.unvoid(0);
+        expect(await s.bills()).toEqual(["56.00 (0.00)", "27.00 (0.00)"]);
+        expect((await out(s))[1]).toBe(83);
+      }, 60_000);
+
+      it.each(["draft", "sent invoice"])(
+        "W-3591: a price and shipping in one save, %s: refused as before, or both on it (invoice-first)",
+        async (at) => {
+          const s = await visited(SHORT);
+          if (at !== "draft") await s.sent(0);
+          const price = { id: s.ids[0], unitPrice: 4, overrideReason: "deal" };
+          const code = "LINE_ALREADY_DELIVERED";
+          if (led) await s.ship(7, price);
+          else await expect(s.ship(7, price)).rejects.toMatchObject({ response: { code } });
+          expect((await out(s)).slice(0, 2)).toEqual(led ? ["57.00", 73] : ["56.00", 76]);
+        },
+        60_000,
+      );
+
+      it("W-3591: a new line and shipping in one save: only the shipping goes on the sent invoice", async () => {
+        const s = await visited(SHORT);
+        await s.sent(0);
+        await s.ship(7, { name: "Acme Extra", qty: 1, unitPrice: 20 });
+        // the invoice-first road bills the new line in the save, as before
+        expect((await out(s)).slice(0, 2)).toEqual([led ? "83.00" : "63.00", 103]);
+      }, 60_000);
+
+      if (!led)
+        it("W-3591: two invoices share a line: the save is refused, as before", async () => {
+          const s = await world({ exempt: true, disc: 0, led });
+          await s.part([0, 2]);
+          await s.rest();
+          await s.book();
+          await s.deliver(...SHORT);
+          const was = await s.bills();
+          const code = "ORDER_INVOICES_NEED_REVIEW";
+          await expect(s.ship(7)).rejects.toMatchObject({ response: { code } });
+          expect(await s.bills()).toEqual(was);
+          expect((await out(s))[1]).toBe(76);
+        }, 60_000);
+
+      const TWO: Opt["lines"] = [
+        [24, 5],
+        [5, 4],
+      ];
+      it.each<[string, Opt]>([
+        ["tax", { exempt: false }],
+        ["tax and an order discount", { exempt: false, disc: 15.2 }],
+        ["tax, a category tax and an order discount", { exempt: false, disc: 15.2, levy: "piece" }],
+        ["boxes and tax", { exempt: false, lines: TWO }],
+      ])(
+        "W-3591: with %s the shipping moves the bill by exactly 7.00",
+        async (_n, more) => {
+          const boxed = more.lines === TWO;
+          const s = await visited(boxed ? [12, 5] : SHORT, more, boxed ? boxes : undefined);
+          await s.typeA({ unitPrice: boxed ? 48 : 4 });
+          const [bill, order] = await out(s);
+          const right = [(Number(bill) + 7).toFixed(2), roundMoney(Number(order) + 7)];
+          for (let i = 0; i < 2; i += 1) {
+            await s.ship(7);
+            expect((await out(s)).slice(0, 2)).toEqual(right);
+          }
+        },
+        60_000,
+      );
 
       it.each(["DELIVERED", "CONFIRMED", "CANCELLED"])(
         "10: %s with a short count: as before",

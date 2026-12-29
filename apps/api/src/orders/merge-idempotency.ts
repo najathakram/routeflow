@@ -127,6 +127,13 @@ export const isShort = (li: { qty?: unknown; invoicedQty?: unknown }): boolean =
 export const billedCountOf = (li: { id: string; qty?: unknown }, held?: HeldCounts): number =>
   Math.min(Number(li.qty), held?.get(li.id) ?? Infinity);
 
+/** W-2900, W-3591: each line at what is billed of it now; `held` can only ask for less (an un-void takes its goods back). */
+export const billedCounts = (
+  lines: ReadonlyArray<{ id: string; invoicedQty?: unknown }>,
+  held?: HeldCounts,
+): HeldCounts =>
+  new Map(lines.map((li) => [li.id, billedCountOf({ id: li.id, qty: li.invoicedQty }, held)]));
+
 /**
  * W-2667: something is billed AND nothing is short. `!shouldSkipInPlaceResync` alone also answers yes to "nothing
  * billed", which is how a partly billed order reads once a full-list save has re-created its lines.

@@ -46,14 +46,15 @@ export type KeepFacts = {
     status?: string;
     invoicedQty?: unknown;
     subtotal?: unknown;
-    deliveryMutations?: ReadonlyArray<unknown>;
+    order?: { deliveryMutations: ReadonlyArray<unknown> } | null; // `REFUSED_VISIT`
   }>;
   undone?: boolean; // W-2900: an Undo took back the visit, and its records with it
 };
 
-/** W-2900: read with those lines. A line a visit refused is the one the visit saw, never one a save wrote anew. */
+const refused = { where: { type: "REFUSED", quantityDelivered: { not: null } }, take: 1 } as const;
+/** W-2900: read with those lines: did a visit refuse anything of the order? Its record outlives the line it refused. */
 export const REFUSED_VISIT = {
-  deliveryMutations: { where: { type: "REFUSED", quantityDelivered: { not: null } }, take: 1 },
+  order: { select: { deliveryMutations: refused } },
 } as const;
 
 /**
@@ -105,7 +106,7 @@ function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: bo
 
   const survived =
     facts.undone ||
-    live.some((l) => l.deliveryMutations?.length) || // W-2900: a visit emptied the draft
+    facts.lines.some((l) => l.order?.deliveryMutations.length) || // W-2900: a visit emptied the draft
     facts.lines.some((l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0);
   const clean =
     (survived ||
@@ -443,4 +444,16 @@ export async function shippingLeft(
     _sum: { shippingFee: true },
   });
   return Math.max(0, roundMoney(fee - Number(elsewhere._sum.shippingFee ?? 0)));
+}
+
+/** W-3591: an un-voided invoice doesn't bring back shipping that another invoice of the order carries now. */
+export async function shippingOnce(db: any, restored: any): Promise<any> {
+  const own = Number(restored.shippingFee);
+  if (!restored.orderId || !(own > 0)) return restored;
+  const others = { orderId: restored.orderId, id: { not: restored.id }, shippingFee: { gt: 0 } };
+  if (!(await db.invoice.count({ where: { ...others, status: { not: "VOID" } } }))) return restored;
+  const order = await db.order.findUniqueOrThrow({ where: { id: restored.orderId } });
+  const shippingFee = Math.min(own, await shippingLeft(db, order, [restored.id]));
+  const total = roundMoney(Number(restored.total) - own + shippingFee);
+  return db.invoice.update({ where: { id: restored.id }, data: { shippingFee, total } });
 }

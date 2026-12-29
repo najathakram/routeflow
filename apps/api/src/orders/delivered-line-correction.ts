@@ -148,6 +148,7 @@ export interface DeliveredLineEditInput {
   dto: {
     items?: readonly DeliveredLockEntry[];
     replaceAll?: boolean;
+    shippingFee?: number | null;
     inlineReturn?: unknown;
   };
   user: (DeliveredModeInput["user"] & { sub?: string; impersonatedBy?: string }) | undefined;
@@ -402,6 +403,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restatedInTx: restated || !!restatedByEdit,
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
+      feeSent: i.dto.shippingFee != null,
       fullyBilledBefore,
       heldCounts,
       keptInvoiceId,
