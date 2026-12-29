@@ -11,7 +11,7 @@ import type { ProductOption } from "./ProductCombobox";
 export async function resolveBillScan(
   code: string,
   opts?: { timeoutMs?: number },
-): Promise<{ product?: ProductOption; matches?: ProductOption[]; miss: string }> {
+): Promise<{ product?: ProductOption; matches?: ProductOption[]; miss: string; failed?: boolean }> {
   const miss = `Item not found: ${code.trim()}`;
   try {
     const result = await resolveProductByCode<ProductOption>(code, opts);
@@ -21,7 +21,7 @@ export async function resolveBillScan(
     if (result.ambiguous || matches.length === 0) return { matches, miss };
     return { product: matches[0], miss };
   } catch {
-    return { miss: "Scan lookup failed — try again" };
+    return { miss: "Scan lookup failed — try again", failed: true };
   }
 }
 

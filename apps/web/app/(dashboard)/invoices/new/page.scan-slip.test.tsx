@@ -36,6 +36,14 @@ jest.mock("@/lib/auth-context", () => ({
 }));
 const mockSale = jest.fn();
 let mockSaving = false;
+/** The page is told, as by a real save. React may drop a render that only finds a plain value changed. */
+const mockTold = new Set<() => void>();
+const mockListen = (tell: () => void) => (mockTold.add(tell), () => void mockTold.delete(tell));
+const saving = (on: boolean) =>
+  act(() => {
+    mockSaving = on;
+    mockTold.forEach((tell) => tell());
+  });
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreateInvoice: () => ({ mutate: jest.fn(), isPending: false }),
@@ -45,7 +53,10 @@ jest.mock("@/lib/api/invoices", () => ({
 }));
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
-  useCreateSale: () => ({ mutate: mockSale, isPending: mockSaving }),
+  useCreateSale: () => ({
+    mutate: mockSale,
+    isPending: React.useSyncExternalStore(mockListen, () => mockSaving),
+  }),
   useUninvoicedOrders: () => ({ orders: [], isLoading: false }),
 }));
 jest.mock("@/lib/api/margin", () => ({
@@ -508,10 +519,10 @@ describe("W-3425 a removed line comes back", () => {
   it("not offered while a save is on its way; offered again when it was refused", async () => {
     const user = await open(UPC);
     await remove(user, 0);
-    mockSaving = true;
+    saving(true);
     await scan(user, "2{Enter}", qty());
     expect(undo()).toBeNull();
-    mockSaving = false;
+    saving(false);
     await scan(user, "3{Enter}", qty());
     mockSale.mockImplementationOnce((_, on) => on.onError({ response: { status: 400 } }));
     expect(await sent(user)).toEqual(["Upc 6.5 x 3"]);

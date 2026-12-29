@@ -331,6 +331,13 @@ const FIXTURE_PRODUCTS = [
     pricePerUnit: cents(BOX_PRICE_CENTS),
     unitsPerBox: 12,
   },
+  // W-2719: flavors with no parent, for "Find product lines"; the last has no dash
+  ...["- Mint", "- Mango", "Lime"].map((flavor) => ({
+    sku: `E2E-FIX-NAMED-${flavor.replace("- ", "").toUpperCase()}`,
+    name: `Acme Pod 30K 5-CT ${flavor}`,
+    unit: "each",
+    pricePerUnit: cents(1000),
+  })),
 ];
 
 // W-1526: the tier-editor product for 02-operator OP-09c/OP-11b. Name is fixed (the spec finds it by
@@ -408,6 +415,18 @@ const REPEAT_CASE_PRODUCT = {
   unit: "box",
   unitsPerBox: 12,
   pricePerUnit: cents(1800),
+};
+
+// W-3581: the BETA supplier-bill scan of a PIECE code on a product whose stored cost is a whole pack's (47.00, 12 in a pack
+// sold at 48.00). No stock. No "case"/"box" in the name, as above.
+const PACK_COST_PRODUCT = {
+  sku: "E2E-FIX-PACKCOST",
+  unitSku: "E2E-FIX-PACKCOST-PC",
+  name: "E2E Fixture Pack Cost Item",
+  unit: "piece",
+  unitsPerBox: 12,
+  pricePerUnit: cents(4800),
+  standardCost: "47.0000",
 };
 
 // W-2249: one SCHEDULED dispatch run for the 390 px BETA row /routes/{seed.routeRun.dispatch}/dispatch
@@ -657,6 +676,13 @@ async function ensureCommerceFixtures(tenantId) {
       },
     },
     update: { isActive: true, pricePerUnit: REPEAT_CASE_PRODUCT.pricePerUnit, ...ZERO_TIERS },
+  });
+
+  // W-3581: a reseed puts the fixture's own figures back.
+  await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: PACK_COST_PRODUCT.sku } },
+    create: { tenantId, isActive: true, ...PACK_COST_PRODUCT },
+    update: { isActive: true, averageCost: null, ...PACK_COST_PRODUCT },
   });
 
   // One SENT invoice so 06 CP-01 scans real amount cells on a fresh DB (its "$" scan otherwise

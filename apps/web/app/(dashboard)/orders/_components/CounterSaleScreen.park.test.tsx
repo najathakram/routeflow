@@ -61,6 +61,8 @@ const cans = { ...linked, packLabel: "Tray", baseUnitLabel: "Can" };
 const FLAVORS = {
   KIWI: flavor("p-kiwi", { name: "Kiwi", ...cans }),
   PLUM: flavor("p-plum", { name: "Plum", ...cans }),
+  FIG: flavor("p-fig", { name: "Acme Kit 30K Fig" }),
+  PEAR: flavor("p-pear", { name: "Acme Kit 30K Pear" }),
 };
 const PRODUCTS: Record<string, unknown> = { COLA, WATER, ...FLAVORS };
 let slowScan: Promise<void> | null = null;
@@ -184,6 +186,10 @@ beforeEach(() => {
   get.mockImplementation((url: string) => {
     if (url === "/settings")
       return Promise.resolve({ data: { taxRate: 0, timezone: "America/New_York" } });
+    if (url === "/settings/invoice") {
+      const products = ["Acme Kit 30K Fig", "Acme Kit 30K Pear"];
+      return Promise.resolve({ data: { productLines: [{ name: "Acme Kit 30K", products }] } });
+    }
     if (url === PARKED)
       return Promise.resolve({
         data: { data: [...rows], total: rows.length, page: 1, pageSize: 20 },
@@ -260,6 +266,8 @@ const NAME: Record<string, string> = {
   WATER: "Water",
   KIWI: "Acme Bar - Kiwi",
   PLUM: "Acme Bar - Plum",
+  FIG: "Acme Kit 30K Fig",
+  PEAR: "Acme Kit 30K Pear",
 };
 const scan = async (text: string) => {
   const field = screen.getByLabelText("Scan or search items");
@@ -645,12 +653,14 @@ describe("Total by product after Resume (W-3561)", () => {
     await waitFor(() => expect(itemNames()).toHaveLength(2));
   }
 
-  it("park and resume keep the rows, in the product's own words", async () => {
+  it.each([
+    ["linked flavors with their own words", ["KIWI", "PLUM"], "Acme Bar"],
+    ["products of a confirmed line", ["FIG", "PEAR"], "Acme Kit 30K2 pcs"],
+  ])("park and resume keep the rows: %s", async (_case, codes, row) => {
     productsAnswer(found);
     renderScreen();
-    await scan("KIWI");
-    await scan("PLUM");
-    await waitFor(() => expect(block()).toHaveTextContent("Acme Bar"));
+    for (const code of codes) await scan(code);
+    await waitFor(() => expect(block()).toHaveTextContent(row));
     const before = block()!.textContent;
     expect(idsRead()).toHaveLength(0); // a scanned line knows its product
     await parkAndResume();
@@ -661,8 +671,8 @@ describe("Total by product after Resume (W-3561)", () => {
   it("a failed read leaves the list off, and the sale is whole", async () => {
     productsAnswer(() => Promise.reject({ response: { status: 500 } }));
     renderScreen();
-    await scan("KIWI");
-    await scan("PLUM");
+    await scan("FIG");
+    await scan("PEAR");
     await parkAndResume();
     await waitFor(() => expect(idsRead().length).toBeGreaterThan(0));
     expect(block()).toBeNull();

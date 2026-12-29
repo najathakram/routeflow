@@ -46,7 +46,7 @@
 - `apps/web/app/(dashboard)/vendor-bills/_components/BillScanBox.tsx`: `BillScanBox({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/BillsList.tsx`: `BILL_COLUMNS`, `interface BillsListProps`, `BillsList({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/CaseCostHint.tsx`: `caseCostHintProps(row, i, errorId?)`, `CaseCostHint({…})`
-- `apps/web/app/(dashboard)/vendor-bills/_components/CasePackHint.tsx`: `interface CaseRow`, `ofOrder(rows)`, `orderItemsOf(id, orders)`, `useOrderItems(id?)`, `tappedPackLeaves(row, patch, blank)`, `qtyUnitWord(row, caseSold)`, `CasePackHint({…})`
+- `apps/web/app/(dashboard)/vendor-bills/_components/CasePackHint.tsx`: `interface CaseRow`, `ofOrder(rows)`, `orderItemsOf(id, orders)`, `useOrderItems(id?)`, `tappedPackLeaves(row, patch, blank)`, `qtyUnitWord(row, caseSold)`, `CasePackHint(props)`
 - `apps/web/app/(dashboard)/vendor-bills/_components/DuplicateBillBanner.tsx`: `DuplicateBillBanner({…})`, `BillCreateAnswer({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/ProductCombobox.tsx`: `interface ProductOption`, `interface ProductComboboxValue`, `ProductCombobox({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/StatTile.tsx`: `StatTile({…})`, `KPI_CELL`

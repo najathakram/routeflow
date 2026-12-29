@@ -58,7 +58,7 @@ describe("receipt: Total by product (W-2719)", () => {
       profile: null,
       now: new Date("2026-10-07T15:00:00Z"),
     });
-    const reprintFor = (productTotalsPlaces: string[]) =>
+    const reprintFor = (picked: [] | null) =>
       receiptModelFromOrder({
         order: {
           orderNumber: "ORD-1",
@@ -79,10 +79,11 @@ describe("receipt: Total by product (W-2719)", () => {
           methods: [],
           createdAt: order.createdAt,
         },
-        profile: { productTotalsPlaces },
+        profile: null,
+        picked,
       });
-    const reprint = reprintFor(["receipt"]);
-    expect(reprintFor(["invoicePdf"])).not.toHaveProperty("productTotals");
+    const reprint = reprintFor([]);
+    expect(reprintFor(null)).not.toHaveProperty("productTotals");
     expect(live.productTotals).toEqual(rows);
     expect(reprint.productTotals).toEqual(rows);
     expect(email(true).model.productTotals).toEqual(rows);
@@ -140,5 +141,58 @@ describe("receipt: Total by product (W-2719)", () => {
       expect(warn.mock.calls[0][0]).toContain("down");
       warn.mockRestore();
     });
+  });
+
+  it("a picked product line: the till, the reprint and the email show the same row", async () => {
+    // two unlinked flavors: one row only once a person put them in a line
+    const products = ["Mango", "Lime"].map((f) => `Acme Kit 30K ${f} 5-CT`);
+    const picked = [{ name: "Acme Kit 30K", products }];
+    const kits = ["Mango", "Lime"].map((f, i) => {
+      const line = flavor(`k${i}`, `Acme Kit 30K ${f} 5-CT`, 3);
+      return { ...line, product: { ...line.product!, parentProductId: null, parent: null } };
+    });
+    const stored: Record<string, string> = {
+      "invoice.productTotalsPlaces": '["receipt"]',
+      "invoice.productLines": JSON.stringify(picked),
+    };
+    const prisma = createMockPrisma();
+    prisma.systemConfig.findFirst.mockImplementation(async (q: { where: { key: string } }) => ({
+      value: stored[q.where.key],
+    }));
+    prisma.order.findFirst.mockResolvedValue({ lineItems: kits });
+    const { productTotals: rows } = await readReceiptProductTotals(prisma, "o");
+    expect(rows?.map((r) => [r.name, r.headline])).toEqual([["Acme Kit 30K", "6 pcs"]]);
+    const mailed = renderOrderReceipt(
+      orderFixture({ lineItems: kits }),
+      [INVOICE],
+      [],
+      { ...BRANDING, productTotals: true, productLines: picked },
+      "UTC",
+    );
+    expect(mailed.model.productTotals).toEqual(rows);
+    const reprint = receiptModelFromOrder({
+      order: {
+        orderNumber: "ORD-1",
+        total: 6,
+        lineItems: kits.map((l) => ({
+          ...l,
+          qty: Number(l.qty),
+          unitPrice: 1,
+          originalPrice: null,
+          priceType: null,
+        })),
+      },
+      sale: {
+        invoiceId: "i",
+        invoiceNumber: "INV-1",
+        paid: 6,
+        balanceDue: 0,
+        methods: [],
+        createdAt: order.createdAt,
+      },
+      profile: null,
+      picked,
+    });
+    expect(reprint.productTotals).toEqual(rows);
   });
 });

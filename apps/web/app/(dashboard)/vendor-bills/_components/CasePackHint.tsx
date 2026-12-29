@@ -1,7 +1,8 @@
 import { flushSync } from "react-dom";
 import { DEFAULT_PACK_LABEL, billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
 import { usePurchaseOrder } from "@/lib/api/inventory";
-import { toPieces } from "@/lib/bill-case-prefill";
+import { boxCostQuestion, toPieces } from "@/lib/bill-case-prefill";
+import { fmt } from "@/lib/formatting";
 
 /** What the case line reads and writes on a bill line. */
 export interface CaseRow {
@@ -109,7 +110,7 @@ const times = (qty: number, pack: number) => Number((qty * pack).toFixed(3));
  * what one piece SELLS for (a piece price); the average cost is not read, because an earlier booking like this
  * one has already skewed it.
  */
-export function CasePackHint({
+function PackLine({
   row,
   rows,
   orderItems,
@@ -226,3 +227,25 @@ export function CasePackHint({
     </div>
   );
 }
+
+type HintProps = Parameters<typeof PackLine>[0];
+
+/** A filled cost that may be a whole box's: asks, changes nothing (W-3581). */
+function BoxCostNote({ row, products, className }: HintProps) {
+  const product = products.find((p) => p.id === row.productId);
+  const note = product && boxCostQuestion(row, product);
+  if (!note) return null;
+  const pieces = count(note.pieces, "piece");
+  return (
+    <p role="status" className={`min-w-0 break-words text-xs text-navy/70 ${className ?? ""}`}>
+      {`Check the bill: is ${fmt(+row.unitCost)} for ${pieces} or for a box of ${note.box}? This line needs the cost for ${pieces}.`}
+    </p>
+  );
+}
+
+export const CasePackHint = (props: HintProps) => (
+  <>
+    <BoxCostNote {...props} />
+    <PackLine {...props} />
+  </>
+);

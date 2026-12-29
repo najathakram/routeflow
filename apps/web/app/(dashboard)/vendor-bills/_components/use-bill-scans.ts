@@ -5,8 +5,10 @@ import type { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
 type Found = Awaited<ReturnType<typeof resolveBillScan>>;
-/** `title`: why it is not on the bill. */
-type Scan = { title: string; said?: boolean };
+/** `title`: why it is not on the bill. `quiet`: no end key, so no Save is taken back (W-3592). */
+type Scan = { title: string; said?: boolean; quiet?: Quiet };
+/** `calm`: no scan is being typed now. `left`: its text is still in the box, so there is something to name. */
+type Quiet = { calm: () => Promise<void>; left: () => boolean };
 
 /**
  * W-3302: the scan box's lookups of one bill form. Save or Create waits for them, 6 seconds at most, then runs once
@@ -18,7 +20,7 @@ export function useBillScans(holds: boolean) {
   const [formNo, setFormNo] = React.useState(0);
   const [out, setOut] = React.useState<Scan[]>([]);
   const [pressed, setPressed] = React.useState<boolean | null>(null); // the waiting press's `allowDuplicate`
-  const [added, setAdded] = React.useState(""); // the name of the product just scanned
+  const [status, setStatus] = React.useState(""); // the line under the box
   const now = React.useRef(pressed); // read when a lookup answers
   now.current = pressed;
   const scans = React.useRef(out); // the newest `out`
@@ -28,15 +30,20 @@ export function useBillScans(holds: boolean) {
   const gaveUp = React.useRef(false); // this press waits no longer
   const run = React.useRef<(allowDuplicate: boolean) => void>(() => {});
   const box = React.useRef<HTMLInputElement>(null);
+  /** Asks now about a scan still resting in the box, unless `late`; returns the text left in the box (W-3592). */
+  const ask = React.useRef<(late?: boolean) => string>(() => "");
 
   /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
   function miss(scan: Scan, waits: boolean) {
-    if (scan.said) return;
+    // The line under the box names one code, once nothing else is looked up. More than that needs a message.
+    const seen = !waits && !scans.current.length && !scan.title.includes(", ");
+    if (scan.said || (scan.quiet && (waits || seen || !scan.quiet.left()))) return;
     scan.said = true;
-    if (waits && holds) setPressed(null);
+    const back = waits && holds && !scan.quiet;
+    if (back) setPressed(null);
     else if (waits) left.current.push(scan);
     const description = "The bill isn't saved yet. Save again to save it without this item.";
-    toast({ title: scan.title, variant: "error", ...(waits && holds && { description }) });
+    toast({ title: scan.title, variant: "error", ...(back && { description }) });
   }
 
   React.useEffect(() => () => void (scans.current = []), []); // the page is left
@@ -48,12 +55,12 @@ export function useBillScans(holds: boolean) {
   React.useEffect(() => {
     if (pressed === null) return;
     const end = setTimeout(() => {
+      gaveUp.current = true;
       if (holds) {
         scans.current.forEach((scan) => miss(scan, true));
         return keep([]); // said to be left out, so a late answer adds nothing
       }
-      gaveUp.current = true;
-      left.current.push(...scans.current);
+      left.current.push(...scans.current.filter((scan) => !scan.quiet)); // `waits` names the box's text
       keep([...scans.current]); // wakes the effect above
     }, SCAN_LOOKUP_TIMEOUT_MS);
     return () => clearTimeout(end);
@@ -64,25 +71,38 @@ export function useBillScans(holds: boolean) {
     setOut((scans.current = [])); // an answer to an earlier form or edit adds nothing
     turn.current = undefined;
     setPressed(null);
-    setAdded("");
+    setStatus("");
   }, []);
 
   /**
    * Gives `add` what a code finds, in the order of the scans; one without an answer holds the next 6 seconds only.
-   * Returns the near matches of a code that is not found, if the form is still there.
+   * Returns the near matches of a code that is not found, if the form is still there. A `quiet` question (W-3592) may
+   * be about several codes: `add` returns the ones that are not on the bill.
    */
-  async function place(code: string, find: Promise<Found>, add: (product: ProductOption) => void) {
-    const scan: Scan = { title: `${code.trim()} was not added in time.` };
+  async function place<P = ProductOption>(
+    code: string,
+    find: Promise<Omit<Found, "product"> & { product?: P }>,
+    add: (product: P) => string | void,
+    quiet?: Quiet,
+  ) {
+    const scan: Scan = { title: `${code.trim()} was not added in time.`, quiet };
     const before = turn.current;
     const late = new Promise((end) => setTimeout(end, SCAN_LOOKUP_TIMEOUT_MS));
-    turn.current = Promise.race([Promise.all([find, before]), late]);
+    const ready = Promise.all([find, before]).then(async ([answer]) => {
+      await quiet?.calm();
+      return answer;
+    });
+    turn.current = Promise.race([ready, late]);
     keep([...scans.current, scan]);
-    setAdded("");
-    const [found] = await Promise.all([find, before]);
+    setStatus("");
+    const found = await ready;
     const open = scans.current.includes(scan);
     keep(scans.current.filter((s) => s !== scan));
-    if (found.product) return void (open && add(found.product));
-    scan.title = found.miss.includes(code.trim()) ? found.miss : `${code.trim()}: ${found.miss}`;
+    const missing = found.product && open && add(found.product);
+    if (found.product && !missing) return;
+    if (missing) scan.title = `Not on the bill: ${missing}`;
+    else
+      scan.title = found.miss.includes(code.trim()) ? found.miss : `${code.trim()}: ${found.miss}`;
     miss(scan, open && now.current !== null);
     return open ? (found.matches ?? []) : undefined;
   }
@@ -91,19 +111,23 @@ export function useBillScans(holds: boolean) {
     formNo,
     looking: out.length > 0,
     timeoutMs: holds ? SCAN_LOOKUP_TIMEOUT_MS : undefined,
-    added,
-    setAdded,
+    status,
+    setStatus,
     waiting: pressed !== null,
     run,
     box,
+    ask,
     restart,
     place,
     /** True when the press waits for a lookup; `run` is called when the last one has answered. */
     waits(allowDuplicate: boolean) {
       // A new press, not the waiting one that runs now.
       if (now.current === null) [left.current, gaveUp.current] = [[], false];
-      const wait = out.length > 0 && !gaveUp.current;
-      if (wait) setPressed(allowDuplicate);
+      const text = ask.current(gaveUp.current);
+      // `out`: an answer that came in a moment ago is on the bill only after the next redraw.
+      const wait = (out.length > 0 || scans.current.length > 0) && !gaveUp.current;
+      if (wait) setPressed((now.current = allowDuplicate));
+      else if (text) toast({ title: `Left in the scan box, not added: ${text}`, variant: "error" });
       return wait;
     },
     /** After a create that waited: the codes that are not on the bill. */

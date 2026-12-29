@@ -7,10 +7,13 @@ jest.mock("@/lib/auth-context", () => ({
   useOptionalAuth: () => ({ user: { role: mockRole } }),
 }));
 let mockPlaces: string[] | undefined;
-const mockGet = jest.fn(async () => ({ data: { productTotalsPlaces: mockPlaces } }));
-jest.mock("@/lib/api-client", () => ({ apiClient: { get: () => mockGet() } }));
+let mockLines: Array<{ name: string; products: string[] }> | undefined;
+const mockGet = jest.fn(async (url: string) => ({
+  data: url === "/settings" ? { productTotalsPlaces: mockPlaces } : { productLines: mockLines },
+}));
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: (url: string) => mockGet(url) } }));
 beforeEach(() => {
-  mockPlaces = undefined;
+  mockPlaces = mockLines = undefined;
   mockGet.mockClear();
 });
 
@@ -39,6 +42,27 @@ describe("Total by product on a sent invoice", () => {
     expect(within(block).getAllByRole("listitem")).toHaveLength(1);
     expect(block).toHaveTextContent("Acme Pod20 pcs");
     expect(block.className).toContain("print:hidden");
+  });
+
+  it("loose products are one row once a person confirmed their line, and it says when one is missing", async () => {
+    const items = ["Mango", "Lime", "Kiwi"].map((f, i) =>
+      line(`Acme Kit 30K - ${f}`, null, 10 + i),
+    );
+    items.forEach((l) => (l.product.name = l.id));
+    const { container, unmount } = render(<CategorySummary invoice={{ items }} />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/settings/invoice"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toBe("");
+    unmount();
+    mockLines = [
+      { name: "Acme Kit 30K", products: ["Acme Kit 30K - Mango", "acme kit 30k - lime"] },
+    ];
+    render(<CategorySummary invoice={{ items }} />);
+    const block = await screen.findByRole("region", { name: "Total by product" });
+    const rows = within(block).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Acme Kit 30K (2 of 3 lines)21 pcs");
+    expect(rows[1]).toHaveTextContent("Acme Kit 30K - Kiwi12 pcs");
   });
 
   it("a row with no total says why under the list; a Qty row needs no reason", async () => {

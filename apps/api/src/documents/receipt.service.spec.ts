@@ -706,6 +706,38 @@ describe("ReceiptService: Total by product (W-2719)", () => {
     await expect(sent('["invoicePdf"]')).resolves.not.toContain("Total by product");
   });
 
+  it("adds up a picked product line on the emailed copy", async () => {
+    const { email, send, prisma } = setup({
+      order: storedOrder({
+        lineItems: lines(T).map((l, i) => ({
+          ...l,
+          productId: `k${i}`,
+          product: {
+            ...l.product,
+            id: `k${i}`,
+            name: `Acme Kit 30K ${["Mango", "Lime", "Grape"][i]} 5-CT`,
+            parentProductId: null,
+            parent: null,
+          },
+        })),
+      }),
+      settings: {
+        "invoice.productTotalsPlaces": '["receipt"]',
+        "invoice.productLines": JSON.stringify([
+          {
+            name: "Acme Kit 30K",
+            products: ["Mango", "Lime", "Grape"].map((f) => `Acme Kit 30K ${f} 5-CT`),
+          },
+        ]),
+      },
+    });
+    await send();
+    expect(email.send.mock.calls[0][0].text).toContain("Total by product\nAcme Kit 30K: 6 pcs");
+    expect(prisma.systemConfig.findMany.mock.calls[0][0].where.key.in).toContain(
+      "invoice.productLines",
+    );
+  });
+
   it("never prints another business's product name, in the list or on a line", async () => {
     const text = await sent('["receipt"]', "tenant-2");
     expect(text).not.toContain("Acme Pod");
