@@ -783,7 +783,7 @@ describeDb(
             ["C", 1],
           ];
           expect((await h.back(s, some)).amount).toBe(45.9);
-          await h.memo(s, 2, 2, line, line && 1);
+          await h.memo(s, 2, 2, line, line ? 1 : undefined);
           await expect(h.memo(s, 2, 4, line)).rejects.toMatchObject({ status: 400 }); // INV 3 is 5.20
           await h.back(s, [["B", 5]]);
           const { room } = (await loadOrderRefundRoom(h.prisma, { orderId: s.orderId }))!;
