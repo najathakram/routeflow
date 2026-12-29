@@ -7,6 +7,7 @@ jest.mock("./invoice-pdf.service", () => ({ InvoicePdfService: jest.fn() }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { Logger } from "@nestjs/common";
+import { customerLinePrice, lastGivenStart } from "@routeflow/pricing";
 import { describeDb } from "../common/testing/db-spec";
 import { loadCustomerPriceHistory } from "../orders/customer-price-history-query";
 import { recomputeOrderFromInvoices } from "./order-backsync";
@@ -28,13 +29,13 @@ const LIST = {
 describeDb("W-3621: the order line takes the invoice line's label", () => {
   const h = issuedEditDbHarness("w3621", "order-backsync.label.db.spec.ts");
 
-  /** A delivered sale of 5 Cola at 20.00 (list 25.00, "deal for A"), billed in `parts`. */
-  async function sale(label: string, parts = [5]) {
+  /** A delivered sale of 5 Cola at 20.00 (list 25.00, "deal for A") or as `start` says, billed in `parts`. */
+  async function sale(label: string, parts = [5], start: object = DEAL, unitPrice = 20) {
     const { prisma } = h.ctx;
     const s = await h.seed(label, {
       status: "DRAFT",
       withOrder: true,
-      lines: parts.map((qty) => ({ qty, unitPrice: 20, subtotal: qty * 20 })),
+      lines: parts.map((qty) => ({ qty, unitPrice, subtotal: qty * unitPrice })),
     });
     await prisma.product.update({ where: { id: s.product.id }, data: { pricePerUnit: 25 } });
     const line = await prisma.orderItem.create({
@@ -45,15 +46,15 @@ describeDb("W-3621: the order line takes the invoice line's label", () => {
         qty: 5,
         deliveredQty: 5,
         invoicedQty: parts.reduce((a, b) => a + b, 0),
-        unitPrice: 20,
-        subtotal: 100,
+        unitPrice,
+        subtotal: 5 * unitPrice,
         status: "DELIVERED",
-        ...DEAL,
+        ...start,
       },
     });
     await prisma.invoiceItem.updateMany({
       where: { invoiceId: s.inv.id },
-      data: { orderItemId: line.id, ...DEAL },
+      data: { orderItemId: line.id, ...start },
     });
     const orderLine = async () => {
       const r = await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } });
@@ -72,7 +73,13 @@ describeDb("W-3621: the order line takes the invoice line's label", () => {
       );
       return all[s.product.id];
     };
-    return { ...s, orderLine, remembered };
+    /** What staff's next order starts Cola at, once its list price is `list`. */
+    const nextPrice = async (list: number) => {
+      const linePrice = customerLinePrice({ product: { pricePerUnit: list }, tier: 1 });
+      const start = lastGivenStart({ linePrice, listPrice: list, hist: await remembered() });
+      return start?.unitPrice ?? linePrice.price;
+    };
+    return { ...s, orderLine, remembered, nextPrice };
   }
 
   it("the order line takes the invoice line's label", async () => {
@@ -131,8 +138,25 @@ describeDb("W-3621: the order line takes the invoice line's label", () => {
       },
     });
     await h.save(s, { items: h.screen(s, { unitPrice: 25 }) });
-    expect(await s.remembered()).toMatchObject({ stickyPrice: null, lastPrice: 25 });
+    expect(await s.remembered()).toBeUndefined();
+    expect(await s.nextPrice(25)).toBe(25);
   });
+
+  const plain = { ...LIST, originalPrice: null };
+  it.each([
+    ["plain, typed down and back", plain, 25, [20, 25]],
+    ["plain, typed up and back", plain, 25, [28, 25]],
+    ["promotion", { ...plain, priceType: "PROMO", originalPrice: 25 }, 20, [25]],
+    ["discounted", DEAL, 20, [25]],
+  ])(
+    "back at list 25.00 (%s), a list raised to 30.00 is the next price",
+    async (_, start, at, typed) => {
+      const s = await sale("raised", [5], start, at);
+      for (const unitPrice of typed) await h.save(s, { items: h.screen(s, { unitPrice }) });
+      expect(await s.orderLine()).toEqual({ unitPrice: 25, ...LIST });
+      expect(await s.nextPrice(30)).toBe(30);
+    },
+  );
 
   it("typed above list and saved twice it is remembered; back at 20.00 it is not", async () => {
     const s = await sale("up-and-back");
