@@ -50,6 +50,8 @@ async function mayGoOn(code: string, timeout?: number): Promise<boolean> {
   }
 }
 
+type Piece<P> = { text: string; code?: string; why?: string; product?: P; matches?: P[] };
+
 /**
  * What each piece is: `product` when it counts, else `why` its code does not. A code cut by a pause is one piece, also
  * when it does not count or has no answer (`matches` is set only when no product has the code).
@@ -59,7 +61,7 @@ export async function askRest<P>(
   find: (code: string) => Promise<{ product?: P; matches?: P[]; miss: string }>,
   timeout?: number,
 ) {
-  const ask = async (text: string) => {
+  const ask = async (text: string): Promise<Piece<P>> => {
     const code = text.trim();
     if (!codeLike(code)) return { text };
     const [found, goesOn] = await Promise.all([find(code), mayGoOn(code, timeout)]);
