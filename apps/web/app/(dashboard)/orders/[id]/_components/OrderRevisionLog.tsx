@@ -50,7 +50,11 @@ export function OrderRevisionLog({ revisions }: { revisions: OrderRevision[] }) 
               <span>{r.editedByName ?? r.editedByRole ?? "system"}</span>
               <span className="text-navy/70">{new Date(r.createdAt).toLocaleString()}</span>
               <span className="tabular-nums">{formatMoney(r.snapshot.total)}</span>
-              {r.reason && <span className="w-full text-navy/70">{r.reason}</span>}
+              {r.reason && (
+                <span className="w-full whitespace-pre-line break-words text-navy/70">
+                  {r.reason}
+                </span>
+              )}
             </li>
           ))}
         </ol>

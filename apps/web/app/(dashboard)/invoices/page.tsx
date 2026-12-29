@@ -58,6 +58,7 @@ import {
 } from "@/lib/invoice-status-display";
 import { useAuth } from "@/lib/auth-context";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { InvoiceNoteCell } from "@/components/InvoiceNote";
 import { INVOICE_COLUMNS } from "./invoice-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
@@ -600,6 +601,7 @@ export default function InvoicesPage() {
   // The status cell also carries the staff's To collect chip, which has its own choice.
   const showToCollect = !isCustomer && show("toCollect");
   const showStatusCell = show("status") || showToCollect;
+  const showNote = !isCustomer && show("note"); // W-3530: staff only
   // With Status hidden nothing else says "late", "Void" or "Draft" in words (Due Date may be hidden
   // too): the word moves next to the Invoice #.
   const lateMark = (inv: Invoice) => {
@@ -615,8 +617,14 @@ export default function InvoicesPage() {
   // Invoice #, Customer and the actions, plus the columns that show.
   const span =
     3 +
-    [show("date"), showStatusCell, show("dueDate"), show("total"), show("balance")].filter(Boolean)
-      .length;
+    [
+      show("date"),
+      showNote,
+      showStatusCell,
+      show("dueDate"),
+      show("total"),
+      show("balance"),
+    ].filter(Boolean).length;
   // Held until the page size is known; a held read is still loading, not an empty list.
   const isLoading = invoicesQuery.isLoading || (!pageSize.ready && !data) || columns.loading;
 
@@ -637,7 +645,16 @@ export default function InvoicesPage() {
       const rows = payload.data ?? [];
       downloadCsv(
         `invoices-${new Date().toISOString().split("T")[0]}.csv`,
-        ["Invoice #", "Customer", "Issue Date", "Due Date", "Total", "Balance Due", "Status"],
+        [
+          "Invoice #",
+          "Customer",
+          "Issue Date",
+          "Due Date",
+          "Total",
+          "Balance Due",
+          "Status",
+          "Private note",
+        ],
         rows.map((inv) => [
           inv.invoiceNumber,
           inv.customer?.businessName ?? "",
@@ -646,6 +663,7 @@ export default function InvoicesPage() {
           Number(inv.total ?? 0).toFixed(2),
           Number(inv.balanceDue ?? 0).toFixed(2),
           inv.status,
+          inv.staffNote ?? "",
         ]),
       );
       const total = payload.meta?.total ?? rows.length;
@@ -955,6 +973,7 @@ export default function InvoicesPage() {
                   <MovedFromLabel movedFrom={inv.movedFrom} />
                 </>
               }
+              extra={showNote && <InvoiceNoteCell inv={inv} card />}
               badges={
                 <>
                   {!show("status") ? null : isCustomer ? (
@@ -1018,6 +1037,11 @@ export default function InvoicesPage() {
                 <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
                   Customer
                 </th>
+                {showNote && (
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
+                    Note
+                  </th>
+                )}
                 {showStatusCell &&
                   (show("status") ? (
                     <th
@@ -1161,6 +1185,11 @@ export default function InvoicesPage() {
                         {inv.customer?.businessName ?? "—"}
                         <MovedFromLabel movedFrom={inv.movedFrom} />
                       </td>
+                      {showNote && (
+                        <td className="min-w-[9rem] max-w-[16rem] px-4 py-3">
+                          <InvoiceNoteCell inv={inv} />
+                        </td>
+                      )}
                       {showStatusCell && (
                         <td className="px-4 py-3">
                           <div className="flex flex-col items-start gap-1">

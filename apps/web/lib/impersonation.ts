@@ -14,6 +14,8 @@ const SLUG_KEY = "impersonationTenantSlug";
 const USERNAME_KEY = "impersonationUsername";
 // The tenant id (never a URL) of the page the operator started from, so Exit returns there.
 const SOURCE_ID_KEY = "impersonationSourceTenantId";
+/** W-3530: this tab's unsaved private notes of a support session (held-invoice-note.ts): never the real user's. */
+export const SUPPORT_NOTES_KEY = "rf.invoice-notes.support.v1";
 const TENANTS_LIST = "/admin/tenants";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANGE_EVENT = "rf-impersonation-change";
@@ -84,6 +86,7 @@ export function clearImpersonation(): void {
   localStorage.removeItem(SLUG_KEY);
   localStorage.removeItem(USERNAME_KEY);
   localStorage.removeItem(SOURCE_ID_KEY);
+  sessionStorage.removeItem(SUPPORT_NOTES_KEY);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
