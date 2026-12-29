@@ -12,6 +12,8 @@ import {
 import { Logger, OnModuleDestroy } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { Server, Socket } from "socket.io";
+import type { StaffAccess } from "@routeflow/types";
+import { accessOf } from "../auth/access/invoices-only";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import {
   BUYER_ACCESS_AUDIENCE,
@@ -69,6 +71,8 @@ interface RoomMember {
     staffRole?: string;
     staffTenantId?: string | null;
     staffCanActAsDriver?: boolean;
+    /** W-3531: the ready-made access found at connect (null = none); a change ends the socket. */
+    staffAccess?: StaffAccess | null;
   };
   join(room: string): unknown;
   leave(room: string): unknown;
@@ -341,6 +345,7 @@ export class RouteFlowGateway
           typeof payload.canActAsDriver === "boolean" ? payload.canActAsDriver : undefined;
         const [live] = await this.checkStaffSockets([client as unknown as RoomMember]);
         if (!live) return;
+        if (data.staffAccess) return; // W-3531: connected, but the operators' feed is not part of it
       }
 
       if (payload.role === UserRole.OPERATOR || payload.role === UserRole.TENANT_ADMIN) {
@@ -565,7 +570,8 @@ export class RouteFlowGateway
 
   /**
    * #1534 / SA-515: keeps each staff socket only while its user is ACTIVE and undeleted and still
-   * has the role, tenant and canActAsDriver its token was minted with — a role change (including a
+   * has the role, tenant and canActAsDriver its token was minted with, and the ready-made access
+   * (W-3531) it connected with — a role change (including a
    * canActAsDriver toggle, when the token carries that claim) or a tenant move ends the socket, and
    * the client re-authenticates. One
    * user read per batch, however many sockets; it finishes before any socket is touched, so a
@@ -577,7 +583,12 @@ export class RouteFlowGateway
     ];
     const users = new Map<
       string,
-      { role: string; tenantId: string | null; canActAsDriver: boolean }
+      {
+        role: string;
+        tenantId: string | null;
+        canActAsDriver: boolean;
+        deniedCapabilities: string[];
+      }
     >();
     for (let i = 0; i < userIds.length; i += BUYER_RESYNC_BATCH) {
       const rows = await this.prisma.user.findMany({
@@ -586,15 +597,24 @@ export class RouteFlowGateway
           status: "ACTIVE",
           deletedAt: null,
         },
-        select: { id: true, role: true, tenantId: true, canActAsDriver: true },
+        select: {
+          id: true,
+          role: true,
+          tenantId: true,
+          canActAsDriver: true,
+          deniedCapabilities: true,
+        },
       });
       for (const row of rows) users.set(row.id, row);
     }
     return sockets.map((socket) => {
       const { staffUserId, staffRole, staffTenantId, staffCanActAsDriver } = socket.data;
       const row = staffUserId ? users.get(staffUserId) : undefined;
+      const access = row?.role === UserRole.OPERATOR ? accessOf(row) : null;
+      if (socket.data.staffAccess === undefined) socket.data.staffAccess = access; // at connect
       const live =
         !!row &&
+        socket.data.staffAccess === access &&
         row.role === staffRole &&
         (row.tenantId ?? null) === (staffTenantId ?? null) &&
         (staffCanActAsDriver === undefined || row.canActAsDriver === staffCanActAsDriver);

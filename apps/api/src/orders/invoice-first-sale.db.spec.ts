@@ -549,6 +549,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
             permissions: {
               mode: () => "live",
               hasAny: async (_u: unknown, groups: readonly string[]) => groups.includes("FINANCE"),
+              effective: async () => ({ groups: [], version: 1 }),
             } as never,
             featureConfig: h.orders.featureConfig,
             prisma: h.prisma,

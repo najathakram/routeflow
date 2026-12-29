@@ -54,6 +54,8 @@ interface Store {
     deletedAt: Date | null;
     /** #1534: staff users only (the token's `canActAsDriver` claim is re-checked against it). */
     canActAsDriver?: boolean;
+    /** W-3531: a ready-made access is a value in this list. */
+    deniedCapabilities?: string[];
   }>;
   tenants: Array<{ id: string; status: TenantStatus }>;
   customers: Array<{ id: string; tenantId: string; userId: string; deletedAt: Date | null }>;
@@ -163,8 +165,8 @@ function keysAre(obj: unknown, keys: string[]): boolean {
 function pick<T extends Record<string, unknown>>(row: T, select: Record<string, boolean>) {
   const out: Record<string, unknown> = {};
   // #1534: `canActAsDriver` is a non-null column (default false) — rows that omit it read false.
-  for (const [k, on] of Object.entries(select))
-    if (on) out[k] = k === "canActAsDriver" ? (row[k] ?? false) : row[k];
+  const defaults: Record<string, unknown> = { canActAsDriver: false, deniedCapabilities: [] };
+  for (const [k, on] of Object.entries(select)) if (on) out[k] = row[k] ?? defaults[k] ?? row[k];
   return out;
 }
 
@@ -968,6 +970,34 @@ describe("RouteFlowGateway on a live Socket.IO server", () => {
         expect(buyer.socket.connected).toBe(true);
       },
     );
+
+    it.each(["ALL_EXCEPT_INVOICING", "ALL_EXCEPT_INVOICING_AND_PAYMENTS"])(
+      "W-3531: %s stays connected and is not in the operators' room",
+      async (value) => {
+        user("u-op").deniedCapabilities = [value];
+        const limited = await connect(staffToken("u-op", "OPERATOR", "t-1"));
+        const ordinary = await connect(staffToken("u-op-drv", "OPERATOR", "t-1"));
+        await gateway.resyncBuyerRooms();
+        expect(await serverHolds(limited.socket.id!)).toBe(true);
+        expect(await serverRooms(limited)).toEqual([]);
+        expect(await serverRooms(ordinary)).toEqual(["tenant:t-1:operators"]);
+      },
+    );
+
+    it.each([
+      ["given", [], ["ALL_EXCEPT_INVOICING"]],
+      ["taken away", ["ALL_EXCEPT_INVOICING"], []],
+      ["swapped", ["ALL_EXCEPT_INVOICING"], ["ALL_EXCEPT_INVOICING_AND_PAYMENTS"]],
+    ])("W-3531: when the access is %s, the socket ends at the next resync", async (_l, a, b) => {
+      user("u-op").deniedCapabilities = a;
+      const client = await connect(staffToken("u-op", "OPERATOR", "t-1"));
+      const id = client.socket.id!;
+      await gateway.resyncBuyerRooms();
+      expect(await serverHolds(id)).toBe(true);
+      user("u-op").deniedCapabilities = b;
+      await gateway.resyncBuyerRooms();
+      expect(await serverHolds(id)).toBe(false);
+    });
 
     it("#1534: a failed staff read keeps the last verified state; the next good read applies it", async () => {
       const operator = await connect(staffToken("u-op", "OPERATOR", "t-1"));

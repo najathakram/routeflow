@@ -87,6 +87,33 @@ describe("OrdersService.findOne: the hand-over stamp (row 342)", () => {
     },
   );
 
+  it.each([
+    ["OPERATOR", "Private note from invoice INV-1: ACME-SECRET-NOTE"],
+    ["DRIVER", null],
+    ["CUSTOMER", undefined],
+  ])(
+    "%s: a private note an order merge carried into the history reads %j (W-3530)",
+    async (role, text) => {
+      const { findUnique, run } = ordersService(role);
+      const row = await findUnique();
+      findUnique.mockResolvedValue({
+        ...row,
+        revisions: [
+          { revisionNumber: 1, source: "EDIT", reason: "Acme asked" },
+          {
+            revisionNumber: 2,
+            source: "SYSTEM_MERGE",
+            reason: "Private note from invoice INV-1: ACME-SECRET-NOTE",
+          },
+        ],
+      });
+      const out = (await run()) as unknown as { revisions?: Array<{ reason: string | null }> };
+      expect(out.revisions?.[1].reason).toBe(text);
+      expect(JSON.stringify(out).includes("ACME-SECRET-NOTE")).toBe(role === "OPERATOR");
+      if (role === "DRIVER") expect(out.revisions?.[0].reason).toBe("Acme asked"); // as before
+    },
+  );
+
   it("a buyer's order projection (the allowlist) carries neither the register nor the cashier", () => {
     const out = toCustomerOrder({
       id: "o-1",

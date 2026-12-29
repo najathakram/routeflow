@@ -440,4 +440,79 @@ describeDb("B1343: an order holding money is never merged (real Postgres)", () =
     expect(captured ?? []).toEqual([]);
     expect(await orderIds()).toHaveLength(1);
   }, 120_000);
+
+  describe("the private invoice note is never lost (W-3530)", () => {
+    const note = (id: string, staffNote: string) =>
+      raw.invoice.update({ where: { id }, data: { staffNote } });
+    const history = async (orderId: string) =>
+      (
+        await raw.orderRevision.findMany({
+          where: { orderId, source: "SYSTEM_MERGE" },
+          orderBy: { revisionNumber: "asc" },
+          select: { reason: true },
+        })
+      ).map((r) => r.reason);
+
+    it("12: every order has a draft: the kept draft holds each note once, the history says nothing", async () => {
+      const [a, b, winner] = [await createOrder(10), await createOrder(11), await createOrder(14)];
+      await note(await draftFor(a, 10), "Acme A: call first");
+      await note(await draftFor(b, 11), "Acme B: back door");
+      const kept = await draftFor(winner, 14);
+      await note(kept, "Acme C: paid cash");
+
+      await force();
+
+      expect(await orderIds()).toEqual([winner]);
+      const row = await raw.invoice.findUniqueOrThrow({ where: { id: kept } });
+      expect(row.staffNote!.split("\n").sort()).toEqual([
+        "Acme A: call first",
+        "Acme B: back door",
+        "Acme C: paid cash",
+      ]);
+      expect(row.staffNote!.startsWith("Acme C: paid cash\n")).toBe(true);
+      expect(await history(winner)).toEqual([null]);
+    }, 120_000);
+
+    it("13: the kept draft has no note: it takes the other one's as it was; no note anywhere stays none", async () => {
+      const [loser, winner] = [await createOrder(10), await createOrder(14)];
+      const gone = await draftFor(loser, 10);
+      const kept = await draftFor(winner, 14);
+      await note(gone, "Acme A: call first");
+      await force();
+      expect((await raw.invoice.findUniqueOrThrow({ where: { id: kept } })).staffNote).toBe(
+        "Acme A: call first",
+      );
+
+      await wipe();
+      const [l2, w2] = [await createOrder(10), await createOrder(14)];
+      await draftFor(l2, 10);
+      const kept2 = await draftFor(w2, 14);
+      await force();
+      expect((await raw.invoice.findUniqueOrThrow({ where: { id: kept2 } })).staffNote).toBeNull();
+    }, 120_000);
+
+    it("14: the kept order has no draft: its history holds the whole note, and a later merge carries it on", async () => {
+      const [loser, winner] = [await createOrder(10), await createOrder(14)];
+      const draft = await draftFor(loser, 10);
+      await note(draft, "Acme A: call first\nthen the back door");
+      const { invoiceNumber } = await raw.invoice.findUniqueOrThrow({ where: { id: draft } });
+
+      await force();
+
+      const line = `Private note from invoice ${invoiceNumber}: Acme A: call first\nthen the back door`;
+      expect(await orderIds()).toEqual([winner]);
+      expect(await raw.invoice.count({ where: { tenantId } })).toBe(0);
+      expect(await history(winner)).toEqual([line]);
+
+      const next = await createOrder(3); // the kept order is now the older one
+      await force();
+      expect(await orderIds()).toEqual([next]);
+      expect(await history(next)).toEqual([line]);
+
+      const last = await createOrder(4); // and the hourly sweep does the same
+      await inTenant(() => orders.mergeAllPendingForCustomer(customerId, { focusOrderId: last }));
+      expect(await orderIds()).toEqual([last]);
+      expect(await history(last)).toEqual([line]);
+    }, 120_000);
+  });
 });

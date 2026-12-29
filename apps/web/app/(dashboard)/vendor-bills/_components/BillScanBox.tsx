@@ -1,124 +1,100 @@
 import * as React from "react";
-import { useToast } from "@routeflow/ui/web";
+import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
+import type { useBillScans } from "./use-bill-scans";
 
-/**
- * The scan box of New bill and of a saved draft in Edit (W-3341). An answer that comes after the box is gone adds
- * nothing.
- */
+/** The scan box of New bill and of a saved draft in Edit (W-3341, W-3302). */
 export function BillScanBox({
+  scans,
   onAdd,
-  onWaiting,
-  onMiss,
-  saveWaits,
   busy,
-  timeoutMs,
 }: {
+  scans: ReturnType<typeof useBillScans>;
   onAdd: (product: ProductOption) => void;
-  /** How many lookups are out; told in the same step as `onAdd`. */
-  onWaiting?: (lookups: number) => void;
-  /** A code was not added. */
-  onMiss?: () => void;
-  /** A Save is waiting for the lookups. */
-  saveWaits?: boolean;
   /** A save is on its way: no scan is taken. */
   busy?: boolean;
-  /** A lookup's deadline, for a page whose Save waits for it. */
-  timeoutMs?: number;
 }) {
-  const { toast } = useToast();
   const [scanInput, setScanInput] = React.useState("");
-  const [lookingUp, setLookingUp] = React.useState(0); // scans without an answer yet
-  // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves
-  const [scanMatches, setScanMatches] = React.useState<ProductOption[]>([]);
-  const scanInputRef = React.useRef<HTMLInputElement>(null);
-  const out = React.useRef(0);
-  // Read when a lookup answers, which is after the render that sent it.
-  const saveWaitsRef = React.useRef(saveWaits);
-  saveWaitsRef.current = saveWaits;
-  const gone = React.useRef(false);
-  React.useEffect(() => {
-    gone.current = false;
-    return () => void (gone.current = true);
-  }, []);
+  // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves; the oldest is asked first
+  const [offers, setOffers] = React.useState<
+    Array<{ code: string; matches: ProductOption[]; source?: "field" }>
+  >([]);
+  const offer = offers[0];
+  const scanInputRef = scans.box;
 
-  function count(step: 1 | -1) {
-    out.current += step;
-    setLookingUp(out.current);
-    onWaiting?.(out.current);
-  }
-
-  function add(product: ProductOption) {
-    setScanMatches([]);
+  // No `source` is a camera: the cursor stays out of the box, or a phone opens its keyboard.
+  function add(product: ProductOption, source?: "field") {
     onAdd(product);
-    scheduleScannerRefocus(scanInputRef, 50);
+    scans.setAdded(displayProductName(product));
+    if (source) scheduleScannerRefocus(scanInputRef, 50);
   }
 
-  async function handleBillScan(code: string) {
+  async function scan(code: string, source?: "field") {
     if (!code.trim() || busy) return;
-    setScanInput(""); // before the lookup: a scanner's next code must not join this one
-    setScanMatches([]);
-    count(1);
-    const { product, matches, miss } = await resolveBillScan(code, { timeoutMs });
-    if (!gone.current) count(-1);
-    if (product) {
-      if (!gone.current) add(product);
-      return;
-    }
-    toast({
-      title: miss,
-      variant: "error",
-      ...(saveWaitsRef.current && !gone.current
-        ? { description: "The bill isn't saved yet. Save again to save it without this item." }
-        : {}),
-    });
-    if (gone.current) return;
-    setScanMatches(matches ?? []);
-    onMiss?.();
-    scheduleScannerRefocus(scanInputRef, 50);
+    const find = resolveBillScan(code, scans);
+    const matches = await scans.place(code, find, (product) => add(product, source));
+    if (!matches) return;
+    if (matches.length) setOffers((prev) => [...prev, { code, matches, source }]);
+    if (source) scheduleScannerRefocus(scanInputRef, 50);
   }
 
   return (
     <>
       {/* ── Barcode scan strip ── */}
-      <div className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
-        <span className="text-xs font-medium text-brand-600 shrink-0">Scan item:</span>
-        <input
-          ref={scanInputRef}
-          type="text"
-          placeholder="Scan barcode or enter SKU then Enter…"
-          value={scanInput}
-          readOnly={busy}
-          onChange={(e) => setScanInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
+      <div>
+        <div className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
+          <span className="text-xs font-medium text-brand-600 shrink-0">Scan item:</span>
+          <input
+            ref={scanInputRef}
+            type="text"
+            aria-label="Scan barcode or enter SKU then Enter…"
+            placeholder="Scan barcode or SKU" // fits at 390 px
+            value={scanInput}
+            readOnly={busy}
+            onChange={(e) => setScanInput(e.target.value)}
+            onKeyDown={(e) => {
+              // Some scanners end with Tab. In an empty box it goes on to the next field.
+              const tab = e.key === "Tab" && !e.shiftKey && !busy && scanInput.trim();
+              if (e.key !== "Enter" && !tab) return;
               e.preventDefault();
               e.stopPropagation();
-              handleBillScan(scanInput);
-            }
-          }}
-          className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
-        />
-        <small aria-live="polite">{lookingUp > 0 && "Looking up…"}</small>
+              if (busy) return;
+              setScanInput(""); // before the lookup: a scanner's next code must not join this one
+              scan(scanInput, "field");
+            }}
+            className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
+          />
+          <BarcodeScannerButton onScan={scan} disabled={busy} title="Scan with the camera" />
+        </div>
+        <p aria-live="polite" className="min-h-4 break-words px-3 text-xs text-navy/70">
+          {scans.looking ? "Looking up…" : scans.added && `Added ${scans.added}`}
+        </p>
       </div>
-      {scanMatches.length > 0 && (
-        <DidYouMeanPicker
-          matches={scanMatches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
-          onConfirm={(m) => {
-            const picked = scanMatches.find((p) => p.id === m.id);
-            if (!picked || busy) return;
-            setScanInput(""); // what is left in the box must not join the next scan
-            add(picked);
-          }}
-          onCancel={() => {
-            setScanMatches([]);
-            scheduleScannerRefocus(scanInputRef, 50);
-          }}
-        />
+      {offer && (
+        <div className="space-y-1">
+          <p className="break-words text-xs text-navy/70">
+            {offer.code}
+            {offers.length > 1 && ` · ${offers.length - 1} more after this`}
+          </p>
+          <DidYouMeanPicker
+            matches={offer.matches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
+            onConfirm={(m) => {
+              const picked = offer.matches.find((p) => p.id === m.id);
+              if (!picked || busy) return;
+              setScanInput(""); // what is left in the box must not join the next scan
+              setOffers((prev) => prev.slice(1));
+              add(picked, offer.source);
+            }}
+            onCancel={() => {
+              setOffers((prev) => prev.slice(1));
+              if (offer.source) scheduleScannerRefocus(scanInputRef, 50);
+            }}
+          />
+        </div>
       )}
     </>
   );

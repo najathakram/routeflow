@@ -12,7 +12,7 @@ import { attachOrderInvoiceOverdue } from "./order-invoice-overdue";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { attachOrderToCollect } from "./order-to-collect";
 import { discountModeOf } from "../common/discount-tax-mode";
-import { attachRevisionNumber } from "./order-revisions";
+import { attachRevisionNumber, SYSTEM_MERGE_REVISION } from "./order-revisions";
 import { Prisma, UserRole } from "@prisma/client";
 import { walkInSaleLocked } from "./replace-after-delivery";
 import { computeEditWindow } from "./edit-window";
@@ -156,6 +156,8 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
   if (user.role === UserRole.DRIVER) {
     const driver = await self.prisma.forTenant().driver.findFirst({ where: { userId: user.sub } });
     if (!driver || order.routeRun?.driverId !== driver.id) throw new ForbiddenException();
+    // W-3530: a merge row's text is a staff's private invoice note; a driver never gets it.
+    for (const r of order.revisions ?? []) if (r.source === SYSTEM_MERGE_REVISION) r.reason = null;
   }
 
   // P5-08 edit window (G7): free editing is open until the order's run dispatches.

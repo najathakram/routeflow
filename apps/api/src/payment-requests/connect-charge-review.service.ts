@@ -5,6 +5,7 @@ import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 export type ChargeReviewKind = "refund" | "dispute";
 export type ChargeReviewResult = "flagged" | "already_flagged" | "no_matching_payment";
@@ -191,7 +192,12 @@ export class ConnectChargeReviewService {
       `refund in Stripe only if the customer was really charged twice.`;
     try {
       const operators = await this.prisma.user.findMany({
-        where: { tenantId, role: { in: ["OPERATOR", "TENANT_ADMIN"] }, status: "ACTIVE" },
+        where: {
+          tenantId,
+          ...NOT_LIMITED_STAFF,
+          role: { in: ["OPERATOR", "TENANT_ADMIN"] },
+          status: "ACTIVE",
+        },
         select: { id: true },
       });
       await Promise.allSettled(
@@ -225,7 +231,12 @@ export class ConnectChargeReviewService {
       `on it no longer ${displaced.length === 1 ? "fits" : "fit"}. Void it or move it to the customer's credit.`;
     try {
       const operators = await this.prisma.user.findMany({
-        where: { tenantId, role: { in: ["OPERATOR", "TENANT_ADMIN"] }, status: "ACTIVE" },
+        where: {
+          tenantId,
+          ...NOT_LIMITED_STAFF,
+          role: { in: ["OPERATOR", "TENANT_ADMIN"] },
+          status: "ACTIVE",
+        },
         select: { id: true },
       });
       await Promise.allSettled(
@@ -256,7 +267,12 @@ export class ConnectChargeReviewService {
       `if needed.`;
     try {
       const operators = await this.prisma.user.findMany({
-        where: { tenantId, role: { in: ["OPERATOR", "TENANT_ADMIN"] }, status: "ACTIVE" },
+        where: {
+          tenantId,
+          ...NOT_LIMITED_STAFF,
+          role: { in: ["OPERATOR", "TENANT_ADMIN"] },
+          status: "ACTIVE",
+        },
         select: { id: true },
       });
       // In parallel and settled: one slow or failing push must not delay or cancel the rest.
