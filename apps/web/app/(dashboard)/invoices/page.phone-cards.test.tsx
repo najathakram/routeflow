@@ -268,7 +268,7 @@ describe("InvoicesPage — phone cards", () => {
   it("A1-3: search is outside the Filters disclosure and does not count as a filter", () => {
     mockSearchString = "search=acme";
     renderWithProviders(<InvoicesPage />);
-    const search = screen.getByPlaceholderText(/Invoice #, customer, or product/) as HTMLElement;
+    const search = screen.getByPlaceholderText(/Number, name, product/) as HTMLElement;
     const button = screen.getByRole("button", { name: "Filters" });
     const panel = document.getElementById(button.getAttribute("aria-controls")!) as HTMLElement;
     expect(panel).not.toContainElement(search);

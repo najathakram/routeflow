@@ -57,7 +57,7 @@ afterEach(() => seedSession(null));
 describe("InvoicesPage: product search (W-3532)", () => {
   it("the list and the CSV both ask for it", async () => {
     renderWithProviders(<InvoicesPage />);
-    expect(screen.getByPlaceholderText("Invoice #, customer, or product")).toBe(
+    expect(screen.getByPlaceholderText("Number, name, product")).toBe(
       screen.getByRole("searchbox", { name: "Search invoices" }),
     );
     const same = { search: "mint pod", searchProducts: true };
