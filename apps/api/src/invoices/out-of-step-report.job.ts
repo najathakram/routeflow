@@ -1,5 +1,4 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { type MismatchCode } from "@routeflow/pricing";
 import { AdminAuditAction, ADMIN_AUDIT_ENTITY } from "../platform-admin/audit-actions.constant";
 import { isTestTenantSlug } from "../common/test-tenant-slug";
 import { LeaderCron } from "../common/cron-lock";
@@ -8,39 +7,48 @@ import { routeflowNotice } from "../email/routeflow-mail";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RECORD_KEEPING_EXCLUDED_STATUSES } from "../tenant/tenant-automation";
-import { findAllOutOfStepOrders, type OutOfStepOrder } from "./out-of-step-finder";
+import { nightlyFindings, type NightlyCode } from "./nightly-checks";
+import type { OutOfStepOrder } from "./out-of-step-finder";
 
-/** At most this many orders are listed in the mail; the counts always cover all of them. */
+/** The mail lists every new record, and known ones up to this many in all; the counts always cover all of them. */
 const MAIL_LIST_CAP = 200;
 
-/** The alarm: a link or a counter out of step. Billing completeness is counted apart and never raises it. */
-const ALARM_CODES = [
+/** Every question the check asks: plain words for the mail and the summary line, and which record its ids name. */
+const CODES = {
+  BROKEN_LINK: ["missing links", "order"],
+  COUNTER_DRIFT: ["billed count off", "order"],
+  OVER_BILLED: ["billed more than ordered", "order"],
+  DELIVERED_UNBILLED: ["delivered but not billed", "order"],
+  LINE_MONEY_DIFF: ["line amount not the same on order and invoice", "order"],
+  TOTALS_DIFF: ["order total not the sum of its invoices", "order"],
+  PIECES_OUT: ["pieces out of stock not what the order says", "order"],
+  STOCK_DRIFT: ["stock count not the sum of its movements", "product"],
+  PAID_WITH_BALANCE: ["marked paid with money still owed", "invoice"],
+  UNPAID_WITH_PAYMENTS: ["money paid on it but marked unpaid", "invoice"],
+  CREDIT_USE: ["used amount not the sum of its uses and refunds", "credit memo"],
+  ADVANCE_BALANCE: ["balance left not the amount received less its uses and refunds", "advance"],
+  DELIVERED_NOT_BILLED: ["delivered more than ordered, the rest not billed", "order"],
+  PIECES_OVER: ["delivered or refused with more pieces out than the lines say", "order"],
+  TAX_DIFF: ["sales tax not the same on order and invoice", "order"],
+} as const satisfies Partial<Record<NightlyCode, readonly [words: string, record: string]>>;
+type CountedCode = keyof typeof CODES;
+const COUNTED_CODES = Object.keys(CODES) as CountedCode[];
+/** Where ordinary work can end ("the customer has them", a short delivery), so counted apart and never the alarm. */
+const COUNT_ONLY: readonly CountedCode[] = ["DELIVERED_NOT_BILLED", "PIECES_OVER", "TAX_DIFF"];
+const ALARM_CODES = COUNTED_CODES.filter((c) => !COUNT_ONLY.includes(c));
+/** What a run row without its own list asked (version 1). */
+const ASKED_V1: readonly string[] = [
   "BROKEN_LINK",
   "COUNTER_DRIFT",
   "OVER_BILLED",
-] as const satisfies readonly MismatchCode[];
-const COMPLETENESS_CODE = "DELIVERED_UNBILLED" as const satisfies MismatchCode;
-const COUNTED_CODES = [...ALARM_CODES, COMPLETENESS_CODE] as const;
-type CountedCode = (typeof COUNTED_CODES)[number];
-
-/** Plain words next to each code, for the mail and the summary line. */
-const CODE_WORDS: Readonly<Record<CountedCode, string>> = {
-  BROKEN_LINK: "missing links",
-  COUNTER_DRIFT: "billed count off",
-  OVER_BILLED: "billed more than ordered",
-  DELIVERED_UNBILLED: "delivered but not billed",
-};
+  "DELIVERED_UNBILLED",
+];
 const isCounted = (c: string): c is CountedCode => (COUNTED_CODES as readonly string[]).includes(c);
 
-/** Last run's findings: tenant id -> code -> order ids. Ids only; this is the job's memory (the audit row's meta). */
+/** Last run's findings: tenant id -> code -> record ids. Ids only; this is the job's memory (the audit row's meta). */
 type Snapshot = Record<string, Partial<Record<CountedCode, string[]>>>;
 type CountsByCode = Record<CountedCode, number>;
-const zeroCounts = (): CountsByCode => ({
-  BROKEN_LINK: 0,
-  COUNTER_DRIFT: 0,
-  OVER_BILLED: 0,
-  DELIVERED_UNBILLED: 0,
-});
+const zeroCounts = () => Object.fromEntries(COUNTED_CODES.map((c) => [c, 0])) as CountsByCode;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** Read a stored snapshot defensively: anything that is not tenant -> code -> string[] is dropped. */
@@ -60,10 +68,17 @@ function readSnapshot(meta: unknown): Snapshot | null {
   return out;
 }
 
+/** The questions the last run asked of a business; one it could not read keeps the list of when it was last read. */
+function askedOf(meta: unknown, tenantId: string): readonly string[] {
+  const m = meta as { asked?: string[]; askedOf?: Record<string, string[]> } | null | undefined;
+  return m?.askedOf?.[tenantId] ?? m?.asked ?? ASKED_V1;
+}
+
+/** `orderId` here and below is the record's id: a product's for STOCK_DRIFT. */
 const keyOf = (tenantId: string, orderId: string, code: CountedCode) =>
   `${tenantId}|${orderId}|${code}`;
 
-/** The alarm keys of a snapshot: one per (tenant, order, alarm code). */
+/** The alarm keys of a snapshot: one per (tenant, record, alarm code). */
 function alarmKeys(s: Snapshot): Set<string> {
   const keys = new Set<string>();
   for (const [tenantId, byCode] of Object.entries(s))
@@ -74,12 +89,14 @@ function alarmKeys(s: Snapshot): Set<string> {
 
 const wordsOf = (byCode: CountsByCode) =>
   ALARM_CODES.filter((c) => byCode[c] > 0)
-    .map((c) => `${byCode[c]} ${CODE_WORDS[c]}`)
+    .map((c) => `${byCode[c]} ${CODES[c][0]}`)
     .join(", ");
 const withWords = (n: number, byCode: CountsByCode) => {
   const w = wordsOf(byCode);
   return w ? `${n} (${w})` : `${n}`;
 };
+const countOnly = (byCode: CountsByCode) =>
+  COUNT_ONLY.filter((c) => byCode[c] > 0).map((c) => `${byCode[c]} ${CODES[c][0]}`);
 const business = (n: number) => `${n} ${n === 1 ? "business" : "businesses"}`;
 
 /**
@@ -93,26 +110,33 @@ export function outOfStepReportMode(): "email" | "log" {
 }
 
 export interface OutOfStepRunResult {
-  /** Every order found, test businesses and completeness included (as before). */
+  /** Every record found, test businesses and the count-only codes included. */
   orders: number;
   tenants: number;
   failed: number;
-  /** Alarm orders (link or counter) that were not in the previous run, still open from it, or gone from it. */
+  /** Alarm records that were not in the previous run, still open from it (or old, under a new question), or gone from it. */
   fresh: number;
   open: number;
   fixed: number;
-  /** Alarm orders now, per code, real businesses only; DELIVERED_UNBILLED is the separate completeness count. */
+  /** Records now, per code, real businesses only; the COUNT_ONLY codes are apart from the alarm. */
   current: CountsByCode;
-  /** Orders found in test businesses (a footnote; never in the alarm, the memory or the mail list). */
+  /** Records found in test businesses (a footnote; never in the alarm, the memory or the mail list). */
   testOrders: number;
 }
 
+/** One record with a finding, in one business. `order` is there when the finder named it. */
+interface FoundRecord {
+  tenantId: string;
+  id: string;
+  codes: CountedCode[];
+  order?: OutOfStepOrder;
+}
+
 /**
- * B1659 PR-D / link guard P1: the daily out-of-step check. It reads every record-keeping tenant through the finder (one
- * tenant failing never stops the others), diffs the findings against the previous run (kept in ONE platform audit row per
- * run, tenantId null), logs one summary line on every run, and mails the platform alert list only when something is NEW
- * (or a business could not be read). It writes no business row, writes one platform audit row, and gates nothing.
- * Link and counter codes are the alarm; billing completeness is counted apart; test businesses are a footnote only.
+ * B1659 PR-D / link guard P1, W-3300: the nightly check of order, invoice and stock. It asks every record-keeping
+ * tenant the questions of nightly-checks.ts (one tenant failing never stops the others), diffs the findings against the
+ * previous run (kept in ONE platform audit row per run, tenantId null), logs one summary line, and mails the platform alert
+ * list every night, also when all is well: no mail means the check didn't run. It writes no business row and gates nothing.
  * The audit row and the log carry ids and counts only: no names, no amounts, and the log line carries no tenant id.
  */
 @Injectable()
@@ -137,16 +161,25 @@ export class OutOfStepReportJob {
       select: { id: true, slug: true },
       orderBy: { id: "asc" },
     });
-    const previous = await this.previousSnapshot();
-    const found: Array<{ tenantId: string; order: OutOfStepOrder }> = [];
+    const previousMeta = await this.previousRun();
+    const previous = readSnapshot(previousMeta);
+    const records = new Map<string, FoundRecord>();
     const testTenantIds = new Set<string>();
     const unreadable: string[] = [];
     for (const tenant of tenants) {
       if (isTestTenantSlug(tenant.slug)) testTenantIds.add(tenant.id);
       await this.tenantCtx.run(tenant.id, async () => {
         try {
-          const orders = await findAllOutOfStepOrders(this.prisma.forTenant(), tenant.id);
-          for (const order of orders) found.push({ tenantId: tenant.id, order });
+          for (const f of await nightlyFindings(this.prisma.forTenant(), tenant.id)) {
+            if (!isCounted(f.code)) continue;
+            const key = `${tenant.id}|${f.id}`;
+            const rec = records.get(key) ?? { tenantId: tenant.id, id: f.id, codes: [] };
+            records.set(key, {
+              ...rec,
+              codes: [...rec.codes, f.code],
+              order: rec.order ?? f.order,
+            });
+          }
         } catch (err) {
           unreadable.push(tenant.id);
           this.logger.error(
@@ -159,16 +192,14 @@ export class OutOfStepReportJob {
 
     // This run's snapshot (real businesses only) and the footnote count for test businesses.
     const now: Snapshot = {};
-    const orderOf = new Map<string, { tenantId: string; order: OutOfStepOrder }>();
-    const testOrderIds = new Set<string>();
-    for (const f of found) {
+    let testOrders = 0;
+    for (const [key, f] of records) {
       if (testTenantIds.has(f.tenantId)) {
-        testOrderIds.add(f.order.orderId);
+        testOrders++;
+        records.delete(key);
         continue;
       }
-      orderOf.set(`${f.tenantId}|${f.order.orderId}`, f);
-      for (const code of f.order.reasons)
-        if (isCounted(code)) ((now[f.tenantId] ??= {})[code] ??= []).push(f.order.orderId);
+      for (const code of f.codes) ((now[f.tenantId] ??= {})[code] ??= []).push(f.id);
     }
     // A business that could not be read keeps what the last run knew of it: not "fixed", not "new".
     for (const tenantId of unreadable)
@@ -185,7 +216,8 @@ export class OutOfStepReportJob {
     const freshTenants = new Set<string>();
     for (const k of nowKeys) {
       const [tenantId, orderId, code] = k.split("|") as [string, string, CountedCode];
-      if (prevKeys.has(k)) {
+      // What a question finds the first time it is asked was there before: known, not new.
+      if (prevKeys.has(k) || (previous && !askedOf(previousMeta, tenantId).includes(code))) {
         openByCode[code]++;
         openOrders.add(`${tenantId}|${orderId}`);
       } else {
@@ -211,14 +243,14 @@ export class OutOfStepReportJob {
       for (const code of COUNTED_CODES) current[code] += byCode[code]?.length ?? 0;
 
     const result: OutOfStepRunResult = {
-      orders: found.length,
+      orders: records.size + testOrders,
       tenants: tenants.length,
       failed,
       fresh: freshOrders.size,
       open: openOrders.size,
       fixed: fixedOrders.size,
       current,
-      testOrders: testOrderIds.size,
+      testOrders,
     };
 
     const summary = this.summaryLine(result, {
@@ -230,10 +262,14 @@ export class OutOfStepReportJob {
     if (result.fresh > 0 || failed > 0) this.logger.warn(summary);
     else this.logger.log(summary);
 
-    await this.recordRun(now, unreadable, result);
+    const askedBefore = Object.fromEntries(
+      unreadable
+        .filter((t) => previous && !testTenantIds.has(t))
+        .map((t) => [t, askedOf(previousMeta, t)]),
+    );
+    await this.recordRun(now, unreadable, askedBefore, result);
 
-    if (result.fresh > 0 || failed > 0)
-      await this.sendDigest({ found, orderOf, freshOrders, nowKeys, result, failed });
+    await this.sendDigest({ records, freshOrders, result, failed });
     return result;
   }
 
@@ -251,9 +287,7 @@ export class OutOfStepReportJob {
     const day = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
     const read = `${r.tenants - r.failed} read, ${r.failed} unreadable`;
     const tail = [
-      ...(r.current.DELIVERED_UNBILLED > 0
-        ? [`${r.current.DELIVERED_UNBILLED} ${CODE_WORDS.DELIVERED_UNBILLED}`]
-        : []),
+      ...countOnly(r.current),
       ...(r.testOrders > 0 ? [`${r.testOrders} in test businesses`] : []),
     ];
     const head =
@@ -271,6 +305,7 @@ export class OutOfStepReportJob {
   private async recordRun(
     now: Snapshot,
     unreadable: readonly string[],
+    askedBefore: Readonly<Record<string, readonly string[]>>,
     r: OutOfStepRunResult,
   ): Promise<void> {
     try {
@@ -283,7 +318,9 @@ export class OutOfStepReportJob {
           entityId: "out-of-step-report",
           meta: {
             platformAdmin: true,
-            version: 1,
+            version: 2,
+            asked: COUNTED_CODES,
+            askedOf: askedBefore,
             tenants: now,
             unreadable: [...unreadable],
             counts: r.current,
@@ -299,27 +336,25 @@ export class OutOfStepReportJob {
     }
   }
 
-  /** The last run's findings, or null (first run, or the read failed: everything then counts as new). */
-  private async previousSnapshot(): Promise<Snapshot | null> {
+  /** The last run's row, or null (first run, or the read failed: everything then counts as new). */
+  private async previousRun(): Promise<unknown> {
     try {
       const row = await this.prisma.auditLog.findFirst({
         where: { tenantId: null, action: AdminAuditAction.OUT_OF_STEP_REPORT_RUN },
         orderBy: { createdAt: "desc" },
         select: { meta: true },
       });
-      return readSnapshot(row?.meta);
+      return row?.meta ?? null;
     } catch (e) {
       this.logger.error("reportOutOfStep: the previous run could not be read", e as Error);
       return null;
     }
   }
 
-  /** One message per recipient for the run; never throws. New orders first, then known ones, under the cap. */
+  /** One message per recipient, every night; never throws. New records first, then known ones, under the cap. */
   private async sendDigest(ctx: {
-    found: ReadonlyArray<{ tenantId: string; order: OutOfStepOrder }>;
-    orderOf: ReadonlyMap<string, { tenantId: string; order: OutOfStepOrder }>;
+    records: ReadonlyMap<string, FoundRecord>;
     freshOrders: ReadonlySet<string>;
-    nowKeys: ReadonlySet<string>;
     result: OutOfStepRunResult;
     failed: number;
   }): Promise<void> {
@@ -333,39 +368,39 @@ export class OutOfStepReportJob {
       return;
     }
     const { result: r, failed } = ctx;
-    const alarmOrders = [...ctx.orderOf.entries()].filter(([k]) =>
-      [...ALARM_CODES].some((c) => ctx.nowKeys.has(`${k}|${c}`)),
-    );
+    const alarm = [...ctx.records].filter(([, f]) => f.codes.some((c) => ALARM_CODES.includes(c)));
     const byStatus = new Map<string, number>();
-    for (const [, f] of alarmOrders)
-      for (const inv of f.order.invoices)
+    for (const [, f] of alarm)
+      for (const inv of f.order?.invoices ?? [])
         byStatus.set(inv.status, (byStatus.get(inv.status) ?? 0) + 1);
-    const statusText = [...byStatus].map(([s, c]) => `${s}=${c}`).join(", ") || "none";
-    const listed = [
-      ...alarmOrders.filter(([k]) => ctx.freshOrders.has(k)),
-      ...alarmOrders.filter(([k]) => !ctx.freshOrders.has(k)),
-    ];
-    const describe = (k: string, f: { tenantId: string; order: OutOfStepOrder }) =>
-      `${ctx.freshOrders.has(k) ? "New" : "Known"}: Tenant ${f.tenantId}, order ${f.order.orderId} (${f.order.orderStatus}): ${f.order.reasons
-        .map((c) => (isCounted(c) ? `${CODE_WORDS[c]} (${c})` : c))
-        .join(", ")}; invoices ${f.order.invoices.map((i) => `${i.id} ${i.status}`).join(", ")}`;
+    const statusText = [...byStatus].map(([s, c]) => `${s}=${c}`).join(", ");
+    const fresh = alarm.filter(([k]) => ctx.freshOrders.has(k));
+    const known = alarm.filter(([k]) => !ctx.freshOrders.has(k));
+    const listed = [...fresh, ...known.slice(0, Math.max(0, MAIL_LIST_CAP - fresh.length))];
+    const cut = alarm.length - listed.length;
+    const describe = (k: string, f: FoundRecord) =>
+      `${ctx.freshOrders.has(k) ? "New" : "Known"}: Tenant ${f.tenantId}, ${CODES[f.codes[0]][1]} ${f.id}${f.order ? ` (${f.order.orderStatus})` : ""}: ${f.codes
+        .map((c) => `${CODES[c][0]} (${c})`)
+        .join(
+          ", ",
+        )}${f.order ? `; invoices ${f.order.invoices.map((i) => `${i.id} ${i.status}`).join(", ")}` : ""}`;
     const lines = [
-      `${r.fresh} new, ${r.open} still open, ${r.fixed} fixed since the last check.`,
-      `Invoices by status: ${statusText}.`,
+      `${r.fresh} new, ${r.open} known, ${r.fixed} fixed since the last check.`,
+      ...(r.fresh + r.open > 0 ? [`By kind: ${wordsOf(r.current)}.`] : []),
+      `${business(r.tenants - failed)} read.`,
+      ...(statusText ? [`Invoices of the orders found, by status: ${statusText}.`] : []),
       ...(failed > 0 ? [`${failed} business(es) could not be read; see the log.`] : []),
-      ...(r.current.DELIVERED_UNBILLED > 0
-        ? [
-            `${r.current.DELIVERED_UNBILLED} ${CODE_WORDS.DELIVERED_UNBILLED} (not part of the alarm).`,
-          ]
-        : []),
+      ...countOnly(r.current).map((words) => `${words} (not part of the alarm).`),
       ...(r.testOrders > 0 ? [`${r.testOrders} in test businesses (not counted above).`] : []),
-      ...listed.slice(0, MAIL_LIST_CAP).map(([k, f]) => describe(k, f)),
-      ...(listed.length > MAIL_LIST_CAP ? [`And ${listed.length - MAIL_LIST_CAP} more.`] : []),
+      ...listed.map(([k, f]) => describe(k, f)),
+      ...(cut > 0 ? [`And ${cut} more known ones; the numbers by kind count them.`] : []),
     ];
     const subject =
       r.fresh > 0
-        ? `RouteFlow: ${r.fresh} order(s) went out of step with their invoices since yesterday`
-        : `RouteFlow: the daily order check could not read ${failed} business(es)`;
+        ? `RouteFlow: ${r.fresh} record(s) went out of step since yesterday`
+        : failed > 0
+          ? `RouteFlow: the daily order check could not read ${failed} business(es)`
+          : `RouteFlow nightly check: ${r.open > 0 ? `0 new, ${r.open} known` : "all in step"}`;
     const mail = routeflowNotice({
       subject,
       heading: subject,

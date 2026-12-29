@@ -261,6 +261,7 @@ function ConfirmActionModal({
   title,
   description,
   confirmLabel,
+  closeLabel = "Cancel",
   variant,
   isPending,
 }: {
@@ -270,6 +271,7 @@ function ConfirmActionModal({
   title: string;
   description: string;
   confirmLabel: string;
+  closeLabel?: string;
   variant?: "danger" | "primary";
   isPending: boolean;
 }) {
@@ -282,7 +284,7 @@ function ConfirmActionModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
+            {closeLabel}
           </Button>
           <Button variant={variant ?? "primary"} onClick={onConfirm} loading={isPending}>
             {confirmLabel}
@@ -466,6 +468,8 @@ export default function ReturnDetailPage() {
   const canCancel =
     !isInline &&
     (["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"] as ReturnStatus[]).includes(status);
+  // W-3447: on a received return the customer's press only asks the office; nothing is cancelled.
+  const asksOffice = status === "RECEIVED" && user?.role === "CUSTOMER";
 
   // ── Action handlers ──────────────────────────────────────────────────────────
 
@@ -563,6 +567,15 @@ export default function ReturnDetailPage() {
     cancelReturn.mutate(ret.id, {
       onSuccess: (res) => {
         setIsCancelOpen(false);
+        if (res?.status !== "CANCELLED") {
+          toast({
+            title:
+              "Your return wasn't cancelled, because the office has already received the goods.",
+            description: "The office can see that you asked.",
+            variant: "info",
+          });
+          return;
+        }
         // SA-839 §3: one more line when the return's reversal sat in an already-filed month.
         const note = undoAmendedPeriodNote(res?.amendedPeriod, "return");
         toast({
@@ -966,9 +979,18 @@ export default function ReturnDetailPage() {
         onClose={() => setIsCancelOpen(false)}
         onConfirm={handleCancel}
         title="Cancel Return?"
-        description={`Return ${ret.returnNumber} will be marked as cancelled. This action cannot be undone.`}
-        confirmLabel="Cancel Return"
-        variant="danger"
+        description={
+          asksOffice
+            ? "The office has already received these goods, so only they can cancel this return. Ask them?"
+            : `Return ${ret.returnNumber} will be marked as cancelled. This action cannot be undone.${
+                status === "RECEIVED"
+                  ? " What this return put into stock goes out again. If the goods stay with you, use Resolve Return."
+                  : ""
+              }`
+        }
+        confirmLabel={asksOffice ? "Ask the office" : "Cancel Return"}
+        closeLabel={asksOffice ? "Not now" : undefined}
+        variant={asksOffice ? "primary" : "danger"}
         isPending={cancelReturn.isPending}
       />
       {isUndoOpen && (

@@ -9,6 +9,7 @@ const line = (over: Partial<SplitInvoiceLine>): SplitInvoiceLine => ({
   productName: "Widget",
   qty: 1,
   invoicedQty: 0,
+  open: 1,
   unitPrice: 1,
   subtotal: null,
   boxes: null,
@@ -41,6 +42,7 @@ describe("toSplitInvoiceLine — the one order line -> modal line mapper", () =>
       productName: "Case of widgets",
       qty: 24,
       invoicedQty: 0,
+      open: 24,
       unitPrice: 12.9,
       subtotal: 12.9,
       boxes: 1,
@@ -61,6 +63,16 @@ describe("toSplitInvoiceLine — the one order line -> modal line mapper", () =>
     expect(m.promoFreeUnits).toBeNull();
     expect(m.unitsPerBox).toBe(12);
     expect(m.invoicedQty).toBe(0);
+  });
+
+  // W-3435: 8 of 10 came and are billed, 2 more were typed: 2 can be billed, not 4
+  it.each([
+    [2, 2],
+    [0, 0],
+    [undefined, 4],
+  ])("the server's toBill %s: open is %s", (toBill, open) => {
+    const li = { id: "x", qty: "12", invoicedQty: "8", unitPrice: 10, toBill };
+    expect(toSplitInvoiceLine(li, "Gum").open).toBe(open);
   });
 });
 

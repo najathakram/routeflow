@@ -129,6 +129,13 @@ const SITES: Site[] = [
     caller: "settleRestatedMoneyInTx (the order edit's restate, signed-in office staff only)",
   },
   {
+    file: "returns/cash-on-older-invoice.ts",
+    fn: "payFromOlderInvoiceInTx",
+    gate: "EXEMPT",
+    why: "W-3361: money that already sits on the older invoice pays the invoice for paid-out credit; nothing new is collected, and a refusal here would stop an undo.",
+    caller: "billCashLeftInTx (the two undo doors, signed-in office staff only)",
+  },
+  {
     file: "invoices/standalone-payment-writer.ts",
     fn: "writeStandalonePayment",
     gate: "GATED_BY_SOURCE",
@@ -138,7 +145,7 @@ const SITES: Site[] = [
 ];
 
 /** The exemption lists, count-pinned (OP-7). Growing either one is a decision, made here and nowhere else. */
-const EXEMPT_CREATE_SITES = 2; // driver cash at the door, and the brand-new imported invoice (SA-1130: 4 -> 2)
+const EXEMPT_CREATE_SITES = 3; // driver cash at the door, the brand-new imported invoice, W-3361's move of money already in
 const EXEMPT_SOURCES = ["STRIPE_SETTLE"];
 
 describe("the InvoicePayment write census, review-gate axis (SA-1124 PR-1b)", () => {

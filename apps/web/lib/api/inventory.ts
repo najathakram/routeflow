@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
+import { costAskOf } from "@/lib/cost-entry";
 import * as React from "react";
 import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
@@ -8,6 +9,7 @@ import { outcomeUnknown } from "../credit-note-error-copy";
 import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
+  CostUnitFields,
   InventoryValuation,
   ChargeRow,
   ProductCountRequest,
@@ -155,6 +157,9 @@ export function useInventoryValuation() {
   });
 }
 
+/** W-3298: the window itself shows a cost question, and says which costs a lost reply leaves unconfirmed. */
+const saidByTheCostWindow = (err: unknown) => costAskOf(err) !== null || outcomeUnknown(err);
+
 export function useSetCostBasis() {
   const qc = useQueryClient();
   return useMutation({
@@ -166,8 +171,10 @@ export function useSetCostBasis() {
       unitCost: number;
       notes?: string;
       applyToLots?: boolean;
-    }) => apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
-    onSuccess: () => {
+    } & CostUnitFields) =>
+      apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
+    meta: { localErrorToast: saidByTheCostWindow },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },
@@ -178,11 +185,12 @@ export function useBulkSetCostBasis() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: {
-      items: { productId: string; unitCost: number }[];
+      items: ({ productId: string; unitCost: number } & CostUnitFields)[];
       notes?: string;
       applyToLots?: boolean;
     }) => apiClient.post("/inventory/cost-basis/bulk", data).then((r) => r.data),
-    onSuccess: () => {
+    meta: { localErrorToast: saidByTheCostWindow },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },

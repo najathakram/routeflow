@@ -30,6 +30,7 @@ const TOUCH_ALLOWED = [
   "refunds/testing/payout-world.ts", // SA-1552 R1: seeds PAID payout rows for the money-out DB specs
   "testing/prisma-mock.ts", // the shared unit-test mock lists every model
   "invoices/invoice-customer-move.ts", // SA-1552 PR0: counts refund rows on an invoice before a move (a read)
+  "invoices/nightly-checks.ts", // W-3300: sums the paid refund rows of a credit memo or an advance (a read)
 ];
 /** The reader's importers: the frozen figure (W-2034), the kept-credit set (W-1899) and, from R1, the four money-out readers. */
 const READER_IMPORTERS = [
@@ -46,9 +47,14 @@ const READER_IMPORTERS = [
   "returns/cash-refund-cap.ts", // W-3198: cash paid out for a sale uses up its cash
   "returns/inline-returns.service.ts", // W-3198: the same, by "Record return"
   "returns/returns.service.ts", // W-3198: the cash part of a return's refund
+  "returns/cash-left.ts", // W-3361: what was paid out of an undone return's credit
 ];
-/** What a file outside `refunds/` may take from the writer: the two carry helpers. */
-const WRITER_CARRIES = ["repointCustomerRefundsInTx", "deleteTenantRefundsInTx"];
+/** What a file outside `refunds/` may take from the writer: the three carry helpers (W-3361: an undone return's payouts move). */
+const WRITER_CARRIES = [
+  "repointCustomerRefundsInTx",
+  "deleteTenantRefundsInTx",
+  "movePaidPayoutsInTx",
+];
 
 describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
   it("the scan sees the sources, the writer and the reader (an empty scan must not read green)", () => {
@@ -94,7 +100,7 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
     const readers = READER_IMPORTERS.filter(
       (f) => !f.startsWith("customers/") && !f.startsWith("invoices/"),
     );
-    expect(readers).toHaveLength(8); // + the credit memo read (PR5) and the three of W-3198
+    expect(readers).toHaveLength(9); // + the credit memo read (PR5), the undone return's cash (W-3361) and the three of W-3198
     for (const f of readers) {
       const src = fs.readFileSync(path.join(API_SRC_ROOT, f), "utf8");
       expect(READER_IMPORT.test(src)).toBe(true);
@@ -102,7 +108,7 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
     }
   });
 
-  it("nothing outside refunds/ calls a payout entry yet: only the two carry helpers are imported from the writer", () => {
+  it("nothing outside refunds/ calls a payout entry yet: only the three carry helpers are imported from the writer", () => {
     const taken: string[] = [];
     for (const f of files().filter((x) => !x.file.startsWith("refunds/"))) {
       const text = fs.readFileSync(path.join(API_SRC_ROOT, f.file), "utf8");

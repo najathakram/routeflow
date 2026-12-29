@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { cleanup, act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
 
@@ -164,12 +164,14 @@ beforeEach(() => {
 
 describe("W-2627: Save draft for an invoice-first business", () => {
   it("posts the Issue body with asDraft, no delivery, no delivery day, under an Idempotency-Key", async () => {
-    const user = await open({ issueDate: "2026-10-20" });
+    let user = await open({ issueDate: "2026-10-20" });
     await user.click(await ready("Save draft"));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
     expect(mockToast).toHaveBeenCalledWith({ title: "Draft saved", variant: "success" });
 
+    cleanup(); // the saved form is done (W-3437): the same sale again on a new one
+    user = await open({ issueDate: "2026-10-20" });
     await user.click(await ready("Issue invoice"));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
     const draft = post(0).body;

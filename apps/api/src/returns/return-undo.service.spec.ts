@@ -28,6 +28,7 @@ function harness(opts: { failAfterVoid?: boolean } = {}) {
     },
     regulatedSalesLedger: { findMany: jest.fn().mockResolvedValue([]) },
     invoicePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    customerRefund: { findMany: jest.fn().mockResolvedValue([]) },
     creditNote: {
       findFirst: jest
         .fn()

@@ -319,7 +319,7 @@ describe("products import: Cost per box column (W-2407)", () => {
       changes: { standardCost: { from: null, to: 0.0008 } },
     });
     expect(out.rows[0].warnings).toEqual([
-      "Cost per box 0.84 is saved as 0.0008 per piece, which shows as 0.80 per box. If that box figure is wrong, correct Cost per box or Units Per Box in the file and import again.",
+      "A box cost of 0.84 is saved as 0.0008 per piece, which shows as 0.80 per box. If that box figure is wrong, correct it or Units Per Box in the file and import again.",
     ]);
     expect(out.rows[1].warnings).toBeUndefined();
   });
@@ -393,8 +393,20 @@ describe("products import: Cost per box column (W-2407)", () => {
     it("a box cost above the price of the box is still named", async () => {
       stubProductCatalog(prisma, stored({ standardCost: "3.9000" }));
       expect((await preview("Name,Rate,Cost\nacme-cola,48,50\n", [1])).warnings).toContain(
-        "Row 1 (acme-cola): Cost per box 50 is above the Rate 48.00. Check both figures in the file, then import again.",
+        "Row 1 (acme-cola): A box cost of 50 is above the Rate 48.00. Check both figures in the file, then import again.",
       );
+    });
+
+    it("read from the Cost column, no line names a Cost per box column the file doesn't have", async () => {
+      stubProductCatalog(prisma, []);
+      const { warnings } = await preview(`${HEAD}acme-a,1.2,480,1\nacme-b,48,12,50\n`, [1, 2]);
+      expect(warnings).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("A box cost of 1 is saved as 0.0021 per piece"),
+          expect.stringContaining("A box cost of 50 is above the Rate 48.00."),
+        ]),
+      );
+      expect(warnings.join()).not.toContain("Cost per box");
     });
 
     // the file's Rate and Cost, the pack, the stored cost and box price

@@ -1781,7 +1781,7 @@ export class ProductsService {
       // W-2963: a price write reads the prices it replaces under the same lock.
       if (costWrite || hasPriceColumns(data)) await lockProductRow(tx, tenantId, id);
       // W-2207: a cost typed per a unit is read at the pack this save leaves, under the row lock (so a pack
-      // change in the same save counts, and one committed meanwhile is a 409 COST_UNIT_STALE).
+      // change in the same save counts), or at `expectedFactor`, the pieces the person saw, when it is sent.
       // Only a cost this request typed is read per unit: a pack introduction can fill data.standardCost itself, and a
       // save that clears the cost (null) has no figure to read.
       if (costWrite && dto.per !== undefined && dto.standardCost != null) {

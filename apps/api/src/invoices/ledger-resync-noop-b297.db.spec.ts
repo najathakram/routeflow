@@ -272,7 +272,7 @@ describeDb("B297 PR4 — a ledger re-sync writes only what changed, real Postgre
   type Seeded = Awaited<ReturnType<typeof seed>>;
 
   const resync = (s: { tenantId: string; orderId: string }) =>
-    tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId));
+    tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId, 0));
   const itemIds = async (s: Seeded) =>
     (
       await prisma.invoiceItem.findMany({

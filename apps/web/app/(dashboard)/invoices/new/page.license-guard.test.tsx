@@ -113,6 +113,21 @@ describe("C-1 PR 1b - New invoice page license guard", () => {
     expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
   });
 
+  it("W-3425: Undo for a removed line waits while the window is open", async () => {
+    const user = await pickCustomer(/fee or correction/i);
+    await act(async () => capturedOnScan!("012345678905"));
+    await screen.findByDisplayValue("Widget");
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.click(screen.getAllByTitle("Remove item")[1]);
+    expect(screen.getByText("Removed item")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    act(() => createMutate.mock.calls[0][1].onError(refusal));
+    expect(await screen.findByText("License needed")).toBeInTheDocument();
+    expect(screen.queryByText("Removed item")).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("Removed item")).toBeInTheDocument();
+  });
+
   it("W2: a bill-an-order refusal opens the modal (no Remove exit) instead of the dead-end toast", async () => {
     const user = await pickCustomer(/bill an order/i);
     await user.click(await screen.findByRole("button", { name: "Bill whole order" }));

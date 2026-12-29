@@ -79,6 +79,9 @@ import { billedPart } from "./never-billed-split";
 const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQty?: unknown }) =>
   !i.sourceInvoiceItemId && Number(i.neverBilledQty ?? 0) > 0;
 import { inlineRestockFactors } from "../products/pack-intro-undo";
+import { withAfterCommit } from "../common/after-commit";
+import { alreadyUndone, billCashLeftInTx, shownCash, type CashInvoice } from "./cash-left";
+import type { UndoReturnDto } from "./dto/undo-return.dto";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
@@ -2125,13 +2128,14 @@ export class InlineReturnsService {
    * DRIVER_CAP row was never restocked at all) → pull back this CN's payments and void it →
    * delete the system-owned intent.
    */
-  async cancel(id: string, user: JwtPayload): Promise<any> {
+  async cancel(id: string, user: JwtPayload, dto?: UndoReturnDto): Promise<any> {
     const tenantId = this.prisma.getTenantId();
     await this.assertGranted(tenantId);
+    const shown = await shownCash(this.prisma, user, dto); // W-3361
 
     // B548: the note this cancel voids, announced once the transaction has committed (never from inside it).
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
-    const result = await this.prisma.tenantTransaction(async (tx: any) => {
+    const result = await withAfterCommit(this.prisma, async (tx: any, after) => {
       voidedNote = undefined; // a retried attempt starts clean
       await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${id} FOR UPDATE`;
       const fresh = await tx.return.findFirst({
@@ -2154,7 +2158,9 @@ export class InlineReturnsService {
         data: { status: "CANCELLED", holdReason: null, heldAmount: null },
       });
       if (claimed.count === 0) {
-        throw new BadRequestException("Return is already cancelled");
+        throw new BadRequestException(
+          await alreadyUndone(tx, fresh, "Return is already cancelled"),
+        );
       }
 
       // m-5 order: the carrying order is locked before any credit pull-back below touches
@@ -2174,7 +2180,8 @@ export class InlineReturnsService {
           ? await creditPaymentTargets(tx, fresh.creditNoteId)
           : { orderIds: [], invoiceIds: [] };
       const lockedOrders = [fresh.orderId, ...ret.orderIds, ...note.orderIds, ...paid.orderIds];
-      const lockedInvoices = [...ret.invoiceIds, ...note.invoiceIds, ...paid.invoiceIds];
+      const older = shown?.older ? [shown.older.id] : []; // W-3361: it may pay the new invoice
+      const lockedInvoices = [...ret.invoiceIds, ...note.invoiceIds, ...paid.invoiceIds, ...older];
       await lockLedgerDocumentRows(tx, tenantId, {
         orderIds: lockedOrders,
         invoiceIds: lockedInvoices,
@@ -2209,6 +2216,7 @@ export class InlineReturnsService {
       const wasApplied =
         fresh.status === "REFUNDED" || (fresh.status === "RECEIVED" && !fresh.holdReason);
       let amendedPeriod: FiledPeriod | null = null;
+      let cashInvoice: CashInvoice | null = null; // W-3361
       if (wasApplied) {
         // LOW: a COMPENSATING movement (negative qty) rather than deleting the original
         // RETURN movement by a fragile 8-char reference-prefix match — preserves the full
@@ -2249,7 +2257,13 @@ export class InlineReturnsService {
         // Pull back every non-VOID payment this ONE credit note made, then void it — never
         // sweeps a DIFFERENT credit note that happens to sit on the same order/invoice.
         // Throws RETURN_CREDIT_CONSUMED if some of its `amountUsed` can't be traced back to a
-        // restorable payment (m-5: "restore < amountUsed").
+        // restorable payment (m-5: "restore < amountUsed"). W-3361: what was paid out moves off it first and is billed.
+        cashInvoice = await billCashLeftInTx(this.creditNotes, this.gateway, tx, after, {
+          ...fresh,
+          tenantId,
+          shown,
+          user,
+        });
         const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, fresh.creditNoteId);
         amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
         voidedNote = cancelledNote?.voided;
@@ -2260,7 +2274,7 @@ export class InlineReturnsService {
 
       // SA-839 §3: the undo corrected a row of a FILED month (the correction books now).
       const cancelled = await tx.return.findUnique({ where: { id } });
-      return cancelled ? { ...cancelled, amendedPeriod } : cancelled;
+      return cancelled && { ...cancelled, amendedPeriod, ...(cashInvoice && { cashInvoice }) };
     });
     if (voidedNote) this.gateway.emitCreditNoteVoided(tenantId, voidedNote);
     return result;

@@ -16,6 +16,7 @@ import type {
   InlineReturnLinesRequest,
   LineComponentView,
   OrderInvoicesNeedReview,
+  OrderPickupDueField,
   ToCollectState,
   PriceType,
   OrderCancelBlockedReason,
@@ -180,6 +181,8 @@ export interface Order {
   invoicesNeedReview?: OrderInvoicesNeedReview;
   /** SA-1026: STAFF reads only; derived by the server from the order's invoices. */
   toCollect?: ToCollectState;
+  /** W-2667: STAFF reads only; what the counter hand-over will ask for. */
+  pickupDue?: OrderPickupDueField["pickupDue"];
   /** P5-09: post-dispatch change requests, newest first (absent on older API). */
   changeRequests?: ChangeRequest[];
   /** P5-11: filtered relation counts from the LIST endpoint — `changeRequests`
@@ -265,6 +268,8 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
   notes?: string;
   /** Cumulative qty already covered by issued invoices for this item. */
   invoicedQty?: number;
+  /** What the server would bill now, on an order billed in part; absent: `qty - invoicedQty`. */
+  toBill?: number;
   /** #2717 M3: frozen components of a composed (mixed-pack) line; absent on a plain line. */
   components?: LineComponentView[];
   /** Cumulative qty actually delivered — advanced by the route completeStop flow. */
@@ -511,7 +516,9 @@ export function useUninvoicedOrders(customerId: string | null | undefined) {
     (o) =>
       (!customerId || o.customerId === customerId) &&
       o.status !== "CANCELLED" &&
-      (o.lineItems ?? []).some((li) => Number(li.qty) - Number(li.invoicedQty ?? 0) > 0.001),
+      (o.lineItems ?? []).some(
+        (li) => (li.toBill ?? Number(li.qty) - Number(li.invoicedQty ?? 0)) > 0.001,
+      ),
   );
   return { isLoading: query.isLoading, isError: query.isError, orders };
 }

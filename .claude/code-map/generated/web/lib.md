@@ -53,6 +53,7 @@
 - `apps/web/lib/client-switches.ts`: `useChangeCustomerOn()`, `useSaleActiveCustomersOnly()`
 - `apps/web/lib/common-units.ts`: `COMMON_UNITS`, `UNIT_CHIPS`, `MORE_UNIT_CHIPS`
 - `apps/web/lib/contact-person-payload.ts`: `clearableField(next, loaded)`, `interface ContactPersonForm`, `contactPersonPayload(form, stored)`
+- `apps/web/lib/cost-entry.ts`: `interface CostUnitProduct`, `interface CostSize`, `interface CostEntry`, `costSizes(product, units, pieceCost?)`, `sizeOf(entry, sizes)`, `typedFor(figure, size, confirmed?)`, `pieceCostOf(entry, sizes)`, `isStored(e, sizes)`, `costFields(entry, sizes)`, `costAskOf(err)`, `costReadings(entry, ask, sizes)`, `pieceMoney(n)`
 - `apps/web/lib/costing-method-options.ts`: `COSTING_METHOD_OPTIONS`
 - `apps/web/lib/counter-back-guard.ts`: `useCounterBackGuard(active, onNoPreviousPage)`
 - `apps/web/lib/counter-cart-signal.ts`: `getCounterCartHasLines()`, `setCounterCartHasLines(next)`, `subscribeCounterCart(fn)`, `getCounterCartBusy()`, `setCounterCartBusy(next)`, `COUNTER_LEAVE_BLOCKED_COPY`, `getCounterLeaveNotice()`, `getCounterLeaveRequest()`, `setCounterDiscardHook(fn)`, `setCounterAutoParkHook(fn)`, `confirmCounterLeave()`, `cancelCounterLeave()`, `guardCounterLeave(proceed?)`
@@ -156,7 +157,7 @@
 - `apps/web/lib/invoice-sale-terms.ts`: `{AT_SALE_WINDOW_MS, isPaidAtSale, isPaymentTermsText, termsAndConditionsToShow} from @routeflow/pricing`, `{PaidAtSaleInvoice} from @routeflow/pricing`
 - `apps/web/lib/invoice-send-refusal.ts`: `isSendOutOfStep(err)`, `invoicePageExplainsSendError(err)`, `useSendErrorClaim()`, `sendFailedCopy(isAdmin, alreadySent)`, `SEND_OUT_OF_STEP_TOAST`, `OPEN_UPDATE_FROM_ORDER_EVENT`, `sendOutOfStepToast()`
 - `apps/web/lib/invoice-send-state.ts`: `{EMAIL_AGAIN_STATUSES, sendsAfterLabel, canEmailAgain, invoiceResendCopy, invoiceSendStateLine, InvoiceResendCopy, InvoiceSendLock, InvoiceSendState, InvoiceSendStateName} from @routeflow/types/invoice-send-state`
-- `apps/web/lib/invoice-stale.ts`: `INVOICE_STALE_COPY`, `isInvoiceStale(err)`
+- `apps/web/lib/invoice-stale.ts`: `INVOICE_STALE_COPY`, `isInvoiceStale(err)`, `isDraftChanged(err)`
 - `apps/web/lib/invoice-status-display.tsx`: `INVOICE_STATUS_TAB_ORDER`, `INVOICE_STATUS_TEXT_CLASS`, `INVOICE_STATUS_PILL_CLASS`, `INVOICE_STATUS_BADGE_VARIANT`, `INVOICE_STATUS_RIBBON_CLASS`, `INVOICE_STATUS_RING_CLASS`, `invoiceTwoFactInput(inv, tenantDay?)`, `InvoiceStatusBadge({…})`, `customerDetailRibbon(status)`, `staffDetailRibbon(status, twoFact?)`, `invoiceDetailFacts(status, twoFact?)`, `invoiceStatusBuyerVariant(status)`, `interface InvoiceStatusView`, `interface InvoiceStatusContext`, `invoiceStatusView(status, dueDate?, ctx)`, `InvoiceStatusText({…})`, `customerListStatusView(status, dueDate?)`, `CustomerInvoiceStatusText({…})`, `InvoiceStatusPill({…})`, `InvoiceStatusLegend({…})`
 - `apps/web/lib/invoice-terms.ts`: `getDaysForTerms(terms)`, `addDaysIso(iso, days)`
 - `apps/web/lib/invoice-update-link.ts`: `UPDATE_FROM_ORDER_PARAM`, `invoiceUpdateFromOrderHref(invoiceId)`
@@ -189,7 +190,7 @@
 - `apps/web/lib/order-cancel-copy.ts`: `cancelToastCopy(err)`, `cancelErrorToastProps(err, open)`
 - `apps/web/lib/order-created-echo.ts`: `ECHO_GRACE_MS`, `markOrderCreatedHere(orderNumber)`, `wasCreatedHere(orderNumber, orderId?)`, `SALE_ECHO_CAP_MS`, `beginSaleInFlight()`, `endSaleInFlight(sale, reply?)`, `holdOrderEcho(echo)`
 - `apps/web/lib/order-date-copy.ts`: `type OrderDateNoun`, `interface OrderDateCopy`, `ORDER_DATE_COPY`
-- `apps/web/lib/order-edit-saved-toast.ts`: `INVOICE_NOT_UPDATED_TITLE`, `INVOICE_RESTATED_TITLE`, `orderEditSavedToast(title, saved, router, order?)`
+- `apps/web/lib/order-edit-saved-toast.ts`: `INVOICE_NOT_UPDATED_TITLE`, `OTHER_INVOICE_KEPT_TITLE`, `INVOICE_RESTATED_TITLE`, `DRAFT_FOLLOWS_TITLE`, `orderEditSavedToast(title, saved, router, order?)`
 - `apps/web/lib/order-error-text.ts`: `orderErrorText(err)`, `DEMOTE_HAS_RETURN_COPY`, `DEMOTE_WALK_IN_PAID_COPY`, `DEMOTE_ON_ROUTE_RUN_COPY`, `isDemoteRefusal(err)`, `demoteErrorText(err)`, `bulkDeleteResultTitle(deleted, kept)`, `markSentErrorText(err)`, `sendEmailErrorText(err)`
 - `apps/web/lib/order-line-lock.ts`: `DELIVERED_LINE_LOCK_HINT`, `correctableLineNote(qty, unit?)`, `takeOffTitle(item)`, `TAKE_OFF_BODY`, `CORRECTED_SAVED_TITLE`, `isLineDeliveredLocked(orderStatus, line)`, `isLineCorrectable(line)`, `takeOffFields(line)`, `correctedQtyFields(line, qtyChanged)`, `deleteUpdates(lines, ids)`, `deliveredLockedLineIds(orderStatus, lines)`, `lockedLineHint(line, itemName?)`, `savedTitle(order, items, pendingDeletes)`
 - `apps/web/lib/order-line-unit.ts`: `interface PackBase`, `interface UnitLine`, `applyLineUnit(li, option, ctx)`, `customerLineSpecial(lp, keep?)`, `interface LayerFrom`, `interface LayerPricedLine`, `masterLayerFrom(tierPrices, tier)`, `repriceLineFromLayer(li, ctx)`, `unitPickerValueOf(li)`, `ladderProductOf(li)`, `unitLabelPayload(li)`, `sameProductUnit(a, b)`, `mergeSameLine(into, add)`, `lineIsSpecialAt(i)`, `isLayerManualLine(line, layer?)`
@@ -331,6 +332,7 @@
 - `apps/web/lib/use-back-to-close.ts`: `isSheetPop()`, `useBackToClose(open, onClose)`
 - `apps/web/lib/use-cart-line-order.ts`: `useCartLineOrder({…})`
 - `apps/web/lib/use-clearable-text.ts`: `useClearableText()`
+- `apps/web/lib/use-cost-save.ts`: `useCostSave(left)`, `dropEarlyClick(save)`, `costWarning(text)`
 - `apps/web/lib/use-counter-device-pref.ts`: `useOpenCounterPref()`, `useCounterLanding(i)`
 - `apps/web/lib/use-dismiss-on-leave.ts`: `useDismissOnLeave(setOpen)`
 - `apps/web/lib/use-duplicate-invoice-action.ts`: `useDuplicateInvoiceAction()`

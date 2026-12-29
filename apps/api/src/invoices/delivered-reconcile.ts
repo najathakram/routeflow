@@ -5,7 +5,7 @@ import { isOrderInvoicesNeedReview } from "./invoice-partition";
 export interface DeliveredReconcileDeps {
   findOpenOrderDraft: (orderId: string, tx?: any) => Promise<any>;
   createInvoiceFromOrder: (orderId: string, tx?: any) => Promise<any>;
-  rebuildIssuedDepositMirrorOnDelivery: (orderId: string, tx: any) => Promise<void>;
+  rebuildIssuedDepositMirrorOnDelivery: (orderId: string, tx: any) => Promise<unknown>;
   reconcileOrderDeliveredInvoices: (orderId: string, tx?: any) => Promise<any>;
 }
 
@@ -21,7 +21,7 @@ export interface DeliveredReconcileDeps {
  * is a real payment to record.
  *
  * Lives outside InvoicesService (size-ratchet: B663 pushed invoices.service.ts over its
- * ceiling) — `deps` are the class's own methods, bound by the one-line call site in
+ * ceiling) — `deps` is the service itself, passed by the one-line call site in
  * `InvoicesService.reconcileDeliveredOrdersInTx`.
  *
  * @param reconcileOrderIds the subset of `orderIds` actually delivered in this
