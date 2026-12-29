@@ -87,7 +87,7 @@
 - `apps/api/src/invoices/invoice-issue-date.ts`: `orderInvoiceIssueDate(businessDate, timeZone, now)`
 - `apps/api/src/invoices/invoice-item-code.ts`: `invoiceItemCode(p?)`, `type InvoiceBarcodeSource`, `invoiceBarcodeSource(product, components, showBarcodes)`
 - `apps/api/src/invoices/invoice-kpi-summary.ts`: `interface InvoiceKpiDeps`, `computeInvoiceKpiSummary(deps, viewerToday, user)`
-- `apps/api/src/invoices/invoice-layout.ts`: `INVOICE_LAYOUT_KEYS`, `INVOICE_TEXT_KEYS`, `INVOICE_FOOTER_TEXT_MAX`, `INVOICE_FOOTER_MAX_LINES`, `LINE_GROUPING_SEED_KEY`, `ACCOUNT_BALANCE_MODE_KEY`, `type AccountBalanceMode`, `PRODUCT_TOTALS_PLACES_KEY`, `type InvoiceLayout`, `parseInvoiceLayout(raw)`, `readInvoiceLayout(systemConfig)`
+- `apps/api/src/invoices/invoice-layout.ts`: `INVOICE_LAYOUT_KEYS`, `INVOICE_TEXT_KEYS`, `INVOICE_FOOTER_TEXT_MAX`, `INVOICE_FOOTER_MAX_LINES`, `LINE_GROUPING_SEED_KEY`, `ACCOUNT_BALANCE_MODE_KEY`, `type AccountBalanceMode`, `PRODUCT_TOTALS_PLACES_KEY`, `PRODUCT_LINES_KEY`, `type InvoiceLayout`, `parseInvoiceLayout(raw)`, `readInvoiceLayout(systemConfig)`
 - `apps/api/src/invoices/invoice-led-change-guard.ts`: `interface InvoiceLedOpenWork`, `isInvoiceSwitch(key)`, `invoiceLedOpenWork(db, tenantId, from, to)`, `invoiceLedBlockers(db, tenantId, from, to)`, `waitingReturnCount(db, tenantId)`, `invoiceLedConflict(key, mode, work, waitingReturns)`
 - `apps/api/src/invoices/invoice-led.ts`: `INVOICE_EDIT_MOVES_STOCK_KEY`, `INVOICE_EDIT_BEFORE_DELIVERY_KEY`, `type InvoiceLedConfig`, `isInvoiceLed(featureConfig, tenantId)`, `readInvoiceLedStrict(prisma, tenantId)`, `readModeStrict(prisma, tenantId, featureKey)`, `isSaleEdit(featureConfig, tenantId, inv)`
 - `apps/api/src/invoices/invoice-line-composition.ts`: `interface OrderLineWithComponents`, `invoiceCompositionFields(li, pieces, priorBilled, netSubtotal, tenantId)`
@@ -183,7 +183,7 @@
 - `apps/api/src/invoices/own-credit.ts`: `useOwnCreditInTx(tx, ctx, invoiceId, raise)`
 - `apps/api/src/invoices/pack-at-sale.ts`: `packAtSaleByProduct(db, items)`, `priorUnitsPerBoxMap(items)`, `toSaleLedgerLines(items, packMap)`
 - `apps/api/src/invoices/paid-window-bounds.ts`: `tenantCalendarDayStart(dateStr, timeZone)`, `tenantCalendarDayEnd(dateStr, timeZone)`
-- `apps/api/src/invoices/paper-product-totals.ts`: `type PaperLine`, `paperProductTotals(lines)`
+- `apps/api/src/invoices/paper-product-totals.ts`: `type PaperLine`, `paperProductTotals(lines, picked)`
 - `apps/api/src/invoices/partial-invoice-cas.ts`: `assertPartialRequestShape(items)`, `INVOICE_LINE_CAS_FIELDS`, `bumpInvoicedQtyCas(tx, items, itemById)`
 - `apps/api/src/invoices/partial-invoice-terms.ts`: `resolvePartialInvoiceTerms(input)`
 - `apps/api/src/invoices/partial-price-follow.ts`: `interface FollowDeps`, `type FollowArgs`, `type FollowLedgerResync`, `noFollow()`, `hasLiveOrderInvoice(db, orderId)`, `interface FollowDraftPlan`, `interface FollowPlan`, `planPartialPriceFollow(deps, db, orderId)`, `applyPartialPriceFollow(deps, db, orderId, resyncLedger)`

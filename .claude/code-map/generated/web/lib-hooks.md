@@ -12,7 +12,7 @@
 - `apps/web/lib/hooks/useFocusReturn.ts`: `useFocusReturn(fallback?, options?)`
 - `apps/web/lib/hooks/useNotifications.ts`: `type NotificationType`, `interface AppNotification`, `useNotifications()`
 - `apps/web/lib/hooks/usePortalPresence.ts`: `interface PortalPresence`, `usePortalPresence()`
-- `apps/web/lib/hooks/useRealtimeUpdates.ts`: `useRealtimeUpdates()`
+- `apps/web/lib/hooks/useRealtimeUpdates.ts`: `useRealtimeUpdates(enabled)`
 - `apps/web/lib/hooks/useRevealNearest.ts`: `useRevealNearest(open)`
 - `apps/web/lib/hooks/useStartingPaymentMethod.ts`: `useStartingPaymentMethod({…})`
 - `apps/web/lib/hooks/useUrlFilters.ts`: `type UrlParamsWriter`, `useUrlFilters(defaults)`
