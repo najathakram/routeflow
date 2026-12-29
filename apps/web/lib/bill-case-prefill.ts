@@ -1,4 +1,9 @@
-import { billLineUnit, costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+import {
+  billLineUnit,
+  costPerSellingUnit,
+  isCaseCostSuspect,
+  roundMoney,
+} from "@routeflow/pricing";
 import { displayProductName } from "@/lib/product-display";
 
 /**
@@ -26,6 +31,11 @@ export function caseCostPrefill(p: {
 const suspectBlank = (p: Parameters<typeof caseCostPrefill>[0]) =>
   caseCostPrefill(p)?.unitCost === "" && Number(p.averageCost ?? p.standardCost ?? 0) > 0;
 
+/** The stored cost is above the selling price: the line asks to check it, or for the cost where it stayed blank. */
+const aboveSale = (p: Parameters<typeof caseCostPrefill>[0]) =>
+  Number(p.pricePerUnit ?? 0) > 0 &&
+  roundMoney(costPerSellingUnit(onePiece(p), p.unitsPerBox)) > Number(p.pricePerUnit);
+
 /**
  * Prefill for a product picked on a bill line: COST-side truth, never the selling price. A row the
  * operator touched (typed a cost or Pcs/case, or loaded from a saved bill) keeps its own cost and pack
@@ -50,7 +60,7 @@ export function linePrefillFor(
     ...patch,
     packSize: boxed ? String(boxed.packSize) : "",
     unitCost: boxed?.unitCost ?? piece,
-    suspectCost: suspectBlank(p),
+    suspectCost: aboveSale(p),
   };
 }
 
@@ -67,22 +77,24 @@ export function toPieces(
     orderCost?: boolean;
     packTapped?: boolean;
     suspectCost?: boolean;
+    casesWas?: { piece?: number };
   },
   product: Parameters<typeof caseCostPrefill>[0],
 ) {
   const unitCost = row.unitCost ?? "";
-  // An average that is really a case cost (the 2x rule) is no piece cost to multiply back.
-  const keep = row.costTyped || row.orderCost || unitCost === "" || suspectBlank(product);
+  // An average that is really a case cost (the 2x rule) is no piece cost: only a scanned piece's share is.
+  const piece = suspectBlank(product) ? row.casesWas?.piece : onePiece(product);
+  const keep = row.costTyped || row.orderCost || unitCost === "" || !piece;
   return {
     packSize: 1,
     packTapped: true,
-    unitCost: keep ? unitCost : pieceCost(product),
-    suspectCost: false,
+    unitCost: keep ? unitCost : piece.toFixed(4),
+    suspectCost: !keep && aboveSale(product),
     casesWas: {
       packSize: Math.trunc(Number(row.packSize) || 0),
       packTapped: row.packTapped,
       suspectCost: row.suspectCost,
-      piece: keep ? undefined : onePiece(product),
+      piece: keep ? undefined : piece,
     },
   };
 }
@@ -243,12 +255,18 @@ export function scanTarget(
       Math.max(1, Number(r.packSize) || 1) === pack,
   );
 
+  // A stored cost that is really a box's (the 2x rule): one piece is its share (W-3581).
+  const share = suspectBlank(p);
+  const piece = share ? onePiece(p) / Math.trunc(Number(p.unitsPerBox)) : onePiece(p);
+  // A Pcs/case put on a piece line later prices it for that many, where the cost is surely one piece's.
+  const sure = share || (Number(p.pricePerUnit ?? 0) > 0 && !aboveSale(p));
   const fresh = {
     unit: p.unit,
     qty: "1",
-    unitCost: boxed?.unitCost ?? pieceCost(p),
+    unitCost: boxed?.unitCost ?? (piece > 0 ? piece.toFixed(4) : ""),
     ...(boxed ? { packSize: boxed.packSize } : {}),
-    ...(boxed && suspectBlank(p) ? { suspectCost: true } : {}),
+    ...(!boxed && sure ? { casesWas: { packSize: 1, piece } } : {}),
+    ...(aboveSale(p) ? { suspectCost: true } : {}),
   };
   return { existing, fresh };
 }

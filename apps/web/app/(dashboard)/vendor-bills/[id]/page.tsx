@@ -656,7 +656,7 @@ interface EditLineItemRow extends CaseRow {
   packSize: string;
   /** Typed by the operator, or loaded from the saved bill: a re-pick keeps the cost and pack. */
   touched?: boolean;
-  /** The 2x box-price rule left the case cost blank (CaseCostHint). */
+  /** The product's stored cost is above its selling price (CaseCostHint). */
   suspectCost?: boolean;
   /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
   packTapped?: boolean;

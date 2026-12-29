@@ -39,7 +39,7 @@ export interface ProductComboboxValue {
   packSize?: number;
   /** Set on a PO line that states its own unit. */
   unitLabel?: string;
-  /** The 2x box-price rule left the case cost blank (CaseCostHint). */
+  /** The product's stored cost is above its selling price (CaseCostHint). */
   suspectCost?: boolean;
   /** The operator typed the cost or Pcs/case. */
   touched?: boolean;

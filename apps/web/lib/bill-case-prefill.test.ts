@@ -5,7 +5,9 @@ import {
   pickLineUpdate,
   scanTarget,
   swapPrefill,
+  toPieces,
 } from "./bill-case-prefill";
+import { tappedPackLeaves } from "@/app/(dashboard)/vendor-bills/_components/CasePackHint";
 
 const cola = { id: "p5", name: "Acme Cola", averageCost: "8.25", unitsPerBox: 5 };
 const bag = { id: "p1", name: "Acme Bag", averageCost: "2.5", unitsPerBox: 1 };
@@ -155,5 +157,65 @@ describe("swapPrefill (W-3265: an exact code takes over from the name pick)", ()
       productId: "p1",
       description: "Acme Bag",
     });
+  });
+});
+
+describe("a stored cost that is a whole box's (W-3581)", () => {
+  const box12 = { id: "p12", name: "Acme Soda", unit: "piece", unitsPerBox: 12 };
+  const boxCost = { ...box12, standardCost: "47", pricePerUnit: "48" };
+  const good = { ...box12, averageCost: "0.8333", pricePerUnit: "15" };
+  const loss = { ...box12, averageCost: "9", unitsPerBox: 5, pricePerUnit: "37.50" };
+  const pair = { ...box12, standardCost: "47", unitsPerBox: 2, pricePerUnit: "48" };
+  const noPrice = { ...box12, averageCost: "37.50", unitsPerBox: 5 };
+  type P = Parameters<typeof scanTarget>[0];
+  const scanned = (p: P, level: "UNIT" | "BOX") =>
+    scanTarget({ ...p, scanMatch: { levels: [level] } } as P, []).fresh;
+  type Row = Parameters<typeof tappedPackLeaves>[0] & { unitCost: string; packSize?: number };
+  const patched = (r: Row, patch: Partial<Row>): Row => ({
+    ...r,
+    ...tappedPackLeaves(r, patch, undefined),
+    ...patch,
+  });
+  const piece = (p: P): Row => ({ productId: p.id, ...scanned(p, "UNIT") });
+
+  it("a scanned piece costs its share of a box cost", () => {
+    expect(scanned(boxCost, "UNIT")).toMatchObject({ unitCost: "3.9167", suspectCost: true });
+    const avg = { ...noPrice, pricePerUnit: "40" };
+    expect(scanned(avg, "UNIT")).toMatchObject({ unitCost: "7.5000", suspectCost: true });
+  });
+  it.each([
+    ["a box cost", boxCost, 12, "47.0000"],
+    ["a right cost", good, 12, "9.9996"],
+    ["a box of 2, where RouteFlow can't tell", pair, 2, "47.0000"],
+    ["no price", noPrice, 5, "37.5000"],
+  ])("Pcs/case put on a scanned piece: %s", (_name, p, packSize, cost) => {
+    expect(patched(piece(p), { packSize }).unitCost).toBe(cost);
+    expect(patched(piece(p), { packSize, packTapped: true }).unitCost).toBe(cost);
+  });
+  it("the same product then picked by hand forgets the scanned piece", () => {
+    const row = patched(piece(good), pickLineUpdate(good, {}));
+    expect(row).toMatchObject({ unitCost: "9.9996", packSize: 12 });
+    expect(patched(row, { packSize: 24 }).unitCost).toBe("9.9996");
+  });
+  it("a cost above the price, under 2x, is filled as before and marked", () => {
+    expect(scanned(loss, "BOX")).toMatchObject({ unitCost: "45.0000", suspectCost: true });
+    expect(scanned(loss, "UNIT")).toMatchObject({ unitCost: "9.0000", suspectCost: true });
+    expect(linePrefillFor(loss, {})).toMatchObject({ unitCost: "45.0000", suspectCost: true });
+    expect(linePrefillFor(pair, {})).toMatchObject({ unitCost: "94.0000", suspectCost: true });
+  });
+  it.each([
+    ["the price itself", { ...box12, averageCost: "3.9167", pricePerUnit: "47" }],
+    ["no price", noPrice],
+    ["no cost", { ...box12, pricePerUnit: "48" }],
+    ["a right cost", good],
+  ])("no mark: %s", (_name, p) => {
+    expect(linePrefillFor(p, {}).suspectCost).toBe(false);
+    expect(scanned(p, "BOX").suspectCost).toBeUndefined();
+    expect(scanned(p, "UNIT").suspectCost).toBeUndefined();
+  });
+  it('"n pieces" and back keeps the mark', () => {
+    const pieces = toPieces({ ...linePrefillFor(loss, {}), packSize: 5 }, loss);
+    expect(pieces).toMatchObject({ unitCost: "9.0000", suspectCost: true });
+    expect(pieces.casesWas.suspectCost).toBe(true);
   });
 });

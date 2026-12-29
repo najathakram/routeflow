@@ -78,7 +78,7 @@ export const tappedPackLeaves = <Blank,>(
       : swapped
         ? { costTyped: true, orderCost: false }
         : {}),
-    ...(swapped ? { casesWas: undefined } : {}),
+    ...(swapped || "packSize" in patch ? { casesWas: undefined } : {}),
     // A pick that fills Pcs/case is not the tap: "n pieces" comes with it.
     ...("packSize" in patch ? { packTapped: false } : {}),
     ...(swapped && row.packTapped ? { packSize: blank, packTapped: false } : {}),
