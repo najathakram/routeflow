@@ -41,7 +41,7 @@ import {
   memberMachineWarning,
   whoIsHere,
 } from "../lib/identity.mjs";
-import { fold, listedAnomalies } from "../lib/fold.mjs";
+import { fold, listedAnomalies, openChildren } from "../lib/fold.mjs";
 import { freedItems, laneNow, rankCandidates } from "../lib/next.mjs";
 import { linkMatches, readPrTitle } from "../lib/link-check.mjs";
 import { registerModeOf, runSync } from "../lib/sync.mjs";
@@ -515,9 +515,7 @@ async function cmdEvent(positional, flags, env) {
   }
   if (goesLive) {
     const { items } = stateOf(c);
-    const open = (items.get(item)?.children ?? []).filter(
-      (id) => items.get(id) && !DONE_STATUSES.includes(items.get(id).status),
-    );
+    const open = openChildren(items, item);
     if (open.length) {
       process.stderr.write(
         `refused: ${item} has open child items (${open.join(", ")}); finish or drop them first\n`,
@@ -1114,12 +1112,16 @@ export async function cmdAutoStatus(flags, env, { poll } = {}) {
     return res.reason === "busy" ? 0 : 1;
   }
   if (res.dry) {
-    const lines = res.planned.map((e) => `  ${e.item} -> ${e.data.status} (${e.data.note})`);
+    const lines = res.planned.map((e) =>
+      e.kind === "link"
+        ? `  ${e.item} linked to #${e.data.prs[0]}`
+        : `  ${e.item} -> ${e.data.status} (${e.data.note})`,
+    );
     const more = res.capped ? `, ${res.capped} more past the cap` : "";
     print(
       flags,
       res,
-      `auto-status (dry): ${res.planned.length} status move(s)${more}` +
+      `auto-status (dry): ${res.planned.length} change(s)${more}` +
         (lines.length
           ? `\n${lines.join("\n")}\n(re-run with --apply to write them)\n` +
             ["review", "shipping", "live"]
@@ -1147,7 +1149,7 @@ export async function cmdAutoStatus(flags, env, { poll } = {}) {
       : "";
   const left = res.capped ? `, ${res.capped} left (capped)` : "";
   const note = res.deployNote ? `\nNOTE: ${res.deployNote}` : "";
-  print(flags, res, `auto-status: appended ${res.appended} status event(s)${pushed}${left}${note}`);
+  print(flags, res, `auto-status: appended ${res.appended} event(s)${pushed}${left}${note}`);
   return 0;
 }
 

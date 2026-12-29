@@ -1,8 +1,8 @@
 import {
-  productFamily,
-  summarizeByFamily,
+  summarizeByProduct,
   type CountableLine,
   type FamilyRow,
+  type ProductLine,
 } from "@routeflow/pricing";
 import { safeParentName, type LooseLineProduct } from "./invoice-line-name";
 
@@ -16,18 +16,24 @@ export type PaperLine = Omit<CountableLine, "product"> & {
 /**
  * W-2719: "Total by product" for a paper (invoice PDF, packing slip, receipt): the screens' own count,
  * with the family's name passed through the same-business guard. A foreign parent's line counts as the
- * product itself; a parent that was never read leaves the whole list off.
+ * product itself; a parent that was never read leaves the whole list off, and so does a row with no
+ * total: a customer should not have to work out "7 lines".
  */
-export function paperProductTotals(lines: ReadonlyArray<PaperLine>): FamilyRow[] {
-  return summarizeByFamily(lines, ({ productId, product: p }) => {
+export function paperProductTotals(
+  lines: ReadonlyArray<PaperLine>,
+  picked: ReadonlyArray<ProductLine> = [],
+): FamilyRow[] {
+  const productOf = ({ productId, product: p }: PaperLine) => {
     if (!productId && !p) return null;
     if (!p?.id || !p.name) return undefined;
     const name = safeParentName(p);
-    return productFamily({
+    return {
       id: p.id,
       name: p.name,
       parentProductId: p.parentProductId,
       parent: p.parent === undefined ? undefined : name ? { name } : null,
-    });
-  });
+    };
+  };
+  const rows = summarizeByProduct(lines, productOf, picked);
+  return rows.some((r) => r.unclear) ? [] : rows;
 }

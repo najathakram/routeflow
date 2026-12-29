@@ -195,16 +195,6 @@
   "deadConfidence": "medium"
  },
  {
-  "route": "GET /api/v1/import/contacts/orphans",
-  "controller": "import/import.controller.ts",
-  "deadConfidence": "medium"
- },
- {
-  "route": "POST /api/v1/import/contacts/adopt-orphans",
-  "controller": "import/import.controller.ts",
-  "deadConfidence": "medium"
- },
- {
   "route": "POST /api/v1/messaging/threads/:customerId/messages",
   "controller": "messaging/messaging.controller.ts",
   "deadConfidence": "high"

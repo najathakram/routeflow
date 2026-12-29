@@ -16,8 +16,12 @@ import { Card, useToast } from "@routeflow/ui/web";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
-import { apiClient } from "@/lib/api-client";
-import { useDownloadInvoicePdf, useInvoices, type Invoice } from "@/lib/api/invoices";
+import {
+  getInvoiceList,
+  useDownloadInvoicePdf,
+  useInvoices,
+  type Invoice,
+} from "@/lib/api/invoices";
 import type { CustomerStatement } from "@/lib/api/customers";
 import {
   HISTORY_CSV_HEADERS,
@@ -176,9 +180,9 @@ export function CustomerInvoiceHistory({
     if (exporting) return;
     setExporting(true);
     try {
-      const res = await apiClient.get("/invoices", {
-        params: historyExportParams({ customerId, filter, search, sortBy, sortOrder, page }),
-      });
+      const res = await getInvoiceList(
+        historyExportParams({ customerId, filter, search, sortBy, sortOrder, page }),
+      );
       const payload = res.data as { data?: Invoice[]; meta?: { total?: number } };
       const list = payload.data ?? [];
       downloadCsv(
@@ -272,9 +276,9 @@ export function CustomerInvoiceHistory({
               type="search"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Invoice #, tracking # or name"
+              placeholder="Invoice # or product"
               aria-label="Search invoices"
-              className="ml-1 w-44 rounded-lg border border-surface-border bg-white px-3 py-1 text-xs text-navy placeholder:text-navy/50"
+              className="w-full rounded-lg border border-surface-border bg-white px-3 py-1 text-xs text-navy placeholder:text-navy/50 sm:ml-1 sm:w-56"
             />
           </div>
           <div className="flex items-center gap-2">

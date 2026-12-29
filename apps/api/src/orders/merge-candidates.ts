@@ -13,6 +13,7 @@
  */
 import { BadRequestException } from "@nestjs/common";
 import { FulfillPath, ItemStatus, OrderStatus } from "@prisma/client";
+import { calendarDateFromIso } from "../common/calendar-date";
 import type { PrismaService } from "../prisma/prisma.service";
 import { resolveFulfilPath, type FulfilCaller, type FulfilPathDeps } from "./fulfil-path-resolver";
 import { EDIT_BLOCKING_INVOICE_WHERE } from "../invoices/order-edit-revert-set";
@@ -31,8 +32,15 @@ export function unshipped<T extends { shippedAt?: Date | null }>(orders: T[]): T
   return orders.filter((o) => !o.shippedAt);
 }
 
+/** The later day an order waits for; "" when it can go out now: no day, `today`, or a day gone by. */
+function laterDay(o: { requestedDeliveryDate?: Date | null }, today: string): string {
+  const day = calendarDateFromIso(o.requestedDeliveryDate);
+  return day > today ? day : "";
+}
+
 /**
  * The orders that fold together in one pass.
+ * With `today` (the automatic join, W-3576): each later delivery day is a group of its own, like a path.
  *  - With `focusId` (a post-create sweep): exactly the focus order's path group, so the sweep's winner is
  *    always the order the caller just created (or what it folded into), never another path's pair; a
  *    focus that is not a candidate folds nothing.
@@ -41,22 +49,23 @@ export function unshipped<T extends { shippedAt?: Date | null }>(orders: T[]): T
  *    order; with no path holding two, just the winner (the most recent), a no-op fold.
  * Orders on other paths are left exactly as they are (the next sweep takes the next pair).
  */
-export function sameFulfilPathAsWinner<T extends { id?: string; fulfillPath?: FulfillPath | null }>(
-  orders: T[],
-  focusId?: string,
-): T[] {
-  const byPath = new Map<FulfillPath, T[]>();
-  for (const o of orders) {
-    const path = effectiveFulfilPath(o);
-    byPath.set(path, [...(byPath.get(path) ?? []), o]);
-  }
+export function sameFulfilPathAsWinner<
+  T extends {
+    id?: string;
+    fulfillPath?: FulfillPath | null;
+    requestedDeliveryDate?: Date | null;
+  },
+>(orders: T[], focusId?: string, today?: string): T[] {
+  const groupOf = (o: T) => effectiveFulfilPath(o) + (today ? laterDay(o, today) : "");
+  const groups = new Map<string, T[]>();
+  for (const o of orders) groups.set(groupOf(o), [...(groups.get(groupOf(o)) ?? []), o]);
   if (focusId) {
     // not a candidate itself (skipAutoMerge, already shipped, ...): fold nothing for this caller
     const focus = orders.find((o) => o.id === focusId);
-    return focus ? byPath.get(effectiveFulfilPath(focus))! : [];
+    return focus ? groups.get(groupOf(focus))! : [];
   }
   if (orders.length <= 1) return orders;
-  return [...byPath.values()].find((g) => g.length > 1) ?? [orders[0]];
+  return [...groups.values()].find((g) => g.length > 1) ?? [orders[0]];
 }
 
 /** The `where` fragment that limits a merge-target search to the incoming order's path. */

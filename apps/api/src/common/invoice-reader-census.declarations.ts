@@ -6,6 +6,10 @@ import type { Declaration } from "./invoice-reader-census";
 
 export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }> = {
   "analytics/analytics.service.ts": { v: "X", why: "sales, last-sale and DSO analytics (23a)" },
+  "auth/access/open-rules.ts": {
+    v: "N/A",
+    why: "reads one invoice by id, for its customer's email addresses only; no money is selected or totalled",
+  },
   "bookkeeping/bookkeeping.service.ts": {
     v: "per-site",
     why: "mixes P&L sales (X) with receivables and lists (I); each site is marked",

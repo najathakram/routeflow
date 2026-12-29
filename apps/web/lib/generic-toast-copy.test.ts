@@ -1126,10 +1126,7 @@ describe("genericToastCopy: UXG B14 stops without a map position", () => {
 
 describe("genericToastCopy: SA-1299 P4 payment refusals (B1396, B1385)", () => {
   it.each([
-    [
-      "DRAFT",
-      "This invoice is still a draft. Send it to the customer first, then record the payment.",
-    ],
+    ["DRAFT", "This invoice is still a draft. Issue it first, then record the payment."],
     ["VOID", "This invoice is void, so it can't take a payment."],
     ["WRITTEN_OFF", "This invoice was written off, so it can't take a payment."],
   ])("INVOICE_NOT_PAYABLE (%s) shows its own sentence", (reason, sentence) => {
@@ -1393,5 +1390,15 @@ describe("genericToastCopy: a refusal with no words of its own (W-2977)", () => 
   });
   it.each([405, 415])("%i keeps the general sentence", (status) => {
     expect(say(status)).toBe(say(500));
+  });
+});
+
+describe("genericToastCopy: a restricted product for a ready-made access (W-3531)", () => {
+  it("shows the server's sentence, which names the product and who can add it", () => {
+    const message =
+      '"Acme Cola" is restricted for this customer. Ask your admin to add it to the invoice.';
+    expect(genericToastCopy(err(409, { code: "ACCESS_PRODUCT_RESTRICTED", message }))).toBe(
+      message,
+    );
   });
 });

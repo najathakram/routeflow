@@ -94,27 +94,27 @@ describe("InvoiceDetailPage: No email dialog returns focus to its opener (W-1870
   async function open() {
     const user = userEvent.setup();
     renderWithProviders(<InvoiceDetailPage />);
-    const send = screen.getByRole("button", { name: /^send$/i });
+    const send = screen.getByRole("button", { name: /^issue and email$/i });
     await user.click(send);
     await screen.findByRole("dialog", { name: /no email on file/i });
     return { user, send };
   }
 
-  it("Escape returns focus to the Send button", async () => {
+  it("Escape returns focus to the Issue and email button", async () => {
     const { user, send } = await open();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(send).toHaveFocus());
   });
 
-  it("Cancel returns focus to the Send button", async () => {
+  it("Cancel returns focus to the Issue and email button", async () => {
     const { user, send } = await open();
     await user.click(screen.getByRole("button", { name: /^cancel$/i }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(send).toHaveFocus());
   });
 
-  it("the X returns focus to the Send button", async () => {
+  it("the X returns focus to the Issue and email button", async () => {
     const { user, send } = await open();
     await user.click(screen.getByRole("button", { name: /^close$/i }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -127,7 +127,7 @@ describe("InvoiceDetailPage: No email dialog opens on a control, not Close (W-18
     mockInvoice = noEmailDraft;
     const user = userEvent.setup();
     renderWithProviders(<InvoiceDetailPage />);
-    await user.click(screen.getByRole("button", { name: /^send$/i }));
+    await user.click(screen.getByRole("button", { name: /^issue and email$/i }));
     await screen.findByRole("dialog", { name: /no email on file/i });
     await waitFor(() => expect(screen.getByRole("button", { name: /^cancel$/i })).toHaveFocus());
   });

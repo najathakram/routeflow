@@ -1,4 +1,5 @@
 import { UserRole, UserStatus } from "@prisma/client";
+import type { AccessLimit } from "./access/invoices-only";
 
 export interface JwtPayload {
   sub: string;
@@ -26,6 +27,8 @@ export interface JwtPayload {
    * BUYER_PORTAL channel. Tenant tokens never carry it.
    */
   type?: "BUYER";
+  /** W-3531: set on the request by AccessInterceptor for an operator with a ready-made access; never in a token. */
+  access?: AccessLimit;
   // ─── Plans & Billing entitlement snapshot (client renders gates; server re-resolves) ───
   /** Plan key: STARTER | TEAM | BUSINESS | ENTERPRISE. */
   plan?: string;

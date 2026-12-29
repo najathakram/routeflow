@@ -272,13 +272,33 @@ describeDb("W-2158 mark sent and pay a post-delivery draft", () => {
         { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       ),
     );
+  it("W-3459: the plan names the version its balance was read from; a change since refuses the send, the new plan's goes through", async () => {
+    const s = await seed("r3459");
+    const [shown] = (await plan(s, 80)).unsent;
+    const draft = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } });
+    expect(shown.updatedAt).toBe(draft.updatedAt.toISOString());
+
+    await prisma.invoice.update({ where: { id: s.invoiceId }, data: { total: 60, subtotal: 60 } });
+    const send = (expectedUpdatedAt: string) =>
+      as(s.tenantId, () => invoices.send(s.invoiceId, { expectedUpdatedAt }));
+    await expect(send(shown.updatedAt)).rejects.toMatchObject({
+      response: { code: "INVOICE_STALE" },
+    });
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } })).status).toBe(
+      "DRAFT",
+    );
+    const [now] = (await plan(s, 80)).unsent;
+    expect(now.balance).toBe(60);
+    expect(now.updatedAt).not.toBe(shown.updatedAt);
+  }, 30_000);
+
   const advances = (tenantId: string) => prisma.advancePayment.findMany({ where: { tenantId } });
 
   it("11: mark sent (no email), refetch, record $80 at customer level: invoice PAID, no advance", async () => {
     const s = await seed("r11");
     const before = await plan(s, 80);
     expect(before.unsent).toEqual([
-      { invoiceId: s.invoiceId, invoiceNumber: expect.any(String), balance: 80 },
+      expect.objectContaining({ invoiceId: s.invoiceId, balance: 80 }),
     ]);
     expect(before.rows).toHaveLength(0);
 

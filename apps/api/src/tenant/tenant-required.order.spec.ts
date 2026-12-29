@@ -12,6 +12,7 @@ import { APP_INTERCEPTOR } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { AppModule } from "../app.module";
+import { AccessInterceptor } from "../auth/access/access.interceptor";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { AuditInterceptor } from "../audit/audit.interceptor";
 import { RouteHitsInterceptor } from "../route-hits/route-hits.interceptor";
@@ -114,5 +115,10 @@ describe("W-767 (SA-917): TenantRequiredInterceptor runs before the audit and ro
     expect(at(RouteHitsInterceptor)).toBeGreaterThan(-1);
     expect(at(TenantRequiredInterceptor)).toBeLessThan(at(AuditInterceptor));
     expect(at(TenantRequiredInterceptor)).toBeLessThan(at(RouteHitsInterceptor));
+  });
+
+  it("W-3531: AccessInterceptor is registered once, right after it, so its refusals are never logged or counted either", () => {
+    expect(order.filter((c) => c === AccessInterceptor)).toHaveLength(1);
+    expect(order.indexOf(AccessInterceptor)).toBe(order.indexOf(TenantRequiredInterceptor) + 1);
   });
 });

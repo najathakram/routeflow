@@ -47,6 +47,14 @@ describe("W-3289 InventoryService.recordPurchase: Idempotency-Key", () => {
       mockOrder.push("write");
     }) as never);
 
+    // W-3351: what the repeat reads about the first save and the corrections since
+    const createdAt = new Date("2026-12-28T09:40:00.000Z");
+    prisma.stockMovement.findUnique.mockResolvedValue({ id: "mv-1", createdAt });
+    prisma.stockMovement.aggregate.mockResolvedValue({
+      _sum: { quantity: null },
+      _max: { createdAt: null },
+    });
+
     const store = new Map<string, unknown>();
     const idem = {
       hashFor: (key: string, tenantId: string | null, scope: string) =>
@@ -85,6 +93,7 @@ describe("W-3289 InventoryService.recordPurchase: Idempotency-Key", () => {
     await expect(service.recordPurchase(body, "user-1", " key-1 ")).resolves.toMatchObject({
       replayed: true,
       stockNow: 110,
+      savedAt: createdAt.toISOString(),
     });
     expect(mockOrder).toEqual(["timeout", "lock", "check"]);
     expect(stock.written()).toHaveLength(1);

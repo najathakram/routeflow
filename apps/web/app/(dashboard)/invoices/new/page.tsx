@@ -26,7 +26,6 @@ import { ChargeLineRow } from "./_components/ChargeLineRow";
 import { useQtySignNote } from "./qty-sign-note";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import {
-  focusAddLineNextFrame,
   focusPageHeadingNextFrame,
   focusRowInputNextFrame,
   focusSkipTargetNextFrame,
@@ -51,6 +50,7 @@ import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import { invoiceCreateKeyCopy, type UnknownSale } from "@routeflow/types/sale-attempt";
+import { InvoiceNoteCards } from "./_components/InvoiceNoteCards";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
 import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/InvoiceLicenseGuard";
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
@@ -140,7 +140,7 @@ import { useInvoiceFirstRead, useInvoiceLedSwitch } from "@/lib/invoice-first-bu
 import { SALE_DRAFT_HINT_ID, SaleBarActions, saleDraftBlocked } from "./_components/SaleBarActions";
 import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
-import { catalogPricing } from "./invoice-catalog-price";
+import { catalogPricing, tierPricesOf } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import {
   OPENED,
@@ -150,10 +150,12 @@ import {
   useInvoiceCreateAnswer,
   useOpeningRouter,
 } from "./invoice-create-answer";
+import { draftLines, failedPick, scanAgainWith, useScanLines } from "./use-scan-lines";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
+import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
@@ -193,6 +195,7 @@ function boxedUnitsPerBox(value: unknown): number | undefined {
 const PRODUCTS_ON_FEE_COPY =
   "Products go on an invoice, so we moved your lines to New invoice. Line discounts, deposit changes and tax choices didn't carry over. Check the total.";
 const FEE_DRAFT_KEPT_COPY = "Your fee is still saved as a draft invoice.";
+type PickArgs = Parameters<React.ComponentProps<typeof ProductSearchInput>["onChange"]>;
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -278,6 +281,7 @@ export default function NewInvoicePage() {
       }
       lostSave.current = false;
       draftToken.current = saved?.updatedAt;
+      router.keepNote(liveId);
       return liveId;
     }
     const created: any = await answer.create(
@@ -290,6 +294,7 @@ export default function NewInvoicePage() {
     draftCustomer.current = (dto as { customerId?: string }).customerId;
     setCurrentDraftId(created.id);
     draft.clear(); // the invoice now exists as a server draft (ROW 447)
+    router.keepNote(created.id);
     return created.id;
   }
   /** After a lost answer or a stopped save, says so with the way to check; false when it is neither. */
@@ -309,6 +314,7 @@ export default function NewInvoicePage() {
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const previewBlobRef = React.useRef<Blob | null>(null);
   const [previewLoading, setPreviewLoading] = React.useState(false);
+  const [downloadLoading, setDownloadLoading] = React.useState(false);
 
   React.useEffect(() => {
     const named = { newSale: "New invoice", standalone: "Fee or correction" } as const;
@@ -316,7 +322,7 @@ export default function NewInvoicePage() {
   }, [setTitle, basis]);
 
   const [customer, setCustomer] = React.useState<Customer | null>(null);
-  const { alignDraft, draftCustomer } = useDraftCustomerAlign({
+  const { alignDraft, draftCustomer, moving } = useDraftCustomerAlign({
     pickedId: customer?.id,
     token: draftToken,
     api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
@@ -518,42 +524,7 @@ export default function NewInvoicePage() {
   const pickedProducts = React.useRef(new Map<string, any>());
   const seenProducts = React.useRef(new Map<string, any>()); // W-2719: restored or just made: named, never re-priced
   const categoryOfPicked = (id: string) => pickedProducts.current.get(id)?.trackedCategoryId;
-  // A customer switch re-suggests ONLY pack lines picked here whose price the operator has not typed, once the new customer's
-  // prices are confirmed (the gate is open); a typed price, a unit line and a restored line keep theirs.
-  React.useEffect(() => {
-    if (!customer || pricingGate.blockPick) return;
-    setItems((prev) => {
-      let changed = false;
-      const next = prev.map((it) => {
-        const product = it.productId ? pickedProducts.current.get(it.productId) : undefined;
-        if (!product || it.priceEdited || it.unitLabel) return it;
-        if (it.startedFrom?.customerId === customer.id) return it; // W-1870: this customer's own start stays
-        const fresh = catalogPricing(product, {
-          customerTier: customerTierFor(undefined, customer.pricingTier),
-          customerPrice: priceMap[product.id],
-          lineTier: tierFor(product.id),
-          layerLine: layerLineFor(product),
-        });
-        if (fresh.effectivePrice === it.unitPrice && !it.startedFrom) return it;
-        changed = true;
-        const special = fresh.effectivePrice !== fresh.listPrice;
-        return {
-          ...it,
-          unitPrice: fresh.effectivePrice,
-          regularPrice: special ? fresh.listPrice : undefined,
-          isSpecialPrice: special,
-          pricing: fresh.pricing,
-          listPrice: fresh.listPrice,
-          priceType: fresh.priceType,
-          tierPrices: fresh.tierPrices,
-          overrideReason: undefined,
-          startedFrom: undefined, // a start never follows a customer switch, nor re-starts
-        };
-      });
-      return changed ? next : prev;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
-  }, [customer?.id, pricingGate.blockPick]);
+  const unpriced = React.useRef(new Set<string>()); // W-3308: lines added while the prices loaded
 
   // ── Selling units (VU-4a, B1218) ────────────────────────────────────────────
   // Staff only, and only under flag.units_v1: everyone else keeps today's row byte for byte.
@@ -563,7 +534,11 @@ export default function NewInvoicePage() {
   const priceEditAllowed = usePriceEditAllowed();
   const staff = isStaffRole(authUser?.role);
   const unitsOn = useUnitsEnabled({ enabled: staff }) && staff;
-  const unitLines = React.useMemo(() => unitViews(items), [items]);
+  // a line added while the prices loaded starts its default unit only once it is priced
+  const unitLines = React.useMemo(
+    () => unitViews(items).filter((l) => !unpriced.current.has(l.tempId)),
+    [items],
+  );
   const {
     resolveBeforeSubmit,
     retry: retryUnits,
@@ -577,6 +552,7 @@ export default function NewInvoicePage() {
     () => undefined, // SA-1068 M25: a manual invoice carries its price as typed
   );
   const resolvingRef = React.useRef(false);
+  const [waiting, setWaiting] = React.useState(false); // a save was pressed and is not sent yet
   // S19b MUST-1: a level pick is priced from the customer layer when its row is there (else the ladder, as master).
   const layerLevelLine = (it: LineItemState, unitLabel: string, tierPrice?: number) => {
     if (!it.productId) return undefined;
@@ -619,6 +595,9 @@ export default function NewInvoicePage() {
   }, [items, priceLayer.ready, priceLayer.enabled]);
   const priceSummary = useInvoiceLineSummary(customer?.id, items);
   const { startOf, stockNote } = useInvoiceLineStart(items, customer?.id);
+  const priced = { priceMap, tierFor, layerLineFor, startOf, picked: pickedProducts, unpriced };
+  const scans = { customer, blockPick: pricingGate.blockPick, items, setItems, ...priced };
+  const { latest, putBack, typeIn, cleared, now, meet, isOld } = useScanLines(scans);
   /** The row's pending-unit state: qty locked, the tap count, loading / failed + Retry. */
   const pendingUnitOf = (it: LineItemState) => {
     const status = statusFor(toUnitLine(it));
@@ -639,6 +618,7 @@ export default function NewInvoicePage() {
     if (!items.some((i) => isPendingDefaultUnit(toUnitLine(i)))) return void run(items);
     if (resolvingRef.current) return;
     resolvingRef.current = true;
+    setWaiting(true);
     const before = items;
     void resolveBeforeSubmit(unitViews(before))
       .then(({ lines, blocked, folds }) => {
@@ -659,6 +639,7 @@ export default function NewInvoicePage() {
       })
       .finally(() => {
         resolvingRef.current = false;
+        setWaiting(false);
       });
   }
   /**
@@ -701,6 +682,7 @@ export default function NewInvoicePage() {
             dueDateEdited: dueDateEditedRef.current,
             termsText,
             notes,
+            staffNote: router.note,
             deliveredNow,
             deliveredOn,
             depositOpen,
@@ -710,7 +692,7 @@ export default function NewInvoicePage() {
             notesCleared,
             termsCleared,
             adjustment,
-            lines: items,
+            lines: draftLines(items, unpriced.current),
           }
         : null,
     [
@@ -723,6 +705,7 @@ export default function NewInvoicePage() {
       dueDate,
       termsText,
       notes,
+      router.note,
       deliveredNow,
       deliveredOn,
       depositOpen,
@@ -784,6 +767,7 @@ export default function NewInvoicePage() {
       setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
       setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
       setNotes(s.notes, !!s.submitKey && s.notesCleared);
+      router.setNote(s.staffNote ?? "");
       setDeliveredNow(s.deliveredNow);
       if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
       setDeliveredOn(s.deliveredOn || saleToday || "");
@@ -954,14 +938,15 @@ export default function NewInvoicePage() {
     setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
   }
 
-  function removeItem(key: string) {
-    // PR-10: focus goes to the next line's product, else Add line item (never the body).
-    const next = items[items.findIndex((it) => it.key === key) + 1];
-    if (next) focusNewLine(next.key);
-    else focusAddLineNextFrame();
-    // only a charge row can remove the last line: the blank row takes its place
-    setItems((prev) => (prev.length > 1 ? prev.filter((i) => i.key !== key) : [createEmptyItem()]));
-  }
+  const removeItem = useRemovedLines(items, setItems, focusNewLine, {
+    pricedFor: `${customer?.id} ${basis} ${pricingGate.blockPick}`,
+    paused:
+      [createSale, createInvoice, updateInvoice].some((save) => save.isPending) ||
+      [rw.open, licenseGuard.dialog, waiting, moving, saleLocked, sending].some(Boolean) ||
+      [previewLoading, downloadLoading, previewUrl].some(Boolean),
+    toScan,
+    scanField: () => scanInputRef.current,
+  });
 
   function pickCustomer(c: Customer | null) {
     setCustomer(c);
@@ -1003,13 +988,13 @@ export default function NewInvoicePage() {
    * If the product is already on the invoice, just bump its qty by one box
    * (or 1 unit) — same ergonomics as the order scan flow.
    */
-  function addProductFromCatalog(
+  function placeProduct(
+    seen: LineItemState[], // the lines as the scan saw them, as before W-3308
     product: any,
     scanLevel?: SellLevel,
     opts?: { startOnDefaultUnit?: boolean },
   ) {
-    // The customer's prices or (flag on) the layer not read yet, or failed: a pick would mis-price, so wait (the notice says why).
-    if (pricingGate.blockPick) return;
+    const waits = pricingGate.blockPick; // W-3308: added now, priced when the gate opens
     const dflt = unitsOn && !!opts?.startOnDefaultUnit;
     const upb = boxedUnitsPerBox(product.unitsPerBox);
     const fresh = catalogPricing(product, {
@@ -1019,7 +1004,9 @@ export default function NewInvoicePage() {
       layerLine: layerLineFor(product),
     });
     const { listPrice, effectivePrice } = fresh;
-    pickedProducts.current.set(product.id, product);
+    const restored = waits && items.some((i) => i.productId === product.id); // it stays as it was
+    if (!restored || pickedProducts.current.has(product.id))
+      pickedProducts.current.set(product.id, product);
 
     const seed = seedLineQty(upb, scanLevel);
     const lineItem: LineItemState = {
@@ -1048,14 +1035,15 @@ export default function NewInvoicePage() {
       tierPrices: fresh.tierPrices,
       startOnDefaultUnit: dflt || undefined,
       pendingTaps: dflt ? 1 : undefined,
-      ...startOf(product.id, fresh, !!layerLineFor(product), upb),
+      ...(waits ? {} : startOf(product.id, fresh, !!layerLineFor(product), upb)),
     };
+    if (waits) unpriced.current.add(lineItem.key);
 
     // With units on a re-add matches the PACK line of the product (a Case line is a different line); a unit line
     // the default start resolves to folds into its twin later. Units off: today's match by product.
     const matches = (it: LineItemState) =>
       unitsOn ? matchesPackLine(it, product.id) : it.productId === product.id;
-    const existing = items.find(matches);
+    const existing = seen.find(matches);
     if (
       existing &&
       unitsOn &&
@@ -1095,6 +1083,9 @@ export default function NewInvoicePage() {
     // Refocus the scanner input so a sequence of scans is uninterrupted.
     scheduleScannerRefocus(scanInputRef, 30);
   }
+
+  const addNow = latest("add", () => pricingGate.failed, placeProduct); // W-745; late = priced now
+  const addProductFromCatalog = addNow.bind(null, items);
 
   // ── Top-of-table scan/search input ───────────────────────────────────────────
 
@@ -1141,6 +1132,12 @@ export default function NewInvoicePage() {
   const scanHighlight = scanNav.highlight >= 0 ? scanNav.highlight : 0;
   const slip = useScanSlip(items);
 
+  const { again, late, add } = scanAgainWith({
+    unitsOn,
+    toast,
+    setItems,
+    add: addProductFromCatalog,
+  });
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
    * Mirrors the order modal's flow: barcode endpoint → product search by
@@ -1413,7 +1410,6 @@ export default function NewInvoicePage() {
    * preview iframe. Useful when the operator wants a printable copy
    * before finalising / emailing.
    */
-  const [downloadLoading, setDownloadLoading] = React.useState(false);
   async function handleDownload(lines: LineItemState[] = items) {
     answer.close();
     if (priceBlocked) return;
@@ -1598,7 +1594,8 @@ export default function NewInvoicePage() {
   // "Fee or correction" pass left on the lines; hidden state can never reach a sale request.
   function pickBasis(next: InvoiceBasis, movedCopy?: string) {
     if (next === "newSale") {
-      setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
+      const plain = (it: LineItemState) => ({ ...it, discount: 0, taxable: true });
+      setItems((prev) => prev.map((it) => ({ ...plain(it), was: it.was && plain(it.was) })));
       const said = [movedCopy, currentDraftId && FEE_DRAFT_KEPT_COPY].filter(Boolean).join(" ");
       if (said) toast({ title: said, variant: "info", duration: LONG_TOAST_MS });
     } else {
@@ -1681,6 +1678,7 @@ export default function NewInvoicePage() {
       {saleUnknown ? (
         <SaleUnknownPanel
           unknown={saleUnknown}
+          note={router.note}
           busy={createSale.isPending}
           onTryAgain={() => {
             const last = lastSaleRef.current;
@@ -2052,7 +2050,7 @@ export default function NewInvoicePage() {
                       showAvgCost={showAvgCost}
                       total={fmt(shownLineTotal(item))}
                       onChange={(patch) => updateItem(item.key, patch)}
-                      onRemove={() => removeItem(item.key)}
+                      onRemove={(e) => removeItem(item.key, e)}
                     />
                   ) : (
                     <div
@@ -2089,6 +2087,7 @@ export default function NewInvoicePage() {
                               setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
                               setCreateProductTargetIdx(idx);
                               setCreateProductOpen(true);
+                              updateItem(item.key, { was: undefined }); // typed, not scanned: it stays
                             }}
                             onBarcodeNotFound={(barcode) => {
                               const idx = items.findIndex((it) => it.key === item.key);
@@ -2097,102 +2096,110 @@ export default function NewInvoicePage() {
                               setCreateProductTargetIdx(idx);
                               setCreateProductOpen(true);
                             }}
-                            onChange={(
-                              desc,
-                              pid,
-                              price,
-                              avgCost,
-                              unitsPerBox,
-                              product,
-                              scanLevel,
-                            ) => {
-                              // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
-                              // server's own baseline) — list for a tier customer would be refused.
-                              if (pid && pricingGate.blockPick) return false;
-                              if (pid && product) pickedProducts.current.set(pid, product);
-                              const layerLine = pid && product ? layerLineFor(product) : undefined;
-                              const pricing = layerLine
-                                ? {
-                                    tierPrice: layerLine.price,
-                                    listPrice: layerLine.listPrice ?? parseFloat(price),
-                                    isSpecialTier: layerLine.isSpecial,
-                                  }
-                                : pid && product
-                                  ? saleLinePricing(product, tierFor(pid))
-                                  : undefined;
-                              const specialPrice = layerLine
-                                ? layerLine.price !== layerLine.listPrice
-                                  ? layerLine.price
-                                  : undefined
-                                : pricing && pricing.tierPrice !== pricing.listPrice
-                                  ? pricing.tierPrice
-                                  : pid
-                                    ? priceMap[pid]
-                                    : undefined;
-                              const effectivePrice = layerLine
-                                ? layerLine.price
-                                : (specialPrice ?? (price ? parseFloat(price) : item.unitPrice));
-                              const upb = boxedUnitsPerBox(unitsPerBox);
-                              updateItem(item.key, {
-                                description: desc,
-                                productId: pid || undefined,
-                                ...(pid ? { charge: undefined } : {}),
-                                unitPrice: effectivePrice,
-                                pricing,
-                                overrideReason: undefined,
-                                regularPrice:
-                                  specialPrice !== undefined
-                                    ? (layerLine?.listPrice ?? parseFloat(price))
-                                    : undefined,
-                                isSpecialPrice: specialPrice !== undefined,
+                            onChange={latest<PickArgs, boolean | void>(
+                              item.key,
+                              failedPick(pricingGate.failed, item),
+                              (
+                                desc,
+                                pid,
+                                price,
                                 avgCost,
-                                unitsPerBox: upb,
-                                // a new product: the unit state of the old one is gone; staff start on the default unit
-                                unit: (product as any)?.unit ?? "each",
-                                listPrice: layerLine
-                                  ? (layerLine.listPrice ?? (price ? parseFloat(price) : undefined))
-                                  : price
-                                    ? parseFloat(price)
-                                    : undefined,
-                                priceType:
-                                  layerLine?.priceType ??
-                                  (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
-                                tierPrices: product
+                                unitsPerBox,
+                                product,
+                                scanLevel,
+                                shared,
+                                scannedAt,
+                              ) => {
+                                // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
+                                // server's own baseline) — list for a tier customer would be refused.
+                                if (!pid) return typeIn(item.key, desc);
+                                const held = now(item.key);
+                                if (!held) return late(item, product, scanLevel, shared);
+                                const old = isOld(item.key, scannedAt);
+                                if (product) meet(item.key, product);
+                                if (scanLevel && held.productId === pid)
+                                  return again(held, product, scanLevel, !!shared);
+                                if (old) return add(product, scanLevel!, !!shared);
+                                const waits = !!pid && pricingGate.blockPick;
+                                unpriced.current[waits ? "add" : "delete"](item.key);
+                                const layerLine = product ? layerLineFor(product) : undefined;
+                                const pricing = layerLine
                                   ? {
-                                      pricePerUnit: (product as any).pricePerUnit,
-                                      priceTier2: (product as any).priceTier2,
-                                      priceTier3: (product as any).priceTier3,
-                                      priceTier4: (product as any).priceTier4,
-                                      priceTier5: (product as any).priceTier5,
+                                      tierPrice: layerLine.price,
+                                      listPrice: layerLine.listPrice ?? parseFloat(price),
+                                      isSpecialTier: layerLine.isSpecial,
                                     }
-                                  : undefined,
-                                unitLabel: undefined,
-                                packBase: undefined,
-                                packDisplay: undefined,
-                                pieceUnit: undefined,
-                                pieceUnitPrice: undefined,
-                                sellBy: undefined,
-                                priceEdited: false,
-                                startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
-                                pendingTaps: unitsOn && !!pid ? 1 : undefined,
-                                ...startOf(
-                                  pid,
-                                  {
-                                    effectivePrice,
-                                    listPrice: price ? parseFloat(price) : undefined,
-                                    priceType:
-                                      layerLine?.priceType ??
-                                      (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
-                                    pricing,
-                                  },
-                                  !!layerLine,
-                                  upb,
-                                ),
-                                ...(upb
-                                  ? seedLineQty(upb, scanLevel)
-                                  : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
-                              });
-                            }}
+                                  : pid && product
+                                    ? saleLinePricing(product, tierFor(pid))
+                                    : undefined;
+                                const specialPrice = layerLine
+                                  ? layerLine.price !== layerLine.listPrice
+                                    ? layerLine.price
+                                    : undefined
+                                  : pricing && pricing.tierPrice !== pricing.listPrice
+                                    ? pricing.tierPrice
+                                    : pid
+                                      ? priceMap[pid]
+                                      : undefined;
+                                const effectivePrice = layerLine
+                                  ? layerLine.price
+                                  : (specialPrice ?? (price ? parseFloat(price) : item.unitPrice));
+                                const upb = boxedUnitsPerBox(unitsPerBox);
+                                updateItem(item.key, {
+                                  description: desc,
+                                  productId: pid || undefined,
+                                  ...(pid ? { charge: undefined } : {}),
+                                  unitPrice: effectivePrice,
+                                  pricing,
+                                  overrideReason: undefined,
+                                  regularPrice:
+                                    specialPrice !== undefined
+                                      ? (layerLine?.listPrice ?? parseFloat(price))
+                                      : undefined,
+                                  isSpecialPrice: specialPrice !== undefined,
+                                  avgCost,
+                                  unitsPerBox: upb,
+                                  // a new product: the unit state of the old one is gone; staff start on the default unit
+                                  unit: (product as any)?.unit ?? "each",
+                                  listPrice: layerLine
+                                    ? (layerLine.listPrice ??
+                                      (price ? parseFloat(price) : undefined))
+                                    : price
+                                      ? parseFloat(price)
+                                      : undefined,
+                                  priceType:
+                                    layerLine?.priceType ??
+                                    (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                  tierPrices: product ? tierPricesOf(product) : undefined,
+                                  unitLabel: undefined,
+                                  packBase: undefined,
+                                  packDisplay: undefined,
+                                  pieceUnit: undefined,
+                                  pieceUnitPrice: undefined,
+                                  sellBy: undefined,
+                                  priceEdited: false,
+                                  was: waits ? item : undefined,
+                                  startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
+                                  pendingTaps: unitsOn && !!pid ? 1 : undefined,
+                                  ...startOf(
+                                    waits ? "" : pid,
+                                    {
+                                      effectivePrice,
+                                      listPrice: price ? parseFloat(price) : undefined,
+                                      priceType:
+                                        layerLine?.priceType ??
+                                        (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                      pricing,
+                                    },
+                                    !!layerLine,
+                                    upb,
+                                  ),
+                                  ...(upb
+                                    ? seedLineQty(upb, scanLevel)
+                                    : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
+                                });
+                              },
+                            )}
                           />
                         )}
                         {item.productId && item.description && (
@@ -2207,7 +2214,7 @@ export default function NewInvoicePage() {
                           (Box = Case mode, Piece = Unit mode). Everyone else keeps the switch. */}
                         <LineUnitControl
                           item={item}
-                          enabled={unitsOn}
+                          enabled={unitsOn && !unpriced.current.has(item.key)}
                           tier={tierFor(item.productId ?? "")}
                           layer={priceLayer.layerOf(item.productId)}
                           onChoose={setLineUnit}
@@ -2465,7 +2472,7 @@ export default function NewInvoicePage() {
 
                       {/* Remove */}
                       <button
-                        onClick={() => removeItem(item.key)}
+                        onClick={(e) => removeItem(item.key, e)}
                         disabled={items.length === 1}
                         className="flex items-center justify-center rounded p-1 text-navy/60 hover:text-danger transition-colors md:h-9 disabled:opacity-30 disabled:cursor-not-allowed max-md:col-start-4 max-md:row-start-1 max-md:h-11 max-md:w-11 max-md:justify-self-end"
                         title="Remove item"
@@ -2576,27 +2583,11 @@ export default function NewInvoicePage() {
               </div>
             </Card>
 
-            {/* Notes */}
-            <Card title="Customer notes">
-              <textarea
-                rows={3}
-                placeholder="Add any notes visible to the customer…"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </Card>
-
-            {/* Terms & Conditions */}
-            <Card title="Terms & Conditions">
-              <textarea
-                rows={3}
-                placeholder="Terms and conditions for this invoice…"
-                value={termsText}
-                onChange={(e) => setTermsText(e.target.value)}
-                className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </Card>
+            <InvoiceNoteCards
+              notes={{ value: notes, onChange: setNotes }}
+              privateNote={{ value: router.note, onChange: router.setNote }}
+              terms={{ value: termsText, onChange: setTermsText }}
+            />
           </div>
 
           {/* ── Right column (2/5) ── */}
@@ -2640,6 +2631,8 @@ export default function NewInvoicePage() {
       <InlineCreateProductModal
         isOpen={createProductOpen}
         onClose={() => {
+          if (createProductInitialSku) putBack(items[createProductTargetIdx!]?.key);
+          scheduleScannerRefocus(scanInputRef, 30, { preventScroll: true }); // what is typed stays
           setCreateProductOpen(false);
           setCreateProductTargetIdx(null);
         }}
@@ -2649,14 +2642,17 @@ export default function NewInvoicePage() {
             // Real box size so a just-created boxed product gets the Boxes+Pcs
             // editor — mirrors the ProductSearchInput onChange handler above.
             const upb = boxedUnitsPerBox(product.unitsPerBox);
+            unpriced.current.delete(items[createProductTargetIdx]?.key);
             setItems((prev) =>
               prev.map((item, i) =>
                 i === createProductTargetIdx
                   ? {
-                      ...item,
+                      ...cleared(item),
+                      priceEdited: false,
                       description: displayProductName(product),
                       productId: product.id,
                       charge: undefined,
+                      was: undefined,
                       unitPrice: parseFloat(product.pricePerUnit) || 0,
                       unitsPerBox: upb,
                       boxes: upb ? 1 : undefined,

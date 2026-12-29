@@ -19,7 +19,7 @@ import {
 import os, { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
-import { afterRun, main as cliMain } from "./heavy-slot.mjs";
+import { afterRun, main as cliMain, parseCli } from "./heavy-slot.mjs";
 import { needsHeavySlot } from "../apps/api/scripts/lib/check-types-slot.mjs";
 import {
   DEFAULT_SLOTS,
@@ -2738,6 +2738,141 @@ check(
       heldSlotFor({ RF_HEAVY_SLOT_DIR: d2, RF_HEAVY_SLOT_TOKEN: "tok-1", CI: "true" }),
     ],
     ["push", null, null, null],
+  );
+}
+
+{
+  // W-3563: `--max-min` = the front of the line, paid for with a limit the holder enforces.
+  const parsed = (v) => {
+    try {
+      return parseCli(["run", "--max-min", v, "--", "node"]).maxMin;
+    } catch (e) {
+      return e.message;
+    }
+  };
+  const bad = "--max-min needs a number of minutes above 0, at most 5";
+  check(
+    "SJ1 --max-min takes minutes up to 5; anything else is a usage error",
+    ["3", "0.5", "5", "5.1", "0", "-1", "x", ""].map(parsed),
+    [3, 0.5, 5, bad, bad, bad, bad, bad],
+  );
+
+  // Real CLI processes, one slot: the short job queues last and runs first.
+  const dir = mkTmp();
+  const env = { ...cleanEnv(), RF_HEAVY_SLOT_DIR: dir, RF_HEAVY_SLOT_PRIORITY: "" };
+  Object.assign(env, { RF_HEAVY_SLOT_MAX_CPU_PCT: "100", RF_HEAVY_SLOT_MAX_MEM_PCT: "100" });
+  const cli = (label, flags, js = "") => {
+    const job = ["--", process.execPath, "-e", js];
+    const p = spawn(process.execPath, [CLI, "run", "--label", label, ...flags, ...job], { env });
+    let err = "";
+    p.stderr.on("data", (d) => (err += d));
+    return new Promise((res) => p.on("close", (code) => res({ code, err })));
+  };
+  const until = async (ok) => {
+    for (const end = Date.now() + 20_000; !ok() && Date.now() < end;)
+      await new Promise((r) => setTimeout(r, 20));
+  };
+  // "first" holds the slot until both others are in the line, however long their processes take to start.
+  const go = path.join(dir, "go");
+  const wait = `const t = setInterval(() => require("fs").existsSync(${JSON.stringify(go)}) && clearInterval(t), 20)`;
+  const first = cli("first", [], wait);
+  await until(() => existsSync(lockFile(dir, 0)));
+  const long = cli("long", []);
+  await until(() => queued(dir).length === 1);
+  const short = cli("short", ["--max-min", "3"]);
+  await until(() => queued(dir).length === 2);
+  writeFileSync(go, "");
+  await Promise.all([first, long, short]);
+  check(
+    "SJ2 a --max-min job that queued last runs before the ordinary job",
+    history(dir).map((r) => `${r.label} ${r.exit} ${r.priority}`), // the history says who went first
+    ["first 0 undefined", "short 0 high", "long 0 undefined"],
+  );
+  const over = await cli("over", ["--max-min", "0.01"], "setTimeout(() => {}, 60000)");
+  const last = history(dir).at(-1);
+  check(
+    "SJ3 past its limit the job is ended: exit 76, the slot is free, the message says how to queue it again",
+    [
+      over.code,
+      last.capped,
+      existsSync(lockFile(dir, 0)),
+      /queue it again without --max-min/.test(over.err),
+    ],
+    [HOLD_CAP_EXIT_CODE, true, false, true],
+  );
+}
+
+if (process.platform !== "win32") {
+  // SJ5: the job's real work is often a grandchild (`sh -c "a && b"`): at the limit all of it ends BEFORE the slot is free.
+  // The second one ignores SIGTERM, so only the later SIGKILL ends it.
+  for (const [name, onTerm, killMs] of [
+    ["ends on SIGTERM", "process.exit(0)", 15_000],
+    ["ignores SIGTERM", "0", 600],
+  ]) {
+    const dir = mkTmp();
+    const pidFile = path.join(dir, "grandchild");
+    const js = `process.on("SIGTERM", () => { ${onTerm} }); setInterval(() => {}, 1e3);
+      require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`;
+    const t0 = Date.now();
+    const code = await withHeavySlot(
+      {
+        label: "sh",
+        branch: "b",
+        dir,
+        env: {},
+        maxHoldMs: 1500,
+        holdKillMs: killMs,
+        ...FAST,
+        ...NO_LOG,
+      },
+      async () =>
+        (await spawnAsync("sh", ["-c", `cd . && "$0" -e "$1"; true`, process.execPath, js])).status,
+    );
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    await new Promise((r) => setTimeout(r, 100));
+    const gone = !pidAlive(pid);
+    if (!gone) process.kill(pid, "SIGKILL");
+    check(
+      `SJ5 at the limit a grandchild that ${name} is gone too, and the slot is free`,
+      [code, gone, existsSync(lockFile(dir)), Date.now() - t0 < 10_000],
+      [HOLD_CAP_EXIT_CODE, true, false, true],
+    );
+  }
+}
+
+{
+  // SJ4: an endless stream of short jobs (a new 5-min high ticket per slot every minute, five times what the slots can run)
+  // never starves a long ordinary job: it starts within the 120 min age rule plus one short run.
+  const waited = (slots) => {
+    const T0 = 1_000_000_000_000;
+    const long = ticketName(T0, 1, "long");
+    const high = new Set();
+    let order = [long];
+    let ends = [];
+    for (let m = 0; m < 1000; m++) {
+      const now = T0 + m * 60_000;
+      for (let i = 0; i < slots; i++) {
+        order.push(ticketName(now + 1, i, "s"));
+        high.add(order.at(-1));
+      }
+      ends = ends.filter((e) => e > m);
+      while (ends.length < slots) {
+        const next = order.find(
+          (myName) => nextGrant({ order, myName, freeSlots: 1, high, now }).grant,
+        );
+        if (next === long) return m;
+        if (!next) break;
+        order = order.filter((n) => n !== next);
+        ends.push(m + 5);
+      }
+    }
+    return Infinity;
+  };
+  const waits = [1, 2, 3, 4].map(waited);
+  check(
+    `SJ4 a stream of short jobs never starves a long one (waits ${waits.join(", ")} min on 1-4 slots)`,
+    waits.every((w) => w > 120 && w <= 126),
+    true,
   );
 }
 

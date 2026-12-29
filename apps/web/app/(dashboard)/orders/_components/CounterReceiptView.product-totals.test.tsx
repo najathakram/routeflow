@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { buildCounterReceipt } from "@/lib/counter-receipt";
+import { buildCounterReceipt, receiptModelFromOrder } from "@/lib/counter-receipt";
 import { CounterReceiptView } from "./CounterReceiptView";
 
 const model = (
@@ -51,6 +51,38 @@ describe("CounterReceiptView: Total by product (W-2719)", () => {
     expect(units.textContent).toBe(
       "2\u00a0boxes · 12\u00a0display\u00a0cases · 12.5\u00a0kg · 5\u00a0pcs",
     );
+  });
+
+  it("a reprint adds up a confirmed line, and prints no list when a row has no total or the place is off", () => {
+    const flavor = (name: string, qty: number) => ({
+      id: name,
+      productId: name,
+      product: { id: name, name, parentProductId: null, unit: "each", unitsPerBox: null },
+      qty,
+      unitPrice: 1,
+    });
+    const pods = [flavor("ACME POD 30K 5-CT - MINT", 10), flavor("ACME POD 30K 5-CT - MANGO", 15)];
+    const products = pods.map((p) => p.product.name);
+    const line = [{ name: "Acme Pod 30K", products }];
+    const reprint = (lineItems: typeof pods, picked: typeof line | null = line) =>
+      receiptModelFromOrder({
+        order: { orderNumber: "ORD-1", total: 25, lineItems },
+        sale: {
+          invoiceId: "i",
+          invoiceNumber: "INV-1",
+          paid: 25,
+          balanceDue: 0,
+          methods: [],
+          createdAt: "2026-10-07T15:00:00Z",
+        },
+        profile: null,
+        picked,
+      });
+    render(<CounterReceiptView model={reprint(pods)} />);
+    expect(screen.getByTestId("receipt-product-totals")).toHaveTextContent("Acme Pod 30K25 pcs");
+    expect(reprint(pods, null).productTotals ?? []).toEqual([]);
+    const bare = { ...flavor("ACME BAR", 3), unitsPerBox: 10 };
+    expect(reprint([...pods, bare]).productTotals ?? []).toEqual([]);
   });
 
   it("prints nothing extra when the server sent none", () => {

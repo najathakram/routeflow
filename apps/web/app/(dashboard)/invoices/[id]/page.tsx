@@ -70,6 +70,7 @@ import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
+import { SEND_STOPPED_TOAST, isInvoiceStale } from "@/lib/invoice-stale";
 import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { MovedToCredit } from "@/components/MovedToCredit";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
@@ -151,6 +152,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
+import { InvoiceNotes } from "./_components/InvoiceNotes";
 import { useAuth } from "@/lib/auth-context";
 import { ReviewFlagNotice } from "@/components/ReviewFlagNotice";
 import { HandOverStamp } from "@/components/HandOverStamp";
@@ -160,11 +162,11 @@ import {
   isPaymentTermsText,
   termsAndConditionsToShow,
 } from "@/lib/invoice-sale-terms";
-import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { MirrorDelivery } from "./_components/MirrorDelivery";
+import { NoEmailModal, type SendBlocked } from "./_components/NoEmailModal";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
@@ -479,79 +481,6 @@ function WriteOffModal({
   );
 }
 
-// ─── Send-blocked recovery modal (no email on file / email send failed) ───────
-
-function NoEmailModal({
-  reason,
-  onClose,
-  customerName,
-  onMarkSent,
-  onDownload,
-  onPrint,
-  isPending,
-}: {
-  reason: null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>;
-  onClose: () => void;
-  customerName: string;
-  onMarkSent: () => void;
-  onDownload: () => void;
-  onPrint: () => void;
-  isPending: boolean;
-}) {
-  const sendFailed = reason?.kind === "send-failed";
-  const alreadySent = reason?.kind === "send-failed" && reason.alreadySent;
-  const returnFocus = useFocusReturn(undefined, { focusFirst: true });
-  return (
-    <Modal
-      open={reason !== null}
-      onClose={onClose}
-      {...returnFocus}
-      title={sendFailed ? reason.title : "No email on file"}
-      description={
-        sendFailed
-          ? reason.description
-          : `${customerName} has no email address saved. You can download or print the invoice to send it manually, or mark it as sent to update its status.`
-      }
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <Button
-            variant="secondary"
-            leftIcon={<Printer className="h-4 w-4" />}
-            onClick={onPrint}
-            disabled={isPending}
-          >
-            Print
-          </Button>
-          <Button
-            variant="secondary"
-            leftIcon={<Download className="h-4 w-4" />}
-            onClick={onDownload}
-            disabled={isPending}
-          >
-            Download PDF
-          </Button>
-          {!alreadySent && (
-            <Button variant="primary" onClick={onMarkSent} loading={isPending}>
-              Mark as Sent
-            </Button>
-          )}
-        </>
-      }
-    >
-      {!alreadySent && (
-        <p className="text-sm text-navy/70">
-          {sendFailed
-            ? "Marking as sent only updates the invoice status — no email goes out."
-            : "Add an email address to this customer's profile to send invoices by email in the future."}
-        </p>
-      )}
-    </Modal>
-  );
-}
-
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function InvoiceDetailPage() {
@@ -678,11 +607,11 @@ export default function InvoiceDetailPage() {
   const [isUnvoidOpen, setIsUnvoidOpen] = React.useState(false);
   // Why the email path is blocked: no usable address on file, or the server refused
   // the send (EMAIL_SEND_FAILED). Either way the operator gets the same recovery
-  // modal — Mark as Sent / Download / Print — instead of a dead-end toast that
+  // modal — Issue invoice / Download / Print — instead of a dead-end toast that
   // leaves the invoice stuck in DRAFT (and payments locked).
-  const [sendBlocked, setSendBlocked] = React.useState<
-    null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>
-  >(null);
+  const [sendBlocked, setSendBlocked] = React.useState<SendBlocked | null>(null);
+  const shownAtSend = React.useRef(invoice); // W-3455: what the press on the bar showed
+  const sending = React.useRef(false); // W-3600: a second press before the first settles is dropped
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const dupEdit = useDuplicatePaymentWarning(editingPayment?.id);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
@@ -691,6 +620,17 @@ export default function InvoiceDetailPage() {
   const [pdfVariantOverride, setPdfVariant] = React.useState<InvoicePdfVariant | null>(null);
   // Floating "View order" preview popup.
   const [orderPreviewOpen, setOrderPreviewOpen] = React.useState(false);
+
+  // W-3600: "Issue invoice" leaves the bar once issued; focus goes to its next action, Record payment first.
+  const wasDraft = React.useRef(false);
+  React.useEffect(() => {
+    const draft = invoice?.status === "DRAFT";
+    if (wasDraft.current && !draft && document.activeElement === document.body)
+      document
+        .querySelector<HTMLElement>('[data-testid="invoice-action-bar"] button:not([disabled])')
+        ?.focus();
+    wasDraft.current = draft;
+  });
 
   React.useEffect(() => {
     // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
@@ -851,18 +791,22 @@ export default function InvoiceDetailPage() {
   // IF-2.13: only an issued invoice on a tenant with the switch on gets the new Edit door; off, the screen is as before.
   const issuedEditOn = isStaff && status !== "DRAFT" && invoice.issuedEditOn === true;
   const handleSend = (ccRemove?: string[]) => {
+    shownAtSend.current = invoice;
     // An import sentinel (`…@imported.local` / `…@placeholder.local`) is not a real
-    // inbox — treat it as "no email on file" so the operator gets the Mark-as-Sent
+    // inbox — treat it as "no email on file" so the operator gets the Issue invoice
     // path instead of a send that can only fail.
     const rawEmail = invoice.customer?.email;
     const customerEmail = rawEmail && !isInternalEmail(rawEmail) ? rawEmail : undefined;
     if (!customerEmail) {
-      setSendBlocked({ kind: "no-email" });
+      setSendBlocked({ kind: "no-email", alreadySent: status !== "DRAFT" });
       return;
     }
+    if (sending.current) return;
+    sending.current = true;
     sendInvoiceEmail.mutate(
-      { id: invoice.id, email: customerEmail, variant: pdfVariant, ccRemove },
+      { shown: invoice, email: customerEmail, variant: pdfVariant, ccRemove },
       {
+        onSettled: () => (sending.current = false),
         onSuccess: (res) => {
           // Resend rescued a tenant-SMTP failure — this is still a success (the
           // invoice went out), but the operator needs to know their OWN mail is
@@ -893,29 +837,23 @@ export default function InvoiceDetailPage() {
         onError: (e: any) => {
           if (credit.caught(e)) return;
           if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
-          // R5: the API now refuses to claim "sent" when email isn't set up / the send
-          // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
+          if (isInvoiceStale(e)) return toast(SEND_STOPPED_TOAST);
+          // R5: the API refuses to claim "sent" when email isn't set up or the send failed.
           const code = e?.response?.data?.code;
           if (code === "EMAIL_NOT_CONFIGURED") {
             // Email settings are admin-only (Perms PR1): an operator is told who can fix it instead.
-            if (!isAccountAdmin(user)) {
-              toast({
-                title: "Email isn't set up yet",
-                description: "Ask an account admin to set up email.",
-                variant: "error",
-              });
-              return;
-            }
+            const admin = isAccountAdmin(user);
+            const next = "Opening Email settings so you can configure it…";
             toast({
               title: "Email isn't set up yet",
-              description: "Opening Email settings so you can configure it…",
+              description: admin ? next : "Ask an account admin to set up email.",
               variant: "error",
             });
-            router.push("/settings?tab=email");
+            if (admin) router.push("/settings?tab=email");
             return;
           }
           if (code === "EMAIL_SEND_FAILED") {
-            // Nothing was written, so the status is unchanged (R5 honesty). A draft offers Mark as Sent, so a broken
+            // Nothing was written, so the status is unchanged (R5 honesty). A draft offers Issue invoice, so a broken
             // mail transport can't leave the invoice stuck and payments locked.
             setSendBlocked(sendFailedCopy(isAccountAdmin(user), status !== "DRAFT"));
             return;
@@ -926,18 +864,24 @@ export default function InvoiceDetailPage() {
   };
 
   const handleMarkAsSent = () => {
-    sendInvoice.mutate(invoice.id, {
+    if (sending.current) return;
+    sending.current = true;
+    sendInvoice.mutate(shownAtSend.current ?? invoice, {
+      onSettled: () => (sending.current = false),
       onSuccess: () => {
         setSendBlocked(null);
         toast({
-          title: "Invoice marked as sent",
-          description: "Status updated — no email was sent.",
+          title: "Invoice issued",
+          description: "No email was sent.",
           variant: "success",
         });
       },
       onError: (e) => {
         if (credit.caught(e)) return setSendBlocked(null);
         if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
+        if (!isInvoiceStale(e)) return;
+        setSendBlocked(null);
+        toast(SEND_STOPPED_TOAST);
       },
     });
   };
@@ -1364,6 +1308,9 @@ export default function InvoiceDetailPage() {
   const showAdjust =
     status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
+  // W-3600: issue without emailing; a draft sale has its own button, a waiting draft can't be issued yet
+  const canIssue =
+    status === "DRAFT" && !isPendingMirror && !invoice.sendLocked && !saleUi.issuable;
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
   const reloadNotice = <FailedReloadNotice query={query} />;
@@ -1466,7 +1413,23 @@ export default function InvoiceDetailPage() {
                 hidden={saleUi.issuable && !saleUi.deliver}
               />
             </OtherAction>
-            {/* #2088: Send / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
+            {canIssue && (
+              <>
+                <WriteButton
+                  size="sm"
+                  loading={sendInvoice.isPending}
+                  disabled={sendInvoiceEmail.isPending}
+                  onClick={() => {
+                    shownAtSend.current = invoice;
+                    handleMarkAsSent();
+                  }}
+                >
+                  Issue invoice
+                </WriteButton>
+                <ReadOnlyHint />
+              </>
+            )}
+            {/* #2088: Issue and email / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
             {!saleUi.issuable &&
               ((status === "DRAFT" && !isPendingMirror) ||
                 canEmailAgain(status) ||
@@ -1475,14 +1438,16 @@ export default function InvoiceDetailPage() {
                   sendState={invoice.sendState}
                   sendLocked={invoice.sendLocked}
                   lockedLabel={sendsAfterLabel(orderStoreOnly)}
-                  loading={sendInvoiceEmail.isPending || sendInvoice.isPending}
+                  draft={status === "DRAFT"}
+                  loading={sendInvoiceEmail.isPending}
+                  disabled={sendInvoice.isPending}
                   onSend={handleSend}
                   ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
                   to={invoice.customer?.email}
                   ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
                   ccFailed={invoiceCc.isError}
                   onCcRetry={() => void invoiceCc.refetch()}
-                  primary={!paymentPrimary && !noEmailOnRecord} // W-1870 V8: one primary on the bar
+                  primary={!paymentPrimary && !noEmailOnRecord && !canIssue} // W-1870 V8: one primary on the bar
                   noEmail={noEmailOnRecord}
                 />
               )}
@@ -2045,13 +2010,7 @@ export default function InvoiceDetailPage() {
               />
             </div>
 
-            {/* Notes */}
-            {invoice.notes && (
-              <div className="mt-6 border-t border-surface-border pt-4">
-                <p className="eyebrow-label mb-1.5">Notes</p>
-                <p className="text-sm text-navy/70 whitespace-pre-line">{invoice.notes}</p>
-              </div>
-            )}
+            <InvoiceNotes invoice={invoice} staff={isStaff} />
           </div>
 
           {/* Adjust prices Panel */}

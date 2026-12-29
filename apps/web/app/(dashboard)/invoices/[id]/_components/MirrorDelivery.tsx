@@ -41,10 +41,10 @@ const AFTER_WRITE: string[] = [
   API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
 ];
 
-/** Where focus goes once the note's button is gone: the page's Send. */
-const sendButton = () =>
+/** Where focus goes once the note's button is gone: the page's Issue invoice. */
+const issueButton = () =>
   Array.from(document.querySelectorAll("button")).find(
-    (b) => !b.disabled && b.textContent?.trim() === "Send",
+    (b) => !b.disabled && b.textContent?.trim() === "Issue invoice",
   ) ?? null;
 
 /** The server lets the office deliver a stop's order only once that stop is completed. Unknown = not completed. */
@@ -97,7 +97,7 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
   const [handOver, setHandOver] = React.useState<Order | null>(null);
   const sending = React.useRef(false); // a second click before the first settles is dropped
   const trouble = React.useRef<HTMLParagraphElement>(null);
-  const focus = useFocusReturn(() => trouble.current ?? sendButton());
+  const focus = useFocusReturn(() => trouble.current ?? issueButton());
   const opener = React.useRef<HTMLElement | null>(null); // of the hand-over dialog
 
   const clearError = () => {
@@ -207,7 +207,7 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
     refresh();
     await qc.invalidateQueries({ queryKey: ["invoices", invoice.id] }, { cancelRefetch: false });
     // after the dialog's own restore, which has no trigger to go back to
-    setTimeout(() => (opener.current?.isConnected ? opener.current : sendButton())?.focus());
+    setTimeout(() => (opener.current?.isConnected ? opener.current : issueButton())?.focus());
   };
 
   const action = !offered ? null : pickup ? (

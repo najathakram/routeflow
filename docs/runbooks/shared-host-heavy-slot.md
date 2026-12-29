@@ -40,7 +40,7 @@ on entry and once a minute. State lives in `~/.routeflow/heavy-slot/` (`slot-*.l
 | `RF_HEAVY_SLOT_CAPPED_MAX`                               | `2`                       | job-class cap (2026-10-25): a job whose label matches `verify`, `pre-push` or `push` (the runbook's push label; case-insensitive) takes at most this many slots; other jobs fill the rest. A capped job at the cap is skipped, not waited on: the oldest ticket that is allowed to run is first in line, so it never blocks an uncapped job behind it. A positive integer; anything else uses 2                                                                                                                                                 |
 | `RF_HEAVY_SLOT_DIR`                                      | `~/.routeflow/heavy-slot` | slot directory (never the git dir or tmpdir)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `<RF_HEAVY_SLOT_DIR>/max-cpu` (file)                     | absent                    | a plain integer 1..95 that overrides every waiter's `RF_HEAVY_SLOT_MAX_CPU_PCT`, re-read each check so live waiters pick it up without a restart; 96-100 and anything else are ignored (never clamped) with one warning in the waiter's log, a valid value that changes a waiter's cap logs one line, and `node scripts/heavy-slot.mjs status` prints it (owner/lead only)                                                                                                                                                                      |
-| `RF_HEAVY_SLOT_PRIORITY`                                 | unset                     | `high` in the env of the WAITING process (e.g. `RF_HEAVY_SLOT_PRIORITY=high git push ...`) puts its ticket ahead of every normal ticket (FIFO among highs; capped and stale rules still apply); a normal ticket queued over 120 min ago (fixed, read from the ticket name, no knob) counts as high, so it is never starved, and carries no marker (no `(priority)`); the wait line and `status` show `(priority)` only for tickets started with the env flag (owner/lead only, for PO pushes; never leave it exported in a lane shell)          |
+| `RF_HEAVY_SLOT_PRIORITY`                                 | unset                     | `high` in the env of the WAITING process (e.g. `RF_HEAVY_SLOT_PRIORITY=high git push ...`) puts its ticket ahead of every normal ticket (FIFO among highs; capped and stale rules still apply); a normal ticket queued over 120 min ago (fixed, read from the ticket name, no knob) counts as high, so it is never starved, and carries no marker (no `(priority)`); the wait line and `status` show `(priority)` only for tickets started with the env flag (only for a build the lead names for a client's fix; see the brief below)          |
 | `RF_HEAVY_SLOT=off`                                      | unset                     | run unguarded with a loud WARNING (owner/lead only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `JEST_MAX_WORKERS`, `VERIFY_CONCURRENCY`                 | unset                     | explicit values always win over the budget below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
@@ -54,7 +54,28 @@ host. A hard kill therefore frees the slot after about 2 minutes.
 
 ```bash
 node scripts/heavy-slot.mjs run --label <x> -- <command> [args...]    # exits with the command's code
+node scripts/heavy-slot.mjs run --label <x> --max-min 3 -- <command>  # a short job: goes first, ended after 3 min
 ```
+
+**Short jobs go first.** `--max-min <n>` (above 0, at most 5) puts the job in the same front group as
+`RF_HEAVY_SLOT_PRIORITY=high`, and its holder ends it `n` minutes after it got the slot: exit 76, and a line
+that says to queue it again without `--max-min`. The limit counts running time only, never waiting. A long job
+is not starved: after 120 minutes in the line it counts as high too. Without a slot (CI, `RF_HEAVY_SLOT=off`,
+inside another hold, a `git push` or verify) there is no front place and no limit. The end reaches the whole job,
+also behind `sh -c "a && b"` or a pipe: SIGTERM, then SIGKILL 15 s later (Windows: its process tree at once).
+
+**For a builder's brief, word for word:**
+
+> A run you expect to end within 3 minutes: `node scripts/heavy-slot.mjs run --label <x> --max-min 3 -- <command>`.
+> "High" is only for runs up to 3 minutes, and `--max-min` sets it for you. Never set `RF_HEAVY_SLOT_PRIORITY=high`
+> yourself, also not for the API type check (it keeps its place by itself). One exception: a build the lead names
+> for a client's fix.
+
+Why: on 2026-12-29 most jobs were marked high, and an ordinary one waited 123 minutes. `history.jsonl` keeps
+`"priority":"high"` for each run that had it.
+
+A copy of the script from before W-3563 doesn't know the flag: it answers with exit 2 and runs nothing. Use a tree
+that has it.
 
 **Never wrap `git push` or `npm run verify`.** Push with a bare `git push`. The pre-push verify takes a
 verify seat, then its own heavy slot for the turbo step, and releases both before git sends anything
@@ -66,9 +87,12 @@ hold with every seat taken is refused at once (exit 75) instead of waiting.
 
 **The API type check takes its own slot, too.** `npm run check-types -w apps/api` (or the ratchet
 script itself) first waits, holding nothing, until no other API type check holds its lock and the
-free-RAM floor is free, then takes its own slot, so the CLI runs it without one. If another check took
-the lock first, it gives the slot back and waits outside again, within the same
-`RF_API_TYPECHECK_MAX_WAIT_MIN` (default 180). A check inside a verify's slot waits there. Inside a slot, the API type-check gate's RAM wait is bounded by
+free-RAM floor is free, then takes its own slot, so the CLI runs it without one. While it is in the line and
+another check starts, it takes its ticket out and waits outside, so it blocks nobody. If another check still took
+the lock first, it gives the slot back (exit 77 in `history.jsonl`) and waits outside again. Either way it comes
+back at the place of its first start, not at the back (W-3563), within the same
+`RF_API_TYPECHECK_MAX_WAIT_MIN` (default 180). Its `waitSec` counts from that first start, so don't add up a
+77 line and the run after it. A check inside a verify's slot waits there. Inside a slot, the API type-check gate's RAM wait is bounded by
 `RF_API_TYPECHECK_RAM_WAIT_MIN` (default 10). Past that, the check fails loudly with exit 75 and the
 line `not enough free RAM for api check-types: X GB < floor Y GB`. On 12-02 a Mac slot sat 39 min
 on that wait (4.4 GB free, 6.4 GB floor) while 7 queued jobs, 2 of them pushes, starved.

@@ -45,6 +45,8 @@ const NULLABLE = new Set([
 ]);
 // A `blocked` event the register raised carries this prefix; only those are lifted by the register.
 const REGISTER_BLOCK = "register status:";
+// Plans per pass: a write that lands between the read and the append makes the plan stale.
+const SYNC_TRIES = 3;
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n).trimEnd() : s);
 const norm = (s) =>
@@ -431,8 +433,10 @@ const readText = (p) => {
  * 30-second specs pass cannot starve it; without it the lock is tried once. A lock still busy skips
  * this pass with `{ ran: false, reason: "busy" }`.
  * Returns `{ ran, events, appended, pushed, warnings, summary, pullError }`; `dry` builds without
- * appending. `lockHeld: true` means the caller holds the specs lock and just pulled: no lock, no
- * pull. In generated register mode nothing runs (the register is an output).
+ * appending. `pulled: true` means the caller just pulled: no pull here. The clone is read and the
+ * events are planned WITHOUT the lock (a minute and more on a busy PC); the append takes it, and
+ * writes only if nothing the plan read has changed since, else the pass plans again.
+ * In generated register mode nothing runs (the register is an output).
  */
 export async function runSync({
   dir = defaultSpecsDir(),
@@ -446,15 +450,14 @@ export async function runSync({
   rand,
   mask,
   lockWaitMs = 0,
-  lockHeld = false,
+  pulled: justPulled = false,
 } = {}) {
   const store = await import("./store.mjs");
   const config = loadConfig(dir);
   if (registerModeOf(config) === "generated") return { ran: false, reason: "generated" };
   const pull = () => store.syncSpecs(dir, { bugIds });
   let pulled;
-  if (lockHeld) {
-    // The caller (the collector's specs pass) holds the lock and has just pulled.
+  if (justPulled) {
     pulled = { ran: true, value: null };
   } else if (lockWaitMs > 0) {
     try {
@@ -467,48 +470,54 @@ export async function runSync({
     pulled = await store.tryWithSpecsLock(pull, { home });
   }
   if (!pulled.ran) return { ran: false, reason: "busy" };
-  const stored = store.readAllEvents(dir);
-  const state = fold(stored);
-  const planDir = join(dir, "releases");
-  let planName = null;
-  try {
-    planName = pickLatestPlan(readdirSync(planDir), (f) =>
-      (readText(join(planDir, f)) ?? "").slice(0, 2000),
-    );
-  } catch {
-    // no releases folder: no plan
+  const startedAt = Date.now();
+  for (let tries = 1; tries <= SYNC_TRIES; tries++) {
+    const basis = await store.headSha(dir);
+    const stored = store.readAllEvents(dir);
+    const state = fold(stored);
+    const planDir = join(dir, "releases");
+    let planName = null;
+    try {
+      planName = pickLatestPlan(readdirSync(planDir), (f) =>
+        (readText(join(planDir, f)) ?? "").slice(0, 2000),
+      );
+    } catch {
+      // no releases folder: no plan
+    }
+    const out = planSync({
+      state,
+      registerMd: readText(join(dir, "register", "WORK-REGISTER.md")) ?? "",
+      ownerQueueMd: readText(join(dir, "priorities", "OWNER-QUEUE.md")) ?? "",
+      planMd: planName ? (readText(join(dir, "releases", planName)) ?? "") : "",
+      planName: planName ?? undefined,
+      config,
+      machine: machine ?? machineId(config, env),
+      now: now + Date.now() - startedAt,
+      rand,
+      mask,
+    });
+    const result = {
+      ran: true,
+      events: out.events,
+      summary: out.summary,
+      refused: out.refused,
+      collisions: out.collisions,
+      // Read after this pass's events: a register row going live here frees its dependants now.
+      freed: freedItems(out.events.length ? fold([...stored, ...out.events]) : state),
+      appended: 0,
+      pushed: false,
+      warnings: [],
+      pullError: pulled.value?.error ?? null,
+    };
+    if (dry || out.events.length === 0) return result;
+    const res = await store.appendEvents(out.events, { dir, home, push, bugIds, basis });
+    if (res.moved) continue;
+    result.appended = res.events.length;
+    result.pushed = res.pushed;
+    result.warnings = res.warnings;
+    return result;
   }
-  const out = planSync({
-    state,
-    registerMd: readText(join(dir, "register", "WORK-REGISTER.md")) ?? "",
-    ownerQueueMd: readText(join(dir, "priorities", "OWNER-QUEUE.md")) ?? "",
-    planMd: planName ? (readText(join(dir, "releases", planName)) ?? "") : "",
-    planName: planName ?? undefined,
-    config,
-    machine: machine ?? machineId(config, env),
-    now,
-    rand,
-    mask,
-  });
-  const result = {
-    ran: true,
-    events: out.events,
-    summary: out.summary,
-    refused: out.refused,
-    collisions: out.collisions,
-    // Read after this pass's events: a register row going live here frees its dependants now.
-    freed: freedItems(out.events.length ? fold([...stored, ...out.events]) : state),
-    appended: 0,
-    pushed: false,
-    warnings: [],
-    pullError: pulled.value?.error ?? null,
-  };
-  if (dry || out.events.length === 0) return result;
-  const res = await store.appendEvents(out.events, { dir, home, push, bugIds, lockHeld });
-  result.appended = res.events.length;
-  result.pushed = res.pushed;
-  result.warnings = res.warnings;
-  return result;
+  return { ran: false, reason: "busy" };
 }
 
 /**

@@ -1,9 +1,11 @@
+import { parseProductLines } from "@routeflow/pricing";
 import { writeAuditEvent, type AuditTx } from "../audit/audit-event";
 import type { AuditActor } from "../audit/request-actor";
 import {
   ACCOUNT_BALANCE_MODE_KEY,
   INVOICE_LAYOUT_KEYS,
   LINE_GROUPING_SEED_KEY,
+  PRODUCT_LINES_KEY,
   PRODUCT_TOTALS_PLACES_KEY,
 } from "../invoices/invoice-layout";
 
@@ -53,6 +55,7 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   ACCOUNT_BALANCE_MODE_KEY, // IF-4b
   LINE_GROUPING_SEED_KEY, // W-1485 PR-4
   PRODUCT_TOTALS_PLACES_KEY, // W-2719
+  PRODUCT_LINES_KEY,
   "invoice.depositDefaultPercent",
   "invoice.depositCollectAtOrder",
   "costing.method",
@@ -134,6 +137,19 @@ function maskRemittance(before: string | null, after: string) {
   return { before: b ? mask(b) : null, after: mask(a), changed };
 }
 
+/** W-2719: the list of product lines is long, so its row holds only the products `one` has and `other` doesn't. */
+function onlyIn(one: string | null, other: string | null): string {
+  const id = (line: string, product: string) => JSON.stringify([line, product]);
+  const had = new Set(
+    parseProductLines(other).flatMap((l) => l.products.map((p) => id(l.name, p))),
+  );
+  const lines = parseProductLines(one).map(({ name, products }) => ({
+    name,
+    products: products.filter((p) => !had.has(id(name, p))),
+  }));
+  return JSON.stringify(lines.filter((l) => l.products.length));
+}
+
 /**
  * One `settings.changed` row for a value that moved (an unchanged re-save writes none). `before` is the stored value
  * read under the row lock (null when the key did not exist), `after` the value written, both in plaintext as the caller
@@ -156,6 +172,10 @@ export async function auditSettingChange(
 ): Promise<void> {
   if (SETTINGS_KEYS_WITH_OWN_AUDIT_ROW.has(args.key)) return;
   if (!args.secret && args.before === args.after) return;
+  if (args.key === PRODUCT_LINES_KEY) {
+    const { before, after } = args;
+    args = { ...args, before: before && onlyIn(before, after), after: onlyIn(after, before) };
+  }
   const row = args.secret ? null : registryRow(args.key);
   const copied = !row
     ? null

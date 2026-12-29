@@ -360,3 +360,61 @@ describe("SA-1330 (B1343): money on an order keeps it out of a merge", () => {
     expect(auto.multiDraftSkipped).toEqual([]);
   });
 });
+
+describe("W-3576: RouteFlow joins waiting orders by delivery day", () => {
+  afterEach(() => jest.useRealTimers());
+  const day = (d: string | null) => ({ requestedDeliveryDate: d && new Date(d), tenantId: "t" });
+  const [f, m, n, t] = [
+    order("f", day("2027-01-01")), // Friday
+    order("m", day("2027-01-04")), // Monday
+    order("n", day(null)), // no day
+    order("t", day("2026-12-31")), // Thursday
+  ];
+  const m2 = order("m2", day("2027-01-04T15:00:00Z")); // Monday, sent with a time
+  const NEW_YORK_1AM = "2027-01-01T06:00:00Z";
+  /** The ids RouteFlow would join at `now`; the settings row is absent when `timezone` is null. */
+  async function joined(rows: any[], now: string, focus?: string, timezone: string | null = null) {
+    jest.useFakeTimers({ now: new Date(now) });
+    const findUnique = jest.fn(async () => timezone && { timezone });
+    const db = { order: { findMany: async () => rows }, tenantConfig: { findUnique } } as any;
+    const ids = (await readMergeGroup(db, "c", "auto", focus)).group.map((o) => o.id);
+    return { ids, settingsReads: findUnique.mock.calls.length };
+  }
+
+  it.each([
+    ["a later delivery day stays its own order", [f, m], "f", ["f"]],
+    ["the later order, just placed, stays its own order too", [m, f], "m", ["m"]],
+    ["no day, Monday, Monday: the two Mondays", [n, m, m2], undefined, ["m", "m2"]],
+    ["two different later days: nothing to join", [m, order("w", day("2027-01-06"))], "m", ["m"]],
+    ["Monday comes back as itself beside two for now", [m, f, n], "m", ["m"]],
+    ["yesterday's leftover joins Friday's (guard)", [f, t], "f", ["f", "t"]],
+    ["no day joins Friday's (guard)", [f, n], "f", ["f", "n"]],
+    ["two for Friday (guard)", [f, order("f2", day("2027-01-01"))], "f", ["f", "f2"]],
+  ])("%s", async (_name, rows, focus, ids) => {
+    expect((await joined(rows, NEW_YORK_1AM, focus, "America/New_York")).ids).toEqual(ids);
+  });
+
+  it.each([
+    ["Chicago, Dec 31, 7 PM", "2027-01-01T01:00:00Z", "America/Chicago", [f, t], ["f"]],
+    ["Chicago, after midnight", "2027-01-01T06:00:00Z", "America/Chicago", [f, t], ["f", "t"]],
+    ["Sydney, Saturday, 1 AM", "2027-01-01T14:00:00Z", "Australia/Sydney", [f, t], ["f", "t"]],
+    ["no zone set counts in UTC", "2027-01-01T01:00:00Z", null, [f, t], ["f", "t"]],
+    ["Monday has come", "2027-01-04T05:00:00Z", "America/New_York", [f, m], ["f", "m"]],
+    ["one minute before Monday", "2027-01-04T04:59:00Z", "America/New_York", [f, m], ["f"]],
+  ])("the business's own calendar: %s", async (_name, now, zone, rows, ids) => {
+    expect((await joined(rows, now, "f", zone)).ids).toEqual(ids);
+  });
+
+  it("no order has a day: joined as today, and the settings aren't read (guard)", async () => {
+    const rows = [n, order("n2", day(null))];
+    expect(await joined(rows, NEW_YORK_1AM)).toEqual({ ids: ["n", "n2"], settingsReads: 0 });
+  });
+
+  it("a person's consolidate (`force`) still joins every day, and reads no settings (guard)", async () => {
+    const db = {
+      order: { findMany: async () => [f, m] },
+      invoice: { findMany: async () => [] },
+    };
+    expect((await readMergeGroup(db, "c", "force")).group.map((o) => o.id)).toEqual(["f", "m"]);
+  });
+});

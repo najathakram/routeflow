@@ -225,13 +225,22 @@ export function pickLineUpdate(
  */
 export function scanTarget(
   p: { id: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
-  rows: Array<{ productId: string; packSize?: number; unitLabel?: string }>,
+  rows: Array<{
+    productId: string;
+    packSize?: number | string;
+    unitLabel?: string | null;
+    locked?: boolean;
+  }>,
 ) {
   const levels = (p as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
   const boxed = levels.includes("UNIT") && !levels.includes("BOX") ? null : caseCostPrefill(p);
   const pack = boxed?.packSize ?? 1;
   const existing = rows.findIndex(
-    (r) => r.productId === p.id && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
+    (r) =>
+      r.productId === p.id &&
+      !r.unitLabel &&
+      !r.locked &&
+      Math.max(1, Number(r.packSize) || 1) === pack,
   );
 
   const fresh = {
@@ -242,4 +251,18 @@ export function scanTarget(
     ...(boxed && suspectBlank(p) ? { suspectCost: true } : {}),
   };
   return { existing, fresh };
+}
+
+/** W-3581: a filled cost above what one piece sells for may be a whole box's. The line asks; no cost changes. */
+export function boxCostQuestion(
+  row: Parameters<typeof toPieces>[0] & { unitLabel?: string | null },
+  p: Parameters<typeof caseCostPrefill>[0],
+) {
+  const box = Math.trunc(Number(p.unitsPerBox));
+  const pieces = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
+  if (!(box > 1) || pieces === box) return null;
+  if (row.costTyped || row.orderCost || row.unitLabel || row.unitCost !== pieceCost(p)) return null;
+  // To 4 places, as the cost is filled: a right cost equal to the price is not asked about.
+  const sells = Number((Number(p.pricePerUnit ?? 0) / box).toFixed(4));
+  return sells > 0 && Number(row.unitCost) > sells ? { box, pieces } : null;
 }

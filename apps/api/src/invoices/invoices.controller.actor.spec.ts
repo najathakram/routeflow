@@ -97,6 +97,20 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     });
   });
 
+  it("W-3455: passes the version the sender was shown on to the service", async () => {
+    const user = { sub: "u-ops" } as JwtPayload;
+    await controller.sendEmail("inv-1", { expectedUpdatedAt: "2026-12-01T10:00:00.000Z" }, user);
+    expect(service.sendEmail.mock.calls[0][4]).toMatchObject({
+      expectedUpdatedAt: "2026-12-01T10:00:00.000Z",
+    });
+  });
+
+  it("a sender with a ready-made access gets no copy (W-3531)", async () => {
+    const user = { sub: "u-ops", access: "INVOICES_AND_PAYMENTS" } as JwtPayload;
+    await controller.sendEmail("inv-1", {}, user);
+    expect(service.sendEmail.mock.calls[0][4]).toMatchObject({ copyActorId: null });
+  });
+
   it("a support session (impersonatedBy set) gets no copy, even though sub is a real admin", async () => {
     const user = { sub: "u-admin", impersonatedBy: "sa-1" } as JwtPayload;
     await controller.sendEmail("inv-1", {}, user);

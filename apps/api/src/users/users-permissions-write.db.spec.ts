@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "crypto";
 import { UserRole, UserStatus } from "@prisma/client";
+import { accessOf, INVOICES_AND_PAYMENTS, INVOICES_ONLY } from "../auth/access/invoices-only";
 import { OperatorPermissionsWriter } from "../auth/permissions/operator-permissions-write";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
@@ -159,5 +160,38 @@ describeDb("W-1496 T0-web: operator permissions writer (real Postgres)", () => {
     const afterCounter = await prisma.user.findUniqueOrThrow({ where: { id: op.id } });
     expect(afterCounter.deniedPermissionGroups).toEqual(["COUNTER"]);
     expect(await auditRows(t.tenantId, op.id)).toHaveLength(2);
+  });
+
+  it("W-3531: the access goes on, over, and off; other entries stay, a stale save is a 409, no access sent changes none", async () => {
+    const t = await seedTenant("access");
+    const op = await mkUser(t.tenantId, "op", UserRole.OPERATOR);
+    await prisma.user.update({ where: { id: op.id }, data: { deniedCapabilities: ["KEEP_ME"] } });
+    let version = op.permissionsVersion;
+    const save = async (access?: string) => {
+      const body = { drawn: ALL, granted: ALL, expectedVersion: version, access } as never;
+      const view = await asAdmin(t, () => writer.write(op.id, body));
+      version = view.version;
+      const row = await prisma.user.findUniqueOrThrow({ where: { id: op.id } });
+      return [view.access, accessOf(row) ?? "EVERYTHING", ...row.deniedCapabilities, version];
+    };
+    const at = version;
+    expect(await save("INVOICES_ONLY")).toEqual(["INVOICES_ONLY", "INVOICES_ONLY", "KEEP_ME", INVOICES_ONLY, at + 1]); // prettier-ignore
+    const [row] = await auditRows(t.tenantId, op.id);
+    expect(row).toMatchObject({
+      action: "user.permissions-changed",
+      meta: {
+        before: { deniedCapabilities: ["KEEP_ME"] },
+        after: { deniedCapabilities: [INVOICES_ONLY, "KEEP_ME"] },
+      },
+    });
+    expect(await save("INVOICES_ONLY")).toHaveProperty("4", at + 1); // the same again writes nothing
+    expect(await save()).toHaveProperty("0", "INVOICES_ONLY"); // an old web client
+    expect(await save("INVOICES_AND_PAYMENTS")).toEqual(["INVOICES_AND_PAYMENTS", "INVOICES_AND_PAYMENTS", "KEEP_ME", INVOICES_AND_PAYMENTS, at + 2]); // prettier-ignore
+    const stale = { drawn: ALL, granted: ALL, expectedVersion: at, access: "EVERYTHING" } as never;
+    const err = await asAdmin(t, () => writer.write(op.id, stale)).catch((e) => e);
+    expect(err.getStatus()).toBe(409);
+    expect(await save("EVERYTHING")).toEqual(["EVERYTHING", "EVERYTHING", "KEEP_ME", at + 3]);
+    expect(await auditRows(t.tenantId, op.id)).toHaveLength(3);
+    expect((await asAdmin(t, () => writer.read(op.id))).access).toBe("EVERYTHING");
   });
 });

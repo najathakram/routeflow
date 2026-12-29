@@ -34,7 +34,6 @@ import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclo
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 import { usePageTitle } from "@/lib/page-title-context";
 import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
-import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import {
@@ -53,14 +52,16 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
-import { pickLineUpdate, scanTarget } from "@/lib/bill-case-prefill";
+import { pickLineUpdate } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { resolveBillScan } from "./_components/bill-scan";
+import { BillScanBox } from "./_components/BillScanBox";
+import { withScanned } from "./_components/bill-scan";
+import { useBillScans } from "./_components/use-bill-scans";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
@@ -90,8 +91,8 @@ import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts, useLineProducts } from "@/lib/api/products";
-import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
+import { isTouchFirst } from "@/lib/touch-first";
 import {
   useExpenses,
   useExpenseCategories,
@@ -105,7 +106,6 @@ import {
   type ExpenseStatus,
 } from "@/lib/api/finance";
 import { usePreferences } from "@/lib/api/users";
-import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { InnerWindow } from "@/components/InnerWindow";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
@@ -120,7 +120,6 @@ import {
 } from "@/lib/tenant-timezone";
 import { billBalance, dueThisWeek } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
-import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -210,53 +209,11 @@ function CreateBillModal({
   const productPopupEscRef = React.useRef<(() => boolean) | null>(null);
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
-  const [scanInput, setScanInput] = React.useState("");
-  const [lookingUp, setLookingUp] = React.useState(0); // scans without an answer yet
-  const scanInputRef = React.useRef<HTMLInputElement>(null);
+  const scans = useBillScans(false);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
   }, [lineItems]);
-
-  // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves
-  const [scanMatches, setScanMatches] = React.useState<ProductOption[]>([]);
-
-  const handleBillScan = React.useCallback(
-    async (code: string, picked?: ProductOption) => {
-      if (!code.trim() && !picked) return;
-      setScanInput(""); // before the lookup: a scanner's next code must not join this one
-      setScanMatches([]);
-      setLookingUp((n) => n + 1);
-      const { product, matches, miss } = picked
-        ? { product: picked, matches: [], miss: "" }
-        : await resolveBillScan(code);
-      setLookingUp((n) => n - 1);
-      setScanMatches(matches ?? []);
-      if (!product) {
-        toast({ title: miss, variant: "error" });
-        scheduleScannerRefocus(scanInputRef, 50);
-        return;
-      }
-      // Matched against the rows of the same update, so two answers together both count.
-      setLineItems((prev) => {
-        const { existing, fresh } = scanTarget(product, prev);
-        if (existing >= 0)
-          return prev.map((li, i) =>
-            i === existing ? { ...li, qty: String(parseFloat(li.qty || "1") + 1) } : li,
-          );
-        const newItem: LineItemRow = {
-          productId: product.id,
-          description: displayProductName(product),
-          ...fresh,
-        };
-        // Replace a single empty item if present
-        if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
-        return [...prev, newItem];
-      });
-      scheduleScannerRefocus(scanInputRef, 50);
-    },
-    [toast],
-  );
 
   const { data: posData } = usePurchaseOrders(supplierId ? { supplierId } : undefined);
   // W-1477 S2b: a closed or cancelled PO can't be billed (the server refuses it), so the picker leaves it out.
@@ -310,7 +267,7 @@ function CreateBillModal({
     setNotes(was?.notes ?? "");
     setSupplierInvoiceNumber(was?.invoiceNumber ?? "");
     setLineItems(rows);
-    setScanMatches([]);
+    scans.restart();
     setErrors({});
     setDuplicate(null);
     setPoRefusal(null);
@@ -326,6 +283,7 @@ function CreateBillModal({
 
   React.useEffect(() => {
     if (isOpen) startForm(null);
+    else scans.restart(); // a Create that waits for a scan goes with its window
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
@@ -414,6 +372,7 @@ function CreateBillModal({
   const errors = stillWrong(flagged, validate());
 
   function createAnyway() {
+    if (scans.waits(true)) return;
     // The blur pre-check can show the banner before the form is complete.
     const errs = validate();
     setErrors(errs);
@@ -440,6 +399,7 @@ function CreateBillModal({
         onSuccess: (bill) => {
           kept.clear(bill);
           billSaved(supplierId, purchaseOrderId, items, bill);
+          scans.sayLeftOut();
           onClose();
         },
         onError: (err: unknown) => {
@@ -517,8 +477,9 @@ function CreateBillModal({
     );
   }
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function handleSubmit(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (scans.waits(false)) return;
     const errs = validate();
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
@@ -529,6 +490,7 @@ function CreateBillModal({
     setDuplicate(null);
     postBill(false);
   }
+  scans.run.current = (allowDuplicate) => (allowDuplicate ? createAnyway() : handleSubmit());
 
   return (
     <>
@@ -537,6 +499,10 @@ function CreateBillModal({
         onClose={onClose}
         onEscapeKeyDown={(e) => {
           if (productPopupEscRef.current?.()) e.preventDefault();
+        }}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (isTouchFirst() ? (e.currentTarget as HTMLElement) : scans.box.current)?.focus();
         }}
         onInteractOutside={keepScreenFillingWindow}
         className="supports-[height:100dvh]:max-h-[92dvh]" // W-2971: clear of a phone browser's bars
@@ -547,7 +513,11 @@ function CreateBillModal({
             <Button variant="secondary" onClick={onClose} disabled={createBill.isPending}>
               Cancel
             </Button>
-            <Button type="button" onClick={handleSubmit} loading={createBill.isPending}>
+            <Button
+              type="button"
+              onClick={handleSubmit}
+              loading={createBill.isPending || scans.waiting}
+            >
               Create bill
             </Button>
           </>
@@ -588,7 +558,7 @@ function CreateBillModal({
           <BillCreateAnswer
             saved={saved}
             duplicate={duplicate}
-            disabled={createBill.isPending}
+            disabled={createBill.isPending || scans.waiting}
             invoiceNumber={supplierInvoiceNumber}
             onCreateAnyway={createAnyway}
           />
@@ -608,41 +578,17 @@ function CreateBillModal({
               <p className="mt-1.5 text-navy/70">{poRefusal.advice}</p>
             </div>
           )}
-          {/* ── Barcode scan strip ── */}
-          <div className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
-            <span className="text-xs font-medium text-brand-600 shrink-0">Scan item:</span>
-            <input
-              ref={scanInputRef}
-              type="text"
-              placeholder="Scan barcode or enter SKU then Enter…"
-              value={scanInput}
-              onChange={(e) => setScanInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  handleBillScan(scanInput);
-                }
-              }}
-              className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
-            />
-            <small aria-live="polite">{lookingUp > 0 && "Looking up…"}</small>
-          </div>
-          {scanMatches.length > 0 && (
-            <DidYouMeanPicker
-              matches={scanMatches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
-              onConfirm={(m) =>
-                handleBillScan(
-                  "",
-                  scanMatches.find((p) => p.id === m.id),
-                )
-              }
-              onCancel={() => {
-                setScanMatches([]);
-                scheduleScannerRefocus(scanInputRef, 50);
-              }}
-            />
-          )}
+          <BillScanBox
+            key={scans.formNo}
+            scans={scans}
+            onAdd={(product) =>
+              setLineItems((prev) => {
+                // Replace a single empty item if present
+                const blank = prev.length === 1 && !prev[0].productId && !prev[0].description;
+                return withScanned<LineItemRow>(blank ? [] : prev, product, (fresh) => fresh);
+              })
+            }
+          />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label

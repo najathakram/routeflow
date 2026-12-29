@@ -1,5 +1,7 @@
-import { ArrayUnique, IsArray, IsEnum, IsInt, Min } from "class-validator";
+import { ArrayUnique, IsArray, IsEnum, IsIn, IsInt, IsOptional, Min } from "class-validator";
 import { OperatorPermissionGroup } from "@prisma/client";
+import type { StaffAccess } from "@routeflow/types";
+import { STAFF_ACCESSES } from "../../auth/access/invoices-only";
 
 /** Body of `PUT /users/:id/permissions` (mirrors `SetOperatorPermissionsBody`): `granted` is the full set of groups ON. */
 export class SetOperatorPermissionsDto {
@@ -17,4 +19,9 @@ export class SetOperatorPermissionsDto {
   @IsInt()
   @Min(0)
   expectedVersion: number;
+
+  /** W-3531: the ready-made access; absent leaves the stored one. */
+  @IsOptional()
+  @IsIn(STAFF_ACCESSES)
+  access?: StaffAccess;
 }

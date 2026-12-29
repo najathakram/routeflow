@@ -76,7 +76,9 @@ const INVENTORY: { label: string; name: RegExp }[] = [
   { label: "More actions", name: /^More actions$/ }, // title attribute on the icon-only button
   { label: "Print", name: /^Print$/ },
   { label: "PDF", name: /^PDF$/ },
-  { label: "Send", name: /^Send$/ },
+  { label: "Issue invoice", name: /^Issue invoice$/ },
+  { label: "Issue and email", name: /^Issue and email$/ },
+  { label: "Email invoice", name: /^Email invoice$/ },
   { label: "Email again", name: /^Email again$/ },
   // Shipment card (a standalone invoice always shows it); "Edit shipment" appears once a carrier is recorded.
   { label: "Add tracking", name: /^Add tracking$/ },
@@ -100,6 +102,20 @@ describe("REG-B1 invoice page by role", () => {
     }
     expect(screen.queryByText(/Contact your customer/)).toBeNull();
     expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/Overdue · balance/);
+  });
+
+  it.each([
+    ["CUSTOMER", 0, "Notes"],
+    ["OPERATOR", 1, "Customer notes"],
+  ] as const)("W-3530 a %s sees %i private note box", (role, boxes, heading) => {
+    seedSession(role);
+    mockInvoice = invoice({ staffNote: "ACME-SECRET-NOTE", notes: "Leave at the back" });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getByText("Leave at the back").previousSibling).toHaveTextContent(
+      new RegExp(`^${heading}$`),
+    );
+    expect(screen.queryAllByRole("textbox", { name: "Private note" })).toHaveLength(boxes);
+    expect(screen.queryAllByDisplayValue("ACME-SECRET-NOTE")).toHaveLength(boxes);
   });
 
   // W-1578 GAP B: the customer's due line reads the server's isOverdue, not only the stored OVERDUE word.

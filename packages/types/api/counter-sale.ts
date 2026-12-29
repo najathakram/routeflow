@@ -267,6 +267,8 @@ export interface PickupCompleteRequest extends RestrictionAck {
   registerKey?: string;
   /** I-120 R8 (owner 7a Q1 = A): the operator confirmed taking an order on a driver's run off the run (after a 409 COUNTER_COMPLETE_ON_RUN). */
   takeOffRun?: boolean;
+  /** W-3600: false = issue the invoice without emailing it. Left out = emailed, as before. */
+  emailInvoice?: boolean;
 }
 
 export interface PickupCompleteResponse {
@@ -295,8 +297,8 @@ export interface PickupCompleteResponse {
   /** I-120 (SA-861 rule 8): true when THIS call sent the ONE completion email (a named customer, the tender final). */
   emailed?: boolean;
   /**
-   * W-1286 (SA-1202 C28): why the completion email did or did not go. Absent when none was due (a walk-in, or already
-   * emailed). `emailed: true` is kept for older clients and equals EMAILED.
+   * W-1286 (SA-1202 C28): why the completion email did or did not go. Absent when none was due (a walk-in, already
+   * emailed, or `emailInvoice: false`). `emailed: true` is kept for older clients and equals EMAILED.
    */
   emailOutcome?: PickupEmailOutcome;
   /**

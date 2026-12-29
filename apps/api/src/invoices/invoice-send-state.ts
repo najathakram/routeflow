@@ -415,6 +415,8 @@ export interface SendEmailOpts {
   staffCc?: { remove?: string[] };
   /** C-2: who pressed Send, for the credit gate's denial (staff see the figures). Absent = generic (automatic sends). */
   principal?: ChannelPrincipal | null;
+  /** W-3455: the invoice's `updatedAt` as the sender saw it; behind the locked row's it is 409 INVOICE_STALE and no email. */
+  expectedUpdatedAt?: string;
 }
 
 type PrismaLike = { forTenant(): any; getTenantId(): string | null | undefined };

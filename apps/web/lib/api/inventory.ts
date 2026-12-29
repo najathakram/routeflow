@@ -38,6 +38,7 @@ export function useStockOverview() {
 export function useStockMovements(params?: {
   productId?: string;
   type?: string;
+  reference?: string;
   from?: string;
   to?: string;
   page?: number;
@@ -69,22 +70,32 @@ export interface RecordPurchaseInput {
   effectiveDate?: string;
 }
 
+// W-3289, W-3412: one key per open window, sent with every press; the server adds the contents, so a changed entry still
+// saves. Only the "again" button gives an entry a key of its own, kept while the window is open.
+function useWindowKey() {
+  const [own] = React.useState(() => ({ key: mintSaleKey(), again: new Map<string, string>() }));
+  return {
+    header: (entry: unknown) => ({
+      headers: { "Idempotency-Key": own.again.get(JSON.stringify(entry)) ?? own.key },
+    }),
+    again: (entry: unknown, key: string) => void own.again.set(JSON.stringify(entry), key),
+  };
+}
+
 export function useRecordPurchase() {
   const qc = useQueryClient();
-  // W-3289: one key per open window, sent with every press. The server adds the contents, so a changed entry still saves.
-  const [key] = React.useState(mintSaleKey);
-  return useMutation({
+  const { header, again } = useWindowKey();
+  const mutation = useMutation({
     meta: { localErrorToast: outcomeUnknown }, // the window says this one itself
     mutationFn: (data: RecordPurchaseInput) =>
-      apiClient
-        .post("/inventory/movements/purchase", data, { headers: { "Idempotency-Key": key } })
-        .then((r) => r.data),
+      apiClient.post("/inventory/movements/purchase", data, header(data)).then((r) => r.data),
     // after a lost answer too: the window then asks to check the stock
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },
   });
+  return { ...mutation, again };
 }
 
 export function useRecordAdjustment() {
@@ -127,25 +138,20 @@ export function useRecordAdjustment() {
  */
 export function useProductCount(productId: string) {
   const qc = useQueryClient();
-  // W-3332: a key lasts only while the same contents are re-sent: after another send, an old entry counts anew.
-  const sent = React.useRef<{ body: string; key: string } | null>(null);
-  return useMutation({
+  const { header, again } = useWindowKey();
+  const mutation = useMutation({
     meta: { localErrorToast: true },
-    mutationFn: (body: ProductCountRequest) => {
-      const text = JSON.stringify(body);
-      if (sent.current?.body !== text) sent.current = { body: text, key: mintSaleKey() };
-      return apiClient
-        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body, {
-          headers: { "Idempotency-Key": sent.current.key },
-        })
-        .then((r) => r.data);
-    },
+    mutationFn: (body: ProductCountRequest) =>
+      apiClient
+        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body, header(body))
+        .then((r) => r.data),
     // after a lost answer too: the window then asks to check the stock
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },
   });
+  return { ...mutation, again };
 }
 
 // ─── Cost basis & valuation ───────────────────────────────────────────────────

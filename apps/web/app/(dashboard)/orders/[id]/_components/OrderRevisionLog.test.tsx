@@ -52,6 +52,15 @@ describe("OrderRevisionLog", () => {
     expect(screen.queryByTestId("order-revision-log")).toBeNull();
   });
 
+  it("two private notes carried by a merge stay on their own lines (W-3530)", () => {
+    const reason = "Private note from invoice INV-1: a\nPrivate note from invoice INV-2: b";
+    render(<OrderRevisionLog revisions={[rev(1, { reason })]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Edited 1×/ }));
+    const text = screen.getByText(/INV-1/);
+    expect(text.textContent).toBe(reason);
+    expect(text).toHaveClass("whitespace-pre-line");
+  });
+
   it("names a revision with no actor as system", () => {
     render(<OrderRevisionLog revisions={[rev(3, { editedByName: null, editedByRole: null })]} />);
     fireEvent.click(screen.getByRole("button", { name: /Edited 1×/ }));

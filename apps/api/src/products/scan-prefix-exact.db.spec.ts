@@ -179,4 +179,19 @@ describeDb("B1207 exact scan resolution across codes sharing a prefix — real P
     const exact: any = await inTenant(t, () => service.findByBarcode("200000000002"));
     expect(exact.name).toBe("Zebra");
   });
+
+  it("finds a product by part of an extra barcode, only in its own business (W-3593)", async () => {
+    const t = await seedTenant("extra-part");
+    const other = await seedTenant("extra-other");
+    const owner = await mkProduct(t, "Zulu Owner", { sku: "ZULU-1" });
+    const second = await mkProduct(t, "Alpha", { sku: "crate-15" });
+    await mkProduct(t, "No Extra Barcode", { sku: "PLAIN-1" });
+    await mkRow(t, owner, "CRATE-10", "UNIT");
+    await mkRow(other, await mkProduct(other, "Other Owner"), "CRATE-10", "UNIT");
+    const query = { scanCode: "crate-1", limit: 20 } as any;
+    const list: any = await inTenant(t, () => service.findAll(query));
+    expect(list.data.map((p: any) => p.id)).toEqual([second, owner]);
+    expect(list.meta.total).toBe(2);
+    expect((await inTenant(t, () => service.findIds(query))).ids).toEqual([second, owner]);
+  });
 });

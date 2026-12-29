@@ -18,6 +18,7 @@ export const READ_ONLY_COLUMN_HOME: Readonly<Record<string, ReadOnlyHome>> = {
   "Units sold": "worked-out",
   "Net sales": "worked-out",
   "Last sold date": "worked-out",
+  "Stock as of": "worked-out",
 };
 const HOME_BY_KEY = new Map(
   Object.entries(READ_ONLY_COLUMN_HOME).map(([h, home]) => [normalizeHeader(h), home]),

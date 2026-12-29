@@ -22,6 +22,10 @@ export const COUNTER_COPY = {
   completedEmailNotSent:
     "Completed at counter. The invoice email did not send. Email it from the invoice.",
   addEmail: "Add an email",
+  /** W-3600: the hand-over window's tick, and what "Picked up" says about that email */
+  emailInvoice: "Email the invoice to the customer",
+  invoiceEmailed: "The invoice was emailed to the customer.",
+  invoiceEmailNotSent: "The invoice email didn't send. Email it from the invoice.",
   /** SA-913 R8: the run confirm's action; it re-sends the same request with `takeOffRun: true` */
   takeOffRun: "Take off run and complete",
 } as const;

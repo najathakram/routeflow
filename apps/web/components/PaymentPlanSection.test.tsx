@@ -34,6 +34,7 @@ const DRAFT = {
   balanceDue: 45,
 };
 let sent = false;
+let version = "2026-09-02T00:00:00.000Z"; // the version the plan was read from
 let unsentBalance = 45; // what the draft shows before the send
 let afterBalance: number | null = 45; // what is due after it (credit on the send lowers it; null = paid in full)
 const mockPreview = jest.fn(
@@ -42,15 +43,33 @@ const mockPreview = jest.fn(
       sent
         ? [OPEN_A, ...(afterBalance == null ? [] : [{ ...DRAFT, balanceDue: afterBalance }])]
         : [OPEN_A],
-    () => (sent ? [] : [{ invoiceId: "d", invoiceNumber: "INV-123", balance: unsentBalance }]),
+    () =>
+      sent
+        ? []
+        : [
+            {
+              invoiceId: "d",
+              invoiceNumber: "INV-123",
+              balance: unsentBalance,
+              updatedAt: version,
+            },
+          ],
   ),
 );
 const mockSend = jest.fn();
+const mockInvoice = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn(async () => ({ data: { data: [], meta: {} } })),
-    post: (url: string, ...a: unknown[]) =>
-      url === "/invoices/d/send" ? mockSend(url) : mockPreview(url, ...(a as [unknown])),
+    get: jest.fn(async (url: string) =>
+      url === "/invoices/d" ? mockInvoice() : { data: { data: [], meta: {} } },
+    ),
+    post: async (url: string, ...a: unknown[]) => {
+      if (url === "/invoices/d/send") return mockSend(url, ...a);
+      // As on a real line: the plan that pays one invoice first is asked for last and answers last.
+      const { firstInvoiceId } = a[0] as { firstInvoiceId?: string };
+      await new Promise((r) => setTimeout(r, firstInvoiceId ? 60 : 10));
+      return mockPreview(url, ...(a as [unknown]));
+    },
   },
 }));
 
@@ -66,13 +85,18 @@ function Host() {
 }
 const renderModal = () =>
   renderWithProviders(<CustomerRecordPaymentModal customerId="c1" onClose={jest.fn()} />);
-const markButton = () => screen.findByRole("button", { name: "Mark INV-123 sent and pay" });
+const markButton = async () => {
+  const button = await screen.findByRole("button", { name: "Mark INV-123 sent and pay" });
+  await waitFor(() => expect(button).toBeEnabled()); // off while a newer plan loads
+  return button;
+};
 
 describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
   beforeEach(() => {
     clearPaymentKeyRegistry();
     sent = false;
     unsentBalance = 45;
+    version = "2026-09-02T00:00:00.000Z";
     afterBalance = 45;
     mockDenied = [];
     mockRole = "OPERATOR";
@@ -97,7 +121,8 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     );
     fireEvent.click(await markButton());
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(mockSend).toHaveBeenCalledWith("/invoices/d/send"); // the send door, not send-email
+    expect(mockSend.mock.calls[0][0]).toBe("/invoices/d/send"); // the send door, not send-email
+    expect(mockSend.mock.calls[0][1]).toEqual({ expectedUpdatedAt: "2026-09-02T00:00:00.000Z" }); // W-3459
     await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
     expect(mockPreview).toHaveBeenLastCalledWith(
       "/invoices/payments/preview",
@@ -115,6 +140,96 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByText("INV-123 · Not sent yet · $45.00")).toBeInTheDocument();
     expect(mockPreview.mock.calls.every(([u]) => u === "/invoices/payments/preview")).toBe(true);
+  });
+
+  describe("W-3459: the invoice changed after the plan was read", () => {
+    const STOP =
+      "INV-123 changed after you opened it, so this press sent nothing. Here is the latest.";
+    const later = "2026-09-03T00:00:00.000Z";
+    const stale = { response: { status: 409, data: { code: "INVOICE_STALE" } } };
+    /** Somebody else saves the draft at `balance` while the plan is on screen. */
+    const changeTo = (balance: number) => {
+      unsentBalance = balance;
+      version = later;
+      // emailed once and taken back to draft before the plan was read
+      const sendState = { state: "changedSinceSent", lastSentAt: "2026-09-01T00:00:00.000Z" };
+      const now = { id: "d", customerId: "c1", balanceDue: balance, updatedAt: later, sendState };
+      mockInvoice.mockResolvedValue({ data: now });
+      mockSend.mockImplementation(async (_url: string, body: { expectedUpdatedAt?: string }) => {
+        if (body.expectedUpdatedAt !== later) throw stale;
+        sent = true;
+        return { data: {} };
+      });
+    };
+
+    it("another amount: nothing is marked, the message and the new amount show, the next press goes through", async () => {
+      renderModal();
+      await markButton();
+      changeTo(30);
+      fireEvent.click(await markButton());
+      expect(await screen.findByText(STOP)).toBeInTheDocument();
+      expect(await screen.findByText("INV-123 · Not sent yet · $30.00")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      fireEvent.click(await markButton());
+      await waitFor(() => expect(sent).toBe(true));
+      expect(mockSend).toHaveBeenCalledTimes(2);
+    });
+
+    it("the same amount: it goes through by itself, no message", async () => {
+      renderModal();
+      await markButton();
+      changeTo(45);
+      fireEvent.click(await markButton());
+      await waitFor(() => expect(sent).toBe(true));
+      expect(mockSend).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(STOP)).not.toBeInTheDocument();
+    });
+
+    it("the answer to the first press got lost: the second one says so, the invoice is paid first, closing names it", async () => {
+      mockInvoice.mockResolvedValue({
+        data: { id: "d", customerId: "c1", balanceDue: 45, updatedAt: later, sentAt: later },
+      });
+      mockSend.mockRejectedValueOnce(new Error("Network Error")).mockRejectedValue(stale);
+      renderWithProviders(<Host />);
+      fireEvent.click(await markButton());
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      sent = true; // the server did it; only the answer was lost
+      fireEvent.click(await markButton());
+      expect(await screen.findByText(STOP)).toBeInTheDocument();
+      expect(
+        await screen.findByText("INV-123 is paid first. The rest goes to the oldest invoices."),
+      ).toBeInTheDocument();
+      expect(await screen.findByRole("cell", { name: "INV-123" })).toBeInTheDocument();
+      fireEvent.click(screen.getByText("Close it"));
+      expect(await screen.findByText("INV-123 is now sent and unpaid")).toBeInTheDocument();
+    });
+
+    it("stopped, then marked sent: closing names it once; stopped and left: closing says nothing of it", async () => {
+      for (const again of [true, false]) {
+        sent = false;
+        version = "2026-09-02T00:00:00.000Z";
+        unsentBalance = 45;
+        const { unmount } = renderWithProviders(<Host />);
+        await markButton();
+        changeTo(30);
+        fireEvent.click(await markButton());
+        expect(await screen.findByText("INV-123 · Not sent yet · $30.00")).toBeInTheDocument();
+        afterBalance = 30;
+        if (again) {
+          fireEvent.click(await markButton());
+          expect(await screen.findByRole("cell", { name: "INV-123" })).toBeInTheDocument();
+        }
+        fireEvent.click(screen.getByText("Close it"));
+        if (again)
+          expect(await screen.findByText("INV-123 is now sent and unpaid")).toBeInTheDocument();
+        else {
+          await new Promise((r) => setTimeout(r, 100));
+          expect(screen.queryByText(/is now sent/)).not.toBeInTheDocument();
+        }
+        unmount();
+      }
+    });
   });
 
   it("closing after a mark-sent without Save says it is now sent and unpaid", async () => {

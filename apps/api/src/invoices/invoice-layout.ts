@@ -1,4 +1,9 @@
-import { parseProductTotalsPlaces, type ProductTotalsPlace } from "@routeflow/pricing";
+import {
+  parseProductLines,
+  parseProductTotalsPlaces,
+  type ProductLine,
+  type ProductTotalsPlace,
+} from "@routeflow/pricing";
 
 /**
  * The ONE reader of the tenant's invoice display switches (SystemConfig, Settings > Invoicing > Invoice layout).
@@ -59,12 +64,15 @@ export type AccountBalanceMode = "owed" | "account";
  * (`parseProductTotalsPlaces`: never saved = the three screens; a saved [] = none).
  */
 export const PRODUCT_TOTALS_PLACES_KEY = "invoice.productTotalsPlaces";
+/** W-2719: the product lines a person confirmed for it (`parseProductLines`: never saved = none). */
+export const PRODUCT_LINES_KEY = "invoice.productLines";
 
 export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean } & {
   accountBalanceMode: AccountBalanceMode;
   /** W-1486: trimmed; "" = nothing printed. */
   footerText: string;
   productTotalsPlaces: ProductTotalsPlace[];
+  productLines: ProductLine[];
 };
 
 export function parseInvoiceLayout(
@@ -85,6 +93,7 @@ export function parseInvoiceLayout(
     showCategorySummary: on("showCategorySummary"),
     accountBalanceMode: raw[ACCOUNT_BALANCE_MODE_KEY] === "account" ? "account" : "owed",
     productTotalsPlaces: parseProductTotalsPlaces(raw[PRODUCT_TOTALS_PLACES_KEY]),
+    productLines: parseProductLines(raw[PRODUCT_LINES_KEY]),
   };
 }
 

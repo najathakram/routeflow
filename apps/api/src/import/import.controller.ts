@@ -24,6 +24,7 @@ import { UserRole } from "@prisma/client";
 import { ImportService } from "./import.service";
 import { parseInventoryExpectations } from "./inventory-import";
 import { parseCostRows } from "./import-cost-per-box";
+import { parseStockFilePage } from "./stock-file-time";
 import { ProductImportJobService } from "./product-import-job.service";
 import { MB, uploadLimits } from "../common/upload-limits";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -143,12 +144,14 @@ export class ImportController {
     @CurrentUser() user: JwtPayload,
     @Query("dryRun") dryRun?: string,
     @Body("expect") expect?: string,
+    @Body("page") page?: string,
   ) {
     if (!file) throw new BadRequestException("No file uploaded");
     // B1562 PR-1: `dryRun=true` previews; a commit may carry the preview's per-row expectations (drift rule).
     return this.importService.importInventory(file.buffer, user.sub, {
       dryRun: dryRun === "true",
       expect: parseInventoryExpectations(expect),
+      page: parseStockFilePage(page),
     });
   }
 
@@ -169,26 +172,5 @@ export class ImportController {
   @HttpCode(HttpStatus.OK)
   markSupplierOnlyCustomers() {
     return this.importService.markSupplierOnlyCustomers();
-  }
-
-  /**
-   * Diagnose: find customers with a zohoContactId that belong to a different
-   * (or null) tenant — i.e. orphaned from a super-admin import.
-   */
-  @Get("contacts/orphans")
-  diagnoseOrphanedContacts(@CurrentUser() user: JwtPayload) {
-    if (!user.tenantId) throw new BadRequestException("No tenant context");
-    return this.importService.diagnoseOrphanedContacts(user.tenantId);
-  }
-
-  /**
-   * Repair: adopt all orphaned Zoho contacts into the current tenant.
-   * Use after confirming via GET /import/contacts/orphans.
-   */
-  @Post("contacts/adopt-orphans")
-  @HttpCode(HttpStatus.OK)
-  adoptOrphanedContacts(@CurrentUser() user: JwtPayload) {
-    if (!user.tenantId) throw new BadRequestException("No tenant context");
-    return this.importService.adoptOrphanedContacts(user.tenantId);
   }
 }

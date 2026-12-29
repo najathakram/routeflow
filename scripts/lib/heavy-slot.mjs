@@ -785,6 +785,7 @@ export function trimHistoryText(text, max = HISTORY_MAX_LINES) {
 export function historyRecord(lease, endedAt, exit, extra = {}) {
   return {
     kind: lease.kind ?? "job",
+    ...(lease.priority ? { priority: lease.priority } : {}),
     ...(lease.freeGbBefore === undefined ? {} : { freeGbBefore: lease.freeGbBefore }),
     label: lease.label,
     branch: lease.branch,
@@ -951,6 +952,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const activeChildren = new Set();
 let interruptedBy = null;
+let ownGroups = false; // POSIX, while this process holds a slot: each child leads its own process group (W-3563)
 let holdExpired = false; // W-759: the holder's cap fired; no further child may start under this lease
 
 /** Awaited async spawn with the heartbeat free to run. Resolves `{ status, signal, error }`. */
@@ -969,12 +971,18 @@ export function spawnAsync(cmd, args = [], options = {}) {
       return;
     }
     let child;
+    const group = ownGroups;
     try {
-      child = spawn(cmd, args, { stdio: "inherit", ...options });
+      child = spawn(cmd, args, {
+        stdio: "inherit",
+        ...options,
+        ...(group ? { detached: true } : {}),
+      });
     } catch (error) {
       resolve({ status: null, signal: null, error });
       return;
     }
+    child.signalPid = group && child.pid ? -child.pid : child.pid; // negative = the whole group
     activeChildren.add(child);
     let done = false;
     const finish = (r) => {
@@ -985,20 +993,26 @@ export function spawnAsync(cmd, args = [], options = {}) {
     };
     // 'exit' (not only 'close'): 'close' waits for every holder of the child's stdio, and an exited child's PID may be reused;
     // an exited child must never be a target of the cap's kill (SA review of #3688).
-    child.on("exit", () => activeChildren.delete(child));
+    // Except at the cap: a group outlives its first process, and its id is not reused while a member lives.
+    const groupLives = () =>
+      group && holdExpired && pidAlive(child.pid, () => process.kill(-child.pid, 0));
+    child.on("exit", () => groupLives() || activeChildren.delete(child));
     child.on("error", (error) => finish({ status: null, signal: null, error }));
-    child.on("close", (code, signal) => finish({ status: code, signal }));
+    const close = (code, signal) =>
+      groupLives() ? setTimeout(close, 100, code, signal) : finish({ status: code, signal });
+    child.on("close", close);
   });
 }
 
 function forwardSignal(sig) {
   for (const child of activeChildren) {
-    if (child.exitCode !== null || child.signalCode !== null) continue; // already gone: its PID may belong to someone else now
+    // Already gone: its PID may belong to someone else now. A group still listed here has a live member.
+    if (child.signalPid > 0 && (child.exitCode !== null || child.signalCode !== null)) continue;
     try {
       if (process.platform === "win32" && child.pid) {
         // child.kill() only ends the shell on Windows; take the child's own tree down.
         spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-      } else child.kill(sig);
+      } else if (child.signalPid) process.kill(child.signalPid, sig);
     } catch {
       /* already gone */
     }
@@ -1034,6 +1048,8 @@ function resolveConfig(opts, env) {
     heartbeatMs: opts.heartbeatMs ?? parseMs(env.RF_HEAVY_SLOT_HEARTBEAT_MS, HEARTBEAT_MS),
     waitLogMs: opts.waitLogMs ?? WAIT_LOG_MS,
     maxCpuPct: opts.maxCpuPct ?? parseLoadPct(env.RF_HEAVY_SLOT_MAX_CPU_PCT),
+    queuedAt: opts.queuedAt, // a job that comes back to the line keeps its first place (W-3563)
+    leaveLine: opts.leaveLine, // called with the holders on every poll; what it throws ends the wait, ticket removed
     priority: parsePriority(opts.priority ?? env.RF_HEAVY_SLOT_PRIORITY),
     cappedMax: opts.cappedMax ?? parseCappedMax(env.RF_HEAVY_SLOT_CAPPED_MAX),
     maxMemPct: opts.maxMemPct ?? parseLoadPct(env.RF_HEAVY_SLOT_MAX_MEM_PCT),
@@ -1078,7 +1094,7 @@ function tokenHeld(cfg, token) {
  */
 async function acquire(cfg, state) {
   fs.mkdirSync(queueDir(cfg.dir), { recursive: true });
-  const queuedAt = cfg.now();
+  const queuedAt = cfg.queuedAt ?? cfg.now();
   const name = ticketName(queuedAt, process.pid, randomBytes(3).toString("hex"));
   const ticketFile = path.join(queueDir(cfg.dir), name);
   const base = {
@@ -1088,7 +1104,7 @@ async function acquire(cfg, state) {
     branch: cfg.branch,
     cwd: process.cwd(),
     queuedAt,
-    heartbeatAt: queuedAt,
+    heartbeatAt: cfg.now(),
     rule: GRANT_RULE,
     ...(cfg.kind === "install" ? { kind: "install" } : {}),
     ...(cfg.priority ? { priority: cfg.priority } : {}),
@@ -1192,6 +1208,7 @@ async function acquire(cfg, state) {
           busy = null;
         }
       }
+      cfg.leaveLine?.(snap.holders);
       // Install floor: first in line for an install, but the disk is under the floor -> keep the place and wait;
       // after INSTALL_FLOOR_WAIT_MS under it, give up (exit 3) before npm is ever spawned.
       let freeGbBefore;
@@ -1356,7 +1373,7 @@ const NOSLOT = Object.freeze({ token: null, held: false });
  * (null when no slot was taken: CI / off / re-entrant). Returns fn's result; a numeric result is
  * recorded as the job's exit code in history.
  *
- * opts: { label, branch?, env?, dir?, slots?, maxWaitMs?, pollMs?, heartbeatMs?, staleMs?, log?, hostname?, now? }
+ * opts: { label, branch?, env?, dir?, slots?, queuedAt?, leaveLine?, maxWaitMs?, pollMs?, heartbeatMs?, staleMs?, log?, hostname?, now? }
  */
 export async function withHeavySlot(opts, fn) {
   const env = opts.env ?? process.env;
@@ -1398,10 +1415,14 @@ export async function withHeavySlot(opts, fn) {
   process.on("exit", onExit);
   process.on("SIGINT", onInt);
   process.on("SIGTERM", onTerm);
+  // A child in its own group misses the terminal's hang-up, so pass it on. No terminal (nohup): leave SIGHUP alone.
+  const onHup = () => onSignal("SIGHUP");
+  if (process.platform !== "win32" && process.stderr.isTTY) process.on("SIGHUP", onHup);
   const priorToken = process.env.RF_HEAVY_SLOT_TOKEN;
   try {
     lease = await acquire(cfg, state);
     process.env.RF_HEAVY_SLOT_TOKEN = lease.token;
+    ownGroups = process.platform !== "win32";
     holdExpired = false;
     // W-759: the holder enforces its OWN cap. A job that hangs while this process still heartbeats would otherwise stall every
     // waiter. At the cap the holder ends its own guarded children (their process tree only); if fn still has not returned
@@ -1449,12 +1470,14 @@ export async function withHeavySlot(opts, fn) {
     lease.release(typeof result === "number" ? result : 0);
     return result;
   } finally {
+    ownGroups = false;
     lease?.release(1); // no-op once released; covers an exotic early exit
     if (priorToken === undefined) delete process.env.RF_HEAVY_SLOT_TOKEN;
     else process.env.RF_HEAVY_SLOT_TOKEN = priorToken;
     process.removeListener("exit", onExit);
     process.removeListener("SIGINT", onInt);
     process.removeListener("SIGTERM", onTerm);
+    process.removeListener("SIGHUP", onHup);
   }
 }
 

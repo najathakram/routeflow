@@ -34,6 +34,7 @@ import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { downloadCsv, csvDate } from "@/lib/export";
 import {
+  getInvoiceList,
   useInvoices,
   useInvoiceKpiSummary,
   useDeleteInvoice,
@@ -42,7 +43,6 @@ import {
 } from "@/lib/api/invoices";
 import { resolveInvoiceListBalance, resolveInvoiceListBalanceTone } from "./invoice-list-balance";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
-import { apiClient } from "@/lib/api-client";
 import { invoiceListStatusParams } from "@/lib/invoice-list-filter";
 import { useBookkeepingSummary } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
@@ -58,6 +58,7 @@ import {
 } from "@/lib/invoice-status-display";
 import { useAuth } from "@/lib/auth-context";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { InvoiceNoteCell } from "@/components/InvoiceNote";
 import { INVOICE_COLUMNS } from "./invoice-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
@@ -577,24 +578,22 @@ export default function InvoicesPage() {
     );
   };
 
-  const invoicesQuery = useInvoices(
-    {
-      ...invoiceListStatusParams(statusFilter),
-      statuses: composedStatuses,
-      search: debouncedSearch || undefined,
-      dateFrom: dateFrom || undefined,
-      dateTo: dateTo || undefined,
-      dueFrom: dueFrom || undefined,
-      dueTo: dueTo || undefined,
-      toCollect: toCollectOn || undefined,
-      customerId: customerFilter || undefined,
-      sortBy,
-      sortOrder,
-      page,
-      limit,
-    },
-    { enabled: pageSize.ready },
-  );
+  // The filters, search and sort: the list and its CSV ask for the same.
+  const listParams = {
+    ...invoiceListStatusParams(statusFilter),
+    statuses: composedStatuses,
+    search: debouncedSearch || undefined,
+    searchProducts: (!isCustomer && !!debouncedSearch) || undefined,
+    dateFrom: dateFrom || undefined,
+    dateTo: dateTo || undefined,
+    dueFrom: dueFrom || undefined,
+    dueTo: dueTo || undefined,
+    toCollect: toCollectOn || undefined,
+    customerId: customerFilter || undefined,
+    sortBy,
+    sortOrder,
+  };
+  const invoicesQuery = useInvoices({ ...listParams, page, limit }, { enabled: pageSize.ready });
   const { data, isError } = invoicesQuery;
   // W-2863: the columns the business shows (display only; a CUSTOMER sees everything).
   const columns = useBusinessColumns("invoices", INVOICE_COLUMNS);
@@ -602,6 +601,7 @@ export default function InvoicesPage() {
   // The status cell also carries the staff's To collect chip, which has its own choice.
   const showToCollect = !isCustomer && show("toCollect");
   const showStatusCell = show("status") || showToCollect;
+  const showNote = !isCustomer && show("note"); // W-3530: staff only
   // With Status hidden nothing else says "late", "Void" or "Draft" in words (Due Date may be hidden
   // too): the word moves next to the Invoice #.
   const lateMark = (inv: Invoice) => {
@@ -617,8 +617,14 @@ export default function InvoicesPage() {
   // Invoice #, Customer and the actions, plus the columns that show.
   const span =
     3 +
-    [show("date"), showStatusCell, show("dueDate"), show("total"), show("balance")].filter(Boolean)
-      .length;
+    [
+      show("date"),
+      showNote,
+      showStatusCell,
+      show("dueDate"),
+      show("total"),
+      show("balance"),
+    ].filter(Boolean).length;
   // Held until the page size is known; a held read is still loading, not an empty list.
   const isLoading = invoicesQuery.isLoading || (!pageSize.ready && !data) || columns.loading;
 
@@ -634,28 +640,21 @@ export default function InvoicesPage() {
     setIsExporting(true);
     try {
       const EXPORT_LIMIT = 1000;
-      const res = await apiClient.get("/invoices", {
-        params: {
-          ...invoiceListStatusParams(statusFilter),
-          statuses: composedStatuses,
-          search: debouncedSearch || undefined,
-          dateFrom: dateFrom || undefined,
-          dateTo: dateTo || undefined,
-          dueFrom: dueFrom || undefined,
-          dueTo: dueTo || undefined,
-          toCollect: toCollectOn || undefined,
-          customerId: customerFilter || undefined,
-          sortBy,
-          sortOrder,
-          page: 1,
-          limit: EXPORT_LIMIT,
-        },
-      });
+      const res = await getInvoiceList({ ...listParams, page: 1, limit: EXPORT_LIMIT });
       const payload = res.data as { data: Invoice[]; meta?: { total?: number } };
       const rows = payload.data ?? [];
       downloadCsv(
         `invoices-${new Date().toISOString().split("T")[0]}.csv`,
-        ["Invoice #", "Customer", "Issue Date", "Due Date", "Total", "Balance Due", "Status"],
+        [
+          "Invoice #",
+          "Customer",
+          "Issue Date",
+          "Due Date",
+          "Total",
+          "Balance Due",
+          "Status",
+          "Private note",
+        ],
         rows.map((inv) => [
           inv.invoiceNumber,
           inv.customer?.businessName ?? "",
@@ -664,6 +663,7 @@ export default function InvoicesPage() {
           Number(inv.total ?? 0).toFixed(2),
           Number(inv.balanceDue ?? 0).toFixed(2),
           inv.status,
+          inv.staffNote ?? "",
         ]),
       );
       const total = payload.meta?.total ?? rows.length;
@@ -844,7 +844,7 @@ export default function InvoicesPage() {
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-start">
         <input
           type="search"
-          placeholder="Search by invoice # or customer…"
+          placeholder={isCustomer ? "Search by invoice # or customer…" : "Number, name, product"}
           aria-label="Search invoices"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -973,6 +973,7 @@ export default function InvoicesPage() {
                   <MovedFromLabel movedFrom={inv.movedFrom} />
                 </>
               }
+              extra={showNote && <InvoiceNoteCell inv={inv} card />}
               badges={
                 <>
                   {!show("status") ? null : isCustomer ? (
@@ -1036,6 +1037,11 @@ export default function InvoicesPage() {
                 <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
                   Customer
                 </th>
+                {showNote && (
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
+                    Note
+                  </th>
+                )}
                 {showStatusCell &&
                   (show("status") ? (
                     <th
@@ -1179,6 +1185,11 @@ export default function InvoicesPage() {
                         {inv.customer?.businessName ?? "—"}
                         <MovedFromLabel movedFrom={inv.movedFrom} />
                       </td>
+                      {showNote && (
+                        <td className="min-w-[9rem] max-w-[16rem] px-4 py-3">
+                          <InvoiceNoteCell inv={inv} />
+                        </td>
+                      )}
                       {showStatusCell && (
                         <td className="px-4 py-3">
                           <div className="flex flex-col items-start gap-1">

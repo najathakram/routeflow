@@ -163,7 +163,7 @@ describe("who may read the new lines", () => {
   });
 });
 
-describe("invoice marked as sent line", () => {
+describe("invoice issued, not emailed line", () => {
   const inv = { id: "inv-1", tenantId: "t1" };
 
   it("writes Draft to Sent", async () => {
@@ -172,6 +172,12 @@ describe("invoice marked as sent line", () => {
     expect(written(tx)).toEqual([
       expect.objectContaining({ action: "invoice.marked-sent", entityId: "inv-1" }),
     ]);
+  });
+
+  it("W-3600: says what happened", () => {
+    expect(toHistoryFields(row(null, "invoice.marked-sent")).label).toBe(
+      "Invoice issued, not emailed",
+    );
   });
 
   it("a failed write never blocks the send", async () => {

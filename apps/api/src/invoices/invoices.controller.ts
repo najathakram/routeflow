@@ -55,6 +55,8 @@ import { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { KpiSummaryDto } from "./dto/kpi-summary.dto";
 import { PriceAdjustmentDto } from "./dto/price-adjustment.dto";
 import { UpdateInvoiceTermsDto } from "./dto/update-invoice-terms.dto";
+import { SaveInvoiceNoteDto } from "./dto/save-invoice-note.dto";
+import { saveInvoiceStaffNote } from "./invoice-staff-note";
 import { UpdateShipmentDto } from "../orders/dto/update-shipment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
 
@@ -263,6 +265,17 @@ export class InvoicesController {
     return this.invoicesService.updateInvoiceShipment(id, dto);
   }
 
+  /** W-3530: the staff's private note, on any status. FINANCE or ORDERS, like the read: whoever makes a sale can note it. */
+  @RequirePermission("FINANCE", "ORDERS")
+  @Patch(":id/note")
+  saveNote(
+    @Param("id") id: string,
+    @Body() dto: SaveInvoiceNoteDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return saveInvoiceStaffNote(this.prisma, id, dto, user);
+  }
+
   /**
    * WP3: narrow post-issue correction — dueDate/paymentTermsLabel/
    * referenceNumber/subject only, never money. Allowed on any status except
@@ -306,16 +319,18 @@ export class InvoicesController {
   @Post(":id/send-email")
   sendEmail(
     @Param("id") id: string,
-    @Body() body: { email?: string; variant?: string; ccRemove?: string[] },
+    @Body()
+    body: { email?: string; variant?: string; ccRemove?: string[]; expectedUpdatedAt?: string },
     @CurrentUser() user: JwtPayload,
   ) {
     const variant =
       body?.variant === "draft" || body?.variant === "final" ? body.variant : undefined;
     // W-1443 (R-239 M1): the private copy goes to the person who pressed Send, never in a support session.
-    const copyActorId = user?.impersonatedBy ? null : (user?.sub ?? null);
+    const copyActorId = user?.impersonatedBy || user?.access ? null : (user?.sub ?? null);
     return this.invoicesService.sendEmail(id, body?.email, variant, user?.sub ?? null, {
       copyActorId,
       principal: user,
+      expectedUpdatedAt: body?.expectedUpdatedAt,
       // IF-8b: staff pressed Send; the send dialog may have removed CC addresses for this one send
       staffCc: {
         remove: Array.isArray(body?.ccRemove)
@@ -387,12 +402,17 @@ export class InvoicesController {
   @Get(":id/pdf")
   async getPdf(
     @Param("id") id: string,
+    @CurrentUser() user: JwtPayload,
     @Query("refresh") refresh?: string,
     @Query("variant") variant?: string,
   ) {
     const force = refresh === "1" || refresh === "true";
     const v = variant === "draft" || variant === "final" ? variant : undefined;
-    const url = await this.invoicePdfService.getOrGenerate(id, { force, variant: v });
+    const url = await this.invoicePdfService.getOrGenerate(id, {
+      force,
+      variant: v,
+      access: user.access,
+    });
     return { url };
   }
 

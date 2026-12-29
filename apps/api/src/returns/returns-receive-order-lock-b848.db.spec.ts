@@ -296,4 +296,64 @@ describeDb("B848 receive() takes the Order row lock — real Postgres", () => {
     expect(outs[0].ok).toBe(true);
     expect(await statusOf(s.returnIds[0])).toBe("RECEIVED");
   });
+
+  // W-3465: the other person's steps land between this step's read and its write.
+  it.each([
+    ["approve", "PENDING", "Only PENDING returns can be approved"],
+    ["reject", "PENDING", "Only PENDING returns can be rejected"],
+    ["markInTransit", "APPROVED", "Only APPROVED returns can be marked in transit"],
+  ] as const)(
+    "W-3465 %s read before and written after a receive: the return stays received, its 3 pieces come back once",
+    async (step, status, sentence) => {
+      const s = await seed(step.toLowerCase());
+      const [id] = s.returnIds;
+      await prisma.returnItem.updateMany({ where: { returnId: id }, data: { qty: 3 } });
+      await prisma.return.update({ where: { id }, data: { status } });
+      const { productId } = await prisma.returnItem.findFirstOrThrow({ where: { returnId: id } });
+      const stock = async () =>
+        Number((await prisma.product.findUniqueOrThrow({ where: { id: productId } })).currentStock);
+      const before = await stock();
+      const act = (fn: () => Promise<unknown>) => settle(tenantCtx.run(s.tenantId, fn));
+      const goodsIn = () => act(() => returns.receive(id, s.userId));
+
+      const db = prisma.forTenant.bind(prisma);
+      jest.spyOn(prisma, "forTenant").mockImplementationOnce((() => ({
+        return: {
+          findUnique: async (args: any) => {
+            const read = await db().return.findUnique(args);
+            if (status === "PENDING") await act(() => returns.approve(id));
+            expect((await goodsIn()).ok).toBe(true);
+            return read;
+          },
+          updateMany: (args: any) => db().return.updateMany(args),
+        },
+      })) as any);
+      const late = await act(() => returns[step](id));
+
+      const kept = await statusOf(id);
+      const again = await goodsIn();
+      // before: APPROVED, REJECTED, IN_TRANSIT; received again after approve and in transit, 6 back
+      expect({
+        kept,
+        answer: late.ok ? "saved" : late.e.message,
+        again: again.ok,
+        back: (await stock()) - before,
+      }).toEqual({ kept: "RECEIVED", answer: sentence, again: false, back: 3 });
+    },
+  );
+
+  it("W-3465 the plain steps still save, each answering the saved return", async () => {
+    const s = await seed("plain", 2);
+    const [id, no] = s.returnIds;
+    await prisma.return.updateMany({
+      where: { id: { in: s.returnIds } },
+      data: { status: "PENDING" },
+    });
+    await tenantCtx.run(s.tenantId, async () => {
+      expect(await returns.approve(id)).toMatchObject({ id, status: "APPROVED" });
+      expect(await returns.markInTransit(id)).toMatchObject({ id, status: "IN_TRANSIT" });
+      expect(await returns.receive(id, s.userId)).toMatchObject({ id, status: "RECEIVED" });
+      expect(await returns.reject(no)).toMatchObject({ id: no, status: "REJECTED" });
+    });
+  });
 });

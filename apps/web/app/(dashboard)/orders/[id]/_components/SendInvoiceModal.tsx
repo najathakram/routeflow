@@ -12,6 +12,7 @@ import {
   Download,
   CheckCircle2,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
@@ -19,6 +20,7 @@ import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { formatMoney } from "@/lib/format";
 import { markSentErrorText, sendEmailErrorText } from "@/lib/order-error-text";
 import { useSendInvoice, useSendInvoiceEmail } from "@/lib/api/invoices";
+import { SEND_STOPPED_TOAST, isInvoiceStale, type ShownInvoice } from "@/lib/invoice-stale";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { InvoiceCcLine, ccShownFor, useCcRemoval } from "@/components/invoices/InvoiceCcLine";
@@ -27,6 +29,9 @@ import { InvoiceCcLine, ccShownFor, useCcRemoval } from "@/components/invoices/I
 
 export interface InvoiceModalData {
   invoiceId: string;
+  /** W-3455: the version behind the total this window shows, and whose invoice it is. */
+  updatedAt?: string;
+  customerId?: string;
   invoiceNumber: string;
   total: number;
   customerName: string;
@@ -36,8 +41,8 @@ export interface InvoiceModalData {
   /**
    * #2089: true when `postDeliveryInvoicePrompt` returned "issue-and-send" — this
    * is still a DRAFT, and `useSendInvoice`/`useSendInvoiceEmail` issue it
-   * (DRAFT → SENT) in the same call. The modal says so instead of "Mark as Sent",
-   * which would misleadingly imply it was already issued.
+   * (DRAFT → SENT) in the same call. False: it is already issued, so there is
+   * nothing to issue here (W-3600).
    */
   issuePrompt?: boolean;
 }
@@ -50,6 +55,8 @@ export function SendInvoiceModal({
   onClose: () => void;
 }) {
   const { toast } = useToast();
+  const router = useRouter();
+  const [shown, setShown] = React.useState<ShownInvoice>({ ...data, id: data.invoiceId });
   const printInvoice = usePrintInvoice();
   const sendInvoice = useSendInvoice({ localErrorToast: true });
   const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: true });
@@ -68,24 +75,31 @@ export function SendInvoiceModal({
     `Hi ${data.customerName}, your invoice ${data.invoiceNumber} for ${totalFmt} is ready. Please let us know if you have any questions.`,
   );
 
+  const failed = (e: unknown, title: string, description: string) => {
+    if (!isInvoiceStale(e)) return toast({ title, description, variant: "error" });
+    toast(SEND_STOPPED_TOAST);
+    onClose();
+    router.push(`/invoices/${data.invoiceId}`);
+  };
+
   async function handleSend() {
-    sendInvoice.mutate(data.invoiceId, {
-      onSuccess: () => {
+    sendInvoice.mutate(shown, {
+      onSuccess: (now) => {
+        setShown({ ...shown, updatedAt: now.updatedAt });
         setSent(true);
-        toast({ title: "Invoice marked as sent", variant: "success" });
-      },
-      onError: (e) =>
         toast({
-          title: "Couldn't mark the invoice as sent",
-          description: markSentErrorText(e),
-          variant: "error",
-        }),
+          title: "Invoice issued",
+          description: "No email was sent.",
+          variant: "success",
+        });
+      },
+      onError: (e) => failed(e, "Couldn't issue the invoice", markSentErrorText(e)),
     });
   }
 
   function handleSendEmail() {
     sendInvoiceEmail.mutate(
-      { id: data.invoiceId, email: data.customerEmail!, ccRemove: ccDrop.removed },
+      { shown, email: data.customerEmail!, ccRemove: ccDrop.removed },
       {
         onSuccess: (res) => {
           setEmailSent(true);
@@ -96,12 +110,7 @@ export function SendInvoiceModal({
             variant: "success",
           });
         },
-        onError: (e: any) =>
-          toast({
-            title: "Failed to send email",
-            description: sendEmailErrorText(e),
-            variant: "error",
-          }),
+        onError: (e) => failed(e, "Failed to send email", sendEmailErrorText(e)),
       },
     );
   }
@@ -152,7 +161,7 @@ export function SendInvoiceModal({
         <div className="flex items-start justify-between border-b border-surface-border px-5 py-4">
           <div>
             <h2 className="text-base font-semibold text-navy">
-              {data.issuePrompt ? "Issue & Send Invoice" : "Invoice Ready"}
+              {data.issuePrompt ? "Issue invoice" : "Invoice Ready"}
             </h2>
             <p className="mt-0.5 text-sm text-navy/70">
               {data.invoiceNumber} · {totalFmt} · {data.customerName}
@@ -169,15 +178,16 @@ export function SendInvoiceModal({
 
         {/* Options */}
         <div className="px-5 py-4 space-y-2">
-          {sent ? (
+          {sent && !emailSent && (
             <div className="flex items-center gap-2 rounded-lg bg-success-bg px-4 py-3 text-sm font-medium text-success">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-              Invoice marked as sent
+              Invoice issued. No email was sent.
             </div>
-          ) : (
+          )}
+          {data.issuePrompt && !sent && (
             <button
               onClick={handleSend}
-              disabled={sendInvoice.isPending}
+              disabled={sendInvoice.isPending || sendInvoiceEmail.isPending}
               className="flex w-full items-center gap-3 rounded-xl border border-surface-border bg-white px-4 py-3 text-left transition-colors hover:bg-brand-50 hover:border-brand-300 disabled:opacity-50"
             >
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-100">
@@ -188,14 +198,8 @@ export function SendInvoiceModal({
                 )}
               </div>
               <div>
-                <p className="text-sm font-medium text-navy">
-                  {data.issuePrompt ? "Issue & Mark as Sent" : "Mark as Sent"}
-                </p>
-                <p className="text-xs text-navy/70">
-                  {data.issuePrompt
-                    ? "Issues the draft invoice and records it sent to customer"
-                    : "Record invoice as sent to customer"}
-                </p>
+                <p className="text-sm font-medium text-navy">Issue invoice</p>
+                <p className="text-xs text-navy/70">No email goes out.</p>
               </div>
             </button>
           )}
@@ -228,7 +232,12 @@ export function SendInvoiceModal({
             ) : (
               <button
                 onClick={handleSendEmail}
-                disabled={sendInvoiceEmail.isPending || invoiceCc.isLoading || invoiceCc.isError} // R-1766: not before the CC line is read
+                disabled={
+                  sendInvoice.isPending ||
+                  sendInvoiceEmail.isPending ||
+                  invoiceCc.isLoading || // R-1766: not before the CC line is read
+                  invoiceCc.isError
+                }
                 className="flex w-full items-center gap-3 rounded-xl border border-surface-border bg-white px-4 py-3 text-left transition-colors hover:bg-surface-raised disabled:opacity-50"
               >
                 <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-raised">
@@ -239,7 +248,9 @@ export function SendInvoiceModal({
                   )}
                 </div>
                 <div>
-                  <p className="text-sm font-medium text-navy">Send via email</p>
+                  <p className="text-sm font-medium text-navy">
+                    {data.issuePrompt && !sent ? "Issue and email" : "Email invoice"}
+                  </p>
                   <p className="text-xs text-navy/70">{data.customerEmail}</p>
                 </div>
               </button>
@@ -328,7 +339,7 @@ export function SendInvoiceModal({
             onClick={onClose}
             className="w-full rounded-lg px-4 py-2 text-sm text-navy/70 hover:text-navy hover:bg-surface-raised transition-colors"
           >
-            Skip — I&apos;ll send it later
+            Not now
           </button>
         </div>
       </div>

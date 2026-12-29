@@ -1,13 +1,15 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   DEFAULT_PRODUCT_TOTALS_PLACES,
-  productFamily,
-  summarizeByFamily,
+  formatLineWord,
+  summarizeByProduct,
   wrapBetween,
   type CountableLine,
+  type ProductLine,
   type ProductTotalsPlace,
 } from "@routeflow/pricing";
 import { apiClient } from "@/lib/api-client";
+import { useLineProducts } from "@/lib/api/products";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
 
@@ -22,16 +24,20 @@ export type ProductTotalsLine = Omit<CountableLine, "product"> & {
  */
 export function ProductTotals({
   lines,
+  picked,
   as: Heading = "h3",
   adding = false,
 }: {
   lines: ReadonlyArray<ProductTotalsLine>;
+  picked: ReadonlyArray<ProductLine>;
   as?: "h3" | "h4";
   /** A line is left out until its product is read: say so. */
   adding?: boolean;
 }) {
-  const rows = summarizeByFamily(lines, (line) =>
-    line.productId || line.product ? productFamily(line.product) : null,
+  const rows = summarizeByProduct(
+    lines,
+    (line) => (line.productId || line.product ? (line.product ?? undefined) : null),
+    picked,
   );
   if (!rows.length) return null;
   return (
@@ -55,6 +61,12 @@ export function ProductTotals({
           </li>
         ))}
       </ul>
+      {rows.some((r) => r.unclear && r.headline === formatLineWord(r.lines)) && (
+        <p className="py-1 text-xs text-navy/70">
+          Where a product shows lines, its quantities can&apos;t be added up safely. Count them from
+          the lines above.
+        </p>
+      )}
       {adding && (
         <p role="status" className="py-1 text-xs text-navy/70">
           Adding the new product…
@@ -65,10 +77,10 @@ export function ProductTotals({
 }
 
 /**
- * W-2719: whether this business shows the block in a place. Nothing while the setting loads (no flash
- * of a list it turned off); the default if it can't be read. Never for a signed-in customer.
+ * W-2719: the confirmed product lines if this business shows the block in a place, else null. Nothing while
+ * the settings load (no flash of a list it turned off); the default if they can't be read. Never for a customer.
  */
-export function useProductTotalsPlace(place: ProductTotalsPlace): boolean {
+export function useProductTotalsPlace(place: ProductTotalsPlace): ProductLine[] | null {
   // GET /settings is staff-only: a CUSTOMER never asks (and a refused read would show the default)
   const isCustomer = useOptionalAuth()?.user?.role === "CUSTOMER";
   const { data, isError } = useQuery<{ productTotalsPlaces?: ProductTotalsPlace[] }>({
@@ -78,16 +90,44 @@ export function useProductTotalsPlace(place: ProductTotalsPlace): boolean {
     staleTime: 60_000,
     retry: false,
   });
-  if (isCustomer || (!data && !isError)) return false;
-  return (data?.productTotalsPlaces ?? DEFAULT_PRODUCT_TOTALS_PLACES).includes(place);
+  const on =
+    !isCustomer &&
+    (!!data || isError) &&
+    (data?.productTotalsPlaces ?? DEFAULT_PRODUCT_TOTALS_PLACES).includes(place);
+  // the lines are a long list, so GET /settings, which every page loads, doesn't carry them
+  const lines = useQuery<{ productLines?: ProductLine[] }>({
+    enabled: on,
+    queryKey: ["invoice-settings"],
+    queryFn: () => apiClient.get("/settings/invoice").then((r) => r.data),
+    staleTime: 60_000,
+    retry: false,
+  });
+  return on && (lines.data || lines.isError) ? (lines.data?.productLines ?? []) : null;
 }
 
 /** The block, only where the setting has this place on. */
 export function PlaceTotals({
   place,
   ...block
-}: { place: ProductTotalsPlace } & Parameters<typeof ProductTotals>[0]) {
-  return useProductTotalsPlace(place) ? <ProductTotals {...block} /> : null;
+}: { place: ProductTotalsPlace } & Omit<Parameters<typeof ProductTotals>[0], "picked">) {
+  const picked = useProductTotalsPlace(place);
+  return picked && <ProductTotals {...block} picked={picked} />;
+}
+
+/**
+ * The counter's block. W-3561: the lines of a resumed parked sale hold no product (a parked sale has a size
+ * limit), so those are read, all in one request. Until then, or if that fails, no list.
+ */
+export function CounterTotals({ lines }: { lines: ReadonlyArray<ProductTotalsLine> }) {
+  const picked = useProductTotalsPlace("counter");
+  const bare = lines.filter((l) => picked && !l.product).map((l) => l.productId ?? "");
+  const read = new Map(useLineProducts(bare).data.map((p) => [p.id, p]));
+  const whole = lines.map((l) => {
+    const p = l.product ? undefined : read.get(l.productId);
+    const words = { packLabel: p?.packLabel, baseLabel: p?.baseUnitLabel };
+    return p ? { ...l, ...words, product: totalsProduct(p) } : l;
+  });
+  return picked && <ProductTotals lines={whole} picked={picked} />;
 }
 
 /** The line figures the two edit screens hold. */
@@ -128,7 +168,7 @@ export function EditedTotals({
   lines: ReadonlyArray<EditedLine>;
   stored: ReadonlyArray<StoredLine>;
 }) {
-  const on = useProductTotalsPlace(place);
+  const picked = useProductTotalsPlace(place);
   const known = new Map<string, unknown>(stored.map((s) => [s.productId ?? "", s.product]));
   const added = [...new Set(lines.map((l) => l.productId))].filter(
     (id): id is string => !!id && !totalsProduct(known.get(id)),
@@ -137,16 +177,17 @@ export function EditedTotals({
     queries: added.map((id) => ({
       queryKey: ["products", id], // useProduct's own cache entry
       queryFn: () => apiClient.get(`/products/${id}`).then((r) => r.data),
-      enabled: on,
+      enabled: !!picked,
     })),
   });
   added.forEach((id, i) => known.set(id, read[i]?.data));
   // lines already counted stay while a new product loads; a read that failed still hides the list
   const loading = new Set(added.filter((_, i) => read[i]?.isLoading));
-  if (!on) return null;
+  if (!picked) return null;
   return (
     <ProductTotals
       as="h4"
+      picked={picked}
       adding={loading.size > 0}
       lines={lines
         .filter((l) => !loading.has(l.productId ?? ""))

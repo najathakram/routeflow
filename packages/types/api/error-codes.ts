@@ -1315,6 +1315,12 @@ export const API_ERROR_CODES = {
   ACTIVATION_LAST_PAYMENT_CHANGED: "ACTIVATION_LAST_PAYMENT_CHANGED",
   /** 403 `code` when an operator holds none of the feature groups an endpoint needs; `groups` lists them. */
   PERMISSION_DENIED: "PERMISSION_DENIED",
+  /** W-3531: 403 `code` when the operator's ready-made access does not include the endpoint. */
+  ACCESS_NOT_INCLUDED: "ACCESS_NOT_INCLUDED",
+  /** W-3531: 403 `code` when that access includes the endpoint, not a field or value sent with it. */
+  ACCESS_FIELD_NOT_INCLUDED: "ACCESS_FIELD_NOT_INCLUDED",
+  /** W-3531: 409 for that access when a sale has a restricted product; `message` names it. */
+  ACCESS_PRODUCT_RESTRICTED: "ACCESS_PRODUCT_RESTRICTED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
   /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
@@ -1533,6 +1539,8 @@ export const API_ERROR_CODES = {
   INVOICE_REPLAY_TARGET_REMOVED: "INVOICE_REPLAY_TARGET_REMOVED",
   /** 403 from PATCH /invoices/:id/terms (W-1487 item 22): only an admin may change an issued invoice's payment terms or due date. Nothing was written. */
   INVOICE_TERMS_ADMIN_ONLY: "INVOICE_TERMS_ADMIN_ONLY",
+  /** 409 from PATCH /invoices/:id/note (W-3530): the private note is no longer the text the writer was looking at; the body's `note` is the one there now. Nothing was written. */
+  INVOICE_NOTE_CHANGED: "INVOICE_NOTE_CHANGED",
   /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */

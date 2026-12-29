@@ -25,6 +25,8 @@ export function EmailInvoiceAction({
   sendLocked,
   lockedLabel,
   loading,
+  disabled,
+  draft,
   onSend,
   ccRecipients,
   ccPending,
@@ -39,6 +41,10 @@ export function EmailInvoiceAction({
   /** The locked reason in the business's own words ("Sends after pickup" for a store-only business). */
   lockedLabel: string;
   loading?: boolean;
+  /** W-3600: the page's "Issue invoice" is running. */
+  disabled?: boolean;
+  /** W-3600: emailing a draft also issues it, so the button says so. */
+  draft?: boolean;
   onSend: (ccRemove?: string[]) => void;
   /** IF-8b: the business CC list (the api drops the customer's own address too, so `to` is left out here as well). */
   ccRecipients?: readonly string[];
@@ -54,8 +60,8 @@ export function EmailInvoiceAction({
   /** W-1870 V8: no email on record: never the primary, and the line says what to do. */
   noEmail?: boolean;
 }) {
-  const [asking, setAsking] = React.useState(false);
-  const copy = invoiceResendCopy(sendState);
+  const [asking, setAsking] = React.useState<typeof onSend | null>(null); // W-3455: the send as the dialog opened
+  const copy = invoiceResendCopy(sendState, draft);
   const cc = ccShownFor(ccRecipients, to);
   const asksFirst = Boolean(copy.confirm) || cc.length > 0;
 
@@ -85,15 +91,15 @@ export function EmailInvoiceAction({
         size="sm"
         variant={copy.confirm || !primary ? "secondary" : "primary"}
         leftIcon={<Send className="h-3.5 w-3.5" />}
-        onClick={() => (asksFirst ? setAsking(true) : onSend())}
+        onClick={() => (asksFirst ? setAsking(() => onSend) : onSend())}
         loading={loading}
-        disabled={ccPending || ccFailed}
+        disabled={disabled || ccPending || ccFailed}
       >
         {copy.action}
       </Button>
       {noEmail && (
         <span className="text-xs font-medium text-navy/70">
-          No email on file. Add an email address to this customer first.
+          No email on file. Add one to this customer to email the invoice.
         </span>
       )}
       {ccFailed && (
@@ -106,11 +112,11 @@ export function EmailInvoiceAction({
       )}
       {cc.length > 0 && (
         <SendInvoiceDialog
-          open={asking}
-          onClose={() => setAsking(false)}
+          open={asking !== null}
+          onClose={() => setAsking(null)}
           onSend={(ccRemove) => {
-            setAsking(false);
-            onSend(ccRemove);
+            setAsking(null);
+            asking?.(ccRemove);
           }}
           title={copy.action}
           intro={copy.confirm ?? (to ? `Email the invoice to ${to}.` : "Email the invoice.")}
@@ -121,11 +127,11 @@ export function EmailInvoiceAction({
       )}
       {copy.confirm && cc.length === 0 && (
         <ConfirmDialog
-          open={asking}
-          onClose={() => setAsking(false)}
+          open={asking !== null}
+          onClose={() => setAsking(null)}
           onConfirm={() => {
-            setAsking(false);
-            onSend();
+            setAsking(null);
+            asking?.();
           }}
           title={copy.action}
           description={copy.confirm}

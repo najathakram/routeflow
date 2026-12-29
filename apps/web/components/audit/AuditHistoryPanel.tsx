@@ -24,6 +24,7 @@ import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-c
 /** The values a row may show, in this order. Any other snapshot key is never shown. */
 const VALUE_FIELDS: { key: string; label: string; money: boolean }[] = [
   { key: "status", label: "Status", money: false },
+  { key: "stock", label: "Stock", money: false },
   { key: "total", label: "Total", money: true },
   { key: "balanceDue", label: "Balance due", money: true },
   { key: "amount", label: "Amount", money: true },
@@ -136,10 +137,14 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   const about = /^sales-agent\./.test(entry.action)
     ? entry.refs.map((r) => `${r.type === "Customer" ? "Customer" : "Agent"}: ${r.label ?? "—"}`)
     : [];
+  const text = (v: unknown, f: (typeof VALUE_FIELDS)[number]) =>
+    // W-3600: SENT is the stored word for issued, and this line is the one with no email
+    entry.action === "invoice.marked-sent" && v === "SENT"
+      ? "Issued"
+      : valueText(v, f.key, f.money);
   return about.concat(
     VALUE_FIELDS.filter((f) => f.key in before || f.key in after).map(
-      (f) =>
-        `${f.label}: ${valueText(before[f.key], f.key, f.money)} → ${valueText(after[f.key], f.key, f.money)}`,
+      (f) => `${f.label}: ${text(before[f.key], f)} → ${text(after[f.key], f)}`,
     ),
   );
 }

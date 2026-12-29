@@ -22,6 +22,7 @@ const startDownload = (id: string) =>
     downloads.push({ id, resolve, reject }),
   );
 jest.mock("@/lib/api/invoices", () => ({
+  getInvoiceList: jest.requireActual("@/lib/api/invoices").getInvoiceList,
   useInvoices: (...a: unknown[]) => useInvoices(...a),
   useDownloadInvoicePdf: () => ({
     mutate: (

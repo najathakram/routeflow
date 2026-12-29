@@ -290,6 +290,34 @@ describe("PackingSlipService: Total by product setting (W-2719)", () => {
     expect(page).not.toHaveProperty("productTotals");
   });
 
+  it("adds up a picked product line", async () => {
+    const render = jest.requireMock("@react-pdf/renderer").renderToBuffer as jest.Mock;
+    render.mockClear();
+    const kits = ["Mango", "Lime"].map((f, i) => ({
+      ...lineItems[i],
+      product: {
+        ...product(lineItems[i].productId),
+        name: `Acme Kit 30K ${f} 5-CT`,
+        parentProductId: null,
+        parent: null,
+      },
+    }));
+    const { svc } = build([full("a", { lineItems: kits })]);
+    (svc as unknown as { systemConfig: unknown }).systemConfig = {
+      getAll: jest.fn(async () => ({
+        "invoice.productTotalsPlaces": '["packingSlip"]',
+        "invoice.productLines": JSON.stringify([
+          { name: "Acme Kit 30K", products: kits.map((k) => k.product.name) },
+        ]),
+      })),
+    };
+    await svc.generate(["a"]);
+    const [page] = (render.mock.calls[0] as any)[0].props.pages;
+    expect(page.productTotals.map((r: any) => [r.name, r.headline])).toEqual([
+      ["Acme Kit 30K", "4 pcs"],
+    ]);
+  });
+
   it("still prints the slip, without the list, when the setting can't be read", async () => {
     const render = jest.requireMock("@react-pdf/renderer").renderToBuffer as jest.Mock;
     render.mockClear();

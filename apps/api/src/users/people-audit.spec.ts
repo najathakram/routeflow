@@ -20,6 +20,7 @@ const base: UserAuditRow = {
   isAdmin: false,
   canActAsDriver: false,
   deniedPermissionGroups: ["BAD_DEBT"],
+  deniedCapabilities: [],
   permissionsVersion: 1,
   forcePasswordChange: false,
   failedLoginAttempts: 0,
@@ -101,6 +102,20 @@ describe("people-audit (W-1504 PR-5b, R10)", () => {
     });
   });
 
+  it("a ready-made access given alone is a permission change, and only that field is in the row (W-3531)", async () => {
+    const { tx, rows } = fakeTx();
+    await run(tx, { deniedCapabilities: ["ALL_EXCEPT_INVOICING"], permissionsVersion: 2 }, [
+      USER_EVENTS.permissions,
+    ]);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].action).toBe("user.permissions-changed");
+    expect(rows()[0].meta).toMatchObject({
+      refs: [{ type: "permissionsVersion", id: "2" }],
+    });
+    expect(rows()[0].meta.before).toEqual({ deniedCapabilities: [] });
+    expect(rows()[0].meta.after).toEqual({ deniedCapabilities: ["ALL_EXCEPT_INVOICING"] });
+  });
+
   it("unlock and reset always record, with their fields (dates as ISO)", async () => {
     const { tx, rows } = fakeTx();
     const until = new Date("2026-11-30T12:00:00.000Z");
@@ -151,6 +166,7 @@ describe("people-audit (W-1504 PR-5b, R10)", () => {
       isAdmin: true,
       canActAsDriver: true,
       deniedPermissionGroups: [],
+      deniedCapabilities: [],
       permissionsVersion: 2,
       forcePasswordChange: true,
       failedLoginAttempts: 0,

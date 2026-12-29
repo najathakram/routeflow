@@ -77,6 +77,7 @@ export * from "./delivery-plan";
 export * from "./run-settlement";
 export * from "./line-counts";
 export * from "./product-totals";
+export * from "./product-lines";
 export * from "./line-order";
 export * from "./order-line-test";
 export * from "./exact-link-pairs";

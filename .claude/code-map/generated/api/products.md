@@ -78,7 +78,7 @@
 - `apps/api/src/products/recipes.service.ts`: `toRecipeDto(row)`, `RecipesService{create(dto, createdById?), findOne(id), list(productId?), update(id, dto), createVersion(id, createdById?), activate(id)}`
 - `apps/api/src/products/scan-match.ts`: `interface ScanMatchResult`, `findScanMatches(db, candidates, baseWhere, include)`
 - `apps/api/src/products/scan-product-view.ts`: `scanReadInclude(tenantId)`, `toScanProductView(row, tenantId)`
-- `apps/api/src/products/scan-search.ts`: `MAX_SCAN_SEARCH_CANDIDATES`, `buildScanSearchOr(code)`
+- `apps/api/src/products/scan-search.ts`: `MAX_SCAN_SEARCH_CANDIDATES`, `buildScanSearchOr(code, tenantId?)`
 - `apps/api/src/products/sellable-lines.ts`: `assertSellableLines(products)`, `assertNoFamilyProducts(products, subject)`, `assertProductIdNotFamily(prisma, productId, subject)`
 - `apps/api/src/products/sellable-product-where.ts`: `SELLABLE_PARENT_FIELDS`, `sellableProductWhere(extra, tenantId)`, `isSellableProduct(p, tenantId)`
 - `apps/api/src/products/tripwire-scan.ts`: `WRITE_METHODS`, `balanced(text, openIdx)`, `callBlocks(text, receiver, methods)`, `type DataArg`, `dataArgKind(block)`, `balancedGeneric(text, openIdx, open, close)`, `opaqueProductWrites(text)`, `productDataLiterals(text)`, `productUpsertLiterals(text)`, `trackedDelegateWrites(text)`

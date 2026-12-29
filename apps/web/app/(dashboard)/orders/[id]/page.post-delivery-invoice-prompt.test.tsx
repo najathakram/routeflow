@@ -9,7 +9,7 @@ import OrderDetailPage from "./page";
  * invoice and ask whether to send it." `handleDeliver` already auto-creates the invoice
  * and opens the send prompt; this pins that it now routes through the ONE shared
  * `postDeliveryInvoicePrompt` (packages/types) so the prompt's wording tracks the
- * invoice's real status — "Issue & Send Invoice" for the DRAFT `createInvoiceFromOrder`
+ * invoice's real status — "Issue invoice" for the DRAFT `createInvoiceFromOrder`
  * always returns, "Invoice Ready" for one already issued.
  */
 const toast = jest.fn();
@@ -80,15 +80,17 @@ beforeEach(() => {
 });
 
 describe("order detail — post-delivery invoice prompt (#2089)", () => {
-  it("opens the send prompt on DELIVERED, worded 'Issue & Send' for the DRAFT createInvoiceFromOrder always returns", async () => {
+  it("opens the send prompt on DELIVERED, worded 'Issue invoice' for the DRAFT createInvoiceFromOrder always returns", async () => {
     await deliver("DRAFT");
-    expect(await screen.findByText("Issue & Send Invoice")).toBeInTheDocument();
-    expect(screen.getByText("Issue & Mark as Sent")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Issue invoice" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Issue invoice/ })).toHaveTextContent(
+      "No email goes out.",
+    );
   });
 
-  it("words the same prompt as a plain 'Invoice Ready'/'Mark as Sent' when the invoice is already issued", async () => {
+  it("words the same prompt as a plain 'Invoice Ready', with nothing to issue, when the invoice is already issued", async () => {
     await deliver("SENT");
     expect(await screen.findByText("Invoice Ready")).toBeInTheDocument();
-    expect(screen.getByText("Mark as Sent")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /issue|mark as sent/i })).toBeNull();
   });
 });

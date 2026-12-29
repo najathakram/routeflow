@@ -51,6 +51,9 @@ import {
   type CreateVendorBillItem,
   type ReceiveVendorBillLine,
 } from "@/lib/api/vendor-bills";
+import { BillScanBox } from "../_components/BillScanBox";
+import { withScanned } from "../_components/bill-scan";
+import { useBillScans } from "../_components/use-bill-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
@@ -695,7 +698,8 @@ function EditLineItems({
   orderId,
 }: {
   items: EditLineItemRow[];
-  onChange: (items: EditLineItemRow[]) => void;
+  /** The state setter itself: a change is made on the newest lines, a scan may have just added one. */
+  onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
   /** Save was refused for a blank cost: show it under each such line. */
@@ -710,15 +714,15 @@ function EditLineItems({
   const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
-    onChange(
-      items.map((row, idx) =>
+    onChange((prev) =>
+      prev.map((row, idx) =>
         idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
       ),
     );
   };
 
-  const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
-  const add = () => onChange([...items, emptyRow()]);
+  const remove = (i: number) => onChange((prev) => prev.filter((_, idx) => idx !== i));
+  const add = () => onChange((prev) => [...prev, emptyRow()]);
 
   return (
     <div className="space-y-2">
@@ -949,6 +953,15 @@ export default function VendorBillDetailPage() {
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
+  const scans = useBillScans(true); // W-3341: Save waits for the scans that are still being looked up
+  const { restart } = scans;
+  const setEditing = React.useCallback(
+    (on: boolean) => {
+      restart();
+      setIsEditing(on);
+    },
+    [restart],
+  );
 
   React.useEffect(() => {
     if (bill) setTitle(bill.billNumber);
@@ -982,8 +995,8 @@ export default function VendorBillDetailPage() {
       })),
     );
     setCostRequired(false);
-    setIsEditing(true);
-  }, [bill]);
+    setEditing(true);
+  }, [bill, setEditing]);
 
   if (isLoading) {
     return (
@@ -1243,6 +1256,7 @@ export default function VendorBillDetailPage() {
   };
 
   const handleSaveEdit = (allowDuplicate = false) => {
+    if (scans.waits(allowDuplicate)) return;
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
     if (editItems.some(costMissing)) {
       setCostRequired(true);
@@ -1282,7 +1296,7 @@ export default function VendorBillDetailPage() {
       },
       {
         onSuccess: () => {
-          setIsEditing(false);
+          setEditing(false);
           toast({ title: "Bill updated", variant: "success" });
         },
         onError: (err: any) => {
@@ -1299,6 +1313,8 @@ export default function VendorBillDetailPage() {
       },
     );
   };
+
+  scans.run.current = handleSaveEdit;
 
   // mutateAsync, not per-call callbacks: those never run once the page is left.
   const handleRecordPayment = async (data: PaymentFormState) => {
@@ -1404,7 +1420,7 @@ export default function VendorBillDetailPage() {
                 size="sm"
                 variant="secondary"
                 leftIcon={<X className="h-4 w-4" />}
-                onClick={() => setIsEditing(false)}
+                onClick={() => setEditing(false)}
                 disabled={updateBill.isPending}
               >
                 Cancel
@@ -1413,7 +1429,7 @@ export default function VendorBillDetailPage() {
                 size="sm"
                 leftIcon={<Save className="h-4 w-4" />}
                 onClick={() => handleSaveEdit()}
-                loading={updateBill.isPending}
+                loading={updateBill.isPending || scans.waiting}
               >
                 Save changes
               </Button>
@@ -1708,6 +1724,21 @@ export default function VendorBillDetailPage() {
                 <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-navy/70">
                   Line items
                 </p>
+                <div className="mb-3 space-y-2">
+                  <BillScanBox
+                    scans={scans}
+                    onAdd={(product) =>
+                      setEditItems((prev) =>
+                        withScanned(prev, product, ({ packSize, ...fresh }) => ({
+                          ...fresh,
+                          packSize: packSize ? String(packSize) : "",
+                          filled: true,
+                        })),
+                      )
+                    }
+                    busy={updateBill.isPending}
+                  />
+                </div>
                 <EditLineItems
                   orderId={bill.purchaseOrder?.id}
                   items={editItems}

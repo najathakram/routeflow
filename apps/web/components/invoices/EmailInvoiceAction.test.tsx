@@ -37,6 +37,14 @@ describe("EmailInvoiceAction", () => {
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 
+  it("W-3600: on a draft it says it issues too; issued and never emailed, it only emails", () => {
+    const props = { lockedLabel: "x", onSend: jest.fn() };
+    const { rerender } = renderWithProviders(<EmailInvoiceAction {...props} draft />);
+    expect(screen.getByRole("button", { name: "Issue and email" })).toBeEnabled();
+    rerender(<EmailInvoiceAction {...props} draft={false} disabled />);
+    expect(screen.getByRole("button", { name: "Email invoice" })).toBeDisabled();
+  });
+
   it("no changes: the no-changes sentence", () => {
     renderWithProviders(
       <EmailInvoiceAction sendState={same} lockedLabel="Sends after delivery" onSend={jest.fn()} />,

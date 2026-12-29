@@ -108,7 +108,7 @@ describe("New supplier bill: Enter in a box (W-3208)", () => {
 
   it("still adds the scanned item on Enter", async () => {
     const dialog = await open();
-    const scan = within(dialog).getByPlaceholderText(/Scan barcode or enter SKU/);
+    const scan = within(dialog).getByLabelText(/Scan barcode or enter SKU/);
     fireEvent.change(scan, { target: { value: "ACME-1" } });
     fireEvent.keyDown(scan, { key: "Enter" });
     await waitFor(() =>

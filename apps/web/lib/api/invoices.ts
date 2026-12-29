@@ -17,7 +17,7 @@ import type {
   ToCollectState,
 } from "@routeflow/types";
 import { API_ERROR_CODES } from "@routeflow/types";
-import type { ProductTotalsPlace } from "@routeflow/pricing";
+import type { ProductLine, ProductTotalsPlace } from "@routeflow/pricing";
 import type { InvoiceSendLock, InvoiceSendState } from "@/lib/invoice-send-state";
 import {
   isAlreadyBilledRunError,
@@ -49,6 +49,7 @@ import { isVoidReasonRequired } from "../void-reason-required";
 import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
+import { isInvoiceStale, sameAsShown, type ShownInvoice } from "../invoice-stale";
 import { priceAdjustmentFailure } from "../price-adjustment-failure";
 import type { AnyPaymentMethod, SelectablePaymentMethod } from "../payment-methods";
 import type {
@@ -75,6 +76,7 @@ import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
+import { dropInvoiceNote } from "@/lib/held-invoice-note";
 import { auditHistoryKey } from "./audit";
 
 /**
@@ -296,6 +298,8 @@ export interface Invoice extends Pick<
   total: number;
   notes?: string;
   internalNotes?: string;
+  /** W-3530: the staff's private note; staff reads only (absent for a customer or driver). */
+  staffNote?: string | null;
   referenceNumber?: string;
   subject?: string;
   terms?: string;
@@ -392,6 +396,20 @@ interface PaginatedResponse<T> {
 /** The cache key of the list read below, shared with callers that reset it. */
 export const invoicesKey = (params?: unknown) => ["invoices", params] as const;
 
+/**
+ * W-3532: the invoice list, for the page and its CSVs. An older API answers 400 to `searchProducts`; ask once more
+ * without it, so the search still works by number, customer and tracking.
+ */
+export async function getInvoiceList<P extends { searchProducts?: boolean }>(params?: P) {
+  try {
+    return await apiClient.get("/invoices", { params });
+  } catch (err) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (!params?.searchProducts || status !== 400) throw err;
+    return apiClient.get("/invoices", { params: { ...params, searchProducts: undefined } });
+  }
+}
+
 export function useInvoices(
   params?: {
     customerId?: string;
@@ -404,6 +422,8 @@ export function useInvoices(
      */
     statuses?: string[];
     search?: string;
+    /** W-3532: `search` also finds invoices by a product on one line; staff only, honoured by the server. */
+    searchProducts?: boolean;
     dateFrom?: string;
     dateTo?: string;
     /** Due-date window (YYYY-MM-DD, inclusive) — the invoices-page due-soon chips. */
@@ -432,7 +452,7 @@ export function useInvoices(
 ) {
   return useQuery<PaginatedResponse<Invoice>>({
     queryKey: invoicesKey(params),
-    queryFn: () => apiClient.get("/invoices", { params }).then((r) => r.data),
+    queryFn: () => getInvoiceList(params).then((r) => r.data),
     ...options,
   });
 }
@@ -454,10 +474,14 @@ export function useInvoiceKpiSummary(today: string) {
   });
 }
 
+const invoiceQuery = (id: string) => ({
+  queryKey: ["invoices", id],
+  queryFn: (): Promise<Invoice> => apiClient.get(`/invoices/${id}`).then((r) => r.data),
+});
+
 export function useInvoice(id: string) {
   return useQuery<Invoice>({
-    queryKey: ["invoices", id],
-    queryFn: () => apiClient.get(`/invoices/${id}`).then((r) => r.data),
+    ...invoiceQuery(id),
     enabled: !!id,
   });
 }
@@ -700,12 +724,53 @@ export function useUpdateInvoiceShipment() {
   });
 }
 
+/** W-3530: the private note, on an invoice of any status. It moves no figure; `expected` is the note this person saw. */
+export function useSaveInvoiceNote() {
+  const qc = useQueryClient();
+  return useMutation<
+    { id: string; staffNote: string | null },
+    Error,
+    { id: string; note: string; expected: string | null }
+  >({
+    meta: { localErrorToast: true }, // the note's own box words every refusal
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.patch(`/invoices/${id}/note`, dto).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      dropInvoiceNote(id);
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", id) });
+    },
+    onError: () => qc.invalidateQueries({ queryKey: ["invoices"] }), // someone else's note: the list shows it too
+  });
+}
+
+// W-3455: a send names the version the person was shown. INVOICE_STALE = nothing went out: the latest is read (the open
+// page shows it), and the send repeats itself, once, only when nothing the person was shown has changed.
+async function sendAsShown<T>(
+  qc: QueryClient,
+  shown: ShownInvoice,
+  send: (expectedUpdatedAt?: string) => Promise<T>,
+  again = false,
+): Promise<T> {
+  try {
+    return await send(shown.updatedAt);
+  } catch (err) {
+    if (!isInvoiceStale(err)) throw err;
+    const latest = await qc.fetchQuery({ ...invoiceQuery(shown.id), staleTime: 0 });
+    if (again || !sameAsShown(shown, latest)) throw err;
+    return sendAsShown(qc, latest, send, true);
+  }
+}
+
 export function useSendInvoice(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, string>({
+  return useMutation<Invoice, Error, ShownInvoice>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: (id) => apiClient.post(`/invoices/${id}/send`).then((r) => r.data),
-    onSuccess: (_, id) => {
+    mutationFn: (shown) =>
+      sendAsShown(qc, shown, (expectedUpdatedAt) =>
+        apiClient.post(`/invoices/${shown.id}/send`, { expectedUpdatedAt }).then((r) => r.data),
+      ),
+    onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },
   });
@@ -740,20 +805,23 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
   return useMutation<
     SendInvoiceEmailResult,
     Error,
-    { id: string; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
+    { shown: ShownInvoice; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ id, email, variant, ccRemove }) =>
-      apiClient
-        .post(`/invoices/${id}/send-email`, {
-          email,
-          variant,
-          // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
-          ...(ccRemove?.length ? { ccRemove } : {}),
-        })
-        .then((r) => r.data),
-    onSuccess: (_, { id }) => {
-      invalidateInvoiceMoney(qc, id);
+    mutationFn: ({ shown, email, variant, ccRemove }) =>
+      sendAsShown(qc, shown, (expectedUpdatedAt) =>
+        apiClient
+          .post(`/invoices/${shown.id}/send-email`, {
+            email,
+            variant,
+            expectedUpdatedAt,
+            // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
+            ...(ccRemove?.length ? { ccRemove } : {}),
+          })
+          .then((r) => r.data),
+      ),
+    onSuccess: (_, { shown }) => {
+      invalidateInvoiceMoney(qc, shown.id);
     },
   });
 }
@@ -1450,6 +1518,9 @@ export type InvoiceSettings = InvoiceSettingsDto;
 export type InvoiceSettingsUpdate = Partial<InvoiceSettings> & {
   productTotalsOn?: ProductTotalsPlace;
   productTotalsOff?: ProductTotalsPlace;
+  /** W-2719: lines with the products to add, and names of products to take off. */
+  productLinesOn?: ProductLine[];
+  productLinesOff?: string[];
 };
 
 export function useInvoiceSettings() {
@@ -1459,9 +1530,13 @@ export function useInvoiceSettings() {
   });
 }
 
-export function useUpdateInvoiceSettings() {
+export function useUpdateInvoiceSettings(meta?: { localErrorToast: (err: unknown) => boolean }) {
   const qc = useQueryClient();
-  return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate>({
+  return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate, ProductLine[] | undefined>({
+    meta,
+    // W-2719: what is saved just before an add, so that its Undo leaves what somebody else had added
+    onMutate: async ({ productLinesOn }) =>
+      productLinesOn && (await apiClient.get("/settings/invoice")).data.productLines,
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
     onSuccess: (saved) => {
       qc.setQueryData(["invoice-settings"], saved); // the saved values show even if the re-read below fails
