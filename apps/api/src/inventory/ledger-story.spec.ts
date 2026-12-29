@@ -58,7 +58,6 @@ class Book {
       reference: null,
       notes: null,
       reasonNote: null,
-      stockAfter: this.stock,
       avgCostAfter: this.avg,
       createdAt,
       effectiveAt: day == null || day === this.day ? createdAt : new Date(START + day * DAY),

@@ -14,7 +14,8 @@ type Decision =
   | "refused: reversePoReceipts throws RECEIVED_BEFORE_PACK first"
   | "not stored: typed by the caller, in today's pieces"
   | "not stored: worked out from the live line, in today's pieces"
-  | "not stored: the remainder, already in today's pieces";
+  | "not stored: the remainder, already in today's pieces"
+  | "not stored: an undone receipt's other half, only while the average is read";
 
 const DECISIONS: Record<string, Decision> = {
   "vendor-bills/vendor-bills.service.ts | quantity: new Prisma.Decimal(original.quantity).negated(),":
