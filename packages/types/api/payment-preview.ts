@@ -46,6 +46,8 @@ export interface PaymentPreviewUnsent {
   invoiceId: string;
   invoiceNumber: string;
   balance: number;
+  /** W-3459: the version `balance` was read from; "Mark sent and pay" sends it. */
+  updatedAt?: string;
 }
 
 /** A plan that cannot be made (a pin over its balance, ...): shown on that invoice's row. */

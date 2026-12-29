@@ -54,7 +54,7 @@ export function EmailInvoiceAction({
   /** W-1870 V8: no email on record: never the primary, and the line says what to do. */
   noEmail?: boolean;
 }) {
-  const [asking, setAsking] = React.useState(false);
+  const [asking, setAsking] = React.useState<typeof onSend | null>(null); // W-3455: the send as the dialog opened
   const copy = invoiceResendCopy(sendState);
   const cc = ccShownFor(ccRecipients, to);
   const asksFirst = Boolean(copy.confirm) || cc.length > 0;
@@ -85,7 +85,7 @@ export function EmailInvoiceAction({
         size="sm"
         variant={copy.confirm || !primary ? "secondary" : "primary"}
         leftIcon={<Send className="h-3.5 w-3.5" />}
-        onClick={() => (asksFirst ? setAsking(true) : onSend())}
+        onClick={() => (asksFirst ? setAsking(() => onSend) : onSend())}
         loading={loading}
         disabled={ccPending || ccFailed}
       >
@@ -106,11 +106,11 @@ export function EmailInvoiceAction({
       )}
       {cc.length > 0 && (
         <SendInvoiceDialog
-          open={asking}
-          onClose={() => setAsking(false)}
+          open={asking !== null}
+          onClose={() => setAsking(null)}
           onSend={(ccRemove) => {
-            setAsking(false);
-            onSend(ccRemove);
+            setAsking(null);
+            asking?.(ccRemove);
           }}
           title={copy.action}
           intro={copy.confirm ?? (to ? `Email the invoice to ${to}.` : "Email the invoice.")}
@@ -121,11 +121,11 @@ export function EmailInvoiceAction({
       )}
       {copy.confirm && cc.length === 0 && (
         <ConfirmDialog
-          open={asking}
-          onClose={() => setAsking(false)}
+          open={asking !== null}
+          onClose={() => setAsking(null)}
           onConfirm={() => {
-            setAsking(false);
-            onSend();
+            setAsking(null);
+            asking?.();
           }}
           title={copy.action}
           description={copy.confirm}

@@ -3120,8 +3120,7 @@ export class InvoicesService {
 
   private async deliverEmail(...args: SendEmailArgs) {
     const [id, overrideEmail, variant, actorId = null, opts] = args;
-    // The cheap pre-read: only what the fast guards and the recipient check need. The document itself is built from the
-    // snapshot below (SA-860), never from this row.
+    // The cheap pre-read, for the fast guards and the recipient only: the document is built from the snapshot below (SA-860).
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
       select: {
@@ -3151,13 +3150,8 @@ export class InvoicesService {
     }
 
     // SA-860: ONE snapshot (taken after the real send-time credits, in a rolled-back dry run on the issuing path) feeds the PDF, the payload and the fingerprint. It replaces the SA-404a pre-check (VOID => 400, no email) and SA-857's A/B bracket.
-    const { snapshot } = await readSendSnapshot(
-      this.prisma,
-      this.creditNotes,
-      id,
-      inv.orderId,
-      this.featureConfig,
-    );
+    const send = [inv.orderId, this.featureConfig, opts?.expectedUpdatedAt] as const;
+    const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, ...send);
     const { stage, fingerprint } = await fingerprintOfSnapshot(
       this.featureConfig,
       this.prisma.getTenantId(),

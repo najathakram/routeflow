@@ -49,6 +49,7 @@ import { isVoidReasonRequired } from "../void-reason-required";
 import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
+import { isInvoiceStale, sameAsShown, type ShownInvoice } from "../invoice-stale";
 import { priceAdjustmentFailure } from "../price-adjustment-failure";
 import type { AnyPaymentMethod, SelectablePaymentMethod } from "../payment-methods";
 import type {
@@ -454,10 +455,14 @@ export function useInvoiceKpiSummary(today: string) {
   });
 }
 
+const invoiceQuery = (id: string) => ({
+  queryKey: ["invoices", id],
+  queryFn: (): Promise<Invoice> => apiClient.get(`/invoices/${id}`).then((r) => r.data),
+});
+
 export function useInvoice(id: string) {
   return useQuery<Invoice>({
-    queryKey: ["invoices", id],
-    queryFn: () => apiClient.get(`/invoices/${id}`).then((r) => r.data),
+    ...invoiceQuery(id),
     enabled: !!id,
   });
 }
@@ -700,12 +705,33 @@ export function useUpdateInvoiceShipment() {
   });
 }
 
+// W-3455: a send names the version the person was shown. INVOICE_STALE = nothing went out: the latest is read (the open
+// page shows it), and the send repeats itself, once, only when nothing the person was shown has changed.
+async function sendAsShown<T>(
+  qc: QueryClient,
+  shown: ShownInvoice,
+  send: (expectedUpdatedAt?: string) => Promise<T>,
+  again = false,
+): Promise<T> {
+  try {
+    return await send(shown.updatedAt);
+  } catch (err) {
+    if (!isInvoiceStale(err)) throw err;
+    const latest = await qc.fetchQuery({ ...invoiceQuery(shown.id), staleTime: 0 });
+    if (again || !sameAsShown(shown, latest)) throw err;
+    return sendAsShown(qc, latest, send, true);
+  }
+}
+
 export function useSendInvoice(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, string>({
+  return useMutation<Invoice, Error, ShownInvoice>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: (id) => apiClient.post(`/invoices/${id}/send`).then((r) => r.data),
-    onSuccess: (_, id) => {
+    mutationFn: (shown) =>
+      sendAsShown(qc, shown, (expectedUpdatedAt) =>
+        apiClient.post(`/invoices/${shown.id}/send`, { expectedUpdatedAt }).then((r) => r.data),
+      ),
+    onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },
   });
@@ -740,20 +766,23 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
   return useMutation<
     SendInvoiceEmailResult,
     Error,
-    { id: string; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
+    { shown: ShownInvoice; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ id, email, variant, ccRemove }) =>
-      apiClient
-        .post(`/invoices/${id}/send-email`, {
-          email,
-          variant,
-          // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
-          ...(ccRemove?.length ? { ccRemove } : {}),
-        })
-        .then((r) => r.data),
-    onSuccess: (_, { id }) => {
-      invalidateInvoiceMoney(qc, id);
+    mutationFn: ({ shown, email, variant, ccRemove }) =>
+      sendAsShown(qc, shown, (expectedUpdatedAt) =>
+        apiClient
+          .post(`/invoices/${shown.id}/send-email`, {
+            email,
+            variant,
+            expectedUpdatedAt,
+            // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
+            ...(ccRemove?.length ? { ccRemove } : {}),
+          })
+          .then((r) => r.data),
+      ),
+    onSuccess: (_, { shown }) => {
+      invalidateInvoiceMoney(qc, shown.id);
     },
   });
 }

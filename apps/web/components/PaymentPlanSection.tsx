@@ -13,6 +13,7 @@ import { apiErrorCodeOf } from "@/lib/api/billing";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { useToast, type ToastData } from "@routeflow/ui/web";
 import { useSendInvoice } from "@/lib/api/invoices";
+import { SEND_STOPPED_TOAST, isInvoiceStale } from "@/lib/invoice-stale";
 import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
 import { markSentErrorText } from "@/lib/order-error-text";
 import { PaymentPlanTable } from "@/components/PaymentPlanTable";
@@ -102,31 +103,52 @@ export function usePaymentPlanForm({
   toastRef.current = toast;
   const sendInvoice = useSendInvoice({ localErrorToast: true });
   const [markErrors, setMarkErrors] = React.useState<Record<string, string>>({});
-  const marked = React.useRef<{ id: string; number: string; balance: number }[]>([]);
+  const marked = React.useRef<{ id: string; number: string; balance: number; stopped?: true }[]>(
+    [],
+  );
+  /** A stopped one only once the plan has it as a row: sent by this window's own lost answer, or by somebody else. */
+  const markedNow = () =>
+    marked.current.filter(
+      (m) => !m.stopped || planRef.current?.rows.some((r) => r.invoiceId === m.id),
+    );
   const saved = React.useRef(false);
   const [tapped, setTapped] = React.useState<Record<string, true>>({});
   const planRef = React.useRef(plan);
   planRef.current = plan;
   const focusRef = React.useRef<HTMLDivElement>(null);
-  const markSent = (u: { invoiceId: string; invoiceNumber: string; balance: number }) => {
+  const markSent = (u: NonNullable<PaymentPreviewPlan["unsent"]>[number]) => {
     setTapped((t) => ({ ...t, [u.invoiceId]: true })); // one tap: the button is gone until a refusal
-    sendInvoice.mutate(u.invoiceId, {
+    const { updatedAt, balance: balanceDue } = u;
+    const shown = { id: u.invoiceId, customerId, updatedAt, balanceDue };
+    const mark = (stopped?: true) => {
+      const others = marked.current.filter((m) => m.id !== u.invoiceId);
+      const { invoiceId: id, invoiceNumber: number, balance } = u;
+      marked.current = [...others, { id, number, balance, stopped }];
+    };
+    sendInvoice.mutate(shown, {
       onSuccess: () => {
-        marked.current.push({ id: u.invoiceId, number: u.invoiceNumber, balance: u.balance });
+        mark();
         setMarkErrors((m) => ({ ...m, [u.invoiceId]: "" }));
         // The money goes to the tapped invoice first: the request's `firstInvoiceId` (the server plans the rest).
         setFocus(u.invoiceId);
         void preview.refetch().then(() => focusRef.current?.focus());
       },
       onError: (e) => {
+        const stale = isInvoiceStale(e);
         setTapped((t) => {
           const { [u.invoiceId]: _gone, ...rest } = t;
           return rest;
         });
         setMarkErrors((m) => ({
           ...m,
-          [u.invoiceId]: ownedErrorLine(e, () => markSentErrorText(e)) ?? "",
+          [u.invoiceId]: (!stale && ownedErrorLine(e, () => markSentErrorText(e))) || "",
         }));
+        if (!stale) return;
+        const title = SEND_STOPPED_TOAST.title.replace("This invoice", u.invoiceNumber);
+        toast({ ...SEND_STOPPED_TOAST, title });
+        mark(true);
+        setFocus(u.invoiceId);
+        void preview.refetch();
       },
     });
   };
@@ -134,11 +156,11 @@ export function usePaymentPlanForm({
   const finishMarked = () => {
     setFocus(null); // the narrowed scope ends with the save: the other unsent drafts show again
     saved.current = true;
-    return marked.current;
+    return markedNow();
   };
   React.useEffect(
     () => () => {
-      const m = marked.current;
+      const m = markedNow();
       if (saved.current || !m.length) return;
       // Credit auto-apply may have paid part of it on send: the plan's balance is the real figure.
       const line = (x: { number: string; balance: number }) => {

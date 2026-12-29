@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { AUDIT_SUPPORT_ACTOR_NAME } from "./audit-event-registry";
 import { auditReadableActions } from "./audit-history-fields";
 import { stockAdjustedEvent } from "../inventory/stock-audit";
+import { STOCK_MARK } from "../inventory/stock-mark";
 import { Prisma } from "@prisma/client";
 import { decodeAuditCursor, encodeAuditCursor, readAuditHistory } from "./audit-history-query";
 
@@ -309,6 +310,22 @@ describe("a product's ledger line and its stock.adjusted row", () => {
       ev.reason,
     ]);
     expect(entries[0].before).toEqual({ stock: 100 });
+  });
+
+  it("W-3429: a marked note is the reason of its line, an ordinary note stays out", async () => {
+    const line = async (notes: string | null) => {
+      const h = dbWith([]);
+      const row = { ...move, reason: null, reasonNote: null, notes };
+      (h.db as any).stockMovement.findMany = jest.fn(async (q: any) =>
+        // as Prisma answers: only what was asked for
+        [Object.fromEntries(Object.entries(row).filter(([k]) => q.select[k]))],
+      );
+      return (await read(h.db)).entries[0].reason;
+    };
+    const words = `${STOCK_MARK}these 3 were already back since Dec 28`;
+    expect(await line(words)).toBe(words); // wrong: null
+    expect(await line("Counted twice")).toBeNull();
+    expect(await line(null)).toBeNull();
   });
 
   it("with no audit row (an older movement) names the ledger's user", async () => {

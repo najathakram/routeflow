@@ -143,7 +143,12 @@ export async function planPayment(
     // W-2158: post-delivery drafts, from the same read; shown so the office can mark them sent, never allocated
     unsent: owed
       .filter((r) => r.kind === "DELIVERED_NOT_INVOICED" && (!scope || scope.has(r.invoiceId)))
-      .map((r) => ({ invoiceId: r.invoiceId, invoiceNumber: r.invoiceNumber, balance: r.balance })),
+      .map((r) => ({
+        invoiceId: r.invoiceId,
+        invoiceNumber: r.invoiceNumber,
+        balance: r.balance,
+        updatedAt: day(r.updatedAt) ?? undefined,
+      })),
     // W-1491 P3: other drafts of the customer (not post-delivery), from the same read; the match marks the customer
     drafts: owed
       .filter((r) => r.kind === "OTHER_DRAFT" && (!scope || scope.has(r.invoiceId)))

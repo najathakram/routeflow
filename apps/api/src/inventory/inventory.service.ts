@@ -90,6 +90,7 @@ import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
 import { writeStockAdjusted, writeStockCounted } from "./stock-audit";
+import { NOT_MARKED } from "./stock-mark";
 import { auditIdentity } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
@@ -573,15 +574,10 @@ export class InventoryService {
 
         // A backdated purchase can change the average every later row implies. Later snapshots stay
         // as written (SA-136 §4); the replay appends one dated COST_BASIS correction if needed.
-        const newer = await tx.stockMovement.count({
-          where: { productId: dto.productId, effectiveAt: { gt: effectiveDate } },
+        await this.replayAfterBackdated(tx, dto.productId, effectiveDate, {
+          trigger: `PURCHASE:${movement.id}`,
+          performedById,
         });
-        if (newer > 0) {
-          await this.recomputeProductInTx(tx, dto.productId, {
-            trigger: `PURCHASE:${movement.id}`,
-            performedById,
-          });
-        }
 
         const saved = { ...movement, sizeChanged };
         if (key && this.idempotency) {
@@ -593,6 +589,25 @@ export class InventoryService {
 
     if (!result.replayed) this.fireStockAlerts([dto.productId]);
     return result;
+  }
+
+  /**
+   * An entry with a past date: the average is worked out again when a later row exists. A gap in the ledger refuses the
+   * entry, but not when only marked rows are later (W-3429): the person made none of them.
+   */
+  private async replayAfterBackdated(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    effectiveDate: Date,
+    opts: { trigger: string; performedById: string },
+  ): Promise<void> {
+    const later = { productId, effectiveAt: { gt: effectiveDate } };
+    if ((await tx.stockMovement.count({ where: later })) === 0) return;
+    const ordinary = await tx.stockMovement.count({ where: { ...later, ...NOT_MARKED } });
+    await this.recomputeProductInTx(tx, productId, {
+      ...opts,
+      ...(ordinary === 0 ? { throwOnGap: false } : {}),
+    });
   }
 
   /**
@@ -702,15 +717,10 @@ export class InventoryService {
         }
 
         // Backdated adjustment: the replay appends a dated correction if the average moved (§4)
-        const newer = await tx.stockMovement.count({
-          where: { productId: dto.productId, effectiveAt: { gt: effectiveDate } },
+        await this.replayAfterBackdated(tx, dto.productId, effectiveDate, {
+          trigger: `ADJUSTMENT:${movement.id}`,
+          performedById,
         });
-        if (newer > 0) {
-          await this.recomputeProductInTx(tx, dto.productId, {
-            trigger: `ADJUSTMENT:${movement.id}`,
-            performedById,
-          });
-        }
 
         if (key && this.idempotency) {
           // the same tx as the movement: the row and its key commit or roll back together (R1)
@@ -843,15 +853,10 @@ export class InventoryService {
 
         // Backdated count: replay the product's average from that date (same rule as recordAdjustment)
         if (line) {
-          const newer = await tx.stockMovement.count({
-            where: { productId, effectiveAt: { gt: effectiveDate } },
+          await this.replayAfterBackdated(tx, productId, effectiveDate, {
+            trigger: `PRODUCT_COUNT:${line.movementId}`,
+            performedById,
           });
-          if (newer > 0) {
-            await this.recomputeProductInTx(tx, productId, {
-              trigger: `PRODUCT_COUNT:${line.movementId}`,
-              performedById,
-            });
-          }
         }
 
         const saved = {

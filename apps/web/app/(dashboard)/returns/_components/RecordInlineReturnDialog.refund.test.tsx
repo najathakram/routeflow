@@ -146,20 +146,20 @@ describe("choice block visibility", () => {
     expect(screen.getByText("How should the money go back to the customer?")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Store credit" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Refund $12.40" })).not.toBeChecked();
-    expect(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i)).toBeInTheDocument();
+    expect(confirmBtn(/^take back items and give \$[\d.]+ credit$/i)).toBeInTheDocument();
   });
 
   it("not fully paid: no choice block, today's dialog exactly", async () => {
     await toQuote(quote({ canRefund: false, paidInFull: false }));
     expect(screen.queryByText(/refund the money/i)).toBeNull();
     expect(screen.queryByRole("radio", { name: /store credit/i })).toBeNull();
-    expect(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i)).toBeInTheDocument();
+    expect(confirmBtn(/^take back items and give \$[\d.]+ credit$/i)).toBeInTheDocument();
   });
 
   it("customer-detail entry (no allowRefund): no choice block even when canRefund", async () => {
     await toQuote(quote(), { allowRefund: false, orderId: "order-1" });
     expect(screen.queryByText(/refund the money/i)).toBeNull();
-    expect(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i)).toBeInTheDocument();
+    expect(confirmBtn(/^take back items and give \$[\d.]+ credit$/i)).toBeInTheDocument();
   });
 
   it("walk-in: no one-option radio; one sentence, Refund by, and the button (mm-ux #3748 fix 1)", async () => {
@@ -179,21 +179,29 @@ describe("choice block visibility", () => {
 
   it("W21b: the quote note follows the choice (credit note vs refund; no choice block = unchanged)", async () => {
     await toQuote(quote());
-    expect(screen.getByText(/is given as store credit for/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/it first pays what is still open on this sale and no payment covers yet/i),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Refund $12.40" }));
-    expect(screen.queryByText(/store credit for/i)).toBeNull();
+    expect(screen.queryByText(/it first pays/i)).toBeNull();
     // Refund: the hand-back line says it once (no second "goes back" sentence)
     expect(screen.getByText("Hand $12.40 back to the customer.")).toBeInTheDocument();
     expect(screen.queryByText(/goes back to the customer/i)).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Store credit" }));
-    expect(screen.getByText(/is given as store credit for/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/it first pays what is still open on this sale and no payment covers yet/i),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/hand \$12\.40 back/i)).toBeNull();
   });
 
   it("W-712: the note and button name the real amount and where it goes (credit vs refund)", async () => {
     await toQuote(quote());
-    expect(screen.getByText("$12.40 is given as store credit for Acme Foods.")).toBeInTheDocument();
-    expect(confirmBtn(/^take back items and give \$12\.40 store credit$/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "$12.40 credit for Acme Foods. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.",
+      ),
+    ).toBeInTheDocument();
+    expect(confirmBtn(/^take back items and give \$12\.40 credit$/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Refund $12.40" }));
     expect(screen.getByText("Hand $12.40 back to the customer.")).toBeInTheDocument();
     expect(confirmBtn(/^take back items and refund \$12\.40$/i)).toBeInTheDocument();
@@ -202,12 +210,14 @@ describe("choice block visibility", () => {
 
   it("W21b: with no choice block the credit line is today's", async () => {
     await toQuote(quote({ canRefund: false, paidInFull: false }));
-    expect(screen.getByText(/is given as store credit for/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/it first pays what is still open on this sale and no payment covers yet/i),
+    ).toBeInTheDocument();
   });
 
   it("W21b: walk-in (Refund preselected) never shows a credit line", async () => {
     await toQuote(quote({ customerIsWalkIn: true }));
-    expect(screen.queryByText(/store credit for/i)).toBeNull();
+    expect(screen.queryByText(/it first pays/i)).toBeNull();
     expect(screen.queryByText(/credit (note|memo)/i)).toBeNull();
   });
 
@@ -360,7 +370,7 @@ describe("refund flow", () => {
 
   it("store credit with the block sends resolution STORE_CREDIT and never refunds", async () => {
     const { onRecorded } = await toQuote(quote());
-    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i));
+    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     expect(captureMutate.mock.calls[0][0].resolution).toBe("STORE_CREDIT");
     captureOk({ ...RECORD, creditNoteId: "cn-1" });
@@ -374,7 +384,7 @@ describe("refund flow", () => {
 
   it("the Return recorded screen's links are 44 px rows below lg (return number, credit note, View order)", async () => {
     await toQuote(quote());
-    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i));
+    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     captureOk({ ...RECORD, creditNoteId: "cn-1" });
     await screen.findByText(/return recorded/i);
@@ -385,7 +395,7 @@ describe("refund flow", () => {
 
   it("hidden block: capture request carries no resolution field (today's payload)", async () => {
     const { onRecorded } = await toQuote(quote({ canRefund: false }));
-    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i));
+    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     expect("resolution" in captureMutate.mock.calls[0][0]).toBe(false);
     // a not-fully-paid sale is credited too: the caller still learns it was store credit, and how much
@@ -826,7 +836,7 @@ describe("refund flow", () => {
 
   it("store credit: the receipt credit uses the server's refundAmount when present", async () => {
     const { onRecorded } = await toQuote(quote());
-    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i));
+    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     captureOk({ ...RECORD, creditNoteId: "cn-1", refundAmount: "11.9000" });
     await waitFor(() => expect(onRecorded).toHaveBeenCalled());
@@ -880,7 +890,7 @@ describe("refund flow", () => {
     await refundFlow();
     quotePending = true;
     fireEvent.click(screen.getByRole("radio", { name: "Store credit" }));
-    expect(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i)).toBeDisabled();
+    expect(confirmBtn(/^take back items and give \$[\d.]+ credit$/i)).toBeDisabled();
   });
 
   it("RETURN_ALREADY_RESOLVED after a retry says to check before handing anything over", async () => {
@@ -1111,7 +1121,7 @@ describe("refund flow", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Store credit" })).toBeChecked();
     expect(screen.getByRole("radio", { name: /^refund/i })).toBeDisabled();
-    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ store credit$/i));
+    fireEvent.click(confirmBtn(/^take back items and give \$[\d.]+ credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     expect(captureMutate.mock.calls[0][0].resolution).toBe("STORE_CREDIT");
   });
@@ -1196,23 +1206,31 @@ describe("RecordInlineReturnDialog — phone tap targets on the money path (W-89
 });
 
 describe("W-712 credit words per host (SA-929)", () => {
-  it("Returns page / order detail: neutral store-credit line, no 'next order' next to the apply-to choice", async () => {
+  it("order and invoice door: the credit pays this sale first, also when the goods' own invoice is paid", async () => {
     await toQuote(quote());
-    expect(screen.getByText("$12.40 is given as store credit for Acme Foods.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "$12.40 credit for Acme Foods. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/next order/i)).toBeNull();
   });
 
-  it("counter (settled sale): the credit is for the next order", async () => {
+  it("counter: a sale can be open there too, so the same words", async () => {
     await toQuote(quote(), { sourceOrderId: "order-1" });
     expect(
-      screen.getByText("$12.40 is given as store credit for Acme Foods, to use on the next order."),
+      screen.getByText(
+        "$12.40 credit for Acme Foods. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.",
+      ),
     ).toBeInTheDocument();
   });
 
   it("names ending in s need no possessive", async () => {
     await toQuote(quote(), { customerName: "Acme Foods Inc" });
     expect(
-      screen.getByText("$12.40 is given as store credit for Acme Foods Inc."),
+      screen.getByText(
+        "$12.40 credit for Acme Foods Inc. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -1255,7 +1273,8 @@ describe("W-712 credit words per host (SA-929)", () => {
 
   it("mm-ux 93.8%: the named case's credit sentence sits with the radio, not under the Total", async () => {
     await toQuote(quote());
-    const sentence = "$12.40 is given as store credit for Acme Foods.";
+    const sentence =
+      "$12.40 credit for Acme Foods. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.";
     const choice = screen.getByRole("group", { name: REFUND_COPY.heading });
     expect(within(choice).getByText(sentence)).toBeInTheDocument();
     const total = screen.getByText("Total").closest("div.rounded-lg") as HTMLElement;
@@ -1337,7 +1356,7 @@ describe("SA-929: the words after submit come from the server's answer", () => {
 
   it("a store-credit answer reads 'given as store credit' with the server's figure", async () => {
     const { onRecorded } = await toQuote(quote());
-    fireEvent.click(confirmBtn(/^take back items and give \$12\.40 store credit$/i));
+    fireEvent.click(confirmBtn(/^take back items and give \$12\.40 credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     captureOk({
       ...RECORD,
@@ -1354,7 +1373,7 @@ describe("SA-929: the words after submit come from the server's answer", () => {
 
   it("a capture the server already refunded is worded as a refund, not as the client's store-credit choice", async () => {
     const { onRecorded } = await toQuote(quote());
-    fireEvent.click(confirmBtn(/^take back items and give \$12\.40 store credit$/i));
+    fireEvent.click(confirmBtn(/^take back items and give \$12\.40 credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     captureOk({
       ...RECORD,

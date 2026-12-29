@@ -5,21 +5,36 @@ import {
   RECURRING_INVOICES_CRON,
   calcNextRunAt,
   firstTickAtOrAfter,
+  lastTickAtOrBefore,
   resumeSchedulesOnRestore,
 } from "./recurring-schedule";
 
 /**
  * F-05 (SA-290, SA-308): a customer RESTORE ends a pause, but only cycles the removal actually skipped are skipped.
- * A template is advanced iff a billing tick T fell INSIDE the removal: max(nextRunAt, deletedAt) <= T <= now, with T
- * from the cron's OWN schedule (RECURRING_INVOICES_CRON). Otherwise nextRunAt is untouched and the cron bills it.
+ * A template is advanced iff the last billing tick T fell INSIDE the removal (deletedAt <= T <= now, T from the cron's OWN
+ * schedule, RECURRING_INVOICES_CRON) and it was due by the business's day at T (W-3063). Otherwise nextRunAt is untouched and the cron bills it.
  */
 describe("firstTickAtOrAfter: the cron's own schedule", () => {
-  it("is the next local midnight, and a tick exactly at t is 'at'", () => {
+  it("is the next 00:00 or 10:00, and a tick exactly at t is 'at'", () => {
     expect(firstTickAtOrAfter(new Date(2026, 8, 25, 9, 0, 0))).toEqual(
+      new Date(2026, 8, 25, 10, 0, 0),
+    );
+    expect(firstTickAtOrAfter(new Date(2026, 8, 25, 10, 0, 1))).toEqual(
       new Date(2026, 8, 26, 0, 0, 0),
     );
     expect(firstTickAtOrAfter(new Date(2026, 8, 26, 0, 0, 0))).toEqual(
       new Date(2026, 8, 26, 0, 0, 0),
+    );
+  });
+
+  it.each([
+    ["before 10:00", [9, 59, 59], [25, 0]],
+    ["exactly 10:00", [10, 0, 0], [25, 10]],
+    ["the evening", [23, 59, 59], [25, 10]],
+    ["exactly midnight", [0, 0, 0], [25, 0]],
+  ])("W-3063: the last tick at %s", (_name, [h, m, s], [day, hour]) => {
+    expect(lastTickAtOrBefore(new Date(2026, 8, 25, h, m, s))).toEqual(
+      new Date(2026, 8, day, hour),
     );
   });
 });
@@ -44,6 +59,7 @@ describe("resumeSchedulesOnRestore", () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
+      tenantConfig: { findUnique: jest.fn().mockResolvedValue({ timezone: "UTC" }) },
     };
   });
   const customer = (deletedAt: Date | null) => ({ id: "c1", tenantId: "t1", deletedAt });
@@ -52,12 +68,12 @@ describe("resumeSchedulesOnRestore", () => {
     return resumeSchedulesOnRestore(tx, customer(deletedAt), actor, now);
   };
 
-  it("selects only ACTIVE templates of THIS customer that are due (nextRunAt <= now: the cron's own rule)", async () => {
+  it("selects only ACTIVE templates of THIS customer that are due (nextRunAt <= the business's day at the last tick: the cron's own rule)", async () => {
     await run([], at(24, 10));
     expect(tx.recurringInvoice.findMany.mock.calls[0][0].where).toEqual({
       customerId: "c1",
       isActive: true,
-      nextRunAt: { lte: now },
+      nextRunAt: { lte: new Date("2026-09-25T00:00:00Z") },
     });
   });
 
@@ -172,15 +188,14 @@ describe("structure: the restore hand-off and the cron's own schedule", () => {
     expect(calls(method!.body!, sf, "resumeSchedulesOnRestore")).toHaveLength(1);
   });
 
-  it("the cron and the restore share ONE schedule definition: the same CronExpression member, never a re-typed expression", () => {
+  it("the cron and the restore share ONE schedule definition: the same text in both places", () => {
     const svc = read("recurring-invoices/recurring-invoices.service.ts");
     expect(svc).toMatch(
-      /@LeaderCron\(\s*CronExpression\.EVERY_DAY_AT_MIDNIGHT,\s*"recurring-invoices\.generateDueRecurringInvoices"/,
+      /@LeaderCron\(\s*"0 0,10 \* \* \*",\s*"recurring-invoices\.generateDueRecurringInvoices"/,
     );
     const sched = read("recurring-invoices/recurring-schedule.ts");
-    expect(sched).toMatch(/RECURRING_INVOICES_CRON = CronExpression\.EVERY_DAY_AT_MIDNIGHT;/);
     expect(sched).toMatch(/new CronTime\(RECURRING_INVOICES_CRON\)/);
-    expect(RECURRING_INVOICES_CRON).toBe("0 0 * * *");
+    expect(RECURRING_INVOICES_CRON).toBe("0 0,10 * * *");
   });
 });
 

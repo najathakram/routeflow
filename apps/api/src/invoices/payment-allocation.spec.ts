@@ -100,6 +100,7 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
           depositPercent: null,
           depositDueDate: null,
           expectedPaymentMethod: null,
+          updatedAt: new Date("2026-10-02T00:00:00.000Z"),
         }));
     });
     // the by-id reads: the lock helper's and the planner's createdAt + payments read
@@ -132,7 +133,14 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
         orderStatus: "PENDING",
       };
       const res: any = await preview({ totalAmount: 230 });
-      expect(res.unsent).toEqual([{ invoiceId: "inv-draft", invoiceNumber: "INV-9", balance: 80 }]);
+      expect(res.unsent).toEqual([
+        {
+          invoiceId: "inv-draft",
+          invoiceNumber: "INV-9",
+          balance: 80,
+          updatedAt: "2026-10-02T00:00:00.000Z", // W-3459
+        },
+      ]);
       expect(res.rows.map((r: any) => r.invoiceId)).toEqual(["inv-old", "inv-new"]);
       expect(res).toMatchObject({ allocated: 150, excess: 80 });
     });
