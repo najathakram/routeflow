@@ -53,6 +53,8 @@ describe("OrderTemplatesService generation replay (B1054)", () => {
     items: [{ productId: "p1", qty: 3, notes: null }],
   };
   const DAY_START = new Date("2026-01-15T00:00:00.000Z");
+  // W-3534: only an order dated this day counts as this day's
+  const MADE_FOR_DAY = { createdAt: { gte: DAY_START }, requestedDeliveryDate: DAY_START };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -155,7 +157,7 @@ describe("OrderTemplatesService generation replay (B1054)", () => {
     expect(prisma.order.findFirst.mock.calls[1][0].where).toEqual({
       templateId: "t1",
       status: { not: "CANCELLED" },
-      createdAt: { gte: DAY_START },
+      ...MADE_FOR_DAY,
     });
     expect(prisma.order.create).not.toHaveBeenCalled(); // no second order...
     expect(decrement).not.toHaveBeenCalled(); // ...and no second stock decrement
@@ -227,7 +229,7 @@ describe("OrderTemplatesService generation replay (B1054)", () => {
 
     expect(prisma.order.findFirst.mock.calls[0][0].where).toEqual({
       templateId: "t1",
-      createdAt: { gte: DAY_START },
+      ...MADE_FOR_DAY,
     });
     expect(prisma.order.create).not.toHaveBeenCalled(); // no new order on live tenants' recurring flow
     expect(log).toHaveBeenCalledWith(expect.stringContaining("0 created, 1 skipped"));

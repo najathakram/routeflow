@@ -90,7 +90,7 @@ const LEADER_CRON = /@LeaderCron\(/g;
 // Multi-line tolerant: prettier wraps a long site across lines and adds a trailing comma
 // (`recurring-invoices.generateDueRecurringInvoices`), so whitespace spans and the `,?` matter.
 const LEADER_CRON_SITE =
-  /@LeaderCron\(\s*(?:"[^"]*"|CronExpression\.[A-Z_]+)\s*,\s*"([^"]+)"\s*,?\s*\)/g;
+  /@LeaderCron\(\s*(?:"[^"]*"|CronExpression\.[A-Z_]+)\s*,\s*"([^"]+)"\s*(?:,\s*\{ timeZone: "UTC" \}\s*)?,?\s*\)/g;
 
 function countMatches(text: string, re: RegExp): number {
   return text.match(new RegExp(re.source, "g"))?.length ?? 0;
