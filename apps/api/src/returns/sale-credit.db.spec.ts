@@ -20,6 +20,7 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { IdempotencyService } from "../common/idempotency.service";
 import { EncryptionService } from "../common/encryption.service";
 import { SystemConfigService } from "../system-config/system-config.service";
+import { returnCashPaid } from "../refunds/refund-reader";
 import { recordRefund } from "../refunds/refund-writer";
 import { orderStockReference } from "../orders/order-stock";
 import {
@@ -851,6 +852,8 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
       /** One press that gave what cash the sale had left, and the rest as credit: the row names its sale (W-3198). */
       const inBoth = (s: Shop, id: string, cash: number) =>
         inTenant(s, () => inline.storeCreditInstead(id, userOf(s), cash));
+      /** What the return's page and its slip call cash. */
+      const cashPaid = (s: Shop, id: string) => returnCashPaid(prisma, s.tenantId, id);
       const cashRows = async (s: Shop) =>
         (
           await prisma.customerRefund.findMany({
@@ -871,6 +874,7 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
         const { id, ...memo } = await memoOf(ten);
         expect(memo).toEqual({ amount: 12, used: 5 });
         expect(await cashRows(s)).toEqual([{ amount: 5, memo: id, sale: o.orderId }]);
+        expect(await cashPaid(s, ten)).toBe(5);
 
         await paid(s, o.invoiceId, 3); // 3.00 of the card money was cash after all
         await prisma.invoicePayment.updateMany({
@@ -882,6 +886,22 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
         expect(err.getResponse()).toMatchObject({ cashLeft: 3 });
         await inBoth(s, five, 3);
         expect((await cashRows(s)).map((r) => r.amount)).toEqual([3, 5]); // 8.00 taken, 8.00 given
+      }, 60_000);
+
+      it("15.00 of the 20.00 given in cash is billed: the return is 12.00 of credit, and no cash", async () => {
+        const s = await shop();
+        const o = await sale(s, [{ delivered: 40, billed: 36 }]);
+        await paid(s, o.invoiceId, 15);
+        await paid(s, o.invoiceId, 57, "CREDIT_CARD");
+        const ten = await back(s, o.orderId, [[o.products[0], 10]], "REFUND");
+        await inBoth(s, ten, 15);
+        expect(await cashPaid(s, ten)).toBe(15);
+        const thirty = await back(s, o.orderId, [[o.products[0], 30]]);
+        const done = await pressed(s, thirty);
+        expect(done.cashInvoice.amount).toBe(15);
+        expect(await memoOf(ten)).toMatchObject({ amount: 12, used: 0 });
+        expect(await cashPaid(s, ten)).toBe(0); // or the slip says 15.00 in cash and -3.00 of credit
+        expect(await balance(s)).toBe(3); // 30 kept: 60.00, less 72.00 paid, plus the 15.00
       }, 60_000);
 
       it("one undo, two pay-outs: 20.00 is billed and leaves its sale, 5.00 moves to the new memo and stays", async () => {
@@ -902,6 +922,7 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
           { amount: 5, memo: id, sale: o.orderId },
           { amount: 20, memo: expect.any(String), sale: null },
         ]);
+        expect([await cashPaid(s, first), await cashPaid(s, second)]).toEqual([5, 0]);
         expect(await balance(s)).toBe(13); // 20 kept: 40.00, less 52.00 paid, plus the 25.00
       }, 60_000);
 

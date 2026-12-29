@@ -116,11 +116,16 @@ export async function paidPayoutsOfNotes(
 export const returnCashKey = (returnId: string, orderId = ""): string =>
   `return-cash:${returnId}:${orderId}`;
 
-/** W-3198: the cash paid out of a return's own memo in the refund's press; 0 when none was. */
+/** W-3198: the cash paid out of a return's own memo in the refund's press; 0 when none was, or an undo billed it (then the row names no sale). */
 export const returnCashPaid = async (db: any, tenantId: string, returnId: string) =>
   payoutTotal(
     await db.customerRefund.findMany({
-      where: { tenantId, status: "PAID", idempotencyKey: { startsWith: returnCashKey(returnId) } },
+      where: {
+        tenantId,
+        status: "PAID",
+        orderId: { not: null },
+        idempotencyKey: { startsWith: returnCashKey(returnId) },
+      },
       select: { amount: true },
     }),
   );

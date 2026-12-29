@@ -508,12 +508,12 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       expect(sheet.getByText("The $708.00 credit is taken back.")).toBeInTheDocument();
       expect(
         sheet.getByText(
-          /^\$12\.00 was paid out in cash for goods that aren't back\. Undo puts \$12\.00 back/,
+          /^\$12\.00 was paid out in cash for goods that aren't back\. Undo puts \$12\.00 on a new invoice\./,
         ),
       ).toBeInTheDocument();
     });
 
-    it("a new credit memo comes with it: the balance sentence says both", async () => {
+    it("the others' memos change too: this sentence says only the bill, their own lines say the rest", async () => {
       const older = {
         invoiceId: "inv-10",
         invoiceNumber: "INV-10",
@@ -521,26 +521,25 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
         dueDate: null,
         opensAgain: true,
       };
+      // one undo, two pay-outs: CM-13's cash is billed, CM-12 only gets smaller
       const memosReplaced = [
-        { from: { number: "CM-12", amount: 12 }, to: { number: "CM-15", amount: 4 } },
+        { from: { number: "CM-13", amount: 20 }, to: null },
+        { from: { number: "CM-12", amount: 20 }, to: { number: "CM-15", amount: 12 } },
       ];
-      const paidOut = { ...cash, amount: 12, ofOthers: 12 };
+      const paidOut = { ...cash, amount: 20, ofOthers: 20 };
       mockPreview = { ...mockPreview, memosReplaced, cash: paidOut };
       const view = openSheet();
       expect(
-        await screen.findByText(
-          /Undo puts \$12\.00 on a new invoice and gives a new credit memo of \$4\.00\. Voiding that/,
-        ),
+        await screen.findByText(/Undo puts \$20\.00 on a new invoice\. Voiding that/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Credit memo CM-12 of $20.00 is replaced by one of $12.00."),
       ).toBeInTheDocument();
       expect(screen.queryByText(/on the customer's balance/)).not.toBeInTheDocument();
       view.unmount();
       mockPreview = { ...mockPreview, cash: { ...paidOut, older } };
       openSheet();
-      expect(
-        await screen.findByText(
-          /Undo bills the \$12\.00 and gives a new credit memo of \$4\.00\.$/,
-        ),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(/Undo bills the \$20\.00\.$/)).toBeInTheDocument();
     });
 
     it("only this return's own cash is billed: the other memo just shrinks, and the sentence stays as it was", async () => {
@@ -563,7 +562,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       const sheet = within(await screen.findByRole("dialog"));
       expect(
         sheet.getByText(
-          /^The \$708\.00 credit of this return was paid out in cash\. \$12\.00 was paid out in cash for goods that aren't back\. Undo puts \$720\.00 back/,
+          /^The \$708\.00 credit of this return was paid out in cash\. \$12\.00 was paid out in cash for goods that aren't back\. Undo puts \$720\.00 on a new invoice\./,
         ),
       ).toBeInTheDocument();
     });

@@ -155,11 +155,6 @@ export function UndoReturnSheet({
   const theCash = cash?.inCash ? "cash" : "paid-out credit";
   const stillCredit = roundMoney(credit - ownCash);
   const hasCredit = standard ? credit > 0 : !!ret?.creditNote;
-  // Only cash of the sale's other returns gives them a new memo beside the bill; without it a memo just gets smaller.
-  const newMemos = (ofOthers > 0 ? (up.data?.memosReplaced ?? []) : []).flatMap(({ to }) =>
-    to ? [fmt(to.amount)] : [],
-  );
-  const gives = `gives ${newMemos.length > 1 ? "new credit memos" : "a new credit memo"} of ${newMemos.join(" and ")}`;
   const stock = standard
     ? (up.data?.stock ?? []).map((s) => {
         const found = ret?.items.find((i) => i.productId === s.productId);
@@ -317,9 +312,9 @@ export function UndoReturnSheet({
                     ? `${fmt(ownCash)} of this return's credit was ${paidOut}. `
                     : `The ${fmt(ownCash)} credit of this return was ${paidOut}. `)}
                 {ofOthers > 0 && `${fmt(ofOthers)} was ${paidOut} for goods that aren't back. `}
-                {newMemos.length === 0
+                {ofOthers === 0
                   ? `Undo puts ${fmt(cash.amount)} back on the customer's balance${pick ? "" : ", on a new invoice"}.`
-                  : `Undo ${pick ? `bills the ${fmt(cash.amount)}` : `puts ${fmt(cash.amount)} on a new invoice`} and ${gives}.`}
+                  : `Undo ${pick ? `bills the ${fmt(cash.amount)}` : `puts ${fmt(cash.amount)} on a new invoice`}.`}
                 {!pick && " Voiding that invoice waives the amount, and the return stays undone."}
               </p>
             )}
