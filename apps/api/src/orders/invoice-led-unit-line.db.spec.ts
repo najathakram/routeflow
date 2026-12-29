@@ -1743,7 +1743,8 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
         );
         if (source === "return") {
           const ret: any = await cover(s, source);
-          await ReturnsService.prototype.reject.call({ prisma }, ret.id);
+          const returns = Object.assign(Object.create(ReturnsService.prototype), { prisma });
+          await returns.reject(ret.id);
           return;
         }
         const row = await prisma.invoiceItem.findFirstOrThrow({
