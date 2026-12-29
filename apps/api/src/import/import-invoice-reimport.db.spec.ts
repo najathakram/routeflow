@@ -550,14 +550,17 @@ describeDb(
       }, 30_000);
 
       it.each([
-        ["another customer", "Customer Name", "Acme Market", "80.00", 0],
+        ["a name RouteFlow doesn't know", "Customer Name", "Acme Market", "80.00", 0],
+        ["another customer, a part", "Customer Name", "Acme Bakery", "80.00", 0],
+        ["another customer, the whole total", "Customer Name", "ACME  bakery", "640.00", 0],
         [
-          "another customer, equal amount, other invoice date",
+          "an unknown name, the whole total, other invoice date",
           "Customer Name,Invoice Date",
           "Acme Market,2026-08-01",
           "640.00",
           0,
         ],
+        ["a former name, a part", "Customer Name", "Acme Old Name", "80.00", 0],
         ["the renamed customer's whole invoice", "Customer Name", "Acme Old Name", "640.00", 1],
         ["the same name in another case", "Customer Name", "ACME  deli", "80.00", 1],
         ["no customer column", "Notes", "x", "80.00", 1],
@@ -566,6 +569,7 @@ describeDb(
         async (_why, column, cell, amount, written) => {
           const { tenantId } = await seed("pay");
           const deli = await addCustomer(tenantId, "Acme Deli");
+          await addCustomer(tenantId, "Acme Bakery");
           const inv = await stored(tenantId, deli.id, "INV-1201", 640);
           const r = await payments(
             tenantId,
@@ -577,7 +581,11 @@ describeDb(
             skipped: 1 - written,
           });
           expect(r.errors).toEqual(
-            written ? [] : [expect.stringMatching(/INV-1201.*Acme Deli.*Acme Market/)],
+            written
+              ? []
+              : [
+                  `Payment for INV-1201 skipped: this invoice is for Acme Deli, and the file says ${cell.split(",")[0]}. If this is the same customer, use the name shown in RouteFlow and import the file again.`,
+                ],
           );
         },
         30_000,

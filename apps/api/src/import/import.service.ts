@@ -1913,7 +1913,7 @@ export class ImportService {
         skipped++;
         continue;
       }
-      const why = otherPayer(row, invoice, amount, createdAt);
+      const why = await otherPayer(this.prisma, row, invoice, amount, createdAt);
       if (why) {
         errors.push(`Payment for ${invoiceNumber} skipped: ${why}.`);
         skipped++;

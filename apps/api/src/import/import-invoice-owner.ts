@@ -23,6 +23,17 @@ export function normalizeNameKey(name: string): string {
   return name.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+/** The customers with this whole name. Every word first, then the name: blanks and case never make a second customer. */
+async function customersNamed(prisma: PrismaService, name: string) {
+  const words = name.split(/\s+/).map((contains) => ({
+    businessName: { contains, mode: "insensitive" as const },
+  }));
+  const found = await prisma
+    .forTenant()
+    .customer.findMany({ where: excludeWalkIn({ deletedAt: null, AND: words }) });
+  return found.filter((c) => normalizeNameKey(c.businessName) === normalizeNameKey(name));
+}
+
 const isOnDay = (stamp: Date, day: Date | null) => +startOfCalendarDay(stamp) === +(day ?? 0);
 
 /**
@@ -59,31 +70,28 @@ export async function findInvoiceOwner(
       return { stored, customer: null, why };
     }
   }
-  // every word first, then the whole name: blanks and case never make a second customer
-  const words = row.name.split(/\s+/).map((contains) => ({
-    businessName: { contains, mode: "insensitive" as const },
-  }));
-  const sameName = (
-    await prisma
-      .forTenant()
-      .customer.findMany({ where: excludeWalkIn({ deletedAt: null, AND: words }) })
-  ).filter((c) => normalizeNameKey(c.businessName) === nameKey);
+  const sameName = await customersNamed(prisma, row.name);
   const why = sameName.length > 1 ? `${sameName.length} customers are named ${row.name}` : null;
   return { stored, customer: sameName[0] ?? null, why };
 }
 
-/** Why a payment row is not for this invoice, or null. A renamed customer shows by the whole total and the date. */
-export function otherPayer(
+/**
+ * Why a payment row is not for this invoice, or null. RouteFlow keeps no former names, so a name nobody has counts as
+ * the invoice's customer only when the row pays the whole total and the date fits.
+ */
+export async function otherPayer(
+  prisma: PrismaService,
   row: Record<string, string>,
   invoice: { total: unknown; issueDate: Date; customer: { businessName: string } },
   amount: number,
   paidOn: Date,
-): string | null {
+): Promise<string | null> {
   const payer = (row["Customer Name"] || "").trim();
   if (!payer || normalizeNameKey(payer) === normalizeNameKey(invoice.customer.businessName))
     return null;
   const fileDay = parseImportInvoiceDate(row["Invoice Date"]);
   const dayFits = fileDay ? isOnDay(invoice.issueDate, fileDay) : paidOn >= invoice.issueDate;
-  if (amount === Number(invoice.total) && dayFits) return null;
-  return `this invoice is for ${invoice.customer.businessName}, not ${payer}`;
+  const paysItAll = amount === Number(invoice.total) && dayFits;
+  if (paysItAll && (await customersNamed(prisma, payer)).length === 0) return null;
+  return `this invoice is for ${invoice.customer.businessName}, and the file says ${payer}. If this is the same customer, use the name shown in RouteFlow and import the file again`;
 }
