@@ -278,6 +278,15 @@ describe("records: a page of facts", () => {
     expect(await screen.findByText(STAFF_ACCESS_COPY.needChange)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   });
+  it.each([
+    ["DRAFT", "Issue and email"],
+    ["SENT", "Email invoice"],
+  ])("a %s never emailed: the button says %s (W-3600)", async (status, name) => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status, editableByMe: true };
+    record(`/invoices/${ID}`);
+    expect(await screen.findByRole("button", { name })).toBeInTheDocument();
+    expect(button("Send")).toBeNull();
+  });
   it("with payments access Paid and Balance due are the served figures", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, paidAmount: 30, balanceDue: 70 };
     record(`/invoices/${ID}`, P);
@@ -312,6 +321,18 @@ describe("a record that isn't there", () => {
   );
 });
 
+/** The last line's product field, and a hand scanner with a code nobody has. */
+const CODE = "099999999999";
+const productField = () =>
+  screen.getAllByPlaceholderText(/description \/ product|search for/i).at(-1)!;
+const scanUnknown = async (field: HTMLElement, selected = false) => {
+  mockAnswers[`/products/barcode/${CODE}`] = refused(404);
+  const user = userEvent.setup();
+  const marked = selected ? { initialSelectionStart: 0, initialSelectionEnd: 99 } : undefined;
+  await user.type(field, `${CODE}{Enter}`, marked);
+  expect(await screen.findAllByText("No product has that code")).not.toHaveLength(0);
+};
+
 describe("New invoice", () => {
   it("a saved draft comes back on today's sale, without its adjustment", () => {
     const old = {
@@ -335,7 +356,8 @@ describe("New invoice", () => {
     });
   });
   /** Opens the page on the customer, adds one scanned product, saves, and gives back the body. */
-  const sell = async (before: (view: ReturnType<typeof show>) => void = () => {}, access = I) => {
+  type Before = (view: ReturnType<typeof show>) => void | Promise<void>;
+  const sell = async (before: Before = () => {}, access = I) => {
     mockAnswers["/products/barcode/012345678905"] = {
       id: PROD,
       name: "Widget",
@@ -351,11 +373,30 @@ describe("New invoice", () => {
     const search = screen.getAllByPlaceholderText(/search.*product|scan/i)[0];
     await user.type(search, "012345678905{Enter}");
     await screen.findByDisplayValue("Widget");
-    before(view);
+    await before(view);
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     await waitFor(() => expect(mockSend).toHaveBeenCalled());
     return mockSend.mock.calls.find(([, url]) => url === "/orders/sell")?.[2];
   };
+  it.each([
+    ["behind its name", false],
+    ["over its selected name", true],
+  ])("a hand scanner types an unknown code %s: the line is as it was", async (_n, selected) => {
+    const body = await sell(async () => {
+      await scanUnknown(productField(), selected);
+      await waitFor(() => expect(productField()).toHaveValue("Widget"));
+    });
+    expect(body.items).toEqual([expect.objectContaining({ productId: PROD, qty: 1 })]);
+  });
+  it("the same in an empty line: it is empty again", async () => {
+    await sell(async () => {
+      await userEvent.click(button(/add line item/i)!);
+      await waitFor(() => expect(productField()).toHaveValue(""));
+      await scanUnknown(productField());
+      await waitFor(() => expect(productField()).toHaveValue(""));
+      await userEvent.click(screen.getAllByRole("button", { name: /remove/i }).at(-1)!);
+    });
+  });
   it("opens on the sale: no chooser, no Adjustment, no Show cost; asks no closed address", async () => {
     show(<NewInvoicePage />);
     expect(await screen.findByRole("heading", { name: "New invoice" })).toBeInTheDocument();
@@ -698,6 +739,15 @@ describe("Edit", () => {
       await screen.findByText("Line 2: pick a product from the list, or remove it."),
     ).toBeInTheDocument();
     expect(mockSend).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("a hand scanner, unknown code, new line %s: as it was", async (add) => {
+    mockAnswers[`/invoices/${ID}`] = own;
+    show(<EditInvoicePage />);
+    await screen.findByLabelText("Qty");
+    if (add) await userEvent.click(screen.getByRole("button", { name: /add line item/i }));
+    await waitFor(() => expect(productField()).toBeEnabled());
+    await scanUnknown(productField());
+    await waitFor(() => expect(productField()).toHaveValue(add ? "" : "Widget"));
   });
   it("a product priced $0.00 can be added: its price goes along", async () => {
     mockAnswers[`/invoices/${ID}`] = own;

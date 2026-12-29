@@ -1,0 +1,18 @@
+import * as React from "react";
+import { useOptionalToast } from "@routeflow/ui/web";
+
+/** W-3531: an unknown code scanned into a line by someone who can't add a product: said, and the scanner's typing goes. */
+export function useUnknownCode(
+  input: React.RefObject<HTMLInputElement | null>,
+  putBack: (text: string) => void,
+) {
+  const toasts = useOptionalToast();
+  const before = React.useRef(""); // the field's text when it got the focus or a pick
+  const unknownCode = (code: string) => {
+    const typed = input.current?.value ?? "";
+    // typed over a selected name, nothing else is left: the name it had
+    if (typed.includes(code)) putBack(typed.replace(code, "") || before.current);
+    toasts?.toast({ title: "No product has that code", variant: "warning" });
+  };
+  return { before, unknownCode };
+}

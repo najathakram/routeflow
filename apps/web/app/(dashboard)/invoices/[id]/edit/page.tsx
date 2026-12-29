@@ -74,6 +74,7 @@ import { apiClient } from "@/lib/api-client";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanRowQty } from "../../invoice-scan-level";
+import { useUnknownCode } from "../../use-unknown-code";
 import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
@@ -172,7 +173,7 @@ function ProductSearchInput({
   value,
   onChange,
   onCreateProduct: createProduct,
-  onBarcodeNotFound: createFromBarcode,
+  onBarcodeNotFound,
   tierPriceFor,
   pricingPending,
   pricingFailed = false,
@@ -211,13 +212,17 @@ function ProductSearchInput({
 }) {
   const { limited } = useStaffAccess(); // W-3531: new products are the admin's
   const onCreateProduct = limited ? undefined : createProduct;
-  const onBarcodeNotFound = limited ? undefined : createFromBarcode;
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const leave = useDismissOnLeave(setOpen);
+  const { before, unknownCode } = useUnknownCode(inputRef, (text) => {
+    setOpen(false);
+    setQuery(text);
+    if (!keepWording) onChange(text);
+  });
 
   React.useEffect(() => {
     if (keepWording && !open) setQuery(value);
@@ -268,7 +273,10 @@ function ProductSearchInput({
           if (!keepWording) onChange(e.target.value, undefined, undefined);
           setOpen(true);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          before.current = query;
+          setOpen(true);
+        }}
         {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
         className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:cursor-not-allowed disabled:bg-surface-raised"
       />
@@ -308,7 +316,8 @@ function ProductSearchInput({
             } catch {
               // product not found by barcode
             }
-            if (onBarcodeNotFound) onBarcodeNotFound(code);
+            if (limited) unknownCode(code);
+            else onBarcodeNotFound?.(code);
           }}
         />
       )}

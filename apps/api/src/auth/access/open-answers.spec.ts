@@ -223,6 +223,13 @@ describe("the open answers of a ready-made access, scanned at any depth", () => 
     },
   );
 
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])("%s: the saved product lines", async (a) => {
+    const productLines = [{ name: "Acme Pod", products: ["Acme Pod - Mint", "Acme Pod - Lime"] }];
+    const key = "SettingsController.getInvoiceSettings";
+    const out = await as([a], key, { ...settings, productLines });
+    expect(out.productLines).toEqual(productLines); // W-2719: else his totals differ from the admin's
+  });
+
   it("every listed route that returns an invoice or a customer is in this scan", () => {
     const ruled = Object.keys(OPEN_RULES).filter((k) => OPEN_RULES[k]!.answer);
     expect(ruled.sort()).toEqual(Object.keys({ ...ANSWERS, ...PAYMENT_ANSWERS }).sort());

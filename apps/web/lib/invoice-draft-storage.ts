@@ -452,6 +452,7 @@ export function keepHeldSale(key: string | null, sale: HeldSale | null): void {
     const lines = sale.form.lines.map((l) => ({
       ...l,
       avgCost: undefined,
+      was: undefined, // the line before a new pick, with its own cost
       packBase: l.packBase && { ...l.packBase, unitCost: undefined },
     }));
     const json = JSON.stringify({ ...sale, form: { ...sale.form, lines, staffNote: undefined } });

@@ -149,6 +149,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
           {maySend && !noEmail && (
             <EmailInvoiceAction
               sendState={invoice.sendState}
+              draft={isDraft}
               sendLocked={invoice.sendLocked}
               lockedLabel={sendsAfterLabel(null)}
               loading={sendEmail.isPending}

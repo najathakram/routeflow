@@ -71,7 +71,7 @@ export const settings =
   invoiceStartMode invoiceLed`);
 export const invoiceSettings =
   only(`defaultTerms hideOriginalPrice hideBarcodes hidePerPiece hideSectionSubtotals
-  showCategorySummary showCategorySections hideDueTerms footerText productTotalsPlaces`);
+  showCategorySummary showCategorySections hideDueTerms footerText productTotalsPlaces productLines`);
 
 const page =
   (fn: Answer): Answer =>

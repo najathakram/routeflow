@@ -66,8 +66,9 @@ describe("invoiceDraftKey", () => {
   });
 });
 
-it("a kept sale holds no cost, not even the one under a picked unit, and no private note (W-3530)", () => {
-  const line = { ...form().lines[0], avgCost: 6.25, packBase: { unit: "case", unitCost: 6.25 } };
+it("a kept sale holds no cost, not under a picked unit nor a replaced product, and no private note (W-3530)", () => {
+  const old = { ...form().lines[0], avgCost: 6.25, packBase: { unit: "case", unitCost: 6.25 } };
+  const line = { ...old, was: old };
   const sale = {
     saleKey: "k",
     unknown: {},

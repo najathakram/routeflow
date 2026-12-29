@@ -19,6 +19,7 @@ import {
 } from "@/lib/product-search-groups";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanLevelForHit } from "../../invoice-scan-level";
+import { useUnknownCode } from "../../use-unknown-code";
 import { scanCodeIsShared } from "../../../orders/_components/scan/useScanCodeHandler";
 import { fmt } from "@/lib/formatting";
 import { useListboxNav } from "@/lib/use-listbox-nav";
@@ -51,7 +52,7 @@ export function ProductSearchInput({
   value,
   onChange,
   onCreateProduct: createProduct,
-  onBarcodeNotFound: createFromBarcode,
+  onBarcodeNotFound,
 }: {
   value: string;
   onChange: (
@@ -75,7 +76,6 @@ export function ProductSearchInput({
 }) {
   const { limited } = useStaffAccess(); // W-3531: new products are the admin's
   const onCreateProduct = limited ? undefined : createProduct;
-  const onBarcodeNotFound = limited ? undefined : createFromBarcode;
   const [query, setQuery] = React.useState(value);
   React.useEffect(() => setQuery(value), [value]); // the page can put the line back
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
@@ -84,6 +84,10 @@ export function ProductSearchInput({
   const ref = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const leave = useDismissOnLeave(setOpen);
+  const { before, unknownCode } = useUnknownCode(inputRef, (text) => {
+    setQuery(text);
+    onChange(text, "", "0"); // the old name in full is the old line again
+  });
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 150);
@@ -159,7 +163,7 @@ export function ProductSearchInput({
       shared,
       scannedAt,
     );
-    if (accepted !== false) setQuery(label);
+    if (accepted !== false) setQuery((before.current = label));
     setOpen(false);
     setExpandedParentId(null);
   }
@@ -185,7 +189,10 @@ export function ProductSearchInput({
           setOpen(true);
           setExpandedParentId(null);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          before.current = query;
+          setOpen(true);
+        }}
         {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
         onKeyDown={(e) => {
           leave.inputProps.onKeyDown(e);
@@ -214,9 +221,8 @@ export function ProductSearchInput({
           }
           // Not found — open create-product modal with scanned code as SKU
           setOpen(false);
-          if (onBarcodeNotFound) {
-            onBarcodeNotFound(code);
-          }
+          if (limited) unknownCode(code);
+          else onBarcodeNotFound?.(code);
         }}
       />
       {listOpen && (
