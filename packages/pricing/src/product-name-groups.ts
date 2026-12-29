@@ -6,48 +6,46 @@ import {
 } from "./line-counts";
 import { productFamily, type FamilyProduct } from "./product-totals";
 
-const BARCODE = /\bupc\b\W*\d*|\b\d{8,}\b/gi;
+const BARCODE = /\bupc\b\W*(?:\d+\b)?|\b\d{11,14}\b/gi;
 /** The last dash (or bar) with a space after it: what follows is the flavor. */
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
+/** Says how many or how much money, never which product. */
+const COUNT_OR_PRICE = /^\$|^\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?$/;
+const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in|ft|k)s?$/;
+/** Words that make another model of a product, wherever the name has them ("X", "Pro", "China"). */
+const VERSION = /^(?:\p{L}\+?|plus|pro|max|ultra|mini|china|indo|nixodine)$/u;
 
-const hasNumber = (word: string): boolean => /\d/.test(word);
+const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g, " ").trim();
 
-/** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, and "X+" is not "X". */
+/** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, ".5" is "0.5", 6" is not 6', "X+" is not "X". */
 const wordsOf = (text: string): string[] =>
   text
     .toLowerCase()
-    .replace(/(\d)[\s-]+(?=(?:ct|pk|pc|ml|mg|gm?|oz|lb)s?\b)/g, "$1")
+    .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, "$10.")
+    .replace(/(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb)s?\b)/g, "$1")
     .replace(/(\d(?:ct|pk|pc|gm|lb))s\b/g, "$1")
-    .match(/[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*\+?/gu) ?? [];
+    .match(/\$?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″])?/gu) ?? [];
 
-const keyOf = (stem: string[], all: string[]): string =>
-  JSON.stringify([stem, all.filter(hasNumber).sort()]);
-
-/** The part of a name its flavors share, plus every number in the name: 15k is never 25k. */
-function nameStem(name: string): { key: string; text: string; dashed: boolean } | null {
+/**
+ * What a name says before its flavor, plus any size or version the flavor holds. Only with a dash, and
+ * only when two plain words and a size or model number come before it: in doubt, no group.
+ */
+function nameStem(name: string): LineFamily | null {
   const clean = tidy(name);
-  const all = wordsOf(clean);
   const dash = LAST_DASH.exec(clean);
-  const text = dash ? clean.slice(0, dash.index) : "";
-  const first = all.findIndex(hasNumber);
-  const twoNumbers = all.filter(hasNumber).length > 1;
-  const stem = dash ? wordsOf(text) : twoNumbers && first > 0 ? all.slice(0, first + 1) : [];
-  return stem.some(hasNumber) ? { key: keyOf(stem, all), text, dashed: !!dash } : null;
-}
-
-/** The words every name starts and ends with: "Acme Bar 35K" + "5-CT". */
-function sharedName(names: string[]): string {
-  const all = names.map((n) => tidy(n).split(" "));
-  const [one] = all;
-  const room = Math.min(...all.map((w) => w.length));
-  const same = (at: number) =>
-    all.every((w) => w.at(at)!.toLowerCase() === one.at(at)!.toLowerCase());
-  let head = 0;
-  while (head < room && same(head)) head++;
-  let tail = 0;
-  while (tail < room - head && same(-1 - tail)) tail++;
-  return [...one.slice(0, head), ...one.slice(one.length - tail)].join(" ");
+  if (!dash) return null;
+  const text = clean.slice(0, dash.index);
+  const stem = wordsOf(text);
+  if (stem.filter((w) => !hasNumber(w) && !UNIT.test(w)).length < 2) return null;
+  if (!stem.some((w) => hasNumber(w) && !COUNT_OR_PRICE.test(w))) return null;
+  const more = wordsOf(clean.slice(dash.index + dash[0].length)).filter(
+    (w) => (hasNumber(w) || VERSION.test(w)) && !stem.includes(w),
+  );
+  return {
+    key: [...stem, ...more].join(" "),
+    name: [text, ...more.map((w) => w.toUpperCase())].join(" "),
+  };
 }
 
 /**
@@ -59,8 +57,8 @@ export function summarizeByProduct<L extends CountableLine>(
   lines: ReadonlyArray<L>,
   productOf: (line: L) => FamilyProduct | null | undefined,
 ): FamilyRow[] {
-  const stems = new Map<string, NonNullable<ReturnType<typeof nameStem>>>(); // by product id
-  const groups = new Map<string, Map<string, string>>(); // stem key -> product id -> name
+  const stems = new Map<string, LineFamily>(); // by product id
+  const groups = new Map<string, Set<string>>(); // stem key -> product ids
   const real = new Map<string, LineFamily | null>(); // a real family by the same key; null = two of them
   const parents = new Set(lines.map((line) => productOf(line)?.parentProductId));
   for (const line of lines) {
@@ -69,15 +67,14 @@ export function summarizeByProduct<L extends CountableLine>(
     if (!p || !own) continue;
     // a parent sold beside its own linked flavors stays with them
     if (own.key !== p.id || parents.has(p.id)) {
-      const words = wordsOf(tidy(own.name));
-      const key = keyOf(words, words);
+      const key = wordsOf(tidy(own.name)).join(" ");
       real.set(key, real.has(key) && real.get(key)?.key !== own.key ? null : own);
       continue;
     }
     const stem = nameStem(p.name);
     if (!stem) continue;
     stems.set(p.id, stem);
-    groups.set(stem.key, (groups.get(stem.key) ?? new Map()).set(p.id, p.name));
+    groups.set(stem.key, (groups.get(stem.key) ?? new Set()).add(p.id));
   }
   return summarizeByFamily(lines, (line) => {
     const p = productOf(line);
@@ -87,10 +84,6 @@ export function summarizeByProduct<L extends CountableLine>(
     if (!stem) return own;
     const family = real.get(stem.key);
     if (family) return family;
-    const names = groups.get(stem.key)!;
-    const dashed = [...names.keys()].every((id) => stems.get(id)!.dashed);
-    // no dash = the flavor's place is a guess: two such names can be two products, three are flavors
-    if (names.size < (dashed ? 2 : 3)) return own;
-    return { key: `name:${stem.key}`, name: dashed ? stem.text : sharedName([...names.values()]) };
+    return groups.get(stem.key)!.size > 1 ? { ...stem, key: `name:${stem.key}` } : own;
   });
 }
