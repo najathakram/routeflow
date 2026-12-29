@@ -50,7 +50,7 @@ const order = (status: string, extra: Record<string, unknown> = {}) => ({
   id: "o1",
   orderNumber: "ORD-1",
   customerId: "cust-9",
-  customer: { id: "cust-9", businessName: "Acme Retail" },
+  customer: { id: "cust-9", businessName: "Acme Retail", email: "orders@acme.example" },
   status,
   fulfillPath: "ROUTE",
   cancelBlockedReason: null,
