@@ -424,15 +424,19 @@ describe("New supplier bill: scanning fast (W-3266)", () => {
       expect(sent(dialog)).toEqual([bill]);
     });
 
-    it("a lookup that never answers adds nothing and holds Create only until its 6 seconds end", async () => {
+    it("a lookup that never answers adds nothing and holds Create for 6 seconds only", async () => {
       const dialog = await openDialog();
       fire(dialog, "CASE-1");
       await answerAll();
-      fire(dialog, "DOWN");
+      fire(dialog, "BAG-1");
       await answered();
-      expect(mockGet).toHaveBeenLastCalledWith("/products/barcode/DOWN", { timeout: 6000 });
-      expect(sent(dialog)).toBeUndefined();
-      await answerAll(); // as axios does at the deadline
+      jest.useFakeTimers();
+      try {
+        expect(sent(dialog)).toBeUndefined();
+        await act(() => jest.advanceTimersByTimeAsync(6_000));
+      } finally {
+        jest.useRealTimers();
+      }
       expect(mockCreateBill).toHaveBeenCalledTimes(1);
       expect(sent(dialog)).toEqual(["1 p5"]);
     });

@@ -76,7 +76,7 @@ export function ProductCombobox({
   /** A code found for a line without a product (or an emptied one); `held` is what the line held at the scan. */
   onScanned?: (product: ProductOption, held: ProductComboboxValue) => void;
   /** Its lookup, so Create waits for it. */
-  onLookup?: (lookup: Promise<ScanMiss | undefined>) => void;
+  onLookup?: (code: string, lookup: Promise<ScanMiss | undefined>) => void;
 }) {
   const { toast } = useToast();
   const [search, setSearch] = React.useState(value.description);
@@ -183,7 +183,7 @@ export function ProductCombobox({
     emptied.current = false; // one code takes the line, the next one counts
     if (source) barcodeInputRef.current?.select(); // the next scan replaces this code
     const lookup = scanForLine(code);
-    onLookup?.(lookup);
+    onLookup?.(code, lookup);
     return lookup;
   };
 

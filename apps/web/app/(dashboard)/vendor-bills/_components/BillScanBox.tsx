@@ -36,7 +36,8 @@ export function BillScanBox({
   function scan(code: string, source?: "field") {
     if (!code.trim() || busy) return;
     void scans.track(
-      resolveBillScan(code).then(({ product, matches, miss }) => {
+      code,
+      resolveBillScan(code, scans).then(({ product, matches, miss }) => {
         if (product) return void (scans.open() && add(product, source));
         if (matches?.length) setOffers((prev) => [...prev, { code, matches, source }]);
         if (source) scheduleScannerRefocus(scanInputRef, 50);

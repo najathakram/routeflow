@@ -374,6 +374,84 @@ describe("Create with a lookup out", () => {
     expect(screen.queryByText("The bill was created without this item.")).toBeNull();
   });
 
+  describe("no answer in 6 seconds", () => {
+    /** Create waits for BAG-01 and gives up; the answer is still out. */
+    async function giveUp(from: () => HTMLInputElement, bills = 1) {
+      await open();
+      await pick("Acme Cola");
+      if (bills === 0) fireEvent.click(button("Add Item"));
+      scan(from(), "BAG-01");
+      jest.useFakeTimers();
+      try {
+        create();
+        await act(() => jest.advanceTimersByTimeAsync(5_900));
+        expect(mockCreateBill).not.toHaveBeenCalled();
+        await act(() => jest.advanceTimersByTimeAsync(200));
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(mockCreateBill).toHaveBeenCalledTimes(bills);
+    }
+    const COLA_ONLY = ["cola 1 x 41.25 pack 5"];
+    const formGone = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    it("one bill without it, and the code is named", async () => {
+      await giveUp(box);
+      expect(sent()).toEqual(COLA_ONLY);
+      expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
+      expect(screen.getByText("No answer for BAG-01.")).toBeInTheDocument();
+    });
+
+    it.each([
+      ["the box", box],
+      ["a line", () => fields()[0]],
+    ])(
+      "scanned in %s, answered after the bill is saved: not on it, nor on the next",
+      async (_n, from) => {
+        await giveUp(from);
+        await formGone();
+        await openForm();
+        await answer();
+        expect(mockCreateBill).toHaveBeenCalledTimes(1);
+        expect(shown()).toEqual([" | 1 |  | "]);
+      },
+    );
+
+    it("answered while the bill is being saved: not sent, not on the next, still named", async () => {
+      let done = () => {};
+      mockCreateBill.mockImplementation((_b, on) => (done = () => on.onSuccess({ id: "b1" })));
+      await giveUp(box);
+      await answer();
+      expect(mockCreateBill).toHaveBeenCalledTimes(1);
+      expect(sent()).toEqual(COLA_ONLY);
+      act(() => done());
+      expect(screen.getByText("No answer for BAG-01.")).toBeInTheDocument();
+      await formGone();
+      await openForm();
+      expect(shown()).toEqual([" | 1 |  | "]);
+    });
+
+    it("scanned in an empty line: the bill is refused for that line, and the late answer fills it", async () => {
+      await giveUp(() => fields()[1], 0);
+      expect(screen.queryByText("The bill was created without this item.")).toBeNull();
+      await answer();
+      create();
+      expect(sent()).toEqual([...COLA_ONLY, "bag 1 x 2.5"]);
+    });
+
+    it("the bill is refused: the next Create waits for the code again, then sends it", async () => {
+      mockCreateBill.mockImplementationOnce((_b, on) => on.onError({ response: { status: 500 } }));
+      await giveUp(box);
+      create();
+      await settle();
+      expect(mockCreateBill).toHaveBeenCalledTimes(1);
+      await answer();
+      expect(mockCreateBill).toHaveBeenCalledTimes(2);
+      expect(mockCreateBill.mock.calls[1][0].items).toHaveLength(2);
+      expect(screen.queryByText("The bill was created without this item.")).toBeNull();
+    });
+  });
+
   it("the window closed while Create waits: nothing is sent, also not from the next form", async () => {
     await open();
     await pick("Acme Cola");

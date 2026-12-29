@@ -97,7 +97,10 @@ interface SearchableProductPickerProps {
    */
   onCode?: (product: PickerProduct) => void;
   /** Every lookup of an entered code. It gives the code that was not found; `said` when the note under the field says so. */
-  onLookup?: (lookup: Promise<{ code: string; title: string; said: boolean } | undefined>) => void;
+  onLookup?: (
+    code: string,
+    lookup: Promise<{ code: string; title: string; said: boolean } | undefined>,
+  ) => void;
 }
 
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
@@ -341,7 +344,7 @@ export function SearchableProductPicker({
       const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
       if (named) handleSelect(named);
       const found = pickByCode(search, named);
-      onLookup?.(found);
+      onLookup?.(search, found);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form
