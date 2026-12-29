@@ -2,18 +2,22 @@
 // `rf status` no longer leaves an item stuck. planAutoStatus is pure; runAutoStatus does the IO.
 //
 //   all explicitly linked PRs landed (train landings included) -> shipping
-//   ... and the last of them landed at or before the latest SUCCESS deploy of BOTH api and web -> live
+//   ... in the latest SUCCESS deploy of BOTH api and web, and one of them says "Closes <id>" in its
+//   body (link-check.mjs closedBy)                               -> live
 //   an open (non-draft) linked PR                                -> review
+// An open PR that names an item (link-check.mjs itemsNamedBy) gets its link event in the same pass.
 //
-// Guards: forward-only (a status is never lowered, and live/verified/parked/dropped never move);
+// Guards: an item with an open child never goes live; one taken back from live needs a closing PR that
+// landed after it was live; forward-only (a status is never lowered, and live/verified/parked/dropped never move);
 // blocked items are skipped; a linked PR closed unmerged is ignored while another linked PR exists;
 // an item a lane touched within GRACE_MS (10 min) waits (the lane may be about to
 // write its own status); a status the lane wrote AFTER the merge (work reopened) is never overridden;
 // the same item + status + PR set is written once; only PRs linked to the item by an event count
 // (never a branch or title that merely names it). Events carry actor `auto-status` and a note
 // that names the PRs, which is also the dedupe key.
-import { fold } from "./fold.mjs";
+import { fold, openChildren } from "./fold.mjs";
 import { newEventId } from "./ids.mjs";
+import { itemsNamedBy } from "./link-check.mjs";
 import { landedAt } from "./reconcile.mjs";
 import { STATUSES } from "./schema.mjs";
 import { deployCut } from "./snapshot.mjs";
@@ -32,6 +36,18 @@ const toMs = (t) => {
   const n = Date.parse(t ?? "");
   return Number.isFinite(n) ? n : null;
 };
+
+const event = (kind, item, data, at, machine, rand) => ({
+  v: 1,
+  id: newEventId(machine, at, rand),
+  ts: new Date(at).toISOString(),
+  machine,
+  actor: AUTO_STATUS_ACTOR,
+  lane: null,
+  kind,
+  item,
+  data,
+});
 
 /** Dedupe keys of the auto-status events already written: `item|status|#11, #12`. */
 function writtenKeys(events) {
@@ -87,6 +103,7 @@ export function planAutoStatus({
     // Where each linked PR stands: landed (at ms), open, or unknown (not seen, closed, or in an unlanded train).
     let landed = 0;
     let latestLanded = -Infinity;
+    let closedAt = -Infinity; // the newest landed PR that says it finishes the item
     let openOne = false;
     for (const n of linked) {
       const m = mergedBy.get(n);
@@ -94,14 +111,20 @@ export function planAutoStatus({
       if (at !== null && at !== undefined) {
         landed++;
         latestLanded = Math.max(latestLanded, at);
+        if (m.closes?.includes(it.id)) closedAt = Math.max(closedAt, at);
       } else if (openBy.has(n) && !openBy.get(n).draft) openOne = true;
     }
     const allLanded = landed === linked.length;
+    const wasLive = (it.history ?? []).filter((h) => h.status === "live").map((h) => h.ts);
 
     let target = null;
     let reason = null;
     if (allLanded) {
-      if (latestLanded <= cut) {
+      if (
+        latestLanded <= cut &&
+        closedAt > Math.max(-Infinity, ...wasLive) &&
+        !openChildren(state.items, it.id).length
+      ) {
         target = "live";
         reason = "merged and in the latest deploy";
       } else {
@@ -119,22 +142,44 @@ export function planAutoStatus({
 
     const prKey = linked.map((n) => `#${n}`).join(", ");
     if (written.has(`${it.id}|${target}|${prKey}`)) continue;
-    due.push({ id: it.id, status: target, note: `auto-status: PR ${prKey} ${reason}` });
+    const note = `auto-status: PR ${prKey} ${reason}`.slice(0, 500);
+    due.push({ id: it.id, data: { status: target, note } });
   }
 
   due.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const out = due.slice(0, max).map((d, i) => ({
-    v: 1,
-    id: newEventId(machine, now + i, rand),
-    ts: new Date(now + i).toISOString(),
-    machine,
-    actor: AUTO_STATUS_ACTOR,
-    lane: null,
-    kind: "status",
-    item: d.id,
-    data: { status: d.status, note: d.note.slice(0, 500) },
-  }));
+  const out = due
+    .slice(0, max)
+    .map((d, i) => event("status", d.id, d.data, now + i, machine, rand));
   return { events: out, capped: Math.max(0, due.length - max) };
+}
+
+/** Pure: a link event per item an open PR names and is not linked to yet. */
+export function planAutoLinks({ state, open = [], now, machine, rand }) {
+  return open
+    .flatMap((p) => itemsNamedBy(p, state.items).map((id) => [id, p.number]))
+    .filter(([id, n]) => !state.items.get(id).links.prs.includes(n))
+    .slice(0, MAX_EVENTS_PER_RUN)
+    .map(([id, n], i) => event("link", id, { prs: [n] }, now + i, machine, rand));
+}
+
+/** One pass's plan: the missing links, then the moves they and the older links allow. */
+async function planPass({ events, sources, now, machine, rand, lookup, catchUp }) {
+  const gh = sources.github;
+  let state = fold(events);
+  const links = planAutoLinks({ state, open: gh.data.open ?? [], now, machine, rand });
+  if (links.length) state = fold([...events, ...links]);
+  const { events: moves, capped } = planAutoStatus({
+    state,
+    events,
+    prs: await withLookups(state, gh, lookup),
+    deploys: sources.railway?.data?.deploys ?? [],
+    master: gh.data.master ?? null,
+    now: now + links.length, // event ids carry the time: no two alike
+    machine,
+    rand,
+    ...(catchUp ? { max: CATCH_UP_MAX } : {}),
+  });
+  return { planned: [...links, ...moves], capped };
 }
 
 /** Why no item can go `live` this pass (no SUCCESS api AND web deploy row), or null. A silent 0 reads as "all fine". */
@@ -196,25 +241,14 @@ export async function runAutoStatus({
     return { ran: true, appended: 0, pushed: false, pullError: pulled.error };
   }
   const events = store.readAllEvents(dir);
-  const state = fold(events);
-  let prs;
+  let plan;
   try {
-    prs = await withLookups(state, gh, lookup);
+    plan = await planPass({ events, sources, now, machine: me, rand, lookup, catchUp });
   } catch (err) {
     // fail open: a wrong status is worse than a late one
     return { ran: true, appended: 0, pushed: false, lookupError: String(err?.message ?? err) };
   }
-  const { events: planned, capped } = planAutoStatus({
-    state,
-    events,
-    prs,
-    deploys: sources.railway?.data?.deploys ?? [],
-    master: gh.data.master ?? null,
-    now,
-    machine: me,
-    rand,
-    ...(catchUp ? { max: CATCH_UP_MAX } : {}),
-  });
+  const { planned, capped } = plan;
   const deployNote = deployNoteOf(sources, gh);
   if (planned.length === 0) return { ran: true, appended: 0, pushed: false, capped, deployNote };
   const res = await store.appendEvents(planned, { dir, home, push, lockHeld: true });
@@ -261,24 +295,13 @@ export async function autoStatusOnce({
   const me = machine ?? machineId(loadConfig(dir), env);
   if (!apply) {
     const events = store.readAllEvents(dir);
-    const state = fold(events);
-    let prs;
+    let plan;
     try {
-      prs = await withLookups(state, gh, lookup);
+      plan = await planPass({ events, sources, now, machine: me, lookup, catchUp });
     } catch (err) {
       return { ran: false, reason: `PR lookup failed: ${String(err?.message ?? err)}` };
     }
-    const { events: planned, capped } = planAutoStatus({
-      state,
-      events,
-      prs,
-      deploys: sources.railway?.data?.deploys ?? [],
-      master: gh.data.master ?? null,
-      now,
-      machine: me,
-      ...(catchUp ? { max: CATCH_UP_MAX } : {}),
-    });
-    return { ran: true, dry: true, planned, capped, deployNote: deployNoteOf(sources, gh) };
+    return { ran: true, dry: true, ...plan, deployNote: deployNoteOf(sources, gh) };
   }
   const work = async () => {
     const pulled = await store.syncSpecs(dir);

@@ -20,6 +20,7 @@ const ALLOW: Record<string, string> = {
     "carry: the customer-facing allowlist copies the component view's field through, never summed",
   "orders/order-edit-composition.ts":
     "carry: restores the stored rows' value on an edit (SA-591), never summed",
+  "auth/access/open-answers.ts": "carry: the ready-made accesses' list copies it, never summed",
 };
 
 /** Files that compute money from lines; they must never name the identifier at all. */

@@ -1,6 +1,14 @@
 import { customerLinePrice, isSpecialTier, type CustomerLinePrice } from "@routeflow/pricing";
 import { saleLinePricing } from "@/lib/sale-line-pricing";
 
+export const tierPricesOf = (p: any) => ({
+  pricePerUnit: p.pricePerUnit,
+  priceTier2: p.priceTier2,
+  priceTier3: p.priceTier3,
+  priceTier4: p.priceTier4,
+  priceTier5: p.priceTier5,
+});
+
 /**
  * The price a catalog product lands on the invoice at when it is added fresh: the customer's per-product price row
  * first, then the customer's own tier ladder, else list. ONE function, used by "add a product" and by a draft
@@ -37,13 +45,7 @@ export function catalogPricing(
         listPrice,
         isSpecialTier: layered.isSpecial,
       },
-      tierPrices: {
-        pricePerUnit: product.pricePerUnit,
-        priceTier2: product.priceTier2,
-        priceTier3: product.priceTier3,
-        priceTier4: product.priceTier4,
-        priceTier5: product.priceTier5,
-      },
+      tierPrices: tierPricesOf(product),
     };
   }
   const listPrice = parseFloat(String(product.pricePerUnit ?? 0));
@@ -63,12 +65,6 @@ export function catalogPricing(
       ? "SPECIAL"
       : "STANDARD") as CustomerLinePrice["priceType"],
     pricing: saleLinePricing(product, o.lineTier),
-    tierPrices: {
-      pricePerUnit: product.pricePerUnit,
-      priceTier2: product.priceTier2,
-      priceTier3: product.priceTier3,
-      priceTier4: product.priceTier4,
-      priceTier5: product.priceTier5,
-    },
+    tierPrices: tierPricesOf(product),
   };
 }

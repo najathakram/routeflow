@@ -107,6 +107,10 @@ describe("AccessInterceptor (W-3531)", () => {
       ...shared.STAFF_ACCESS_VALUES,
     ]);
     expect(of(INVOICES_AND_PAYMENTS, INVOICES_ONLY)).toBe("INVOICES_ONLY");
+    // a mistyped or future value limits, it never opens
+    for (const odd of ["ALL_EXCEPT_INVOICE", "ALL_EXCEPT_INVOICING ", "ALL_EXCEPT_"])
+      expect([of(odd), of(INVOICES_AND_PAYMENTS, odd)]).toEqual(["INVOICES_ONLY", "INVOICES_ONLY"]);
+    expect(of("SOMETHING_ELSE")).toBeNull();
     expect(of()).toBeNull();
     expect(accessOf({})).toBeNull();
   });

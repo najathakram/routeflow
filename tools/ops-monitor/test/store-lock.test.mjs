@@ -62,6 +62,29 @@ test("clearStaleStoreLock: removes an old unowned lock and leaves a dated note f
   }
 });
 
+// 12-29 09:35Z: an rf killed in the middle of its commit blocked every later write.
+test("W-3585 aside: an empty lock over 2 minutes old is renamed; a young, filled or owned one stays", () => {
+  const dir = store();
+  try {
+    const lock = join(dir, ".git", "index.lock");
+    const check = (text, ageMin, starts = []) => {
+      writeFileSync(lock, text);
+      const t = (NOW - ageMin * MIN) / 1000;
+      utimesSync(lock, t, t);
+      return clearStaleStoreLock({ dir, now: NOW, aside: true, gitStarts: () => starts });
+    };
+    assert.equal(check("", 1), null);
+    assert.equal(check("half an index", 5), null);
+    assert.match(check("", 5, [NOW - 6 * MIN]), /left \(a git process/);
+    assert.equal(existsSync(lock), true);
+    assert.match(check("", 5), /cleared a stale store index\.lock/);
+    assert.equal(existsSync(lock), false);
+    assert.equal(existsSync(`${lock}.stale-${NOW}`), true, "set aside, not deleted");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("clearStaleStoreLock: no lock -> null and no note; an owned lock stays", () => {
   const dir = store();
   try {
@@ -117,5 +140,6 @@ test("storeGitStarts: only git whose parent is an ops-monitor process counts", a
     { startMs: 6, parentCmd: null },
   ];
   assert.deepEqual(storeGitStarts(rows), [1, 2]);
+  assert.deepEqual(storeGitStarts(rows, { orphans: true }), [1, 2, 5, 6], "W-3585: parent gone");
   assert.equal(storeGitStarts(null), null, "unlistable stays unlistable (left, never cleared)");
 });

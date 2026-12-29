@@ -12,7 +12,11 @@ monitor brief, and the lead gets a "since you last looked" line on each prompt.
 - Blocked:        rf block <id> --by "<what>" --unblocker <lane>   ·   rf unblock <id>
 - Link work:      rf event link <id> --branch <b> --pr <n>   (a branch named fix/b1234-… or feat/544-…
                   links itself; a PR TITLE naming B1234 / "row 544" links itself; body text only
-                  with "Fixes/Closes B1234" or "Closes row 544")
+                  with "Fixes/Closes B1234" or "Closes row 544"). An open PR gets its link by itself
+                  when its title or branch names the item (W-123), or a body line starts "Item W-123",
+                  "Part of W-123" or "Closes W-123". Bookkeeping, docs, train and revert PRs never do.
+- Going live:     "Closes W-123" alone on a line of the PR body: the item goes live by itself (never with an
+                  open child). Any other linked PR stops at shipping; after 24 h there the board asks.
 - New work:       rf item new --title "<user-terms title>" --type bug|feature|spec|chore|ops|decision
                   --problem "<what is wrong, as a customer says it>" --impact "<who it hurts, what it
                   costs>" [--solution "<how we fix it>"] [--priority P1] [--train R3] [--parent <id>]

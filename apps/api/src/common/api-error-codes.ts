@@ -1044,6 +1044,10 @@ export const API_ERROR_CODES = {
   PERMISSION_DENIED: "PERMISSION_DENIED",
   /** W-3531: 403 when the operator's ready-made access does not include the endpoint. Nothing was read or written. */
   ACCESS_NOT_INCLUDED: "ACCESS_NOT_INCLUDED",
+  /** W-3531: 403 when that access includes the endpoint, not a field or value sent with it. Nothing was written. */
+  ACCESS_FIELD_NOT_INCLUDED: "ACCESS_FIELD_NOT_INCLUDED",
+  /** W-3531: 409 for that access when a sale has a restricted product; `message` names it. Nothing was written. */
+  ACCESS_PRODUCT_RESTRICTED: "ACCESS_PRODUCT_RESTRICTED",
   /**
    * 409 from PUT /users/:id/permissions: the operator's permissions changed since the caller loaded them
    * (`expectedVersion` is stale). Nothing was written; reload and retry.

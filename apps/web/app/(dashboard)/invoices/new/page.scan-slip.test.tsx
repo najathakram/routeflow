@@ -136,6 +136,7 @@ async function start(basis: RegExp, ...codes: string[]) {
     await waitFor(() => expect(refocus).toHaveBeenCalled());
     refocus.mockRestore();
   }
+  await nap(60); // the page puts the cursor back in the scan field 30 ms after an add
   return user;
 }
 /** Click into Alpha's price, or another box, and type. */

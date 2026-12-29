@@ -19,6 +19,24 @@ describe("buildScanSearchOr", () => {
     }
   });
 
+  it("finds a product by part of an extra barcode", () => {
+    const or = buildScanSearchOr("012345678905", "tenant-a");
+    const extra = or.filter((c) => "barcodes" in c);
+    const codes = valuesFor("012345678905", "barcode");
+    expect(codes.length).toBeGreaterThan(1);
+    expect(extra).toEqual([
+      {
+        barcodes: {
+          some: {
+            tenantId: "tenant-a",
+            OR: codes.map((c) => ({ code: { contains: c, mode: "insensitive" } })),
+          },
+        },
+      },
+    ]);
+    expect(buildScanSearchOr("  ", "tenant-a")).toEqual([]);
+  });
+
   it("a 13-digit iOS decode carries the 12-digit UPC-A candidate — the numeric-name fix", () => {
     // iPhone reports the label as "0"+12 digits; the printed 12-digit number is
     // what tenants type into the product NAME. The candidate fan-out must make

@@ -1395,3 +1395,13 @@ describe("genericToastCopy: a refusal with no words of its own (W-2977)", () => 
     expect(say(status)).toBe(say(500));
   });
 });
+
+describe("genericToastCopy: a restricted product for a ready-made access (W-3531)", () => {
+  it("shows the server's sentence, which names the product and who can add it", () => {
+    const message =
+      '"Acme Cola" is restricted for this customer. Ask your admin to add it to the invoice.';
+    expect(genericToastCopy(err(409, { code: "ACCESS_PRODUCT_RESTRICTED", message }))).toBe(
+      message,
+    );
+  });
+});

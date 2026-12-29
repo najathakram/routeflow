@@ -78,4 +78,9 @@ export const CUSTOMER_IDENTITY_READERS: readonly CustomerIdentityReader[] = [
     file: "tobacco/tobacco.service.ts",
     reason: "compliance pack: a customer's license as last 4 only",
   },
+  {
+    file: "auth/access/open-rules.ts",
+    reason:
+      "allow-list: a new customer typed by a person with an access may carry taxId; reads none",
+  },
 ];
