@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { buildLine, computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
 import { fmt } from "@/lib/formatting";
 import { productUnitsKey } from "@/lib/api/product-units";
 import NewInvoicePage from "./page";
@@ -453,6 +454,54 @@ describe("U: the picker", () => {
     expect(createInvoiceMutate).not.toHaveBeenCalled();
   });
 
+  it("W-3425: Undo for a removed line waits from the press of Save, also while the units load", async () => {
+    mockLadder = [level({ isDefaultSelling: true })];
+    let release!: () => void;
+    mockLadderGate = new Promise<void>((r) => (release = r));
+    const { user } = await open("other");
+    await scan(user, BOXED);
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.click(screen.getAllByTitle("Remove item")[1]);
+    expect(screen.getByText("Removed item")).toBeInTheDocument();
+    await saveDraft(user);
+    expect(createInvoiceMutate).not.toHaveBeenCalled();
+    expect(screen.queryByText("Removed item")).toBeNull();
+    release();
+    await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalledTimes(1));
+    expect(posted()).toHaveLength(1);
+  });
+
+  it("W-3425: Undo waits through both waits of one press: the units, then the draft's move", async () => {
+    const { user } = await open("other");
+    await scan(user, BOXED);
+    await user.click(screen.getByRole("button", { name: /^preview$/i })); // makes the draft for Acme Co
+    const preview = within(await screen.findByTestId("invoice-preview-modal"));
+    await user.click(preview.getByRole("button", { name: /^close/i }));
+    mockCustomers = [...mockCustomers, { id: "cust-2", businessName: "Acme Two" }];
+    await user.click(screen.getByTitle("Remove customer"));
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Two"));
+    mockLadder = [level({ productId: "p-3", factorToBase: 3, isDefaultSelling: true })];
+    let units!: () => void;
+    let moved!: (answer: unknown) => void;
+    mockLadderGate = new Promise<void>((done) => (units = done));
+    await scan(user, { ...THREE_PACK, scanMatch: { levels: ["BOX", "UNIT"] } });
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.click(screen.getAllByTitle("Remove item")[2]);
+    expect(screen.getByText("Removed item")).toBeInTheDocument();
+    jest.mocked(apiClient.post).mockReturnValueOnce(new Promise((done) => (moved = done)));
+    await saveDraft(user);
+    expect(apiClient.post).not.toHaveBeenCalled();
+    expect(screen.queryByText("Removed item")).toBeNull();
+    await act(async () => units());
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
+    await act(async () => void (await new Promise((done) => setTimeout(done, 50))));
+    expect(screen.queryByText("Removed item")).toBeNull();
+    expect(updateInvoiceMutate).not.toHaveBeenCalled();
+    await act(async () => moved({ data: {} }));
+    await waitFor(() => expect(updateInvoiceMutate).toHaveBeenCalledTimes(1));
+  });
+
   it("U7: Piece on a boxed product is a PACK line: picker shows Piece, box price and no unitLabel are kept; Box restores the split", async () => {
     const { user } = await open("other");
     await scan(user, BOXED);
@@ -619,6 +668,24 @@ describe("P: parity and the draft preview", () => {
     expect(screen.queryByRole("button", { name: "Piece" })).not.toBeInTheDocument();
     expect(screen.getByTitle("Boxes")).toBeInTheDocument();
     expect(screen.getByTitle("Extra pieces")).toBeInTheDocument();
+  });
+
+  it("W-3425: a removed Case line comes back as it was; not over the preview, which is without it", async () => {
+    const { user } = await open("other");
+    await scan(user, THREE_PACK);
+    await scan(user, BOXED);
+    await pick(user, "Soda", "Case");
+    await typeInto(user, screen.getByLabelText(/^case count$/i), "5");
+    await user.click(screen.getAllByTitle("Remove item")[1]);
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    const preview = await screen.findByTestId("invoice-preview-modal");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await user.click(within(preview).getByRole("button", { name: "Close" }));
+    act(() => screen.getByRole("button", { name: "Undo" }).click());
+    rowTotal(120);
+    await saveDraft(user);
+    const { items } = updateInvoiceMutate.mock.calls[0][0];
+    expect(items[1]).toMatchObject({ qty: 5, unitPrice: 24, unitLabel: "Case" });
   });
 
   it("P3: Other charge: Preview, add a Case line, Preview again, Download, Save: create once then PATCH with the unit line; never a second POST", async () => {
