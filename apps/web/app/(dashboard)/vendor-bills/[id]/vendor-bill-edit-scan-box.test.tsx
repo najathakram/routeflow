@@ -267,7 +267,7 @@ describe("Save with a lookup out", () => {
     } finally {
       jest.useRealTimers();
     }
-    expect(screen.getByText("Scan lookup failed — try again")).toBeInTheDocument();
+    expect(screen.getByText("Scan lookup failed for DEAD. Scan it again.")).toBeInTheDocument();
     expect(screen.getByText(/The bill isn't saved yet/)).toBeInTheDocument();
     expect(mockPatch).not.toHaveBeenCalled();
     expect(await saved()).toEqual([COLA_1]);

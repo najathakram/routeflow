@@ -22,6 +22,12 @@ export function caseCostPrefill(p: {
   return { packSize: upb, unitCost: blank ? "" : caseCost.toFixed(4) };
 }
 
+/** `caseCostPrefill`, but none for a product found by its piece code: that line is one piece (W-3302). */
+const scannedCase = (p: Parameters<typeof caseCostPrefill>[0]) => {
+  const levels = (p as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
+  return levels.includes("UNIT") && !levels.includes("BOX") ? null : caseCostPrefill(p);
+};
+
 /** The 2x rule blanked a positive case cost (a costless product is blank for another reason): the bill line says so. */
 const suspectBlank = (p: Parameters<typeof caseCostPrefill>[0]) =>
   caseCostPrefill(p)?.unitCost === "" && Number(p.averageCost ?? p.standardCost ?? 0) > 0;
@@ -44,13 +50,13 @@ export function linePrefillFor(
 } {
   const patch = { productId: p.id, description: p.name };
   if (row.touched) return patch;
-  const boxed = caseCostPrefill(p);
+  const boxed = scannedCase(p);
   const piece = pieceCost(p);
   return {
     ...patch,
     packSize: boxed ? String(boxed.packSize) : "",
     unitCost: boxed?.unitCost ?? piece,
-    suspectCost: suspectBlank(p),
+    suspectCost: !!boxed && suspectBlank(p),
   };
 }
 
@@ -232,8 +238,7 @@ export function scanTarget(
     locked?: boolean;
   }>,
 ) {
-  const levels = (p as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
-  const boxed = levels.includes("UNIT") && !levels.includes("BOX") ? null : caseCostPrefill(p);
+  const boxed = scannedCase(p);
   const pack = boxed?.packSize ?? 1;
   const existing = rows.findIndex(
     (r) =>

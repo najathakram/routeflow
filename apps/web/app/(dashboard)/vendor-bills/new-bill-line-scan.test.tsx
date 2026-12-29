@@ -1,0 +1,452 @@
+import * as React from "react";
+import { act } from "@testing-library/react";
+import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import ExpensesPage from "./page";
+
+/** W-3302: a scan in a line's own field on New bill, and what the scan box still lacked. */
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/vendor-bills",
+  useSearchParams: () => new URLSearchParams("tab=inventory"),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+const mockGet = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: (...a: unknown[]) => mockGet(...a), post: jest.fn() },
+}));
+jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
+let mockCamera = "";
+/** The real button, for the scanner's keys, and beside it a press that ends as a camera scan does. */
+jest.mock("@/components/BarcodeScannerButton", () => {
+  const { BarcodeScannerButton: Real } = jest.requireActual("@/components/BarcodeScannerButton");
+  return {
+    BarcodeScannerButton: (props: { onScan: (code: string) => void; title?: string }) => (
+      <>
+        <Real {...props} />
+        <button type="button" onClick={() => props.onScan(mockCamera)}>
+          camera: {props.title}
+        </button>
+      </>
+    ),
+  };
+});
+
+const COLA = { id: "cola", name: "Acme Cola", unit: "piece", averageCost: "8.25", unitsPerBox: 5 };
+const BAG = { id: "bag", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 };
+const CRATE = {
+  id: "crate",
+  name: "Acme Crate",
+  unit: "piece",
+  averageCost: "0.50",
+  unitsPerBox: 24,
+};
+const mockProducts = [COLA, BAG, CRATE];
+jest.mock("@/lib/api/products", () => ({
+  ...jest.requireActual("@/lib/api/products"),
+  useProducts: () => ({ data: { data: mockProducts } }),
+}));
+const mockCreateBill = jest.fn();
+jest.mock("@/lib/api/vendor-bills", () => ({
+  ...jest.requireActual("@/lib/api/vendor-bills"),
+  useVendorBills: () => ({
+    data: { data: [], meta: { total: 0, page: 1, limit: 20, totalPages: 1, needsMappingCount: 0 } },
+    isLoading: false,
+    isError: false,
+  }),
+  useCreateVendorBill: () => ({ mutate: mockCreateBill, isPending: false }),
+  useBulkDeleteVendorBills: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/inventory", () => ({
+  ...jest.requireActual("@/lib/api/inventory"),
+  useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply" }] }),
+  usePurchaseOrders: () => ({ data: { data: [] } }),
+  usePurchaseOrder: () => ({ data: undefined }),
+}));
+
+const level = (code: string, ...levels: string[]) => ({ scanMatch: { code, levels } });
+const FOUND: Record<string, object> = {
+  "COLA-CASE": { ...COLA, ...level("COLA-CASE", "BOX") },
+  "BAG-01": BAG,
+  "7": BAG,
+  "CRATE-PC": { ...CRATE, ...level("CRATE-PC", "UNIT") },
+};
+/** What the search gives for a code that is no product's own. */
+let near: Record<string, object[]>;
+let answers: Array<() => void>;
+beforeEach(() => {
+  jest.clearAllMocks();
+  window.localStorage.clear();
+  near = {};
+  answers = [];
+  mockCreateBill.mockImplementation((_bill, on) => on?.onSuccess?.({ id: "b1" }));
+  mockGet.mockImplementation((url: string, opts?: { params?: { scanCode?: string } }) => {
+    const code = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
+    if (!code) return Promise.resolve({ data: { data: near[opts?.params?.scanCode ?? ""] ?? [] } });
+    return new Promise((resolve, reject) =>
+      answers.push(() =>
+        FOUND[code]
+          ? resolve({ data: FOUND[code] })
+          : reject({ response: { status: code === "DOWN" ? 500 : 404 } }),
+      ),
+    );
+  });
+});
+
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 0)));
+async function answer(n = answers.length) {
+  answers.splice(0, n).forEach((a) => a());
+  await settle();
+}
+async function openForm() {
+  fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+  const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
+  fireEvent.change(within(dialog).getAllByRole("combobox")[0], { target: { value: "s1" } });
+  const [, due] = Array.from(dialog.querySelectorAll('input[type="date"]'));
+  fireEvent.change(due, { target: { value: "2026-12-30" } });
+  return dialog;
+}
+function open() {
+  renderWithProviders(<ExpensesPage />);
+  return openForm();
+}
+const fields = () => screen.getAllByPlaceholderText<HTMLInputElement>(/Search product/);
+const box = () => screen.getByPlaceholderText<HTMLInputElement>(/Scan barcode/);
+const button = (name: string | RegExp, n = 0) => screen.getAllByRole("button", { name })[n];
+const create = () => fireEvent.click(button("Create bill"));
+
+/** As a scanner does it: each character lands at the cursor (over a selection), then the end key. */
+function scan(
+  input: HTMLInputElement,
+  code: string,
+  { slow = false, end = "Enter" }: { slow?: boolean; end?: string } = {},
+) {
+  if (document.activeElement !== input) act(() => input.focus());
+  for (const key of code) {
+    if (!slow) fireEvent.keyDown(input, { key });
+    const [from, to] = [input.selectionStart ?? 0, input.selectionEnd ?? 0];
+    const { value } = input;
+    fireEvent.change(input, { target: { value: value.slice(0, from) + key + value.slice(to) } });
+    input.setSelectionRange(from + 1, from + 1);
+  }
+  return fireEvent.keyDown(input, { key: end });
+}
+async function pick(name: string, line = 0) {
+  fireEvent.focus(fields()[line]);
+  fireEvent.mouseDown(await screen.findByRole("option", { name: new RegExp(name) }));
+}
+const count = (line: number, value: string) =>
+  fireEvent.change(document.getElementById(`vb-qty-${line}`)!, { target: { value } });
+const empty = (line: number) => fireEvent.change(fields()[line], { target: { value: "" } });
+/** The bin of a line: the last button of its row of figures. */
+const remove = (line: number) =>
+  fireEvent.click(
+    document.getElementById(`vb-qty-${line}`)!.closest(".grid")!.querySelector(":scope > button")!,
+  );
+const sent = () =>
+  mockCreateBill.mock.calls[0]?.[0].items.map(
+    (i: { productId: string; qty: number; unitCost: number; packSize?: number }) =>
+      `${i.productId} ${i.qty} x ${i.unitCost}${i.packSize ? ` pack ${i.packSize}` : ""}`,
+  );
+/** What each line shows: its field, count, case size and cost. */
+const shown = () =>
+  fields().map((f, i) =>
+    [f, ...["qty", "pack", "cost"].map((k) => document.getElementById(`vb-${k}-${i}`))]
+      .map((el) => (el as HTMLInputElement).value)
+      .join(" | "),
+  );
+
+describe("a scan in a line's own field", () => {
+  it.each([
+    ["fast", false],
+    ["slowly", true],
+  ])("the line's own case code three times, %s: 4 on the same line", async (_n, slow) => {
+    await open();
+    await pick("Acme Cola");
+    for (let n = 0; n < 3; n++) scan(fields()[0], "COLA-CASE", { slow });
+    expect(fields()[0]).toHaveValue("Acme Cola");
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 4 | 5 | 41.2500"]);
+    expect(fields()[0]).toHaveFocus();
+    create();
+    expect(sent()).toEqual(["cola 4 x 41.25 pack 5"]);
+  });
+
+  it("another product's code is a line of its own", async () => {
+    await open();
+    await pick("Acme Cola");
+    count(0, "3");
+    scan(fields()[0], "BAG-01");
+    await answer();
+    expect(screen.getByText("Added Acme Bag")).toBeVisible();
+    create();
+    expect(sent()).toEqual(["cola 3 x 41.25 pack 5", "bag 1 x 2.5"]);
+  });
+
+  it("a code scanned with the cursor inside the product's name is read whole", async () => {
+    await open();
+    await pick("Acme Cola");
+    act(() => fields()[0].focus());
+    fields()[0].setSelectionRange(3, 3);
+    scan(fields()[0], "BAG-01", { slow: true });
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("a field emptied by hand takes the product, at the same count", async () => {
+    await open();
+    await pick("Acme Cola");
+    count(0, "3");
+    empty(0);
+    scan(fields()[0], "BAG-01");
+    await answer();
+    create();
+    expect(sent()).toEqual(["bag 3 x 2.5"]);
+  });
+
+  it("emptied, then its own code: the same product, named again, and the next scan counts", async () => {
+    await open();
+    await pick("Acme Cola");
+    empty(0);
+    scan(fields()[0], "COLA-CASE");
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500"]);
+    scan(fields()[0], "COLA-CASE");
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 2 | 5 | 41.2500"]);
+  });
+
+  it("emptied, then two codes faster than the answers: one takes the line, the other is added", async () => {
+    await open();
+    await pick("Acme Cola");
+    empty(0);
+    scan(fields()[0], "COLA-CASE");
+    scan(fields()[0], "BAG-01");
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("emptied, an unknown code, then a known one: it takes the line", async () => {
+    await open();
+    await pick("Acme Cola");
+    empty(0);
+    scan(fields()[0], "NO-SUCH", { slow: true });
+    await answer();
+    scan(fields()[0], "BAG-01", { slow: true });
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("an unknown code answered while the next one is being typed leaves that one alone", async () => {
+    await open();
+    scan(fields()[0], "NO-SUCH", { slow: true });
+    fireEvent.change(fields()[0], { target: { value: "BAG" } });
+    await answer();
+    expect(fields()[0]).toHaveValue("BAG");
+    expect(screen.getByText("Item not found: NO-SUCH")).toBeInTheDocument();
+  });
+
+  it("two empty lines: the scanned one takes it, also when the first is removed before the answer", async () => {
+    await open();
+    fireEvent.click(button("Add Item"));
+    count(1, "2");
+    scan(fields()[1], "BAG-01");
+    remove(0);
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 2 |  | 2.5000"]);
+  });
+
+  it("a line that moved up to the scanned one's place is left alone", async () => {
+    await open();
+    fireEvent.click(button("Add Item"));
+    fireEvent.click(button("Add Item"));
+    await pick("Acme Bag", 2);
+    scan(fields()[1], "COLA-CASE");
+    remove(0);
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("the scanned line itself removed: the product is added", async () => {
+    await open();
+    fireEvent.click(button("Add Item"));
+    await pick("Acme Bag");
+    scan(fields()[1], "COLA-CASE");
+    remove(1);
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000", "Acme Cola | 1 | 5 | 41.2500"]);
+  });
+
+  it("two codes one right after the other in an empty line are both on the bill", async () => {
+    await open();
+    scan(fields()[0], "COLA-CASE", { slow: true });
+    scan(fields()[0], "7", { slow: true });
+    await answer();
+    expect(shown().sort()).toEqual(["Acme Bag | 1 |  | 2.5000", "Acme Cola | 1 | 5 | 41.2500"]);
+  });
+
+  it("a piece code gives an empty line one piece, a typed cost and pack stay", async () => {
+    await open();
+    scan(fields()[0], "CRATE-PC");
+    await answer();
+    expect(shown()).toEqual(["Acme Crate | 1 |  | 0.5000"]);
+    fireEvent.click(button("Add Item"));
+    fireEvent.change(document.getElementById("vb-cost-1")!, { target: { value: "9" } });
+    scan(fields()[1], "COLA-CASE");
+    await answer();
+    expect(shown()[1]).toBe("Acme Cola | 1 |  | 9");
+  });
+
+  it("a short code typed slowly is looked up on Enter", async () => {
+    await open();
+    scan(fields()[0], "7", { slow: true });
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("an unknown code in an empty line opens its list with Create; over a product it is offered", async () => {
+    near = { "NEAR-1": [BAG] };
+    await open();
+    scan(fields()[0], "NEAR-1");
+    await answer();
+    expect(screen.getByText("Item not found: NEAR-1")).toBeInTheDocument();
+    expect(screen.getByText(/Create "NEAR-1"/)).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Did you mean" })).toBeNull();
+    await pick("Acme Cola");
+    scan(fields()[0], "NEAR-1");
+    await answer();
+    expect(fields()[0]).toHaveValue("Acme Cola");
+    fireEvent.click(button("Add"));
+    expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("an answer to a closed form is not on the next one", async () => {
+    await open();
+    scan(fields()[0], "BAG-01");
+    fireEvent.click(button("Cancel"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openForm();
+    await answer();
+    expect(shown()).toEqual([" | 1 |  | "]);
+  });
+});
+
+describe("Create with a lookup out", () => {
+  it.each([
+    ["the box", box],
+    ["a line", () => fields()[1]],
+  ])("from %s, found: one bill, with it", async (_name, from) => {
+    await open();
+    await pick("Acme Cola");
+    fireEvent.click(button("Add Item"));
+    if (_name === "the box") remove(1);
+    scan(from(), "BAG-01");
+    create();
+    await settle();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+    expect(button("Create bill")).toBeDisabled();
+    expect(button("Cancel")).toBeEnabled();
+    await answer();
+    expect(mockCreateBill).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5", "bag 1 x 2.5"]);
+    expect(screen.queryByText("The bill was created without this item.")).toBeNull();
+  });
+
+  it("not found: one bill without it, and both sentences", async () => {
+    await open();
+    await pick("Acme Cola");
+    scan(box(), "NO-SUCH");
+    create();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+    await answer();
+    expect(mockCreateBill).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+    expect(screen.getAllByText("Item not found: NO-SUCH").length).toBeGreaterThan(0);
+    expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
+  });
+
+  it("not found, and the bill is refused: nothing says it was created", async () => {
+    await open();
+    scan(box(), "NO-SUCH");
+    create();
+    await answer();
+    expect(mockCreateBill).not.toHaveBeenCalled(); // its only line is empty
+    expect(screen.getByText("Item not found: NO-SUCH")).toBeInTheDocument();
+    expect(screen.queryByText("The bill was created without this item.")).toBeNull();
+  });
+
+  it("the window closed while Create waits: nothing is sent, also not from the next form", async () => {
+    await open();
+    await pick("Acme Cola");
+    scan(box(), "BAG-01");
+    create();
+    fireEvent.click(button("Cancel"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await answer();
+    await openForm();
+    await settle();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+  });
+});
+
+describe("the scan box", () => {
+  const offer = () => screen.queryByRole("group", { name: "Did you mean" });
+
+  it("a near match stays when a later code is found", async () => {
+    near = { "NEAR-1": [BAG] };
+    await open();
+    scan(box(), "NEAR-1");
+    scan(box(), "COLA-CASE");
+    await answer(1);
+    expect(offer()).toHaveTextContent("Did you mean Acme Bag?");
+    await answer();
+    expect(offer()).toHaveTextContent("Did you mean Acme Bag?");
+    expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500"]);
+  });
+
+  it("two near matches: the oldest first, with its code, then the other", async () => {
+    near = { "NEAR-1": [BAG], "NEAR-2": [CRATE] };
+    await open();
+    scan(box(), "NEAR-1");
+    scan(box(), "NEAR-2");
+    await answer();
+    expect(offer()).toHaveTextContent("Did you mean Acme Bag?");
+    expect(screen.getByText(/^NEAR-1/)).toHaveTextContent("NEAR-1 · 1 more after this");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(offer()).toHaveTextContent("Did you mean Acme Crate?");
+    expect(screen.getByText(/^NEAR-2/)).toHaveTextContent(/^NEAR-2$/);
+    fireEvent.click(button("Add"));
+    expect(offer()).toBeNull();
+    expect(shown()).toEqual(["Acme Crate | 1 | 24 | 12.0000"]);
+  });
+
+  it("Tab after a code counts it and keeps the cursor; Tab in an empty box goes on", async () => {
+    await open();
+    expect(scan(box(), "COLA-CASE", { end: "Tab" })).toBe(false); // the browser does not move on
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500"]);
+    expect(box()).toHaveValue("");
+    expect(fireEvent.keyDown(box(), { key: "Tab" })).toBe(true);
+  });
+
+  it("a failed lookup names its code", async () => {
+    await open();
+    scan(box(), "DOWN");
+    await answer();
+    expect(screen.getByText("Scan lookup failed for DOWN. Scan it again.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the box's", "camera: Scan with the camera"],
+    ["a line's", "camera: Scan product barcode"],
+  ])("%s camera counts, and the cursor stays out of the box", async (_name, name) => {
+    mockCamera = "BAG-01";
+    await open();
+    await pick("Acme Cola");
+    button(name).focus();
+    fireEvent.click(button(name));
+    await answer();
+    await act(() => new Promise<void>((done) => setTimeout(done, 80)));
+    expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
+    expect(box()).not.toHaveFocus();
+  });
+});

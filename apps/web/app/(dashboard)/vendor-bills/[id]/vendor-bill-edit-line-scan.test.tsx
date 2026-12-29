@@ -1,0 +1,225 @@
+import * as React from "react";
+import { act, fireEvent } from "@testing-library/react";
+import { renderWithProviders, screen } from "@/test-utils/render";
+import VendorBillDetailPage from "./page";
+
+/** W-3302: a scan in a line's own product field on a saved draft bill in Edit. */
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "bill-1" }),
+  useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
+}));
+let mockCamera = "";
+jest.mock("@/components/BarcodeScannerButton", () => ({
+  BarcodeScannerButton: ({ onScan }: { onScan: (code: string) => void }) => (
+    <button type="button" onClick={() => onScan(mockCamera)}>
+      camera
+    </button>
+  ),
+}));
+
+const COLA_LINE = { id: "i1", description: "Acme Cola", qty: 1, unitCost: 40, productId: "p1" };
+const FREIGHT = { id: "i2", description: "Freight", qty: 1, unitCost: 8, productId: null };
+const draft = {
+  id: "bill-1",
+  billNumber: "BILL-000001",
+  supplierId: "sup-1",
+  supplier: { id: "sup-1", name: "Acme Supply" },
+  status: "DRAFT",
+  billDate: "2026-12-01",
+  dueDate: "2026-12-31",
+  totalOwed: 40,
+  totalPaid: 0,
+  items: [COLA_LINE] as object[],
+  payments: [],
+  createdAt: "2026-12-01T10:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+};
+const COLA = { id: "p1", name: "Acme Cola", unit: "piece", isActive: true, averageCost: "40" };
+const CRATE = {
+  id: "p-crate",
+  name: "Acme Crate",
+  unit: "piece",
+  isActive: true,
+  unitsPerBox: 24,
+  averageCost: "0.50",
+  pricePerUnit: "20",
+};
+const level = (code: string, ...levels: string[]) => ({ scanMatch: { code, levels } });
+const FOUND: Record<string, object> = {
+  COLA,
+  CASE: { ...CRATE, ...level("CASE", "BOX") },
+  PIECE: { ...CRATE, ...level("PIECE", "UNIT") },
+};
+
+let bill: typeof draft;
+/** The lookups that are out, oldest first. */
+let answers: Array<() => void>;
+const mockPatch = jest.fn();
+const mockGet = jest.fn((url: string) => {
+  if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
+  const code = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
+  if (code)
+    return new Promise((resolve, reject) =>
+      answers.push(() =>
+        FOUND[code] ? resolve({ data: FOUND[code] }) : reject({ response: { status: 404 } }),
+      ),
+    );
+  return Promise.resolve({ data: url.startsWith("/products") ? { data: [] } : [] });
+});
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: (url: string) => mockGet(url),
+    post: jest.fn(),
+    patch: (...a: unknown[]) => mockPatch(...a),
+    put: (...a: unknown[]) => mockPatch(...a),
+    delete: jest.fn(),
+  },
+}));
+beforeEach(() => {
+  answers = [];
+  mockPatch.mockReset().mockImplementation(() => Promise.resolve({ data: bill }));
+});
+
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 0)));
+const button = (name: RegExp) => screen.getByRole("button", { name });
+async function edit(...items: object[]) {
+  bill = { ...draft, items };
+  renderWithProviders(<VendorBillDetailPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+}
+/** As a scanner does it: each character lands at the cursor (over a selection), then Enter. */
+function scan(input: HTMLInputElement, code: string) {
+  if (document.activeElement !== input) act(() => input.focus());
+  for (const key of code) {
+    const [from, to] = [input.selectionStart ?? 0, input.selectionEnd ?? 0];
+    const { value } = input;
+    fireEvent.change(input, { target: { value: value.slice(0, from) + key + value.slice(to) } });
+    input.setSelectionRange(from + 1, from + 1);
+  }
+  fireEvent.keyDown(input, { key: "Enter" });
+}
+/** The next `n` lookups answer at the same moment (all of them when not said). */
+async function answer(n = answers.length) {
+  answers.splice(0, n).forEach((a) => a());
+  await settle();
+}
+const cola = () => screen.getByDisplayValue<HTMLInputElement>("Acme Cola");
+const pressSave = () => fireEvent.click(button(/save changes/i));
+const lines = () =>
+  mockPatch.mock.calls[0][1].items.map(
+    (i: { id?: string; productId?: string; qty: number; unitCost: number; packSize?: number }) =>
+      `${i.id ?? "new"} ${i.productId} ${i.qty} x ${i.unitCost}${i.packSize ? ` pack ${i.packSize}` : ""}`,
+  );
+async function saved() {
+  pressSave();
+  await settle();
+  expect(mockPatch).toHaveBeenCalledTimes(1);
+  return lines();
+}
+const COLA_1 = "i1 p1 1 x 40";
+const CRATE_1 = "new p-crate 1 x 12 pack 24";
+
+it("another product's code leaves the line and adds its own", async () => {
+  await edit(COLA_LINE);
+  scan(cola(), "CASE");
+  await answer();
+  expect(screen.getByText("Added Acme Crate")).toBeVisible();
+  expect(cola()).toHaveFocus();
+  expect(screen.queryByText("No matches.")).toBeNull(); // its list is shut
+  expect(await saved()).toEqual([COLA_1, CRATE_1]);
+});
+
+it("the line's own code twice, faster than the answers, counts both", async () => {
+  await edit(COLA_LINE);
+  const field = cola();
+  scan(field, "COLA");
+  scan(field, "COLA");
+  await answer();
+  expect(await saved()).toEqual(["i1 p1 3 x 40"]);
+});
+
+it("scans one after the other, each answered, are read whole", async () => {
+  await edit(COLA_LINE);
+  const field = cola();
+  for (const code of ["COLA", "CASE", "COLA"]) {
+    scan(field, code);
+    await answer();
+  }
+  expect(await saved()).toEqual(["i1 p1 3 x 40", CRATE_1]);
+});
+
+it("the first of two fast codes unknown: it is named, the second counts", async () => {
+  await edit(COLA_LINE);
+  const field = cola();
+  scan(field, "NO-SUCH");
+  scan(field, "CASE");
+  await answer();
+  expect(screen.getByText(/NO-SUCH/)).toBeInTheDocument();
+  expect(await saved()).toEqual([COLA_1, CRATE_1]);
+});
+
+it("a line without a product takes the code and keeps its cost", async () => {
+  await edit(FREIGHT);
+  scan(screen.getByPlaceholderText<HTMLInputElement>(/Search products/), "CASE");
+  await answer();
+  expect(await saved()).toEqual(["i2 p-crate 1 x 8"]);
+});
+
+it("two fast codes in a line without a product are both on the bill", async () => {
+  await edit(FREIGHT);
+  const field = screen.getByPlaceholderText<HTMLInputElement>(/Search products/);
+  scan(field, "COLA");
+  scan(field, "CASE");
+  await answer();
+  expect(await saved()).toEqual(["i2 p-crate 1 x 8", "new p1 1 x 40"]);
+});
+
+it("a piece code in an added line is one piece", async () => {
+  await edit(COLA_LINE);
+  fireEvent.click(button(/add item/i));
+  scan(screen.getByPlaceholderText<HTMLInputElement>(/Search products/), "PIECE");
+  await answer();
+  expect(await saved()).toEqual([COLA_1, "new p-crate 1 x 0.5"]);
+});
+
+it("Save with a line's lookup out waits, then sends once with it", async () => {
+  await edit(COLA_LINE);
+  scan(cola(), "CASE");
+  pressSave();
+  await settle();
+  expect(mockPatch).not.toHaveBeenCalled();
+  expect(button(/save changes/i)).toBeDisabled();
+  await answer();
+  expect(mockPatch).toHaveBeenCalledTimes(1);
+  expect(lines()).toEqual([COLA_1, CRATE_1]);
+});
+
+it("Save with an unknown code out in a line stays in Edit and says so; Save again sends", async () => {
+  await edit(COLA_LINE);
+  scan(cola(), "NO-SUCH");
+  pressSave();
+  await answer();
+  expect(mockPatch).not.toHaveBeenCalled();
+  expect(screen.getByText(/The bill isn't saved yet/)).toBeInTheDocument();
+  expect(await saved()).toEqual([COLA_1]);
+});
+
+it("an answer to a cancelled edit is not on the next one", async () => {
+  await edit(COLA_LINE);
+  scan(cola(), "CASE");
+  fireEvent.click(button(/^cancel$/i));
+  fireEvent.click(button(/^edit$/i));
+  await answer();
+  expect(await saved()).toEqual([COLA_1]);
+});
+
+it("the box's camera counts, and the cursor stays out of the box", async () => {
+  mockCamera = "CASE";
+  await edit(COLA_LINE);
+  button(/^camera$/).focus();
+  fireEvent.click(button(/^camera$/));
+  await answer();
+  await act(() => new Promise<void>((done) => setTimeout(done, 80)));
+  expect(screen.getByPlaceholderText(/Scan barcode/)).not.toHaveFocus();
+  expect(await saved()).toEqual([COLA_1, CRATE_1]);
+});

@@ -1,4 +1,8 @@
-import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
+import {
+  archivedMessage,
+  resolveProductByCode,
+  SCAN_LOOKUP_TIMEOUT_MS,
+} from "@/lib/barcode-resolve";
 import { scanTarget } from "@/lib/bill-case-prefill";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
@@ -7,13 +11,14 @@ import type { ProductOption } from "./ProductCombobox";
 /**
  * W-2561: one scanned code on a supplier bill. `product` is the exact match, never a guess and never a family.
  * Without one, `miss` says why; `matches` (near ones to offer, maybe none) is set only when the item is unknown.
+ * A lookup without an answer ends: Save and Create wait for it.
  */
 export async function resolveBillScan(
   code: string,
-  opts?: { timeoutMs?: number },
 ): Promise<{ product?: ProductOption; matches?: ProductOption[]; miss: string }> {
   const miss = `Item not found: ${code.trim()}`;
   try {
+    const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const result = await resolveProductByCode<ProductOption>(code, opts);
     if (result.archived) return { miss: archivedMessage(result.product) };
     if (result.notFound) return { matches: [], miss };
@@ -21,7 +26,7 @@ export async function resolveBillScan(
     if (result.ambiguous || matches.length === 0) return { matches, miss };
     return { product: matches[0], miss };
   } catch {
-    return { miss: "Scan lookup failed — try again" };
+    return { miss: `Scan lookup failed for ${code.trim()}. Scan it again.` };
   }
 }
 

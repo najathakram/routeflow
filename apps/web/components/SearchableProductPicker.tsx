@@ -13,6 +13,7 @@ import {
   resolveProductByCode,
   SCAN_LOOKUP_TIMEOUT_MS,
 } from "@/lib/barcode-resolve";
+import { typedInto } from "@/lib/scan-in-field";
 
 interface PickerProduct {
   id: string;
@@ -90,6 +91,13 @@ interface SearchableProductPickerProps {
    * long composed names never need truncating. Defaults to on.
    */
   preview?: boolean;
+  /**
+   * W-3302: an exact code this line does not take: it has a product already, or it can't be found any more (the next
+   * code is in the field, the line was removed). Without it such a code changes the line, or is dropped.
+   */
+  onCode?: (product: PickerProduct) => void;
+  /** Every lookup of an entered code. It gives the code that was not found; `said` when the note under the field says so. */
+  onLookup?: (lookup: Promise<{ code: string; title: string; said: boolean } | undefined>) => void;
 }
 
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
@@ -123,6 +131,8 @@ export function SearchableProductPicker({
   async: asyncMode,
   selectedLabel,
   preview = true,
+  onCode,
+  onLookup,
 }: SearchableProductPickerProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -249,6 +259,7 @@ export function SearchableProductPicker({
 
   const arrowedRows = React.useRef<PickerProduct[] | null>(null);
   const lookup = React.useRef(0);
+  const entered = React.useRef(0); // the newest lookup, also when typing or a pick has ended it
   const [lookupNote, setLookupNote] = React.useState("");
   const held = React.useRef(value);
   held.current = value;
@@ -271,21 +282,35 @@ export function SearchableProductPicker({
   selectRef.current = handleSelect;
   // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
   const pickByCode = async (code: string, named?: PickerProduct) => {
-    const asked = ++lookup.current;
+    const asked = (entered.current = ++lookup.current);
     const expected = named ? named.id : value;
     setLookupNote("");
     const gone = pickersGone;
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
-    if (asked !== lookup.current) return;
-    const one = hit?.notFound || hit?.ambiguous ? undefined : hit?.product;
+    const newest = asked === lookup.current;
+    const one = hit?.notFound || hit?.ambiguous || hit?.archived ? undefined : hit?.product;
     const usable = one && !isFamilyProduct(one) && !excludeSet.has(one.id) && one.id !== named?.id;
-    if (!hit) setLookupNote(LOOKUP_FAILED);
-    else if (hit.archived) setLookupNote(archivedMessage(hit.product));
-    else if (held.current !== expected)
-      return; // the line moved on: never write over it
-    else if (usable && gone === pickersGone) selectRef.current(one, named);
-    else if (!named) setLookupNote(`No product was picked for "${code.trim()}".`);
+    const here = newest && held.current === expected && gone === pickersGone;
+    if (onCode && usable && !named && (value || !here)) {
+      onCode(one);
+      if (!newest) return;
+      setSearch("");
+      return setOpen(false);
+    }
+    // Ended by typing or a pick: nothing to say. Ended by the next code: the caller names this one.
+    if (!newest && (named || usable || entered.current === asked)) return;
+    if (newest && hit && !hit.archived) {
+      if (held.current !== expected) return; // the line moved on: never write over it
+      if (usable && gone === pickersGone) return selectRef.current(one, named);
+      if (named) return;
+    }
+    const none = `No product was picked for "${code.trim()}".`;
+    const title = !hit ? LOOKUP_FAILED : hit.archived ? archivedMessage(hit.product) : none;
+    if (newest) setLookupNote(title);
+    if (named) return;
+    const failed = `Scan lookup failed for ${code.trim()}. Scan it again.`;
+    return { code, title: hit ? title : failed, said: newest };
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -315,7 +340,8 @@ export function SearchableProductPicker({
       const text = search.trim().toLowerCase();
       const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
       if (named) handleSelect(named);
-      void pickByCode(search, named);
+      const found = pickByCode(search, named);
+      onLookup?.(found);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form
@@ -328,11 +354,13 @@ export function SearchableProductPicker({
       value={open ? search : closedLabel}
       placeholder={hasSelection || showHint ? "" : placeholder}
       onChange={(e) => {
+        // The shut field shows the product's name; a scan types behind it.
+        const text = onCode && !open ? typedInto(e.target, closedLabel) : e.target.value;
         arrowedRows.current = null;
-        typing.current = e.target.value !== search;
+        typing.current = text !== search;
         lookup.current++;
         setLookupNote("");
-        setSearch(e.target.value);
+        setSearch(text);
         if (!open) setOpen(true);
       }}
       onFocus={() => setOpen(true)}
