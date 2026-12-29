@@ -15,6 +15,7 @@ const countOf = (n: number, what: string): string => `${n} ${what}${n === 1 ? ""
 const WHY: Record<ProductLineDoubt["why"], string> = {
   price: "Another price",
   pack: "Another pack size",
+  word: "Another word after the number",
   size: "No size in the name",
   two: "Only two products",
 };
@@ -33,6 +34,8 @@ const Names = ({ of }: { of: string[] }) => (
   </p>
 );
 
+type Undo = { title: string; change: InvoiceSettingsUpdate };
+
 /**
  * W-2719: RouteFlow finds product lines and shows every product in them; what the business adds is what
  * "Total by product" adds up. The whole catalog is read only after the button is pressed.
@@ -46,12 +49,7 @@ export function ProductLinesPicker({
   picked: ProductLine[];
   /** What the card is saving now. */
   saving?: InvoiceSettingsUpdate;
-  save: (
-    change: InvoiceSettingsUpdate,
-    what: string,
-    done?: () => void,
-    undo?: InvoiceSettingsUpdate,
-  ) => void;
+  save: (change: InvoiceSettingsUpdate, what: string, done?: () => void, undo?: Undo) => void;
   box: (label: string, on: boolean, tick: (on: boolean) => void, note?: string) => React.ReactNode;
 }) {
   const [asked, setAsked] = React.useState(false);
@@ -73,7 +71,7 @@ export function ProductLinesPicker({
   const isFirst = !picked.length && !cleared;
   const lines = found.map((line) => {
     const why = line.doubts.map(reasonOf);
-    if (!why.length && !line.known && !isFirst) why.push("Not added yet: tick it to add it");
+    if (!why.length && !line.known && !isFirst) why.push("Not added yet");
     return { ...line, why, on: ticks[line.name] ?? !why.length };
   });
   const chosen = lines.filter((line) => line.on);
@@ -85,12 +83,7 @@ export function ProductLinesPicker({
     .map((line) => line.products.filter((name) => there.has(name)))
     .filter((names) => names.length);
 
-  const change = (
-    names: InvoiceSettingsUpdate,
-    row = -1,
-    done?: () => void,
-    undo?: InvoiceSettingsUpdate,
-  ) => {
+  const change = (names: InvoiceSettingsUpdate, row = -1, done?: () => void, undo?: Undo) => {
     pressed.current = row;
     save(names, "Product lines", done, undo);
   };
@@ -122,8 +115,8 @@ export function ProductLinesPicker({
         Product lines
       </h4>
       <p className="mb-3 text-xs text-navy/70">
-        Each line adds up the products listed under it, and those you added to it before. Products
-        grouped as variants count with their group instead. Check the names, then add the lines.
+        Check the names under each line, then add the lines. RouteFlow adds up the products in each
+        line.
       </p>
       <Button
         variant="secondary"
@@ -184,6 +177,9 @@ export function ProductLinesPicker({
           <summary className="cursor-pointer py-3 text-sm font-medium text-navy">
             {`${countOf(picked.length, "product line")} added`}
           </summary>
+          <p className="text-xs text-navy/70">
+            Products grouped as variants count with their group instead.
+          </p>
           {picked.map(({ name, products: inLine }, row) => (
             <div key={name}>
               {box(
@@ -191,8 +187,11 @@ export function ProductLinesPicker({
                 !saving?.productLinesOff?.includes(inLine[0]),
                 () => {
                   setCleared(true);
-                  const undo = { productLinesOn: [{ name, products: inLine }] };
-                  change({ productLinesOff: inLine }, row, undefined, undo);
+                  setTicks({ ...ticks, [name]: undefined });
+                  change({ productLinesOff: inLine }, row, undefined, {
+                    title: `${name} taken off`,
+                    change: { productLinesOn: [{ name, products: inLine }] },
+                  });
                 },
                 countOf(inLine.length, "product"),
               )}

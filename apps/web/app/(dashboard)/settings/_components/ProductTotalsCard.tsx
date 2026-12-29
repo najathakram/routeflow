@@ -8,6 +8,7 @@ import {
   useUpdateInvoiceSettings,
   type InvoiceSettingsUpdate,
 } from "@/lib/api/invoices";
+import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { ProductLinesPicker } from "./ProductLinesPicker";
 import { SettingsCardLoadState } from "./SettingsCardLoadState";
@@ -42,14 +43,18 @@ export function ProductTotalsCard() {
     change: InvoiceSettingsUpdate,
     what = "Total by product",
     done?: () => void,
-    undo?: InvoiceSettingsUpdate,
+    undo?: { title: string; change: InvoiceSettingsUpdate },
   ) => {
     if (update.isPending) return;
     update.mutate(change, {
       onSuccess: () => {
         done?.();
-        const action = undo && { label: "Undo", onClick: () => save(undo, what) };
-        toast({ variant: "success", title: `${what} saved`, action });
+        toast({
+          variant: "success",
+          title: undo?.title ?? `${what} saved`,
+          duration: undo && LONG_TOAST_MS,
+          action: undo && { label: "Undo", onClick: () => save(undo.change, what) },
+        });
       },
       onError: (err) =>
         ownedErrorToast(toast, err, () => ({ variant: "error", title: `Couldn't save ${what}` })),

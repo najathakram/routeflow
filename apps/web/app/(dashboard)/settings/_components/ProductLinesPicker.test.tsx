@@ -103,7 +103,7 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(catalogReads()[0][1]).toEqual({ params: { isActive: true, limit: 0 } });
     expect(
       screen.getByText(
-        "Each line adds up the products listed under it, and those you added to it before. Products grouped as variants count with their group instead. Check the names, then add the lines.",
+        "Check the names under each line, then add the lines. RouteFlow adds up the products in each line.",
       ),
     ).toBeVisible();
     const inView = list("Grape 5-CT · Lime 5-CT · Mango 5-CT");
@@ -202,13 +202,13 @@ describe("ProductLinesPicker (W-2719)", () => {
     await find();
     expect(await screen.findByRole("checkbox", { name: "My kits 1 new product" })).toBeChecked();
     expect(list("Grape 5-CT")).toBeVisible();
-    expect(box("Acme Cup 5oz 3 products. Not added yet: tick it to add it.")).not.toBeChecked();
+    expect(box("Acme Cup 5oz 3 products. Not added yet.")).not.toBeChecked();
     await userEvent.click(button("Add 1 product line"));
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", {
       productLinesOn: [saved("My kits", "Acme Kit 30K Grape 5-CT")],
     });
     await waitFor(() => expect(undo()).toBeVisible());
-    expect(box("Acme Cup 5oz 3 products. Not added yet: tick it to add it.")).not.toBeChecked();
+    expect(box("Acme Cup 5oz 3 products. Not added yet.")).not.toBeChecked();
   });
 
   it("clearing an added line takes off its products, focus kept while it saves", async () => {
@@ -219,6 +219,9 @@ describe("ProductLinesPicker (W-2719)", () => {
     await openAdded("2 product lines added");
     const jar = box("Acme Jar 2 products");
     expect(jar).toBeChecked();
+    expect(
+      screen.getByText("Products grouped as variants count with their group instead."),
+    ).toBeVisible();
     await userEvent.click(jar);
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", {
       productLinesOff: ["Jar a", "Jar b"],
@@ -259,7 +262,7 @@ describe("ProductLinesPicker (W-2719)", () => {
     await openAdded("1 product line added");
     await userEvent.click(box(/Acme Kit 30K/));
     await waitFor(() => expect(screen.queryByText("1 product line added")).toBeNull());
-    expect(box(`${KIT} 3 products. Not added yet: tick it to add it.`)).not.toBeChecked();
+    expect(box(`${KIT} 3 products. Not added yet.`)).not.toBeChecked();
     expect(button("Add 0 product lines")).toBeInTheDocument();
   });
 
@@ -315,6 +318,17 @@ describe("ProductLinesPicker (W-2719)", () => {
     ).not.toBeChecked();
   });
 
+  it("a tick by hand ends when its line is cleared: the line is offered without one", async () => {
+    mockLines = [saved(KIT, ...names(KITS))];
+    mockProducts = [...KITS, product("Acme Kit 30K Kiwi 5-CT", "14.00")];
+    await find();
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Another price: Kiwi/ }));
+    await openAdded("1 product line added");
+    await userEvent.click(box(`${KIT} 3 products`));
+    await waitFor(() => expect(screen.queryByText("1 product line added")).toBeNull());
+    expect(box(/4 products. Another price: Kiwi/)).not.toBeChecked();
+  });
+
   it("a second add that fails keeps the Undo of the first", async () => {
     mockProducts = [...KITS, ...SCENTS];
     await find();
@@ -340,7 +354,8 @@ describe("ProductLinesPicker (W-2719)", () => {
     await openAdded("2 product lines added");
     await userEvent.click(box(/Acme Jar/));
     await screen.findByText("1 product line added");
-    const { action } = mockToast.mock.lastCall![0];
+    const { action, ...said } = mockToast.mock.lastCall![0];
+    expect(said).toEqual({ variant: "success", title: "Acme Jar taken off", duration: 10_000 });
     expect(action.label).toBe("Undo");
     act(() => action.onClick());
     expect(await screen.findByText("2 product lines added")).toBeVisible();

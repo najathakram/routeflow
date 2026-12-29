@@ -244,6 +244,52 @@ describe("findProductLines", () => {
     expect(offers(priced(flavors.map((f) => start + f)))).toEqual([]);
   });
 
+  const ticked = (names: string[], picked: ProductLine[] = []) =>
+    findProductLines(priced(names), picked).filter((l) => !l.doubts.length);
+
+  it.each([
+    [["Acme Juice - Apple 1 gallon", "Acme Juice - Lime 1 quart", "Acme Juice - Kiwi 1 pint"]],
+    [["Acme Juice 1 Gallon Apple", "Acme Juice 1 Quart Lime", "Acme Juice 1 Pint Kiwi"]],
+    [["Acme Cable - Red 6 feet", "Acme Cable - Gray 6 feet", "Acme Cable - Blue 6 inches"]],
+    [["Acme Bar - Mint 8 ounce", "Acme Bar - Kiwi 8 ounces", "Acme Bar - Lime 8 pound"]],
+    [["Mint 5 Boxes", "Lime 5 Pouches", "Kiwi 5 Cartons"].map((f) => `Acme Pod 30K - ${f}`)],
+  ])("never ticks a number with two measures: %s", (names) => {
+    expect(ticked(names)).toEqual([]);
+  });
+
+  it("names the products with another word after the number, for a saved line too", () => {
+    const names = ["Mint 5 Sacks", "Lime 5 Sacks", "Kiwi 5 Crates"].map((f) => `Acme Tea - ${f}`);
+    expect(offers(priced(names))).toEqual([
+      "Acme Tea 5 [word: Kiwi 5 Crates] Kiwi 5 Crates · Lime 5 Sacks · Mint 5 Sacks",
+    ]);
+    expect(offers(priced(names), [line("Tea", names.slice(0, 2))])).toEqual([
+      "Tea [word: Kiwi 5 Crates] known Kiwi 5 Crates",
+    ]);
+    expect(ticked(["Mint", "Lime", "Kiwi"].map((f) => `Acme Tea 5 Sacks - ${f}`))).toHaveLength(1);
+    expect(ticked(["Mint", "Lime", "Kiwi"].map((f) => `Acme Tea 5 - ${f}`))).toHaveLength(1);
+  });
+
+  it("a number with two different words is never one ticked line", () => {
+    const words =
+      "gallon quart ounces pound foot feet inch liters Boxes pouch sack yard blip".split(" ");
+    let tried = 0;
+    for (const n of ["1", "2.5", "1/2", "#12"])
+      for (const one of words)
+        for (const two of words.filter((w) => w !== one))
+          for (const put of [
+            (f: string, w: string) => `Acme Tea - ${f} ${n} ${w}`,
+            (f: string, w: string) => `Acme Tea ${n} ${w} ${f}`,
+            (f: string, w: string) => `Acme Tea - ${f} ${n}-${w}`,
+          ]) {
+            const saved = [put("Mint", one), put("Lime", one)];
+            const names = [put("Kiwi", two), ...saved];
+            const mixed = [...ticked(names), ...ticked(names, [line("Tea", saved)])];
+            expect([names, mixed]).toEqual([names, []]);
+            tried++;
+          }
+    expect(tried).toBe(4 * 13 * 12 * 3);
+  });
+
   it("one character of difference in a line's beginning is never ticked together", () => {
     const starts = [
       "Acme Gummy .5G 30%",

@@ -98,20 +98,22 @@ const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
 /** Packs at the very end ("15/Box (10/Case)") are no size to cut at. */
 const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
 const UNITS =
-  "(?:ct|cnt|count|pk|pack|pc|piece|ml|mg|gm?|gram|kg|oz|lb|in|inch|ft|k|mm|cm|qt|gal|pt|puff|case|box)";
-const UNIT = new RegExp(`^${UNITS}s?$`);
-const NUMBER_AND_UNIT = new RegExp(`(\\d)[\\s-]*(${UNITS})s?(?![\\p{L}\\p{N}])`, "gu");
+  "(?:ct|cnt|count|pk|pack|pc|piece|ml|mg|gm?|gram|kg|oz|lb|in|inch|ft|k|mm|cm|qt|gal|pt|puff|case|box|gallon|quart|pint|ounce|pound|foot|feet|liter)";
+const UNIT = new RegExp(`^${UNITS}(?:e?s)?$`);
+const NUMBER_AND_UNIT = new RegExp(`(\\d)[\\s-]*(${UNITS})(?:e?s)?(?![\\p{L}\\p{N}])`, "gu");
+/** A number without a unit, and the word behind it: "5 Sacks", "1/2-yard". It may be a measure. */
+const NUMBER_AND_WORD = /(?<![\p{L}\p{N}])\d[\d.,/]*(?:[\s(]+|-)(\p{L}+)/gu;
 /** Sizes, models and kinds of goods: each makes a line of its own. */
 const KEEPS_APART =
   /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 
+const joinUnits = (text: string): string =>
+  text.normalize("NFC").toLowerCase().replace(NUMBER_AND_UNIT, "$1$2");
+
 /** The text as it is, but for capitals, brackets, a dash or comma before a space, and "5-CT", "5 ct", "5CTS". */
 const textOf = (text: string): string =>
-  text
-    .normalize("NFC")
-    .toLowerCase()
-    .replace(NUMBER_AND_UNIT, "$1$2")
+  joinUnits(text)
     .replace(/(?:[\s()]|[-–—|\uFFFD,;:](?=[\s)]|$))+/g, " ")
     .trim();
 
@@ -154,9 +156,12 @@ function splitName(raw: string) {
   return { key: [textOf(start), ...more].join(" "), name, start, more, flavor };
 }
 
+const wordsAfterNumbers = (name: string): string =>
+  [...joinUnits(name).matchAll(NUMBER_AND_WORD)].map((m) => m[1]).join(" ");
+
 /** Why a line comes without its tick; `odd`: the flavors that differ from most of the line. */
 export interface ProductLineDoubt {
-  why: "price" | "pack" | "size" | "two";
+  why: "price" | "pack" | "word" | "size" | "two";
   odd: string[];
 }
 
@@ -191,15 +196,15 @@ export function findProductLines<
       // a saved line is measured by what a person confirmed: many new products can't become the usual
       const base = known ? all.filter((m) => !fresh.includes(m)) : all;
       const oddBy = (of: (p: P) => unknown) => {
-        const counts = new Map<number, number>();
-        const value = (p: P) => Number(of(p) ?? 1);
-        for (const { p } of base) counts.set(value(p), (counts.get(value(p)) ?? 0) + 1);
+        const counts = new Map<unknown, number>();
+        for (const { p } of base) counts.set(of(p), (counts.get(of(p)) ?? 0) + 1);
         const [usual] = [...counts].sort((a, b) => b[1] - a[1])[0];
-        return fresh.filter(({ p }) => value(p) !== usual).map((f) => f.text);
+        return fresh.filter(({ p }) => of(p) !== usual).map((f) => f.text);
       };
       const doubts: ProductLineDoubt[] = [
-        { why: "price", odd: oddBy((p) => p.pricePerUnit) } as const,
-        { why: "pack", odd: oddBy((p) => p.unitsPerBox) } as const,
+        { why: "price", odd: oddBy((p) => Number(p.pricePerUnit ?? 1)) } as const,
+        { why: "pack", odd: oddBy((p) => Number(p.unitsPerBox ?? 1)) } as const,
+        { why: "word", odd: oddBy((p) => wordsAfterNumbers(p.name)) } as const,
       ].filter((d) => d.odd.length);
       if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
       if (!known && all.length < 3) doubts.push({ why: "two", odd: [] });
