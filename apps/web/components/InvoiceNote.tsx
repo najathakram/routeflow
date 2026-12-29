@@ -163,12 +163,7 @@ export function InvoiceNote({
 /** The note in the invoices list: two lines, then More; the same box opens in the row, never the invoice. */
 export function InvoiceNoteCell({ inv, card }: { inv: Invoice; card?: boolean }) {
   const [open, setOpen] = React.useState(false);
-  const toggle = React.useRef<HTMLButtonElement>(null);
-  const wasOpen = React.useRef(false);
-  React.useEffect(() => {
-    if (wasOpen.current && !open) toggle.current?.focus();
-    wasOpen.current = open;
-  }, [open]);
+  const used = React.useRef(false); // closing the box hands focus back to the button that opened it
   if (open)
     return (
       <div className="relative z-10 min-w-[14rem]" onClick={(e) => e.stopPropagation()}>
@@ -182,12 +177,13 @@ export function InvoiceNoteCell({ inv, card }: { inv: Invoice; card?: boolean })
         <p className="line-clamp-2 whitespace-pre-line break-words">{inv.staffNote}</p>
       )}
       <button
-        ref={toggle}
+        autoFocus={used.current}
         type="button"
         aria-expanded={false}
         aria-label={`${word}, private note on ${inv.invoiceNumber}`}
         onClick={(e) => {
           e.stopPropagation();
+          used.current = true;
           setOpen(true);
         }}
         className={cn(
