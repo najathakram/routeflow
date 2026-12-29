@@ -425,14 +425,18 @@ describe("Edit", () => {
     return mockSend.mock.calls[0][2].items;
   };
   const OTHER = "44444444-4444-4444-8444-444444444444";
-  it("another product on a taxed line: a new line at the price offered, and no tax rate of his", async () => {
-    mockAnswers[`/invoices/${ID}`] = { ...own, items: [{ ...line, taxRate: "0.0825" }] };
+  it("another product on a taxed, discounted line: a new line at the price offered, without either", async () => {
+    mockAnswers[`/invoices/${ID}`] = {
+      ...own,
+      items: [{ ...line, taxRate: "0.0825", discount: "5.00" }],
+    };
     const items = await scan({ id: OTHER, name: "Gadget", pricePerUnit: "7.00" }, () =>
       screen.getByDisplayValue("Widget"),
     );
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ productId: OTHER, qty: 2, unitPrice: 7 });
     expect(items[0].id).toBeUndefined();
+    expect(items[0].discount).toBeUndefined();
     expect(items[0]).not.toHaveProperty("taxRate");
   });
   it("a product priced $0.00 can be added: its price goes along", async () => {
