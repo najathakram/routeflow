@@ -1732,11 +1732,12 @@ describe("InventoryService", () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it("amending re-snapshots expectedQty from CURRENT stock, not the old session's", async () => {
+    it("an amendment starts from the count it copies, not from today's stock (W-3468)", async () => {
       prisma.stockCountSession.findMany.mockResolvedValue([]);
       prisma.stockCountSession.findUnique.mockResolvedValue({
         id: "old",
         status: "COMMITTED",
+        committedAt: new Date("2026-12-21T12:00:00Z"),
         lines: [line({ countedQty: D(7), expectedQty: D(10) })],
       });
       prisma.stockCountSession.create.mockResolvedValue({ id: "new-sess" });
@@ -1748,7 +1749,7 @@ describe("InventoryService", () => {
       await service.startStockCountSession({ amendsSessionId: "old" }, { sub: "user-1" });
 
       const seeded = prisma.stockCountLine.createMany.mock.calls[0][0].data[0];
-      expect(Number(seeded.expectedQty)).toBe(6); // today's on-hand, not the stale 10
+      expect(Number(seeded.expectedQty)).toBe(7); // the piece that left since stays gone: nothing to book
       expect(Number(seeded.countedQty)).toBe(7); // the prior count is pre-filled
     });
 

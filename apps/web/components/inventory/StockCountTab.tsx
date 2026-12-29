@@ -240,6 +240,8 @@ export function StockCountTab() {
           ...r,
           lineId: res.saved.id,
           expectedQty: Number(res.saved.expectedQty),
+          // typed again: the line starts from today's stock, so nothing stays off
+          bookedOff: Number(res.saved.expectedQty) === r.expectedQty ? r.bookedOff : undefined,
           countedById: res.saved.countedById,
           updatedAt: res.saved.updatedAt,
           averageCost:
@@ -434,6 +436,7 @@ export function StockCountTab() {
         countedById: l.countedById,
         updatedAt: l.updatedAt,
         lineId: l.id,
+        bookedOff: l.bookedOff,
       })),
     );
   }, [sessionDetail]);

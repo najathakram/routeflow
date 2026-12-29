@@ -6,6 +6,7 @@ import { Button, cn } from "@routeflow/ui/web";
 import { DecimalInput } from "@/components/MoneyInput";
 import { fmt } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
+import { ADJUSTMENT_REASON_LABELS, type AdjustmentReason } from "@routeflow/types";
 import {
   computeCountedAfter,
   computeQtyVariance,
@@ -269,6 +270,18 @@ export function StockCountReviewModal({
               )}
             </tbody>
           </table>
+
+          {rows.map((r) => {
+            const off = Object.entries(r.bookedOff ?? {}).map(
+              ([reason, n]) =>
+                `${n} as ${ADJUSTMENT_REASON_LABELS[reason as AdjustmentReason].toLowerCase()}`,
+            );
+            return off.length === 0 ? null : (
+              <p key={r.productId} className="mt-3 text-sm text-navy">
+                {`${r.name}: booked off since that count: ${off.join(", ")}. They stay off. To count them in again, remove the line and add the product.`}
+              </p>
+            );
+          })}
 
           <div className="mt-4">
             <label className="mb-1 block text-xs font-medium text-navy">

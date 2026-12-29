@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type {
+  AdjustmentReason,
   CommitStockCountPayload,
   CommitStockCountResponse,
   CommitStockCountSessionResponse,
@@ -71,6 +72,8 @@ export interface StockCountLocalRow {
   updatedAt: string;
   /** The server `StockCountLine.id`, once known (absent until first synced). */
   lineId?: string;
+  /** W-3468: pieces written off since the count this one amends. They stay off. */
+  bookedOff?: Partial<Record<AdjustmentReason, string>>;
 }
 
 export interface StockCountSessionRef {
@@ -137,6 +140,7 @@ export interface StockCountLine {
   unitCostOverride?: number | string | null;
   countedById: string;
   updatedAt: string;
+  bookedOff?: Partial<Record<AdjustmentReason, string>>;
   product: StockCountLineProduct;
 }
 

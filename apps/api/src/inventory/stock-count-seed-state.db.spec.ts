@@ -28,12 +28,28 @@ describeDb("SA-999 - a count that is still being seeded cannot be committed", ()
       (err) => ({ err }) as { value?: undefined; err: any },
     );
 
-  /** A COMMITTED source count of `n` products: an amendment of it seeds `n` lines. */
+  /**
+   * A COMMITTED source count of `n` products: an amendment of it seeds `n` lines. Each product got a wrong correction
+   * since, so every copied line has one to take back (W-3468: without one it books nothing).
+   */
   async function committedSource(label: string, n: number): Promise<CountWorld> {
     const w = await h.seedCountWorld(label, n, { stock: 50, counted: (i) => i % 7 });
     await h.A.prisma.stockCountSession.update({
       where: { id: w.sessionId },
-      data: { status: "COMMITTED", committedAt: new Date(), committedById: w.userId },
+      data: {
+        status: "COMMITTED",
+        committedAt: new Date(Date.now() - 60_000),
+        committedById: w.userId,
+      },
+    });
+    await h.A.prisma.stockMovement.createMany({
+      data: Array.from({ length: n }, (_, i) => ({
+        tenantId: w.tenantId,
+        productId: w.idOf(i + 1),
+        type: "ADJUSTMENT" as const,
+        quantity: 1,
+        reason: "COUNT_CORRECTION" as const,
+      })),
     });
     return w;
   }
