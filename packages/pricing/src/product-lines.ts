@@ -23,26 +23,32 @@ export function parseProductLines(raw: string | null | undefined): ProductLine[]
   }
 }
 
-/** The stored text after a change. A product is in one line only; a line with no product left is gone. */
+/**
+ * The stored text after a change. A product is in one line only; a line with no product left is gone. Two lines
+ * whose names are the same but for case and spaces are one line, as in the sum.
+ */
 export function changeProductLines(
   raw: string | null,
   add: ReadonlyArray<ProductLine>,
   drop: ReadonlyArray<string>,
 ): string {
   const moved = new Set([...drop, ...add.flatMap((l) => l.products)].map(same));
-  const lines = new Map<string, string[]>();
+  const lines = new Map<string, ProductLine>();
+  const put = ({ name, products }: ProductLine) => {
+    const line = lines.get(same(name)) ?? { name, products: [] };
+    if (products.length)
+      lines.set(same(name), { ...line, products: [...new Set([...line.products, ...products])] });
+  };
   for (const { name, products } of parseProductLines(raw))
-    lines.set(name, [...(lines.get(name) ?? []), ...products.filter((p) => !moved.has(same(p)))]);
-  for (const { name, products } of add)
-    lines.set(name, [...new Set([...(lines.get(name) ?? []), ...products])]);
-  return JSON.stringify(
-    [...lines].flatMap(([name, products]) => (products.length ? { name, products } : [])),
-  );
+    put({ name, products: products.filter((p) => !moved.has(same(p))) });
+  add.forEach(put);
+  return JSON.stringify([...lines.values()]);
 }
 
 /** Only case and spaces may differ from the name a person said yes to. */
 const same = (name: string): string =>
   name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+export const isSameLineName = (a: string, b: string): boolean => same(a) === same(b);
 /** Kept per list: the counter draws the totals again on each key press. */
 const lineMaps = new WeakMap<ReadonlyArray<ProductLine>, Map<string, string>>();
 function lineByProduct(picked: ReadonlyArray<ProductLine>): Map<string, string> {
@@ -219,7 +225,12 @@ export function findProductLines<
       // a word of a flavor in the title may mean the opposite there ("Reduced Nicotine", "Jar Excluded")
       const saysWord = ({ more }: Member) =>
         /\p{L}/u.test(more.join("|").replace(NUMBER_AND_UNIT, "$1")); // more than a measure ("5ct")
-      const claimed = fresh.filter(saysWord).map((m) => m.text);
+      // a word every product has and the title doesn't, "Not Included": then all of them are odd
+      const shown = new Set(wordsOf(name));
+      const isLeftOut = wordsOf(all[0].name).some(
+        (w) => !shown.has(w) && all.every((m) => wordsOf(m.name).includes(w)),
+      );
+      const claimed = fresh.filter((m) => isLeftOut || saysWord(m)).map((m) => m.text);
       const isMost = (odd: string[]) => odd.length * 2 >= all.length; // naming most of the line says nothing
       const doubts: ProductLineDoubt[] = [
         { why: "price", odd: oddBy((p) => Number(p.pricePerUnit ?? 1)) } as const,

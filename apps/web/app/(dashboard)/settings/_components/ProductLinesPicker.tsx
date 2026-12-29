@@ -3,7 +3,10 @@
 import * as React from "react";
 import { Button, Input } from "@routeflow/ui/web";
 import {
+  changeProductLines,
   findProductLines,
+  isSameLineName,
+  parseProductLines,
   type FamilyProduct,
   type ProductLine,
   type ProductLineDoubt,
@@ -58,7 +61,7 @@ export function ProductLinesPicker({
   const [asked, setAsked] = React.useState(false);
   const catalog = useCatalogWhenOpen(asked, { isActive: true });
   const [ticks, setTicks] = React.useState<Record<string, boolean | undefined>>({});
-  /** Names typed by a person, by the name RouteFlow suggests. */
+  /** Names typed by a person. Like the ticks, by the first product of a row: two rows can have one name. */
   const [typed, setTyped] = React.useState<Record<string, string>>({});
   const [cleared, setCleared] = React.useState(false);
   const heading = React.useRef<HTMLHeadingElement>(null);
@@ -77,10 +80,21 @@ export function ProductLinesPicker({
   const lines = found.map((line) => {
     const why = line.doubts.map(reasonOf);
     if (!why.length && !line.known && !isFirst) why.push("Not added yet");
-    return { ...line, why, on: ticks[line.name] ?? !why.length };
+    const id = line.products[0].name;
+    // a new product of a saved line goes there, whatever was typed before
+    const name = (!line.known && typed[id]?.trim()) || line.name;
+    return { ...line, id, why, on: ticks[id] ?? !why.length, final: name };
   });
   const chosen = lines.filter((line) => line.on);
   const unsure = lines.filter((line) => line.doubts.length);
+  const named = chosen.map((l) => ({ name: l.final, products: l.products.map((p) => p.name) }));
+  const add = parseProductLines(changeProductLines(null, named, []));
+  /** Names that put two lines in one total. New products of a saved line belong there. */
+  const joined = add.filter(({ name }) => {
+    const rows = chosen.filter((l) => isSameLineName(l.final, name));
+    const isSaved = picked.some((l) => isSameLineName(l.name, name));
+    return rows.some((l) => !l.known) && (isSaved || rows.length > 1);
+  });
 
   /** The part of it that is still there: Undo takes back that, and nothing added before. */
   const there = new Set(picked.flatMap((line) => line.products));
@@ -103,12 +117,12 @@ export function ProductLinesPicker({
     (boxes[row] ?? boxes.at(-1) ?? heading.current)?.focus({ preventScroll: true });
   }, [picked]);
 
-  const offer = ({ name, known, products: inLine, why, on }: (typeof lines)[number]) => {
+  const offer = ({ id, name, known, products: inLine, why, on }: (typeof lines)[number]) => {
     const count = countOf(inLine.length, known ? "new product" : "product");
     const note = [count, ...why].join(". ") + (why.length ? "." : "");
     return (
-      <div key={inLine[0].name}>
-        {box(name, on, (tick) => setTicks({ ...ticks, [name]: tick }), note)}
+      <div key={id}>
+        {box(name, on, (tick) => setTicks({ ...ticks, [id]: tick }), note)}
         <Names of={inLine.map((p) => p.text)} />
         {on && !known && why.length > 0 && (
           <div className="ml-7 pb-3">
@@ -116,8 +130,8 @@ export function ProductLinesPicker({
               label={`Name for ${name}`}
               placeholder={name}
               maxLength={200}
-              value={typed[name] ?? ""}
-              onChange={(e) => setTyped({ ...typed, [name]: e.target.value })}
+              value={typed[id] ?? ""}
+              onChange={(e) => setTyped({ ...typed, [id]: e.target.value })}
             />
           </div>
         )}
@@ -156,6 +170,10 @@ export function ProductLinesPicker({
         </fieldset>
       )}
       {lines.filter((line) => !line.doubts.length).map(offer)}
+      <p aria-live="polite" className="mt-3 break-words text-sm text-navy empty:mt-0">
+        {joined.length > 0 &&
+          `These lines have the same name and become one total: ${joined.map((l) => l.name).join(", ")}.`}
+      </p>
       {lines.length > 0 && (
         <Button
           size="sm"
@@ -163,19 +181,15 @@ export function ProductLinesPicker({
           aria-disabled={!!saving || !chosen.length}
           onClick={() => {
             if (saving || !chosen.length) return;
-            const add = chosen.map((l) => ({
-              name: typed[l.name]?.trim() || l.name,
-              products: l.products.map((p) => p.name),
-            }));
             change({ productLinesOn: add }, -1, () => {
               setTapped(add);
               // a tick by hand is for these products, not for the next ones of the line
-              setTicks({ ...ticks, ...Object.fromEntries(chosen.map((l) => [l.name, undefined])) });
+              setTicks({ ...ticks, ...Object.fromEntries(chosen.map((l) => [l.id, undefined])) });
               setTyped({});
             });
           }}
         >
-          {`Add ${countOf(chosen.length, "product line")}`}
+          {`Add ${countOf(add.length, "product line")}`}
         </Button>
       )}
       {undoable.length > 0 && (
@@ -195,7 +209,8 @@ export function ProductLinesPicker({
             {`${countOf(picked.length, "product line")} added`}
           </summary>
           <p className="text-xs text-navy/70">
-            Products grouped as variants count with their group instead.
+            Products grouped as variants count with their group instead. To rename a line: untick
+            it, find it again and type the new name.
           </p>
           {picked.map(({ name, products: inLine }, row) => (
             <div key={name}>
@@ -204,7 +219,8 @@ export function ProductLinesPicker({
                 !saving?.productLinesOff?.includes(inLine[0]),
                 () => {
                   setCleared(true);
-                  setTicks({ ...ticks, [name]: undefined });
+                  const rows = lines.filter((l) => l.known && l.name === name);
+                  setTicks({ ...ticks, ...Object.fromEntries(rows.map((l) => [l.id, undefined])) });
                   change({ productLinesOff: inLine }, row, undefined, {
                     title: `${name} taken off`,
                     change: { productLinesOn: [{ name, products: inLine }] },
