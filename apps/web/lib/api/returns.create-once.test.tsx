@@ -53,7 +53,11 @@ function form() {
   const refresh = jest.spyOn(qc, "invalidateQueries");
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: qc }, children);
-  const { result } = renderHook(() => useCreateReturn(), { wrapper });
+  const { result, rerender } = renderHook(({ open }) => useCreateReturn(open), {
+    wrapper,
+    initialProps: { open: true },
+  });
+  const reopen = () => [false, true].forEach((open) => rerender({ open }));
   const press = async (qty: number, answer: typeof next = "arrives") => {
     next = answer;
     let out: unknown;
@@ -62,7 +66,7 @@ function form() {
     });
     return out;
   };
-  return { press, refresh };
+  return { press, refresh, reopen };
 }
 
 describe("useCreateReturn: one press, one return (W-3465)", () => {
@@ -71,6 +75,14 @@ describe("useCreateReturn: one press, one return (W-3465)", () => {
     expect(await press(3, "lost")).toBe("failed");
     expect(await press(3)).toEqual({ id: "r1", qty: 3 });
     expect(saved).toHaveLength(1);
+  });
+
+  it("the same form entered again in a newly opened window, after a lost answer nobody pressed again: 2 returns", async () => {
+    const { press, reopen } = form();
+    await press(3, "lost");
+    reopen();
+    expect(await press(3)).toEqual({ id: "r2", qty: 3 });
+    expect(saved).toHaveLength(2);
   });
 
   it("a changed form after an answer: 2 returns", async () => {

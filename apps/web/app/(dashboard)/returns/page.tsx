@@ -105,7 +105,7 @@ function CreateReturnModal({
   onFoundSale?: (order: Order) => void;
 }) {
   const { toast } = useToast();
-  const createReturn = useCreateReturn();
+  const createReturn = useCreateReturn(isOpen);
 
   const [customerId, setCustomerId] = React.useState("");
   const [customerSearch, setCustomerSearch] = React.useState("");
