@@ -23,8 +23,9 @@
 // holds a slot could then wait on a lock whose holder waits for a slot), then for the RAM floor, both up to the max wait
 // (W-2633, 12-22: three of four slots held checks that only waited). Several waiters see the lock free at once, so the
 // child in that slot (marked RF_API_TYPECHECK_OWN_SLOT) tries the lock ONCE: busy means exit 77, the slot is given back
-// and the wait starts again outside, all under one max wait (R-4455). A check inside a slot it did not take for itself
-// (a verify) keeps the step 1 wait.
+// and the wait starts again outside, all under one max wait (R-4455). While queued for its slot it leaves the line as soon
+// as another check runs, and every return to the line is at the place of its first start (W-3563). A check inside a slot
+// it did not take for itself (a verify) keeps the step 1 wait.
 import os from "node:os";
 import path from "node:path";
 import {
@@ -165,8 +166,7 @@ export async function waitBeforeSlot({
   let lastLine = -Infinity;
   // `start` is the first call's: after a give-back the same max wait goes on.
   if (now() >= deadline) return lockTimedOut(waited(), "the API type-check lock");
-  // A dead holder or an earlier boot's is not waited for: the gate in the slot breaks that lock.
-  for (let o; (o = readOwner(lockPath)) && pidAlive(o.pid, o.bootAt);) {
+  for (let o; (o = liveOwner(lockPath));) {
     if (now() >= deadline) return lockTimedOut(waited(), "the API type-check lock");
     if (now() - lastLine >= waitLineMs) {
       log(lockWaitLine(o, waited(), lockPath, " before taking a heavy slot"));
@@ -197,6 +197,16 @@ function readOwner(lockPath) {
     return null;
   }
 }
+
+/** The lock's owner, or null. A dead holder or an earlier boot's does not count: the gate in the slot breaks that lock. */
+function liveOwner(lockPath) {
+  const o = readOwner(lockPath);
+  return o && pidAlive(o.pid, o.bootAt) ? o : null;
+}
+
+/** True while another API type check holds the lock (never when the gate does not apply). */
+export const typecheckLockHeld = (env = process.env) =>
+  needsGate(env) && Boolean(liveOwner(path.join(locksDir(env), LOCK_NAME)));
 
 const lockWaitLine = (o, waitedS, lockPath, what = "") => {
   const who = o?.pid
