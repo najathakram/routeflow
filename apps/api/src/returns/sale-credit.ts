@@ -9,7 +9,7 @@ import { roundMoney, scaleFrozenSplit } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { FiledPeriod } from "../regulated/regulated-ledger.service";
-import { takeCashOffInTx, type CashBill } from "./cash-left";
+import { movePaidOutInTx, takeCashOffInTx, type CashBill } from "./cash-left";
 import type { InlineReturnsService } from "./inline-returns.service";
 import type { QuoteInlineReturnItemDto } from "./dto/quote-inline-return.dto";
 import { EXTERNAL_REFUND_METHOD } from "./inline-return-refund";
@@ -295,12 +295,12 @@ async function redo(
   // the one place that knows money left in cash
   let cashOut = roundMoney(Number(note?.amountUsed ?? 0) - sumOf(paid, (p) => p.amount));
   if (external) cashOut = ret.refundedAt ? before : 0;
-  if (cashOut > 0.001) {
-    const cash = Math.max(0, Math.min(cashOut, roundMoney(before - after)));
-    const billable = bill && note && !external && cash > 0.001;
-    if (!billable || !(await takeCashOffInTx(bill, { ...ret, creditNoteId: note.id })))
-      return { cash };
-  }
+  const cash = Math.max(0, Math.min(cashOut, roundMoney(before - after)));
+  if (cashOut > 0.001 && (!bill || !note || external)) return { cash };
+  // more was paid out than is still due: billed. Otherwise the customer was rightly given it, and it moves to the new memo below
+  const tooMuch = cashOut > after + 0.001;
+  if (tooMuch && !(await takeCashOffInTx(bill!, { ...ret, creditNoteId: note.id })))
+    return { cash };
 
   await tx.return.update({
     where: { id: ret.id },
@@ -319,8 +319,6 @@ async function redo(
   let amendedPeriod = undone?.amendedPeriod ?? null;
   if (external || Math.abs(after - before) <= 0.001) return { amendedPeriod };
 
-  const gone = note && (await host.creditNotes.cancelStandaloneInTx(tx, note.id));
-  amendedPeriod ??= gone?.amendedPeriod ?? null;
   await tx.return.update({
     where: { id: ret.id },
     data: {
@@ -333,8 +331,14 @@ async function redo(
   });
   const minted = await host.issueCreditInTx(tx, ret, after, ret.tenantId, {
     limit,
-    ...(note ? { replaces: { id: note.id, paid } } : {}),
+    replaces: !!note,
   });
-  if (note && !minted) await tx.orderCreditNote.deleteMany({ where: { creditNoteId: note.id } });
+  if (cashOut > 0.001 && !tooMuch && !(await movePaidOutInTx(tx, ret, note.id, minted.id)))
+    return { cash };
+  const gone = note && (await host.creditNotes.cancelStandaloneInTx(tx, note.id));
+  amendedPeriod ??= gone?.amendedPeriod ?? null;
+  if (note && minted)
+    await host.creditNotes.carryOverInTx(tx, { id: note.id, paid }, minted, ret.tenantId);
+  else if (note) await tx.orderCreditNote.deleteMany({ where: { creditNoteId: note.id } });
   return { amendedPeriod, change: { returnId: ret.id, before: gone?.voided, after: minted } };
 }

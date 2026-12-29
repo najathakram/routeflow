@@ -13,10 +13,10 @@ import type {
   InlineReturnQuoteResponse,
   InlineReturnRecord,
   InlineReturnRefundResponse,
+  InlineUndoPreview,
   OlderInvoiceNow,
   QuoteInlineReturnRequest,
   RefundInlineReturnRequest,
-  ReturnCashLeft,
 } from "@routeflow/types";
 
 export type {
@@ -151,16 +151,15 @@ export function undoReturnUrl(ret: { id: string; kind: UndoKind }): string {
 
 /**
  * What `GET /returns/:id/undo-preview` says a STANDARD undo takes back (the same plan the undo writes; the web adds nothing).
- * An INLINE return's own route sends `cash` alone.
+ * An INLINE return's own route sends the `InlineUndoPreview` part alone.
  */
-export interface StandardUndoPreview {
+export interface StandardUndoPreview extends Partial<InlineUndoPreview> {
   returnId: string;
   creditNoteId: string;
   creditNoteNumber: string;
   creditRemoved: number;
   invoices: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
   stock: Array<{ productId: string; quantity: number }>;
-  cash?: ReturnCashLeft | null;
 }
 
 /** B1660 PR-2b: the STANDARD sheet's lines. A refusal arrives as a coded 409 (the sheet maps it to fixed copy). */
@@ -181,6 +180,8 @@ export function useUndoPreview(returnId: string, enabled: boolean, kind: UndoKin
 /** W-3361: `cashInvoice` is the invoice that bills what was paid out of the return's credit. */
 export interface UndoSaid {
   code?: unknown;
+  /** The written-off invoice behind a refusal. */
+  invoiceNumber?: string;
   cashInvoice?: {
     id: string;
     invoiceNumber: string;

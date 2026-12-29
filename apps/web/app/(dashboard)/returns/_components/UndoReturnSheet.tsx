@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
-import { API_ERROR_CODES, type InlineReturnRecord } from "@routeflow/types";
+import { API_ERROR_CODES, type InlineUndoPreview } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
 import { calendarDaysUntil, fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useOptionalAuth } from "@/lib/auth-context";
@@ -14,7 +14,6 @@ import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { useReturn, type Return } from "@/lib/api/returns";
-import { useVoidPreview } from "@/lib/api/credit-notes";
 import { useUndoPreview, useUndoReturn } from "@/lib/api/inline-returns";
 import type { UndoKind, UndoSaid } from "@/lib/api/inline-returns";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
@@ -74,19 +73,19 @@ const REFUSED_BY_CODE = new Map<unknown, Refused>([
   [API_ERROR_CODES.RETURN_UNDO_LEGACY, "legacy"],
   [API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED, "nothing"],
   [API_ERROR_CODES.RETURN_UNDO_WRITTEN_OFF, "written-off"],
+  [API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED, "written-off"],
 ]);
 
-/** W-3361: what the undo changed on the sale's other returns, one sentence each. */
-function undoAlsoChanged(done?: Pick<InlineReturnRecord, "memosReplaced" | "cashLeft">) {
-  const memo = (m: { number: string; amount: number }) => `${m.number} of ${fmt(m.amount)}`;
-  const lines = (done?.memosReplaced ?? []).map(({ from, to }) => {
-    if (!from) return `Credit memo ${memo(to!)} was issued.`;
-    const became = to ? `replaced by ${memo(to)}` : "taken back";
-    return `Credit memo ${memo(from)} was ${became}.`;
+/** W-3361: what the undo changes on the sale's other returns, one sentence each. A new memo has no number before the press. */
+function alsoChanged(said?: Pick<InlineUndoPreview, "memosReplaced" | "cashLeft">, done = false) {
+  const is = done ? "was" : "is";
+  const lines = (said?.memosReplaced ?? []).map(({ from, to }) => {
+    const next = to && (done ? `${to.number} of ${fmt(to.amount)}` : `one of ${fmt(to.amount)}`);
+    if (!from) return `Credit memo ${next} ${is} issued.`;
+    return `Credit memo ${from.number} of ${fmt(from.amount)} ${is} ${next ? `replaced by ${next}` : "taken back"}.`;
   });
-  if (done?.cashLeft)
-    lines.push(`${fmt(done.cashLeft)} was paid out in cash for goods that aren't back.`);
-  return lines.join(" ") || undefined;
+  if (said?.cashLeft) lines.push(`${fmt(said.cashLeft)} was paid out for goods that aren't back.`);
+  return lines;
 }
 /** ", late since Dec 12, 2026" or ", due Jan 27, 2027"; nothing without a due day. */
 const dueWords = (due: string | Date | null) => {
@@ -117,13 +116,11 @@ export function UndoReturnSheet({
   returnId: string;
   creditNoteId?: string | null;
   from?: "return" | "memo";
-  /** PR-2b: a STANDARD return takes its lines from `GET returns/:id/undo-preview` (the memo's void-preview is INLINE's). */
   kind?: UndoKind;
 }) {
   const { toast } = useToast();
   const { data: ret, refetch } = useReturn(returnId);
   const standard = kind === "STANDARD";
-  const preview = useVoidPreview(creditNoteId ?? "", open && !!creditNoteId && !standard);
   const up = useUndoPreview(returnId, open, kind);
   const undo = useUndoReturn();
   const queryClient = useQueryClient();
@@ -155,10 +152,8 @@ export function UndoReturnSheet({
   const theCash = cash?.inCash ? "cash" : "paid-out credit";
   const stillCredit = roundMoney(credit - ownCash);
   const hasCredit = standard ? credit > 0 : !!ret?.creditNote;
-  const invoices = standard ? (up.data?.invoices ?? []) : (preview.data?.invoices ?? []);
-  const writtenOff = invoices.find(
-    (i) => (i as { statusBefore?: string }).statusBefore === "WRITTEN_OFF",
-  );
+  const newMemos = (up.data?.memosReplaced ?? []).flatMap(({ to }) => (to ? [fmt(to.amount)] : []));
+  const gives = `gives ${newMemos.length > 1 ? "new credit memos" : "a new credit memo"} of ${newMemos.join(" and ")}`;
   const stock = standard
     ? (up.data?.stock ?? []).map((s) => {
         const found = ret?.items.find((i) => i.productId === s.productId);
@@ -170,22 +165,20 @@ export function UndoReturnSheet({
       : [];
   const memo = from === "memo";
   // The preview answers a refusal with its code: that is the sheet's refusal, with no confirm behind it. "Retry" is only read again.
-  const upCode = (up.error as { response?: { data?: UndoSaid } })?.response?.data?.code;
-  const upRefused = ret?.status === "CANCELLED" ? "gone" : REFUSED_BY_CODE.get(upCode);
+  const upSaid = (up.error as { response?: { data?: UndoSaid } })?.response?.data;
+  const upRefused = ret?.status === "CANCELLED" ? "gone" : REFUSED_BY_CODE.get(upSaid?.code);
   const previewRefusal = up.isError && upRefused && upRefused !== "retry" ? upRefused : null;
   // After a "retry" the preview was read again, so what it says now wins over the last answer.
   const shown = previewRefusal ?? (blocked ? "consumed" : refused);
   // L1: the guards below read the preview, so an errored preview must not leave the primary enabled.
-  const previewFailed =
-    (up.isError && !previewRefusal) || (!standard && !!creditNoteId && preview.isError);
-  const previewLoading = up.isLoading || (!standard && preview.isLoading);
+  const previewFailed = up.isError && !previewRefusal;
   // Smooth-it 2: until the return and the preview are in, the sheet claims nothing about stock or credit.
-  const loading = !ret || previewLoading;
+  const loading = !ret || up.isLoading;
   // PENDING's one exit: read the preview again, then the Undo button is back.
   const readAgain = () => {
     setRefused(null);
     void refetch();
-    return Promise.all([up.refetch(), !standard && creditNoteId && preview.refetch()]);
+    return up.refetch();
   };
 
   const confirm = async () => {
@@ -247,7 +240,7 @@ export function UndoReturnSheet({
         : creditTakenBack !== null
           ? `Undone. ${fmt(creditTakenBack)} credit taken back.`
           : "Undone.",
-      description: undoAlsoChanged(done),
+      description: alsoChanged(done, true).join(" ") || undefined,
       variant: "success",
     });
   };
@@ -266,7 +259,6 @@ export function UndoReturnSheet({
       shown === "legacy" ||
       shown === "nothing" ||
       shown === "written-off" ||
-      writtenOff ||
       (shown === "consumed" && memo) ? (
       <Button className="w-full" onClick={onClose} data-testid="undo-exit-close">
         Close
@@ -288,7 +280,7 @@ export function UndoReturnSheet({
           className="w-full sm:w-auto"
           onClick={() => void confirm()}
           loading={undo.isPending}
-          disabled={!ret || undo.isPending || previewLoading || previewFailed}
+          disabled={loading || undo.isPending || previewFailed}
         >
           {shown === "retry" ? "Try again" : memo ? "Undo credit memo" : "Undo return"}
         </Button>
@@ -309,12 +301,7 @@ export function UndoReturnSheet({
       <div className="space-y-2 text-sm text-navy">
         {loading ? (
           <p>Checking what this changes…</p>
-        ) : previewRefusal || blocked || shown === "gone" ? null : writtenOff ? (
-          <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
-            This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact
-            support to undo this return.
-          </p>
-        ) : (
+        ) : previewRefusal || blocked || shown === "gone" ? null : (
           <>
             {hasCredit && stillCredit > 0 && <p>The {fmt(stillCredit)} credit is taken back.</p>}
             {cash?.canBill && (
@@ -324,9 +311,10 @@ export function UndoReturnSheet({
                     ? `${fmt(ownCash)} of this return's credit was ${paidOut}. `
                     : `The ${fmt(ownCash)} credit of this return was ${paidOut}. `)}
                 {ofOthers > 0 && `${fmt(ofOthers)} was ${paidOut} for goods that aren't back. `}
-                {pick
-                  ? `Undo puts ${fmt(cash.amount)} back on the customer's balance.`
-                  : `Undo puts ${fmt(cash.amount)} back on the customer's balance, on a new invoice. Voiding that invoice waives the amount, and the return stays undone.`}
+                {newMemos.length === 0
+                  ? `Undo puts ${fmt(cash.amount)} back on the customer's balance${pick ? "" : ", on a new invoice"}.`
+                  : `Undo ${pick ? `bills the ${fmt(cash.amount)}` : `puts ${fmt(cash.amount)} on a new invoice`} and ${gives}.`}
+                {!pick && " Voiding that invoice waives the amount, and the return stays undone."}
               </p>
             )}
             {cash && older && "why" in older && (
@@ -357,14 +345,17 @@ export function UndoReturnSheet({
                 ))}
               </fieldset>
             )}
+            {alsoChanged(up.data).map((s) => (
+              <p key={s}>{s}</p>
+            ))}
             {stock.length ? (
               stock.map((s) => <p key={s}>{s}</p>)
             ) : (
               <p>Nothing goes in or out of stock.</p>
             )}
-            {invoices
+            {up.data?.invoices
               // The picked invoice's own line above already says all it will owe.
-              .filter((i) => !(onOlder && i.invoiceId === pick?.invoiceId))
+              ?.filter((i) => !(onOlder && i.invoiceId === pick?.invoiceId))
               .map((i) => (
                 <p key={i.invoiceId}>
                   {i.invoiceNumber} will owe {fmt(Number(i.amount))} again.
@@ -380,11 +371,13 @@ export function UndoReturnSheet({
             </Button>
           </div>
         )}
-        {shown && (
+        {shown && !loading && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
             {shown === "consumed" && nobodyToBill
               ? `${fmt(cash.amount)} of this credit was ${paidOut} and this customer can't be billed, so the return can't be undone.`
-              : REFUSED_COPY[shown]}
+              : shown === "written-off" && upSaid?.invoiceNumber
+                ? `This credit was used on a written-off invoice (${upSaid.invoiceNumber}). Contact support to undo this return.`
+                : REFUSED_COPY[shown]}
             {shown === "gone" &&
               undoneOn &&
               ` The ${fmt(undoneOn.amount)} paid out is on invoice ${undoneOn.invoiceNumber}${undoneOn.paidFrom ? `, paid from ${undoneOn.paidFrom.invoiceNumber}, which owes ${fmt(undoneOn.paidFrom.owes)}` : ""}.`}

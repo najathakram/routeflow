@@ -84,6 +84,7 @@ import { withAfterCommit, type AfterCommit } from "../common/after-commit";
 import {
   alreadyUndone,
   consumed,
+  creditOnInvoices,
   openCashBillInTx,
   othersOverCredited,
   readCashBill,
@@ -144,7 +145,7 @@ import { returnCustomerLockKey } from "./return-customer-lock";
 import { denialText } from "../billing/denial-text";
 import { doorSkipsAddon, type InlineReturnDoor } from "./inline-returns-doors";
 import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
-import type { InlineReturnHeadroomRefusal, ReturnCashLeft } from "@routeflow/types";
+import type { InlineReturnHeadroomRefusal, InlineUndoPreview } from "@routeflow/types";
 
 /** The chunk fields the line-headroom check reads (the quote's and the capture's priced chunks both carry them). */
 type HeadroomChunk = {
@@ -1341,8 +1342,8 @@ export class InlineReturnsService {
       refrozenSplit?: { creditSubtotal: number; creditTax: number; creditCategoryTax: number };
       /** W-3361: the most a person approved for this return, kept on `heldAmount`. */
       limit?: number | null;
-      /** W-3361: the memo this one replaces; it takes over that memo's order picks and payments. */
-      replaces?: Parameters<CreditNotesService["carryOverInTx"]>[1];
+      /** W-3361: it replaces another memo; the caller carries that one's order picks and payments over. */
+      replaces?: boolean;
     },
   ): Promise<any> {
     if (!(amount > 0.001)) return null;
@@ -1403,10 +1404,7 @@ export class InlineReturnsService {
       });
     }
 
-    if (extra?.replaces) {
-      await this.creditNotes.carryOverInTx(tx, extra.replaces, minted, tenantId);
-      return minted;
-    }
+    if (extra?.replaces) return minted;
     // §2.1/§6.3: the one explicit, SYSTEM-OWNED intent on the carrying order.
     // #2094 (SA-221 change 3): inside an order create/edit the intent is capped at the order's
     // balance, read under the Order lock the caller holds = the order total minus the credits
@@ -2244,6 +2242,8 @@ export class InlineReturnsService {
         }
       }
 
+      const credited = preview ? await creditOnInvoices(tx, lockedInvoices) : [];
+
       // HIGH-4: "applied" (restocked + regulated-ledger reversed) is no longer just
       // `status IN (RECEIVED, REFUNDED)` — a RECEIVED row still carrying `DRIVER_CAP` in
       // `holdReason` was captured but explicitly NOT yet applied (deferred to approve()); a
@@ -2317,37 +2317,48 @@ export class InlineReturnsService {
       }
 
       if (ownCash && (await othersOverCredited(tx, fresh.creditNoteId))) throw consumed();
-      if (preview) throw new UndoDryRun(await readCashBill(bill, fresh.creditNoteId));
+      const replaced = settled
+        .flatMap((s) => s.changes)
+        .map(({ before, after }) => ({
+          from: before ? { number: before.creditNoteNumber, amount: before.amount } : null,
+          to: after ? { number: after.creditNoteNumber, amount: Number(after.amount) } : null,
+        }));
+      const memosReplaced = replaced.length > 0 ? replaced : undefined;
+      const cashLeft = roundMoney(settled.reduce((n, s) => n + s.cash, 0)) || undefined;
+      if (preview) {
+        const now = await creditOnInvoices(tx, lockedInvoices);
+        const paidOn = (inv: any) =>
+          inv.payments.reduce((n: number, p: any) => n + Number(p.amount), 0);
+        const invoices = credited
+          .map((was, i) => ({
+            invoiceId: was.id,
+            invoiceNumber: was.invoiceNumber,
+            amount: roundMoney(paidOn(was) - paidOn(now[i])),
+          }))
+          .filter((i) => i.amount > 0);
+        const cash = await readCashBill(bill, fresh.creditNoteId);
+        throw new UndoDryRun({ cash, invoices, memosReplaced, cashLeft });
+      }
       const cashInvoice = await writeCashBillInTx(bill);
 
       // SA-839 §3: the undo corrected a row of a FILED month (the correction books now).
       const cancelled = await tx.return.findUnique({ where: { id } });
-      return cancelled && { ...cancelled, amendedPeriod, ...(cashInvoice && { cashInvoice }) };
+      const said = { amendedPeriod, memosReplaced, cashLeft, ...(cashInvoice && { cashInvoice }) };
+      return { ...cancelled, ...said };
     };
     const result = await withAfterCommit(this.prisma, undo, {
       timeout: INLINE_CAPTURE_TX_TIMEOUT_MS,
     });
     if (voidedNote) this.gateway.emitCreditNoteVoided(tenantId, voidedNote);
-    const memosReplaced = settled
-      .flatMap((s) => s.changes)
-      .map(({ before, after }) => {
-        if (after) this.emitCreditNoteCreated(tenantId, after);
-        else if (before) this.gateway.emitCreditNoteVoided(tenantId, before);
-        return {
-          from: before ? { number: before.creditNoteNumber, amount: before.amount } : null,
-          to: after ? { number: after.creditNoteNumber, amount: Number(after.amount) } : null,
-        };
-      });
-    const cashLeft = roundMoney(settled.reduce((n, s) => n + s.cash, 0));
-    return {
-      ...result,
-      ...(memosReplaced.length > 0 ? { memosReplaced } : {}),
-      ...(cashLeft > 0 ? { cashLeft } : {}),
-    };
+    for (const { before, after } of settled.flatMap((s) => s.changes)) {
+      if (after) this.emitCreditNoteCreated(tenantId, after);
+      else if (before) this.gateway.emitCreditNoteVoided(tenantId, before);
+    }
+    return result;
   }
 
-  /** W-3361: what `cancel` would bill for credit that was paid out. The undo itself runs and is rolled back, so nothing is written. */
-  async undoPreview(id: string, user: JwtPayload): Promise<{ cash: ReturnCashLeft | null }> {
+  /** W-3361: what `cancel` would bill, replace and leave owed. The undo itself runs and is rolled back, so nothing is written. */
+  async undoPreview(id: string, user: JwtPayload): Promise<InlineUndoPreview> {
     const db = this.prisma.forTenant();
     const ret = await db.return.findFirst({ where: { id, kind: "INLINE" } });
     const own = ret?.creditNoteId
@@ -2355,7 +2366,7 @@ export class InlineReturnsService {
       : null;
     if (own && !own.canBill) return { cash: own }; // refused, and the page names the amount
     return this.cancel(id, user, { expectedCash: 0 }, true).catch((err) => {
-      if (err instanceof UndoDryRun) return { cash: err.cash };
+      if (err instanceof UndoDryRun) return err.said;
       throw err;
     });
   }
@@ -2363,7 +2374,7 @@ export class InlineReturnsService {
 
 /** The preview's answer travels as this error, thrown inside the undo's transaction so it rolls back (like `SaleEditDryRun`). */
 class UndoDryRun extends Error {
-  constructor(readonly cash: ReturnCashLeft | null) {
+  constructor(readonly said: InlineUndoPreview) {
     super("undo dry run");
   }
 }

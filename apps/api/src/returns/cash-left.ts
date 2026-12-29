@@ -231,6 +231,28 @@ export async function takeCashOffInTx(
   return true;
 }
 
+/** A return's memo is replaced and what was paid out of it is still due: the pay-out rows move to the new memo. False as above. */
+export async function movePaidOutInTx(
+  tx: any,
+  ret: { id: string; tenantId: string | null },
+  from: string,
+  to: string,
+): Promise<boolean> {
+  const { id, tenantId } = ret;
+  const cash = await readCashLeft(tx, tenantId, from);
+  if (!cash || !tenantId) return false;
+  await movePaidPayoutsInTx(tx, {
+    tenantId,
+    ids: cash.outs.map((o) => o.id),
+    amount: cash.amount,
+    from,
+    to,
+    refs: [{ type: "Return", id }],
+    reason: "Its credit memo was replaced",
+  });
+  return true;
+}
+
 const sumOf = (taken: Cash[]) => roundMoney(taken.reduce((n, t) => n + t.amount, 0));
 
 /** For the preview of a "Record return", read inside the undo it rolls back: what the bill would be. */
@@ -249,6 +271,19 @@ export async function readCashBill(
     older: await olderInvoice.readOlderInvoice(tx, rets, amount),
   };
 }
+
+/** The live credit payments on each invoice. Read before and after an undo, the difference is what the invoice owes again. */
+export const creditOnInvoices = (tx: any, ids: string[]): Promise<any[]> =>
+  tx.invoice.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      // scan-ok: draft-payment-not-void — CREDIT_NOTE payments are never DRAFT/PENDING (see cancelStandaloneInTx).
+      payments: { where: { method: "CREDIT_NOTE", status: { not: "VOID" } } },
+    },
+    orderBy: { invoiceNumber: "asc" },
+  });
 
 /** The one ordinary invoice for all that was taken, a line per pay-out. Another amount than the page showed asks to try again. */
 export async function writeCashBillInTx(bill: CashBill): Promise<CashInvoice | null> {

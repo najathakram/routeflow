@@ -15,7 +15,7 @@ import type { ReturnReason } from "./enums";
 
 export type { ReturnPriceSource } from "./enums";
 import type { ReturnPriceSource } from "./enums";
-import type { MemoAutoApplyResult } from "./credit-notes";
+import type { MemoAutoApplyResult, ReturnCashLeft } from "./credit-notes";
 
 // ─── Request: POST /returns/inline/quote ────────────────────────────────────────
 //
@@ -333,6 +333,12 @@ export interface InlineReturnParkedReversals {
 export interface MemoReplaced {
   from: { number: string; amount: number } | null;
   to: { number: string; amount: number } | null;
+}
+
+/** W-3361: what undoing a "Record return" does, before it is done. `invoices`: what each one owes again. */
+export interface InlineUndoPreview extends Pick<InlineReturnRecord, "memosReplaced" | "cashLeft"> {
+  cash: ReturnCashLeft | null;
+  invoices?: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
 }
 
 export interface InlineReturnRecord {

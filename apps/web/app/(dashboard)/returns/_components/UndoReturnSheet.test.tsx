@@ -22,27 +22,16 @@ jest.mock("@/lib/api/returns", () => ({
   }),
 }));
 let mockPreview: any;
-let mockPreviewError = false;
 let mockDenied: string[] = [];
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   useDeniedGroups: () => mockDenied,
 }));
 const mockRefetchPreview = jest.fn();
-jest.mock("@/lib/api/credit-notes", () => ({
-  ...jest.requireActual("@/lib/api/credit-notes"),
-  useVoidPreview: (_id: string, enabled: boolean) => ({
-    data: enabled ? mockPreview : undefined,
-    isLoading: false,
-    isError: mockPreviewError,
-    refetch: mockRefetchPreview,
-  }),
-}));
 
-// An INLINE return's own preview says only the cash: `mockPreview.cash` here; the STANDARD rows use the real hook.
+// An INLINE return's own preview: `mockPreview` here; the STANDARD rows use the real hook.
 let mockCashError: unknown = null;
 let mockRealHook = false;
-const mockRefetchCash = jest.fn();
 jest.mock("@/lib/api/inline-returns", () => {
   const real = jest.requireActual("@/lib/api/inline-returns");
   return {
@@ -51,11 +40,11 @@ jest.mock("@/lib/api/inline-returns", () => {
       kind === "STANDARD" || mockRealHook
         ? real.useUndoPreview(id, enabled, kind)
         : {
-            data: mockCashError ? undefined : { cash: mockPreview?.cash },
+            data: mockCashError ? undefined : mockPreview,
             isLoading: false,
             isError: !!mockCashError,
             error: mockCashError,
-            refetch: mockRefetchCash,
+            refetch: mockRefetchPreview,
           },
   };
 });
@@ -95,14 +84,20 @@ const coded = (status: number, code: string) => ({
   response: { status, data: { code, message: "RAW SERVER TEXT" } },
 });
 
+const writtenOff = {
+  response: {
+    status: 409,
+    data: { code: API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED, invoiceNumber: "INV-4" },
+  },
+};
+
 describe("UndoReturnSheet (B1660 PR-1)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockReturn = inlineReturn();
-    mockPreviewError = false;
     mockCashError = null;
     mockRealHook = false;
-    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    mockPreview = { invoices: [] };
   });
 
   it("restock false: 'The $708.00 credit is taken back.' and 'Nothing goes in or out of stock.'", async () => {
@@ -152,8 +147,6 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
           invoiceId: "inv-9",
           invoiceNumber: "INV-9",
           amount: 20,
-          statusBefore: "PAID",
-          statusAfter: "SENT",
         },
       ],
     };
@@ -162,19 +155,8 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(sheet.getByText("INV-9 will owe $20.00 again.")).toBeInTheDocument();
   });
 
-  it("preview invoice statusBefore WRITTEN_OFF: no 'Undo return' button; written-off support line shown", async () => {
-    mockPreview = {
-      ...mockPreview,
-      invoices: [
-        {
-          invoiceId: "inv-4",
-          invoiceNumber: "INV-4",
-          amount: 20,
-          statusBefore: "WRITTEN_OFF",
-          statusAfter: "WRITTEN_OFF",
-        },
-      ],
-    };
+  it("the preview refuses for a written-off invoice: no 'Undo return' button; written-off support line shown", async () => {
+    mockCashError = writtenOff;
     openSheet();
     const sheet = within(await screen.findByRole("dialog"));
     expect(
@@ -189,18 +171,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
 
   it("B1660 smooth-it 1 (R8 'instead'): a written-off invoice shows only the written-off line: no 'credit is taken back', no stock lines", async () => {
     mockReturn = inlineReturn({ items: [itemA(true)] as Return["items"] });
-    mockPreview = {
-      ...mockPreview,
-      invoices: [
-        {
-          invoiceId: "inv-4",
-          invoiceNumber: "INV-4",
-          amount: 20,
-          statusBefore: "WRITTEN_OFF",
-          statusAfter: "WRITTEN_OFF",
-        },
-      ],
-    };
+    mockCashError = writtenOff;
     openSheet();
     const sheet = within(await screen.findByRole("dialog"));
     expect(sheet.getByText(/written-off invoice \(INV-4\)/)).toBeInTheDocument();
@@ -221,18 +192,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
 
   it("B1660 r2-a #2: while loading, a written-off preview shows only 'Checking what this changes…', never beside the refusal", async () => {
     mockReturn = undefined;
-    mockPreview = {
-      ...mockPreview,
-      invoices: [
-        {
-          invoiceId: "inv-4",
-          invoiceNumber: "INV-4",
-          amount: 20,
-          statusBefore: "WRITTEN_OFF",
-          statusAfter: "WRITTEN_OFF",
-        },
-      ],
-    };
+    mockCashError = writtenOff;
     openSheet();
     const sheet = within(await screen.findByRole("dialog"));
     expect(sheet.getByText("Checking what this changes…")).toBeInTheDocument();
@@ -282,8 +242,6 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
             invoiceId: "x",
             invoiceNumber: "INV-WRONG",
             amount: 1,
-            statusBefore: "PAID",
-            statusAfter: "SENT",
           },
         ],
       };
@@ -399,9 +357,30 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Undo return" }));
     expect(
       await screen.findByText(
-        "Credit memo CM-12 of $12.00 was replaced by CM-15 of $4.00. Credit memo CM-13 of $5.00 was taken back. $12.00 was paid out in cash for goods that aren't back.",
+        "Credit memo CM-12 of $12.00 was replaced by CM-15 of $4.00. Credit memo CM-13 of $5.00 was taken back. $12.00 was paid out for goods that aren't back.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("W-3361: the same before the press: the invoice, the memos without a new number, and what nobody is billed for", async () => {
+    mockPreview = {
+      invoices: [{ invoiceId: "inv-10", invoiceNumber: "INV-10", amount: 60 }],
+      memosReplaced: [
+        { from: { number: "CM-12", amount: 20 }, to: { number: "CM-15", amount: 12 } },
+        { from: { number: "CM-13", amount: 5 }, to: null },
+      ],
+      cashLeft: 8,
+    };
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    for (const line of [
+      "INV-10 will owe $60.00 again.",
+      "Credit memo CM-12 of $20.00 is replaced by one of $12.00.",
+      "Credit memo CM-13 of $5.00 is taken back.",
+      "$8.00 was paid out for goods that aren't back.",
+    ])
+      expect(sheet.getByText(line)).toBeInTheDocument();
+    expect(sheet.queryByText(/CM-15/)).not.toBeInTheDocument();
   });
 
   it("m4: no memo on the return: the success toast is just 'Undone.'", async () => {
@@ -414,9 +393,8 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(await screen.findByText("Undone.")).toBeInTheDocument();
   });
 
-  it("L1: the void preview errors: primary disabled, 'Couldn't load what this changes.' alert, Try again refetches", async () => {
-    mockPreviewError = true;
-    mockPreview = undefined;
+  it("L1: the preview errors: primary disabled, 'Couldn't load what this changes.' alert, Try again refetches", async () => {
+    mockCashError = new Error("Network Error");
     const user = userEvent.setup();
     openSheet();
     const sheet = within(await screen.findByRole("dialog"));
@@ -532,6 +510,36 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       ).toBeInTheDocument();
     });
 
+    it("a new credit memo comes with it: the balance sentence says both", async () => {
+      const older = {
+        invoiceId: "inv-10",
+        invoiceNumber: "INV-10",
+        owes: 12,
+        dueDate: null,
+        opensAgain: true,
+      };
+      const memosReplaced = [
+        { from: { number: "CM-12", amount: 12 }, to: { number: "CM-15", amount: 4 } },
+      ];
+      const paidOut = { ...cash, amount: 12, ofOthers: 12 };
+      mockPreview = { ...mockPreview, memosReplaced, cash: paidOut };
+      const view = openSheet();
+      expect(
+        await screen.findByText(
+          /Undo puts \$12\.00 on a new invoice and gives a new credit memo of \$4\.00\. Voiding that/,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/on the customer's balance/)).not.toBeInTheDocument();
+      view.unmount();
+      mockPreview = { ...mockPreview, cash: { ...paidOut, older } };
+      openSheet();
+      expect(
+        await screen.findByText(
+          /Undo bills the \$12\.00 and gives a new credit memo of \$4\.00\.$/,
+        ),
+      ).toBeInTheDocument();
+    });
+
     it("paid out of this return and of another: both, then the sum", async () => {
       mockPreview = { ...mockPreview, cash: { ...cash, amount: 720, ofOthers: 12 } };
       openSheet();
@@ -551,7 +559,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       expect(sheet.getByRole("alert")).toHaveTextContent("Couldn't load what this changes.");
       expect(sheet.getByRole("button", { name: "Undo return" })).toBeDisabled();
       await user.click(sheet.getByRole("button", { name: "Try again" }));
-      expect(mockRefetchCash).toHaveBeenCalledTimes(1);
+      expect(mockRefetchPreview).toHaveBeenCalledTimes(1);
     });
 
     it("undone by somebody else before this opened: says so", async () => {
@@ -857,8 +865,6 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
           invoiceId: "inv-9",
           invoiceNumber: "INV-9",
           amount: 20,
-          statusBefore: "PAID",
-          statusAfter: "SENT",
         },
       ],
     };
