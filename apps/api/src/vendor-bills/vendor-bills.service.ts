@@ -50,14 +50,18 @@ import { costDecimal, reverseAverageCost } from "../inventory/costing";
 import {
   boxIntrosOf,
   convertedLotShape,
+  costHistoryOf,
   costToday,
   inTodaysPieces,
   introsAfter,
   lotShapeWhere,
   packFactor,
   packVoidClosingRows,
+  needsClosingRow,
+  putBackCost,
   receivedBeforePackError,
   revertPackOf,
+  withLateCost,
   type BoxIntro,
 } from "../products/pack-intro-undo";
 import {
@@ -1830,11 +1834,13 @@ export class VendorBillsService {
         // scanned delivery twice. The bill's receipt state below still advances.
         if (bill.purchaseOrderId != null) continue;
 
-        const { qty, unitCost } = this.lineInventoryDelta({
+        const { qty, unitCost: lineCost } = this.lineInventoryDelta({
           qty: receiveQty,
           unitCost: item.unitCost,
           packSize: item.packSize,
         });
+        const { productId } = item;
+        const unitCost = (await putBackCost(tx, bill.billNumber, productId, item)) ?? lineCost;
         const rowDate = stockDates.get(item.productId)?.effectiveAt ?? effectiveDate;
 
         // Fresh existence/shape read (no counter): the helper below reads the counter, average and
@@ -1864,9 +1870,9 @@ export class VendorBillsService {
         await applyStockMovements(
           tx,
           this.prisma.getTenantId() as string,
-          [
-            {
-              productId: item.productId,
+          (locked) => {
+            const receipt = {
+              productId,
               type: MovementType.PURCHASE,
               quantity: qty,
               unitCost,
@@ -1876,9 +1882,10 @@ export class VendorBillsService {
               notes: billReceiptNote(bill.billNumber),
               performedById: performedById ?? null,
               effectiveAt: rowDate,
-            },
-          ],
-          { productIds: [item.productId] },
+            };
+            return withLateCost(tx, locked.get(productId), receipt);
+          },
+          { productIds: [productId] },
         );
 
         // Backdated bill: the average later rows imply may have moved — replay the
@@ -2147,20 +2154,15 @@ export class VendorBillsService {
       const intros = introsOf.get(productId) as BoxIntro[];
       const shortfallFactor = shortfall.gt(0) ? packFactor(intros) : 1;
       const factorOf = (r: LiveBillReceipt) => packFactor(introsAfter(intros, r.createdAt as Date));
-      const afterPack = shortfallFactor > 1 || mine.some((r) => factorOf(r) > 1);
-      // W-3360: a void takes each receipt out at its cost in today's average.
-      const orderBy = [{ createdAt: "asc" }, { id: "asc" }];
-      const costRows =
-        afterPack && action === "voided"
-          ? await tx.stockMovement.findMany({ where: { productId }, orderBy })
-          : null;
-      const partOf = (
-        r: Pick<LiveBillReceipt, "quantity" | "unitCost">,
-        f: number,
-        since: Date,
-      ) => ({
-        ...inTodaysPieces(r.quantity, r.unitCost, f),
-        ...(costRows && r.unitCost && { unitCost: costToday(r.unitCost, since, costRows) }),
+      // W-3360: each receipt comes out at its cost in today's average.
+      const history = intros.length > 0 ? await costHistoryOf(tx, productId) : null;
+      const ownRow = (r: LiveBillReceipt) =>
+        history != null && needsClosingRow(history, r, bill.billNumber, seen);
+      const afterPack = shortfallFactor > 1 || mine.some((r) => factorOf(r) > 1 || ownRow(r));
+      type Undone = Pick<LiveBillReceipt, "quantity" | "unitCost">;
+      const partOf = (r: Undone, factor: number, since: Date) => ({
+        ...inTodaysPieces(r.quantity, r.unitCost, factor),
+        ...(history && r.unitCost && { unitCost: costToday(r.unitCost, since, history.rows) }),
       });
 
       // SA-808 §3 (A): each row dated at the receipt's own instant so every period nets, UNLESS that

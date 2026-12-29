@@ -107,6 +107,7 @@ import {
   introsAfter,
   packFactor,
   receivedBeforePackError,
+  withLateCost,
 } from "../products/pack-intro-undo";
 import { documentStockDate, stockWriteDate, type DocumentStockDate } from "./stock-write-date";
 import { RecordPurchaseDto } from "./dto/record-purchase.dto";
@@ -541,21 +542,25 @@ export class InventoryService {
         }
         // SA-927 §1: the helper locks, reads the counter/average under the lock, stamps stockAfter and
         // avgCostAfter (AVCO blends; STANDARD keeps) and writes the counter - the one writer.
-        const [applied] = await applyStockMovements(tx, this.stockTenantId(), [
-          {
-            productId: dto.productId,
-            type: MovementType.PURCHASE,
-            quantity: qty,
-            unitCost,
-            average: { receive: unitCost },
-            supplierId: dto.supplierId,
-            reference: dto.reference,
-            notes: dto.notes,
-            performedById,
-            // B562: the effective date is the accounting date; createdAt stays write-once.
-            effectiveAt: effectiveDate,
-          },
-        ]);
+        const receipt = {
+          productId: dto.productId,
+          type: MovementType.PURCHASE,
+          quantity: qty,
+          unitCost,
+          average: { receive: unitCost },
+          supplierId: dto.supplierId,
+          reference: dto.reference,
+          notes: dto.notes,
+          performedById,
+          // B562: the effective date is the accounting date; createdAt stays write-once.
+          effectiveAt: effectiveDate,
+        };
+        const [applied] = await applyStockMovements(
+          tx,
+          this.stockTenantId(),
+          (locked) => withLateCost(tx, locked.get(dto.productId), receipt),
+          { productIds: [dto.productId] },
+        );
 
         // Always create a StockLot for lot-tracking (used by FIFO/LIFO)
         await tx.stockLot.create({
