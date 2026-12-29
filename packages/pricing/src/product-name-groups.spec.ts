@@ -259,6 +259,16 @@ describe("summarizeByProduct (W-2719): the list is whole or not there", () => {
     ]);
   });
 
+  it("a product whose name was cleared keeps its own blank row, and never groups", () => {
+    const blank = (id: string) => ({ ...product(id), name: "" });
+    const pod = { id: "fam", name: "Acme Pod" };
+    expect(rows(product("Mint", pod), product("Lime", pod), blank("x"), blank("y"))).toEqual([
+      ["Acme Pod", "3 pcs"],
+      ["", "3 pcs"],
+      ["", "4 pcs"],
+    ]);
+  });
+
   it("a line with no product is in Other lines, and the rows add up to the line count", () => {
     const sold = lines(...two, null, "Acme Tray");
     const out = summarizeByProduct(sold, (l) => l.p);

@@ -63,7 +63,7 @@ export function summarizeByProduct<L extends CountableLine>(
   // read without a name for its row: not known, so the list hides as for a product that wasn't read
   const productOf = (line: L) => {
     const p = read(line);
-    return p && !productFamily(p)?.name ? undefined : p;
+    return p && productFamily(p)?.name == null ? undefined : p;
   };
   const stems = new Map<string, LineFamily>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
