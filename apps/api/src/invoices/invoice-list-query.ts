@@ -127,11 +127,11 @@ export function applyInvoiceSearchAndDateFilters(
       { shippingTrackingNumber: has(search) },
     ];
     if (productsOf && /\p{L}/u.test(search)) {
-      // The page writes "Acme Pod - Mint": a mark on its own is not a word.
-      const words = search
-        .split(/\s+/)
-        .filter((w) => /[\p{L}\p{N}]/u.test(w))
-        .slice(0, MAX_PRODUCT_WORDS);
+      // A word runs from its first letter or digit to its last: "(pod)," is "pod", "3.5" and "x-2" stay whole.
+      const words = (search.match(/[\p{L}\p{N}](?:\S*[\p{L}\p{N}])?/gu) ?? []).slice(
+        0,
+        MAX_PRODUCT_WORDS,
+      );
       // The parent's name too: an older line of a flavor holds only "Mint", and the page shows "Acme Pod - Mint".
       const AND = words.map((w) => ({
         OR: [

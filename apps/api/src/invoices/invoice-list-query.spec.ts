@@ -39,12 +39,23 @@ describe("invoice list: product words in the search (W-3532)", () => {
     expect(where.OR[3].items.some.AND).toHaveLength(8);
   });
 
-  it("marks on their own are not words, and don't use up the 8", async () => {
-    const where = await whereFor({ search: "a - b & c - d - e f g h i", ...on }, staff);
-    const words = where.OR[3].items.some.AND.map(
-      (w: { OR: { description: { contains: string } }[] }) => w.OR[0].description.contains,
-    );
-    expect(words).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
+  it.each([
+    ["marks on their own use up none of the 8", "a - b & c - d - e f g h i", "a b c d e f g h"],
+    ["marks around a word don't count", 'pod, (plum) "mint". #7 é!', "pod plum mint 7 é"],
+    [
+      "marks inside a word stay",
+      "3.5 x-2 S'mores, ZPC-001 INV-1042",
+      "3.5 x-2 S'mores ZPC-001 INV-1042",
+    ],
+  ])("%s", async (_name, search, words) => {
+    const where = await whereFor({ search, ...on }, staff);
+    expect(
+      where.OR[3].items.some.AND.map(
+        (w: { OR: { description: { contains: string } }[] }) => w.OR[0].description.contains,
+      ).join(" "),
+    ).toBe(words);
+    // The number, customer and tracking branches still read the text as typed.
+    expect(where.OR[1].invoiceNumber.contains).toBe(search);
   });
 
   it.each([

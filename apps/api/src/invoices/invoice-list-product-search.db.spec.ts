@@ -57,6 +57,7 @@ describeDb("W-3532: find the invoice that had a product - real Postgres", () => 
     await make("INV-E", [{ description: "Acme Pod - Mint" }], { customerId: secondCustomerId });
     await make("INV-F", [{ description: "Acme Pod - Mint" }], { status: "PAID" });
     await make("INV-G", [{ description: "Acme Foreign", tenantId: otherTenantId }]);
+    await make("INV-K", [{ description: "Acme Snack 3.5 oz S'mores ZPC-001" }]);
     // An older line of a flavor holds the flavor's own name; the page shows "Acme Vape - Plum".
     const flavor = async (number: string, name: string, parentName: string, parentOf: string) => {
       const base = { unit: "each", pricePerUnit: 10 };
@@ -89,6 +90,10 @@ describeDb("W-3532: find the invoice that had a product - real Postgres", () => 
     ["a line of another business", "foreign", []],
     ["an older flavor line, by its product's name", "plum vape", ["INV-H"]],
     ["a flavor as the page writes its name", "acme vape - plum", ["INV-H"]],
+    ["marks around words", "(pod), mint,", ["INV-A", "INV-E", "INV-F"]],
+    ["marks inside words", "3.5 s'mores, zpc-001", ["INV-K"]],
+    ["a mark left out inside a word", "zpc001", []],
+    ["an invoice number with its mark", "inv-1042", ["INV-1042"]],
     ["the product's name in another business", "fig jar", []],
   ])("%s", async (_name, search, expected) => {
     expect(await find({ search, searchProducts: true })).toEqual(expected);
