@@ -31,20 +31,6 @@ describe("paperProductTotals (W-2719)", () => {
     ]);
   });
 
-  it("adds two flavors with no parent up by their names", () => {
-    const named = (name: string, qty: number) => {
-      const { product } = flavor(name, name);
-      return { productId: name, product: { ...product, parentProductId: null, parent: null }, qty };
-    };
-    const rows = paperProductTotals([
-      { ...named("ACME POD 30K 5-CT - MINT", 10), boxes: 1, pieces: 0 },
-      { ...named("ACME POD 30K 5-CT - MANGO", 15), boxes: 1, pieces: 5 },
-    ]);
-    expect(rows.map((r) => [r.name, r.headline, r.detail])).toEqual([
-      ["ACME POD 30K 5-CT", "25 pcs", "2 boxes · 5 pcs"],
-    ]);
-  });
-
   it("leaves the list off when one row has no total (the screens show it)", () => {
     const pods = [
       { ...flavor("a", "Grape"), qty: 20, boxes: 2, pieces: 0, unitsPerBox: 10 },
@@ -54,7 +40,6 @@ describe("paperProductTotals (W-2719)", () => {
     const bare = { productId: "c", product: bar, qty: 3, boxes: null, pieces: null };
     expect(paperProductTotals([...pods, { ...bare, unitsPerBox: null }])).toHaveLength(2);
     expect(paperProductTotals([...pods, { ...bare, unitsPerBox: 10 }])).toEqual([]);
-    expect(paperProductTotals([...pods, { ...bare, unitsPerBox: 10 }], ["Acme Bar"])).toEqual([]);
   });
 
   it("never prints another business's product name: the product keeps its own", () => {

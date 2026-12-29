@@ -143,11 +143,11 @@ function onlyIn(one: string | null, other: string | null): string {
   const had = new Set(
     parseProductLines(other).flatMap((l) => l.products.map((p) => id(l.name, p))),
   );
-  return JSON.stringify(
-    parseProductLines(one)
-      .map((l) => ({ ...l, products: l.products.filter((p) => !had.has(id(l.name, p))) }))
-      .filter((l) => l.products.length),
-  );
+  const lines = parseProductLines(one).map(({ name, products }) => ({
+    name,
+    products: products.filter((p) => !had.has(id(name, p))),
+  }));
+  return JSON.stringify(lines.filter((l) => l.products.length));
 }
 
 /**
@@ -172,18 +172,16 @@ export async function auditSettingChange(
 ): Promise<void> {
   if (SETTINGS_KEYS_WITH_OWN_AUDIT_ROW.has(args.key)) return;
   if (!args.secret && args.before === args.after) return;
+  if (args.key === PRODUCT_LINES_KEY) {
+    const { before, after } = args;
+    args = { ...args, before: before && onlyIn(before, after), after: onlyIn(after, before) };
+  }
   const row = args.secret ? null : registryRow(args.key);
   const copied = !row
     ? null
     : args.key === REMITTANCE_KEY
       ? maskRemittance(args.before, args.after)
-      : args.key === PRODUCT_LINES_KEY
-        ? {
-            before: args.before && onlyIn(args.before, args.after),
-            after: onlyIn(args.after, args.before),
-            changed: undefined,
-          }
-        : { before: args.before, after: args.after, changed: undefined };
+      : { before: args.before, after: args.after, changed: undefined };
   const named =
     row?.endsWith(".*") && copied
       ? { key: row, item: args.key.slice(row.length - 1) }

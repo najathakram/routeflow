@@ -19,7 +19,7 @@ const WHY: Record<ProductLineDoubt["why"], string> = {
   two: "Only two products",
 };
 const reasonOf = ({ why, odd }: ProductLineDoubt): string =>
-  `${WHY[why]}${odd.length ? `: ${odd.join(", ")}` : ""}.`;
+  WHY[why] + (odd.length ? `: ${odd.join(", ")}` : "");
 
 /** What a line holds, always in view: an unknown word may be a size, and only the reader can tell (W-2719). */
 const Names = ({ of }: { of: string[] }) => (
@@ -46,7 +46,7 @@ export function ProductLinesPicker({
   picked: ProductLine[];
   /** What the card is saving now. */
   saving?: InvoiceSettingsUpdate;
-  save: (change: InvoiceSettingsUpdate, saved: string, failed: string) => void;
+  save: (change: InvoiceSettingsUpdate, what: string) => void;
   box: (label: string, on: boolean, tick: (on: boolean) => void, note?: string) => React.ReactNode;
 }) {
   const [asked, setAsked] = React.useState(false);
@@ -63,11 +63,10 @@ export function ProductLinesPicker({
     () => findProductLines<FamilyProduct>(products ?? [], picked),
     [products, picked],
   );
-  const lines = found.map((line) => {
-    // once something is saved, a line that was left out never comes back ticked
-    const sure = !line.doubts.length && (!picked.length || line.known);
-    return { ...line, on: ticks[line.name] ?? sure };
-  });
+  // once something is saved, a line that was left out never comes back ticked
+  const isSure = (line: (typeof found)[number]) =>
+    !line.doubts.length && (!picked.length || line.known);
+  const lines = found.map((line) => ({ ...line, on: ticks[line.name] ?? isSure(line) }));
   const chosen = lines.filter((line) => line.on);
   const unsure = lines.filter((line) => line.doubts.length);
 
@@ -79,7 +78,7 @@ export function ProductLinesPicker({
 
   const change = (names: InvoiceSettingsUpdate, row = -1) => {
     pressed.current = row;
-    save(names, "Product lines saved", "Couldn't save the product lines");
+    save(names, "Product lines");
   };
   React.useEffect(() => {
     const row = pressed.current;
@@ -92,19 +91,16 @@ export function ProductLinesPicker({
     (boxes[row] ?? boxes.at(-1) ?? heading.current)?.focus({ preventScroll: true });
   }, [picked]);
 
-  const offer = ({ name, known, products: inLine, doubts, on }: (typeof lines)[number]) => (
-    <div key={name}>
-      {box(
-        name,
-        on,
-        (tick) => setTicks({ ...ticks, [name]: tick }),
-        [countOf(inLine.length, known ? "new product" : "product"), ...doubts.map(reasonOf)].join(
-          ". ",
-        ),
-      )}
-      <Names of={inLine.map((p) => p.text)} />
-    </div>
-  );
+  const offer = ({ name, known, products: inLine, doubts, on }: (typeof lines)[number]) => {
+    const count = countOf(inLine.length, known ? "new product" : "product");
+    const note = [count, ...doubts.map(reasonOf)].join(". ") + (doubts.length ? "." : "");
+    return (
+      <div key={name}>
+        {box(name, on, (tick) => setTicks({ ...ticks, [name]: tick }), note)}
+        <Names of={inLine.map((p) => p.text)} />
+      </div>
+    );
+  };
 
   return (
     <section aria-labelledby="product-lines" className="mt-4 border-t border-surface-border pt-4">
@@ -143,9 +139,9 @@ export function ProductLinesPicker({
           aria-disabled={!!saving || !chosen.length}
           onClick={() => {
             if (saving || !chosen.length) return;
-            const add = chosen.map(({ name, products: inLine }) => ({
-              name,
-              products: inLine.map((p) => p.name),
+            const add = chosen.map((l) => ({
+              name: l.name,
+              products: l.products.map((p) => p.name),
             }));
             setTapped(add);
             change({ productLinesOn: add });

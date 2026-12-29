@@ -150,22 +150,16 @@ export function findProductLines<
 >(catalog: ReadonlyArray<P>, picked: ReadonlyArray<ProductLine>) {
   const lineOf = lineByProduct(picked);
   const parents = new Set(catalog.map((p) => p.parentProductId));
-  const groups = new Map<
-    string,
-    { name: string; start: string; all: Array<{ p: P; text: string }> }
-  >();
+  type Member = { p: P; text: string };
+  const groups = new Map<string, { name: string; start: string; all: Member[] }>();
   for (const p of catalog) {
     const split = p.parentProductId || parents.has(p.id) ? null : splitName(p.name);
     if (!split) continue;
-    const { key, start, more, name } = split;
-    if (!groups.has(key))
-      groups.set(key, {
-        name: [start, ...more.map((w) => w.toUpperCase())].join(" "),
-        start,
-        all: [],
-      });
-    const group = groups.get(key)!;
-    group.all.push({ p, text: (same(start) === same(group.start) && split.flavor) || name });
+    const { key, start, more } = split;
+    const name = [start, ...more.map((w) => w.toUpperCase())].join(" ");
+    const group = groups.get(key) ?? { name, start, all: [] };
+    groups.set(key, group);
+    group.all.push({ p, text: (same(start) === same(group.start) && split.flavor) || split.name });
   }
   return [...groups.values()]
     .flatMap(({ name, all }) => {

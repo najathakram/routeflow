@@ -111,7 +111,7 @@ describe("summarizeByProduct", () => {
 
   it("lets a real family win", () => {
     const parent = { name: "Acme Shot" };
-    const flavor = (id: string) => ({ id, name: "Mint", parentProductId: "f", parent });
+    const flavor = (id: string) => ({ ...product("Mint"), id, parentProductId: "f", parent });
     const products = [flavor("a"), flavor("b"), product("Mint")];
     const rows = summarizeByProduct(
       products.map((p) => ({ qty: 1, unit: "each", unitsPerBox: 1, product: p })),

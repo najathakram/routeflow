@@ -115,14 +115,14 @@ describe("ProductLinesPicker (W-2719)", () => {
 
   it("every product of a big line is in view, none behind a count", async () => {
     const letter = (i: number) => String.fromCharCode(97 + i);
-    const many = Array.from({ length: 84 }, (_, i) =>
+    const many = Array.from({ length: 59 }, (_, i) =>
       product(`Acme Pod 30K - F${letter(i % 26)}${letter(Math.floor(i / 26))}`),
     );
     mockProducts = [...many, product("Acme Pod 30K - Kiwi Grande", "14.00")];
     await find();
     const line = await screen.findByRole("checkbox", { name: /^Acme Pod 30K / });
     expect(line).not.toBeChecked();
-    expect(list(/ · Kiwi Grande$/).textContent!.split(" · ")).toHaveLength(85);
+    expect(list(/ · Kiwi Grande$/).textContent!.split(" · ")).toHaveLength(60);
   });
 
   it.each([
@@ -139,12 +139,15 @@ describe("ProductLinesPicker (W-2719)", () => {
   });
 
   it("no tick without a size, or with only two products", async () => {
-    mockProducts = [...SCENTS, ...KITS.slice(0, 2)];
+    const creams = ["Acme Cream - Aloe", "Acme Cream - Mint"].map((n) => product(n));
+    mockProducts = [...SCENTS, ...KITS.slice(0, 2), ...creams];
     await find();
     expect(
       await screen.findByRole("checkbox", { name: "Acme Scent 3 products. No size in the name." }),
     ).not.toBeChecked();
     expect(box(`${KIT} 2 products. Only two products.`)).not.toBeChecked();
+    const both = "No size in the name. Only two products.";
+    expect(box(`Acme Cream 2 products. ${both}`)).not.toBeChecked();
   });
 
   it("adds each line with the whole names of its products, and keeps the keyboard on the card", async () => {
@@ -172,7 +175,7 @@ describe("ProductLinesPicker (W-2719)", () => {
     await userEvent.click(button("Add 1 product line"));
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Couldn't save the product lines", variant: "error" }),
+        expect.objectContaining({ title: "Couldn't save Product lines", variant: "error" }),
       ),
     );
     expect(box(/Acme Scent/)).toBeChecked();

@@ -11,7 +11,7 @@ let mockLines: Array<{ name: string; products: string[] }> | undefined;
 const mockGet = jest.fn(async (url: string) => ({
   data: url === "/settings" ? { productTotalsPlaces: mockPlaces } : { productLines: mockLines },
 }));
-jest.mock("@/lib/api-client", () => ({ apiClient: { get: () => mockGet() } }));
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: (url: string) => mockGet(url) } }));
 beforeEach(() => {
   mockPlaces = mockLines = undefined;
   mockGet.mockClear();

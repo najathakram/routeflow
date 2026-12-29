@@ -9,14 +9,11 @@ import {
   MaxLength,
   IsArray,
   IsNotEmpty,
+  IsObject,
   ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
-import {
-  PRODUCT_TOTALS_PLACES,
-  type ProductLine,
-  type ProductTotalsPlace,
-} from "@routeflow/pricing";
+import { PRODUCT_TOTALS_PLACES, type ProductTotalsPlace } from "@routeflow/pricing";
 import { INVOICE_FOOTER_TEXT_MAX } from "../../invoices/invoice-layout";
 import { IsFooterTextWithinLimits } from "../../invoices/invoice-footer-text";
 import { IsPaymentTerm } from "../../invoices/payment-terms";
@@ -27,7 +24,7 @@ import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 export const VALID_TERMS = ["Due on Receipt", "Net 15", "Net 30", "Net 45", "Net 60"];
 
 /** W-2719: a confirmed product line. The names are kept as they are, any length: a sum compares them whole. */
-class ProductLineDto implements ProductLine {
+class ProductLineDto {
   @IsString()
   @IsNotEmpty()
   name!: string;
@@ -137,6 +134,7 @@ export class UpdateInvoiceSettingsDto {
   /** W-2719: products to add, by line; the rest of the stored list stays. */
   @IsOptionalNotNull()
   @IsArray()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => ProductLineDto)
   productLinesOn?: ProductLineDto[];

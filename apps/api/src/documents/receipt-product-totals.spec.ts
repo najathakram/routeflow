@@ -58,7 +58,7 @@ describe("receipt: Total by product (W-2719)", () => {
       profile: null,
       now: new Date("2026-10-07T15:00:00Z"),
     });
-    const reprintFor = (productTotalsPlaces: string[]) =>
+    const reprintFor = (picked: [] | null) =>
       receiptModelFromOrder({
         order: {
           orderNumber: "ORD-1",
@@ -79,10 +79,11 @@ describe("receipt: Total by product (W-2719)", () => {
           methods: [],
           createdAt: order.createdAt,
         },
-        profile: { productTotalsPlaces },
+        profile: null,
+        picked,
       });
-    const reprint = reprintFor(["receipt"]);
-    expect(reprintFor(["invoicePdf"])).not.toHaveProperty("productTotals");
+    const reprint = reprintFor([]);
+    expect(reprintFor(null)).not.toHaveProperty("productTotals");
     expect(live.productTotals).toEqual(rows);
     expect(reprint.productTotals).toEqual(rows);
     expect(email(true).model.productTotals).toEqual(rows);

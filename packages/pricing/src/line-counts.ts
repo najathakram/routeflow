@@ -284,7 +284,8 @@ export function summarizeByFamily<L extends CountableLine>(
     // a system line or an emptied row
     if (!counted && (!(num(li.qty) > 0) || String(li.systemKind ?? "").trim())) continue;
     const fam = familyOf(li);
-    if (fam === undefined) return [];
+    // a product read without a name for its row isn't known either
+    if (fam === undefined || (fam && fam.name == null)) return [];
     if (fam === null) loose.push(li);
     else {
       const g = groups.get(fam.key) ?? { name: fam.name, lines: [] };

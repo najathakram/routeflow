@@ -87,17 +87,7 @@ it("leaves a line that is waiting for its unit", () => {
   expect(offer()).toBeNull();
 });
 
-it("offers nothing for flavors that share only a name (W-2719 groups those in the totals)", () => {
-  const alone = (flavor: string) => {
-    const name = `ACME POD 30K 5-CT - ${flavor}`;
-    return line(name, 13, { product: cola(name, { parentProductId: null, parent: null }) });
-  };
-  render(<Harness start={[alone("MINT"), alone("MANGO")]} />);
-  type("ACME POD 30K 5-CT - MINT", 12);
-  expect(offer()).toBeNull();
-});
-
-it("offers nothing for flavors that share only a picked product line (W-2719: the totals only)", () => {
+it("offers nothing for flavors that share only a confirmed product line (W-2719: the totals only)", () => {
   const alone = (flavor: string) => {
     const name = `ACME KIT 30K ${flavor} 5-CT`;
     return line(name, 13, { product: cola(name, { parentProductId: null, parent: null }) });
