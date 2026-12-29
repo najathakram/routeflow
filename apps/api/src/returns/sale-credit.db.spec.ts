@@ -307,14 +307,14 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
     };
     return undo(s, id, undefined, { expectedCash: cash?.amount ?? 0, ...older });
   }
-  /** The customer paid the invoice in cash. */
-  async function paid(s: Shop, invoiceId: string, amount: number) {
+  /** The customer paid the invoice, in cash unless said. */
+  async function paid(s: Shop, invoiceId: string, amount: number, method = "CASH") {
     await prisma.invoicePayment.create({
       data: {
         tenantId: s.tenantId,
         invoiceId,
         amount,
-        method: "CASH",
+        method,
         status: "PAID",
         paidAt: new Date(),
       } as any,
@@ -848,18 +848,61 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
         60_000,
       );
 
-      it("a refund given as 5.00 in cash and the rest as credit: the 5.00 still counts as cash of its sale", async () => {
+      /** One press that gave what cash the sale had left, and the rest as credit: the row names its sale (W-3198). */
+      const inBoth = (s: Shop, id: string, cash: number) =>
+        inTenant(s, () => inline.storeCreditInstead(id, userOf(s), cash));
+      const cashRows = async (s: Shop) =>
+        (
+          await prisma.customerRefund.findMany({
+            where: { tenantId: s.tenantId },
+            orderBy: { amount: "asc" },
+          })
+        ).map((r) => ({ amount: Number(r.amount), memo: r.creditNoteId, sale: r.orderId }));
+
+      it("5.00 of the 20.00 given in cash stays given: the next cash refund gets only what the sale has left", async () => {
         const s = await shop();
         const o = await sale(s, [{ delivered: 40, billed: 36 }]);
-        await paid(s, o.invoiceId, 72);
+        await paid(s, o.invoiceId, 5);
+        await paid(s, o.invoiceId, 67, "CREDIT_CARD");
         const ten = await back(s, o.orderId, [[o.products[0], 10]], "REFUND");
-        await inTenant(s, () => inline.storeCreditInstead(ten, userOf(s), 5));
+        await inBoth(s, ten, 5);
         const thirty = await back(s, o.orderId, [[o.products[0], 30]]);
         await pressed(s, thirty);
         const { id, ...memo } = await memoOf(ten);
         expect(memo).toEqual({ amount: 12, used: 5 });
-        const [row] = await prisma.customerRefund.findMany({ where: { tenantId: s.tenantId } });
-        expect(row).toMatchObject({ creditNoteId: id, orderId: o.orderId });
+        expect(await cashRows(s)).toEqual([{ amount: 5, memo: id, sale: o.orderId }]);
+
+        await paid(s, o.invoiceId, 3); // 3.00 of the card money was cash after all
+        await prisma.invoicePayment.updateMany({
+          where: { invoiceId: o.invoiceId, method: "CREDIT_CARD" },
+          data: { amount: 64 },
+        });
+        const five = await back(s, o.orderId, [[o.products[0], 5]], "REFUND");
+        const err = await inBoth(s, five, 8).catch((e) => e);
+        expect(err.getResponse()).toMatchObject({ cashLeft: 3 });
+        await inBoth(s, five, 3);
+        expect((await cashRows(s)).map((r) => r.amount)).toEqual([3, 5]); // 8.00 taken, 8.00 given
+      }, 60_000);
+
+      it("one undo, two pay-outs: 20.00 is billed and leaves its sale, 5.00 moves to the new memo and stays", async () => {
+        const s = await shop();
+        const o = await sale(s, [{ delivered: 40, billed: 26 }]);
+        await paid(s, o.invoiceId, 25);
+        await paid(s, o.invoiceId, 27, "CREDIT_CARD");
+        const first = await back(s, o.orderId, [[o.products[0], 10]], "REFUND");
+        const second = await back(s, o.orderId, [[o.products[0], 10]], "REFUND");
+        await inBoth(s, second, 20);
+        await inBoth(s, first, 5);
+        const twenty = await back(s, o.orderId, [[o.products[0], 20]]);
+        const done = await pressed(s, twenty);
+        expect(done.cashInvoice.amount).toBe(20);
+        const { id, ...memo } = await memoOf(first);
+        expect(memo).toEqual({ amount: 12, used: 5 });
+        expect(await cashRows(s)).toEqual([
+          { amount: 5, memo: id, sale: o.orderId },
+          { amount: 20, memo: expect.any(String), sale: null },
+        ]);
+        expect(await balance(s)).toBe(13); // 20 kept: 40.00, less 52.00 paid, plus the 25.00
       }, 60_000);
 
       it("the memo had paid the invoice too: 5.00 stays paid out, and only 7.00 is left for the invoice", async () => {
