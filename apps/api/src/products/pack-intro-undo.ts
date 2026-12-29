@@ -1,8 +1,10 @@
 import { ConflictException } from "@nestjs/common";
-import { MovementType, Prisma } from "@prisma/client";
+import { MovementType, Prisma, type StockMovement } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { BILL_VOID_SHORTFALL_NOTE } from "../inventory/bill-revert";
 import { reverseAverageCost } from "../inventory/costing";
+import { isReplayCorrection } from "../inventory/fold-ledger";
 import type { LockedStock, StockMovementRow } from "../inventory/stock-movements";
 import { scaleLotShape } from "./pack-intro";
 
@@ -13,8 +15,6 @@ import { scaleLotShape } from "./pack-intro";
 export interface BoxIntro {
   at: Date;
   to: number;
-  /** W-3360: `PackIntroRow.costFactor`. */
-  costFactor: number;
 }
 
 type IntroTx = {
@@ -27,8 +27,6 @@ export interface PackIntroRow {
   at: Date;
   reading: unknown;
   to: unknown;
-  /** W-3360: how many times smaller the answer made the cost (1 = it stayed). */
-  costFactor: number;
 }
 
 /**
@@ -44,19 +42,8 @@ export async function packIntrosOf(tx: IntroTx, productId: string): Promise<Pack
     },
     orderBy: { createdAt: "asc" },
     select: { id: true, createdAt: true, meta: true },
-  })) as {
-    id: string;
-    createdAt: Date;
-    meta: { reading?: unknown; to?: unknown; costAnswer?: unknown } | null;
-  }[];
-  return rows.map((r) => ({
-    id: r.id,
-    at: r.createdAt,
-    reading: r.meta?.reading,
-    to: r.meta?.to,
-    // the cost followed its own answer when one was given, else the stock's (`packCostPin`)
-    costFactor: (r.meta?.costAnswer ?? r.meta?.reading) === "box" ? Number(r.meta?.to) : 1,
-  }));
+  })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
+  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
 }
 
 /** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */
@@ -68,7 +55,7 @@ export function boxIntrosIn(rows: readonly PackIntroRow[]): BoxIntro[] {
       if (typeof to !== "number" || !Number.isInteger(to) || to <= 1) {
         throw new Error(`Pack introduction ${r.id} has no readable pack size`);
       }
-      return { at: r.at, to, costFactor: r.costFactor };
+      return { at: r.at, to };
     });
 }
 
@@ -204,19 +191,38 @@ export interface TodaysPart {
   unitCost: Prisma.Decimal | null;
 }
 
-/** W-3360: how many times smaller these answers made the cost: not at all when it was typed for a piece. */
-export const costFactor = (intros: readonly BoxIntro[]): number =>
-  intros.reduce((f, i) => f * i.costFactor, 1);
-
-/** A row's quantity and cost in today's terms, the cost unrounded, so its whole value comes out. */
+/** A row's quantity and cost in today's terms: quantity x factor, cost / factor unrounded, so its whole value comes out. */
 export const inTodaysPieces = (
   qty: Prisma.Decimal.Value,
   unitCost: Prisma.Decimal.Value | null,
-  intros: readonly BoxIntro[],
+  factor: number,
 ): TodaysPart => ({
-  qty: new Prisma.Decimal(qty).mul(packFactor(intros)),
-  unitCost: unitCost == null ? null : new Prisma.Decimal(unitCost).div(costFactor(intros)),
+  qty: new Prisma.Decimal(qty).mul(factor),
+  unitCost: unitCost == null ? null : new Prisma.Decimal(unitCost).div(factor),
 });
+
+/** An answer's own cost row, or a cost set by hand. A replay's row and a void's closing row only take drift or goods out. */
+const setsAverage = (r: StockMovement) =>
+  r.type === MovementType.COST_BASIS &&
+  !isReplayCorrection(r) &&
+  !(r.reference != null && r.notes?.startsWith(BILL_VOID_SHORTFALL_NOTE));
+
+/** W-3360: a receipt's cost in today's average. A row that set the average by itself moved every piece by one share. `rows`: oldest first. */
+export function costToday(
+  unitCost: Prisma.Decimal,
+  since: Date,
+  rows: readonly StockMovement[],
+): Prisma.Decimal {
+  let cost = unitCost;
+  let before: Prisma.Decimal | null = null;
+  for (const r of rows) {
+    const after = r.avgCostAfter;
+    if (after != null && r.createdAt > since && setsAverage(r))
+      cost = before?.gt(0) ? cost.mul(after).div(before) : after;
+    before = after ?? before;
+  }
+  return cost;
+}
 
 /** The average after taking these parts out of the locked stock. A null answer keeps the previous average. */
 export function averageAfterUndo(

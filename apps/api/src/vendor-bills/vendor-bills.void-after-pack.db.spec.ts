@@ -166,18 +166,31 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
 
   const inTenant = <T>(w: World, fn: () => Promise<T>) => tenantCtx.run(w.tenantId, fn);
 
-  async function createBill(w: World, qty: number, unitCost: number, date = BILL_DATE) {
+  /** No date: its stock counts from the moment it's received. */
+  async function createBill(
+    w: World,
+    qty: number,
+    unitCost: number,
+    date: string | null = BILL_DATE,
+    packSize?: number,
+  ) {
     const bill: any = await inTenant(w, () =>
       bills.create({
         supplierId: w.supplierId,
-        billDate: date,
-        items: [{ productId: w.productId, description: "Widget", qty, unitCost }],
+        ...(date ? { billDate: date } : {}),
+        items: [{ productId: w.productId, description: "Widget", qty, unitCost, packSize }],
       } as never),
     );
     return { id: bill.id as string, billNumber: bill.billNumber as string };
   }
-  async function receivedBill(w: World, qty: number, unitCost: number, date = BILL_DATE) {
-    const bill = await createBill(w, qty, unitCost, date);
+  async function receivedBill(
+    w: World,
+    qty: number,
+    unitCost: number,
+    date: string | null = BILL_DATE,
+    packSize?: number,
+  ) {
+    const bill = await createBill(w, qty, unitCost, date, packSize);
     await inTenant(w, () => bills.receive(bill.id, undefined, w.userId) as Promise<unknown>);
     return bill;
   }
@@ -329,14 +342,14 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     ]);
   });
 
-  it("V-2: case B goes to 120 at 0.0415, and the other bill's lot is untouched", async () => {
+  it("V-2: case B goes to 120 at 0.0416, and the other bill's lot is untouched", async () => {
     const { w, bill } = await caseB("v2");
     expect(await stock(w)).toBe(360);
 
     await voidIt(w, bill.id);
 
     expect(await stock(w)).toBe(120);
-    expect(await average(w)).toBe(0.0415);
+    expect(await average(w)).toBe(0.0416);
     const left = await lots(w);
     expect(left.map((l) => [Number(l.qty), Number(l.remainingQty), Number(l.unitCost)])).toEqual([
       [120, 120, 0.0417],
@@ -374,14 +387,14 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     expect(await average(w)).toBe(0.0833);
   });
 
-  it("V-4: case B with 48 pieces sold after the pack goes to 72 at 0.023", async () => {
+  it("V-4: case B with 48 pieces sold after the pack goes to 72 at 0.0231", async () => {
     const { w, bill } = await caseB("v4");
     await sell(w, 48);
 
     await voidIt(w, bill.id);
 
     expect(await stock(w)).toBe(72);
-    expect(await average(w)).toBe(0.023);
+    expect(await average(w)).toBe(0.0231);
   });
 
   it.each([
@@ -424,6 +437,211 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       expect(await stock(b.w)).toBe(0);
     },
   );
+
+  // W-3360: pieces@cost after each step. "Master" is the same story on master, run.
+  describe("W-3360: a void adds no error of its own", () => {
+    type Bill = { id: string; billNumber: string };
+    type Story = (w: World, show: () => Promise<void>) => Promise<void>;
+    const two = async (w: World, a = [50, 10], b = [50, 12]): Promise<[Bill, Bill]> => [
+      await receivedBill(w, a[0], a[1]),
+      await receivedBill(w, b[0], b[1]),
+    ];
+    const say = (w: World, stockAnswer: "box" | "piece", costAnswer?: "box" | "piece") =>
+      answer(w, 5, stockAnswer, null, undefined, costAnswer);
+    const clearPack = (w: World) =>
+      prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
+    const corrected = async (w: World) => {
+      const made = await two(w);
+      await say(w, "box", "piece");
+      await clearPack(w);
+      await say(w, "piece", "box");
+      return made;
+    };
+    const setCost = (w: World, unitCost: number) =>
+      inTenant(w, () => inventory.setCostBasis(w.productId, { unitCost } as any, w.userId));
+    const putBack = (w: World, id: string) =>
+      inTenant(w, () => bills.revertToDraft(id, w.userId) as Promise<unknown>);
+    const receiveAgain = (w: World, id: string) =>
+      inTenant(w, () => bills.receive(id, undefined, w.userId) as Promise<unknown>);
+
+    // prettier-ignore
+    const STORIES: [string, string[], Story][] = [
+      // Master 500@2.2, 250@2.4.
+      ["One piece, corrected with Pieces and A box, first voided", ["500@2.2", "250@2.4"], async (w, show) => {
+        const [first] = await corrected(w);
+        await show();
+        await voidIt(w, first.id);
+      }],
+      // Master 250@2.
+      ["the same, second voided", ["250@2"], async (w) => {
+        const [, second] = await corrected(w);
+        await voidIt(w, second.id);
+      }],
+      // Master 1500@2.3333, 1250@2.4.
+      ["the same, a later bill, first voided", ["1500@2.3333", "1250@2.4"], async (w, show) => {
+        const [first] = await corrected(w);
+        await receivedBill(w, 200, 12, null, 5);
+        await show();
+        await voidIt(w, first.id);
+      }],
+      // Master 500@2.2, 250@2.4.
+      ["Pieces and A box, corrected with Boxes and One piece, first voided", ["500@2.2", "250@2.4"], async (w, show) => {
+        const [first] = await two(w);
+        await say(w, "piece", "box");
+        await clearPack(w);
+        await say(w, "box", "piece");
+        await show();
+        await voidIt(w, first.id);
+      }],
+      // Master 250@2.4.
+      ["One piece, corrected with Set cost, first voided", ["250@2.4"], async (w) => {
+        const [first] = await two(w);
+        await say(w, "box", "piece");
+        await setCost(w, 2.2);
+        await voidIt(w, first.id);
+      }],
+      // Master 1250@2.4.
+      ["the same, a later bill, first voided", ["1250@2.4"], async (w) => {
+        const [first] = await two(w);
+        await say(w, "box", "piece");
+        await setCost(w, 2.2);
+        await receivedBill(w, 200, 12, null, 5);
+        await voidIt(w, first.id);
+      }],
+      // Master 250@2.4.
+      ["Set cost to a piece's cost before Boxes and One piece, first voided", ["250@2.4"], async (w) => {
+        const [first] = await two(w);
+        await setCost(w, 2.2);
+        await say(w, "box", "piece");
+        await voidIt(w, first.id);
+      }],
+      // Master 500@11, 250@20.
+      ["Set cost before any bill, first voided", ["500@11", "250@12"], async (w, show) => {
+        await setCost(w, 9);
+        const first = await receivedBill(w, 50, 10, null);
+        await receivedBill(w, 50, 12, null);
+        await say(w, "box", "piece");
+        await show();
+        await voidIt(w, first.id);
+      }],
+      // Master 250@20, 500@11.
+      ["back to draft, received again on a later date", ["250@20", "500@11"], async (w, show) => {
+        const [first] = await two(w);
+        await say(w, "box", "piece");
+        await putBack(w, first.id);
+        await show();
+        await prisma.vendorBill.update({ where: { id: first.id }, data: { billDate: null } });
+        await receiveAgain(w, first.id);
+      }],
+      // Master 450@11.7778, 500@11.7778.
+      ["a small dear bill back to draft, received again", ["450@11.7778", "500@11.7778"], async (w, show) => {
+        const [, small] = await two(w, [90, 10], [10, 20]);
+        await say(w, "box", "piece");
+        await putBack(w, small.id);
+        await show();
+        await receiveAgain(w, small.id);
+      }],
+      // Master 150@26.
+      ["100 sold, first voided", ["150@12.6667"], async (w) => {
+        const [first] = await two(w);
+        await say(w, "box", "piece");
+        await sell(w, 100);
+        await voidIt(w, first.id);
+      }],
+      // Master 230@20.7826.
+      ["counted at 480, first voided", ["230@12.087"], async (w) => {
+        const [first] = await two(w);
+        await say(w, "box", "piece");
+        const dto = { productId: w.productId, quantity: -20, reason: "OTHER", notes: "Shelf count" };
+        await inTenant(w, () => inventory.recordAdjustment(dto as any, w.userId));
+        await voidIt(w, first.id);
+      }],
+      // Master 750@14.6667.
+      ["a third bill later, first voided", ["750@12"], async (w) => {
+        const [first] = await two(w);
+        await say(w, "box", "piece");
+        await receivedBill(w, 100, 60, null, 5);
+        await voidIt(w, first.id);
+      }],
+      // Master 1000@11, 750@14: right is 12. The late bill's cost never reached the average: W-3520.
+      ["a third bill entered late, first voided", ["1000@11", "750@11.3333"], async (w, show) => {
+        const [first] = await two(w);
+        await say(w, "box", "piece");
+        await receivedBill(w, 100, 60, BILL_DATE, 5);
+        await show();
+        await voidIt(w, first.id);
+      }],
+      // Master 250@20.
+      ["not asked, the cost was for a piece, Set cost 11, first voided", ["250@12"], async (w) => {
+        const [first] = await two(w);
+        await say(w, "box");
+        await setCost(w, 11);
+        await voidIt(w, first.id);
+      }],
+      // Master 250@21. The typed price moves the bills' 12 by 11.5 / 11.
+      ["One piece, a new price of 11.50 typed, first voided", ["250@12.5455"], async (w) => {
+        const [first] = await two(w);
+        await say(w, "box", "piece");
+        await setCost(w, 11.5);
+        await voidIt(w, first.id);
+      }],
+      // Master 250@4.4.
+      ["bills at 0, Boxes, Set cost 2.20, first voided", ["250@2.2"], async (w) => {
+        const [first] = await two(w, [50, 0], [50, 0]);
+        await say(w, "box");
+        await setCost(w, 2.2);
+        await voidIt(w, first.id);
+      }],
+      // Master 250@23.6.
+      ["three bills, first voided, 13 typed, second voided", ["250@14"], async (w) => {
+        const [first, second] = await two(w);
+        await receivedBill(w, 50, 14);
+        await say(w, "box", "piece");
+        await voidIt(w, first.id);
+        await setCost(w, 13);
+        await voidIt(w, second.id);
+      }],
+      // Master 500@17, 250@31.6.
+      ["three bills, first and then second voided", ["500@13", "250@14"], async (w, show) => {
+        const [first, second] = await two(w);
+        await receivedBill(w, 50, 14);
+        await say(w, "box", "piece");
+        await voidIt(w, first.id);
+        await show();
+        await voidIt(w, second.id);
+      }],
+      // Master 250@31.6: right is 14. The void before this release left 17 behind.
+      ["three bills, first voided before this release", ["250@22"], async (w) => {
+        const [first, second] = await two(w);
+        await receivedBill(w, 50, 14);
+        await say(w, "box", "piece");
+        await voidIt(w, first.id);
+        await prisma.stockMovement.updateMany({
+          where: { productId: w.productId, type: "COST_BASIS", reference: first.billNumber },
+          data: { unitCost: 17, avgCostAfter: 17 },
+        });
+        await prisma.product.update({ where: { id: w.productId }, data: { averageCost: 17 } });
+        await voidIt(w, second.id);
+      }],
+      // Master 50@5.6.
+      ["a bill with no receipt record voided", ["50@4"], async (w) => {
+        const legacy = await legacyReceivedBill(w, 10);
+        await receivedBill(w, 10, 4, null);
+        await say(w, "box", "piece");
+        await voidIt(w, legacy.id);
+      }],
+    ];
+    it.each(STORIES)("%s: %j", async (_name, expected, story) => {
+      const w = await seedWorld("w3360");
+      const got: string[] = [];
+      const show = async () => {
+        got.push(`${await stock(w)}@${await average(w)}`);
+      };
+      await story(w, show);
+      await show();
+      expect(got).toEqual(expected);
+    });
+  });
 
   it("V-6: a bill received after Boxes and backdated before it takes out its own 10, one pair row", async () => {
     const w = await seedWorld("v6");

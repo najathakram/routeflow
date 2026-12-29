@@ -50,7 +50,7 @@ import { costDecimal, reverseAverageCost } from "../inventory/costing";
 import {
   boxIntrosOf,
   convertedLotShape,
-  costFactor,
+  costToday,
   inTodaysPieces,
   introsAfter,
   lotShapeWhere,
@@ -2148,6 +2148,20 @@ export class VendorBillsService {
       const shortfallFactor = shortfall.gt(0) ? packFactor(intros) : 1;
       const factorOf = (r: LiveBillReceipt) => packFactor(introsAfter(intros, r.createdAt as Date));
       const afterPack = shortfallFactor > 1 || mine.some((r) => factorOf(r) > 1);
+      // W-3360: a void takes each receipt out at its cost in today's average.
+      const orderBy = [{ createdAt: "asc" }, { id: "asc" }];
+      const costRows =
+        afterPack && action === "voided"
+          ? await tx.stockMovement.findMany({ where: { productId }, orderBy })
+          : null;
+      const partOf = (
+        r: Pick<LiveBillReceipt, "quantity" | "unitCost">,
+        f: number,
+        since: Date,
+      ) => ({
+        ...inTodaysPieces(r.quantity, r.unitCost, f),
+        ...(costRows && r.unitCost && { unitCost: costToday(r.unitCost, since, costRows) }),
+      });
 
       // SA-808 §3 (A): each row dated at the receipt's own instant so every period nets, UNLESS that
       // instant is in a filed period for this product — then dated now, and the note says so.
@@ -2205,9 +2219,7 @@ export class VendorBillsService {
           // SA-808b: a void never strands on a missing receipt. The part with no PURCHASE record gets
           // ONE ADJUSTMENT per product dated now (no purchase was ever counted for it, so purchases
           // stay as filed; now is open or documentStockDate refuses, so no closed ending moves).
-          const parts = dated.map(({ original: r }) =>
-            inTodaysPieces(r.quantity, r.unitCost, introsAfter(intros, r.createdAt as Date)),
-          );
+          const parts = dated.map(({ original: r }) => partOf(r, factorOf(r), r.createdAt as Date));
           if (shortfall.gt(0) && shortfallWhen) {
             const totalQty = productLines.reduce((t, l) => t.add(l.qty), new Prisma.Decimal(0));
             const lineCost = costDecimal(
@@ -2215,11 +2227,13 @@ export class VendorBillsService {
                 .reduce((t, l) => t.add(l.qty.mul(l.unitCost)), new Prisma.Decimal(0))
                 .div(totalQty),
             );
+            const line = { quantity: shortfall, unitCost: lineCost };
+            const part = partOf(line, shortfallFactor, bill.receivedDate ?? new Date(0));
             rows.push({
               productId,
               type: MovementType.ADJUSTMENT,
               quantity: shortfall.mul(shortfallFactor).negated(),
-              unitCost: costDecimal(lineCost.div(costFactor(intros))),
+              unitCost: costDecimal(part.unitCost ?? 0),
               average: rows.length === 0 ? average : "keep",
               supplierId: bill.supplierId ?? null,
               reference: bill.billNumber,
@@ -2227,7 +2241,7 @@ export class VendorBillsService {
               performedById: performedById ?? null,
               effectiveAt: shortfallWhen.effectiveAt,
             });
-            parts.push(inTodaysPieces(shortfall, lineCost, intros));
+            parts.push(part);
           }
           if (afterPack && shortfallWhen) {
             rows.push(
