@@ -6,7 +6,9 @@ import {
 } from "./line-counts";
 import { productFamily, type FamilyProduct } from "./product-totals";
 
-const BARCODE = /\bupc\b\W*(?:\d{6,}\b)?|\b\d{11,14}\b/gi;
+// never \b in this file: to it, an accented letter is no letter
+const BARCODE =
+  /(?<![\p{L}\p{N}])(?:upc(?![\p{L}\p{N}])[\s:#]*(?:[^\p{L}\p{N}]*\d{6,}(?![\p{L}\p{N}]))?|\d{11,14}(?![\p{L}\p{N}]))/giu;
 /** The last dash (or bar) with a space after it: what follows is the flavor. */
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
 /** Says how many or how much money, never which product. */
@@ -21,7 +23,8 @@ const JOINED_LETTER = /(?<![\p{L}\p{N}]|\p{N}\s*)(\p{L}{2,})\s+(?![smlx]-)(\p{L}
 
 const BARE_NUMBER = /^-?[\p{N}.,]+$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
-const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g, " ").trim();
+const tidy = (name: string): string =>
+  name.normalize("NFC").replace(BARCODE, " ").replace(/\s+/g, " ").trim();
 
 /** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, ".5" is "0.5", 6" is not 6', "X+" is not "X", -2 is not 2. */
 const wordsOf = (text: string): string[] =>
@@ -30,16 +33,16 @@ const wordsOf = (text: string): string[] =>
     .replace(/[−–—]/g, "-")
     // "X-Large" and "Extra Large" are one word: a model X named apart from its size is not
     .replace(
-      /(?<![\p{L}\p{N}])(?:(\d*x+)-|extra[\s-]+)(?=(?:[sl]|small|large)\b)/gu,
+      /(?<![\p{L}\p{N}])(?:(\d*x+)-|extra[\s-]+)(?=(?:[sl]|small|large)(?![\p{L}\p{N}'’´`]))/gu,
       (_, x) => x ?? "x",
     )
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, "$10.")
     .replace(
-      /(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t)s?\b)/g,
+      /(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t)s?(?![\p{L}\p{N}]))/gu,
       "$1",
     )
-    .replace(/-(?=\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?\b)/g, " ") // a dash, not a minus
-    .replace(/(\d(?:ct|pk|pc|gm|lb))s\b/g, "$1")
+    .replace(/-(?=\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?(?![\p{L}\p{N}]))/gu, " ") // a dash, not a minus
+    .replace(/(\d(?:ct|pk|pc|gm|lb))s(?![\p{L}\p{N}])/gu, "$1")
     .match(
       /(?:\$|(?<![\p{L}\p{N}])-(?=\d)|(?<=\p{L})-(?=\d+\.\d))?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu,
     ) ?? [];

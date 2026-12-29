@@ -186,6 +186,16 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
       ["X Mango L", "Black X-L"],
       ["2X Mango Large", "Black 2X-Large"],
       ["Extra Mango Small", "Black Extra Small"],
+      ["Extra Süß", "Süß"],
+      ["Extra Léger", "Léger"],
+      ["X-Lémon", "Mango"],
+      ["Extra S'mores", "XS Mango"],
+      ["Extra S´mores", "XS Mango"],
+      ["Extra S\u0301liwka", "XS Mango"], // the accent typed as a character of its own
+      ["Red UPC -2.00", "Blue UPC 2.00"],
+      ["UPC É Mango", "Mango"],
+      ["-5ctsé", "5ctsé"],
+      ["5ctsé", "5cté"],
     ].map((pair): [string, string[]] => [
       pair.join(" and "),
       pair.map((flavor) => `Acme Glove 8MIL - ${flavor}`),
