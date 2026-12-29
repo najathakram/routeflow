@@ -141,10 +141,26 @@ describe("W-3289 Quick restock after a lost answer", () => {
 const UNSAVED =
   "We couldn't confirm that this restock was saved. Press Record restock again: the same entry counts only once. If you change it first, check the stock before you save.";
 const ALREADY = /already saved/;
+const SAVED_AT = "2026-12-28T09:40:00.000Z";
+const CORRECTED_AT = "2026-12-28T09:42:00.000Z";
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+const since = (shown: string) =>
+  ` Corrections and counts since then: ${shown}, the last at ${clock(CORRECTED_AT)}.`;
+const text = (after: number, now: number, at = "", corrected = "", what = "10 each") =>
+  `This restock of ${what} was already saved${at}, so this press added nothing. Stock after it: ${after} each. Stock when you pressed again: ${now} each.${corrected} If your goods were taken out by mistake or counted without them, or if this is a second delivery, add them again. Otherwise, close this window.`;
+// the alert holds the button too
 const said = (after: number, now: number) =>
-  `This restock was already saved, so this press added nothing. Stock after it: ${after} each. Stock when you pressed again: ${now} each. If someone took your goods out by mistake or counted without them, or if this is a second delivery, close this window, open it again and enter them once more. Otherwise, just close it.`;
-const repeat = (stockAfter: number, stockNow: number) => ({
-  data: { id: "m-1", productId: "p-1", replayed: true, stockAfter: String(stockAfter), stockNow },
+  `${text(after, now, "", "", "3 each")}Add again: 3 each`;
+const repeat = (stockAfter: number, stockNow: number, quantity = 3) => ({
+  data: {
+    id: "m-1",
+    productId: "p-1",
+    quantity: String(quantity),
+    replayed: true,
+    stockAfter: String(stockAfter),
+    stockNow,
+  },
 });
 const refused = Object.assign(new Error("Request failed"), {
   response: { status: 400, data: { message: "no" } },
@@ -175,7 +191,7 @@ describe("W-3289 Quick restock: what the person reads", () => {
     [10, 12],
     [10, 10],
   ])(
-    "W-6 saved before, stock %i then and %i now: the window stays and says so, however often it is pressed; the same goods again need a new window",
+    "W-6 saved before, stock %i then and %i now: the window stays and says so, however often it is pressed; a new window has a new key",
     async (after, now) => {
       mockPost.mockRejectedValueOnce(lost).mockResolvedValue(repeat(after, now));
       const { onClose, qty, unmount } = await openWindow();
@@ -257,5 +273,145 @@ describe("W-3289 Quick restock: what the person reads", () => {
     expect(keyOf(1)).toBe(keyOf(0));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(said(10, 10)));
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("W-3412 Quick restock: Add again", () => {
+  afterEach(() => jest.useRealTimers());
+
+  const button = () => screen.queryByRole("button", { name: /^add again/i });
+  const live = async () => {
+    const again = screen.getByRole("button", { name: /^add again/i });
+    await waitFor(() => expect(again).toBeEnabled(), { timeout: 2000 });
+    return again;
+  };
+  /** 10 typed, saved before: the window says so. */
+  async function openRepeat(extra: object = {}) {
+    mockPost.mockResolvedValueOnce({ data: { ...repeat(110, 100, 10).data, ...extra } });
+    const view = await openWindow();
+    fireEvent.change(view.qty, { target: { value: "10" } });
+    await press(1);
+    await screen.findByRole("alert");
+    return view;
+  }
+
+  it.each([
+    [-10, "-10"],
+    [10, "+10"],
+    [0, "0"],
+    [-12, "-12"],
+  ])("says when it was saved and what was corrected since (%i)", async (correctedSince, shown) => {
+    await openRepeat({ savedAt: SAVED_AT, correctedSince, correctedAt: CORRECTED_AT });
+    expect(screen.getByRole("alert").textContent).toBe(
+      `${text(110, 100, ` at ${clock(SAVED_AT)}`, since(shown))}Add again: 10 each`,
+    );
+  });
+
+  it("names what the press will add, boxed", async () => {
+    mockPost.mockResolvedValueOnce(repeat(220, 110, 110));
+    await openWindow(jest.fn(), undefined, { ...mockProduct, unitsPerBox: 12 });
+    const [boxes, pieces, cost] = document.querySelectorAll<HTMLInputElement>("input[type=number]");
+    fireEvent.change(boxes, { target: { value: "9" } });
+    fireEvent.change(pieces, { target: { value: "2" } });
+    fireEvent.change(cost, { target: { value: "60" } });
+    await press(1);
+    expect(
+      await screen.findByRole("button", { name: "Add again: 9 boxes + 2 pcs" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This restock of 110 pcs (9 boxes + 2 pcs) was already saved, so this press added nothing.",
+    );
+  });
+
+  it("is dead for its first second, is no submit button and doesn't take the focus", async () => {
+    mockPost.mockResolvedValueOnce(repeat(110, 100, 10));
+    const { qty } = await openWindow();
+    fireEvent.change(qty, { target: { value: "10" } });
+    jest.useFakeTimers();
+    await act(async () => void fireEvent.submit(form()));
+    await act(async () => void (await jest.advanceTimersByTimeAsync(10)));
+    const again = screen.getByRole("button", { name: "Add again: 10 each" });
+    expect(again).toBeDisabled();
+    act(() => void jest.advanceTimersByTime(900));
+    expect(again).toBeDisabled();
+    act(() => void jest.advanceTimersByTime(100));
+    expect(again).toBeEnabled();
+    expect(again).toHaveAttribute("type", "button");
+    expect(again).not.toHaveFocus();
+  });
+
+  it("sends the entry once under a new key, goes while that runs, and Save re-sends a lost one under that key", async () => {
+    const { onClose } = await openRepeat();
+    const again = await live();
+    let fail: (e: unknown) => void = () => undefined;
+    mockPost.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    await act(async () => void fireEvent.click(again));
+    await waitFor(() => expect(button()).toBeNull());
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+    expect(keyOf(1)).toEqual(expect.any(String));
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    await act(async () => fail(lost));
+    await press(3);
+    expect(keyOf(2)).toBe(keyOf(1));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("text and button stand only while the form holds that entry", async () => {
+    const { qty } = await openRepeat();
+    fireEvent.change(qty, { target: { value: "12" } });
+    expect(screen.queryByText(ALREADY)).toBeNull();
+    expect(button()).toBeNull();
+    fireEvent.change(qty, { target: { value: "10" } });
+    expect(screen.getByText(ALREADY)).toBeInTheDocument();
+    expect(button()).toHaveTextContent("Add again: 10 each");
+  });
+
+  it("changed to 12 while Save runs: the text names the 10, with no button, until the next change; Save then posts 12 once", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const { onClose, qty } = await openWindow();
+    const type = (value: string) => fireEvent.change(qty, { target: { value } });
+    type("10");
+    await press(1);
+    let answer: (v: unknown) => void = () => undefined;
+    mockPost.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await press(2);
+    type("12");
+    await act(async () => answer(repeat(110, 100, 10)));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(text(110, 100)));
+    expect(button()).toBeNull();
+    type("13");
+    expect(screen.queryByText(ALREADY)).toBeNull();
+    type("12");
+    expect(screen.queryByText(ALREADY)).toBeNull();
+    type("10");
+    expect(screen.getByText(ALREADY)).toBeInTheDocument();
+    expect(button()).toHaveTextContent("Add again: 10 each");
+    type("12");
+    expect(screen.queryByText(ALREADY)).toBeNull();
+    await press(3);
+    expect(mockPost.mock.calls[2][1]).toMatchObject({ quantity: 12 });
+    expect(keyOf(2)).toBe(keyOf(0));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(mockPost).toHaveBeenCalledTimes(3);
+  });
+
+  it("the product switched while Save runs: the text keeps the first one's units and names it, with no button", async () => {
+    const tea = { ...mockProduct, id: "p-2", name: "Acme Tea", unitsPerBox: 12, currentStock: 40 };
+    const { qty, rerender, onClose } = await openWindow();
+    rerender(<QuickRestockModal suppliers={[]} products={[mockProduct, tea]} onClose={onClose} />);
+    fireEvent.change(qty, { target: { value: "10" } });
+    let answer: (v: unknown) => void = () => undefined;
+    mockPost.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await press(1);
+    mockScanned = tea;
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: /scan/i })));
+    await act(async () => answer(repeat(110, 100, 10)));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        text(110, 100, "", "", "10 each (Acme Cola)"),
+      ),
+    );
+    expect(button()).toBeNull();
   });
 });

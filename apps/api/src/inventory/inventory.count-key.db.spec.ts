@@ -8,6 +8,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { InventoryService } from "./inventory.service";
+import { STOCK_MARK } from "./stock-mark";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -164,13 +165,19 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     const first = await count(w, {}, key);
     const second = await count(w, {}, key);
     expect(await booked(w)).toEqual(ONCE);
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 90 });
+    expect(asJson(second)).toEqual({
+      ...asJson(first),
+      replayed: true,
+      stockNow: 90,
+      savedAt: expect.any(String),
+    });
     expect(Object.keys(asJson(second)).sort()).toEqual([
       "deltaPieces",
       "mode",
       "movementId",
       "productId",
       "replayed",
+      "savedAt",
       "stockAfter",
       "stockBefore",
       "stockNow",
@@ -190,7 +197,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     const saved = await answers();
     expect(await booked(w)).toEqual(ONCE);
     const [first, repeat] = asJson(saved).sort((a: any) => (a.replayed ? 1 : -1));
-    expect(repeat).toEqual({ ...first, replayed: true, stockNow: 90 }); // never the 100 of before the wait
+    expect(repeat).toEqual({ ...first, replayed: true, stockNow: 90, savedAt: expect.any(String) }); // never the 100 of before the wait
   }, 60_000);
 
   it("A-3: 1 Case of 12 added twice is one lot of 12; a new factor in between still gives the first answer", async () => {
@@ -204,7 +211,12 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     await prisma.productUnit.update({ where: { id: unit.id }, data: { factorToBase: 24 } });
     const second = await count(w, add, key);
     expect(await booked(w)).toEqual({ movements: 1, lots: [12], stock: 112 });
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 112 });
+    expect(asJson(second)).toEqual({
+      ...asJson(first),
+      replayed: true,
+      stockNow: 112,
+      savedAt: expect.any(String),
+    });
   }, 60_000);
 
   // the rows as buildCountRequest sends them: the pack is `unit: null`, loose pieces go by their label
@@ -223,7 +235,12 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
       const second = await count(w, { sign, parts }, key);
       expect(await booked(w)).toMatchObject({ movements: 1, stock });
       expect(first).toMatchObject({ stockAfter: stock });
-      expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: stock });
+      expect(asJson(second)).toEqual({
+        ...asJson(first),
+        replayed: true,
+        stockNow: stock,
+        savedAt: expect.any(String),
+      });
     },
     60_000,
   );
@@ -290,15 +307,154 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     60_000,
   );
 
-  it("A-9: as the page sends them, Adjust, Set count 100, the same Adjust, three keys: 3 rows, 90", async () => {
+  // the product's ADJUSTMENT rows, oldest first; an answer's times must be theirs
+  const rows = (w: World) =>
+    prisma.stockMovement.findMany({
+      where: { productId: w.productId, type: "ADJUSTMENT" },
+      orderBy: { createdAt: "asc" },
+    });
+  const at = (row: { createdAt: Date }) => row.createdAt.toISOString();
+
+  it("A-9: as the page now sends it, one key: after a colleague added the 10 back the same press changes nothing and says so; a new key removes 10", async () => {
     const w = await seedWorld("a9");
+    const key = randomUUID();
+    await count(w, {}, key);
+    await count(w, { sign: "+" });
+    const repeat = asJson(await count(w, {}, key));
+    const [first, colleague] = await rows(w);
+    expect(repeat).toMatchObject({
+      replayed: true,
+      stockAfter: 90,
+      stockNow: 100,
+      savedAt: at(first),
+      correctedSince: 10,
+      correctedAt: at(colleague),
+    });
+    expect(await booked(w)).toMatchObject({ movements: 2, stock: 100 });
     await count(w, {}, randomUUID());
-    await count(
-      w,
-      { mode: "SET", sign: undefined, parts: [{ unit: null, quantity: 100 }] },
-      randomUUID(),
-    );
+    expect(await booked(w)).toMatchObject({ movements: 3, stock: 90 });
+  }, 60_000);
+
+  it("A-9b: as the page sent them before, Adjust, Set count 100, the same Adjust, three keys: 3 rows, 90", async () => {
+    const w = await seedWorld("a9b");
     await count(w, {}, randomUUID());
+    await setTo(w, 100);
+    await count(w, {}, randomUUID());
+    expect(await booked(w)).toMatchObject({ movements: 3, stock: 90 });
+  }, 60_000);
+
+  it("W-3412: Remove 10, a refused 12, Remove 10 again, one key: 90, never 80", async () => {
+    const w = await seedWorld("refused");
+    const key = randomUUID();
+    await count(w, {}, key);
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+    await expect(
+      count(w, { parts: [{ unit: null, quantity: 12 }], effectiveDate: tomorrow }, key),
+    ).rejects.toThrow();
+    expect(await count(w, {}, key)).toMatchObject({ replayed: true, stockNow: 90 });
+    expect(await booked(w)).toEqual(ONCE);
+  }, 60_000);
+
+  it("W-3412: Remove 10, 12, 10 with one key: 78, never 68; the window's own 12 counts in the figure since", async () => {
+    const w = await seedWorld("own");
+    const key = randomUUID();
+    await count(w, {}, key);
+    await count(w, { parts: [{ unit: null, quantity: 12 }] }, key);
+    const repeat = asJson(await count(w, {}, key));
+    const [first, second] = await rows(w);
+    expect(repeat).toMatchObject({
+      replayed: true,
+      stockNow: 78,
+      savedAt: at(first),
+      correctedSince: -12,
+      correctedAt: at(second),
+    });
+    expect(await booked(w)).toMatchObject({ movements: 2, stock: 78 });
+  }, 60_000);
+
+  const setTo = (w: World, quantity: number) =>
+    count(w, { mode: "SET", sign: undefined, parts: [{ unit: null, quantity }] });
+
+  it.each<[string, string, (w: World) => Promise<unknown>, number]>([
+    ["a colleague took 10 out", "-", (w) => count(w), -10],
+    ["Set count 112 from 110", "+", (w) => setTo(w, 112), 2],
+    ["10 out and 10 back", "-", async (w) => [await count(w), await count(w, { sign: "+" })], 0],
+  ])(
+    "W-3351: %s: the repeat says when it was saved, the net since and the last one's time",
+    async (_name, sign, since, net) => {
+      const w = await seedWorld("since");
+      const key = randomUUID();
+      await count(w, { sign }, key);
+      await since(w);
+      const repeat = asJson(await count(w, { sign }, key));
+      const all = await rows(w);
+      expect(repeat).toMatchObject({
+        replayed: true,
+        savedAt: at(all[0]),
+        correctedSince: net,
+        correctedAt: at(all[all.length - 1]),
+      });
+    },
+    60_000,
+  );
+
+  const sell10 = async (w: World) => {
+    const sold = { type: "SALE", quantity: -10, tenantId: w.tenantId, productId: w.productId };
+    await prisma.stockMovement.create({ data: sold as never });
+    await prisma.product.update({
+      where: { id: w.productId },
+      data: { currentStock: { decrement: 10 } },
+    });
+  };
+  const nothing = async () => undefined;
+
+  it.each<[string, (w: World) => Promise<unknown>, (w: World) => Promise<unknown>]>([
+    ["10 sold only", nothing, sell10],
+    [
+      "a row that keeps stock in step with a sale (W-3429)",
+      nothing,
+      async (w) => {
+        await count(w, { sign: "+" });
+        const last = { productId: w.productId, quantity: 10 };
+        const data = { notes: `${STOCK_MARK}INV-1` };
+        expect(await prisma.stockMovement.updateMany({ where: last, data })).toEqual({ count: 1 });
+      },
+    ],
+    [
+      "an adjustment of another product",
+      nothing,
+      async (w) => count({ ...w, productId: await seedProduct(w.tenantId) }),
+    ],
+    ["another business's adjustment", nothing, async () => count(await seedWorld("else"))],
+    ["an adjustment before the first save", (w) => count(w), nothing],
+  ])(
+    "W-3351: %s: the repeat names no correction",
+    async (_name, before, since) => {
+      const w = await seedWorld("none");
+      const key = randomUUID();
+      await before(w);
+      await count(w, {}, key);
+      await since(w);
+      const repeat = asJson(await count(w, {}, key));
+      expect(repeat).toMatchObject({ replayed: true, savedAt: expect.any(String) });
+      expect(repeat).not.toHaveProperty("correctedSince");
+      expect(repeat).not.toHaveProperty("correctedAt");
+    },
+    60_000,
+  );
+
+  it("W-3412: the button's key on two connections at once removes once", async () => {
+    const w = await seedWorld("button");
+    await count(w, {}, randomUUID());
+    await count(w, { sign: "+" });
+    const button = randomUUID();
+    const answers = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Product" WHERE id = ${w.productId} FOR UPDATE`;
+      const both = Promise.all([count(w, {}, button), count(w, {}, button)]);
+      await new Promise((r) => setTimeout(r, 500));
+      return () => both;
+    });
+    expect(asJson(await answers()).filter((a: any) => a.replayed)).toHaveLength(1);
     expect(await booked(w)).toMatchObject({ movements: 3, stock: 90 });
   }, 60_000);
 
@@ -350,7 +506,12 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
       } as never,
     });
     const second = await count(w, dated, key);
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 90 });
+    expect(asJson(second)).toEqual({
+      ...asJson(first),
+      replayed: true,
+      stockNow: 90,
+      savedAt: expect.any(String),
+    });
     expect(await booked(w)).toEqual(ONCE);
     await expect(count(w, dated, randomUUID())).rejects.toMatchObject({
       response: { code: API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD },
