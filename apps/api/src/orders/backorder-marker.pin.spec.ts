@@ -32,23 +32,21 @@ describe("backorderedPieces stays informational", () => {
       "orders/merge-line-writes.ts",
       "orders/offline/offline-create.ts", // informational flag row only: BACKORDERED_OFFLINE reads the column
       "orders/order-merge-fold.ts", // the merge fold's carry, moved verbatim from orders.service.ts (SA-1162)
-      "orders/orders.service.ts",
+      "orders/order-stock.ts", // W-3345: create()'s value, handed back beside the line's own stock figures
       "orders/packing-slip-data.ts", // display only: the slip's "Backorder" tag
     ]);
   });
 
-  it("orders.service.ts only CARRIES it (merge fold creates) and hands create()'s value to the nested create", () => {
+  it("the merge fold only CARRIES it, and the stock write hands create()'s value to the nested create", () => {
     // SA-1162: the two merge-fold carries moved with the merge pair to order-merge-fold.ts.
-    const lines = ["orders/orders.service.ts", "orders/order-merge-fold.ts"]
+    const lines = ["orders/order-stock.ts", "orders/order-merge-fold.ts"]
       .flatMap((f) => readFileSync(join(SRC, f), "utf8").split("\n"))
       .filter((l) => l.includes("backorderedPieces"));
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(5); // the type, its empty value and the one write in order-stock.ts
     expect(lines.filter((l) => l.includes("append.data.backorderedPieces"))).toHaveLength(2);
-    expect(
-      lines.filter((l) =>
-        l.includes("Object.assign(li, { backorderedPieces: markers?.get(li) ?? 0 })"),
-      ),
-    ).toHaveLength(1);
+    expect(lines.filter((l) => l.includes("backorderedPieces: markers.get(li) ?? 0"))).toHaveLength(
+      1,
+    );
   });
 
   it("only the marker module's DB half writes the column outside the merge fold", () => {
@@ -57,7 +55,7 @@ describe("backorderedPieces stays informational", () => {
   });
 
   it("no scheduled job rewrites it", () => {
-    // orders.service.ts hosts crons too; its three mentions are pinned line-by-line above.
+    // orders.service.ts hosts crons too; it no longer mentions the column (pinned above).
     const jobs = files.filter(
       (f) =>
         !posix(f).endsWith("orders/orders.service.ts") &&

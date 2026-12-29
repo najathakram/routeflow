@@ -5,6 +5,7 @@ import { saleMovementRow } from "../inventory/sale-movement";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { isPlainLine } from "../products/pack-intro-undo";
 import { lockProductsForStock } from "../common/product-locks";
 import { saleMarkers } from "./backorder-marker";
 import {
@@ -13,7 +14,13 @@ import {
   resetMarkers,
   writeSaleMarkers,
 } from "./backorder-marker-writes";
-import { packToday, recordLineMoves, type LineMove } from "./line-stock-record";
+import { LINE_STOCK_SELECT, withLineFigures } from "./line-stock-proof";
+import {
+  orderStockReference,
+  packToday,
+  recordLineMoves,
+  type LineMove,
+} from "./line-stock-record";
 
 /**
  * Stock bookkeeping for order writes — lifted verbatim out of `OrdersService` (B585 prefactor:
@@ -38,7 +45,7 @@ export interface OrderStockEvent {
   performedById: string | null;
 }
 
-export const orderStockReference = (orderId: string) => `ORDER:${orderId}`;
+export { orderStockReference };
 
 /**
  * OOS PR2 (SA-714 R4): what a CUSTOMER is told when an order is refused for stock. Fixed copy, no
@@ -70,6 +77,9 @@ export type StockLine = StockLineUnits & {
   qty: any;
   id?: string;
   position?: number | null;
+  createdAt?: Date | null;
+  outPieces?: unknown;
+  packAtSale?: number | null;
 };
 /** Spread into an `orderItem.findMany` select so a settle caller hands over the unit fields. */
 export const STOCK_LINE_UNIT_SELECT = {
@@ -86,6 +96,7 @@ export const STOCK_SALE_LINE_SELECT = {
   deliveredQty: true,
   position: true,
   ...STOCK_LINE_UNIT_SELECT,
+  ...LINE_STOCK_SELECT,
 } as const;
 /** The held-line select a cancel/demote settle reads: the line, its delivery, and its unit fields. */
 export const STOCK_SETTLE_SELECT = {
@@ -95,14 +106,11 @@ export const STOCK_SETTLE_SELECT = {
   deliveredQty: true,
   status: true,
   ...STOCK_LINE_UNIT_SELECT,
+  ...LINE_STOCK_SELECT,
 } as const;
 
 /** A box-unaware line with no own snapshot: only the product's live pack can size it. Row 635: the D2 repair reads it too. */
-export const needsLivePack = (li: StockLineUnits) =>
-  li.unitsPerBox == null &&
-  li.boxes == null &&
-  li.pieces == null &&
-  !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
+export const needsLivePack = (li: StockLineUnits) => li.unitsPerBox == null && isPlainLine(li);
 
 /** What a sale tells a line that has no row yet; the caller's nested create stores it. */
 export type NewLineStock = { backorderedPieces?: number; outPieces?: number; packAtSale?: number };
@@ -208,7 +216,12 @@ export async function decrementStockForSale(
         }),
       );
 
-      // W-3345: each line's own share of the SALE row.
+      // W-3345: each line's own share of the SALE row. A draft placed again only follows a "Boxes" answer; it proves nothing.
+      await withLineFigures(
+        tx,
+        orderStockReference(event.orderId),
+        stockLines.filter((li) => li.packAtSale != null),
+      );
       const moves: LineMove[] = [];
       stockLines.forEach((li, i) => {
         const p = lockedProducts.find((lp: any) => lp.id === li.productId);
@@ -527,6 +540,7 @@ export async function settleStockForEdit(
       qty: any;
       deliveredQty?: any;
       status?: string;
+      createdAt?: Date | null;
       outPieces?: unknown;
       packAtSale?: number | null;
     }
@@ -556,6 +570,15 @@ export async function settleStockForEdit(
   if (opts?.correctedDelivered && opts.lineIdentity === "recreated")
     throw new Error("settleStockForEdit: correctedDelivered needs the stable line identity");
   if (order.status === "DRAFT") return;
+
+  // W-3345: before anything moves, for a list saved as new lines hands these figures on.
+  const reopened = opts?.markerMode === "set";
+  heldItems = await withLineFigures(
+    db,
+    orderStockReference(order.id),
+    heldItems ?? [],
+    reopened ? finalActiveItems : undefined,
+  );
 
   // SA-696a: an order with the carrier has a fixed line set, unlisted lines included (they carry no
   // product, so the stock deltas below cannot see them). Folded into the SAME refusal as the product
@@ -663,7 +686,7 @@ export async function settleStockForEdit(
       db,
       opts?.lineIdentity === "recreated"
         ? await recreatedLineMoves(db, args)
-        : await stableLineMoves(terms, finalLines, args.packOf, opts?.markerMode === "set"),
+        : await stableLineMoves(terms, finalLines, args.packOf, reopened),
     );
   };
   if (touched.length === 0) {
@@ -853,13 +876,15 @@ async function stableLineMoves(
     const byLine = new Map<string, BookedTerm[]>();
     for (const t of all) if (t.id) byLine.set(t.id, [...(byLine.get(t.id) ?? []), t]);
     for (const [id, own] of byLine) {
-      const fresh = reopened || own.every((t) => t.side === "after");
+      const added = own.every((t) => t.side === "after");
+      const fresh = reopened || added;
       const parts = effectiveDeltaParts(own);
       if (!fresh && parts && !parts.fixed && !parts.perPack) continue;
       // eslint-disable-next-line no-await-in-loop
       const live = await packOf(productId);
       const size = finalLines.get(productId)?.find((f) => f.id === id)?.unitsPerBox;
-      moves.push({ id, fresh, pieces: linePiecesMoved(own, live), pack: packToday(size, live) });
+      const pack = packToday(size, live);
+      moves.push({ id, fresh, swapped: added, pieces: linePiecesMoved(own, live), pack });
     }
   }
   return moves;

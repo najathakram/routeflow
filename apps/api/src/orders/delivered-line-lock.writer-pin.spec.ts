@@ -162,6 +162,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "backorderedPieces, an informational tag",
   },
+  "orders/line-stock-record.ts::writeLineFigures": {
+    kind: "not-a-lock-column",
+    reason: "outPieces and packAtSale, the line's own stock figures; nothing reads them yet",
+  },
   "orders/line-stock-record.ts::recordLineMoves": {
     kind: "not-a-lock-column",
     reason: "outPieces and packAtSale, the line's own stock figures; nothing reads them yet",
