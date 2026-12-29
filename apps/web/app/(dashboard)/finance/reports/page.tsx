@@ -728,6 +728,7 @@ function InvoiceDetailsReport({
     issueDate: string;
     customer: { businessName: string };
     status: string;
+    emailed?: boolean | null;
     total: number;
     balance: number;
   }> = data?.data ?? [];
@@ -967,6 +968,7 @@ function ArAgingDetailsReport({
     dueDate: string;
     invoiceNumber: string;
     status: string;
+    emailed?: boolean | null;
     customerName: string;
     ageDays: number;
     amount: number;
@@ -1151,6 +1153,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
     transactionNumber: string;
     type: string;
     status: string;
+    emailed?: boolean | null;
     total: number;
     balance: number;
   }> = data?.data ?? [];

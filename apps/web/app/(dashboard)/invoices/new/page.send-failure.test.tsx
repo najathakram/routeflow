@@ -162,7 +162,7 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-1"));
     const titles = mockToast.mock.calls.map((c) => c[0].title);
     expect(titles).not.toContain("Invoice issued");
-    const notSent = mockToast.mock.calls.map((c) => c[0]).find((t) => /not sent/i.test(t.title));
+    const notSent = mockToast.mock.calls.map((c) => c[0]).find((t) => /not issued/i.test(t.title));
     expect(notSent).toBeDefined();
     expect(notSent.variant).not.toBe("success");
     expect(JSON.stringify(notSent)).not.toMatch(/SMTP|secret-server-detail/);

@@ -12,6 +12,7 @@ import {
  * server sent its two figures (`balanceDue`, `isOverdue`). Brackets: what the stored-status view showed before.
  */
 const fact = {
+  emailed: null,
   total: 100,
   balanceDue: 100,
   isOverdue: true,
