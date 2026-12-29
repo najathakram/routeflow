@@ -157,6 +157,24 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
         .split(" ")
         .map((size) => `Acme Glove 8MIL ${size} - Black`),
     ],
+    ...[
+      ["Large", "Extra Large"],
+      ["Large", "XX-Large"],
+      ["Small", "Extra Small"],
+      ["XLarge", "XXLarge"],
+      ["LRG", "SML"],
+    ].flatMap(([a, b]): Array<[string, string[]]> => [
+      [
+        `${a} and ${b} after the dash`,
+        [`Acme Glove 8MIL - Black ${a}`, `Acme Glove 8MIL - Blue ${b}`],
+      ],
+      [
+        `${a} and ${b} before the dash`,
+        [`Acme Glove 8MIL ${a} - Black`, `Acme Glove 8MIL ${b} - Blue`],
+      ],
+    ]),
+    ["SPH-2.00 and SPH 2.00", ["Acme Lens Pair 1.6 - SPH-2.00", "Acme Lens Pair 1.6 - SPH 2.00"]],
+    ["SPH–2.00 and SPH 2.00", ["Acme Lens Pair 1.6 - SPH–2.00", "Acme Lens Pair 1.6 - SPH 2.00"]],
     ["-20 C and -20 F", ["Acme Ice Pack 2X - Blue -20 C", "Acme Ice Pack 2X - Red -20 F"]],
     ["X-Mango and Mango", ["Acme Fruit Pod 30K - X-Mango", "Acme Fruit Pod 30K - Mango"]],
     ["Pro X-Mango and Pro Mango", ["Acme Bar 30K - Pro X-Mango", "Acme Bar 30K - Pro Mango"]],

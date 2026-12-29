@@ -98,6 +98,11 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
       ["LARGE: 2", "Extra Large Blue: 1", "XX LARGE: 2"],
     ],
     ["a minus", ["Red -2.00", "- Blue (–2.00)", "Red 2.00"], ["-2.00: 2", "Red 2.00: 1"]],
+    [
+      "a minus against a word, typed long or short",
+      ["Red SPH-2.00", "- Blue SPH–2.00", "Red SPH 2.00"],
+      ["-2.00: 2", "Red SPH 2.00: 1"],
+    ],
     ["an X joined to a word", ["X-Mango", "- X-Lime", "Mango"], ["X: 2", "Mango: 1"]],
     ["Indonesia", ["Mango", "Lime", "Indonesia Mango"], [": 2", "Indonesia Mango: 1"]],
     ["a joined letter that is no model", ["Strawberry Z-Pop", "- Blue Z-Pop", "Lime"], [": 3"]],
