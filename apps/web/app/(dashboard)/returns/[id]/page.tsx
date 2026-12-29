@@ -141,7 +141,7 @@ function ResolveReturnModal({
   const [method, setMethod] = React.useState<RefundMethod>(defaultMethod);
   // SA-740r2: optional ("" = not recorded). Only meaningful for the refund option; reset whenever the modal opens.
   const [tender, setTender] = React.useState<InlineRefundTender | "">("");
-  // W-3198: with less cash left than the refund, Cash gives that and the rest as store credit; a walk-in can't have credit
+  // W-3198: with less cash left than the refund, Cash gives that and the rest as credit; a walk-in can't have credit
   const cashShort = refundable != null && refundable > cashLeft + 0.001;
   const noCash = cashShort && (cashLeft <= 0 || walkIn);
   const worksInstead = noCash && walkIn && cashLeft > 0 ? "CARD" : "";
@@ -463,8 +463,7 @@ export default function ReturnDetailPage() {
     : status === "REFUNDED" && ret.refundMethod === "CREDIT_NOTE";
   // B1660 C-10: an INLINE return paid back in cash, card or check stays final; the page says why, in the sheet's own words.
   const paidOutInCash =
-    !!ret.cashPaid ||
-    (ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED");
+    ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED";
   const canCancel =
     !isInline &&
     (["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"] as ReturnStatus[]).includes(status);
@@ -716,7 +715,7 @@ export default function ReturnDetailPage() {
             </Button>
           )}
 
-          {canUndoInline && !ret.cashPaid && seesStaffControls(user?.role) ? (
+          {canUndoInline && seesStaffControls(user?.role) ? (
             undoAccess === "allowed" ? (
               <Button size="sm" variant="danger-outline" onClick={() => setIsUndoOpen(true)}>
                 Undo this return

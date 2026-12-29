@@ -138,7 +138,7 @@ export interface RecordedInfo {
   resolution: InlineReturnResolution;
   tender?: InlineRefundTender;
   amount?: number;
-  /** W-3198: this much was given in cash, the rest as store credit. */
+  /** W-3198: this much was given in cash, the rest as credit. */
   cashPaid?: number;
   /** SA-727b: the return is saved but its refund is still pending (nothing paid out). */
   pending?: boolean;

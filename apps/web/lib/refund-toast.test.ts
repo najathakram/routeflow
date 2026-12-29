@@ -45,7 +45,7 @@ describe("refundSuccessToast (B959)", () => {
 
     it("names both parts", () => {
       const t = refundSuccessToast("EXTERNAL_REFUND", { ...res, cashPaid: 16.13 });
-      expect(t.title).toBe("Refund recorded: $16.13 in cash, $10.78 as store credit");
+      expect(t.title).toBe("Refund recorded: $16.13 in cash, $10.78 as credit");
       expect(t.description).toBe("A credit memo was issued to the customer.");
     });
 

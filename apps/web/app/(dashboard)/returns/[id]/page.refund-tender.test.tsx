@@ -146,7 +146,7 @@ describe("Resolve Return: the cash left from the sale (W-3198)", () => {
     expect(dialog).toHaveTextContent("Nothing is minted");
     fireEvent.change(select, { target: { value: "CASH" } });
     expect(within(dialog).queryByRole("status")).toBeNull();
-    expect(dialog).toHaveTextContent("$16.13 in cash, $10.78 as store credit");
+    expect(dialog).toHaveTextContent("$16.13 in cash, $10.78 as credit");
     expect(dialog).toHaveTextContent("Choose how the $26.91");
     expect(dialog).not.toHaveTextContent("Nothing is minted");
     expect(resolve(dialog)).toMatchObject({ tender: "CASH", amountShown: 26.91, cashShown: 16.13 });

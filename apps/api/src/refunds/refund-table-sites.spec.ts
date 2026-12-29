@@ -44,10 +44,10 @@ const READER_IMPORTERS = [
   "invoices/lowered-after-payment.ts", // W-2590: cash paid back out of a cut's credit
   "orders/counter-sale/counter-sale-today.service.ts", // SA-1552 R1: the drawer figure
   "orders/counter-sale/day-close/day-close-facts.ts", // SA-1552 R1: the close fold
+  "returns/cash-left.ts", // W-3361: what was paid out of an undone return's credit
   "returns/cash-refund-cap.ts", // W-3198: cash paid out for a sale uses up its cash
   "returns/inline-returns.service.ts", // W-3198: the same, by "Record return"
   "returns/returns.service.ts", // W-3198: the cash part of a return's refund
-  "returns/cash-left.ts", // W-3361: what was paid out of an undone return's credit
 ];
 /** What a file outside `refunds/` may take from the writer: the three carry helpers (W-3361: an undone return's payouts move). */
 const WRITER_CARRIES = [

@@ -479,16 +479,16 @@ describe("refund flow", () => {
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     captureOk();
     await findLine(REFUND_COPY.exceedsCash);
-    expect(screen.getByText("$2.40 in cash, $10.00 as store credit")).toBeInTheDocument();
+    expect(screen.getByText("$2.40 in cash, $10.00 as credit")).toBeInTheDocument();
     const select = screen.getByLabelText("Refund by");
     fireEvent.change(select, { target: { value: "CARD" } });
-    expect(screen.queryByText(/as store credit/)).toBeNull();
+    expect(screen.queryByText(/as credit/)).toBeNull();
     fireEvent.change(select, { target: { value: "CASH" } });
     fireEvent.click(screen.getByRole("button", { name: "Retry refund" }));
     await waitFor(() => expect(storeCreditInstead).toHaveBeenCalledWith("ret-1", 2.4));
     expect(refundReturn).toHaveBeenCalledTimes(1);
     await screen.findByText(
-      "Refunded $2.40 in cash, $10.00 as store credit. Hand $2.40 back to the customer.",
+      "Refunded $2.40 in cash, $10.00 as credit. Hand $2.40 back to the customer.",
     );
     expect(onRecorded).toHaveBeenCalledWith(
       expect.objectContaining({ creditNoteId: "cn-1" }),
@@ -514,14 +514,14 @@ describe("refund flow", () => {
     const refundBy = () => screen.getByLabelText<HTMLSelectElement>("Refund by");
     const saysMixed = () =>
       screen.findByText(
-        "Refunded $2.40 in cash, $10.00 as store credit. Hand $2.40 back to the customer.",
+        "Refunded $2.40 in cash, $10.00 as credit. Hand $2.40 back to the customer.",
       );
 
     it("some left: the split is announced before the press, and one press saves it", async () => {
       storeCreditInstead.mockResolvedValueOnce(mixed);
       await refundFlow(short(2.4));
       expect(refundBy().value).toBe("CASH");
-      expect(screen.getByRole("status")).toHaveTextContent("$2.40 in cash, $10.00 as store credit");
+      expect(screen.getByRole("status")).toHaveTextContent("$2.40 in cash, $10.00 as credit");
       expect(screen.queryByText(/^Hand/)).toBeNull();
       await press();
       await saysMixed();

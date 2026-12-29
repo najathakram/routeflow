@@ -499,8 +499,9 @@ export async function repointCustomerRefundsInTx(
 }
 
 /**
- * W-3361: the PAID payouts of one credit memo move to another, and the use they stand for with them. Only `creditNoteId`
- * changes: the amount, day, tender and till stay, so a closed day does too. The caller holds the first memo's lock.
+ * W-3361: the PAID payouts of one credit memo move to another, and the use they stand for with them. The money
+ * is billed on its own invoice from then on, so the row names no sale and no longer uses up a sale's cash (W-3198). The amount,
+ * day, tender and till stay, so a closed day does too. The caller holds the first memo's lock.
  */
 export async function movePaidPayoutsInTx(
   tx: any,
@@ -516,7 +517,7 @@ export async function movePaidPayoutsInTx(
 ): Promise<void> {
   await tx.customerRefund.updateMany({
     where: { tenantId: i.tenantId, creditNoteId: i.from, id: { in: i.ids } },
-    data: { creditNoteId: i.to },
+    data: { creditNoteId: i.to, orderId: null },
   });
   await raiseNoteUsed(tx, i.tenantId, i.from, -i.amount);
   await raiseNoteUsed(tx, i.tenantId, i.to, i.amount);

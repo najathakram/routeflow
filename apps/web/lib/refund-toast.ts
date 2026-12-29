@@ -3,10 +3,10 @@ import type { ProcessRefundResult } from "@/lib/api/returns";
 import { roundMoney } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 
-/** W-3198: "$16.13 in cash, $10.78 as store credit", for one press that gave both. */
+/** W-3198: "$16.13 in cash, $10.78 as credit", for one press that gave both: the credit can pay an open sale first. */
 export const cashAndCredit = (cash: number, total: number): string =>
   cash < total
-    ? `${formatMoney(cash)} in cash, ${formatMoney(roundMoney(total - cash))} as store credit`
+    ? `${formatMoney(cash)} in cash, ${formatMoney(roundMoney(total - cash))} as credit`
     : `${formatMoney(cash)} in cash`;
 
 /**

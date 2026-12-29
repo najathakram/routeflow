@@ -49,6 +49,6 @@ it("W-3198: part in cash, part as store credit: both parts, and only the cash is
   const info = { resolution: "REFUND", amount: 25, cashPaid: 5 };
   act(() => recorded({ creditNoteId: "cn1" }, info));
   expect(screen.getByRole("status")).toHaveTextContent(
-    "Refunded $5.00 in cash, $20.00 as store credit. Hand $5.00 back to the customer.",
+    "Refunded $5.00 in cash, $20.00 as credit. Hand $5.00 back to the customer.",
   );
 });
