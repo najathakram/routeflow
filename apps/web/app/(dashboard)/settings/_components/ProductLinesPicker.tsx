@@ -6,6 +6,8 @@ import { findProductLines, nestProductLines, type FamilyProduct } from "@routefl
 import { useCatalogWhenOpen } from "@/lib/api/catalog-when-open";
 import type { InvoiceSettingsUpdate } from "@/lib/api/invoices";
 
+const countOf = (n: number): string => `${n} product ${n === 1 ? "line" : "lines"}`;
+
 /**
  * W-2719: RouteFlow finds the beginnings product names share, the business adds them in one tap, and
  * "Total by product" adds up by them. The whole catalog is read only after the button is pressed.
@@ -29,7 +31,8 @@ export function ProductLinesPicker({
   const added = React.useRef<HTMLFieldSetElement>(null);
   /** The row that was cleared under "Added", or -1 for a button. */
   const pressed = React.useRef<number>(undefined);
-  const [tapped, setTapped] = React.useState<string[]>([]);
+  /** What the last tap added, by line. */
+  const [tapped, setTapped] = React.useState<string[][]>([]);
   const products = catalog.data?.data;
   const found = React.useMemo(
     () => findProductLines<FamilyProduct>(products ?? [], picked),
@@ -39,8 +42,10 @@ export function ProductLinesPicker({
   const chosen = lines.filter((line) => line.on);
   const unsure = lines.filter((line) => !line.sure);
 
-  /** What the last tap added and is still there: Undo takes back that, and nothing picked before. */
-  const undoable = tapped.filter((name) => picked.includes(name));
+  /** The part of it that is still there: Undo takes back that, and nothing picked before. */
+  const undoable = tapped
+    .map((names) => names.filter((name) => picked.includes(name)))
+    .filter((names) => names.length);
 
   const change = (names: InvoiceSettingsUpdate, row = -1) => {
     pressed.current = row;
@@ -96,17 +101,6 @@ export function ProductLinesPicker({
             ? "Couldn't read your products."
             : products && !lines.length && "No new product lines found."}
       </p>
-      {undoable.length > 0 && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="mt-2 aria-disabled:opacity-50"
-          aria-disabled={!!saving}
-          onClick={() => !saving && change({ productLinesOff: undoable })}
-        >
-          Undo<span className="sr-only"> adding product lines</span>
-        </Button>
-      )}
       {lines.filter((line) => line.sure).map(offer)}
       {unsure.length > 0 && (
         <fieldset aria-describedby="product-lines-check" className="mt-3">
@@ -124,12 +118,22 @@ export function ProductLinesPicker({
           aria-disabled={!!saving || !chosen.length}
           onClick={() => {
             if (saving || !chosen.length) return;
-            const names = [...new Set(chosen.flatMap((line) => line.names))];
-            setTapped(names.filter((name) => !picked.includes(name)));
-            change({ productLinesOn: names });
+            setTapped(chosen.map((line) => line.names.filter((name) => !picked.includes(name))));
+            change({ productLinesOn: [...new Set(chosen.flatMap((line) => line.names))] });
           }}
         >
-          {`Add ${chosen.length} product ${chosen.length === 1 ? "line" : "lines"}`}
+          {`Add ${countOf(chosen.length)}`}
+        </Button>
+      )}
+      {undoable.length > 0 && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="mt-3 aria-disabled:opacity-50"
+          aria-disabled={!!saving}
+          onClick={() => !saving && change({ productLinesOff: [...new Set(undoable.flat())] })}
+        >
+          {`Undo adding ${countOf(undoable.length)}`}
         </Button>
       )}
       {picked.length > 0 && (

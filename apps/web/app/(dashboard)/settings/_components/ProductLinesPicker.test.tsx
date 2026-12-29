@@ -182,7 +182,7 @@ describe("ProductLinesPicker (W-2719)", () => {
 
   it("one Undo takes back what the last tap added, and nothing else", async () => {
     mockLines = ["Acme Pod 5K"];
-    const undo = () => screen.queryByRole("button", { name: "Undo adding product lines" });
+    const undo = () => screen.queryByRole("button", { name: "Undo adding 2 product lines" });
     await find();
     await userEvent.click(await screen.findByRole("checkbox", { name: /Acme Scent/ }));
     expect(undo()).toBeNull();
@@ -200,6 +200,28 @@ describe("ProductLinesPicker (W-2719)", () => {
     await waitFor(() => expect(undo()).toBeNull());
     expect(box("Acme Pod 5K")).toBeChecked();
     expect(button("Add 2 product lines")).toBeInTheDocument();
+  });
+
+  it("Undo stands right after the Add button while doubtful lines remain, with its own number", async () => {
+    mockLines = ["Acme Jar 2g Twin"];
+    mockProducts = [
+      ...KITS,
+      ...SCENTS,
+      ...["Red", "Blue", "Gray"].map((f) => product(`Acme Cup 5oz ${f}`)),
+    ];
+    await find();
+    await userEvent.click(await screen.findByRole("button", { name: "Add 2 product lines" }));
+    const undo = await screen.findByRole("button", { name: "Undo adding 2 product lines" });
+    expect(button("Add 0 product lines")).toHaveFocus();
+    expect(button("Add 0 product lines").nextElementSibling).toBe(undo);
+    await userEvent.click(box("Acme Cup 5oz")); // one of the two is cleared by hand
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Undo adding 1 product line" }),
+    );
+    expect(mockPatch).toHaveBeenLastCalledWith("/settings/invoice", {
+      productLinesOff: ["Acme Kit 30K"],
+    });
+    expect(await screen.findByRole("checkbox", { name: "Acme Jar 2g Twin" })).toBeChecked();
   });
 
   it("says when there is nothing new, and when the products can't be read", async () => {
