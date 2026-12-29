@@ -50,6 +50,9 @@ export interface MergeLine extends PackCandidate, Partial<OverrideStamp> {
   recipeVersion?: number | null;
   /** SA-716: the line's backorder marker (PIECES); a merge CARRIES it, never recomputes it. */
   backorderedPieces?: unknown;
+  /** W-3345: the line's own stock, in PIECES, and the pack it left in; empty on an old line. */
+  outPieces?: unknown;
+  packAtSale?: number | null;
   /** SA ruling (#3418): the line's author marker; a loser's is RESOLVED first (`loserLinesOf`). Unset = BUYER. */
   authorChannel?: string | null;
   /** W-1187: a LOSER line's rank in the sequence the merge appends in (`loserLineRanks`); unset on a winner line. */
@@ -94,6 +97,9 @@ export interface MergeLineWriteData extends OverrideStamp {
   recipeVersion?: number | null;
   /** SA-716: Σ of the folded losing lines' markers; absent (= 0) when none carried one. */
   backorderedPieces?: number;
+  /** W-3345: see `stockOf`. */
+  outPieces: number | null;
+  packAtSale: number | null;
   /** SA ruling (#3418): the folded line's OWN author: STAFF only when every folded contribution was STAFF. */
   authorChannel: OrderItemAuthorChannel;
 }
@@ -101,11 +107,12 @@ export interface MergeLineWriteData extends OverrideStamp {
 type MergeLineUpdateData = Pick<
   MergeLineWriteData,
   "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal"
-> & {
-  promoFreeUnits?: number | null;
-  backorderedPieces?: number;
-  authorChannel?: "BUYER";
-} & Partial<OverrideStamp>;
+> &
+  Partial<Pick<MergeLineWriteData, "outPieces" | "packAtSale">> & {
+    promoFreeUnits?: number | null;
+    backorderedPieces?: number;
+    authorChannel?: "BUYER";
+  } & Partial<OverrideStamp>;
 
 export type MergeLineWrite =
   | { kind: "update"; lineId: string; data: MergeLineUpdateData }
@@ -135,6 +142,19 @@ const versionKey = (li: MergeLine): string =>
 /** SA-716: the markers of `lines` summed at the column's 3 decimals; the carried value. */
 const markerSum = (lines: readonly MergeLine[]): number =>
   Math.round(lines.reduce((sum, li) => sum + (Number(li.backorderedPieces) || 0), 0) * 1000) / 1000;
+
+/**
+ * W-3345: the stock of a line folded from `lines`: the pieces add up, and one line that doesn't know its own leaves the
+ * sum empty. The pack stays when they all left in the same one, else it is empty (not ruled yet).
+ */
+const stockOf = (lines: readonly MergeLine[]) => ({
+  outPieces: lines.some((li) => li.outPieces == null)
+    ? null
+    : Math.round(lines.reduce((sum, li) => sum + Number(li.outPieces), 0) * 1000) / 1000,
+  packAtSale: lines.every((li) => li.packAtSale === lines[0].packAtSale)
+    ? (lines[0].packAtSale ?? null)
+    : null,
+});
 
 /** SA ruling (#3418): the author of a line folded from `lines`: STAFF only when each is positively STAFF. */
 const authorOfFold = (lines: readonly MergeLine[]): OrderItemAuthorChannel =>
@@ -280,6 +300,7 @@ export function buildMergeLineWrites(
             ...compositionStampOf(c),
             ...carryOverrideStamp(c), // row 510: a fold keeps the acknowledged sale
             ...(markerSum([c]) > 0 ? { backorderedPieces: markerSum([c]) } : {}),
+            ...stockOf([c]),
             authorChannel: authorOfFold([c]), // the moved line keeps its own author
           },
         });
@@ -333,6 +354,7 @@ export function buildMergeLineWrites(
             ...(markerSum(losersInGroup) > 0
               ? { backorderedPieces: markerSum([group.winnerInGroup!, ...losersInGroup]) }
               : {}),
+            ...stockOf([group.winnerInGroup!, ...losersInGroup]),
             // Row 510: a winner line with no stamp takes the first folded loser's (it now holds that loser's goods).
             ...(stampFill ? carryOverrideStamp(stampFill) : {}),
             // A buyer's quantity folded into the winner's line makes it BUYER; a staff fold leaves its marker.
@@ -368,6 +390,7 @@ export function buildMergeLineWrites(
             ...(markerSum(losersInGroup) > 0
               ? { backorderedPieces: markerSum(losersInGroup) }
               : {}),
+            ...stockOf(losersInGroup),
             authorChannel: authorOfFold(losersInGroup),
           },
         });

@@ -11,6 +11,7 @@
  * WORKS: right today. WRONG_TODAY: known faults, today's figure pinned beside the right one. When a fix cures a row it turns
  * red here: move it to WORKS. Never delete a row to get green. If the cure needs a new field or press, add that press as a new
  * row in WORKS; today's request keeps today's figure and stays as its own row.
+ * After every story and press the lines' own stock (`outPieces`, W-3345) adds up to the SALE rows.
  * The chains at the end press at random from a fixed seed: after every press the shelf equals the sum of the movements, and
  * which presses were accepted is compared with `testing/stock-today.chains.json`, so a change that refuses more turns red.
  *
@@ -403,6 +404,24 @@ async function buildStockTodayWorld() {
           _sum: { quantity: true },
         });
         return (productId === a ? opening : OPENING) - Number(sum._sum.quantity ?? 0);
+      },
+      /** W-3345: [pieces out by the order lines, by the SALE rows]; a line sold before the field makes the first null. */
+      async byLines(productId = a) {
+        const lines = await prisma.orderItem.findMany({
+          where: { productId },
+          include: { order: { select: { status: true } } },
+        });
+        const sales = await prisma.stockMovement.aggregate({
+          where: { productId, type: "SALE" },
+          _sum: { quantity: true },
+        });
+        const nothingOut = (l: (typeof lines)[number]) =>
+          !Number(l.deliveredQty) && (l.status === "CANCELLED" || l.order.status === "DRAFT");
+        const old = lines.some((l) => l.outPieces == null && !nothingOut(l));
+        return [
+          old ? null : lines.reduce((sum, l) => sum + Number(l.outPieces ?? 0), 0),
+          0 - Number(sales._sum.quantity ?? 0),
+        ];
       },
       /** Pieces of A the order's live lines hold (every line the pages write is stored in pieces). */
       async onOpenOrder() {
@@ -2957,7 +2976,11 @@ describeDb("W-3414: today's stock, kept", () => {
   async function play(story: Story) {
     const s = await world.shop(story.shop);
     await story.run(s);
-    for (const id of [s.a, s.b]) expect(await s.moved(id)).toBe(await s.out(id));
+    for (const id of [s.a, s.b]) {
+      expect(await s.moved(id)).toBe(await s.out(id));
+      const [lines, rows] = await s.byLines(id);
+      expect(lines).toBe(rows);
+    }
     expect(await s.out(s.b)).toBe((story as Fault).todayB ?? story.outB ?? (s.orderId ? 5 : 0));
     return s.out();
   }
@@ -3019,6 +3042,8 @@ describeDb("W-3414: today's stock, kept", () => {
 
           const out = await s.out();
           expect({ said, out: await s.moved() }).toEqual({ said, out });
+          const [lines, rows] = await s.byLines();
+          expect({ said, lines }).toEqual({ said, lines: rows });
           if (answer !== "ok") expect({ said, out }).toEqual({ said, out: before });
           if (aside) other += out - before;
           if (chain.presses === OPEN)

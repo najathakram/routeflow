@@ -210,6 +210,7 @@ import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
+  NOTHING_BOOKED,
   restoreStockForReopen,
   settleStockForEdit,
   STOCK_SALE_LINE_SELECT,
@@ -1269,19 +1270,17 @@ export class OrdersService implements OnApplicationBootstrap {
             );
             // B562 PR-2: the id is minted here so the SALE rows can reference the order.
             const orderId = randomUUID();
+            for (const li of stockLines) Object.assign(li, NOTHING_BOOKED);
             if (!isDraft && stockLines.length > 0) {
-              // B283: extracted to `decrementStockForSale` — changeStatus()'s
-              // DRAFT→PENDING promotion is the SAME "becomes a real sale" moment
-              // as a non-draft create(), so it calls the identical helper (no
-              // second implementation of the lock/oversell-check/decrement).
-              const markers = await this.decrementStockForSale(tx, stockLines, allowOversell, {
+              // B283: changeStatus()'s DRAFT→PENDING promotion is the SAME "becomes a real sale" moment as a non-draft
+              // create(), so it calls the identical helper (no second lock/oversell-check/decrement).
+              const booked = await this.decrementStockForSale(tx, stockLines, allowOversell, {
                 orderId,
                 notes: "CREATE",
                 performedById: user.sub,
                 customerFacing: user.role === UserRole.CUSTOMER,
               });
-              for (const li of stockLines)
-                Object.assign(li, { backorderedPieces: markers?.get(li) ?? 0 });
+              for (const li of stockLines) Object.assign(li, booked?.get(li));
             }
 
             const lineAuthor = authorship.authorOf(options, user); // SA ruling #3418: the requester on a CR rollover
