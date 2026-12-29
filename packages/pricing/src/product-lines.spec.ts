@@ -48,11 +48,11 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
   it("keeps sizes, versions and kinds behind the beginning apart", () => {
     const kits = ["Mango 5-CT", "China Grape 5-CT", "Indo Grape 5-CT", "Grape 10-CT"];
     expect(rows(["Acme Kit 30K"], ...kits.map((f) => `Acme Kit 30K ${f}`))).toEqual([]);
-    const pulse = ["15K Mango", "X Mango", "2 Mango", "X Grape"].map((f) => `Acme Pulse ${f}`);
-    expect(rows(["Acme Pulse"], ...pulse)).toEqual([
-      "Acme Pulse 15K Mango: 1",
-      "Acme Pulse X: 2",
-      "Acme Pulse 2 Mango: 1",
+    const wave = ["15K Mango", "X Mango", "2 Mango", "X Grape"].map((f) => `Acme Wave ${f}`);
+    expect(rows(["Acme Wave"], ...wave)).toEqual([
+      "Acme Wave 15K Mango: 1",
+      "Acme Wave X: 2",
+      "Acme Wave 2 Mango: 1",
     ]);
     const bars = ["Kit Mango", "Kit Grape", "Pod Mango"].map((f) => `Acme Bar 20K ${f}`);
     expect(rows(["Acme Bar 20K"], ...bars)).toEqual([
