@@ -5,6 +5,8 @@ import { STAFF_ACCESS_COPY, StaffAccessValue } from "@/lib/staff-access";
 import { StaffAccessPages } from "./staff-access/StaffAccessPages";
 import InvoicesPage from "../invoices/page";
 import NewInvoicePage from "../invoices/new/page";
+import { soldFromToday } from "../invoices/new/invoice-draft-restore";
+import type { InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
 import EditInvoicePage from "../invoices/[id]/edit/page";
 import CustomersPage from "../customers/page";
 import ProductsPage from "../products/page";
@@ -44,7 +46,8 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string) => {
       mockAsked.push(url.split("?")[0]);
-      return Promise.resolve({ data: mockAnswers[url.split("?")[0]] ?? {} });
+      const data = mockAnswers[url.split("?")[0]] ?? {};
+      return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data });
     },
     post: (url: string, body: unknown) => mockSend("POST", url, body),
     put: (url: string, body: unknown) => mockSend("PUT", url, body),
@@ -100,6 +103,7 @@ const settled = () => new Promise((r) => setTimeout(r, 100));
 const button = (name: string | RegExp) => screen.queryByRole("button", { name });
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = jest.fn();
   jest.clearAllMocks();
   mockAsked.length = 0;
   mockRole = "OPERATOR";
@@ -113,6 +117,7 @@ beforeEach(() => {
     "/products": page,
     "/tracked-categories": [],
     "/product-categories": [],
+    "/products/categories": [],
     "/customers/tags": [],
     [`/customers/${CUST}/prices`]: [],
     [`/customers/${CUST}/contacts`]: [],
@@ -203,7 +208,50 @@ describe("records: a page of facts", () => {
   });
 });
 
+const refused = (status: number) => Object.assign(new Error("refused"), { response: { status } });
+
+describe("a record that isn't there", () => {
+  it.each(["invoices", "customers", "products"])(
+    "%s: a failed read says so and Try again opens it; a missing one is not found",
+    async (section) => {
+      const what = section.slice(0, -1);
+      const good = mockAnswers[`/invoices/${ID}`];
+      mockAnswers[`/${section}/${ID}`] = refused(500);
+      const { unmount } = record(`/${section}/${ID}`);
+      expect(await screen.findByText(STAFF_ACCESS_COPY.couldNotLoad(what))).toBeInTheDocument();
+      mockAnswers[`/${section}/${ID}`] = { ...(good as object), businessName: "Acme", name: "W" };
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
+      unmount();
+      mockAnswers[`/${section}/${ID}`] = refused(404);
+      record(`/${section}/${ID}`);
+      expect(await screen.findByText(STAFF_ACCESS_COPY.notFound(what))).toBeInTheDocument();
+    },
+  );
+});
+
 describe("New invoice", () => {
+  it("a saved draft comes back on today's sale, without its adjustment", () => {
+    const old = {
+      issueDate: "2026-11-01",
+      dueDate: "2026-12-01",
+      dueDateEdited: false,
+      deliveredOn: "2026-11-01",
+      adjustment: -5,
+      terms: "Net 15",
+    } as InvoiceDraftSnapshot;
+    expect(soldFromToday(old, "2026-12-29")).toMatchObject({
+      issueDate: "2026-12-29",
+      dueDate: "2027-01-13",
+      deliveredOn: "",
+      adjustment: 0,
+    });
+    const picked = { ...old, dueDateEdited: true, deliveredOn: "2026-12-31" };
+    expect(soldFromToday(picked, "2026-12-29")).toMatchObject({
+      dueDate: "2026-12-01",
+      deliveredOn: "2026-12-31",
+    });
+  });
   /** Opens the page on the customer, adds one scanned product, saves, and gives back the body. */
   const sell = async () => {
     mockAnswers["/products/barcode/012345678905"] = {
@@ -267,7 +315,7 @@ describe("Edit", () => {
     };
     const user = userEvent.setup();
     show(<EditInvoicePage />);
-    const qty = await screen.findByDisplayValue("2");
+    const qty = await screen.findByLabelText("Qty");
     for (const gone of ["Disc. $", "Tax %", "Issue date", "Adjustments"])
       expect(screen.queryByText(gone)).toBeNull();
     await user.clear(qty);

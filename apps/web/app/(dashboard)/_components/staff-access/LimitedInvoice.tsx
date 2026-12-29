@@ -36,8 +36,7 @@ import { FailedReloadNotice } from "../../invoices/[id]/FailedReloadNotice";
 import { InvoiceTotalsSummary } from "../../invoices/[id]/InvoiceTotalsSummary";
 import { useIssueDraftSale } from "../../invoices/[id]/IssueDraftSale";
 import { LineTable } from "../LinkedDocPreviewModal";
-import { Facts, NotFound } from "./LimitedRecords";
-import { LimitedSpinner } from "./StaffAccessPages";
+import { Facts, RecordState } from "./LimitedRecords";
 
 /** The invoice page of an invoicing access: the document, and only the actions that are his. */
 export function LimitedInvoice({ id }: { id: string }) {
@@ -48,8 +47,7 @@ export function LimitedInvoice({ id }: { id: string }) {
     () => setTitle(invoice?.invoiceNumber ?? "Invoice", { pageHasH1: !!invoice }),
     [setTitle, invoice],
   );
-  if (query.isLoading) return <LimitedSpinner />;
-  if (!invoice) return <NotFound what="Invoice" back="/invoices" />;
+  if (!invoice) return <RecordState query={query} what="invoice" back="/invoices" />;
   return (
     <div className="space-y-4 p-4 sm:p-6">
       <FailedReloadNotice query={query} />

@@ -461,7 +461,7 @@ function HeaderTools({
   // Row 559: "Get the app" shows only when an install link is ready (fails closed while loading or on an
   // older api) and never inside the app shell itself.
   const { data: appLinks } = useAppLinks();
-  const showGetTheApp = hasAnyAppLink(appLinks) && !isInShell();
+  const showGetTheApp = !limited && hasAnyAppLink(appLinks) && !isInShell();
   // Drive mode is a recurring-routes affordance ("My Routes"), so it's gated
   // on routesAccess (not delivery access).
   const { enabled: routesAccess } = useRoutesAccess();

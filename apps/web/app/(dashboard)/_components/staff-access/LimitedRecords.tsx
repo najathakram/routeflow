@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Loader2 } from "lucide-react";
 import { Button, Card } from "@routeflow/ui/web";
 import { pricedPerLabel } from "@routeflow/pricing";
 import { useCustomer } from "@/lib/api/customers";
@@ -9,15 +10,50 @@ import { displayEmail, fmt } from "@/lib/formatting";
 import { usePageTitle } from "@/lib/page-title-context";
 import { formatStockQty } from "@/lib/product-count";
 import { displayProductName } from "@/lib/product-display";
-import { LimitedSpinner } from "./StaffAccessPages";
+import { STAFF_ACCESS_COPY } from "@/lib/staff-access";
 
-export function NotFound({ what, back }: { what: string; back: string }) {
+type Read = {
+  data?: unknown;
+  error: unknown;
+  isLoading: boolean;
+  isFetching: boolean;
+  refetch: () => unknown;
+};
+
+/** 403 and 404 are answers (not his, or gone); any other error is a read that failed. */
+export const didNotLoad = ({ data, error }: Read): boolean =>
+  !data &&
+  !!error &&
+  ![403, 404].includes((error as { response?: { status?: number } }).response?.status ?? 0);
+
+/** A record that isn't on screen yet: loading, couldn't load (Try again), or not found. */
+export function RecordState({ query, what, back }: { query: Read; what: string; back: string }) {
+  if (query.isLoading)
+    return (
+      <div className="flex items-center justify-center p-12">
+        <Loader2 className="h-8 w-8 animate-spin text-navy/70" aria-label="Loading" />
+      </div>
+    );
+  const failed = didNotLoad(query);
   return (
-    <div className="flex flex-col items-center gap-4 p-12 text-center">
-      <p className="text-base font-medium text-navy">{what} not found.</p>
-      <Button variant="secondary" href={back} className="min-h-11">
-        Back
-      </Button>
+    <div role="alert" className="flex flex-col items-center gap-4 p-12 text-center">
+      <p className="text-base font-medium text-navy">
+        {failed ? STAFF_ACCESS_COPY.couldNotLoad(what) : STAFF_ACCESS_COPY.notFound(what)}
+      </p>
+      {failed ? (
+        <Button
+          variant="secondary"
+          className="min-h-11"
+          loading={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
+          Try again
+        </Button>
+      ) : (
+        <Button variant="secondary" className="min-h-11" href={back}>
+          Back
+        </Button>
+      )}
     </div>
   );
 }
@@ -65,9 +101,9 @@ function Record({
 }
 
 export function LimitedCustomer({ id }: { id: string }) {
-  const { data: c, isLoading } = useCustomer(id);
-  if (isLoading) return <LimitedSpinner />;
-  if (!c) return <NotFound what="Customer" back="/customers" />;
+  const query = useCustomer(id);
+  const c = query.data;
+  if (!c) return <RecordState query={query} what="customer" back="/customers" />;
   const addresses = (c.addresses ?? []) as {
     id: string;
     line1?: string;
@@ -104,9 +140,9 @@ export function LimitedCustomer({ id }: { id: string }) {
 }
 
 export function LimitedProduct({ id }: { id: string }) {
-  const { data: p, isLoading } = useProduct(id);
-  if (isLoading) return <LimitedSpinner />;
-  if (!p) return <NotFound what="Product" back="/products" />;
+  const query = useProduct(id);
+  const p = query.data;
+  if (!p) return <RecordState query={query} what="product" back="/products" />;
   return (
     <Record
       name={displayProductName(p)}

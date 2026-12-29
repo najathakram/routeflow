@@ -1,9 +1,9 @@
 "use client";
 
 import * as React from "react";
-import type { MyPermissions, StaffAccess } from "@routeflow/types";
+import { API_ERROR_CODES, type MyPermissions, type StaffAccess } from "@routeflow/types";
 import { useAuth } from "./auth-context";
-import { useMyPermissions } from "./api/my-permissions";
+import { useMyPermissions, usePermissionDeniedWatcher } from "./api/my-permissions";
 
 /**
  * W-3531: the two ready-made accesses for invoicing staff. The server decides on every request; this only decides what
@@ -14,12 +14,12 @@ export const STAFF_ACCESS_COPY = {
   choices: {
     EVERYTHING: {
       label: "Everything",
-      detail: "Everything on your plan, except what you switch off.",
+      detail: "Works as staff do today.",
     },
     INVOICES_ONLY: {
       label: "Invoices only",
       detail:
-        "Makes and sends invoices, looks up products, adds customers. Doesn't see what was paid or is owed.",
+        "Makes and sends invoices, looks up products, adds customers. Sees whether an invoice is paid, but no amounts paid or owed.",
     },
     INVOICES_AND_PAYMENTS: {
       label: "Invoices and payments",
@@ -28,9 +28,11 @@ export const STAFF_ACCESS_COPY = {
     },
   } satisfies Record<StaffAccess, { label: string; detail: string }>,
   limitedNote:
-    "Sees all invoices. Not included: customer balances, credits, refunds, costs, reports, price changes, settings and other people. Works in the browser.",
+    "Sees all invoices and all customers with their phone and address. Only an admin corrects a finished invoice or a payment. Not included: customer balances, credits, refunds, costs, reports, price changes, settings and other people. Works in the browser.",
   closedPage: "This isn't part of your access.",
   goToInvoices: "Go to invoices",
+  couldNotLoad: (what: string) => `This ${what} couldn't load.`,
+  notFound: (what: string) => `This ${what} wasn't found.`,
   paymentsByAdmin: "Payments are recorded by your admin.",
   needChange: "Need a change? Ask your admin.",
   wrongAmount: "Wrong amount? Ask your admin to correct it.",
@@ -57,6 +59,9 @@ export const staffAccessOf = (
 /** Outside the provider (the till window, a component on its own) nothing is limited: the server still refuses. */
 export const useStaffAccess = (): StaffAccessState => React.useContext(StaffAccessContext);
 
+/** The longest a page waits for the first answer. */
+const LONGEST_WAIT_MS = 5_000;
+
 /** Mounted once, in the dashboard's sign-in guard: the only read of the access. */
 export function StaffAccessProvider({
   children,
@@ -71,8 +76,20 @@ export function StaffAccessProvider({
   const perms = useMyPermissions(user?.id, { enabled: isOperator });
   const access = isOperator ? perms.data?.access : undefined;
   const value = React.useMemo(() => staffAccessOf({ access }), [access]);
-  // A failing read stops waiting at its first failure: the page opens as before and the server refuses.
-  if (isOperator && perms.isLoading && perms.failureCount === 0) return <>{pending}</>;
+  // An open tab learns of a change from the first refusal it meets.
+  usePermissionDeniedWatcher(API_ERROR_CODES.ACCESS_NOT_INCLUDED);
+  // The wait is over for this person at the first answer, the first failure or the time limit, and never comes back: a
+  // later read must not take down a page with typed text. Until an answer says otherwise the server refuses.
+  const over = React.useRef<string | undefined>(undefined);
+  const [late, setLate] = React.useState<string>();
+  if (perms.data || perms.failureCount > 0) over.current = user?.id;
+  const waiting = isOperator && user?.id !== over.current && user?.id !== late;
+  React.useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setLate(user?.id), LONGEST_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, user?.id]);
+  if (waiting) return <>{pending}</>;
   return <StaffAccessContext.Provider value={value}>{children}</StaffAccessContext.Provider>;
 }
 

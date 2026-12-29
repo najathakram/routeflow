@@ -200,7 +200,10 @@ function withInsights(entries: NavEntry[], insightsAccess: boolean): NavEntry[] 
 export function buildOperatorNav(ctx: OperatorNavContext): NavEntry[] {
   const base = buildBaseNav(ctx);
   const isStaff = ctx.role !== "CUSTOMER" && ctx.role !== "DRIVER";
-  return isStaff ? applyNavLayout(base, ctx.navLayout) : base;
+  // W-3531: Invoices is what a ready-made access is for, so it always stays.
+  return isStaff
+    ? applyNavLayout(base, ctx.navLayout, ctx.limited ? "/invoices" : undefined)
+    : base;
 }
 
 /**
