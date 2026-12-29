@@ -217,7 +217,7 @@ export function CustomerRecordPaymentModal({
       if (status === "PAID")
         for (const m of form.finishMarked()) {
           toast({
-            title: `${m.number} was marked sent without an email`,
+            title: `${m.number} was issued without an email`,
             variant: "info",
             action: {
               label: `Open ${m.number} to email it`,

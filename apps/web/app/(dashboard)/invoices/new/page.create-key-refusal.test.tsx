@@ -5,7 +5,7 @@ import { INVOICE_REPLAY_TARGET_REMOVED_COPY } from "@routeflow/types/sale-attemp
 import NewInvoicePage from "./page";
 
 /**
- * IF-1a R-633d2: the composer's own create-error toasts (Save and send, Save as draft, Preview, Download) name POST
+ * IF-1a R-633d2: the composer's own create-error toasts (Save and issue, Save as draft, Preview, Download) name POST
  * /invoices' key outcomes. A 409 INVOICE_CREATE_KEY_CONFLICT means the key's first invoice WAS saved, so "try again"
  * would create a second one; a 410 INVOICE_REPLAY_TARGET_REMOVED means that invoice was voided or deleted.
  */
@@ -135,9 +135,9 @@ describe("IF-1a R-633d2: the composer names the create key's outcome", () => {
     capturedOnScan = undefined;
   });
 
-  it("Save and send, 409 reused key: 'your earlier invoice was saved', never 'try again'", async () => {
+  it("Save and issue, 409 reused key: 'your earlier invoice was saved', never 'try again'", async () => {
     mockCreateError = reused;
-    await fillAndClick(/save and send/i);
+    await fillAndClick(/save and issue/i);
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(expect.objectContaining(ALREADY_SAVED)),
     );
@@ -182,7 +182,7 @@ describe("IF-1a R-633d2: the composer names the create key's outcome", () => {
 
   it("control: any other create error keeps 'Failed to create invoice' with the plain line", async () => {
     mockCreateError = { response: { status: 400, data: { code: "VALIDATION_FAILED" } } };
-    await fillAndClick(/save and send/i);
+    await fillAndClick(/save and issue/i);
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -116,6 +116,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
   },
+  "invoices/invoice-send-state.ts": {
+    v: "N/A",
+    why: "by id: reads sentAt and the email row for invoices already listed, no figures (W-3600)",
+  },
   "invoices/invoice-send-guard.ts": {
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",

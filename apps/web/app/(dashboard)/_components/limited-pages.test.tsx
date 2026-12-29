@@ -287,6 +287,77 @@ describe("records: a page of facts", () => {
     expect(await screen.findByRole("button", { name })).toBeInTheDocument();
     expect(button("Send")).toBeNull();
   });
+  it.each([
+    ["markedSentNotEmailed", I, {}, "Issued"],
+    ["unchanged", I, {}, "Sent"],
+    ["markedSentNotEmailed", P, { balanceDue: 100 }, "Issued"],
+    ["unchanged", P, { balanceDue: 100 }, "Sent"],
+  ])("%s, %j: the word is the admin's (W-3600)", async (state, access, owed, word) => {
+    const sendState = { state, lastSentAt: null, lastSentTo: null };
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, ...owed, isOverdue: false, sendState };
+    record(`/invoices/${ID}`, access);
+    const number = await screen.findByRole("heading", { level: 1 });
+    expect(number.nextElementSibling).toHaveTextContent(new RegExp(`^${word}`));
+  });
+  const draft = { ...invoice, status: "DRAFT", editableByMe: true };
+  it.each([
+    ["with an address", draft.customer],
+    ["without an address", customer],
+  ])("a draft that is no sale, %s: Issue invoice, and no email (W-3600)", async (_n, to) => {
+    mockAnswers[`/invoices/${ID}`] = { ...draft, customer: to };
+    record(`/invoices/${ID}`);
+    const issue = await screen.findByRole("button", { name: "Issue invoice" });
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, customer: to };
+    let answer!: (r: object) => void;
+    mockSend.mockReturnValue(new Promise((r) => (answer = r)));
+    await userEvent.dblClick(issue);
+    answer({ data: { id: ID } });
+    expect(await screen.findAllByText("No email was sent.")).not.toHaveLength(0);
+    expect(mockSend.mock.calls).toEqual([
+      ["POST", `/invoices/${ID}/send`, { expectedUpdatedAt: invoice.updatedAt }],
+    ]);
+    await waitFor(() => expect(button("Issue invoice")).toBeNull());
+    const next = to === customer ? "Print" : "Email invoice";
+    await waitFor(() => expect(button(next)).toHaveFocus());
+  });
+  it.each([
+    ["one sale's draft", { issueSaleOffered: true }, 1],
+    ["a draft waiting for its order", { pendingMirror: true }, 0],
+    ["a locked draft", { sendLocked: true }, 0],
+    ["an issued invoice", { status: "SENT" }, 0],
+  ])("%s: Issue invoice is there %# (W-3600)", async (_n, over, count) => {
+    mockAnswers[`/invoices/${ID}`] = { ...draft, ...over };
+    record(`/invoices/${ID}`);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryAllByRole("button", { name: "Issue invoice" })).toHaveLength(count);
+  });
+  it("issuing is refused: says so once, and the draft can be tried again", async () => {
+    mockAnswers[`/invoices/${ID}`] = draft;
+    mockSend.mockRejectedValue(refused(500));
+    record(`/invoices/${ID}`);
+    const issue = await screen.findByRole("button", { name: "Issue invoice" });
+    await userEvent.click(issue);
+    expect(await screen.findAllByText("Couldn't issue this invoice")).toHaveLength(1);
+    await waitFor(() => expect(issue).toBeEnabled());
+    await userEvent.click(issue);
+    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
+  });
+  it.each([
+    ["a draft with Issue invoice", draft, "Issue and email", true],
+    ["an issued invoice", invoice, "Email invoice", false],
+  ])("the email fails on %s: names only what he has", async (_n, shown, name, offered) => {
+    mockAnswers[`/invoices/${ID}`] = shown;
+    mockSend.mockRejectedValue(
+      Object.assign(new Error("x"), {
+        response: { status: 502, data: { code: "EMAIL_SEND_FAILED" } },
+      }),
+    );
+    record(`/invoices/${ID}`);
+    await userEvent.click(await screen.findByRole("button", { name }));
+    const said = await screen.findByText(/You can also print or download the invoice/);
+    expect(/issue it without an email/.test(said.textContent!)).toBe(offered);
+    expect(!!button("Issue invoice")).toBe(offered);
+  });
   it("with payments access Paid and Balance due are the served figures", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, paidAmount: 30, balanceDue: 70 };
     record(`/invoices/${ID}`, P);
@@ -325,11 +396,11 @@ describe("a record that isn't there", () => {
 const CODE = "099999999999";
 const productField = () =>
   screen.getAllByPlaceholderText(/description \/ product|search for/i).at(-1)!;
-const scanUnknown = async (field: HTMLElement, selected = false) => {
-  mockAnswers[`/products/barcode/${CODE}`] = refused(404);
+const scanUnknown = async (field: HTMLElement, selected = false, code = CODE) => {
+  mockAnswers[`/products/barcode/${code}`] = refused(404);
   const user = userEvent.setup();
   const marked = selected ? { initialSelectionStart: 0, initialSelectionEnd: 99 } : undefined;
-  await user.type(field, `${CODE}{Enter}`, marked);
+  await user.type(field, `${code}{Enter}`, marked);
   expect(await screen.findAllByText("No product has that code")).not.toHaveLength(0);
 };
 
@@ -379,15 +450,19 @@ describe("New invoice", () => {
     return mockSend.mock.calls.find(([, url]) => url === "/orders/sell")?.[2];
   };
   it.each([
-    ["behind its name", false],
-    ["over its selected name", true],
-  ])("a hand scanner types an unknown code %s: the line is as it was", async (_n, selected) => {
-    const body = await sell(async () => {
-      await scanUnknown(productField(), selected);
-      await waitFor(() => expect(productField()).toHaveValue("Widget"));
-    });
-    expect(body.items).toEqual([expect.objectContaining({ productId: PROD, qty: 1 })]);
-  });
+    ["behind its name", false, CODE],
+    ["over its selected name", true, CODE],
+    ["with letters behind its name (R-5156)", false, "ACME-12X"],
+  ])(
+    "a hand scanner types an unknown code %s: the line is as it was",
+    async (_n, selected, code) => {
+      const body = await sell(async () => {
+        await scanUnknown(productField(), selected, code);
+        await waitFor(() => expect(productField()).toHaveValue("Widget"));
+      });
+      expect(body.items).toEqual([expect.objectContaining({ productId: PROD, qty: 1 })]);
+    },
+  );
   it("the same in an empty line: it is empty again", async () => {
     await sell(async () => {
       await userEvent.click(button(/add line item/i)!);
@@ -748,6 +823,17 @@ describe("Edit", () => {
     await waitFor(() => expect(productField()).toBeEnabled());
     await scanUnknown(productField());
     await waitFor(() => expect(productField()).toHaveValue(add ? "" : "Widget"));
+  });
+  it("a word typed fast, and Enter: the word stays (R-5145 a)", async () => {
+    mockAnswers[`/invoices/${ID}`] = own;
+    mockAnswers["/products/barcode/marlin"] = refused(404);
+    show(<EditInvoicePage />);
+    await screen.findByLabelText("Qty");
+    await userEvent.click(screen.getByRole("button", { name: /add line item/i }));
+    await waitFor(() => expect(productField()).toBeEnabled());
+    await userEvent.type(productField(), "marlin{Enter}");
+    expect(await screen.findAllByText("No product has that code")).not.toHaveLength(0);
+    expect(productField()).toHaveValue("marlin");
   });
   it("a product priced $0.00 can be added: its price goes along", async () => {
     mockAnswers[`/invoices/${ID}`] = own;

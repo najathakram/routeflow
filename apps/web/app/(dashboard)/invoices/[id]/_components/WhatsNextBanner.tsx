@@ -19,7 +19,7 @@ export function WhatsNextBanner({
   /** W-2861: the part paid is credit alone. An applied advance is money the customer paid earlier. */
   creditOnly?: boolean;
   balanceDue: number;
-  /** W-2627: a draft sale is issued from this page, not sent. */
+  /** W-2627: a draft sale (IssueDraftSale.tsx has its button). */
   issue?: boolean;
   /** W-2860: that sale's goods already left the stock count: delivering it is what issues it. */
   deliver?: boolean;
@@ -33,7 +33,7 @@ export function WhatsNextBanner({
             ? "Mark this invoice delivered when the customer has the goods."
             : issue
               ? "Issue this invoice when you're ready."
-              : "Review this invoice and send it to your customer when ready."}
+              : "Review this invoice and issue it when you're ready."}
         </p>
       </div>
     );

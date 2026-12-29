@@ -128,12 +128,12 @@ describe("PaymentDetailPage — UX guide B6 paid-in-advance chip", () => {
   });
 });
 
-/** W-1470 PR-2, R-356 F4: this screen is staff-only, so the invoice status reads the shared staff tone (Sent is blue). */
+/** W-1470 PR-2, R-356 F4: this screen is staff-only, so the invoice status reads the shared staff tone (Issued is blue). */
 describe("PaymentDetailPage — the invoice status reads the one staff tone (F4)", () => {
   beforeEach(() => jest.clearAllMocks());
 
   it.each([
-    ["SENT", /bg-info-bg/, "Sent"],
+    ["SENT", /bg-info-bg/, "Issued"],
     ["VOID", /bg-sunken/, "Void"],
     ["PARTIAL", /bg-warning-bg/, "Partial"],
   ])("a %s invoice shows the staff badge", async (status, cls, word) => {

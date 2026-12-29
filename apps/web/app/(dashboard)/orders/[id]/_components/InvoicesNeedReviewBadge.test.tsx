@@ -75,7 +75,7 @@ describe("InvoicesNeedReviewBadge", () => {
  * paid invoice is never offered a void (the payment moves first). A live DRAFT keeps today's wording.
  */
 const SENT_WORDS =
-  "This order's invoice has already been sent, so editing the order can't change it. Void the invoice and issue a new one, or make a credit memo for anything you take off.";
+  "This order's invoice has already been issued, so editing the order can't change it. Void the invoice and issue a new one, or make a credit memo for anything you take off.";
 const PAID_WORDS =
   "This order's invoice already has a payment, so editing the order can't change it. Make a credit memo for anything you take off. To bill more, move the payment, then void the invoice and issue a new one.";
 const flagged = { flagged: true, reason: REASON };

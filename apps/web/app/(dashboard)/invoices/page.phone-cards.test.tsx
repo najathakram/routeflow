@@ -97,7 +97,7 @@ describe("InvoicesPage — phone cards", () => {
     expect(cards).toHaveLength(2);
     expect(within(cards[0]).getByText("INV-A")).toBeInTheDocument();
     expect(within(cards[0]).getByText("Acme Foods")).toBeInTheDocument();
-    expect(within(cards[0]).getByText("Sent")).toBeInTheDocument();
+    expect(within(cards[0]).getByText("Issued")).toBeInTheDocument();
     expect(within(cards[0]).getByText("$40.00")).toBeInTheDocument();
     expect(within(cards[1]).getByText("Draft")).toBeInTheDocument();
     expect(within(cards[1]).getByText("$75.00")).toBeInTheDocument();

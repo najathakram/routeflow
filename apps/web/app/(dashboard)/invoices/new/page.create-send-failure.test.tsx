@@ -4,7 +4,7 @@ import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
 /**
- * Row 448 (create path) — with no preview draft, "Save and Send" posts the create with send:true.
+ * Row 448 (create path) — with no preview draft, "Save and issue" posts the create with send:true.
  * The API commits the DRAFT then sends; a delivery failure answers EMAIL_SEND_FAILED + the draft's
  * invoiceId. The page must say saved-not-sent and open that draft (never "Failed to create invoice",
  * which invites a retry that duplicates it). Any other create error keeps the plain failure toast.
@@ -108,7 +108,7 @@ async function saveAndSendWithoutPreview() {
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan!("012345678905");
   await screen.findByDisplayValue("Widget");
-  await user.click(screen.getByRole("button", { name: /save and send/i }));
+  await user.click(screen.getByRole("button", { name: /save and issue/i }));
 }
 
 const apiError = (data: unknown) => ({ response: { status: 400, data } });
@@ -130,10 +130,10 @@ describe("row 448 — create path: send failed after the draft was created", () 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-kept"));
     const toasts = mockToast.mock.calls.map((c) => c[0]);
     expect(toasts.map((t) => t.title)).not.toContain("Failed to create invoice");
-    const notSent = toasts.find((t) => /not sent/i.test(t.title));
-    expect(notSent).toBeDefined();
-    expect(notSent.variant).toBe("warning");
-    expect(JSON.stringify(notSent)).not.toMatch(/SMTP|secret-server-detail/);
+    const notIssued = toasts.find((t) => /not issued/i.test(t.title));
+    expect(notIssued).toBeDefined();
+    expect(notIssued.variant).toBe("warning");
+    expect(JSON.stringify(notIssued)).not.toMatch(/SMTP|secret-server-detail/);
   });
 
   it("EMAIL_SEND_FAILED without invoiceId (older API): plain failure toast, no navigation", async () => {

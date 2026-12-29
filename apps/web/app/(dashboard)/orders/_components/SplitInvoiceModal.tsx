@@ -96,7 +96,7 @@ export function SplitInvoiceModal({
         onSuccess: (invoice) => {
           toast({
             title: `Invoice ${invoice.invoiceNumber} created`,
-            description: send ? "Marked as sent." : "Saved as draft.",
+            description: send ? "Invoice issued. No email was sent." : "Saved as draft.",
             variant: "success",
           });
           onCreated?.(invoice.id);
@@ -255,7 +255,7 @@ export function SplitInvoiceModal({
             onChange={(e) => setSend(e.target.checked)}
             className="h-4 w-4 accent-brand-500"
           />
-          Send immediately (mark as sent)
+          Issue it now (no email)
         </label>
 
         <div className="flex items-center justify-between border-t border-surface-border pt-3 text-sm">

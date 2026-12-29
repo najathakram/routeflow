@@ -6,7 +6,7 @@ import InvoiceDetailPage from "./page";
 /**
  * W-1470 PR2 (two-fact detail). Original header of the harness this was copied from:
  * W-1470 PR-2, S-9 / AC10: staff read the invoice detail's ribbon and header badge from the ONE shared tone table, so the
- * detail says what the list says (Sent is blue, Partial amber, Void grey). The word is the stored status: the detail page
+ * detail says what the list says (Issued is blue, Partial amber, Void grey). The word is the stored status: the detail page
  * read the stored word before W-1470 PR2; this file pins the two-fact reading. Harness as
  * page.customer-role.test.tsx; a CUSTOMER keeps master's look (pinned there).
  */
@@ -81,17 +81,17 @@ describe("W-1470 PR2: the invoice detail reads the two-fact view", () => {
     mockInvoice = invoice();
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(
-      "Sent · Overdue by 3 days",
+      "Issued · Overdue by 3 days",
     );
     const banner = screen.getByTestId("whats-next-banner");
     expect(banner).toHaveAttribute("data-state", "overdue");
     expect(banner).toHaveTextContent(/overdue by 3 days/i);
     expect(screen.getByTestId("invoice-due-date").className).toMatch(/text-danger/);
     const ribbon = screen.getByTestId("invoice-status-ribbon");
-    expect(ribbon).toHaveTextContent("Sent");
+    expect(ribbon).toHaveTextContent("Issued");
     expect(ribbon).toHaveTextContent("Overdue");
     expect(ribbon).toHaveAttribute("role", "img");
-    expect(ribbon).toHaveAttribute("aria-label", "Sent, overdue by 3 days");
+    expect(ribbon).toHaveAttribute("aria-label", "Issued, overdue by 3 days");
   });
 
   it("a stored OVERDUE the server no longer calls overdue is not red and not an overdue banner", () => {
@@ -119,7 +119,7 @@ describe("W-1470 PR2: the invoice detail reads the two-fact view", () => {
       seedSession("OPERATOR");
       mockInvoice = invoice({ status, paidAmount: "50.00", balanceDue: "0.00", isOverdue: false });
       renderWithProviders(<InvoiceDetailPage />);
-      expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(/^Sent$/);
+      expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(/^Issued$/);
       expect(screen.getByTestId("whats-next-banner")).toBeEmptyDOMElement();
       expect(screen.getAllByRole("button", { name: /record payment/i }).length).toBeGreaterThan(0);
     },
@@ -131,7 +131,7 @@ describe("W-1470 PR2: the invoice detail reads the two-fact view", () => {
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.getByTestId("invoice-status-badge")).toHaveAttribute(
       "aria-label",
-      "Sent, overdue by 3 days",
+      "Issued, overdue by 3 days",
     );
   });
 });
@@ -155,7 +155,7 @@ describe("W-1470 PR2: no view from the server falls back to the stored status wo
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.getByTestId("whats-next-banner")).toHaveAttribute("data-state", "sent");
     expect(screen.getByTestId("invoice-due-date").className).not.toMatch(/text-danger/);
-    expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(/^Sent$/);
+    expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(/^Issued$/);
   });
 });
 

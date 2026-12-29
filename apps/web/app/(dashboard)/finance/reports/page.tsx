@@ -728,6 +728,7 @@ function InvoiceDetailsReport({
     issueDate: string;
     customer: { businessName: string };
     status: string;
+    emailed?: boolean | null;
     total: number;
     balance: number;
   }> = data?.data ?? [];
@@ -753,7 +754,11 @@ function InvoiceDetailsReport({
                 : "bg-surface-raised text-navy/70 hover:bg-surface-border",
             )}
           >
-            {s === "" ? "All" : s.charAt(0) + s.slice(1).toLowerCase()}
+            {s === ""
+              ? "All"
+              : s === "SENT"
+                ? "Issued and sent"
+                : s.charAt(0) + s.slice(1).toLowerCase()}
           </button>
         ))}
       </div>
@@ -791,7 +796,7 @@ function InvoiceDetailsReport({
                 </td>
                 <td className="px-4 py-2.5 text-navy">{r.customer?.businessName}</td>
                 <td className="px-4 py-2.5">
-                  <StatusBadge status={r.status} />
+                  <StatusBadge status={r.status} emailed={r.emailed} />
                 </td>
                 <td className="px-4 py-2.5 text-right text-navy">{fmt(r.total)}</td>
                 <td className="px-4 py-2.5 text-right font-semibold text-navy">{fmt(r.balance)}</td>
@@ -963,6 +968,7 @@ function ArAgingDetailsReport({
     dueDate: string;
     invoiceNumber: string;
     status: string;
+    emailed?: boolean | null;
     customerName: string;
     ageDays: number;
     amount: number;
@@ -1007,7 +1013,7 @@ function ArAgingDetailsReport({
               </td>
               <td className="px-4 py-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <StatusBadge status={r.status} />
+                  <StatusBadge status={r.status} emailed={r.emailed} />
                   <ToCollectChip state={r.toCollect} />
                 </div>
               </td>
@@ -1147,6 +1153,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
     transactionNumber: string;
     type: string;
     status: string;
+    emailed?: boolean | null;
     total: number;
     balance: number;
   }> = data?.data ?? [];
@@ -1191,7 +1198,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
                 <StatusBadge status={r.type} />
               </td>
               <td className="px-4 py-2.5">
-                <StatusBadge status={r.status} />
+                <StatusBadge status={r.status} emailed={r.emailed} />
               </td>
               <td className="px-4 py-2.5 text-right text-navy">{fmt(r.total)}</td>
               <td className="px-4 py-2.5 text-right font-semibold text-navy">{fmt(r.balance)}</td>
@@ -1929,9 +1936,9 @@ const OTHER_STATUS_BADGE_CLASSES: Record<string, string> = {
   PAYMENT: "bg-green-50   text-green-600",
   CREDIT_NOTE: "bg-purple-50  text-purple-600",
 };
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({ status, emailed }: { status: string; emailed?: boolean | null }) {
   if ((INVOICE_STATUS_VALUES as readonly string[]).includes(status)) {
-    return <InvoiceStatusPill status={status} />;
+    return <InvoiceStatusPill status={status} emailed={emailed} />;
   }
   const cls = OTHER_STATUS_BADGE_CLASSES[status] ?? "bg-gray-100 text-gray-600";
   return (

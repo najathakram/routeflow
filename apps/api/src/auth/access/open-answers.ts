@@ -36,7 +36,7 @@ export const invoice = only(
   `id invoiceNumber status issueDate dueDate createdAt updatedAt sentAt viewedAt customerId orderId subtotal taxAmount
   discount discountTaxBase shippingFee total notes terms paymentTermsLabel referenceNumber subject lineGrouping
   issueSaleOffered deliverLater pendingMirror sendLocked orderRevisionNumber leftAsDraft pdfVariant hideOriginalPrice
-  hidePerPiece showCategorySummary editAction linesEditableBeforeDelivery isOverdue`,
+  hidePerPiece showCategorySummary editAction linesEditableBeforeDelivery isOverdue emailed`,
   {
     customer: only(CUSTOMER),
     order: only("orderNumber status"),
@@ -69,9 +69,11 @@ export const settings =
   only(`businessName phone street city state zip taxRate logoUrl receiptFooter hideOriginalPrice
   productTotalsPlaces invoiceNotes invoiceTerms timezone navLayout listColumns listDefaultPageSize listKitRollout
   invoiceStartMode invoiceLed`);
-export const invoiceSettings =
-  only(`defaultTerms hideOriginalPrice hideBarcodes hidePerPiece hideSectionSubtotals
-  showCategorySummary showCategorySections hideDueTerms footerText productTotalsPlaces productLines`);
+export const invoiceSettings = only(
+  `defaultTerms hideOriginalPrice hideBarcodes hidePerPiece hideSectionSubtotals
+  showCategorySummary showCategorySections hideDueTerms footerText productTotalsPlaces`,
+  { productLines: only("name products") },
+);
 
 const page =
   (fn: Answer): Answer =>

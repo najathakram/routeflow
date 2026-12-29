@@ -45,6 +45,16 @@ describe("EmailInvoiceAction", () => {
     expect(screen.getByRole("button", { name: "Email invoice" })).toBeDisabled();
   });
 
+  it("W-3600: the focus comes back to the button once the email is out", () => {
+    const props = { lockedLabel: "x", onSend: jest.fn(), draft: false };
+    const { rerender } = renderWithProviders(<EmailInvoiceAction {...props} />);
+    screen.getByRole("button", { name: "Email invoice" }).focus();
+    rerender(<EmailInvoiceAction {...props} loading />);
+    (document.activeElement as HTMLElement).blur(); // a browser drops it from a disabled button
+    rerender(<EmailInvoiceAction {...props} sendState={same} />);
+    expect(screen.getByRole("button", { name: "Email again" })).toHaveFocus();
+  });
+
   it("no changes: the no-changes sentence", () => {
     renderWithProviders(
       <EmailInvoiceAction sendState={same} lockedLabel="Sends after delivery" onSend={jest.fn()} />,

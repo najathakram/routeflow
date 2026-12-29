@@ -26,7 +26,7 @@ import { soldAs as soldAsOf, soldQty, stockCount, type SoldLine } from "./nothin
 const fmt = (n: number | null) => (n == null ? "-" : formatMoney(n));
 const STATUS: Record<InvoiceStatus, string> = {
   DRAFT: "Draft",
-  SENT: "Sent",
+  SENT: "Issued",
   VIEWED: "Viewed",
   OVERDUE: "Overdue",
   PARTIAL: "Part paid",
@@ -91,6 +91,7 @@ function sumsSentence(preview: InvoiceEditPreview, nonCashPaid: number): string 
 
 export function IssuedEditReview({
   preview: serverPreview,
+  emailed,
   body,
   saving,
   consent,
@@ -111,6 +112,8 @@ export function IssuedEditReview({
   dates,
 }: {
   preview: InvoiceEditPreview;
+  /** W-3600: an email of it went out, so its status reads "Sent". */
+  emailed?: boolean | null;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
   body: ReviewBody;
   saving: boolean;
@@ -518,8 +521,10 @@ export function IssuedEditReview({
           ))}
           <dt>Status</dt>
           <dd>
-            {STATUS[(preview.statusAfter ?? preview.statusBefore) as InvoiceStatus] ??
-              preview.statusBefore}
+            {emailed && (preview.statusAfter ?? preview.statusBefore) === "SENT"
+              ? "Sent"
+              : (STATUS[(preview.statusAfter ?? preview.statusBefore) as InvoiceStatus] ??
+                preview.statusBefore)}
           </dd>
         </dl>
       )}

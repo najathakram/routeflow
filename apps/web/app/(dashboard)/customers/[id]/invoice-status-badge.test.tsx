@@ -48,7 +48,7 @@ describe("renderInvoiceStatus: the tenant's day, not the browser's (row 325)", (
 
   it("while the zone is unknown it claims no day count: a flagged invoice is plain 'Overdue', others their plain status", () => {
     expect(text(renderInvoiceStatus("SENT", DUE_25, { isOverdue: true }))).toBe("Overdue");
-    expect(text(renderInvoiceStatus("SENT", DUE_25, { isOverdue: false }))).toBe("Sent");
+    expect(text(renderInvoiceStatus("SENT", DUE_25, { isOverdue: false }))).toBe("Issued");
     expect(text(renderInvoiceStatus("PARTIAL", DUE_25, {}))).toBe("Partial");
   });
 

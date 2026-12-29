@@ -35,7 +35,7 @@ export const INVOICE_STATUS_TONE: Record<InvoiceStatus, InvoiceStatusTone> = {
 /** The word staff screens print for a stored status. */
 export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
   DRAFT: "Draft",
-  SENT: "Sent",
+  SENT: "Issued",
   VIEWED: "Viewed",
   PARTIAL: "Partial",
   PAID: "Paid",
@@ -43,6 +43,12 @@ export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
   VOID: "Void",
   WRITTEN_OFF: "Written off",
 };
+
+/** W-3600: the stored SENT means issued; it reads "Sent" only when an email really went out (`emailed`; null = not known). */
+export const invoiceStatusWord = (status: string, emailed: boolean | null | undefined): string =>
+  status === "SENT" && emailed === true
+    ? "Sent"
+    : ((INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status] ?? status);
 
 /** The word the buyer portal's invoice list prints today (a separate table so buyer wording can differ from staff). */
 export const INVOICE_STATUS_BUYER_LABEL: Record<InvoiceStatus, string> = {
