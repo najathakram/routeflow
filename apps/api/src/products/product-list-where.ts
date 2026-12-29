@@ -51,12 +51,12 @@ export function buildProductListWhere(
       { unitSku: { contains: query.search, mode: "insensitive" } },
     ];
   } else if (query.scanCode) {
-    // Scan-fallback rung: same four columns, but contains-matched against
+    // Scan-fallback rung: the same columns and the extra barcodes, contains-matched against
     // EVERY normalizeScanCode candidate instead of the raw decode — the raw
     // string misses whenever this camera's decode differs from the stored
     // shape (iOS 13-digit vs a 12-digit code kept in the product name).
     // OR: [] when the code yields no candidates — matches nothing, correctly.
-    where.OR = buildScanSearchOr(query.scanCode);
+    where.OR = buildScanSearchOr(query.scanCode, opts?.tenantId);
   }
   // Case-insensitive: the category list de-duplicates by lower case and offers ONE spelling, so an exact match would drop
   // the products stored under another casing from the very category the operator picked (counter CQ-10, the products page).
