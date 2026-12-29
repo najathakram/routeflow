@@ -243,14 +243,14 @@ const BLOCKS: Record<string, BlockPin> = {
   },
   "scripts/e2e-seed.js": {
     blocks: {
-      "ensureCommerceFixtures:upsert": 5,
+      "ensureCommerceFixtures:upsert": 6,
       "ensureBetaStateFixtures2:upsert": 1,
       "ensureUnitsFixture:upsert": 2,
       "ensureVariantFixture:upsert": 2,
       "ensureBackorderFixture:create": 1,
       "ensureInvoiceLedTenant:upsert": 1,
     },
-    why: "seeds standalone e2e fixture products; W-1526 adds the second commerce upsert, the E2E-FIX-ESPRESSO tier-editor product: a standalone row (sku, name, unit, price, stock; no parentProductId, no variantName); W-1859 adds the third, E2E-FIX-RESTRICTED for the BETA harness, standalone the same way; W-2423 adds E2E-FIX-FREIGHT in ensureBetaStateFixtures2, local database only, standalone the same way; W-2424 adds ensureVariantFixture: the E2E-FIX-FAMILY family (no parent) and its one variant E2E-FIX-FAMILY-MANGO, whose name and variantName are both the bare label Mango, written straight to the table in test tenants only; W-2602 adds E2E-FIX-LED in ensureInvoiceLedTenant, local database only, standalone the same way",
+    why: "seeds standalone e2e fixture products; W-1526 adds the second commerce upsert, the E2E-FIX-ESPRESSO tier-editor product: a standalone row (sku, name, unit, price, stock; no parentProductId, no variantName); W-1859 adds the third, E2E-FIX-RESTRICTED for the BETA harness, standalone the same way; W-2423 adds E2E-FIX-FREIGHT in ensureBetaStateFixtures2, local database only, standalone the same way; W-2424 adds ensureVariantFixture: the E2E-FIX-FAMILY family (no parent) and its one variant E2E-FIX-FAMILY-MANGO, whose name and variantName are both the bare label Mango, written straight to the table in test tenants only; W-2602 adds E2E-FIX-LED in ensureInvoiceLedTenant, local database only, standalone the same way; W-3581 adds E2E-FIX-PACKCOST (a pack-sized stored cost for the BETA bill scan), standalone the same way",
     standalone: true,
     variantFns: ["ensureVariantFixture"],
   },
