@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the tenant client and a transaction both fit `db` */
+import { MovementType } from "@prisma/client";
 import type { InventoryImportRow } from "@routeflow/types";
 import { collectedDayOf } from "../common/calendar-date";
 import { roundQty } from "../common/invoiced-sales";
@@ -17,10 +18,10 @@ const ORDER = orderStockReference("");
  */
 function kindOf(type: string, reference: string, notes: string) {
   if (/^(stock-import|UNIT-REPAIR|B562):/.test(reference)) return "file";
-  if (["SALE", "PURCHASE", "RETURN"].includes(type)) return "goods";
-  const counted =
-    reference === "PRODUCT_COUNT" || reference.startsWith(STOCK_COUNT_REFERENCE_PREFIX);
-  return counted && notes.includes("mode=REPLACE") ? "count" : "hand";
+  if (([MovementType.SALE, MovementType.PURCHASE, MovementType.RETURN] as string[]).includes(type))
+    return "goods";
+  const typed = reference === "PRODUCT_COUNT" || reference.startsWith(STOCK_COUNT_REFERENCE_PREFIX);
+  return typed && notes.includes("mode=REPLACE") ? "count" : "hand";
 }
 
 /** Every stock row of these products entered after `after`, oldest first, with the paper behind it. */
@@ -36,6 +37,7 @@ export async function readMovesAfter(db: any, tenantId: string, products: string
   });
   const orderId = (r: any) =>
     r.reference?.startsWith(ORDER) ? r.reference.slice(ORDER.length) : "";
+  // scan-ok: draft-payment-not-void: this is the INVOICE's own status, read for its number; no payment is read here
   const invoices = {
     where: { status: { not: "VOID" } },
     select: { invoiceNumber: true, issueDate: true },

@@ -9,6 +9,7 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import type { InventoryImportResult } from "@routeflow/types";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { CustomersService } from "../customers/customers.service";
@@ -90,7 +91,6 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
         data: { tenantId, userId: buyer.id, businessName: "Acme Shop", contactName: "A" },
       })
     ).id;
-    const none = [CustomersService, ProductsService, SellingRestrictionsService];
     const module = await Test.createTestingModule({
       controllers: [ImportController],
       providers: [
@@ -104,7 +104,9 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
         { provide: PrismaService, useValue: prisma },
         { provide: VendorBillsService, useValue: {} },
         { provide: ProductImportJobService, useValue: {} },
-        ...none.map((provide) => ({ provide, useValue: {} })),
+        { provide: CustomersService, useValue: {} },
+        { provide: ProductsService, useValue: {} },
+        { provide: SellingRestrictionsService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -121,7 +123,7 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
     app.use(
       (_req: unknown, _res: unknown, next: () => void) => void ctx.run(tenantId, next as any),
     );
-    await app.init();
+    await listenOnLoopback(app);
   });
 
   afterAll(async () => {
