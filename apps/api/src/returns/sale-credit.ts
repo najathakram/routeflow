@@ -146,7 +146,7 @@ export async function settleSaleCreditInTx(
     await tx.$executeRaw`SAVEPOINT sale_credit`;
     const onBill = bill.taken.length;
     const cash = paidInCash.get(ret.id);
-    const again = cash == null ? null : { cash }; // nobody to bill, or a page that showed nothing: named, as it was
+    const again: Redone | null = cash == null ? null : { cash }; // nobody to bill, or a page that showed nothing: named, as it was
     const billed = again && bill;
     const redone = await redo(host, tx, ret, orderId, want, moved, user, billed).catch((err) => {
       if (err instanceof HttpException) return again; // can't be priced again: it stays as it was, and the undo saves

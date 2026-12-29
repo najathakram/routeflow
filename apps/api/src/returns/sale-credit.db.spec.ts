@@ -878,7 +878,7 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
           data: { amount: 64 },
         });
         const five = await back(s, o.orderId, [[o.products[0], 5]], "REFUND");
-        const err = await inBoth(s, five, 8).catch((e) => e);
+        const err: any = await inBoth(s, five, 8).catch((e) => e);
         expect(err.getResponse()).toMatchObject({ cashLeft: 3 });
         await inBoth(s, five, 3);
         expect((await cashRows(s)).map((r) => r.amount)).toEqual([3, 5]); // 8.00 taken, 8.00 given
