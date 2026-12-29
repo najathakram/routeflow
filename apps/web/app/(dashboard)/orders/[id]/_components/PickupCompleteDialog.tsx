@@ -64,8 +64,8 @@ import {
 const money = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 
-/** W-3600: how the invoice email's tick starts. The owner decides; `true` is what the hand-over always did. */
-const EMAIL_INVOICE_STARTS_ON = true;
+/** W-3600: how the invoice email's tick starts. Owner 12-29: off, for every business. */
+const EMAIL_INVOICE_STARTS_ON = false;
 
 /** The key of an attempt whose outcome is UNKNOWN, held by the parent across close/reopen, per order. */
 export type HeldPickupKey = ({ orderId: string } & HeldPickup) | null;
@@ -273,10 +273,13 @@ export function PickupCompleteDialog({
     setErrorRunId(null);
     setErrorInvoiceId(null);
     lastBody.current = body;
+    // No tick: only an answer already given goes along. The starting "no" would lose the NO_EMAIL_ON_FILE line.
+    const answer = asksEmail ? emailInvoice : held.current?.emailInvoice;
+    // Without an address a held "yes" is left out (left out emails too); a held "no" must be said.
+    const said = asksEmail || answer === false ? { ...body, emailInvoice: answer } : body;
     try {
       const res = await complete.mutateAsync({
-        // every send, a retry too; "no" goes along even if the address is gone since, because a left-out answer emails
-        body: rw.attach(asksEmail || !emailInvoice ? { ...body, emailInvoice } : body),
+        body: rw.attach(said),
         idempotencyKey: keyRef.current,
       });
       const code = res.paymentRecorded ? undefined : res.paymentErrorCode;
@@ -300,7 +303,7 @@ export function PickupCompleteDialog({
       if (rw.handle(err, () => send(lastBody.current))) return;
       const status = (err as { response?: { status?: number } } | null)?.response?.status;
       const unknown = status === undefined || status >= 500;
-      const attempt = { key: keyRef.current, emailInvoice };
+      const attempt = { key: keyRef.current, emailInvoice: answer };
       held.current = unknown ? { orderId, ...attempt } : null;
       if (unknown) writeHeldPickupKey(storeKey, attempt);
       else clearHeldPickupKey(storeKey);

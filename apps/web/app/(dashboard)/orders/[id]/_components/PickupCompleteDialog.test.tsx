@@ -1625,26 +1625,37 @@ describe("PickupHandOverDialog: the invoice email is asked for (W-3600)", () => 
     ["Picked up", {}],
     ["Hand over", { order: { counterSale: false } }],
     ["Complete", { complete: true }],
-  ])("B4 %s sends the tick's answer: true as it opens, false once unticked", async (name, door) => {
+  ])("B4 %s sends the tick's answer: false as it opens, true once ticked", async (name, door) => {
     post.mockRejectedValueOnce(new Error("Network Error"));
     await open(door);
-    expect(tick()).toBeChecked();
+    expect(tick()).not.toBeChecked();
     press(name);
     await screen.findByRole("alert");
     fireEvent.click(tick());
     press(name);
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect([sent(0), sent(1)]).toEqual([true, false]);
+    expect([sent(0), sent(1)]).toEqual([false, true]);
+  });
+
+  it("ticked for one order: the window opens off again, for that order or another", async () => {
+    await open();
+    fireEvent.click(tick());
+    press();
+    await screen.findByTestId("pickup-outcome");
+    cleanup();
+    await open({ order: { id: "o2" } });
+    expect(tick()).not.toBeChecked();
   });
 
   it.each([
     ["B5 a walk-in", { isWalkIn: true }],
     ["a customer without an address", { email: "" }],
     ["a customer with only a placeholder address", { email: "c1@placeholder.local" }],
+    ["no address, completed at the counter", { email: "", complete: true }],
   ])("%s: no tick, and the request leaves the answer out", async (_who, customer) => {
     await open(customer);
     expect(screen.queryByRole("checkbox", { name: TICK })).toBeNull();
-    press();
+    press("complete" in customer ? "Complete" : "Picked up");
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect("emailInvoice" in post.mock.calls[0][1]).toBe(false);
   });
@@ -1660,49 +1671,74 @@ describe("PickupHandOverDialog: the invoice email is asked for (W-3600)", () => 
     expect((await screen.findByTestId("pickup-outcome")).textContent).toBe(line);
   });
 
-  it("B8 unticked, the payment not recorded, Retry: the same answer goes along", async () => {
-    post.mockResolvedValueOnce(result({ paymentRecorded: false, paymentErrorCode: "X", paid: 0 }));
-    await open();
-    fireEvent.click(tick());
-    press();
-    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect([sent(0), sent(1)]).toEqual([false, false]);
-  });
+  it.each([false, true])(
+    "B8 ticked %s, the payment not recorded, Retry: the same answer goes along",
+    async (ticked) => {
+      post.mockResolvedValueOnce(
+        result({ paymentRecorded: false, paymentErrorCode: "X", paid: 0 }),
+      );
+      await open();
+      if (ticked) fireEvent.click(tick());
+      press();
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect([sent(0), sent(1)]).toEqual([ticked, ticked]);
+    },
+  );
 
-  it("unticked: every retry of the sale says no, after a reload and when the address is gone", async () => {
+  it.each([false, true])(
+    "ticked %s: every retry of the sale keeps it, after a reload and when the address is gone",
+    async (ticked) => {
+      const choose = () => ticked && fireEvent.click(tick());
+      post.mockRejectedValueOnce(new Error("Network Error"));
+      await open();
+      choose();
+      press();
+      await screen.findByRole("alert");
+      cleanup(); // a reload: only the browser's own storage is left
+      post.mockResolvedValueOnce(
+        result({ paymentRecorded: false, paymentErrorCode: "X", paid: 0 }),
+      );
+      await open();
+      expect((tick() as HTMLInputElement).checked).toBe(ticked);
+      press();
+      await screen.findByRole("button", { name: "Retry" });
+      cleanup();
+      post.mockRejectedValueOnce(new Error("Network Error"));
+      await open();
+      choose();
+      press();
+      await screen.findByRole("alert");
+      cleanup();
+      post.mockRejectedValueOnce(new Error("Network Error"));
+      await open({ email: "" });
+      press();
+      await screen.findByRole("alert");
+      press(); // the answer is still held after a lost answer without the tick
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(5));
+      // a ticked answer without an address is left out: the server then emails only if there is one again
+      const gone = ticked ? undefined : false;
+      expect([0, 1, 2, 3, 4].map(sent)).toEqual([ticked, ticked, ticked, gone, gone]);
+    },
+  );
+
+  it("no address, the answer lost: the retry still leaves the answer out", async () => {
     post.mockRejectedValueOnce(new Error("Network Error"));
-    await open();
-    fireEvent.click(tick());
-    press();
-    await screen.findByRole("alert");
-    cleanup(); // a reload: only the browser's own storage is left
-    post.mockResolvedValueOnce(result({ paymentRecorded: false, paymentErrorCode: "X", paid: 0 }));
-    await open();
-    expect(tick()).not.toBeChecked();
-    press();
-    await screen.findByRole("button", { name: "Retry" });
-    cleanup();
-    post.mockRejectedValueOnce(new Error("Network Error"));
-    await open();
-    fireEvent.click(tick());
-    press();
-    await screen.findByRole("alert");
-    cleanup();
     await open({ email: "" });
     press();
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(4));
-    expect([sent(0), sent(1), sent(2), sent(3)]).toEqual([false, false, false, false]);
+    await screen.findByRole("alert");
+    press();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls.map((c) => "emailInvoice" in c[1])).toEqual([false, false]);
   });
 
   it.each([
     ["Picked up", {}, "Picked up and paid."],
     ["Complete", { complete: true }, "Completed at counter."],
   ])(
-    "%s, turned off, no emailOutcome in the answer: not a word about email",
+    "%s, left off, no emailOutcome in the answer: not a word about email",
     async (name, door, line) => {
       await open(door);
-      fireEvent.click(tick());
       press(name);
       expect((await screen.findByTestId("pickup-outcome")).textContent).toBe(line);
     },
@@ -1718,6 +1754,6 @@ describe("PickupHandOverDialog: the invoice email is asked for (W-3600)", () => 
     fireEvent.click(tick());
     fireEvent.click(confirmRun);
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post.mock.calls[1][1]).toMatchObject({ takeOffRun: true, emailInvoice: false });
+    expect(post.mock.calls[1][1]).toMatchObject({ takeOffRun: true, emailInvoice: true });
   });
 });
