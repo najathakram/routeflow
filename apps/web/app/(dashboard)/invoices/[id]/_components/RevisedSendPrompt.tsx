@@ -34,7 +34,7 @@ export function RevisedSendPrompt({
   ccFailed?: boolean;
   onCcRetry?: () => void;
 }) {
-  const [asking, setAsking] = React.useState(false);
+  const [asking, setAsking] = React.useState<typeof onSend | null>(null); // W-3455: the send as the dialog opened
   if (!show) return null;
   const cc = ccShownFor(ccRecipients, to);
   return (
@@ -53,7 +53,7 @@ export function RevisedSendPrompt({
       </Button>
       <Button
         size="sm"
-        onClick={() => (cc.length > 0 ? setAsking(true) : onSend())}
+        onClick={() => (cc.length > 0 ? setAsking(() => onSend) : onSend())}
         loading={sending}
         disabled={sending || ccPending || ccFailed}
       >
@@ -61,11 +61,11 @@ export function RevisedSendPrompt({
       </Button>
       {cc.length > 0 && (
         <SendInvoiceDialog
-          open={asking}
-          onClose={() => setAsking(false)}
+          open={asking !== null}
+          onClose={() => setAsking(null)}
           onSend={(ccRemove) => {
-            setAsking(false);
-            onSend(ccRemove);
+            setAsking(null);
+            asking?.(ccRemove);
           }}
           title="Email updated invoice"
           intro={

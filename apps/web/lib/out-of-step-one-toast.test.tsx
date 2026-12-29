@@ -52,11 +52,11 @@ describe("B1659: an out-of-step refusal is one message on send and on pickup", (
   });
 
   it.each([
-    ["useSendInvoice", () => useSendInvoice({ localErrorToast: isSendOutOfStep }), "inv-1"],
+    ["useSendInvoice", () => useSendInvoice({ localErrorToast: isSendOutOfStep }), { id: "inv-1" }],
     [
       "useSendInvoiceEmail",
       () => useSendInvoiceEmail({ localErrorToast: isSendOutOfStep }),
-      { id: "inv-1" },
+      { shown: { id: "inv-1" } },
     ],
   ] as const)(
     "%s: the generic toast stays quiet for the refusal, loud for anything else",
