@@ -30,15 +30,17 @@ export async function withBillDates(
 
 /** `since`: when these goods were first recorded. */
 type Told = StoryRow & { quantity: Prisma.Decimal; since: number; gone: boolean };
-/** `was`: what a piece counted as, in its own day's terms, `factor` times what its row says. `olds`: what it replaced. */
+/** `was`: what a piece counted as, in its own day's terms, `factor` times what its row says. */
 type Receipt = {
+  pieces: Prisma.Decimal;
   was: Prisma.Decimal;
   factor: number;
   row: StoryRow;
   told: Told[];
-  olds: Receipt[];
-  /** Its cost could be for a piece or for the box, and no row says which. */
-  unsure: boolean;
+  /** Its price was changed on a draft whose goods had counted at another unit than the line's. */
+  changed: boolean;
+  /** What a piece of it counts as today, unless a typed cost holds. */
+  piece: Prisma.Decimal;
 };
 
 const { PURCHASE, ADJUSTMENT, COST_BASIS, LANDED_COST } = MovementType;
@@ -54,27 +56,37 @@ const isClosing = (m: StoryRow) =>
 const sameBill = (x: StoryRow, y: StoryRow) => x.reference === y.reference && x.notes === y.notes;
 const isCosted = (m: StoryRow) =>
   (m.type === PURCHASE || m.type === ADJUSTMENT) && m.unitCost != null && Number(m.quantity) > 0;
+const isReceipt = (m: StoryRow) => m.type === PURCHASE && isCosted(m);
+/** The receipt this row takes back. */
+const takenBack = (m: StoryRow) =>
+  (m.type === PURCHASE && billReversalTargetId(m.notes)) || poReversalOf(m);
 
 /**
  * W-3458: the average a product's own receipts give, read in date order and in today's pieces, as if the box size had been
- * known from the first day. `rows` in accounting order. What this reading can't explain, or where no row says what a typed
- * cost was for, is read as before (`unsure`), never guessed or refused.
+ * known from the first day. `rows` in accounting order. What this reading can't explain is read as before, never refused.
+ * `check` is for the list of costs that change: "set" for a Set cost read as the unit put right, and a piece's cost for
+ * each price that was changed on a bill back in draft.
  */
 export function foldStory(
   rows: readonly StoryRow[],
   intros: readonly PackIntroRow[],
   opts: Parameters<typeof foldLedger>[1],
 ) {
-  const today = foldLedger(rows, opts);
-  if (opts.isStandard) return { ...today, unsure: false };
-  const readable = intros.every((i) => Number.isInteger(i.to) && Number(i.to) > 1);
-  const story = readable && tellStory(rows, intros);
-  const told = story ? foldLedger(story, opts) : today;
-  const fits = story && told.stock.eq(today.stock) && told.unplaceableAtStock == null;
-  return { ...(fits ? told : today), unsure: !fits };
+  const today = { ...foldLedger(rows, opts), check: [] as string[] };
+  if (opts.isStandard || !intros.every((i) => Number.isInteger(i.to) && Number(i.to) > 1))
+    return today;
+  const read = (fix: boolean) => {
+    const { story, check } = tellStory(rows, intros, fix);
+    return { ...foldLedger(story, opts), check };
+  };
+  // A Set cost that is exactly what the other cost answer gives put the unit right, or is a new price. Where today's
+  // figure fits the new price, it stays.
+  const price = read(false);
+  const told = same(price.avg, today.avg) ? price : read(true);
+  return told.stock.eq(today.stock) && told.unplaceableAtStock == null ? told : today;
 }
 
-function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[]): FoldRow[] | null {
+function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fix: boolean) {
   const places = new Map(all.map((m, i) => [m.id, i]));
   const byPlace = (x: StoryRow, y: StoryRow) => places.get(x.id)! - places.get(y.id)!;
   const rows = all.filter((m) => !isReplayCorrection(m));
@@ -101,23 +113,24 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[]): F
     return { at: Math.min(i.at.getTime(), ...own.map(at)), size, pack, cost, row };
   });
 
-  let unsure = false; // of the last `tell`
+  let check: string[] = []; // of the last `tell`
   const typed = new Set<StoryRow>(); // restated costs the rows don't explain: they count as typed
-  const isTyped = (m: StoryRow) => m.type === COST_BASIS && (!restated.has(m) || typed.has(m));
   const tell = (known: StoryRow[], given: Answer[]): Told[] => {
     const since = (t: number, k: "pack" | "cost") =>
       given.reduce((f, a) => (a.at > t ? f * a[k] : f), 1);
     const receipts = new Map<string, Receipt>();
     const back: { of: Receipt; quantity: Prisma.Decimal; since: number; at: Date }[] = [];
-    const replaced = new Set<Receipt>();
+    // How often the row's bill was taken back before it, and the lines of its product that came with it.
+    const stay = (m: StoryRow) =>
+      known.filter((x) => x.reference === m.reference && at(x) < at(m) && takenBack(x)).length;
+    const withIt = (m: StoryRow) =>
+      known.filter((x) => isReceipt(x) && sameBill(x, m) && stay(x) === stay(m));
     const out: Told[] = [];
     let stock = dec(0);
     for (const m of known) {
       if (restated.has(m) && !typed.has(m)) continue;
-      const id = (m.type === PURCHASE && billReversalTargetId(m.notes)) || poReversalOf(m);
-      const undone = receipts.get(id || "");
+      const undone = receipts.get(takenBack(m) || "");
       if (undone && !undone.told[0].gone && dec(undone.row.quantity).add(m.quantity).isZero()) {
-        undone.olds.forEach((r) => replaced.add(r));
         for (const t of undone.told) {
           t.gone = true;
           stock = stock.sub(t.quantity);
@@ -130,54 +143,51 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[]): F
       const scaled = (n: FoldRow["unitCost"]) => (n == null ? null : dec(n).div(cost));
       const row = { ...m, quantity, since: at(m), gone: false, unitCost: scaled(m.unitCost) };
       const told: Told[] = [];
-      if (m.type === PURCHASE && isCosted(m)) {
+      if (isReceipt(m)) {
         // Goods that come back are the goods that left, and their cost counts in the terms it was first answered in.
         const came = back.filter((g) => sameBill(g.of.row, m) && +g.at >= +(m.billMadeAt ?? 0));
-        const last = [...new Set(came.map((g) => g.of))].filter((of) => !replaced.has(of));
-        const olds = last.map((of) => {
-          const k = since(at(of.row), "cost") / cost;
-          const pack = since(at(of.row), "pack") / since(at(m), "pack");
-          const [was, factor] = [of.was.div(k), (of.factor * pack) / k];
-          return { ...of, was, factor, price: costDecimal(was.div(factor)) };
-        });
-        // Did the bill come back as it left: each line at a price it had, and not more pieces at one of several prices?
-        // Any other price is new, and no row says its unit. No row tells the lines of a product apart either, so one new
-        // price is enough for all of them.
-        const backs = known.filter((x) => Number(x.quantity) < 0 && x.reference === m.reference);
-        const turn = (x: StoryRow) => backs.filter((b) => at(b) < at(x)).length;
-        const lines = (olds.length ? known : []).filter(
-          (x) =>
-            x.type === PURCHASE &&
-            isCosted(x) &&
-            sameBill(x, m) &&
-            x.reasonNote !== COST_AS_TYPED_NOTE &&
-            turn(x) === turn(m),
-        );
-        const pieces = (of: StoryRow[]) =>
-          of.reduce((n, x) => n.add(dec(x.quantity).mul(since(at(x), "pack"))), dec(0));
-        const changed = lines.some((x) => {
-          const had = olds.filter((o) => o.price.eq(x.unitCost!));
-          const has = lines.filter((y) => dec(y.unitCost!).eq(x.unitCost!));
-          const more = pieces(has).gt(pieces(had.map((o) => o.row)));
-          return !had.length || (more && had.length < olds.length);
-        });
-        const own = olds.filter((o) => o.price.eq(m.unitCost!));
-        let read = { was: dec(m.unitCost!), factor: 1, unsure: false };
-        if (m.reasonNote !== COST_AS_TYPED_NOTE && olds.some((o) => o.factor !== 1 || o.unsure))
-          read =
-            !changed && own.every((o) => o.was.eq(own[0].was)) ? own[0] : { ...read, unsure: true };
-        row.unitCost = read.was.div(cost);
+        const went = [...new Set(came.map((g) => g.of))];
+        const olds = went
+          .filter((of) => stay(of.row) === stay(went[went.length - 1].row))
+          .map((of) => {
+            const k = since(at(of.row), "cost") / cost;
+            const pack = since(at(of.row), "pack") / since(at(m), "pack");
+            return { ...of, was: of.was.div(k), factor: (of.factor * pack) / k };
+          });
+        // A price left as the bill last went out counts as it did then; a changed one at the bill's own money. More lines
+        // at this price than left at it: another line has it now, and the one with the old quantity is the old one.
+        const pieces = (x: StoryRow) => dec(x.quantity).mul(since(at(x), "pack"));
+        const sum = (of: Prisma.Decimal[]) => of.reduce((n, x) => n.add(x), dec(0));
+        const last = olds.filter((o) => costDecimal(o.was.div(o.factor)).eq(m.unitCost!));
+        const now = last.length ? withIt(m).filter((x) => dec(x.unitCost!).eq(m.unitCost!)) : [];
+        const alike = last.filter((o) => o.pieces.eq(quantity));
+        const equal = now.filter((x) => pieces(x).eq(quantity));
+        const place = (x: StoryRow) => withIt(x).indexOf(x);
+        const there = alike.map((o) => place(o.row));
+        const here = equal.map(place);
+        const old =
+          alike[there.indexOf(place(m))] ||
+          alike.filter((_, i) => !here.includes(there[i]))[
+            equal.filter((_, i) => !there.includes(here[i])).indexOf(m)
+          ] ||
+          (now.length <= last.length || sum(now.map(pieces)).lte(sum(last.map((o) => o.pieces)))
+            ? last[0]
+            : undefined);
+        const stated = m.reasonNote === COST_AS_TYPED_NOTE;
+        const { was, factor, changed } = (!stated && old) || {
+          was: dec(m.unitCost!),
+          factor: 1,
+          changed: !stated && olds.some((o) => o.factor !== 1 || o.changed),
+        };
+        const piece = was.div(cost);
+        row.unitCost = piece;
         for (const g of typed.size === 0 || stock.lte(0) ? came : []) {
           const taken = Prisma.Decimal.min(row.quantity, g.quantity);
           g.quantity = g.quantity.sub(taken);
           row.quantity = row.quantity.sub(taken);
-          // A new price with a date after a typed cost is newer than that cost.
-          const newer =
-            changed && known.some((s) => isTyped(s) && at(s) > g.since && byPlace(s, m) < 0);
-          if (taken.gt(0)) told.push({ ...row, quantity: taken, since: newer ? at(m) : g.since });
+          if (taken.gt(0)) told.push({ ...row, quantity: taken, since: g.since });
         }
-        const { was, factor, unsure } = read;
-        receipts.set(m.id, { was, factor, unsure, row: m, told, olds: last });
+        receipts.set(m.id, { was, factor, changed, piece, pieces: quantity, row: m, told });
       } else if (m.type === ADJUSTMENT && Number(m.unitCost ?? 1) === 0 && quantity.gt(0)) {
         // W-2014: a $0 row that left the average as the row before it had it knew no cost.
         const before = all[places.get(m.id)! - 1]?.avgCostAfter;
@@ -189,35 +199,39 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[]): F
       out.push(...told);
     }
     out.sort(byPlace);
-    unsure = [...receipts.values()].some((r) => r.unsure && !r.told[0].gone);
 
     // A receipt taken back never happened. While nothing else gives a cost, its own is remembered, as `costing.ts` does.
     const first = out.findIndex((m) => !m.gone && (m.type === COST_BASIS || isCosted(m)));
     const kept = out.flatMap((m, i) =>
       !m.gone ? [m] : first < 0 || i < first ? [m, { ...m, quantity: m.quantity.neg() }] : [],
     );
-    // A typed cost holds for the goods that were there, whatever date they come back with. Goods first recorded after it
-    // and dated before it go on top of it.
-    const sets = kept.filter((m) => m.type === COST_BASIS);
-    const [under, over] = [new Map<Told, Told[]>(), new Map<Told, Told[]>()];
-    const move = (to: typeof under, set: Told | undefined, m: Told) =>
-      !set || !to.set(set, [...(to.get(set) ?? []), m]);
+    // Goods a cost was typed on keep it when their bill comes back with a later date. Goods first recorded after a typed
+    // cost and dated before it go on top of it.
+    const sets = kept.filter((s) => s.type === COST_BASIS);
+    const late = new Map<Told, Told[]>(sets.map((s) => [s, []]));
+    for (const m of kept)
+      if (!m.gone && isReceipt(m))
+        m.unitCost =
+          sets.filter((s) => at(s) > m.since && byPlace(s, m) < 0).pop()?.unitCost ?? m.unitCost;
+    check = [...receipts.values()].flatMap(({ changed, piece, told: [t] }) =>
+      changed && !t.gone && t.unitCost === piece ? [costDecimal(piece).toString()] : [],
+    );
     const rest = kept.filter((m) => {
       if (m.gone || !(m.type === LANDED_COST ? Number(m.costValue) > 0 : isCosted(m))) return true;
-      const held = sets.find((s) => at(s) > m.since && byPlace(s, m) < 0);
-      const late = sets.filter((s) => at(s) < m.since && byPlace(s, m) > 0).pop();
-      return held ? move(under, held, m) : move(over, late, m);
+      const set = sets.filter((s) => at(s) < m.since && byPlace(s, m) > 0).pop();
+      return !(set && late.get(set)!.push(m));
     });
-    return rest.flatMap((m) => [...(under.get(m) ?? []), m, ...(over.get(m) ?? [])]);
+    return rest.flatMap((m) => [m, ...(late.get(m) ?? [])]);
   };
 
   // Oldest first. An answer whose cost the rows before it don't give stands on a cost typed without a row: it counts as
-  // typed. A typed cost that only the other cost answer would have given may correct that answer or be a new price.
+  // typed. One that only the other cost answer would have given corrects that answer, with `fix`.
+  const fixes = new Set<StoryRow>();
   for (const m of rows) {
     if (m.type !== COST_BASIS || m.unitCost == null || isClosing(m)) continue;
     const own = answers.find((a) => a.row === m);
     if (restated.has(m) && !own) continue;
-    const known = rows.filter((x) => at(x) < (own?.at ?? at(m)));
+    const known = rows.filter((x) => at(x) < (own?.at ?? at(m)) && !fixes.has(x));
     const given = answers.filter((a) => a.at < at(m) && a !== own);
     if (own) {
       const before = average([...known].sort(byPlace))?.div(own.cost);
@@ -229,9 +243,15 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[]): F
     const now = average(tell(known, given));
     const last = given.pop() ?? answers[0];
     const other = last && { ...last, cost: last.cost === 1 ? last.size : 1 };
-    if (!other || typedAs(now, m.unitCost)) continue;
-    if (typedAs(average(tell(known, [...given, other])), m.unitCost)) return null;
+    if (!fix || !other || typed.size > 0 || typedAs(now, m.unitCost)) continue;
+    const avg = average(tell(known, [...given, other]));
+    if (!avg?.gt(0) || !typedAs(avg, m.unitCost)) continue;
+    fixes.add(m);
+    last.cost = other.cost;
   }
-  const story = tell(rows, answers);
-  return unsure ? null : story;
+  const story: FoldRow[] = tell(
+    rows.filter((m) => !fixes.has(m)),
+    answers,
+  );
+  return { story, check: [...check, ...(fixes.size ? ["set"] : [])] };
 }

@@ -1,9 +1,4 @@
-import {
-  billLineLocked,
-  billLinePieceView,
-  billLineUnit,
-  nearestPieceCost,
-} from "./bill-line-unit";
+import { billLineLocked, billLinePieceView, billLineUnit } from "./bill-line-unit";
 import { linePack } from "./pricing";
 
 describe("billLineUnit (SA-1207 S2b spec 4)", () => {
@@ -86,26 +81,5 @@ describe("billLinePieceView (W-2213 P1)", () => {
     expect(
       billLinePieceView({ qty: "2", unitCost: "33.335", packSize: 7, unitLabel: "7 Pieces" }),
     ).toMatchObject({ kind: "lot", factor: 7, pieces: 14, pieceCost: 4.7621, lineTotal: 66.67 });
-  });
-});
-
-describe("nearestPieceCost (W-3458): a line that comes back from draft counts by its nearest honest reading", () => {
-  // A box of 5 that counted as 10.00 a piece; its row, at the bill's own money, says 2.00.
-  const ten = [{ was: 10, factor: 5 }];
-  it.each([
-    [2, ten, 10, 5],
-    [2.1, ten, 10.5, 5],
-    [2.2, ten, 11, 5],
-    [10, ten, 10, 1], // 50 typed for the box
-    [11, ten, 11, 1],
-    [2.4, [...ten, { was: 12, factor: 5 }], 12, 5], // two lines of one product
-    [0.0833, [{ was: 1, factor: 12 }], 1, 12], // left as it was: the exact figure, not 0.9996
-    [2, [{ was: 0, factor: 5 }], 2, 1], // it was free: nothing to compare with
-    [0, ten, 0, 1],
-    [2, [], 2, 1],
-  ])("%d a piece on the bill, against %j, counts as %d", (typed, olds, cost, factor) => {
-    const read = nearestPieceCost(typed, olds);
-    expect(read.cost).toBeCloseTo(cost, 10);
-    expect(read.factor).toBe(factor);
   });
 });

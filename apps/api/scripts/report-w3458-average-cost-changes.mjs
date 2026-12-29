@@ -6,9 +6,10 @@
  * voided, put back or received late, or Recalculate), as one correction dated that day. The owner sees this list first.
  *
  * It uses the compiled reading itself, not a copy: `npm run build -w apps/api` first (an older build is refused). It mirrors
- * `replayProduct`: STANDARD products are left out, and a difference under 0.0001 is none. Two kinds of product are counted
- * too: one whose records don't explain its count (left as it is), and one with a typed cost no row says the unit of ("can't
- * tell": worked out as before this release; it is listed when that alone would change it).
+ * `replayProduct`: STANDARD products are left out, and a difference under 0.0001 is none. A product whose records
+ * don't explain its count is left as it is, and counted. Two marks say where the records can't show what a person meant:
+ * a price changed on a bill that went back to draft (if they meant a piece, the bill itself needs the case price), and a
+ * Set cost read as the unit put right.
  *
  * NEVER RUN FROM AN IMPLEMENTATION SESSION. It runs against production only with the owner's yes:
  *
@@ -58,6 +59,14 @@ const ANSWERS = `SELECT "entityId", id, "createdAt" AT TIME ZONE 'UTC' AS at, me
   FROM "AuditLog" WHERE "entityType" = 'Product' AND action = 'product.pack_introduced' AND "entityId" = ANY($1)
  ORDER BY "createdAt"`;
 
+/** `foldStory`'s `check`, in words. */
+const mark = (check) => {
+  if (check === "set") return "Set cost read as the unit put right";
+  const cost = Number(check);
+  const money = cost.toFixed(roundMoney(cost) === cost ? 2 : 4);
+  return `Price changed on a bill that went back to draft: counts as $${money} a piece`;
+};
+
 /** One product: its average now and what the next recalculation gives; null when nothing would change. */
 function compare(product, next) {
   if (next.unplaceableAtStock != null || next.avg == null || !next.hasCostfulHistory) return null;
@@ -73,7 +82,7 @@ function compare(product, next) {
       avg,
     },
     stockValueChange: roundMoney(Number(product.stock) * (avg - (now ?? 0))),
-    cantTell: next.unsure,
+    marks: next.check.map(mark).join("; "),
   };
 }
 
@@ -89,7 +98,7 @@ async function main() {
   const { Client } = require("pg");
   const client = new Client({ connectionString });
   const changes = [];
-  let [read, gaps, cantTell] = [0, 0, 0];
+  let [read, gaps, marked] = [0, 0, 0];
   try {
     await client.connect();
     await client.query("SET default_transaction_read_only = on");
@@ -114,19 +123,19 @@ async function main() {
           gaps += 1;
           continue;
         }
-        if (next.unsure) cantTell += 1;
         const change = compare(p, next);
         if (change) changes.push(change);
+        if (change?.marks) marked += 1;
       }
     }
   } finally {
     await client.end().catch(() => {});
   }
   changes.sort((x, y) => Math.abs(y.stockValueChange) - Math.abs(x.stockValueChange));
+  console.log(`${changes.length} of ${read} products would change.`);
+  console.log(`${marked} of them carry a mark: ask what the person meant.`);
+  console.log(`${gaps} are left as they are: their records don't explain their count.`);
   console.table(changes);
-  console.log(
-    `${changes.length} of ${read} products would change. ${gaps} are left as they are, because their records don't explain their count. For ${cantTell} the records can't tell what a typed cost was for: worked out as before this release.`,
-  );
 }
 
 main().catch((e) => {

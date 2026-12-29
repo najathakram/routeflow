@@ -707,13 +707,13 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         await voidIt(w, second.id);
       }],
       // The numbers are the cases of the decision (section 5). 9: master 500@11.1 with a later date, 500@20 with its own.
-      ["9 back to draft, 10 corrected to 11, received again", ["500@11.5"], async (w) => {
+      ["9 back to draft, 10 corrected to 11, received again", ["500@7.1"], async (w) => {
         const [first] = await boxed(w);
         await putBack(w, first.id);
         await edit(w, first.id, { unitCost: 11 });
         await receiveAgain(w, first.id);
       }],
-      ["9 the same with today's date", ["500@11.5"], async (w) => {
+      ["9 the same with today's date", ["500@7.1"], async (w) => {
         const [first] = await boxed(w);
         await putBack(w, first.id);
         await edit(w, first.id, { unitCost: 11 });
@@ -721,7 +721,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         await receiveAgain(w, first.id);
       }],
       // Master 500@11.05.
-      ["10 corrected to 10.50, today's date", ["500@11.25"], async (w) => {
+      ["10 corrected to 10.50, today's date", ["500@7.05"], async (w) => {
         const [first] = await boxed(w);
         await putBack(w, first.id);
         await edit(w, first.id, { unitCost: 10.5 });
@@ -729,7 +729,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         await receiveAgain(w, first.id);
       }],
       // Master 500@11.7778.
-      ["11 a small dear bill corrected from 20 to 21", ["500@11.1"], async (w) => {
+      ["11 a small dear bill corrected from 20 to 21", ["500@9.42"], async (w) => {
         const [, small] = await two(w, [90, 10], [10, 20]);
         await say(w, "box", "piece");
         await putBack(w, small.id);
@@ -815,6 +815,14 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         await expect(inTenant(w, () => bills.delete(second.id, w.userId))).rejects.toThrow();
         expect((await receivedBill(w, 250, 2.5)).billNumber).not.toBe(second.billNumber);
       }],
+      // Master 50@6: a typed cost was lost when its bill came back with today's date.
+      ["Set cost 10 on 50 at 6, back and again today", ["50@10"], async (w) => {
+        const only = await receivedBill(w, 50, 6);
+        await setCost(w, 10);
+        await putBack(w, only.id);
+        await redate(only.id, null);
+        await receiveAgain(w, only.id);
+      }],
       ["Set cost at the average, then Boxes and A box, back and again today", ["250@2"], async (w) => {
         const only = await receivedBill(w, 50, 10);
         await setCost(w, 10);
@@ -856,7 +864,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
 
     it.each([
       [undefined, 2, 500, 10],
-      [11, 2.2, 550, 11],
+      [11, 2.2, 550, 2.2],
     ] as const)(
       "a regulated product, put back and received again (typed: %s): the row keeps the bill's own %d, its month $%d",
       async (typed, own, value, average_) => {
@@ -900,7 +908,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
 
       expect(await month()).toEqual(closed);
       expect((await purchases(w)).at(-1)).toMatchObject({ n: 250, cost: 2.2 });
-      expect([await stock(w), await average(w)]).toEqual([500, 11.5]);
+      expect([await stock(w), await average(w)]).toEqual([500, 7.1]);
     });
 
     it("freight on the product, a bill put back and received again: saved, and the freight stays in the average", async () => {

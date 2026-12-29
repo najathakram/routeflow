@@ -656,6 +656,8 @@ interface EditLineItemRow extends CaseRow {
   packSize: string;
   /** Typed by the operator, or loaded from the saved bill: a re-pick keeps the cost and pack. */
   touched?: boolean;
+  /** Price and case size as saved: a changed one says what it comes to (CaseCostHint). */
+  was?: { unitCost: string; packSize: string };
   /** The 2x box-price rule left the case cost blank (CaseCostHint). */
   suspectCost?: boolean;
   /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
@@ -723,6 +725,8 @@ function EditLineItems({
 
   const remove = (i: number) => onChange((prev) => prev.filter((_, idx) => idx !== i));
   const add = () => onChange((prev) => [...prev, emptyRow()]);
+  const boxOf = (row: EditLineItemRow) =>
+    lineProducts.find((p) => p.id === row.productId)?.unitsPerBox;
 
   return (
     <div className="space-y-2">
@@ -807,13 +811,13 @@ function EditLineItems({
               // MONEY_INVARIANT check catches a bill that nets negative overall.
               step="0.0001"
               value={row.unitCost}
-              {...caseCostHintProps(row, i)}
+              {...caseCostHintProps(row, i, undefined, boxOf(row))}
               onChange={(e) =>
                 update(i, { unitCost: e.target.value, touched: true, costTyped: true })
               }
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
-            <CaseCostHint row={row} i={i} />
+            <CaseCostHint row={row} i={i} box={boxOf(row)} />
             {costRequired && costMissing(row) && (
               <p role="alert" className="mt-1 text-xs text-danger">
                 Cost is required.
@@ -998,6 +1002,7 @@ export default function VendorBillDetailPage() {
         packSize: savedPackBox(item),
         sku: item.sku ?? null,
         lineTotal: item.lineTotal != null ? Number(item.lineTotal) : null,
+        was: { unitCost: String(item.unitCost), packSize: savedPackBox(item) },
       })),
     );
     setCostRequired(false);
