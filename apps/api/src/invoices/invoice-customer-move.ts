@@ -290,7 +290,7 @@ export const isOnTheRoad = (o: MoveOrderFacts): boolean =>
   o.status !== "REFUSED";
 
 /**
- * The admission set for a New-sale (office, delivered, single-invoice) order: the invoice moves with its order only when
+ * The admission set for a New-sale (office, single-invoice) order, delivered or not (W-3620): the invoice moves with its order only when
  * ALL of these hold. Returns the FIRST rule that fails (the screen words its next step by it), or null when the order is
  * admitted; anything else is `ORDER_LINKED`. The buyer-portal test is the one predicate the line-author channel uses
  * (`creationChannelOf`): a legacy row with `sourceRecorded` false is not the portal. The names are pinned to the shared
@@ -300,9 +300,11 @@ export function orderRefusalDetail(
   o: MoveOrderFacts,
   targetExempt: boolean,
 ): InvoiceCustomerMoveOrderDetail | null {
-  if (o.status !== "DELIVERED") return "ORDER_STATUS";
-  if (o.otherLiveInvoices !== 0) return "OTHER_INVOICE";
   const routed = o.routeRunId != null || o.routeRunStopId != null;
+  // W-3620 PR 1: an undelivered order moves too, unless a run already holds it or part of it was delivered.
+  if (o.status !== "DELIVERED" && (routed || o.status === "PARTIALLY_DELIVERED"))
+    return "ORDER_STATUS";
+  if (o.otherLiveInvoices !== 0) return "OTHER_INVOICE";
   if (routed) {
     // W-1913 PR-B: a delivered order on a finished stop of a finished run moves with its stop; no stop facts = ROUTE.
     if (!o.stop || o.routeRunStopId == null) return "ROUTE";
@@ -1130,7 +1132,11 @@ export class InvoiceCustomerMove {
       if (now.inv.orderId) {
         await tx.order.update({
           where: { id: now.inv.orderId },
-          data: { customerId: now.targetId },
+          data: {
+            customerId: now.targetId,
+            // W-3620: else the new customer's next order is added to this one, and Undo can't part them.
+            ...(now.facts.order?.status !== "DELIVERED" ? { skipAutoMerge: true } : {}),
+          },
         });
       }
       await this.moveStop(tx, tenantId, now, dto, user, fromCustomerId);

@@ -580,6 +580,22 @@ export async function sendLockedByOrder(
   );
 }
 
+/**
+ * W-3620: this DRAFT was issued before and taken back (a customer move, Revert, Reopen), so the pre-delivery lock never
+ * stops it from going out again. The row is written in the same transaction as the return to draft.
+ */
+async function issuedBefore(db: any, invoiceId: string): Promise<boolean> {
+  const back = await db.auditLog.findFirst({
+    where: {
+      entityType: "invoice",
+      entityId: invoiceId,
+      action: { in: ["invoice.reverted-to-draft", "invoice.reopened"] },
+    },
+    select: { id: true },
+  });
+  return back != null;
+}
+
 /** `sendEmail`'s guard: the per-invoice throttle around the whole delivery. */
 export async function guardedEmail<T>(
   prisma: PrismaLike,
@@ -608,7 +624,9 @@ export async function sendFieldsFor(
   order: { status?: unknown; fulfillPath?: unknown } | null | undefined,
 ): Promise<{ sendState: InvoiceSendState; sendLocked: { reason: "SENDS_AFTER_DELIVERY" } | null }> {
   const tenantId = prisma.getTenantId();
-  const locked = await sendLockedByOrder({ featureConfig, tenantId }, inv, order);
+  const locked =
+    (await sendLockedByOrder({ featureConfig, tenantId }, inv, order)) &&
+    !(await issuedBefore(prisma.forTenant(), inv.id));
   return {
     sendState: await readSendState(prisma, featureConfig, inv),
     sendLocked: locked ? { reason: "SENDS_AFTER_DELIVERY" } : null,
@@ -645,13 +663,18 @@ export function headerOnlyPart<T extends object>(dto: T): Partial<T> {
 
 /**
  * The refusal behind `sendLocked`: an order-linked DRAFT that mirrors an un-delivered order cannot be sent, and takes
- * only a header-only edit (400 otherwise). `allowPreDelivery` is the narrow WP-D1 escape hatch for the deposit-collect-at-order issuance only.
+ * only a header-only edit (400 otherwise). `sending`: this is a send, which `issuedBefore` lets through. `allowPreDelivery` is the narrow WP-D1 escape hatch for the deposit-collect-at-order issuance only.
  */
 export async function assertOrderInvoiceUnlockedFor(
   prisma: PrismaLike,
   featureConfig: any,
-  inv: { orderId: string | null; status: InvoiceStatus; deliveryBatchId: string | null },
-  opts?: { allowPreDelivery?: boolean; headerOnly?: boolean },
+  inv: {
+    id: string;
+    orderId: string | null;
+    status: InvoiceStatus;
+    deliveryBatchId: string | null;
+  },
+  opts?: { allowPreDelivery?: boolean; headerOnly?: boolean; sending?: boolean },
 ): Promise<void> {
   if (!inv.orderId || inv.status !== InvoiceStatus.DRAFT || inv.deliveryBatchId != null) return;
   if (opts?.allowPreDelivery) return;
@@ -664,7 +687,8 @@ export async function assertOrderInvoiceUnlockedFor(
   });
   if (
     order &&
-    (await sendLockedByOrder({ featureConfig, tenantId: prisma.getTenantId() }, inv, order))
+    (await sendLockedByOrder({ featureConfig, tenantId: prisma.getTenantId() }, inv, order)) &&
+    !(opts?.sending && (await issuedBefore(prisma.forTenant(), inv.id)))
   ) {
     throw new BadRequestException({
       code: API_ERROR_CODES.INVOICE_SENDS_AFTER_DELIVERY,
