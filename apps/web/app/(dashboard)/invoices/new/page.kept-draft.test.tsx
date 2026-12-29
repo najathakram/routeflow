@@ -134,7 +134,7 @@ describe("row 466 — create-and-send opens the kept draft on ANY send failure",
       { code: "INVOICE_SEND_AFTER_CREATE_FAILED", invoiceId: "inv-kept" },
     ],
     ["EMAIL_SEND_FAILED", { code: "EMAIL_SEND_FAILED", message: "smtp", invoiceId: "inv-kept" }],
-  ])("Save and Send + %s -> opens the draft, one create, fixed copy", async (_n, body) => {
+  ])("Save and issue + %s -> opens the draft, one create, fixed copy", async (_n, body) => {
     const user = await openStandaloneWithLine();
     await user.click(screen.getByRole("button", { name: /save and issue/i }));
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalledTimes(1));

@@ -654,7 +654,7 @@ describe("W-2977: a draft's save answer is lost", () => {
     expect(creates()).toHaveLength(1);
   });
 
-  describe("W-3358: Send invoice in the preview window", () => {
+  describe("W-3358: Issue invoice in the preview window", () => {
     const UNSENT =
       "The invoice changed after your preview, so it wasn't issued. Here is the latest.";
     const sends = () => mockPost.mock.calls.filter((c) => String(c[0]).endsWith("/send"));

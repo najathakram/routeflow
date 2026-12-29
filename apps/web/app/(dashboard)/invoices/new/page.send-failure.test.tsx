@@ -4,7 +4,7 @@ import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/test-uti
 import NewInvoicePage from "./page";
 
 /**
- * Row 448 — "Save and Send" on a form that already has a preview draft updates the draft and then
+ * Row 448 — "Save and issue" on a form that already has a preview draft updates the draft and then
  * POSTs /invoices/:id/send. The send's failure was swallowed by an empty catch and the page still
  * toasted "Invoice issued", falsely claiming delivery. A failed send must say the invoice was saved
  * as a draft but NOT sent (fixed copy only — never the server text), then still open the invoice.
@@ -122,7 +122,7 @@ async function previewThenSaveAndSend() {
   await user.click(screen.getByRole("button", { name: /save and issue/i }));
 }
 
-describe("row 448 — Save and Send on an existing preview draft", () => {
+describe("row 448 — Save and issue on an existing preview draft", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     capturedOnScan = undefined;
