@@ -97,6 +97,16 @@ it("offers nothing for flavors that share only a name (W-2719 groups those in th
   expect(offer()).toBeNull();
 });
 
+it("offers nothing for flavors that share only a picked product line (W-2719: the totals only)", () => {
+  const alone = (flavor: string) => {
+    const name = `ACME KIT 30K ${flavor} 5-CT`;
+    return line(name, 13, { product: cola(name, { parentProductId: null, parent: null }) });
+  };
+  render(<Harness start={[alone("MINT"), alone("MANGO")]} />);
+  type("ACME KIT 30K MINT 5-CT", 12);
+  expect(offer()).toBeNull();
+});
+
 it("names a line that is waiting for its unit, and one with no box size", () => {
   const start = [
     line("Lime"),

@@ -141,4 +141,55 @@ describe("receipt: Total by product (W-2719)", () => {
       warn.mockRestore();
     });
   });
+
+  it("a picked product line: the till, the reprint and the email show the same row", async () => {
+    // two unlinked flavors with no dash: one row only once their beginning is picked
+    const picked = ["Acme Kit 30K"];
+    const kits = ["Mango", "Lime"].map((f, i) => {
+      const line = flavor(`k${i}`, `Acme Kit 30K ${f} 5-CT`, 3);
+      return { ...line, product: { ...line.product!, parentProductId: null, parent: null } };
+    });
+    const stored: Record<string, string> = {
+      "invoice.productTotalsPlaces": '["receipt"]',
+      "invoice.productLineNames": JSON.stringify(picked),
+    };
+    const prisma = createMockPrisma();
+    prisma.systemConfig.findFirst.mockImplementation(async (q: { where: { key: string } }) => ({
+      value: stored[q.where.key],
+    }));
+    prisma.order.findFirst.mockResolvedValue({ lineItems: kits });
+    const { productTotals: rows } = await readReceiptProductTotals(prisma, "o");
+    expect(rows?.map((r) => [r.name, r.headline])).toEqual([["Acme Kit 30K 5CT", "6 pcs"]]);
+    const mailed = renderOrderReceipt(
+      orderFixture({ lineItems: kits }),
+      [INVOICE],
+      [],
+      { ...BRANDING, productTotals: true, productLineNames: picked },
+      "UTC",
+    );
+    expect(mailed.model.productTotals).toEqual(rows);
+    const reprint = receiptModelFromOrder({
+      order: {
+        orderNumber: "ORD-1",
+        total: 6,
+        lineItems: kits.map((l) => ({
+          ...l,
+          qty: Number(l.qty),
+          unitPrice: 1,
+          originalPrice: null,
+          priceType: null,
+        })),
+      },
+      sale: {
+        invoiceId: "i",
+        invoiceNumber: "INV-1",
+        paid: 6,
+        balanceDue: 0,
+        methods: [],
+        createdAt: order.createdAt,
+      },
+      profile: { productTotalsPlaces: ["receipt"], productLineNames: picked },
+    });
+    expect(reprint.productTotals).toEqual(rows);
+  });
 });

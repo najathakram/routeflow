@@ -1,0 +1,118 @@
+import type { CountableLine } from "./line-counts";
+import { summarizeByProduct } from "./product-name-groups";
+import { parseProductLineNames, type FamilyProduct } from "./product-totals";
+
+type L = CountableLine & { p: FamilyProduct };
+const product = (name: string, over: Partial<FamilyProduct> = {}): FamilyProduct => ({
+  id: name,
+  name,
+  parentProductId: null,
+  parent: null,
+  ...over,
+});
+/** "row name: how many lines" for one line of each product, one piece each; [] = no list. */
+const rows = (picked: string[], ...products: Array<string | FamilyProduct>) =>
+  summarizeByProduct(
+    products.map((p): L => ({
+      qty: 1,
+      unit: "each",
+      product: { unit: "each", unitsPerBox: null },
+      p: typeof p === "string" ? product(p) : p,
+    })),
+    (l) => l.p,
+    picked,
+  ).map((r) => `${r.name}: ${r.lines}`);
+const alone = (...names: string[]) => names.map((n) => `${n}: 1`);
+
+const JARS = [
+  "- Grape",
+  "- Lime",
+  "Mint",
+  "Twin Roll - Grape",
+  "Twin Roll - Lime",
+  "Twin Roll Mint",
+];
+const jars = JARS.map((f) => `Acme Jar 30ct 2g ${f}`);
+
+describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
+  it("adds up names without a dash, and none of them when nothing is picked", () => {
+    const kits = ["Acme Kit 30K Mango 5-CT", "Acme Kit 30K Blue Ice 5-CT"];
+    expect(rows([], ...kits)).toEqual([]);
+    expect(rows(["Acme Kit 30K"], ...kits)).toEqual(["Acme Kit 30K 5CT: 2"]);
+    expect(rows([" acme  KIT 30k "], ...kits)).toEqual(["Acme Kit 30K 5CT: 2"]);
+  });
+
+  it("keeps sizes, versions and kinds behind the beginning apart", () => {
+    const kits = ["Mango 5-CT", "China Grape 5-CT", "Indo Grape 5-CT", "Grape 10-CT"];
+    expect(rows(["Acme Kit 30K"], ...kits.map((f) => `Acme Kit 30K ${f}`))).toEqual([]);
+    const pulse = ["15K Mango", "X Mango", "2 Mango", "X Grape"].map((f) => `Acme Pulse ${f}`);
+    expect(rows(["Acme Pulse"], ...pulse)).toEqual([
+      "Acme Pulse 15K Mango: 1",
+      "Acme Pulse X: 2",
+      "Acme Pulse 2 Mango: 1",
+    ]);
+    const bars = ["Kit Mango", "Kit Grape", "Pod Mango"].map((f) => `Acme Bar 20K ${f}`);
+    expect(rows(["Acme Bar 20K"], ...bars)).toEqual([
+      "Acme Bar 20K KIT: 2",
+      "Acme Bar 20K Pod Mango: 1",
+    ]);
+  });
+
+  it("keeps a unit apart from its number when the beginning ends at the number", () => {
+    const oil = ["qt Mint", "gal Mint", "qt Lime"].map((f) => `Acme Oil 5 ${f}`);
+    expect(rows(["Acme Oil 5"], ...oil)).toEqual(["Acme Oil 5 QT: 2", "Acme Oil 5 gal Mint: 1"]);
+    // "5 CT" is one word: a beginning never ends inside it
+    const cups = ["Acme Cup 5 CT Red", "Acme Cup 5 CT Blue"];
+    expect(rows(["Acme Cup 5"], ...cups)).toEqual([]);
+  });
+
+  it("counts a name under the longest beginning it starts with", () => {
+    const picked = ["Acme Jar 30ct 2g", "Acme Jar 30ct 2g Twin Roll"];
+    const two = ["Acme Jar 30ct 2g: 3", "Acme Jar 30ct 2g Twin Roll: 3"];
+    expect(rows(picked, ...jars)).toEqual(two);
+    expect(rows([...picked].reverse(), ...jars)).toEqual(two);
+  });
+
+  it("takes a dash after a beginning the dash rule leaves alone, and whole words only", () => {
+    const shots = ["Acme Shot 12ct - Grape", "Acme Shot 12ct Lemon", "Acme Shotgun 12ct Lemon"];
+    expect(rows(["Acme Shot 12ct"], ...shots)).toEqual([
+      "Acme Shot 12ct: 2",
+      "Acme Shotgun 12ct Lemon: 1",
+    ]);
+  });
+
+  it("a name that groups by its own dash keeps its row after any pick", () => {
+    const pods = ["Acme Kit 30K - Mango", "Acme Kit 30K - Lime"];
+    expect(rows(["Acme Kit"], ...pods)).toEqual(["Acme Kit 30K: 2"]);
+    const turbo = "Acme Pod 30K Turbo 5CT";
+    const sold = [`${turbo} - Mint`, `${turbo} - Ice`, turbo];
+    expect(rows([], ...sold)).toEqual([`${turbo}: 3`]);
+    expect(rows(["Acme Pod 30K"], ...sold)).toEqual([`${turbo}: 3`]);
+  });
+
+  it("the product without a flavor counts under its own name when that is picked", () => {
+    expect(rows(["Acme Kit 30K"], "Acme Kit 30K", "Acme Kit 30K Mango")).toEqual([
+      "Acme Kit 30K: 2",
+    ]);
+  });
+
+  it("a real family wins over a picked beginning", () => {
+    const linked = (name: string) =>
+      product(name, { parentProductId: "fam", parent: { name: "Acme Jar" } });
+    const kits = [linked("Acme Kit 30K Mango"), linked("Acme Kit 30K Lime")];
+    expect(rows(["Acme Kit 30K"], ...kits, "Acme Kit 30K Grape")).toEqual([
+      "Acme Jar: 2",
+      "Acme Kit 30K Grape: 1",
+    ]);
+  });
+});
+
+describe("the picked beginnings as they are stored (W-2719)", () => {
+  it("never saved or unreadable is none; texts are trimmed, blanks and repeats dropped", () => {
+    for (const raw of [null, undefined, "", "{", "{}", '"Acme"'])
+      expect(parseProductLineNames(raw)).toEqual([]);
+    expect(parseProductLineNames('[" Acme Kit 30K ","Acme Kit 30K",""," ",3,null]')).toEqual([
+      "Acme Kit 30K",
+    ]);
+  });
+});

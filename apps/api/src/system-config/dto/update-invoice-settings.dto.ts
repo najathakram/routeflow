@@ -1,3 +1,4 @@
+import { applyDecorators } from "@nestjs/common";
 import {
   IsOptional,
   IsString,
@@ -8,7 +9,10 @@ import {
   Max,
   MaxLength,
   IsArray,
+  ArrayMaxSize,
+  Length,
 } from "class-validator";
+import { Transform } from "class-transformer";
 import { PRODUCT_TOTALS_PLACES, type ProductTotalsPlace } from "@routeflow/pricing";
 import { INVOICE_FOOTER_TEXT_MAX } from "../../invoices/invoice-layout";
 import { IsFooterTextWithinLimits } from "../../invoices/invoice-footer-text";
@@ -18,6 +22,17 @@ import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 // Supplier default-terms allow-list, the old five labels (supplier terms are another row). Invoice terms (the tenant default here and the
 // customer's) take a preset or a custom "Net N" through IsPaymentTerm (invoices/payment-terms.ts).
 export const VALID_TERMS = ["Due on Receipt", "Net 15", "Net 30", "Net 45", "Net 60"];
+
+/** W-2719: beginnings of names put on or taken off `invoice.productLineNames`; the texts are trimmed. */
+const IsProductLineNames = () =>
+  applyDecorators(
+    IsOptionalNotNull(),
+    Transform(({ value }) =>
+      Array.isArray(value) ? value.map((v) => (typeof v === "string" ? v.trim() : v)) : value,
+    ),
+    ArrayMaxSize(1000),
+    Length(1, 200, { each: true }),
+  );
 
 export class UpdateInvoiceSettingsDto {
   @IsOptional()
@@ -115,6 +130,12 @@ export class UpdateInvoiceSettingsDto {
   @IsOptionalNotNull()
   @IsIn(PRODUCT_TOTALS_PLACES)
   productTotalsOff?: ProductTotalsPlace;
+
+  @IsProductLineNames()
+  productLinesOn?: string[];
+
+  @IsProductLineNames()
+  productLinesOff?: string[];
 
   // WP-D1: tenant-wide deposit policy. Absent/0 = no tenant deposit default (a
   // customer's own defaultDepositPercent, or no deposit at all, still applies via

@@ -98,6 +98,52 @@ describe("SettingsController: productTotalsPlaces", () => {
     await expect(validate({ productTotalsPlaces: ["receipt"] })).resolves.toBeTruthy();
   });
 
+  // The beginnings of names "Total by product" adds up by.
+  const LINES = "invoice.productLineNames";
+
+  it("no product line picked, or an unreadable list, is none on both reads", async () => {
+    for (const stored of [{}, { [LINES]: "{" }]) {
+      const { controller } = await build(stored as Record<string, string>);
+      expect((await controller.getSettings()).productLineNames).toEqual([]);
+      expect((await controller.getInvoiceSettings()).productLineNames).toEqual([]);
+    }
+  });
+
+  it("two saves that each add a line keep both, and a removed line is gone", async () => {
+    const { controller, svc } = await build({});
+    await controller.updateInvoiceSettings({ productLinesOn: ["Acme Kit 30K"] });
+    expect(svc.set).toHaveBeenCalledWith(LINES, expect.any(Function), "customer");
+    const both = await controller.updateInvoiceSettings({
+      productLinesOn: ["Acme Jar 2g", "Acme Kit 30K"],
+    });
+    expect(both.productLineNames).toEqual(["Acme Kit 30K", "Acme Jar 2g"]);
+    await controller.updateInvoiceSettings({ productLinesOff: ["Acme Kit 30K", "Acme Pod 5K"] });
+    expect((await controller.getSettings()).productLineNames).toEqual(["Acme Jar 2g"]);
+    expect((await controller.getSettings()).productTotalsPlaces).toEqual(SCREENS);
+  });
+
+  it("empty lists write nothing", async () => {
+    const { controller, svc } = await build({});
+    await controller.updateInvoiceSettings({ productLinesOn: [], productLinesOff: [] });
+    expect(svc.set).not.toHaveBeenCalled();
+  });
+
+  it.each(["productLinesOn", "productLinesOff"])(
+    "%s takes trimmed texts of 1 to 200 characters, 1,000 at most",
+    async (field) => {
+      const send = (value: unknown) => validate({ [field]: value });
+      for (const bad of [[" "], ["a".repeat(201)], [3], "Acme Kit", null, [null]])
+        await expect(send(bad)).rejects.toThrow();
+      await expect(send(["Acme Kit", ""])).rejects.toThrow();
+      await expect(send(Array.from({ length: 1001 }, (_, i) => `a${i}`))).rejects.toThrow();
+      const live = new ValidationPipe({ whitelist: true, transform: true });
+      const body = { [field]: [` ${"a".repeat(200)} `] };
+      await expect(
+        live.transform(body, { type: "body", metatype: UpdateInvoiceSettingsDto }),
+      ).resolves.toEqual({ [field]: ["a".repeat(200)] });
+    },
+  );
+
   it("is changed by the people who change the invoice settings (FINANCE)", () => {
     expect(
       Reflect.getMetadata(PERMISSION_KEY, SettingsController.prototype.updateInvoiceSettings),

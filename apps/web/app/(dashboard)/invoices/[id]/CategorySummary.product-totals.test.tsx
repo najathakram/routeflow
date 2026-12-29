@@ -7,10 +7,13 @@ jest.mock("@/lib/auth-context", () => ({
   useOptionalAuth: () => ({ user: { role: mockRole } }),
 }));
 let mockPlaces: string[] | undefined;
-const mockGet = jest.fn(async () => ({ data: { productTotalsPlaces: mockPlaces } }));
+let mockLines: string[] | undefined;
+const mockGet = jest.fn(async () => ({
+  data: { productTotalsPlaces: mockPlaces, productLineNames: mockLines },
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: () => mockGet() } }));
 beforeEach(() => {
-  mockPlaces = undefined;
+  mockPlaces = mockLines = undefined;
   mockGet.mockClear();
 });
 
@@ -55,6 +58,21 @@ describe("Total by product on a sent invoice", () => {
     const { container } = render(<CategorySummary invoice={{ items: [mint, mango, unread] }} />);
     await new Promise((r) => setTimeout(r, 20));
     expect(container.textContent).toBe("");
+  });
+
+  it("flavors with no dash are one row once their product line is picked", async () => {
+    const items = ["Mango", "Lime"].map((f, i) => line(`Acme Kit 30K ${f} 5-CT`, null, 10 + i));
+    items.forEach((l) => (l.product.name = l.id));
+    const { container, unmount } = render(<CategorySummary invoice={{ items }} />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toBe("");
+    unmount();
+    mockLines = ["Acme Kit 30K"];
+    render(<CategorySummary invoice={{ items }} />);
+    const block = await screen.findByRole("region", { name: "Total by product" });
+    expect(within(block).getAllByRole("listitem")).toHaveLength(1);
+    expect(block).toHaveTextContent("Acme Kit 30K 5CT21 pcs");
   });
 
   it("shows nothing when the business has the invoices place off", async () => {

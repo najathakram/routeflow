@@ -247,7 +247,7 @@ export class InvoicePdfService {
     );
     // W-2719: only when the business picked the invoice PDF (download, print, email and portal share this file).
     const productTotals = layout.productTotalsPlaces.includes("invoicePdf")
-      ? paperProductTotals(shownLines)
+      ? paperProductTotals(shownLines, layout.productLineNames)
       : [];
     const itemsWithDisplay = await this.withDisplayLayouts(inv, itemsWithSubLines, invTenantId);
     const qrDataUri = await this.orderQr(inv as { orderId?: string | null }, invTenantId);

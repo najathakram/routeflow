@@ -33,6 +33,7 @@ import { sellerDisplayName } from "../common/seller-display-name";
 import { ORDER_LINE_ORDER_BY } from "../orders/line-position";
 import {
   INVOICE_LAYOUT_KEYS,
+  PRODUCT_LINE_NAMES_KEY,
   PRODUCT_TOTALS_PLACES_KEY,
   parseInvoiceLayout,
 } from "../invoices/invoice-layout";
@@ -59,6 +60,7 @@ const SETTING_KEYS = [
   // the invoices' own switch: no struck list price and no Discounts row
   INVOICE_LAYOUT_KEYS.hideOriginalPrice,
   PRODUCT_TOTALS_PLACES_KEY,
+  PRODUCT_LINE_NAMES_KEY,
 ];
 
 const tooMany = (code: string, message: string) =>
@@ -292,6 +294,7 @@ export class ReceiptService {
       configuredTaxPercent: taxRatePercentFrom(settings["settings.taxRate"]),
       hideOriginalPrice: layout.hideOriginalPrice,
       productTotals: layout.productTotalsPlaces.includes("receipt"),
+      productLineNames: layout.productLineNames,
     };
     const { subject, html, text } = renderOrderReceipt(
       order,

@@ -21,16 +21,20 @@ export type ProductTotalsLine = Omit<CountableLine, "product"> & {
  */
 export function ProductTotals({
   lines,
+  picked,
   as: Heading = "h3",
   adding = false,
 }: {
   lines: ReadonlyArray<ProductTotalsLine>;
+  picked: ReadonlyArray<string>;
   as?: "h3" | "h4";
   /** A line is left out until its product is read: say so. */
   adding?: boolean;
 }) {
-  const rows = summarizeByProduct(lines, (line) =>
-    line.productId || line.product ? (line.product ?? undefined) : null,
+  const rows = summarizeByProduct(
+    lines,
+    (line) => (line.productId || line.product ? (line.product ?? undefined) : null),
+    picked,
   );
   if (!rows.length) return null;
   return (
@@ -64,29 +68,34 @@ export function ProductTotals({
 }
 
 /**
- * W-2719: whether this business shows the block in a place. Nothing while the setting loads (no flash
- * of a list it turned off); the default if it can't be read. Never for a signed-in customer.
+ * W-2719: the picked product lines if this business shows the block in a place, else null. Nothing while
+ * the setting loads (no flash of a list it turned off); the default if it can't be read. Never for a customer.
  */
-export function useProductTotalsPlace(place: ProductTotalsPlace): boolean {
+export function useProductTotalsPlace(place: ProductTotalsPlace): string[] | null {
   // GET /settings is staff-only: a CUSTOMER never asks (and a refused read would show the default)
   const isCustomer = useOptionalAuth()?.user?.role === "CUSTOMER";
-  const { data, isError } = useQuery<{ productTotalsPlaces?: ProductTotalsPlace[] }>({
+  const { data, isError } = useQuery<{
+    productTotalsPlaces?: ProductTotalsPlace[];
+    productLineNames?: string[];
+  }>({
     enabled: !isCustomer,
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
     staleTime: 60_000,
     retry: false,
   });
-  if (isCustomer || (!data && !isError)) return false;
-  return (data?.productTotalsPlaces ?? DEFAULT_PRODUCT_TOTALS_PLACES).includes(place);
+  if (isCustomer || (!data && !isError)) return null;
+  const on = (data?.productTotalsPlaces ?? DEFAULT_PRODUCT_TOTALS_PLACES).includes(place);
+  return on ? (data?.productLineNames ?? []) : null;
 }
 
 /** The block, only where the setting has this place on. */
 export function PlaceTotals({
   place,
   ...block
-}: { place: ProductTotalsPlace } & Parameters<typeof ProductTotals>[0]) {
-  return useProductTotalsPlace(place) ? <ProductTotals {...block} /> : null;
+}: { place: ProductTotalsPlace } & Omit<Parameters<typeof ProductTotals>[0], "picked">) {
+  const picked = useProductTotalsPlace(place);
+  return picked && <ProductTotals {...block} picked={picked} />;
 }
 
 /** The line figures the two edit screens hold. */
@@ -127,7 +136,7 @@ export function EditedTotals({
   lines: ReadonlyArray<EditedLine>;
   stored: ReadonlyArray<StoredLine>;
 }) {
-  const on = useProductTotalsPlace(place);
+  const picked = useProductTotalsPlace(place);
   const known = new Map<string, unknown>(stored.map((s) => [s.productId ?? "", s.product]));
   const added = [...new Set(lines.map((l) => l.productId))].filter(
     (id): id is string => !!id && !totalsProduct(known.get(id)),
@@ -136,16 +145,17 @@ export function EditedTotals({
     queries: added.map((id) => ({
       queryKey: ["products", id], // useProduct's own cache entry
       queryFn: () => apiClient.get(`/products/${id}`).then((r) => r.data),
-      enabled: on,
+      enabled: !!picked,
     })),
   });
   added.forEach((id, i) => known.set(id, read[i]?.data));
   // lines already counted stay while a new product loads; a read that failed still hides the list
   const loading = new Set(added.filter((_, i) => read[i]?.isLoading));
-  if (!on) return null;
+  if (!picked) return null;
   return (
     <ProductTotals
       as="h4"
+      picked={picked}
       adding={loading.size > 0}
       lines={lines
         .filter((l) => !loading.has(l.productId ?? ""))

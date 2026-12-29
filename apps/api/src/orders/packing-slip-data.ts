@@ -281,7 +281,11 @@ function shipToLines(customer: PackingSlipOrderLike["customer"]): string[] {
 export function buildSlipPages(
   docs: PackingSlipDocument[],
   seller: PackingSlipSeller,
-  opts: { showBackorder?: boolean; productTotals?: boolean } = {},
+  opts: {
+    showBackorder?: boolean;
+    productTotals?: boolean;
+    productLineNames?: ReadonlyArray<string>;
+  } = {},
 ): PackingSlipPage[] {
   return docs.map((doc) => {
     // The lines that print: cancelled order lines and system invoice lines are not goods.
@@ -291,6 +295,7 @@ export function buildSlipPages(
           (doc.kind === "order"
             ? doc.order.items.filter((i) => i.status !== "CANCELLED")
             : shownItems(doc.invoice)) as PaperLine[],
+          opts.productLineNames,
         );
     const src = doc.kind === "order" ? doc.order : doc.invoice;
     const number = (doc.kind === "order" ? doc.order.orderNumber : doc.invoice.invoiceNumber) ?? "";

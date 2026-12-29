@@ -143,6 +143,7 @@ export interface ReceiptBranding {
   hideOriginalPrice?: boolean;
   /** W-2719: the business picked the counter receipt for "Total by product" */
   productTotals?: boolean;
+  productLineNames?: ReadonlyArray<string>;
 }
 
 const DEAD_INVOICE_STATUSES: readonly string[] = [InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF];
@@ -352,7 +353,9 @@ export function buildReceiptModel(
   const drift = order.counterSale ? orderDateDrift(order.orderDate, order.createdAt, zone) : null;
   const soldAt = order.counterSale ? order.createdAt : (order.orderDate ?? order.createdAt);
 
-  const productTotals = branding.productTotals ? receiptProductTotals(order.lineItems) : [];
+  const productTotals = branding.productTotals
+    ? receiptProductTotals(order.lineItems, branding.productLineNames)
+    : [];
 
   return {
     ...(productTotals.length ? { productTotals } : {}),

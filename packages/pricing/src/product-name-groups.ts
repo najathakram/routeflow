@@ -15,6 +15,12 @@ const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in|ft|k)s?$/;
 /** Words that make another model of a product, wherever the name has them ("X", "Pro", "China"). */
 const VERSION = /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo|nixodine)$/u;
 
+/** What kind of goods. Read only behind a picked beginning: before a dash it is part of the start anyway. */
+const KIND = /^(?:kit|pod|battery|batterie|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/;
+/** A unit `wordsOf` leaves apart from its number ("5 qt"). */
+const LOOSE_UNIT =
+  /^(?:mm|cm|qt|quart|gal|gallon|liter|litre|pt|pint|yd|yard|inch|inche|feet|foot)s?$/;
+
 const BARE_NUMBER = /^[\p{N}.,]+$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g, " ").trim();
@@ -51,15 +57,40 @@ function nameStem(name: string): LineFamily | null {
   };
 }
 
+/** The longest picked beginning a name starts with, word for word. Sizes, versions and kinds stay in the key. */
+function pickedStem(name: string, picked: ReadonlySet<string>): LineFamily | null {
+  const all = wordsOf(name);
+  for (const { index } of [...name.matchAll(/\s|$/g)].reverse()) {
+    const text = name.slice(0, index).replace(/[\s,:;|\-–—\uFFFD]+$/, "");
+    const start = wordsOf(text);
+    const key = start.join(" ");
+    if (!picked.has(key) || !`${all.join(" ")} `.startsWith(`${key} `)) continue;
+    const isUnit = (w: string) => UNIT.test(w) || LOOSE_UNIT.test(w);
+    const more = all.slice(start.length).filter((w, i, rest) => {
+      if (hasNumber(w) || VERSION.test(w) || KIND.test(w)) return true;
+      return i ? BARE_NUMBER.test(rest[i - 1]) : BARE_NUMBER.test(start.at(-1)!) && isUnit(w);
+    });
+    return {
+      key: [key, ...more].join(" "),
+      name: [text, ...more.map((w) => w.toUpperCase())].join(" "),
+    };
+  }
+  return null;
+}
+
 /**
  * W-2719: "Total by product" for any catalog. A real family counts as `summarizeByFamily` counts it;
  * without one, products group by the part of their names the flavors share. For the totals only: the
- * family price offer reads `productFamily`, never this.
+ * family price offer reads `productFamily`, never this. `picked`: the beginnings of names the business
+ * chose (`invoice.productLineNames`), for names the dash rule can't group.
  */
 export function summarizeByProduct<L extends CountableLine>(
   lines: ReadonlyArray<L>,
   productOf: (line: L) => FamilyProduct | null | undefined,
+  picked: ReadonlyArray<string> = [],
 ): FamilyRow[] {
+  const beginnings = new Set(picked.map((text) => wordsOf(tidy(text)).join(" ")));
+  const undashed: string[] = []; // product ids
   const stems = new Map<string, LineFamily>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
   const real = new Map<string, LineFamily | null>(); // a real family by the same key; null = two of them
@@ -78,10 +109,18 @@ export function summarizeByProduct<L extends CountableLine>(
     if (!stem) {
       // the product without a flavor: it joins a group of its very name, but never makes one
       stems.set(p.id, { key: wordsOf(tidy(p.name)).join(" "), name: tidy(p.name) });
+      undashed.push(p.id);
       continue;
     }
     stems.set(p.id, stem);
     groups.set(stem.key, (groups.get(stem.key) ?? new Set()).add(p.id));
+  }
+  for (const id of undashed) {
+    const own = stems.get(id)!;
+    const stem = pickedStem(own.name, beginnings);
+    if (!stem || real.get(own.key) || (groups.get(own.key)?.size ?? 0) > 1) continue;
+    stems.set(id, stem);
+    groups.set(stem.key, (groups.get(stem.key) ?? new Set()).add(id));
   }
   return summarizeByFamily(lines, (line) => {
     const p = productOf(line);

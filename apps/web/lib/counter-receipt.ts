@@ -68,6 +68,7 @@ export interface ReceiptBusinessProfile {
   hideOriginalPrice?: boolean;
   /** W-2719 (`GET /settings`): where "Total by product" shows; the reprint reads "receipt" */
   productTotalsPlaces?: readonly string[];
+  productLineNames?: readonly string[];
 }
 
 /**
@@ -587,6 +588,7 @@ export function receiptModelFromOrder(input: {
         order.lineItems.filter((l) => l.status !== "CANCELLED"),
         (l) =>
           l.productId || l.product ? ((l.product as FamilyProduct | null) ?? undefined) : null,
+        profile.productLineNames ?? [],
       )
     : [];
   const netSubtotal = roundMoney(rows.reduce((sum, r) => sum + r.total, 0));

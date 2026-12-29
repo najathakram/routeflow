@@ -843,6 +843,28 @@ describe("InvoicePdfService: Total by product (W-2719)", () => {
     },
   );
 
+  it("adds up a picked product line, and nothing when its setting can't be read as a list", async () => {
+    const loose = (id: string, name: string) => {
+      const item = flavor(id, name, 5);
+      return { ...item, product: { ...item.product, name, parentProductId: null, parent: null } };
+    };
+    const kits = [loose("a", "Acme Kit 30K Mango 5-CT"), loose("b", "Acme Kit 30K Lime 5-CT")];
+    const names = async (picked: string) => {
+      mockCapturedInvoice = null;
+      const prisma = createMockPrisma() as any;
+      prisma.invoice.findUnique.mockResolvedValue(baseInvoiceFixture({ items: kits }));
+      const service = await makeService(prisma, makeStorage(), null, null, {
+        "invoice.productTotalsPlaces": '["invoicePdf"]',
+        "invoice.productLineNames": picked,
+      });
+      await service.generateAndUpload("inv-1");
+      return mockCapturedInvoice.productTotals?.map((r: any) => [r.name, r.headline]);
+    };
+    expect(await names('["Acme Kit 30K"]')).toEqual([["Acme Kit 30K 5CT", "10 pcs"]]);
+    expect(await names("[]")).toBeUndefined();
+    expect(await names("{")).toBeUndefined();
+  });
+
   it("never hands over another business's family name", async () => {
     const model = await render('["invoicePdf"]', "tenant-2");
     // two different products and no shared family: nothing to add up

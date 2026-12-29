@@ -1,7 +1,11 @@
 import { Logger } from "@nestjs/common";
 import type { FamilyRow } from "@routeflow/pricing";
 import { LINE_NAME_PRODUCT_SELECT } from "../invoices/invoice-line-name";
-import { PRODUCT_TOTALS_PLACES_KEY, parseInvoiceLayout } from "../invoices/invoice-layout";
+import {
+  PRODUCT_LINE_NAMES_KEY,
+  PRODUCT_TOTALS_PLACES_KEY,
+  parseInvoiceLayout,
+} from "../invoices/invoice-layout";
 import { paperProductTotals, type PaperLine } from "../invoices/paper-product-totals";
 import { ORDER_LINE_ORDER_BY } from "../orders/line-position";
 
@@ -32,8 +36,12 @@ export const RECEIPT_TOTALS_LINE_SELECT = {
 /** W-2719: the receipt's rows from the order's lines; a cancelled line is not on the receipt. */
 export function receiptProductTotals(
   lines: ReadonlyArray<PaperLine & { status: string }>,
+  picked?: ReadonlyArray<string>,
 ): FamilyRow[] {
-  return paperProductTotals(lines.filter((l) => l.status !== "CANCELLED"));
+  return paperProductTotals(
+    lines.filter((l) => l.status !== "CANCELLED"),
+    picked,
+  );
 }
 
 /**
@@ -46,17 +54,21 @@ export async function readReceiptProductTotals(
   orderId: string,
 ): Promise<{ productTotals?: FamilyRow[] }> {
   try {
-    const setting = await db.systemConfig.findFirst({
-      where: { key: PRODUCT_TOTALS_PLACES_KEY },
-      select: { value: true },
+    const [places, picked] = await Promise.all(
+      [PRODUCT_TOTALS_PLACES_KEY, PRODUCT_LINE_NAMES_KEY].map((key) =>
+        db.systemConfig.findFirst({ where: { key }, select: { value: true } }),
+      ),
+    );
+    const layout = parseInvoiceLayout({
+      [PRODUCT_TOTALS_PLACES_KEY]: places?.value,
+      [PRODUCT_LINE_NAMES_KEY]: picked?.value,
     });
-    const layout = parseInvoiceLayout({ [PRODUCT_TOTALS_PLACES_KEY]: setting?.value });
     if (!layout.productTotalsPlaces.includes("receipt")) return {};
     const order = await db.order.findFirst({
       where: { id: orderId },
       select: { lineItems: { orderBy: ORDER_LINE_ORDER_BY, select: RECEIPT_TOTALS_LINE_SELECT } },
     });
-    const rows = receiptProductTotals(order?.lineItems ?? []);
+    const rows = receiptProductTotals(order?.lineItems ?? [], layout.productLineNames);
     return rows.length ? { productTotals: rows } : {};
   } catch (err) {
     logger.warn(`Receipt of order ${orderId} prints without "Total by product": ${String(err)}`);

@@ -13,8 +13,11 @@ export type PaperLine = Omit<CountableLine, "product"> & {
  * with the family's name passed through the same-business guard. A foreign parent's line counts as the
  * product itself; a parent that was never read leaves the whole list off.
  */
-export function paperProductTotals(lines: ReadonlyArray<PaperLine>): FamilyRow[] {
-  return summarizeByProduct(lines, ({ productId, product: p }) => {
+export function paperProductTotals(
+  lines: ReadonlyArray<PaperLine>,
+  picked?: ReadonlyArray<string>,
+): FamilyRow[] {
+  const productOf = ({ productId, product: p }: PaperLine) => {
     if (!productId && !p) return null;
     if (!p?.id || !p.name) return undefined;
     const name = safeParentName(p);
@@ -24,5 +27,6 @@ export function paperProductTotals(lines: ReadonlyArray<PaperLine>): FamilyRow[]
       parentProductId: p.parentProductId,
       parent: p.parent === undefined ? undefined : name ? { name } : null,
     };
-  });
+  };
+  return summarizeByProduct(lines, productOf, picked);
 }

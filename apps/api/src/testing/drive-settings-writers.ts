@@ -85,6 +85,7 @@ export async function driveSettingsWriters(): Promise<Set<string>> {
     showPaymentInstructions: true,
     footerText: "Thank you",
     productTotalsPlaces: ["counter"],
+    productLinesOn: ["Acme Kit 30K"],
     depositDefaultPercent: 10,
     depositCollectAtOrder: true,
   } as any);
