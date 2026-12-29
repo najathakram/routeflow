@@ -269,6 +269,24 @@ describe("summarizeByProduct (W-2719): the list is whole or not there", () => {
     ]);
   });
 
+  it.each([
+    ["a barcode", "012345678905", "998877665544"],
+    ["a barcode and a cleared name", "012345678905", ""],
+    ["marks", "***", "---"],
+    ["a barcode and a count", "UPC 012345678905 5CT", "UPC 998877665544 5CT"],
+  ])("a family named only by %s takes in no other product", (_case, family, name) => {
+    const pod = { id: "fam", name: family };
+    const other = { ...product("x"), name };
+    expect(rows(product("Mint", pod), product("Lime", pod), other)).toEqual([
+      [family, "3 pcs"],
+      [name, "3 pcs"],
+    ]);
+  });
+
+  it("products named only by a barcode never group", () => {
+    expect(rows("012345678905", "998877665544")).toEqual([]);
+  });
+
   it("a line with no product is in Other lines, and the rows add up to the line count", () => {
     const sold = lines(...two, null, "Acme Tray");
     const out = summarizeByProduct(sold, (l) => l.p);
