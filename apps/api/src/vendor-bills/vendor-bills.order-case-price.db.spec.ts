@@ -625,6 +625,34 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       expect(await prisma.vendorBill.count({ where: { tenantId } })).toBe(1);
     });
 
+    // The same goods and total week after week: only the numbers and days tell the papers apart.
+    it.each([
+      ["the next one posted from the scan screen before Finish", true, 540, "2026-01-17"],
+      ["after an earlier one, this paper's total not read", false, null, "2026-01-03"],
+    ])("two deliveries with the same lines: %s", async (_name, rowFirst, total, otherDay) => {
+      const w = await world(1, 50);
+      const tenantId = tenantIds.at(-1)!;
+      const { id } = await prisma.product.findFirstOrThrow({ where: { tenantId } });
+      const read = { ...paper, items: [widgets(id, 10, 50)], tax: 40 };
+      const row = () => w.importOne({ ...read, invoiceNumber: "A-1", total });
+      const first = rowFirst ? await row() : null;
+      const other = { ...read, invoiceNumber: "A-2", invoiceDate: otherDay, total: 540 };
+      const { scanId } = await w.scanPaper(10, 50, other, randomUUID());
+      await w.bill([w.line(10, 50)], {
+        scanId,
+        taxAmount: 40,
+        supplierInvoiceNumber: "A-2",
+        billDate: otherDay,
+      });
+      const { batchId } = first ?? (await row());
+      await expect(w.run(() => batches.postBatch(batchId, w.userId))).resolves.toMatchObject({
+        posted: 1,
+        duplicates: 0,
+      });
+      const made = await prisma.vendorBill.findMany({ where: { tenantId } });
+      expect(made.map((b) => Number(b.totalOwed))).toEqual([540, 540]);
+    });
+
     it("three rows, the second a supplier credit: the others post, and a second press makes no bill twice", async () => {
       const w = await world(1, 50);
       const tenantId = tenantIds.at(-1)!;

@@ -765,9 +765,8 @@ export class VendorBillsService {
     }
 
     if (!dto.allowDuplicate) {
-      for (const total of totals) {
-        await this.assertNoPostedLineMatch(dto, total, supplierId ?? null, notDuplicateOf);
-      }
+      // By lines only at the total without the tax: the same goods week after week are separate papers.
+      await this.assertNoPostedLineMatch(dto, totals.at(-1)!, supplierId ?? null, notDuplicateOf);
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to

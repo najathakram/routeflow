@@ -83,3 +83,13 @@ it.each([
   render(<BatchImportPage />);
   expect(!!screen.queryByText(/Acme Foods/)).toBe(offered);
 });
+
+it("a batch that is ready opens before a newer one with leftovers (W-3478)", () => {
+  localStorage.clear();
+  mockBatches = [
+    { id: "leftover", status: "PARTIALLY_POSTED", cleanCount: 1 },
+    { id: "ready", status: "READY", cleanCount: 10 },
+  ];
+  render(<BatchImportPage />);
+  expect(localStorage.getItem("rf:batch-import:active-batch-id")).toBe("ready");
+});
