@@ -58,6 +58,8 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
       ["Acme Juice 60ML 3MG", "3 pcs"],
       ["Acme Juice 60ML 6MG", "7 pcs"],
     ]);
+    const chain = ["Zinc 6''", "Brass 6''"].map((f) => `Acme Steel Chain G70 - ${f}`);
+    expect(rows(...chain)).toEqual([["Acme Steel Chain G70 6''", "3 pcs"]]);
     const bars = ["Model Mint", "Model Ice", "Model X Mint", "Model X Ice"];
     expect(rows(...bars.map((f) => `Acme Bar 25K 5CT - ${f}`))).toEqual([
       ["Acme Bar 25K 5CT", "3 pcs"],
@@ -76,7 +78,37 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ]);
   });
 
+  it("counts the product without a flavor in the group of its name", () => {
+    const pod = "Acme Pod 30K 5CT";
+    const one = [["Acme Pod 30K 5CT", "6 pcs"]];
+    expect(rows(pod, `${pod} - Mint`, `${pod} - Ice`)).toEqual(one);
+    expect(rows(`${pod} - Mint`, `${pod} - Ice`, "ACME POD 30K 5-CT")).toEqual(one);
+  });
+
   it.each([
+    ["quarts and gallons", ["Acme Motor Oil 5W30 - 1 qt", "Acme Motor Oil 5W30 - 1 gal"]],
+    ["inches and feet in letters", ["Acme Steel Chain G70 - 6 in", "Acme Steel Chain G70 - 6 ft"]],
+    ["mm and cm", ["Acme Hex Bolt M8 - 20 mm", "Acme Hex Bolt M8 - 20 cm"]],
+    ["kg and liter", ["Acme Dog Food 2X - 5 kg", "Acme Dog Food 2X - 5 liter"]],
+    ["inches typed as two marks", ["Acme Steel Chain 6'' - Zinc", "Acme Steel Chain 6' - Zinc"]],
+    ["marks after a space", ['Acme Steel Chain 6 " - Zinc', "Acme Steel Chain 6 ' - Zinc"]],
+    ["X + and X", ["Acme Bar X + 25K - Mint", "Acme Bar X 25K - Mint"]],
+    ["a + after the dash", ["Acme Bar 25K - Mint +", "Acme Bar 25K - Mint"]],
+    [
+      "+2.00 and -2.00",
+      ["Acme Reading Glasses +2.00 - Black", "Acme Reading Glasses -2.00 - Black"],
+    ],
+    ["70% and 70", ["Acme Rubbing Alcohol 70% - Mint", "Acme Rubbing Alcohol 70 - Mint"]],
+    ["a brand with a mark", ["Acme # 12oz - Hot Cups", "Acme # 12oz - Lids"]],
+    [
+      "a strength the start has too",
+      ["Acme Juice Duo 3MG 6MG - Mint 3MG", "Acme Juice Duo 3MG 6MG - Mint 6MG"],
+    ],
+    ["a model the start has too", ["Acme X Bar 25K - Mint", "Acme X Bar 25K - X Mint"]],
+    [
+      "counts behind the word UPC",
+      ["Acme Bar Max 15K UPC 10 CT - Mint", "Acme Bar Max 15K UPC 20 CT - Mint"],
+    ],
     [
       "15K, 25K, X, X2",
       [
@@ -182,6 +214,11 @@ describe("summarizeByProduct (W-2719): real families", () => {
       ["Acme Pod 30K 5ct", "3 pcs"],
       [pro, "3 pcs"],
     ]);
+  });
+
+  it("an unlinked product with the family's very name is counted in it", () => {
+    const family = [product("Mint", pod), product("Lime", pod)];
+    expect(rows(...family, "Acme Pod 30K 5ct")).toEqual([["Acme Pod 30K 5ct", "6 pcs"]]);
   });
 
   it("two real families of one name: the unlinked flavors join neither", () => {
