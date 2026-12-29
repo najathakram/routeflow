@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import { fold } from "../lib/fold.mjs";
 import { validateEvent } from "../lib/schema.mjs";
 import { DEFAULT_CONFIG } from "../lib/config.mjs";
 import { newEventId } from "../lib/ids.mjs";
-import { appendEvents, readAllEvents, withSpecsLock } from "../lib/store.mjs";
+import { appendEvents, headSha, readAllEvents, withSpecsLock } from "../lib/store.mjs";
 
 const NOW = Date.UTC(2026, 9, 19, 12, 0, 0);
 const config = DEFAULT_CONFIG;
@@ -537,7 +537,7 @@ test(
 );
 
 test(
-  "runSync with lockHeld: appends while the caller's own lock hold is active and skips the pull",
+  "runSync with pulled: skips the pull, reads without the lock and appends under it",
   { timeout: 600000 },
   async () => {
     const r = mkRepo("held");
@@ -551,19 +551,128 @@ test(
       git(seed, "commit", "--quiet", "-am", "row 203");
       git(seed, "push", "--quiet");
       const common = { dir: r.dir, home: r.home, machine: "pc", env: {}, now: NOW + 3600000 };
-      await withSpecsLock(
-        async () => {
-          const res = await runSync({ ...common, lockHeld: true, push: false });
-          assert.equal(res.ran, true, "no busy skip: the caller says it holds the lock");
-          assert.equal(
-            res.appended,
-            2,
-            "rows 201 and 202 only: 203 needs a pull, which is skipped",
-          );
-          assert.equal(res.pullError, null);
-        },
+      const planned = await withSpecsLock(
+        () => runSync({ ...common, pulled: true, dry: true }), // would hang or skip if it took the lock
         { home: r.home, heartbeatMs: 3600000 },
       );
+      assert.equal(planned.events.length, 2, "rows 201 and 202 only: 203 needs a pull");
+      assert.equal(planned.pullError, null);
+      // The append pulls, as every write does; row 203 makes that plan stale, so it is made again.
+      const res = await runSync({ ...common, pulled: true, push: false });
+      assert.equal(res.appended, 3);
+    } finally {
+      rmSync(r.tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+/** The monitor's specs pass (or only its register sync) in its own process; the first event it plans takes `slowMs` to read. */
+function slowPass(r, slowMs, { syncOnly = false } = {}) {
+  const lib = (f) => JSON.stringify(new URL(`../lib/${f}`, import.meta.url).href);
+  const code = `
+    import { createCollector } from ${lib("collector.mjs")};
+    import { runSync } from ${lib("sync.mjs")};
+    const [dir, home] = ${JSON.stringify([r.dir, r.home])};
+    let slow = ${slowMs};
+    const rand = () => {
+      if (slow) {
+        console.log("reading");
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slow);
+        slow = 0;
+      }
+      return Math.random();
+    };
+    const sync = async () => {
+      const res = await runSync({ dir, home, machine: "pc", env: {}, rand, pulled: true });
+      console.log("appended " + res.appended);
+    };
+    const c = createCollector({
+      repoRoot: dir,
+      specsDir: dir,
+      env: process.env,
+      deps: { specsExtras: async () => ({}) },
+      afterSpecsUnlock: sync,
+      log: console.log,
+    });
+    await (${syncOnly} ? sync() : c.runOnce("specs"));`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], {
+    env: { ...process.env, RF_OPS_HOME: r.home, RF_SPECS_DIR: r.dir },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  const done = new Promise((res) => child.on("exit", () => res(out)));
+  const reading = (async () => {
+    while (!out.includes("reading")) {
+      assert.equal(child.exitCode, null, `the pass ended before it read: ${out}`);
+      await new Promise((res) => setTimeout(res, 20));
+    }
+  })();
+  return { done, reading };
+}
+const count = (dir, kind, item) =>
+  readAllEvents(dir).filter((e) => e.kind === kind && e.item === item).length;
+
+test(
+  "W-3585: a write during a slow register sync ends in under 5 s, and both are kept",
+  { timeout: 600000 },
+  async () => {
+    const r = mkRepo("slow");
+    try {
+      const first = mk("item.new", "W-1", { title: "Acme", type: "bug" });
+      await appendEvents([first], { dir: r.dir, home: r.home });
+      const pass = slowPass(r, 9000);
+      await pass.reading;
+      const t0 = Date.now();
+      await appendEvents([mk("status", "W-1", { status: "building" })], {
+        dir: r.dir,
+        home: r.home,
+      });
+      const took = Date.now() - t0;
+      assert.ok(took < 5000, `the write took ${took} ms`);
+      assert.match(await pass.done, /appended 2/);
+      assert.equal(count(r.dir, "status", "W-1"), 1);
+      for (const id of ["201", "202"]) assert.equal(count(r.dir, "item.new", id), 1, id);
+      assert.equal(git(r.dir, "rev-list", "--count", "@{u}..HEAD").trim(), "0", "all pushed");
+    } finally {
+      rmSync(r.tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+test("W-3585: two syncs that read the same change write it once", { timeout: 600000 }, async () => {
+  const r = mkRepo("twice");
+  try {
+    await runSync({ dir: r.dir, home: r.home, machine: "pc", env: {} });
+    writeFileSync(
+      join(r.dir, "register", "WORK-REGISTER.md"),
+      register(row(201, { eta: "10-25" }), row(202)),
+    );
+    git(r.dir, "commit", "--quiet", "-am", "eta");
+    git(r.dir, "push", "--quiet");
+    const passes = [1, 2].map(() => slowPass(r, 3000, { syncOnly: true }));
+    await Promise.all(passes.map((p) => p.reading));
+    const out = (await Promise.all(passes.map((p) => p.done))).join("");
+    assert.equal(count(r.dir, "item.edit", "201"), 1, out);
+  } finally {
+    rmSync(r.tmp, { recursive: true, force: true });
+  }
+});
+
+test(
+  "W-3585: a heartbeat that lands during the read does not make the plan stale",
+  { timeout: 600000 },
+  async () => {
+    const r = mkRepo("beat");
+    try {
+      const basis = await headSha(r.dir);
+      const beat = mk("heartbeat", null, { session: "s1", lastActiveAt: "2026-10-19T11:00:00Z" });
+      await appendEvents([beat], { dir: r.dir, home: r.home });
+      const planned = mk("item.new", "W-1", { title: "Acme", type: "bug" });
+      const write = (ev) => appendEvents([ev], { dir: r.dir, home: r.home, basis });
+      assert.equal((await write(planned)).events.length, 1);
+      const late = await write(mk("item.new", "W-2", { title: "Acme 2", type: "bug" }));
+      assert.deepEqual([late.moved, late.events], [true, []], "W-1 is news: nothing written");
     } finally {
       rmSync(r.tmp, { recursive: true, force: true });
     }
@@ -764,7 +873,7 @@ test("makeSpecsPassHook: one timing line per pass that held the lock; steps that
   });
   t = 5000;
   await hook.afterPull({ pullOk: true, pullMs: 1300, lockStartedAt: 5000 - 1300 });
-  assert.deepEqual(logs, ["specs pass: lock 4210 ms (pull 1300, register 1800, status 1110)"]);
+  assert.deepEqual(logs, ["specs pass: lock 4210 ms (pull 1300, status 1110, register 1800)"]);
   logs.length = 0;
   const idle = makeSpecsPassHook({
     steps: [
@@ -785,7 +894,7 @@ test("makeSpecsPassHook: one timing line per pass that held the lock; steps that
     now: () => t,
   });
   await half.afterPull({ pullOk: true, pullMs: 40, lockStartedAt: t - 40 });
-  assert.deepEqual(logs, ["specs pass: lock 90 ms (pull 40, register 50, status skip)"]);
+  assert.deepEqual(logs, ["specs pass: lock 90 ms (pull 40, status skip, register 50)"]);
 });
 
 test("makeSpecsPassHook: a failed pass with no pullStage given reads as a pull failure", async () => {

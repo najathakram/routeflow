@@ -576,9 +576,14 @@ test("specs: afterSpecsPull runs inside the lock hold after syncSpecs; its failu
       hookArgs.push(a);
       seen.push("hook");
     },
+    afterSpecsUnlock: async () => void seen.push("unlocked"),
   });
   await ok.c.runOnce("specs");
-  assert.deepEqual(seen, ["lock-in", "sync-start", "sync-end", "hook", "lock-out", "read"]);
+  assert.deepEqual(
+    seen,
+    ["lock-in", "sync-start", "sync-end", "hook", "lock-out", "unlocked", "read"],
+    "W-3585: the register sync's place, after the lock is released",
+  );
   assert.deepEqual(
     hookArgs.map(({ pullMs, lockStartedAt, ...a }) => a),
     [{ specsDir: "/specs", pullOk: true, pullError: null, pullStage: null }],
@@ -606,6 +611,7 @@ test("specs: afterSpecsPull runs inside the lock hold after syncSpecs; its failu
     cloud: true,
     deps: { ...mkDeps(), cloudSyncSpecs: async () => ({ ok: true }) },
     afterSpecsPull: async () => void cloudCalls++,
+    afterSpecsUnlock: async () => void cloudCalls++,
   });
   await cloud.c.runOnce("specs");
   assert.equal(cloudCalls, 0);
@@ -628,6 +634,7 @@ test("specs: a failed pull is passed to the hook (pullOk false + reason); a busy
   const failing = mk({
     deps: base(mkStore({ syncSpecs: async () => ({ ok: false, error: "network down" }) })),
     afterSpecsPull: async (a) => void args.push(a),
+    afterSpecsUnlock: async () => void args.push("unlocked"), // must not run after a failed pull
   });
   await failing.c.runOnce("specs");
   assert.deepEqual(

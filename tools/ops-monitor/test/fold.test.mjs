@@ -552,3 +552,37 @@ test("blockedBy: defaults empty, an edit replaces it, a rename follows the block
   assert.deepEqual(s.items.get("71").blockedBy, []);
   assert.deepEqual(s.items.get("72").blockedBy, ["OQ-N7", "71"]);
 });
+
+test("W-3585: a recorded merge ships the item only when no part mark and no open child holds it", () => {
+  const at = (n) => ({ ts: new Date(Date.UTC(2026, 11, 28, 12, 0, n)).toISOString() });
+  const e = (n, kind, item, data) => ({
+    v: 1,
+    id: `box-${String(1e12 + n).padStart(13, "0")}-aaaa`,
+    ...at(n),
+    machine: "box",
+    actor: "t",
+    lane: null,
+    kind,
+    item,
+    data,
+  });
+  const start = [
+    e(1, "item.new", "W-1", { title: "A", type: "bug", status: "review" }),
+    e(2, "link", "W-1", { prs: [5] }),
+  ];
+  const merge = e(9, "pr", "W-1", { number: 5, action: "merge" });
+  const status = (...more) => {
+    const s = fold([...start, ...more, merge]);
+    assert.deepEqual(s.anomalies, []);
+    return s.items.get("W-1").status;
+  };
+  assert.equal(status(), "shipping");
+  assert.equal(status(e(3, "link", "W-1", { prs: [5], part: true })), "review");
+  const child = { title: "B", type: "bug", parent: "W-1" };
+  assert.equal(status(e(3, "item.new", "W-2", child)), "review");
+  assert.equal(status(e(3, "item.new", "W-2", { ...child, status: "live" })), "shipping");
+  assert.equal(
+    fold([...start, e(3, "link", "W-1", { branches: ["b"], part: true })]).anomalies.length,
+    1,
+  );
+});

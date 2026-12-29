@@ -41,7 +41,7 @@ import {
   memberMachineWarning,
   whoIsHere,
 } from "../lib/identity.mjs";
-import { fold, listedAnomalies } from "../lib/fold.mjs";
+import { fold, listedAnomalies, openChildren } from "../lib/fold.mjs";
 import { freedItems, laneNow, rankCandidates } from "../lib/next.mjs";
 import { linkMatches, readPrTitle } from "../lib/link-check.mjs";
 import { registerModeOf, runSync } from "../lib/sync.mjs";
@@ -95,6 +95,7 @@ const BOOLEAN_FLAGS = new Set([
   "dry",
   "apply",
   "catch-up",
+  "part",
   "open",
   "help",
   "no-sync",
@@ -138,6 +139,7 @@ const USAGE = `usage: rf <command> [args]
         [--summary S] [--question Q] [--answer A] [--recommended R] [--text T] [--pr N]...
         [--branch B]... [--url U]... [--sha S] [--repo O/R] [--action A] [--number N]
         link refuses an unknown item, or a PR whose title shares no word with the item's: [--force]
+        link --part: the PR is one part of the item, so its merge alone never makes the item live
   claim <id> [--lane L] [--branch B] [--steal]     release <id> [--lane L]
   status <id> <status> [--note T]                  block <id> --by X [--unblocker Y]   unblock <id>
   comment <id> "<text>" [--to lane|member,...] [--reply-to <eventId>]   talk on the item (the only channel)
@@ -453,6 +455,7 @@ function buildEventData(kind, flags) {
         prs: flags.pr?.map((n) => num(n, "pr")),
         branches: flags.branch,
         urls: flags.url,
+        part: flags.part ? true : undefined,
       });
     case "push":
       return drop({
@@ -515,9 +518,7 @@ async function cmdEvent(positional, flags, env) {
   }
   if (goesLive) {
     const { items } = stateOf(c);
-    const open = (items.get(item)?.children ?? []).filter(
-      (id) => items.get(id) && !DONE_STATUSES.includes(items.get(id).status),
-    );
+    const open = openChildren(items, item);
     if (open.length) {
       process.stderr.write(
         `refused: ${item} has open child items (${open.join(", ")}); finish or drop them first\n`,
@@ -1114,12 +1115,16 @@ export async function cmdAutoStatus(flags, env, { poll } = {}) {
     return res.reason === "busy" ? 0 : 1;
   }
   if (res.dry) {
-    const lines = res.planned.map((e) => `  ${e.item} -> ${e.data.status} (${e.data.note})`);
+    const lines = res.planned.map((e) =>
+      e.kind === "link"
+        ? `  ${e.item} linked to #${e.data.prs[0]}${e.data.part ? " as a part" : ""}`
+        : `  ${e.item} -> ${e.data.status} (${e.data.note})`,
+    );
     const more = res.capped ? `, ${res.capped} more past the cap` : "";
     print(
       flags,
       res,
-      `auto-status (dry): ${res.planned.length} status move(s)${more}` +
+      `auto-status (dry): ${res.planned.length} change(s)${more}` +
         (lines.length
           ? `\n${lines.join("\n")}\n(re-run with --apply to write them)\n` +
             ["review", "shipping", "live"]
@@ -1147,7 +1152,7 @@ export async function cmdAutoStatus(flags, env, { poll } = {}) {
       : "";
   const left = res.capped ? `, ${res.capped} left (capped)` : "";
   const note = res.deployNote ? `\nNOTE: ${res.deployNote}` : "";
-  print(flags, res, `auto-status: appended ${res.appended} status event(s)${pushed}${left}${note}`);
+  print(flags, res, `auto-status: appended ${res.appended} event(s)${pushed}${left}${note}`);
   return 0;
 }
 

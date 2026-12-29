@@ -4,6 +4,7 @@ import { DONE_STATUSES } from "./schema.mjs";
 import { resolveLaneId } from "./config.mjs";
 import { itemIdsFromBranch, parseEta } from "./ids.mjs";
 import { DOMAINS, areaDomain } from "./areas.mjs";
+import { openChildren } from "./fold.mjs";
 import { freedItems } from "./next.mjs";
 import { isLegacyMonitorItem, isRegisterOwned } from "./sync.mjs";
 
@@ -295,16 +296,19 @@ export function reconcile({
       if (l.at === null) continue;
       if (!hit || l.at > hit.at) hit = { p, at: l.at, via: l.via };
     }
-    if (!hit || now - hit.at <= 2 * HOUR) continue;
+    if (!hit || now - hit.at <= 2 * HOUR || openChildren(state.items, it.id).length) continue;
     const at = hit.at;
+    const part = it.partPrs?.length > 0; // waits for the next part: worth a look, not an error
     add({
       kind: "status-behind-merge",
-      severity: now - at >= 24 * HOUR ? "error" : "warn",
+      severity: !part && now - at >= 24 * HOUR ? "error" : "warn",
       message:
         hit.via === null
           ? `PR #${hit.p.number} merged ${ago(now - at)} ago but item is ${it.status}`
           : `PR #${hit.p.number} landed ${ago(now - at)} ago via train PR #${hit.via} but item is ${it.status}`,
-      suggest: `rf status ${it.id} shipping`,
+      suggest: part
+        ? `link the next part, or rf status ${it.id} live when all parts are`
+        : `rf status ${it.id} shipping`,
       item: it.id,
       pr: hit.p.number,
     });

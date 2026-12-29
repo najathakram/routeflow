@@ -4,16 +4,19 @@
 //   all explicitly linked PRs landed (train landings included) -> shipping
 //   ... and the last of them landed at or before the latest SUCCESS deploy of BOTH api and web -> live
 //   an open (non-draft) linked PR                                -> review
+// An open PR that names an item (link-check.mjs itemsNamedBy) gets its link event in the same pass.
 //
-// Guards: forward-only (a status is never lowered, and live/verified/parked/dropped never move);
+// Guards: an item with an open child, or with a PR linked as a part, stays where it is when its PRs land;
+// an item somebody took back from live needs a merge that landed after it was live; forward-only (a status is never lowered, and live/verified/parked/dropped never move);
 // blocked items are skipped; a linked PR closed unmerged is ignored while another linked PR exists;
 // an item a lane touched within GRACE_MS (10 min) waits (the lane may be about to
 // write its own status); a status the lane wrote AFTER the merge (work reopened) is never overridden;
 // the same item + status + PR set is written once; only PRs linked to the item by an event count
 // (never a branch or title that merely names it). Events carry actor `auto-status` and a note
 // that names the PRs, which is also the dedupe key.
-import { fold } from "./fold.mjs";
+import { fold, openChildren } from "./fold.mjs";
 import { newEventId } from "./ids.mjs";
+import { itemsNamedBy } from "./link-check.mjs";
 import { landedAt } from "./reconcile.mjs";
 import { STATUSES } from "./schema.mjs";
 import { deployCut } from "./snapshot.mjs";
@@ -97,6 +100,12 @@ export function planAutoStatus({
       } else if (openBy.has(n) && !openBy.get(n).draft) openOne = true;
     }
     const allLanded = landed === linked.length;
+    if (allLanded) {
+      if (linked.some((n) => it.partPrs.includes(n)) || openChildren(state.items, it.id).length)
+        continue;
+      const wasLive = (it.history ?? []).filter((h) => h.status === "live").map((h) => h.ts);
+      if (latestLanded <= Math.max(-Infinity, ...wasLive)) continue; // taken back: not by the same merge
+    }
 
     let target = null;
     let reason = null;
@@ -135,6 +144,46 @@ export function planAutoStatus({
     data: { status: d.status, note: d.note.slice(0, 500) },
   }));
   return { events: out, capped: Math.max(0, due.length - max) };
+}
+
+/** Pure: a link event per item an open PR names and is not linked to yet. */
+export function planAutoLinks({ state, open = [], now, machine, rand }) {
+  const due = open.flatMap((p) =>
+    itemsNamedBy(p, state.items)
+      .filter(({ id }) => !state.items.get(id).links.prs.includes(p.number))
+      .map(({ id, part }) => ({ id, data: { prs: [p.number], ...(part ? { part } : {}) } })),
+  );
+  return due.slice(0, MAX_EVENTS_PER_RUN).map((d, i) => ({
+    v: 1,
+    id: newEventId(machine, now + i, rand),
+    ts: new Date(now + i).toISOString(),
+    machine,
+    actor: AUTO_STATUS_ACTOR,
+    lane: null,
+    kind: "link",
+    item: d.id,
+    data: d.data,
+  }));
+}
+
+/** One pass's plan: the missing links, then the moves they and the older links allow. */
+async function planPass({ events, sources, now, machine, rand, lookup, catchUp }) {
+  const gh = sources.github;
+  let state = fold(events);
+  const links = planAutoLinks({ state, open: gh.data.open ?? [], now, machine, rand });
+  if (links.length) state = fold([...events, ...links]);
+  const { events: moves, capped } = planAutoStatus({
+    state,
+    events,
+    prs: await withLookups(state, gh, lookup),
+    deploys: sources.railway?.data?.deploys ?? [],
+    master: gh.data.master ?? null,
+    now: now + links.length, // event ids carry the time: no two alike
+    machine,
+    rand,
+    ...(catchUp ? { max: CATCH_UP_MAX } : {}),
+  });
+  return { planned: [...links, ...moves], capped };
 }
 
 /** Why no item can go `live` this pass (no SUCCESS api AND web deploy row), or null. A silent 0 reads as "all fine". */
@@ -196,25 +245,14 @@ export async function runAutoStatus({
     return { ran: true, appended: 0, pushed: false, pullError: pulled.error };
   }
   const events = store.readAllEvents(dir);
-  const state = fold(events);
-  let prs;
+  let plan;
   try {
-    prs = await withLookups(state, gh, lookup);
+    plan = await planPass({ events, sources, now, machine: me, rand, lookup, catchUp });
   } catch (err) {
     // fail open: a wrong status is worse than a late one
     return { ran: true, appended: 0, pushed: false, lookupError: String(err?.message ?? err) };
   }
-  const { events: planned, capped } = planAutoStatus({
-    state,
-    events,
-    prs,
-    deploys: sources.railway?.data?.deploys ?? [],
-    master: gh.data.master ?? null,
-    now,
-    machine: me,
-    rand,
-    ...(catchUp ? { max: CATCH_UP_MAX } : {}),
-  });
+  const { planned, capped } = plan;
   const deployNote = deployNoteOf(sources, gh);
   if (planned.length === 0) return { ran: true, appended: 0, pushed: false, capped, deployNote };
   const res = await store.appendEvents(planned, { dir, home, push, lockHeld: true });
@@ -261,24 +299,13 @@ export async function autoStatusOnce({
   const me = machine ?? machineId(loadConfig(dir), env);
   if (!apply) {
     const events = store.readAllEvents(dir);
-    const state = fold(events);
-    let prs;
+    let plan;
     try {
-      prs = await withLookups(state, gh, lookup);
+      plan = await planPass({ events, sources, now, machine: me, lookup, catchUp });
     } catch (err) {
       return { ran: false, reason: `PR lookup failed: ${String(err?.message ?? err)}` };
     }
-    const { events: planned, capped } = planAutoStatus({
-      state,
-      events,
-      prs,
-      deploys: sources.railway?.data?.deploys ?? [],
-      master: gh.data.master ?? null,
-      now,
-      machine: me,
-      ...(catchUp ? { max: CATCH_UP_MAX } : {}),
-    });
-    return { ran: true, dry: true, planned, capped, deployNote: deployNoteOf(sources, gh) };
+    return { ran: true, dry: true, ...plan, deployNote: deployNoteOf(sources, gh) };
   }
   const work = async () => {
     const pulled = await store.syncSpecs(dir);

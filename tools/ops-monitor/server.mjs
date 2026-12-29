@@ -554,7 +554,7 @@ export function makeSpecsPassHook({
       }
       if (ranAny)
         log(
-          `specs pass: lock ${now() - lockStartedAt} ms (pull ${pullMs}, register ${took.register ?? "skip"}, status ${took.status ?? "skip"})`,
+          `specs pass: lock ${now() - lockStartedAt} ms (pull ${pullMs}, ${steps.map(({ name }) => `${name} ${took[name]}`).join(", ")})`,
         );
     },
     onBusy() {
@@ -774,6 +774,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     let viewsTimer = null;
     let snapTimer = null;
     let pullHook = null; // (collector hooks) set once the register/status syncs are wired (local --views only)
+    let registerStep = null; // set with pullHook
     let lastViewsHash = null;
     let collector = null;
     const rebuild = () => {
@@ -883,6 +884,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       mask: maskOne,
       log: (m) => console.error(`[ops-monitor] ${m}`),
       afterSpecsPull: (a) => pullHook?.afterPull(a),
+      afterSpecsUnlock: () => registerStep?.(),
       onSpecsBusy: () => pullHook?.onBusy(),
       onUpdate: () => {
         try {
@@ -923,8 +925,9 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     }
     collector.start();
     if (shouldRunRegisterSync(opts)) {
-      // Both syncs ride the collector's specs pass: it already holds the specs lock and has just
+      // The steps ride the collector's specs pass: it already holds the specs lock and has just
       // pulled, so they can never lose the lock to their own process (a timer did, on a slow box).
+      // The register sync runs right after that hold: its reading took 90 s of it on a busy PC.
       // The pass re-reads the events right after the hook, so appended events show up at once.
       const { runStatusSync } = await import("./lib/status-sync.mjs");
       const { runSync } = await import("./lib/sync.mjs");
@@ -954,16 +957,18 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         log: (m) => say(m.replace("register sync", "status sync")),
       });
       let lastRegisterNote = "";
-      const registerStep = makeSpecsPassStep({
+      registerStep = makeSpecsPassStep({
         run: async () => {
+          const t0 = Date.now();
           const res = await runSync({
             dir: specs,
             home,
             env,
             mask,
             bugIds: await loadBugIds(repoRoot),
-            lockHeld: true,
+            pulled: true,
           });
+          say(`register sync took ${Date.now() - t0} ms, reading without the lock`);
           const step = registerSyncLog(lastRegisterNote, res, { mask });
           lastRegisterNote = step.note;
           if (step.log) say(step.log);
@@ -982,10 +987,10 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         log: (m) => say(m.replace("register sync", "intake pull")),
       });
       say(
-        `register sync on: inside the specs pass (holds the specs lock already), first in ${REGISTER_SYNC_FIRST_MS / 1000} s, then every ${REGISTER_SYNC_MS / 60000} min`,
+        `register sync on: right after the specs pass (takes the specs lock only to append), first in ${REGISTER_SYNC_FIRST_MS / 1000} s, then every ${REGISTER_SYNC_MS / 60000} min`,
       );
       // Statuses from the polled PR + deploy facts (merge -> shipping, in the latest deploy -> live, open PR ->
-      // review). Runs inside the same specs pass, after the register sync, so it reads the freshest events.
+      // review). Runs inside the same specs pass. An open PR that names an item is linked to it first.
       const { runAutoStatus } = await import("./lib/auto-status.mjs");
       let lastAutoNote = "";
       const autoStatusStep = makeSpecsPassStep({
@@ -1007,13 +1012,12 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
           lastAutoNote = note;
           return res;
         },
-        onDone: (res) => say(`auto-status appended ${res.appended} status event(s)`),
+        onDone: (res) => say(`auto-status appended ${res.appended} event(s)`),
         log: (m) => say(m.replace("register sync", "auto-status")),
       });
       pullHook = makeSpecsPassHook({
         steps: [
           { name: "status", run: statusStep },
-          { name: "register", run: registerStep },
           { name: "intake", run: intakeStep },
           { name: "auto-status", run: autoStatusStep },
         ],

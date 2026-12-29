@@ -904,6 +904,7 @@ export function createCollector({
   fetch: fetchFn = globalThis.fetch,
   mask = (t) => t,
   afterSpecsPull = null, // local only: runs inside the specs-lock hold, right after the pull
+  afterSpecsUnlock = null, // local only: after a good pull, once the specs lock is released
   onSpecsBusy = null, // local only: the specs lock was busy, so the pull and the hook were skipped
 } = {}) {
   // Cloud never writes git: every git call goes through the read-only allow-list.
@@ -955,6 +956,7 @@ export function createCollector({
       } else {
         // The network runs outside the hold: rf waited behind slow pulls (W-3170).
         const fetched = await store.fetchSpecs?.(specsDir);
+        let pullOk = false;
         lockResult = await underLock(async () => {
           const lockStartedAt = now();
           if (store.ensureClone) {
@@ -966,13 +968,14 @@ export function createCollector({
           const pullStartedAt = now();
           const pulled = await store.syncSpecs(specsDir, { fetched });
           const pullMs = now() - pullStartedAt;
+          pullOk = pulled?.ok !== false;
           // Piggyback on the lock this pass already holds (a timer would lose to us). A failing
           // hook never fails the source; the lock is released by underLock's finally.
           if (afterSpecsPull) {
             try {
               await afterSpecsPull({
                 specsDir,
-                pullOk: pulled?.ok !== false,
+                pullOk,
                 pullError: pulled?.ok === false ? String(pulled.error ?? "pull failed") : null,
                 // "push": the pull went through and the push/reconcile/views step failed after it
                 pullStage: pulled?.ok === false ? (pulled.pulled === true ? "push" : "pull") : null,
@@ -984,6 +987,13 @@ export function createCollector({
             }
           }
         });
+        if (pullOk && afterSpecsUnlock) {
+          try {
+            await afterSpecsUnlock();
+          } catch (e) {
+            log(`after-unlock hook failed: ${String(e?.message ?? e).slice(0, 160)}`);
+          }
+        }
         if (lockResult?.ran === false && onSpecsBusy) {
           try {
             onSpecsBusy();

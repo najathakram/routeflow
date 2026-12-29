@@ -101,6 +101,19 @@ test("status-behind-merge: warn within 24h, error after, exact id and suggestion
 const ago = (ms) => new Date(NOW - ms).toISOString();
 const mergedPr = (number, ms) => ({ number, branch: "b", mergedAt: ago(ms), base: "master" });
 
+test("W-3585 status-behind-merge: an open child silences it; a part asks for the next one, never as an error", () => {
+  const links = { prs: ["3467"], branches: [], urls: [] };
+  const merged = [{ number: 3467, branch: "feat/x", mergedAt: ago(30 * HOUR), base: "master" }];
+  const alarm = (...items) =>
+    find(run({ state: mkState(items), prs: { open: [], merged } }), "status-behind-merge:525");
+  const child = item("526", { parent: "525", status: "planned" });
+  assert.equal(alarm(item("525", { links }), child), undefined);
+  assert.equal(alarm(item("525", { links }), { ...child, status: "live" }).severity, "error");
+  const part = alarm(item("525", { links, partPrs: [3467] }));
+  assert.equal(part.severity, "warn");
+  assert.match(part.suggest, /next part, or rf status 525 live/);
+});
+
 test("status-behind-merge: 2h grace, ready/shipping never fire, open sibling PR silences", () => {
   const link = (prs) => ({ prs, branches: [], urls: [] });
   const at = (ms, over = {}, linked = [9]) =>

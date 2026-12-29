@@ -11,6 +11,7 @@ import {
   GRACE_MS,
   MAX_EVENTS_PER_RUN,
   autoStatusOnce,
+  planAutoLinks,
   planAutoStatus,
   runAutoStatus,
 } from "../lib/auto-status.mjs";
@@ -676,4 +677,93 @@ test("W-2314: rf wires --catch-up and the collector's lookup", () => {
   const rf = readFileSync(fileURLToPath(new URL("../bin/rf.mjs", import.meta.url)), "utf8");
   assert.match(rf, /catch-up/);
   assert.match(rf, /lookupPrs/);
+});
+
+// ---------- W-3585: the board is true by itself ----------
+
+const LANDED = {
+  merged: [merged(6111, NOW - 2 * H)],
+  deploys: [deploy("api", NOW - H), deploy("web", NOW - H)],
+};
+
+test("W-3585 (W-3361's case): one part of the work landed and deployed -> the item stays where it is", () => {
+  const whole = item("W-3361", { status: "review", prs: [6111] });
+  assert.deepEqual(statusesOf(plan(whole, LANDED)), ["W-3361:live"], "no mark: as before");
+  const part = [...whole, ev("link", "W-3361", { prs: [6111], part: true })];
+  assert.deepEqual(statusesOf(plan(part, LANDED)), []);
+  const next = [...part, ev("link", "W-3361", { prs: [6150] })];
+  assert.deepEqual(
+    statusesOf(plan(next, { ...LANDED, merged: [...LANDED.merged, merged(6150, NOW - 2 * H)] })),
+    [],
+    "a later PR without the mark does not lift it",
+  );
+});
+
+test("W-3585: an open child holds the item; once it is live, verified, parked or dropped the item moves", () => {
+  const child = (status) => [
+    ...item("W-1", { status: "review", prs: [6111] }),
+    ev("item.new", "W-2", { title: "Child", type: "feature", parent: "W-1", status }),
+  ];
+  for (const s of ["planned", "building", "shipping"])
+    assert.deepEqual(statusesOf(plan(child(s), LANDED)), [], s);
+  for (const s of ["live", "verified", "parked", "dropped"])
+    assert.deepEqual(statusesOf(plan(child(s), LANDED)), ["W-1:live"], s);
+});
+
+test("W-3585: an item taken back from live never returns by the same merge, only by a newer one", () => {
+  for (const back of ["building", "shipping"]) {
+    const events = [
+      ...item("W-1", { status: "review", prs: [6111] }),
+      ev("status", "W-1", { status: "live" }, { at: NOW - H, actor: AUTO_STATUS_ACTOR }),
+      ev("status", "W-1", { status: back }, { at: NOW - H / 2 }),
+      // a second, older merge linked afterwards: the PR set differs, the news does not
+      ev("link", "W-1", { prs: [6100] }, { at: NOW - H / 2 + 1000 }),
+    ];
+    const old = [...LANDED.merged, merged(6100, NOW - 3 * H)];
+    assert.deepEqual(statusesOf(plan(events, { ...LANDED, merged: old })), [], back);
+    const more = [...events, ev("link", "W-1", { prs: [6150] }, { at: NOW - H / 2 + 2000 })];
+    const newer = plan(more, {
+      merged: [...old, merged(6150, NOW - H / 4)],
+      deploys: [deploy("api", NOW - H / 8), deploy("web", NOW - H / 8)],
+    });
+    assert.deepEqual(statusesOf(newer), ["W-1:live"], back);
+  }
+});
+
+test("W-3585: an open PR that names items is linked in the pass that sees it, once, and the item moves", async () => {
+  let events = [...item("W-1"), ...item("W-2")];
+  const prs = [open(70, { title: "fix(api): one press (W-1)", body: "Item W-1, part 1 of 2." })];
+  const run = () =>
+    runAutoStatus({
+      dir: "/s",
+      home: "/h",
+      machine: "box",
+      now: NOW,
+      sources: { github: { ok: true, data: { open: prs, merged: [] } } },
+      store: {
+        readAllEvents: () => events,
+        appendEvents: async (evs) => {
+          for (const e of evs) assert.deepEqual(validateEvent(e).errors, []);
+          events = [...events, ...evs];
+          return { events: evs, pushed: true, warnings: [] };
+        },
+      },
+    });
+  assert.equal((await run()).appended, 2);
+  const it = fold(events).items.get("W-1");
+  assert.deepEqual([it.links.prs, it.partPrs, it.status], [[70], [70], "review"]);
+  assert.equal(fold(events).items.get("W-2").status, "building");
+  assert.equal((await run()).appended, 0, "seen again: nothing");
+  assert.equal(new Set(events.map((e) => e.id)).size, events.length);
+});
+
+test("W-3585: a link typed by hand is not written again, and its part mark stays", () => {
+  const state = fold([...item("W-1"), ev("link", "W-1", { prs: [70], part: true })]);
+  const links = planAutoLinks({
+    state,
+    open: [open(70, { title: "x (W-1)" })],
+    now: NOW,
+    machine: "box",
+  });
+  assert.deepEqual(links, []);
 });

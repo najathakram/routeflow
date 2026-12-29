@@ -144,7 +144,8 @@ function isPart(p) {
 
 function isLinks(v, requireOne) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return false;
-  for (const k of Object.keys(v)) if (!["prs", "branches", "urls"].includes(k)) return false;
+  const keys = ["prs", "branches", "urls", ...(requireOne ? ["part"] : [])];
+  for (const k of Object.keys(v)) if (!keys.includes(k)) return false;
   const prs = v.prs ?? [];
   const branches = v.branches ?? [];
   const urls = v.urls ?? [];
@@ -156,6 +157,8 @@ function isLinks(v, requireOne) {
     return false;
   if (!Array.isArray(urls) || !urls.every((u) => typeof u === "string" && u.length <= 500))
     return false;
+  // part: these PRs are one part of the item, so their landing alone never makes it live.
+  if (v.part !== undefined && (v.part !== true || prs.length === 0)) return false;
   if (requireOne && prs.length + branches.length + urls.length === 0) return false;
   return true;
 }
@@ -359,7 +362,9 @@ export function validateEvent(ev) {
     else errors.push(...validateItemFields(data.fields, { full: false }));
   } else if (ev.kind === "link") {
     if (!isLinks(data, true))
-      errors.push("link data must be { prs?, branches?, urls? } with at least one entry");
+      errors.push(
+        "link data must be { prs?, branches?, urls?, part? } with at least one entry (part needs prs)",
+      );
   } else {
     for (const k of Object.keys(data))
       if (!spec.data[k]) errors.push(`unknown data key "${k}" for ${ev.kind}`);
