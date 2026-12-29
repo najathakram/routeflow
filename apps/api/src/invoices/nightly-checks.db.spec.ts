@@ -574,6 +574,32 @@ describeDb("W-3300: the nightly questions", () => {
     expect(await totals()).toEqual([`TOTALS_DIFF ${o}`]);
   });
 
+  it('W-3345: a line\'s own pieces that an older server left behind the stock rows are named; a "Boxes" answer is silent', async () => {
+    const s = await shop();
+    const o = await s.sell([{ productId: s.A, qty: 10 }]);
+    const line = await s.p.orderItem.findFirst({ where: { orderId: o } });
+    expect([Number(line.outPieces), await s.codes()]).toEqual([10, []]);
+    const set = (outPieces: number | null) =>
+      s.p.orderItem.update({ where: { id: line.id }, data: { outPieces } });
+    await set(11);
+    expect(await s.codes()).toEqual([`LINE_STOCK ${o}`]);
+    await set(null); // emptied by the rule: not known, so not asked
+    expect(await s.codes()).toEqual([]);
+    // sold as 10 singles, then "Boxes" 12: the line brought up to date, the rows as they were written
+    await set(120);
+    await s.p.orderItem.update({ where: { id: line.id }, data: { packAtSale: 12 } });
+    await s.p.auditLog.create({
+      data: {
+        tenantId: s.tenantId,
+        entityType: "Product",
+        entityId: s.A,
+        action: "product.pack_introduced",
+        meta: { reading: "box", to: 12 },
+      },
+    });
+    expect((await s.codes()).filter((c) => c.startsWith("LINE_STOCK"))).toEqual([]);
+  }, 120_000);
+
   it("two orders merged into one, and a recipe line, are silent", async () => {
     const s = await shop();
     const pending = (qty: number) =>

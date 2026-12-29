@@ -64,16 +64,7 @@ export async function packIntrosByProduct(
  * need only the Boxes answers go through `boxIntrosOf`. One query on `(entityType, entityId)`.
  */
 export async function packIntrosOf(tx: IntroTx, productId: string): Promise<PackIntroRow[]> {
-  const rows = (await tx.auditLog.findMany({
-    where: {
-      entityType: "Product",
-      entityId: productId,
-      action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
-    },
-    orderBy: { createdAt: "asc" },
-    select: { id: true, createdAt: true, meta: true },
-  })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
-  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
+  return (await packIntrosByProduct(tx, [productId])).get(productId) ?? [];
 }
 
 /** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */
