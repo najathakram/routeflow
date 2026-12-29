@@ -28,7 +28,9 @@ export interface CarriableLine {
 
 /** What the order line (or the stored invoice row) holds for the same figures. */
 export type CarriableReference = CarriableLine &
-  Omit<HeldLineMoney, "product"> & { product?: LooseLineProduct | null };
+  Omit<HeldLineMoney, "product"> & {
+    product?: (LooseLineProduct & HeldLineMoney["product"]) | null;
+  };
 
 const num = (v: unknown) => Number(v ?? 0);
 const money = (v: unknown) => roundMoney(num(v));
