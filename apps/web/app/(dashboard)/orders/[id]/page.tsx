@@ -803,7 +803,7 @@ export default function OrderDetailPage() {
                 setInvoiceModal({
                   invoiceId: invoice.id,
                   updatedAt: invoice.updatedAt,
-                  sentAt: invoice.sentAt,
+                  customerId: invoice.customerId,
                   invoiceNumber: invoice.invoiceNumber,
                   total: Number(invoice.total),
                   customerName: order.customer?.businessName ?? "Customer",

@@ -142,7 +142,10 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     const changeTo = (balance: number) => {
       unsentBalance = balance;
       version = later;
-      mockInvoice.mockResolvedValue({ data: { id: "d", balanceDue: balance, updatedAt: later } });
+      // emailed once and taken back to draft before the plan was read
+      const sendState = { state: "changedSinceSent", lastSentAt: "2026-09-01T00:00:00.000Z" };
+      const now = { id: "d", customerId: "c1", balanceDue: balance, updatedAt: later, sendState };
+      mockInvoice.mockResolvedValue({ data: now });
       mockSend.mockImplementation(async (_url: string, body: { expectedUpdatedAt?: string }) => {
         if (body.expectedUpdatedAt !== later) throw stale;
         sent = true;
@@ -176,7 +179,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
 
     it("the answer to the first press got lost: the second one says so, the invoice is paid first, closing names it", async () => {
       mockInvoice.mockResolvedValue({
-        data: { id: "d", balanceDue: 45, updatedAt: later, sentAt: later },
+        data: { id: "d", customerId: "c1", balanceDue: 45, updatedAt: later, sentAt: later },
       });
       mockSend.mockRejectedValueOnce(new Error("Network Error")).mockRejectedValue(stale);
       renderWithProviders(<Host />);

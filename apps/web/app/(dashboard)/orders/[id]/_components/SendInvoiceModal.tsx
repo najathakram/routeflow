@@ -29,9 +29,9 @@ import { InvoiceCcLine, ccShownFor, useCcRemoval } from "@/components/invoices/I
 
 export interface InvoiceModalData {
   invoiceId: string;
-  /** W-3455: the version behind the total this window shows, and when it was sent (null = not yet). */
+  /** W-3455: the version behind the total this window shows, and whose invoice it is. */
   updatedAt?: string;
-  sentAt?: string;
+  customerId?: string;
   invoiceNumber: string;
   total: number;
   customerName: string;
@@ -85,7 +85,7 @@ export function SendInvoiceModal({
   async function handleSend() {
     sendInvoice.mutate(shown, {
       onSuccess: (now) => {
-        setShown({ ...shown, updatedAt: now.updatedAt, sentAt: now.sentAt });
+        setShown({ ...shown, updatedAt: now.updatedAt });
         setSent(true);
         toast({ title: "Invoice marked as sent", variant: "success" });
       },

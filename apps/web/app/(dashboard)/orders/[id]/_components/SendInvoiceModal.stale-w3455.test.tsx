@@ -42,6 +42,7 @@ const V2 = "2026-12-01T11:00:00.000Z";
 const DATA = {
   invoiceId: "inv-1",
   updatedAt: V1,
+  customerId: "c-1",
   invoiceNumber: "INV-0014",
   total: 20,
   customerName: "Acme Foods",
@@ -75,6 +76,23 @@ describe("SendInvoiceModal: the invoice changed since the window opened (W-3455)
     );
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0][1].expectedUpdatedAt).toBe(V1);
+  });
+
+  it.each([
+    ["emailed earlier, now overdue: goes out", "c-1", 2],
+    ["now another customer's: nothing goes out", "c-2", 1],
+  ])("the same total, %s", async (_why, customerId, posts) => {
+    post
+      .mockRejectedValueOnce(refusal(409, { code: API_ERROR_CODES.INVOICE_STALE }))
+      .mockResolvedValue({ data: { sentTo: "ap@acme.test" } });
+    const sendState = { state: "unchanged", lastSentAt: "2026-12-01T09:00:00.000Z" };
+    const now = { id: "inv-1", updatedAt: V2, total: "20", customerId, sendState };
+    get.mockResolvedValue({ data: now });
+    mount();
+    await press(/send via email/i);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledTimes(posts);
+    expect(mockPush).toHaveBeenCalledTimes(posts === 1 ? 1 : 0);
   });
 
   it("Mark as Sent then Email: the email names the version the mark answered with", async () => {

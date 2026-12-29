@@ -116,6 +116,48 @@ describe.each([
     expect(versions()).toEqual([V1]);
   });
 
+  const sentAt = (lastSentAt: string) => ({
+    state: "unchanged",
+    lastSentAt,
+    lastSentTo: "a@b.test",
+  });
+  const windowOf20 = { id: "inv-1", updatedAt: V1, total: 20, customerId: "c-1" };
+
+  it.each([
+    [
+      "emailed before the window opened: goes",
+      { sendState: sentAt("2026-12-01T09:00:00.000Z") },
+      2,
+    ],
+    ["marked sent before the window opened: goes", { sentAt: "2026-12-01T09:00:00.000Z" }, 2],
+    ["sent since (a lost answer): stops", { sendState: sentAt(V2) }, 1],
+    ["marked sent since: stops", { sentAt: V2 }, 1],
+    ["moved to another customer: stops", { customerId: "c-2" }, 1],
+  ])("a window that knows no send, %s", async (_why, over, posts) => {
+    staleOnce();
+    get.mockResolvedValue({ data: { ...windowOf20, updatedAt: V2, ...over } });
+    await send(windowOf20);
+    expect(post).toHaveBeenCalledTimes(posts);
+  });
+
+  it("the page's own send, recorded a moment after its version: goes", async () => {
+    const sendState = sentAt("2026-12-01T10:00:02.000Z");
+    staleOnce();
+    latest({ sendState, status: "OVERDUE" });
+    await send({ ...SHOWN, sendState });
+    expect(versions()).toEqual([V1, V2]);
+  });
+
+  it.each([{ paymentTermsLabel: "Net 15" }, { referenceNumber: "PO-8" }])(
+    "stale with %j changed: one post",
+    async (over) => {
+      staleOnce();
+      latest(over);
+      await send({ ...SHOWN, paymentTermsLabel: "Net 30", referenceNumber: "PO-7" });
+      expect(versions()).toEqual([V1]);
+    },
+  );
+
   it("another error: no read, one post", async () => {
     post.mockRejectedValue(refusal(500, { message: "boom" }));
     expect(await send(SHOWN)).toMatchObject({ response: { status: 500 } });

@@ -21,12 +21,13 @@ export type ShownInvoice = Pick<Invoice, "id"> & Partial<Invoice>;
 
 const text = (v: unknown) => (typeof v === "object" ? JSON.stringify(v ?? null) : String(v));
 const FIGURES = ["items", "discount", "shippingFee", "taxAmount", "total", "balanceDue"] as const;
-const SENT_FIELDS = [...FIGURES, "customer", "issueDate", "dueDate", "notes", "terms"] as const;
+const DATES = ["issueDate", "dueDate", "paymentTermsLabel", "referenceNumber"] as const;
+const SENT_FIELDS = [...FIGURES, ...DATES, "customer", "customerId", "notes", "terms"] as const;
+const sentAt = (i: ShownInvoice) => i.sendState?.lastSentAt ?? i.sentAt ?? "";
 
 /** Nothing the person was shown has changed, and it was not sent since: only then may a send repeat itself. */
 export const sameAsShown = (shown: ShownInvoice, latest: Invoice): boolean =>
-  (shown.sendState?.lastSentAt ?? shown.sentAt ?? null) ===
-    (latest.sendState?.lastSentAt ?? latest.sentAt ?? null) &&
+  !(sentAt(latest) > (shown.updatedAt ?? "") && sentAt(latest) !== sentAt(shown)) &&
   SENT_FIELDS.every((k) => !(k in shown) || text(shown[k]) === text(latest[k]));
 
 export const SEND_STOPPED_TOAST = {
