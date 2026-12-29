@@ -43,6 +43,7 @@ describe("deleteOrder: a live order's stock unwind precedes the credit and walle
       [],
       operatorPayload,
       { notes: "DELETE" },
+      undefined, // W-3410: only the delete of a refused order passes one
     );
     const settleAt = settle.mock.invocationCallOrder[0];
     expect(creditNotes.releaseOrderCreditsInTx).toHaveBeenCalled();

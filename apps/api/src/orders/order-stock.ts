@@ -763,33 +763,29 @@ export async function settleStockForEdit(
         ([id, delta]) => [id, round3(-delta - (returned?.get(id) ?? 0))] as const,
       );
       const refused = returned && (await refusedGiveBack(db, reference, new Map(wanted)));
-      for (const [productId, pieces] of wanted) {
+      for (const [productId, booked] of deltas) {
+        const back = refused?.get(productId);
+        const delta = back ? -back.give : booked;
         // A rise books −delta; B1050: the delta already nets the delivered floor per line (max(q, d)),
         // so a decrease credits exactly what it frees — no pooled per-product cap.
-        const book = async (quantity: number, notes: string) => {
-          const sale = { productId, quantity, reference, notes, performedById };
-          const row = await saleMovementRow(db, sale);
-          if (row) rows.push(row);
-        };
-        const back = refused?.get(productId);
-        await book(back ? back.give : pieces, event.notes);
+        const row = await saleMovementRow(db, {
+          productId,
+          quantity: -delta,
+          reference,
+          notes: event.notes,
+          performedById,
+        });
+        if (row) rows.push(row);
         for (const [n, why] of [
           [back?.added ?? 0, ADDED],
           [back?.counted ?? 0, COUNTED],
         ] as const) {
           if (n <= 0) continue;
           // The order has them no more, the stock had them already: two rows that cancel out (no cost, no reason).
-          const notes = `${STOCK_MARK}${n} ${why}`;
-          await book(n, notes);
-          rows.push({
-            productId,
-            type: MovementType.ADJUSTMENT,
-            quantity: -n,
-            average: "keep",
-            reference,
-            notes,
-            performedById,
-          });
+          const pair = { productId, reference, notes: `${STOCK_MARK}${n} ${why}`, performedById };
+          const sale = await saleMovementRow(db, { ...pair, quantity: n });
+          if (sale) rows.push(sale);
+          rows.push({ ...pair, type: MovementType.ADJUSTMENT, quantity: -n, average: "keep" });
         }
       }
       return rows;
