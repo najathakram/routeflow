@@ -45,11 +45,10 @@ describeDb("row 562 S1 - batched count line seeding", () => {
     expect(tx).toHaveBeenCalledTimes(5);
     const lines = await h.A.prisma.stockCountLine.findMany({ where: { sessionId: created.id } });
     expect(lines).toHaveLength(1000);
-    // the same lines, each product once, counted as the source count had it (order is not asserted)
-    const want = new Map(Array.from({ length: 1000 }, (_, i) => [w.idOf(i + 1), (i + 1) % 7]));
+    // the same products, each once, counted = what is in stock now (W-3468; order is not asserted)
+    const want = new Map(Array.from({ length: 1000 }, (_, i) => [w.idOf(i + 1), 50]));
     expect(new Map(lines.map((l) => [l.productId, Number(l.countedQty)]))).toEqual(want);
-    // W-3468: a copied line starts from the figure it copies, so an untouched one books nothing
-    expect(lines.every((l) => l.expectedQty.eq(l.countedQty) && l.mode === "REPLACE")).toBe(true);
+    expect(lines.every((l) => Number(l.expectedQty) === 50 && l.mode === "REPLACE")).toBe(true);
     expect(lines.every((l) => l.tenantId === w.tenantId && l.countedById === w.userId)).toBe(true);
   }, 120_000);
 

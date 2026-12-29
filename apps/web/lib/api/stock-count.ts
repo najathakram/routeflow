@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type {
-  AdjustmentReason,
   CommitStockCountPayload,
   CommitStockCountResponse,
   CommitStockCountSessionResponse,
@@ -72,8 +71,8 @@ export interface StockCountLocalRow {
   updatedAt: string;
   /** The server `StockCountLine.id`, once known (absent until first synced). */
   lineId?: string;
-  /** W-3468: pieces written off since the count this one amends. They stay off. */
-  bookedOff?: Partial<Record<AdjustmentReason, string>>;
+  /** Amend only: what the first count found, and when it was finished. */
+  firstCount?: { qty: number; at: string };
 }
 
 export interface StockCountSessionRef {
@@ -140,7 +139,6 @@ export interface StockCountLine {
   unitCostOverride?: number | string | null;
   countedById: string;
   updatedAt: string;
-  bookedOff?: Partial<Record<AdjustmentReason, string>>;
   product: StockCountLineProduct;
 }
 
@@ -148,6 +146,11 @@ export interface StockCountSessionDetail extends StockCountSessionSummary {
   lines: StockCountLine[];
   /** SA-767 L-2.4 D: how far an UNFINISHED commit got (some movement exists, not COMMITTED); null otherwise. */
   commit?: StockCountCommitProgress | null;
+  /** The finished count this one amends. */
+  amendsSession?: {
+    committedAt?: string | null;
+    lines: Pick<StockCountLine, "productId" | "mode" | "countedQty" | "expectedQty">[];
+  } | null;
 }
 
 export interface StartStockCountResponse extends StockCountSessionSummary {

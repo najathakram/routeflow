@@ -177,7 +177,7 @@ describe("one open count per product (SA-767 r-note 5, SA-3)", () => {
       expect(w.prisma.stockCountLine.createMany.mock.calls[0][0].data).toHaveLength(2);
     });
 
-    it("seeds each line's countedQty through roundCountQty (a legacy unrounded value lands at 3 dp)", async () => {
+    it("a legacy unrounded figure of the finished count is never copied: the line opens with the stock (W-3468)", async () => {
       w.prisma.stockCountSession.findUnique.mockResolvedValue({
         id: "old",
         status: "COMMITTED",
@@ -196,7 +196,7 @@ describe("one open count per product (SA-767 r-note 5, SA-3)", () => {
 
       expect(
         w.prisma.stockCountLine.createMany.mock.calls[0][0].data[0].countedQty.toString(),
-      ).toBe("1.235");
+      ).toBe("100");
     });
 
     it("refuses with 409 PRODUCT_IN_OPEN_COUNT when a seeded product is open in another count", async () => {

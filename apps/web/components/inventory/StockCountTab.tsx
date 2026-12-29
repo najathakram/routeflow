@@ -28,6 +28,7 @@ import { looksLikeScanCode } from "@/lib/natural-date";
 import { unitsLabel } from "@/lib/stock-label";
 import { useStockOverview } from "@/lib/api/inventory";
 import {
+  computeCountedAfter,
   computeQtyVariance,
   useCommitStockCountSession,
   useDiscardStockCountSession,
@@ -194,7 +195,10 @@ export function StockCountTab() {
               ? { productId, increment: true, countedQty: entry.delta, mode: entry.mode }
               : {
                   productId,
-                  countedQty: entry.countedQty,
+                  // Stock below zero that nobody counted: its cost and mode are saved, the figure stays.
+                  ...(entry.countedQty < 0
+                    ? { increment: true, countedQty: 0 }
+                    : { countedQty: entry.countedQty }),
                   mode: entry.mode,
                   unitCostOverride: entry.unitCostOverride,
                 };
@@ -240,8 +244,6 @@ export function StockCountTab() {
           ...r,
           lineId: res.saved.id,
           expectedQty: Number(res.saved.expectedQty),
-          // typed again: the line starts from today's stock, so nothing stays off
-          bookedOff: Number(res.saved.expectedQty) === r.expectedQty ? r.bookedOff : undefined,
           countedById: res.saved.countedById,
           updatedAt: res.saved.updatedAt,
           averageCost:
@@ -421,6 +423,17 @@ export function StockCountTab() {
       startedAt: sessionDetail.startedAt,
       startedById: sessionDetail.startedById,
     });
+    const at = sessionDetail.amendsSession?.committedAt;
+    const first = new Map(
+      sessionDetail.amendsSession?.lines.map((l) => [
+        l.productId,
+        computeCountedAfter({
+          mode: l.mode,
+          countedQty: Number(l.countedQty),
+          expectedQty: Number(l.expectedQty),
+        }),
+      ]),
+    );
     setRows(
       sessionDetail.lines.map((l) => ({
         productId: l.productId,
@@ -436,7 +449,7 @@ export function StockCountTab() {
         countedById: l.countedById,
         updatedAt: l.updatedAt,
         lineId: l.id,
-        bookedOff: l.bookedOff,
+        firstCount: at && first.has(l.productId) ? { qty: first.get(l.productId)!, at } : undefined,
       })),
     );
   }, [sessionDetail]);
@@ -1123,6 +1136,13 @@ export function StockCountTab() {
         </Card>
       ) : (
         <Card className="overflow-x-auto p-0">
+          {sessionDetail?.amendsSessionId && (
+            <p className="px-3 py-2 text-sm text-navy">
+              {
+                "Type what's on the shelf where a figure is wrong. Lines with no change leave stock as it is."
+              }
+            </p>
+          )}
           <table className="min-w-[720px] w-full">
             <thead>
               <tr className="border-b border-surface-border bg-surface-raised text-left text-xs uppercase tracking-wide text-navy/70">
@@ -1181,7 +1201,7 @@ export function StockCountTab() {
           <Button
             type="button"
             onClick={() => setReviewOpen(true)}
-            disabled={summary.changes === 0 || preparingCopy !== null}
+            disabled={preparingCopy !== null}
           >
             Review &amp; Commit
           </Button>

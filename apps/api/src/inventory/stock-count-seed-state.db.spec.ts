@@ -28,28 +28,12 @@ describeDb("SA-999 - a count that is still being seeded cannot be committed", ()
       (err) => ({ err }) as { value?: undefined; err: any },
     );
 
-  /**
-   * A COMMITTED source count of `n` products: an amendment of it seeds `n` lines. Each product got a wrong correction
-   * since, so every copied line has one to take back (W-3468: without one it books nothing).
-   */
+  /** A COMMITTED source count of `n` products: an amendment of it seeds `n` lines. */
   async function committedSource(label: string, n: number): Promise<CountWorld> {
     const w = await h.seedCountWorld(label, n, { stock: 50, counted: (i) => i % 7 });
     await h.A.prisma.stockCountSession.update({
       where: { id: w.sessionId },
-      data: {
-        status: "COMMITTED",
-        committedAt: new Date(Date.now() - 60_000),
-        committedById: w.userId,
-      },
-    });
-    await h.A.prisma.stockMovement.createMany({
-      data: Array.from({ length: n }, (_, i) => ({
-        tenantId: w.tenantId,
-        productId: w.idOf(i + 1),
-        type: "ADJUSTMENT" as const,
-        quantity: 1,
-        reason: "COUNT_CORRECTION" as const,
-      })),
+      data: { status: "COMMITTED", committedAt: new Date(), committedById: w.userId },
     });
     return w;
   }
@@ -64,6 +48,12 @@ describeDb("SA-999 - a count that is still being seeded cannot be committed", ()
     });
     return { ...w, sessionId: s.id };
   };
+  /** W-3468: an untouched copy books nothing, so give every line a figure to book. */
+  const typeAll = (w: CountWorld) =>
+    h.A.prisma.stockCountLine.updateMany({
+      where: { sessionId: w.sessionId },
+      data: { countedQty: 1 },
+    });
   const linesOf = (w: CountWorld) =>
     h.A.prisma.stockCountLine.count({ where: { sessionId: w.sessionId } });
   const progressOf = async (w: CountWorld): Promise<any> =>
@@ -123,6 +113,7 @@ describeDb("SA-999 - a count that is still being seeded cannot be committed", ()
       lineCount: 450,
     });
     // and now the commit goes through, all 450 lines
+    await typeAll(a);
     const after = await h.commitSession(h.B, a);
     expect(after.applied).toBe(450);
     expect(await h.countMovements(a)).toHaveLength(450);
@@ -171,6 +162,7 @@ describeDb("SA-999 - a count that is still being seeded cannot be committed", ()
 
     const a: CountWorld = { ...w, sessionId: created.id };
     const state = await stateOf(a);
+    await typeAll(a);
     const commit = await settle(h.commitSession(h.B, a));
     console.log(
       `SA999-R3 observed: state=${JSON.stringify(state)} commit=${

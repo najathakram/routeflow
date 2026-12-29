@@ -11,7 +11,6 @@ import type { PrismaService } from "../prisma/prisma.service";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
 import { retryStockTx } from "../common/tx-retry";
 import { applyStockMovements, type LockedStock } from "../inventory/stock-movements";
-import { STOCK_FILE_NOTE } from "../inventory/stock-mark";
 import { writeStockAdjusted } from "../inventory/stock-audit";
 import { composedProductName } from "../vendor-bills/product-matcher";
 import { parseImportNumber } from "./parse-import-number";
@@ -313,7 +312,7 @@ export async function importInventory(
                   quantity: moveQty,
                   average: "keep",
                   reference,
-                  notes: STOCK_FILE_NOTE,
+                  notes: "Zoho stock sync",
                   performedById: userId,
                 },
               ];

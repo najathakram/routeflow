@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Trash2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { DecimalInput } from "@/components/MoneyInput";
+import { fmtDate } from "@/lib/formatting";
 import {
   computeQtyVariance,
   type StockCountLocalRow as Row,
@@ -13,6 +15,25 @@ import {
 const DECIMAL_UNITS = ["kg", "g", "liter", "litre", "l", "oz", "lb", "pound", "ml"];
 function isDecimalUnit(unit: string) {
   return DECIMAL_UNITS.includes(unit.toLowerCase());
+}
+
+/** Amend only: what the first count found, where stock has moved since. New tab, so the count stays open. */
+export function FirstCountNote({ row }: { row: Row }) {
+  const moved = row.firstCount ? Number((row.expectedQty - row.firstCount.qty).toFixed(3)) : 0;
+  if (!row.firstCount || moved === 0) return null;
+  return (
+    <div className="text-xs text-navy/70">
+      Counted {row.firstCount.qty} on {fmtDate(row.firstCount.at)}.{" "}
+      <Link
+        href={`/inventory/movements?product=${row.productId}`}
+        target="_blank"
+        className="underline hover:text-navy"
+      >
+        {Math.abs(moved)} {moved < 0 ? "fewer" : "more"} since
+      </Link>
+      .
+    </div>
+  );
 }
 
 interface StockCountRowProps {
@@ -59,6 +80,7 @@ export const StockCountRow = React.memo(function StockCountRow({
           {row.sku ? `${row.sku} · ` : ""}
           {row.unit}
         </div>
+        <FirstCountNote row={row} />
       </td>
       <td className="px-3 py-2 text-right text-sm text-navy/70">{row.expectedQty}</td>
       <td className="px-3 py-2">
@@ -66,7 +88,7 @@ export const StockCountRow = React.memo(function StockCountRow({
           value={row.countedQty}
           onChange={(v) => onChangeQty(row.productId, v ?? 0)}
           decimals={decimals}
-          min={0}
+          min={Math.min(0, row.expectedQty)}
           max={9999999.999}
           className="w-24 px-2 py-1 text-right"
         />

@@ -15,8 +15,9 @@
  *      (`advisoryXactLocks`), so two seeders can never deadlock and an add of the same product waits;
  *   2. the one-open-count-per-product re-check (SA-767 r-note 5 SA-3), read AFTER the locks;
  *   3. the live stock of the batch's products, read in the same transaction: the line's `expectedQty`
- *      baseline (a sale that lands later survives, because the commit applies `counted - expected`). An
- *      amendment's baseline is the copied figure plus the corrections by hand since (`handChangesSince`);
+ *      baseline (a sale that lands later survives, because the commit applies `counted - expected`). A line
+ *      given without a figure (an amendment, W-3468) opens with this same stock as its count, so it books
+ *      nothing until somebody types a figure;
  *   4. `createMany(skipDuplicates)`. The tenant extension injects `tenantId` into a direct createMany
  *      (a NESTED write would bypass it), and skipDuplicates makes a retried batch a no-op.
  * An order waits for at most one batch: the seeder takes no Product row lock.
@@ -34,21 +35,16 @@
  * use (`stock-count-seed-state.spec.ts` pins the count of writers at 1).
  */
 import { NotFoundException } from "@nestjs/common";
-import { type AdjustmentReason, MovementType, Prisma } from "@prisma/client";
-import { isWriteOff } from "@routeflow/pricing";
+import { Prisma } from "@prisma/client";
 import { advisoryXactLocks, tryAdvisoryXactLockShared } from "../common/db-locks";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
 import type { PrismaService } from "../prisma/prisma.service";
 import { retryStockTx } from "../common/tx-retry";
-import { BILL_REVERTED_NOTE, BILL_VOID_SHORTFALL_NOTE, PO_REVERSAL_NOTE } from "./bill-revert";
-import { STOCK_FILE_NOTE, STOCK_MARK } from "./stock-mark";
-import { PACK_INTRO_NOTE } from "./unit-repair/unit-repair";
 import {
   OPEN_COUNT_STATUSES,
   productInOpenCount,
   STOCK_COUNT_LOCK_FAMILY,
   STOCK_COUNT_PRODUCT_LOCK_FAMILY,
-  STOCK_COUNT_REFERENCE_PREFIX,
   stockCountCommitting,
   type OpenCountConflict,
 } from "./stock-count-commit";
@@ -69,7 +65,8 @@ export function seedCompletionStamp(at: Date = new Date()): { seedCompletedAt: D
 export interface SeedLine {
   productId: string;
   mode: "REPLACE" | "ADD";
-  countedQty: Prisma.Decimal;
+  /** null = what is in stock now. */
+  countedQty: Prisma.Decimal | null;
   boxes: number | null;
   pieces: number | null;
 }
@@ -85,62 +82,6 @@ export function planSeedLines(lines: SeedLine[]): SeedLine[] {
   return [...byProduct.values()].sort((a, b) =>
     a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0,
   );
-}
-
-/** Notes and references other parts of RouteFlow put on an ADJUSTMENT row: goods that moved, or another count. */
-const NOT_BY_HAND = [
-  STOCK_COUNT_REFERENCE_PREFIX,
-  "VARIANT_ASSIGN-",
-  STOCK_MARK,
-  STOCK_FILE_NOTE,
-  PO_REVERSAL_NOTE,
-  BILL_REVERTED_NOTE,
-  BILL_VOID_SHORTFALL_NOTE,
-];
-
-type BookedOff = Partial<Record<AdjustmentReason, Prisma.Decimal>>;
-
-/**
- * W-3468: what people changed by hand since the count committed at `since`, or since a later finished count of the same
- * product. `corrected` is the sum an amendment takes back; `bookedOff` are pieces written off (damaged, expired...), which
- * stay off. Sales, returns and deliveries are in neither.
- */
-export async function handChangesSince(
-  db: Pick<Prisma.TransactionClient, "stockCountSession" | "stockMovement">,
-  productIds: string[],
-  since: Date,
-) {
-  const later = await db.stockCountSession.findMany({
-    where: { status: "COMMITTED", committedAt: { gt: since } },
-    select: {
-      committedAt: true,
-      lines: { where: { productId: { in: productIds } }, select: { productId: true } },
-    },
-    orderBy: { committedAt: "asc" },
-  });
-  const from = new Map(later.flatMap((s) => s.lines.map((l) => [l.productId, s.committedAt!])));
-  const rows = await db.stockMovement.findMany({
-    where: {
-      productId: { in: productIds },
-      type: MovementType.ADJUSTMENT,
-      createdAt: { gt: since },
-    },
-  });
-  const zero = new Prisma.Decimal(0);
-  const out = new Map<string, { corrected: Prisma.Decimal; bookedOff: BookedOff }>();
-  for (const m of rows) {
-    if (m.createdAt <= (from.get(m.productId) ?? since)) continue;
-    if (NOT_BY_HAND.some((p) => m.reference?.startsWith(p) || m.notes?.startsWith(p))) continue;
-    if (PACK_INTRO_NOTE.test(m.reasonNote ?? "")) continue;
-    const sum = out.get(m.productId) ?? { corrected: zero, bookedOff: {} };
-    out.set(m.productId, sum);
-    if (!m.reason || m.reason === "COUNT_CORRECTION" || m.reason === "OTHER") {
-      sum.corrected = sum.corrected.add(m.quantity);
-    } else if (isWriteOff(m)) {
-      sum.bookedOff[m.reason] = (sum.bookedOff[m.reason] ?? zero).sub(m.quantity);
-    }
-  }
-  return out;
 }
 
 /**
@@ -220,14 +161,7 @@ async function enterSeedBatch(tx: Prisma.TransactionClient, sessionId: string): 
  */
 export async function seedStockCountLines(
   prisma: PrismaService,
-  args: {
-    sessionId: string;
-    userId: string;
-    lines: SeedLine[];
-    batchSize?: number;
-    /** An amendment: when the copied count was finished. */
-    amendsFrom?: Date;
-  },
+  args: { sessionId: string; userId: string; lines: SeedLine[]; batchSize?: number },
 ): Promise<{ seeded: number; batches: number }> {
   const { sessionId, userId } = args;
   const size = Math.max(1, Math.floor(args.batchSize ?? COUNT_SEED_BATCH));
@@ -259,18 +193,16 @@ export async function seedStockCountLines(
           select: { id: true, currentStock: true },
         });
         const stockById = new Map(products.map((p) => [p.id, p.currentStock]));
-        const byHand = args.amendsFrom && (await handChangesSince(tx, ids, args.amendsFrom));
+        const inStock = (id: string) => stockById.get(id) ?? new Prisma.Decimal(0);
         await tx.stockCountLine.createMany({
           data: batch.map((l) => ({
             sessionId,
             productId: l.productId,
             mode: l.mode,
-            countedQty: l.countedQty,
+            countedQty: l.countedQty ?? inStock(l.productId),
             boxes: l.boxes,
             pieces: l.pieces,
-            expectedQty: byHand
-              ? l.countedQty.add(byHand.get(l.productId)?.corrected ?? 0)
-              : (stockById.get(l.productId) ?? new Prisma.Decimal(0)),
+            expectedQty: inStock(l.productId),
             countedById: userId,
           })),
           skipDuplicates: true,

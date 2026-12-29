@@ -164,7 +164,6 @@ import {
 import {
   discardUnfinishedSeed,
   findOpenCountConflicts,
-  handChangesSince,
   planSeedLines,
   type SeedLine,
   seedCompletionStamp,
@@ -3712,14 +3711,7 @@ export class InventoryService {
       take: 5,
     });
 
-    let seedLines: Array<{
-      productId: string;
-      countedQty: Prisma.Decimal;
-      boxes: number | null;
-      pieces: number | null;
-      mode: "REPLACE" | "ADD";
-    }> = [];
-    let amendsFrom: Date | undefined;
+    let seedLines: SeedLine[] = [];
     if (opts?.reset) seedLines = opts.reset.lines;
     if (dto.amendsSessionId) {
       const source = await this.prisma.forTenant().stockCountSession.findUnique({
@@ -3732,19 +3724,14 @@ export class InventoryService {
       if (source.status !== "COMMITTED") {
         throw new BadRequestException("Only a committed count can be amended");
       }
-      amendsFrom = source.committedAt ?? source.startedAt;
-      // W-3468: "add 4" was added by that count, so it is copied as the total it made, never as 4 more.
-      seedLines = source.lines.map((l) => {
-        const add = l.mode === "ADD";
-        const total = add ? Prisma.Decimal.max(l.expectedQty.add(l.countedQty), 0) : l.countedQty;
-        return {
-          productId: l.productId,
-          countedQty: roundCountQty(total), // the one rounding helper (legacy rows may be unrounded)
-          boxes: add ? null : l.boxes,
-          pieces: add ? null : l.pieces,
-          mode: "REPLACE" as const,
-        };
-      });
+      // W-3468: the products of that count with what is in stock now; its figures would undo what moved since.
+      seedLines = source.lines.map((l) => ({
+        productId: l.productId,
+        countedQty: null,
+        boxes: null,
+        pieces: null,
+        mode: "REPLACE",
+      }));
     }
 
     // An amendment seeds lines too: the same one-open-count-per-product rule as an add (SA-767 r-note 5 SA-3).
@@ -3790,7 +3777,6 @@ export class InventoryService {
         sessionId: session.id,
         userId: user.sub,
         lines: planned,
-        amendsFrom,
       });
     } catch (err) {
       await discardUnfinishedSeed(this.prisma, session.id).catch((discardErr: unknown) => {
@@ -3864,30 +3850,18 @@ export class InventoryService {
         startedBy: { select: { id: true, username: true } },
         committedBy: { select: { id: true, username: true } },
         lines: { select: this.stockCountLineSelect(), orderBy: { updatedAt: "desc" } },
+        amendsSession: {
+          select: {
+            committedAt: true,
+            lines: { select: { productId: true, mode: true, countedQty: true, expectedQty: true } },
+          },
+        },
       },
     });
     if (!session) throw new NotFoundException("Stock count session not found");
-    // W-3468: an open amendment names what was booked off since, on the lines nobody has typed again.
-    const { amendsSessionId, seedCompletedAt, status } = session;
-    const copied =
-      amendsSessionId && seedCompletedAt && (status === "OPEN" || status === "REVIEW")
-        ? session.lines.filter((l) => l.updatedAt <= seedCompletedAt).map((l) => l.productId)
-        : [];
-    const amended = copied.length
-      ? await this.prisma.forTenant().stockCountSession.findUnique({
-          where: { id: amendsSessionId! },
-          select: { committedAt: true },
-        })
-      : null;
-    const byHand = amended?.committedAt
-      ? await handChangesSince(this.prisma.forTenant() as never, copied, amended.committedAt)
-      : undefined;
     return {
       ...session,
-      lines: session.lines.map((line) => ({
-        ...this.withTenantSafeParent(line),
-        bookedOff: byHand?.get(line.productId)?.bookedOff,
-      })),
+      lines: session.lines.map((line) => this.withTenantSafeParent(line)),
       commit: await this.commitProgressOf(session),
     };
   }

@@ -6,9 +6,6 @@ import type { Prisma } from "@prisma/client";
  */
 export const STOCK_MARK = "Stock follows the sale: ";
 
-/** The note of a row that sets stock to a stock file's figure. */
-export const STOCK_FILE_NOTE = "Zoho stock sync";
-
 export const isMarkedNote = (notes: string | null | undefined): notes is string =>
   !!notes?.startsWith(STOCK_MARK);
 

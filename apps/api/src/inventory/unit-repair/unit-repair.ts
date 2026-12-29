@@ -34,7 +34,7 @@ export const UNIT_REPAIR_PREFIX = "UNIT-REPAIR:";
 /** A typed cost this close (fraction) to unitsPerBox x the replayed piece cost is a box price. Owner 12-15. */
 export const HAND_SET_TOLERANCE = 0.1;
 const EPSILON = new Prisma.Decimal("0.0001");
-export const PACK_INTRO_NOTE = /^Units per box set to /;
+const PACK_INTRO_NOTE = /^Units per box set to /;
 
 export interface UnitRepairHandSet {
   /** The StockMovement ids of the typed costs read as box prices. */

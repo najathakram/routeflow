@@ -29,7 +29,6 @@ describe("amend seeds in batches (row 562 S1, T14)", () => {
     w.prisma.stockCountSession.findUnique.mockResolvedValue({
       id: "old",
       status: "COMMITTED",
-      committedAt: new Date("2026-12-21T12:00:00Z"),
       // out of id order on purpose: the batches are cut from the SORTED ids
       lines: [...ids].reverse().map((productId) => ({
         productId,
@@ -56,7 +55,7 @@ describe("amend seeds in batches (row 562 S1, T14)", () => {
     expect(sizes).toEqual([200, 200, 200, 200, 200]);
   });
 
-  it("seeds the same lines: every product once, counted as before, baseline = the copied count (W-3468)", async () => {
+  it("seeds the same lines: every product once, count and baseline = live stock (W-3468)", async () => {
     await amend();
 
     const rows = w.prisma.stockCountLine.createMany.mock.calls.flatMap((c: any[]) => c[0].data);
@@ -64,9 +63,9 @@ describe("amend seeds in batches (row 562 S1, T14)", () => {
     expect(rows.every((r: any) => r.sessionId === "new-sess" && r.countedById === "u-1")).toBe(
       true,
     );
-    expect(rows.every((r: any) => Number(r.countedQty) === 7 && Number(r.expectedQty) === 7)).toBe(
-      true,
-    );
+    expect(
+      rows.every((r: any) => Number(r.countedQty) === 50 && Number(r.expectedQty) === 50),
+    ).toBe(true);
   });
 
   it("a conflict found in batch 3 refuses the whole amendment: 409, later batches never run, the session is discarded", async () => {

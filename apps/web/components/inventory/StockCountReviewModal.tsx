@@ -6,12 +6,12 @@ import { Button, cn } from "@routeflow/ui/web";
 import { DecimalInput } from "@/components/MoneyInput";
 import { fmt } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
-import { ADJUSTMENT_REASON_LABELS, type AdjustmentReason } from "@routeflow/types";
 import {
   computeCountedAfter,
   computeQtyVariance,
   type StockCountLocalRow,
 } from "@/lib/api/stock-count";
+import { FirstCountNote } from "./StockCountRow";
 
 const DECIMAL_UNITS = ["kg", "g", "liter", "litre", "l", "oz", "lb", "pound", "ml"];
 function isDecimalUnit(unit: string) {
@@ -103,7 +103,7 @@ export function StockCountReviewModal({
     `${uncountedCount.toLocaleString("en-US")} uncounted product${uncountedCount === 1 ? "" : "s"} unchanged.`;
 
   const canCommit =
-    changed.length > 0 && unsavedCount === 0 && !isSubmitting && !commitStatus?.preparingCopy;
+    rows.length > 0 && unsavedCount === 0 && !isSubmitting && !commitStatus?.preparingCopy;
 
   const renderRow = ({
     row,
@@ -123,6 +123,7 @@ export function StockCountReviewModal({
           {row.sku ? `${row.sku} · ` : ""}
           {row.unit}
         </div>
+        <FirstCountNote row={row} />
       </td>
       <td className="py-2 pr-2 text-right text-navy/70">{row.expectedQty}</td>
       <td className="py-2 pr-2">
@@ -133,7 +134,7 @@ export function StockCountReviewModal({
           value={row.countedQty}
           onChange={(v) => onChangeQty(row.productId, v ?? 0)}
           decimals={isDecimalUnit(row.unit) ? 3 : 0}
-          min={0}
+          min={Math.min(0, row.expectedQty)}
           max={9999999.999}
           className="w-20 px-2 py-1 text-right"
         />
@@ -271,18 +272,6 @@ export function StockCountReviewModal({
             </tbody>
           </table>
 
-          {rows.map((r) => {
-            const off = Object.entries(r.bookedOff ?? {}).map(
-              ([reason, n]) =>
-                `${n} as ${ADJUSTMENT_REASON_LABELS[reason as AdjustmentReason].toLowerCase()}`,
-            );
-            return off.length === 0 ? null : (
-              <p key={r.productId} className="mt-3 text-sm text-navy">
-                {`${r.name}: booked off since that count: ${off.join(", ")}. They stay off. To count them in again, remove the line and add the product.`}
-              </p>
-            );
-          })}
-
           <div className="mt-4">
             <label className="mb-1 block text-xs font-medium text-navy">
               Notes <span className="font-normal text-navy/70">(optional)</span>
@@ -333,7 +322,9 @@ export function StockCountReviewModal({
               </Button>
             )}
             <Button type="button" onClick={onConfirm} loading={isSubmitting} disabled={!canCommit}>
-              Commit {changed.length} change{changed.length === 1 ? "" : "s"}
+              {changed.length === 0
+                ? "Finish count"
+                : `Commit ${changed.length} change${changed.length === 1 ? "" : "s"}`}
             </Button>
           </div>
         </div>
