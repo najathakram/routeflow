@@ -337,17 +337,21 @@ describe("the scan box", () => {
   const offer = () => screen.queryByRole("group", { name: "Did you mean" });
 
   it.each([
-    ["count", "vb-qty-0", "5", " | 5 |  | "],
-    ["cost", "vb-cost-0", "9", " | 1 |  | 9"],
-    ["count, emptied again", "vb-qty-0", "", null],
-  ])("the only line has a typed %s and no product", async (_n, id, value, line) => {
-    await open();
-    fireEvent.change(document.getElementById(id)!, { target: { value } });
-    scan(box(), "BAG-01");
-    await answer();
-    const bag = "Acme Bag | 1 |  | 2.5000";
-    expect(shown()).toEqual(line ? [line, bag] : [bag]);
-  });
+    ["count", "vb-qty-0", "5"],
+    ["cost", "vb-cost-0", "9"],
+    ["count, emptied again", "vb-qty-0", ""],
+  ])(
+    "a typed %s in the only empty line: the scan takes the line, Create goes",
+    async (_n, id, value) => {
+      await open();
+      fireEvent.change(document.getElementById(id)!, { target: { value } });
+      scan(box(), "BAG-01");
+      await answer();
+      expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
+      create();
+      expect(sent()).toEqual(["bag 1 x 2.5"]);
+    },
+  );
 
   it("a near match stays when a later code is found", async () => {
     near = { "NEAR-1": [BAG] };

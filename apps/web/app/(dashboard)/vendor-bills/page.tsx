@@ -583,11 +583,8 @@ function CreateBillModal({
             scans={scans}
             onAdd={(product) =>
               setLineItems((prev) => {
-                // Replace a single empty item if present; a typed count or cost makes it a line of its own
-                const [row] = prev;
-                const typed =
-                  row && (row.productId || row.description || row.packSize || row.unitCost);
-                const blank = prev.length === 1 && !typed && +(row.qty || 1) === 1;
+                // Replace a single empty item if present
+                const blank = prev.length === 1 && !prev[0].productId && !prev[0].description;
                 return withScanned<LineItemRow>(blank ? [] : prev, product, (fresh) => fresh);
               })
             }
