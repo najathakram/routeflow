@@ -928,6 +928,7 @@ async function buildStockTodayWorld() {
       /** products/[id]/CountAdjustModal.tsx:137, "Set to" */
       countTo: async (pieces: number, key?: string, effectiveDate?: string) =>
         setCount(a, pieces, await packOf(), key, effectiveDate),
+      countOf: (productId: string, pieces: number) => setCount(productId, pieces, null),
       /** The same form, "Add" or "Remove". */
       async countBy(pieces: number, key: string = randomUUID()) {
         const dto = await body(ProductCountDto, {
@@ -1911,10 +1912,14 @@ const WORKS: Story[] = [
     out: 0,
     outB: 0,
   },
-  // ── W-3410: a refused order deleted. A stock figure typed since its goods left stands ──
+  // ── W-3410: a refused order deleted. Sure = only orders and returns since its goods left. Else as before: nothing ──
   {
     name: "refused visit, all 144 back on the truck, the order deleted from the list",
-    run: (s) => refusedVisit(s, 144).then(() => s.deleteOrder()),
+    run: async (s) => {
+      await refusedVisit(s, 144);
+      await s.deleteOrder();
+      expect(await rowsOut(s)).toBe(0);
+    },
     out: 0,
     outB: 0,
   },
@@ -1924,7 +1929,6 @@ const WORKS: Story[] = [
       await refusedVisit(s, 10);
       await s.countTo(OPENING);
       await s.deleteOrder();
-      expect(await rowsOut(s)).toBe(0);
     },
     out: 0,
     outB: 0,
@@ -1935,7 +1939,6 @@ const WORKS: Story[] = [
       await refusedVisit(s, 10);
       await s.countTo(OPENING - 5);
       await s.deleteOrder();
-      expect(await rowsOut(s)).toBe(0);
     },
     out: 5,
     outB: 0,
@@ -1947,7 +1950,6 @@ const WORKS: Story[] = [
       await s.countBy(4);
       await s.countTo(OPENING - 3);
       await s.deleteOrder();
-      expect(await rowsOut(s)).toBe(0);
     },
     out: 3,
     outB: 0,
@@ -2049,6 +2051,118 @@ const WORKS: Story[] = [
     out: 0,
     outB: 0,
   },
+  // The six stories of R-4968 and R-4969: right on master, wrong at 17b102f41a.
+  {
+    name: 'refused 10, "Add to existing" 10 in an open count, deleted, the count saved',
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const c = await s.stockCount();
+      await c.added(10);
+      await s.deleteOrder();
+      await c.commit();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "refused 10, all back, 5 others lost, a stock file says so, deleted: the file stands",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.importStock(OPENING - 5);
+      await s.deleteOrder();
+    },
+    out: 5,
+    outB: 0,
+  },
+  {
+    name: "refused 10, all back, 10 others lost, a stock file that fits, deleted: the file stands",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.importStock(OPENING - 10);
+      await s.deleteOrder();
+    },
+    out: 10,
+    outB: 0,
+  },
+  {
+    name: "refused 10, all split to a flavor and counted there with the 10, deleted: none left on the parent",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const red = await s.mkProduct(
+        "Red",
+        { kind: "VARIANT", parentProductId: s.a, variantName: "Red" },
+        0,
+      );
+      await s.toVariant(red, OPENING - 10);
+      await s.countOf(red, OPENING);
+      await s.deleteOrder();
+    },
+    out: OPENING,
+    outB: 0,
+  },
+  {
+    name: "refused 10, all back, a stock file saved, deleted, the file imported with its time",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const saved = new Date();
+      await s.deleteOrder();
+      await s.importStock(OPENING, saved);
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "refused 10, all back, counted, a stock file saved, deleted, the file imported with its time",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.countTo(OPENING);
+      const saved = new Date();
+      await s.deleteOrder();
+      await s.importStock(OPENING, saved);
+    },
+    out: 0,
+    outB: 0,
+  },
+  // And beside them.
+  {
+    name: "refused 10, sent out again, refused again, deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.onTruck();
+      await s.visit(0);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "refused 10, set back to Pending, saved twice as it is, deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.status("PENDING");
+      await s.orderTo(10);
+      await s.orderTo(10);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "refused 10, 5 of another order sold and 2 of a third one cancelled since, deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const first = s.orderId;
+      await onlyA(s, 5);
+      const second = s.orderId;
+      await onlyA(s, 2);
+      await s.cancel();
+      s.orderId = first;
+      await s.deleteOrder();
+      s.orderId = second;
+    },
+    out: 5,
+    outB: 0,
+  },
   {
     name: "a sent sale of 10 set back and refused, 4 returned on the next order, the refused order deleted",
     run: async (s) => {
@@ -2067,7 +2181,7 @@ const WORKS: Story[] = [
     out: 0,
     outB: 1,
   },
-  // Goods of a refused order that somebody put back by hand: the delete adds each of them only once.
+  // Goods put back by hand since: in the stock already.
   ...(
     [
       ["Add 10", (s) => s.countBy(10), 0],
@@ -2083,7 +2197,6 @@ const WORKS: Story[] = [
       ],
       ["Quick Restock 10 without a supplier", (s) => s.restock(10), 0],
       ["a stock file that has the 10 again", (s) => s.importStock(OPENING), 0],
-      ["Add 4", (s) => s.countBy(4), 0],
       [
         "Add 4, then a count finds the other 6",
         (s) => s.countBy(4).then(() => s.countTo(OPENING)),
@@ -2099,11 +2212,6 @@ const WORKS: Story[] = [
         },
         0,
       ],
-      ["Quick Restock 10 with a supplier: bought goods", (s) => s.restock(10, "Walk-in"), -10],
-      // As on master: the rows can't tell these from the refused goods.
-      ["Add 10, Remove 10", (s) => s.countBy(10).then(() => s.countBy(-10)), 10],
-      ["Add 50 others", (s) => s.countBy(50), -40],
-      ["Add 4 others", (s) => s.countBy(4), 0],
     ] as Array<[string, (s: Shop) => Promise<unknown>, number]>
   ).map(([what, then, out]): Story => ({
     name: `refused 10, ${what}, the order deleted`,
@@ -2111,7 +2219,6 @@ const WORKS: Story[] = [
       await refusedVisit(s, 10);
       await then(s);
       await s.deleteOrder();
-      expect(await rowsOut(s)).toBe(0);
     },
     out,
     outB: 0,
@@ -2127,7 +2234,7 @@ const WORKS: Story[] = [
     outB: 0,
   },
   {
-    name: "Add 10 while the order is on the truck, refused, deleted: as on master",
+    name: "Add 10 while the order is on the truck, refused, deleted",
     run: async (s) => {
       await s.newOrder(10);
       await s.onTruck();
@@ -2138,26 +2245,8 @@ const WORKS: Story[] = [
     out: 0,
     outB: 0,
   },
-  ...["the first", "the second"].map((which): Story => ({
-    name: `two refused orders of 10, one Add 10, both deleted, ${which} one first: added once`,
-    run: async (s) => {
-      await refusedVisit(s, 10);
-      const ids = [s.orderId];
-      await refusedVisit(s, 10);
-      ids.push(s.orderId);
-      await s.countBy(10);
-      if (which === "the second") ids.reverse();
-      for (const id of ids) {
-        s.orderId = id;
-        // eslint-disable-next-line no-await-in-loop -- one after the other, as a person does
-        await s.deleteOrder();
-      }
-    },
-    out: 0,
-    outB: 0,
-  })),
   {
-    name: "refused 10, Add 10, deleted, then a new order of 10 refused and deleted: that Add is used up",
+    name: "refused 10, Add 10, deleted, then a new order of 10 refused and deleted: that Add came before it",
     run: async (s) => {
       await refusedVisit(s, 10);
       await s.countBy(10);
@@ -2994,7 +3083,7 @@ const WORKS: Story[] = [
 ];
 
 const WRONG_TODAY: Fault[] = [
-  // W-3410: right only for who knows what the count saw, so a typed figure stands, as before.
+  // W-3410: not sure what is on the shelf, so the delete moves nothing, as before.
   {
     name: "refused 10, counted with 5 not back yet, deleted",
     run: async (s) => {
@@ -3058,6 +3147,130 @@ const WRONG_TODAY: Fault[] = [
     outB: 0,
     today: 7,
     ref: "W-3410",
+  },
+  {
+    name: "refused 10, 4 of them put back with Add, deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.countBy(4);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: 6,
+    ref: "W-3410, step 2b",
+  },
+  {
+    name: "refused 2 boxes of 12 and 6 pieces, 1 box put back with Add, deleted",
+    shop: { pack: 12 },
+    run: async (s) => {
+      await refusedVisit(s, 30);
+      await s.countBy(12);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: 18,
+    ref: "W-3410, step 2b",
+  },
+  {
+    name: "refused 10, 10 others bought (Quick Restock with a supplier), deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.restock(10, "Walk-in");
+      await s.deleteOrder();
+    },
+    out: -10,
+    outB: 0,
+    today: 0,
+    ref: "W-3410, step 2b",
+  },
+  {
+    name: "refused 10, Add 10 by mistake, Remove 10, deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.countBy(10);
+      await s.countBy(-10);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: 10,
+    ref: "W-3410, step 2b",
+  },
+  {
+    name: "refused 10, Add 50 others, deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.countBy(50);
+      await s.deleteOrder();
+    },
+    out: -50,
+    outB: 0,
+    today: -40,
+    ref: "W-3410, step 2b",
+  },
+  {
+    name: "refused 10, the 10 broken and taken off by hand, deleted: taken twice",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.adjust(-10);
+      await s.deleteOrder();
+    },
+    out: 10,
+    outB: 0,
+    today: 20,
+    ref: "W-3410, step 2b",
+  },
+  {
+    name: "two refused orders of 10, 10 put back with Add, both deleted",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const first = s.orderId;
+      await refusedVisit(s, 10);
+      await s.countBy(10);
+      await s.deleteOrder();
+      s.orderId = first;
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: 10,
+    ref: "W-3410, step 2b",
+  },
+  // Right on master, where the refused order's missing 10 hide the cancel's 10 too many. Right here only with the cure of a
+  // cancel after a Set (stock step 3), and W-3410 goes live with it, never before: then both rows move to WORKS.
+  {
+    name: "A: 10 never left the shop, counted, cancelled; then 10 others refused, back and deleted",
+    run: async (s) => {
+      await onlyA(s, 10);
+      await s.countTo(OPENING);
+      await s.cancel();
+      await refusedVisit(s, 10);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: -10,
+    ref: "only with the cancel cure",
+  },
+  {
+    name: "B: 10 never left the shop, counted; 10 others refused and back, the first ones cancelled, the refused order deleted",
+    run: async (s) => {
+      await onlyA(s, 10);
+      const first = s.orderId;
+      await s.countTo(OPENING);
+      await refusedVisit(s, 10);
+      const refusedOrder = s.orderId;
+      s.orderId = first;
+      await s.cancel();
+      s.orderId = refusedOrder;
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+    today: -10,
+    ref: "only with the cancel cure",
   },
   // ── The blind audit's five ──
   {

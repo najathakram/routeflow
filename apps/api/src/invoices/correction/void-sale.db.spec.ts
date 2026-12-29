@@ -40,9 +40,6 @@ import { EntitlementsService } from "../../billing/entitlements.service";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import { NumberingService } from "../../import/numbering.service";
 import { InventoryService } from "../../inventory/inventory.service";
-import { STOCK_MARK } from "../../inventory/stock-mark";
-import { applyStockMovements } from "../../inventory/stock-movements";
-import { COUNTED } from "../../orders/refused-goods";
 import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
 import { paymentAuditActor } from "../payment-audit";
@@ -2041,20 +2038,6 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       await plainVoid(s);
       await count(s, 100, s.pB.id);
       expect(await sign(s)).toEqual(["A 10"]);
-    }, 90_000);
-
-    it("W-3410 another order given back after the void, its goods counted before it: A stays named", async () => {
-      const s = await voided();
-      const notes = `${STOCK_MARK}3 ${COUNTED}`;
-      await as(s, () =>
-        h.prisma.tenantTransaction((tx: any) =>
-          applyStockMovements(tx, s.tenantId, [
-            { productId: s.pA.id, type: "SALE", quantity: 3, average: "keep", notes },
-            { productId: s.pA.id, type: "ADJUSTMENT", quantity: -3, average: "keep", notes },
-          ]),
-        ),
-      );
-      expect([await onHand(s.pA.id), await sign(s)]).toEqual([90, ["A 10"]]);
     }, 90_000);
 
     it("C-7 a count of exactly what RouteFlow has leaves no trace: still named, 90", async () => {

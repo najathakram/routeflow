@@ -11,7 +11,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
 import { retryStockTx } from "../common/tx-retry";
 import { applyStockMovements, type LockedStock } from "../inventory/stock-movements";
-import { writeStockAdjusted } from "../inventory/stock-audit";
+import { writeStockAdjusted, writeStockCounted } from "../inventory/stock-audit";
 import { composedProductName } from "../vendor-bills/product-matcher";
 import { parseImportNumber } from "./parse-import-number";
 import { normalizeHeader, resolveColumns } from "./import-columns";
@@ -357,6 +357,15 @@ export async function importInventory(
             performedById: userId,
             via: "IMPORT",
           });
+          // W-3410: a figure that fits is a count too. Not when the row stayed at RouteFlow's own figure.
+          if (moveQty.isZero() && !planRow.file?.own)
+            await writeStockCounted(tx, {
+              tenantId: tenantId as string,
+              productId,
+              stock: target,
+              performedById: userId,
+              via: "IMPORT",
+            });
         }, STOCK_TX_OPTIONS),
       );
       planRow.fromPieces = lockedFrom;

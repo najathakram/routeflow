@@ -1,14 +1,13 @@
 import { ConflictException } from "@nestjs/common";
-import { MovementType, Prisma, UserRole } from "@prisma/client";
+import { Prisma, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { saleMovementRow } from "../inventory/sale-movement";
-import { STOCK_MARK } from "../inventory/stock-mark";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockProductsForStock } from "../common/product-locks";
 import { saleMarkers } from "./backorder-marker";
-import { ADDED, COUNTED, refusedGiveBack } from "./refused-goods";
+import { refusedGiveBack } from "./refused-goods";
 import {
   applyCarriedMarkers,
   applyEditMarkers,
@@ -656,6 +655,17 @@ export async function settleStockForEdit(
   // from the RAW deltas + the unlisted lines', BEFORE the effective delta can short-circuit (SA-703 M5).
   if (opts?.blockCredits && rawDeltas.length + unlistedDeltas.length > 0)
     carrierLineSetRefusal([...rawDeltas, ...unlistedDeltas]);
+  const returned = opts?.refusedReturned;
+  if (returned) {
+    const wanted = [...deltas].map(
+      ([id, delta]) => [id, round3(-delta - (returned.get(id) ?? 0))] as const,
+    );
+    const back = await refusedGiveBack(db, orderStockReference(order.id), new Map(wanted));
+    for (const [id, n] of back) {
+      if (n > 0) deltas.set(id, -n);
+      else deltas.delete(id);
+    }
+  }
   if (deltas.size === 0) return carryOnly();
 
   const mayOversell =
@@ -756,37 +766,17 @@ export async function settleStockForEdit(
     deps.tenantId as string,
     async () => {
       const rows: StockMovementRow[] = [];
-      const reference = orderStockReference(order.id);
-      const performedById = user?.sub ?? event.performedById ?? null;
-      const returned = opts?.refusedReturned;
-      const wanted = [...deltas].map(
-        ([id, delta]) => [id, round3(-delta - (returned?.get(id) ?? 0))] as const,
-      );
-      const refused = returned && (await refusedGiveBack(db, reference, new Map(wanted)));
-      for (const [productId, booked] of deltas) {
-        const back = refused?.get(productId);
-        const delta = back ? -back.give : booked;
+      for (const [productId, delta] of deltas) {
         // A rise books −delta; B1050: the delta already nets the delivered floor per line (max(q, d)),
         // so a decrease credits exactly what it frees — no pooled per-product cap.
         const row = await saleMovementRow(db, {
           productId,
           quantity: -delta,
-          reference,
+          reference: orderStockReference(order.id),
           notes: event.notes,
-          performedById,
+          performedById: user?.sub ?? event.performedById ?? null,
         });
         if (row) rows.push(row);
-        for (const [n, why] of [
-          [back?.added ?? 0, ADDED],
-          [back?.counted ?? 0, COUNTED],
-        ] as const) {
-          if (n <= 0) continue;
-          // The order has them no more, the stock had them already: two rows that cancel out (no cost, no reason).
-          const pair = { productId, reference, notes: `${STOCK_MARK}${n} ${why}`, performedById };
-          const sale = await saleMovementRow(db, { ...pair, quantity: n });
-          if (sale) rows.push(sale);
-          rows.push({ ...pair, type: MovementType.ADJUSTMENT, quantity: -n, average: "keep" });
-        }
       }
       return rows;
     },

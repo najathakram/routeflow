@@ -14,8 +14,7 @@ type Decision =
   | "refused: reversePoReceipts throws RECEIVED_BEFORE_PACK first"
   | "not stored: typed by the caller, in today's pieces"
   | "not stored: worked out from the live line, in today's pieces"
-  | "not stored: the remainder, already in today's pieces"
-  | "pair: nets to zero with the sale row beside it, so a Boxes answer can't move the stock (its size: step 2a)";
+  | "not stored: the remainder, already in today's pieces";
 
 const DECISIONS: Record<string, Decision> = {
   "vendor-bills/vendor-bills.service.ts | quantity: new Prisma.Decimal(original.quantity).negated(),":
@@ -38,8 +37,6 @@ const DECISIONS: Record<string, Decision> = {
     "not stored: worked out from the live line, in today's pieces",
   "orders/order-stock.ts | quantity: -delta,":
     "not stored: worked out from the live line, in today's pieces",
-  'orders/order-stock.ts | rows.push({ ...pair, type: MovementType.ADJUSTMENT, quantity: -n, average: "keep" });':
-    "pair: nets to zero with the sale row beside it, so a Boxes answer can't move the stock (its size: step 2a)",
   "products/pack-intro-undo.ts | { ...row, type: MovementType.ADJUSTMENT, quantity: remainder.negated() },":
     "not stored: the remainder, already in today's pieces",
 };

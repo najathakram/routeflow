@@ -4,6 +4,7 @@ import type { InventoryImportRow } from "@routeflow/types";
 import { collectedDayOf } from "../common/calendar-date";
 import { roundQty } from "../common/invoiced-sales";
 import { STOCK_COUNT_REFERENCE_PREFIX } from "../inventory/stock-count-commit";
+import { isMarkedNote } from "../inventory/stock-mark";
 import { orderStockReference } from "../orders/order-stock";
 
 /**
@@ -59,6 +60,8 @@ export async function readMovesAfter(db: any, tenantId: string, products: string
       qty: Number(r.quantity),
       stock: Number(r.stockAfter),
       kind: kindOf(r.type, r.reference ?? "", r.notes ?? ""),
+      /** Follows a sale's paper: no goods moved then, so the shelf the file shows had them already (W-3410). */
+      marked: isMarkedNote(r.notes),
       at: r.createdAt as Date,
       /** The paper behind it, when it was made, and the day it carries; a sale taken offline has its instant. */
       word: invoice ? "invoice" : order ? "order" : "",
@@ -147,7 +150,7 @@ export function withTime(
     return { own: "counted", figure: now, says: says.length > 1 || now !== closing ? says : [] };
   }
 
-  const goods = later.filter((m) => m.kind === "goods");
+  const goods = later.filter((m) => m.kind === "goods" && !m.marked);
   const since = goods.filter((m) => !early(m));
   const figure = roundQty(closing + total(since));
   const late = goods.filter(early);

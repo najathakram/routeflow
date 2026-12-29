@@ -1,88 +1,53 @@
-import { MovementType, type Prisma } from "@prisma/client";
-import { isMarkedNote } from "../inventory/stock-mark";
+import type { Prisma } from "@prisma/client";
+import { OPEN_COUNT_STATUSES } from "../inventory/stock-count-commit";
 
-/** In the note of the two rows for pieces added to stock since: a later delete reads it, so each added piece counts once. */
-export const ADDED = "already added to stock since they left, not added again";
-export const COUNTED = "not added again: the product was counted after they left";
-const round3 = (n: number) => Math.round(n * 1000) / 1000;
+/** Rows of orders, their invoices and their returns. Any other row, also of a kind made later, may have touched the shelf. */
+const OF_ORDERS = /^(SALE ORDER:|RETURN RET-)/;
 
 /**
- * W-3410: what deleting a refused order gives back, per product: `give`, never more than the order's own stock rows took
- * (a merge moves no rows, a box size answered later changes what a line says). Pieces somebody added since the goods
- * left are in the stock already (`added`). If somebody typed the product's stock since then (Set count or a line of a
- * stock count, open ones too), that figure stands and the rest is `counted`. Call it under the products' lock.
+ * W-3410: the pieces deleting a refused order gives back, per product. Never more than its own stock rows took: a merge
+ * moves no rows, and a box size answered later changes what a line says. Nothing at all, as before W-3410, when since the
+ * goods left anything but orders and returns touched the product (a typed figure, also one that fits, a file, an Add, a
+ * delivery, a split) or an open count holds it: the goods may be in the stock already. Call it under the products' lock.
  */
 export async function refusedGiveBack(
   tx: Prisma.TransactionClient,
   orderReference: string,
   wanted: ReadonlyMap<string, number>,
-): Promise<Map<string, { give: number; added: number; counted: number }>> {
+): Promise<Map<string, number>> {
   const productId = { in: [...wanted.keys()] };
-  const orderBy = [{ createdAt: "asc" as const }, { id: "asc" as const }];
-  const rows = await tx.stockMovement.findMany({
-    where: {
-      productId,
-      OR: [
-        { type: MovementType.ADJUSTMENT },
-        { type: MovementType.PURCHASE, supplierId: null, quantity: { gt: 0 } },
-      ],
-    },
-    orderBy,
+  const own = await tx.stockMovement.findMany({
+    where: { productId, type: "SALE", reference: orderReference },
+    orderBy: { createdAt: "asc" },
   });
-  const usedRows = rows.filter((r) => Number(r.quantity) < 0 && r.notes?.endsWith(ADDED));
-  const references = [orderReference, ...usedRows.flatMap((r) => r.reference ?? [])];
-  const sales = await tx.stockMovement.findMany({
-    where: { productId, type: MovementType.SALE, reference: { in: references } },
-    orderBy,
+  const createdAt = { gte: own[0]?.createdAt ?? new Date() };
+  const rows = await tx.stockMovement.findMany({ where: { productId, createdAt } });
+  const fits = await tx.auditLog.findMany({
+    where: { action: "stock.counted", entityType: "Product", entityId: productId, createdAt },
   });
   const lines = await tx.stockCountLine.findMany({
-    where: { productId, mode: "REPLACE", session: { status: { not: "DISCARDED" } } },
-  });
-  const fits = await tx.auditLog.findMany({
-    where: { action: "stock.counted", entityType: "Product", entityId: productId },
+    where: { productId, session: { status: { not: "DISCARDED" } } },
+    include: { session: { select: { status: true } } },
   });
 
-  const out = new Map<string, { give: number; added: number; counted: number }>();
-  for (const [id, want] of wanted) {
-    const of = <T extends { productId: string }>(list: T[]) =>
-      list.filter((r) => r.productId === id);
-    const own = of(sales).filter((r) => r.reference === orderReference);
-    const pieces = Math.min(want, -own.reduce((n, r) => n + Number(r.quantity), 0));
-    if (!(pieces > 0)) {
-      out.set(id, { give: 0, added: 0, counted: 0 });
-      continue;
-    }
-    const left = own[0].createdAt;
-    const isCount = (r: { notes: string | null }) =>
-      /mode=REPLACE counted=\S+$/.test(r.notes ?? "");
-    const typed = [
-      ...of(rows)
-        .filter(isCount)
-        .map((r) => r.createdAt),
-      ...of(lines).map((l) => l.updatedAt),
-      ...fits.filter((a) => a.entityId === id).map((a) => a.createdAt),
-    ].some((at) => at > left);
-    const adds = of(rows)
-      .filter((r) => Number(r.quantity) > 0 && !isCount(r) && !isMarkedNote(r.notes))
-      .map((r) => ({ at: r.createdAt, pieces: Number(r.quantity) }));
-    // What another refused order used up, the oldest first.
-    for (const u of of(usedRows)) {
-      const theirs = of(sales).filter((r) => r.reference === u.reference);
-      // Only beside the order's own row with that note: a person can type these words in the note of an Adjust.
-      if (!theirs.some((r) => r.notes === u.notes)) continue;
-      const from = theirs[0].createdAt;
-      let n = -Number(u.quantity);
-      for (const a of adds) {
-        if (a.at <= from || a.at > u.createdAt) continue;
-        const k = Math.min(n, a.pieces);
-        a.pieces = round3(a.pieces - k);
-        n = round3(n - k);
-      }
-    }
-    const since = adds.reduce((n, a) => n + (a.at > left ? a.pieces : 0), 0);
-    const added = round3(Math.min(pieces, since));
-    const rest = round3(pieces - added);
-    out.set(id, { give: typed ? 0 : rest, added, counted: typed ? rest : 0 });
+  const out = new Map<string, number>();
+  for (const [id, pieces] of wanted) {
+    const mine = own.filter((r) => r.productId === id);
+    const took = Math.round(mine.reduce((n, r) => n - Number(r.quantity), 0) * 1000) / 1000;
+    const left = mine[0]?.createdAt;
+    const unsure =
+      !left ||
+      rows.some(
+        (r) =>
+          r.productId === id && r.createdAt >= left && !OF_ORDERS.test(`${r.type} ${r.reference}`),
+      ) ||
+      fits.some((a) => a.entityId === id && a.createdAt >= left) ||
+      lines.some(
+        (l) =>
+          l.productId === id &&
+          (l.updatedAt >= left || OPEN_COUNT_STATUSES.some((open) => open === l.session.status)),
+      );
+    out.set(id, unsure ? 0 : Math.max(0, Math.min(pieces, took)));
   }
   return out;
 }

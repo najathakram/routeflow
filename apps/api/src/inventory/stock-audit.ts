@@ -53,7 +53,7 @@ export function stockAdjustedEvent(input: {
 }
 
 /**
- * W-3428: a typed count that fits what RouteFlow has. This row is its only record: a stock row of 0 pieces would change
+ * W-3428: a typed count, or a stock file (W-3410), that fits what RouteFlow has. This row is its only record: a stock row of 0 pieces would change
  * cost replays, the dead stock list and what a later undo may do.
  */
 export async function writeStockCounted(
@@ -62,17 +62,18 @@ export async function writeStockCounted(
     tenantId: string;
     productId: string;
     stock: Qty;
-    reason: string;
+    reason?: string | null;
     reasonNote?: string | null;
     performedById: string;
+    via?: "STAFF" | "IMPORT";
   },
 ): Promise<void> {
-  const { reason, reasonNote = null, stock: stockAfter } = input;
+  const { reason = null, reasonNote = null, stock: stockAfter } = input;
   await writeAuditEvent(tx, {
     tenantId: input.tenantId,
     action: "stock.counted",
     entity: { type: "Product", id: input.productId },
-    actor: auditActorOf({ sub: input.performedById, role: currentRequestRole() }),
+    actor: auditActorOf({ sub: input.performedById, role: currentRequestRole() }, input.via),
     ...stockLedgerFields({ quantity: 0, stockAfter, reason, reasonNote }),
     refs: [],
   });
