@@ -61,10 +61,10 @@ export function InvoiceNote({
   const [seen, setSeen] = React.useState(latest);
   const [theirs, setTheirs] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
-  const [saved, setSaved] = React.useState<string | null>(null);
+  const changed = text.trim() !== seen.trim();
   const [waiting, setWaiting] = React.useState(false); // for a save New invoice sent
   const busy = save.isPending || waiting;
-  const changed = text.trim() !== seen.trim();
+  const [saved, setSaved] = React.useState<string | null>(null);
   const root = React.useRef<HTMLDivElement>(null);
   const focusBox = () => root.current?.querySelector("textarea")?.focus();
 
