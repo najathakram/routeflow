@@ -77,6 +77,8 @@ export interface DeliveredLockEntry {
   name?: string;
   notes?: string;
   overrideReason?: string | null;
+  /** W-3357: the server's own mark, never the request's: `boxes` is a count (`linesTypedAsCounts`). */
+  asCount?: boolean;
 }
 
 /**

@@ -138,6 +138,59 @@ describe("settleStockForEdit opts.allowOversell", () => {
   });
 });
 
+describe("W-3357: an old line counted in its own size is no new refusal", () => {
+  const day = (n: number) => new Date(Date.UTC(2026, 0, n));
+  const old = (qty: number) => ({ ...line(qty), id: "L1", createdAt: day(1), status: "PENDING" });
+  /** 10 taken, then "Boxes" at 12, then the size changed to `size`. */
+  const world = (stock: number, size: number | null, rows = [-10]) => {
+    const products = [{ ...prod(stock), unitsPerBox: size }];
+    const { tx } = fakeTx(products);
+    const meta = { reading: "box", to: 12 };
+    const answer = { id: "a1", entityId: "p", createdAt: day(2), meta };
+    tx.auditLog = { findMany: async () => [answer] };
+    tx.stockMovement.findMany = async () =>
+      rows.map((quantity) => ({ productId: "p", quantity, createdAt: day(1) }));
+    tx.orderItem = {
+      findMany: async () => [],
+      update: async () => ({}),
+      updateMany: async () => ({}),
+    };
+    return { tx, products };
+  };
+  const order = { id: "o-1", status: "PENDING" };
+  const driver = { role: UserRole.DRIVER } as never;
+
+  it.each([
+    ["removed", null],
+    ["now 6", 6],
+  ])("a driver's 10 to 12 with 20 on hand, the size %s: 24 taken", async (_n, size) => {
+    const { tx, products } = world(20, size);
+    await settleStockForEdit(deps, tx, order, [old(10)], [old(12)], driver);
+    expect(products[0].currentStock).toBe(-4);
+  });
+
+  it("still refused when 2 pieces would be short as well", async () => {
+    const { tx, products } = world(1, null);
+    await expect(
+      settleStockForEdit(deps, tx, order, [old(10)], [old(12)], driver),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(products[0].currentStock).toBe(1);
+  });
+
+  it.each([
+    [50, -70],
+    [5, "refused"],
+  ])("put back and placed again with %s on hand: %s", async (stock, after) => {
+    const { tx, products } = world(stock, null, [-10, 10]);
+    const sale = decrementStockForSale(deps, tx, [old(10)], false, event);
+    const got = await sale.then(
+      () => products[0].currentStock,
+      () => "refused",
+    );
+    expect(got).toBe(after);
+  });
+});
+
 describe("OOS PR2 (R4): the stock refusal is CODED, and a buyer never sees stock numbers", () => {
   const body = (e: unknown) => (e as ConflictException).getResponse() as Record<string, unknown>;
   const refuseSale = async (customerFacing?: boolean) => {

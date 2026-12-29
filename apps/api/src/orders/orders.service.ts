@@ -3139,7 +3139,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   continue;
                 }
                 // qty + box/piece split, denomination preserved (edited-line-qty.ts: SA-1097, L-332)
-                const { qty, boxes, pieces, upb } = await resolveEditedLineQty(
+                const { qty, boxes, pieces, upb, was } = await resolveEditedLineQty(
                   tx as any,
                   li,
                   item,
@@ -3148,7 +3148,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 if (qty <= 0 && !unitEdit.staysAtZero(item, opts?.sale)) continue; // IF-1S PR 2: a take-off that bills 0
                 assertQtyNotBelowDelivered(
                   flooredDelivered.get(li.id) ?? li.deliveredQty,
-                  li.qty,
+                  was,
                   qty,
                   modes.get(li.id),
                   item.billOnly === true, // IF-1S PR 2: only an honoured mark survives dl.reduce

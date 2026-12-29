@@ -19,7 +19,9 @@ import { Logger } from "@nestjs/common";
 import { describeDb } from "../common/testing/db-spec";
 import { releaseLiveOrderStockInTx } from "../customers/customer-delete-stock";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import { recorderOf } from "../invoices/payment-row-writer";
 import { applyPackIntroduction } from "../products/pack-intro-apply";
+import * as editedLine from "./edited-line-qty";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -52,9 +54,15 @@ describeDb("W-3357: an order from before the first box size", () => {
       "invoicePayment",
       "invoiceItem",
       "invoice",
+      "changeRequest",
       "orderRevision",
       "orderItem",
       "order",
+      "routeRunStop",
+      "routeRun",
+      "routeStop",
+      "route",
+      "driver",
       "customer",
       "product",
       "user",
@@ -178,6 +186,38 @@ describeDb("W-3357: an order from before the first box size", () => {
       const dto = { items, expectedUpdatedAt: inv.updatedAt.toISOString() };
       await run(() => h.invoicesService.update(invoiceId, dto as never, user));
     };
+    /** The order on a driver's run, and the line's new quantity approved at the stop. */
+    const atTheStop = async (newQty: number, onHand: number) => {
+      const own = { tenantId };
+      const sub = await userOf("d", "DRIVER");
+      const driver = await db.driver.create({ data: { ...own, userId: sub } });
+      const route = await db.route.create({ data: { ...own, name: `Run ${slug}` } });
+      const routeStop = await db.routeStop.create({
+        data: { ...own, routeId: route.id, stopNumber: 1, customerId },
+      });
+      const day = { scheduledDate: new Date(), status: "IN_PROGRESS", driverId: driver.id };
+      const routeRun = await db.routeRun.create({ data: { ...own, routeId: route.id, ...day } });
+      const stop = await db.routeRunStop.create({
+        data: { ...own, routeRunId: routeRun.id, routeStopId: routeStop.id, stopNumber: 1 },
+      });
+      const placed = { routeRunId: routeRun.id, routeRunStopId: stop.id };
+      await db.order.update({ where: { id: orderId }, data: placed });
+      await db.product.update({ where: { id: productId }, data: { currentStock: onHand } });
+      const [line] = await linesNow();
+      const request = { orderId, orderItemId: line.id, type: "CHANGE_QTY", payload: { newQty } };
+      const cr = await db.changeRequest.create({ data: { ...own, ...request } });
+      const actor = { ...user, sub, username: "driver", role: "DRIVER" };
+      return run(() => h.orders.approveChangeRequestAtStop(cr.id, actor)).then(
+        () => "saved",
+        (e: any) => e.response?.code ?? String(e),
+      );
+    };
+    const pay = (invoiceId: string, amount: number) =>
+      run(() =>
+        h.invoicesService.recordPayment(invoiceId, { amount, method: "CASH" } as any, {
+          by: recorderOf(user, "STAFF"),
+        }),
+      );
     const deleteCustomer = () =>
       run(() =>
         db.$transaction((tx: any) =>
@@ -200,6 +240,9 @@ describeDb("W-3357: an order from before the first box size", () => {
       remove,
       billAt,
       deleteCustomer,
+      atTheStop,
+      pay,
+      linesNow,
       where,
     };
   }
@@ -236,7 +279,37 @@ describeDb("W-3357: an order from before the first box size", () => {
     (b) => b.add({ qty: 1 }),
     cancel,
   );
-  story("retyped as 1 box", [88], [1188], (b) => b.edit({ qty: 12, boxes: 1, pieces: 0 }));
+  // what the order page sends when `n` is typed in Cases: the line's 10 shows there as 10 cases
+  const typed = (n: number, size = 12) => ({ qty: n * size, boxes: n, pieces: 0 });
+  const onPage = (n: number, size?: number) => (b: B) => b.edit(typed(n, size));
+  story("7 typed on the page, then 10", [93, 90], [1116, 1080], onPage(7), onPage(10));
+  story("9 typed on the page", [91], [1092], onPage(9));
+  story("12 typed on the page", [88], [1056], onPage(12));
+  story("1 typed on the page, then canceled", [99, 100], [1188, 1200], onPage(1), cancel);
+  story("7 and 4 loose typed on the page", [12], [1112], (b) =>
+    b.edit({ qty: 88, boxes: 7, pieces: 4 }),
+  );
+  story(
+    "12 becomes 24, 7 typed on the page",
+    [90, 93],
+    [1080, 1116],
+    (b) => b.setSize(24),
+    onPage(7, 24),
+  );
+  story(
+    "7 typed on a page from before the size was removed",
+    [90, 93],
+    [1080, 1116],
+    (b) => b.setSize(null),
+    onPage(7),
+  );
+  story(
+    "all 10 delivered, 7 typed on the page: saved, nothing comes back",
+    [90, 90],
+    [1080, 1080],
+    (b) => db.orderItem.updateMany({ ...b.where(), data: { deliveredQty: 10 } }),
+    onPage(7),
+  );
   story("only the price changed", [90], [1080], (b) => b.edit({ qty: 10, unitPrice: 9 }));
   story(
     "put back to draft, placed again",
@@ -343,20 +416,38 @@ describeDb("W-3357: an order from before the first box size", () => {
       expect(await b.stock()).toBe(right([88], [1056])[0]);
     }, 90_000);
 
-    it("an office correction, 10 to 7: the audit row says what the stock moved", async () => {
+    it("7 typed on the page: $70 on the order, and the line counts 7", async () => {
       const b = await business();
-      await b.deliveredSale();
+      await b.order();
       await b.answer(reading);
-      await b.to("CONFIRMED");
-      await b.edit({ qty: 7, correctDelivered: true, deliveredReason: "counted again" });
-      expect(await b.stock()).toBe(right([93], [1116])[0]);
-      const audits = await db.auditLog.findMany({
-        where: { tenantId: b.tenantId, action: "order.line-corrected" },
-      });
-      expect(JSON.stringify(audits.map((a: any) => a.meta))).toContain(
-        `"stockDeltaPieces":${right([3], [36])[0]}`,
+      await b.edit(typed(7));
+      const [line] = await b.linesNow();
+      expect([Number(line.subtotal), Number(line.qty), line.boxes]).toEqual(
+        reading === "piece" ? [70, 7, null] : [70, 84, 7],
       );
     }, 90_000);
+
+    it.each([
+      ["7", { qty: 7 }],
+      ["7 typed on the page", typed(7)],
+    ])(
+      "an office correction, 10 to %s: the audit row says what the stock moved",
+      async (_n, to7) => {
+        const b = await business();
+        await b.deliveredSale();
+        await b.answer(reading);
+        await b.to("CONFIRMED");
+        await b.edit({ ...to7, correctDelivered: true, deliveredReason: "counted again" });
+        expect(await b.stock()).toBe(right([93], [1116])[0]);
+        const audits = await db.auditLog.findMany({
+          where: { tenantId: b.tenantId, action: "order.line-corrected" },
+        });
+        expect(JSON.stringify(audits.map((a: any) => a.meta))).toContain(
+          `"stockDeltaPieces":${right([3], [36])[0]}`,
+        );
+      },
+      90_000,
+    );
   });
 
   describe("a size the product had before: 10 took 120, size removed, set to 12 again", () => {
@@ -401,6 +492,60 @@ describeDb("W-3357: an order from before the first box size", () => {
       expect(await mixed.stock()).toBe(1255);
     }, 90_000);
   });
+
+  it.each([
+    ["the size removed", null, 20, "saved", -4],
+    ["the size now 6", 6, 20, "saved", -4],
+    ["the size removed, short at 2 as well", null, 1, "INSUFFICIENT_STOCK", 1],
+  ])(
+    "the driver raises 10 to 12 at the stop, %s",
+    async (_n, size, onHand, answer, left) => {
+      const b = await business();
+      await b.order();
+      await b.answer("box");
+      await b.setSize(size);
+      expect(await b.atTheStop(12, onHand)).toBe(answer);
+      expect(await b.stock()).toBe(left);
+    },
+    90_000,
+  );
+
+  // read as boxes, as master reads them, the same requests save: counting them refuses none of those
+  it.each(
+    [false, true].flatMap((on) =>
+      [false, true].flatMap((paid) =>
+        ["DELIVERED", "CONFIRMED"].flatMap((status) =>
+          [undefined, true].map((correct) => ({ on, paid, status, correct })),
+        ),
+      ),
+    ),
+  )(
+    "no new refusal for what the page sends: %o",
+    async ({ on, paid, status, correct }) => {
+      const answerOf = async (n: number) => {
+        const b = await business({ on });
+        const invoiceId = await b.deliveredSale();
+        if (paid) await b.pay(invoiceId, 100);
+        await b.answer("piece");
+        if (status !== "DELIVERED") await b.to(status);
+        const more = correct ? { correctDelivered: true, deliveredReason: "counted again" } : {};
+        return b.edit({ ...typed(n), ...more }).then(
+          () => "saved",
+          (e: any) => e.response?.code ?? String(e),
+        );
+      };
+      for (const n of [7, 12]) {
+        const spy = jest.spyOn(editedLine, "linesTypedAsCounts").mockResolvedValue(new Set());
+        // eslint-disable-next-line no-await-in-loop
+        const asBoxes = await answerOf(n);
+        spy.mockRestore();
+        // eslint-disable-next-line no-await-in-loop
+        const asCount = await answerOf(n);
+        if (asBoxes === "saved") expect([n, asCount]).toEqual([n, "saved"]);
+      }
+    },
+    180_000,
+  );
 
   it("sold after the answer, or at a size from the start: 2 taken and given back at 12", async () => {
     const after = await business();

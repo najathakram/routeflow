@@ -95,6 +95,7 @@ import {
   STOCK_LINE_UNIT_SELECT,
   type StockLineUnits,
 } from "./order-stock";
+import { linesTypedAsCounts } from "./edited-line-qty";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import {
   carryBilledCounts,
@@ -356,6 +357,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       message: ORDER_CHANGED_DURING_EDIT_MESSAGE,
     });
   let hasCorrectEntry = false;
+  let typedCounts: ReadonlySet<string> = new Set(); // W-3357: set under the lock, per attempt
   let restated = false;
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
@@ -640,10 +642,20 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       assertWith(held, lockedStatus, modes);
       hasCorrectEntry = correctEntryOf(i.dto.items, held, modes);
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
+      typedCounts = await linesTypedAsCounts(tx, i.order.id, held, i.dto.items); // W-3357
       return modes;
     },
     reduce: (modes, held, items) =>
-      reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
+      reduceDeliveredLineEntries(
+        { status: lockedStatus },
+        held,
+        items,
+        modes,
+        ledByFacts(modes),
+      )?.map((e) => {
+        const asCount = typedCounts.has(e.id ?? e.orderItemId ?? "");
+        return !!e.asCount === asCount ? e : { ...e, asCount };
+      }),
     judgeFlags: (held, status, carrier) => {
       restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});

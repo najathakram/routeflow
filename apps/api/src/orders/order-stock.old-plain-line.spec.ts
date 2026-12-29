@@ -2,6 +2,8 @@
  * W-3357: which old plain lines the stock settle keeps in the size they were sold in, and which stay
  * at today's size. The real doors are in order-old-plain-line.db.spec.ts.
  */
+import { linePieceQty } from "@routeflow/pricing";
+import { linesTypedAsCounts, resolveEditedLineQty } from "./edited-line-qty";
 import { sizedAsTaken } from "./order-stock";
 
 const day = (n: number) => new Date(Date.UTC(2026, 0, n));
@@ -87,5 +89,45 @@ describe("W-3357 sizedAsTaken", () => {
     await sizedAsTaken(db, "o1", [l], [l]);
     expect(db.auditLog.findMany).not.toHaveBeenCalled();
     expect(db.stockMovement.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("W-3357 a 7 typed on the order page is 7", () => {
+  const BOXES = [{ day: 2, reading: "box", to: 12 }];
+  const page = (n: number, size = 12) => ({ id: "L1", qty: n * size, boxes: n, pieces: 0 });
+  const counts = async (l: Line, answers: Answer[], entry: object, pack: number | null = 12) => {
+    const order = { findFirst: async () => ({ status: "PENDING", routeRunStopId: null }) };
+    const db = { ...fakeDb(answers, TOOK_10, pack), order };
+    return [...(await linesTypedAsCounts(db, "o1", [l], [entry as never]))];
+  };
+
+  it.each([
+    ["Pieces", line(), PIECES, page(7), 12, true],
+    [
+      "Pieces, its size filled in by an invoice",
+      line({ unitsPerBox: 12 }),
+      PIECES,
+      page(7),
+      12,
+      true,
+    ],
+    ["Boxes, today 24", line(), BOXES, page(7, 24), 24, true],
+    ["Boxes, today 12: the split is right", line(), BOXES, page(7), 12, false],
+    ["4 loose typed as well", line(), PIECES, { ...page(7), qty: 88, pieces: 4 }, 12, false],
+    ["no answer", line(), [], page(7), 12, false],
+    ["sold after the answer", line({ createdAt: day(3) }), PIECES, page(7), 12, false],
+  ] as [string, Line, Answer[], object, number, boolean][])(
+    "%s",
+    async (_name, l, answers, entry, pack, isCount) => {
+      expect(await counts(l, answers, entry, pack)).toEqual(isCount ? ["L1"] : []);
+    },
+  );
+
+  it("saved as 7, no split; the tax per piece is the same as for the split", async () => {
+    const entry = { ...page(7), asCount: true };
+    const out = await resolveEditedLineQty({} as never, line() as never, entry, jest.fn());
+    expect(out).toMatchObject({ qty: 7, boxes: null, pieces: null, was: 0 });
+    const split = line({ qty: 84, boxes: 7, pieces: 0, unitsPerBox: 12 });
+    expect(linePieceQty(line({ qty: 7 }), 12)).toBe(linePieceQty(split, 12));
   });
 });

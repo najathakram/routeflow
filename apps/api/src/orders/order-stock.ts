@@ -206,18 +206,22 @@ export async function decrementStockForSale(
   });
   // B703 (SA-136b): each line in PIECES, once — the oversell check, the decrement and the SALE row
   // all read this one number (a 2-box line of a 12-pack is 24, never 2).
-  const pieceLines = sized.map((li) => ({
-    productId: li.productId,
-    pieces: toPieces(
-      li,
-      li.qty,
-      lockedProducts.find((lp: any) => lp.id === li.productId)?.unitsPerBox,
-    ),
-  }));
+  const piecesByProduct = (lines: StockLine[]) =>
+    sumPiecesByProduct(
+      lines.map((li) => ({
+        productId: li.productId,
+        pieces: toPieces(
+          li,
+          li.qty,
+          lockedProducts.find((lp: any) => lp.id === li.productId)?.unitsPerBox,
+        ),
+      })),
+    );
 
   // B920: ONE per-product total, summed before anything is judged — the oversell check below, the
   // decrement and the SALE row all read it, so two lines of one product can never each pass alone.
-  const qtyByProduct = sumPiecesByProduct(pieceLines);
+  const qtyByProduct = piecesByProduct(sized);
+  const atTodaysSize = piecesByProduct(stockLines);
   // A line whose product this tenant cannot see (another tenant's id, or a deleted one) moves no
   // stock and writes no row - as before the helper, when the set-based UPDATE simply joined to nothing.
   // The helper itself still answers 404 for such an id; the sale path never hands it one.
@@ -236,16 +240,18 @@ export async function decrementStockForSale(
     async (locked) => {
       const available = (id: string) => Number(locked.get(id)?.currentStock ?? 0);
       const oosItems: string[] = [];
+      let short = false; // W-3357: refused only when today's size is short too, as before
       for (const [productId, requested] of qtyByProduct) {
         const p = lockedProducts.find((lp: any) => lp.id === productId);
         if (p && available(productId) < requested) {
+          short ||= available(productId) < (atTodaysSize.get(productId) ?? 0);
           oosItems.push(
             `${p.name ?? productId} (available: ${available(productId)}, requested: ${requested})`,
           );
         }
       }
       if (oosItems.length > 0) {
-        if (allowOversell) {
+        if (allowOversell || !short) {
           deps.logger.warn(`Operator-initiated order will go below stock: ${oosItems.join("; ")}`);
         } else {
           throw new ConflictException({
@@ -266,7 +272,7 @@ export async function decrementStockForSale(
           lines: sized,
           packByProduct: new Map(lockedProducts.map((lp: any) => [lp.id, lp.unitsPerBox])),
           availableByProduct: new Map(lockedProducts.map((lp: any) => [lp.id, available(lp.id)])),
-          allowOversell,
+          allowOversell: allowOversell || oosItems.length > 0,
         }),
       );
 
@@ -588,6 +594,7 @@ export async function settleStockForEdit(
     throw new Error("settleStockForEdit: correctedDelivered needs the stable line identity");
   if (order.status === "DRAFT") return;
 
+  const stored = { held: heldItems ?? [], final: finalActiveItems };
   // W-3357: a kept line stays in its own size. A full-list rebuild has no kept line.
   if (opts?.lineIdentity !== "recreated")
     ({ held: heldItems, final: finalActiveItems } = await sizedAsTaken(
@@ -737,7 +744,7 @@ export async function settleStockForEdit(
     carrierLineSetRefusal([...rawDeltas, ...unlistedDeltas]);
   if (deltas.size === 0) return carryOnly();
 
-  const mayOversell =
+  let mayOversell =
     opts?.allowOversell ?? (user?.role !== UserRole.CUSTOMER && user?.role !== UserRole.DRIVER);
   const increases = [...deltas.entries()]
     .filter(([, delta]) => delta > 0)
@@ -768,7 +775,21 @@ export async function settleStockForEdit(
       }
     }
     if (violations.length > 0) {
-      if (mayOversell) {
+      // W-3357: the right count is taken; it's refused only when today's size is short too, as before
+      const first = violations.find((v) => {
+        const of = <T extends { productId: string | null; status?: string }>(lines: T[]) =>
+          lines.filter((l) => l.productId === v.productId && l.status !== "CANCELLED");
+        const { before, after } = bookedPieces(
+          of(stored.held),
+          of(stored.final),
+          products.find((p: any) => p.id === v.productId)?.unitsPerBox,
+          opts?.lineIdentity,
+          opts?.correctedDelivered,
+        );
+        return v.available < round3(after - before);
+      });
+      if (mayOversell || !first) {
+        mayOversell = true; // the backorder markers below say what is short
         // Operators/admins may oversell — matches create()'s warn-only path.
         // Unlike the old validate-only guard, this does NOT return: the
         // write below still applies so the oversell lands in currentStock,
@@ -780,7 +801,6 @@ export async function settleStockForEdit(
               .join("; "),
         );
       } else {
-        const first = violations[0];
         // A buyer gets the fixed copy and no numbers; staff and drivers keep them.
         if (user?.role === UserRole.CUSTOMER) {
           throw new ConflictException({

@@ -44,7 +44,8 @@ export async function projectedHeldForCut(
     if (!entryChangesQuantity(entry, line)) continue;
     let next: number;
     try {
-      next = (await resolveEditedLineQty(db, line as any, entry, () => undefined)).qty;
+      const sent = { ...entry, asCount: false }; // W-3357: judged as sent, also on a retry
+      next = (await resolveEditedLineQty(db, line as any, sent, () => undefined)).qty;
     } catch (e) {
       if (e instanceof HttpException) return null; // the writer refuses this entry itself: today's judging stands
       throw e;
