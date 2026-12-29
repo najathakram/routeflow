@@ -305,7 +305,9 @@ export async function runDbLane({ argv, env = process.env, run = runWithHardTime
       run: (cmd, args, opts) => run(cmd, args, { ...opts, stdio: ["ignore", fd, fd] }),
     });
     closeSync(fd);
-    console.log(`${readFileSync(log, "utf8")}\nrun-db-tests: slice ${slice}, exit ${code}`);
+    const text = `${readFileSync(log, "utf8")}\nrun-db-tests: slice ${slice}, exit ${code}\n`;
+    // Awaited: under npm the pipe can be non-blocking, and process.exit would cut off what is still queued.
+    await new Promise((resolve) => process.stdout.write(text, resolve));
     return code;
   };
   try {

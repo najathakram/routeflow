@@ -106,9 +106,10 @@ describeDb(
         );
         expect(won).toBe(1);
         expect(lost).toHaveLength(1);
-        expect((lost[0].reason as ConflictException).getResponse?.()).toMatchObject({
-          code: "MERGE_ALREADY_DECIDED",
-        });
+        // The loser lost the compare-and-set, or read the row only after the winner had finished: both are right.
+        expect(JSON.stringify((lost[0].reason as ConflictException).getResponse?.())).toMatch(
+          /MERGE_ALREADY_DECIDED|Only PENDING_REVIEW merge requests can be executed|Cannot reject a completed merge request/,
+        );
         const row = await prisma.buyerMergeRequest.findUniqueOrThrow({ where: { id: req.id } });
         const secondary = await prisma.buyerAccount.findUniqueOrThrow({
           where: { id: req.secondaryAccountId },

@@ -220,10 +220,8 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
 
-      # Copies of the migrated database. The server dies with the job, so no commit has to wait for the disk.
       - name: One database per test process
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET fsync = off" -c "SELECT pg_reload_conf()"
           for k in $(seq "$RF_DB_LANE_PROCS"); do
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE rf_dbspec_$k TEMPLATE routeflow_test"
           done
