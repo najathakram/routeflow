@@ -801,6 +801,7 @@ function EditLineItems({
                   : "Unit Cost ($)"}
             </label>
             <input
+              id={`vb-edit-cost-${i}`}
               type="number"
               // B469: no `min` — a negative cost is a legitimate discount/deposit
               // line (mirrors mobile scan-to-bill since #791); the server-side
@@ -836,9 +837,10 @@ function EditLineItems({
             row={row}
             rows={items}
             orderItems={orderItems}
+            linked={!!orderId}
             products={lineProducts}
             inputId={`vb-edit-pack-${i}`}
-            onUse={(patch) => update(i, { ...patch, packSize: String(patch.packSize) })}
+            onUse={(p) => update(i, { ...p, packSize: String(p.packSize ?? row.packSize) })}
             className="sm:col-span-5"
           />
         </div>

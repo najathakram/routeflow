@@ -1,5 +1,6 @@
 import { readFileSync } from "fs";
 import {
+  boxCostOnPieces,
   caseCostPrefill,
   linePrefillFor,
   pickLineUpdate,
@@ -155,5 +156,44 @@ describe("swapPrefill (W-3265: an exact code takes over from the name pick)", ()
       productId: "p1",
       description: "Acme Bag",
     });
+  });
+});
+
+describe("boxCostOnPieces (W-3581)", () => {
+  // 12 a box at 48.00; the saved cost, 47.00, is a whole box's.
+  const p = { averageCost: "47", unitsPerBox: 12, pricePerUnit: "48" };
+  const row = (packSize?: number | string) => ({ productId: "p12", unitCost: "47.0000", packSize });
+  const order = (...costs: Array<number | string | undefined>) =>
+    costs.map((unitCost) => ({ productId: "p12", unitCost }));
+
+  it.each([
+    ["one piece", undefined, undefined, 3.9167],
+    ["24", 24, undefined, 94],
+    ["an order at 3.90", 1, order("3.9"), 3.9],
+    ["an order at 3.90, 24", 24, order(3.9), 93.6],
+    ["an order at 3.91, under the share", 1, order(3.91), 3.91],
+    ["an order at 3.92, within its cent", 1, order(3.92), 3.9167],
+    ["an order at 3.9167, 24", 24, order(3.9167), 94],
+    ["an order that lists it twice", 1, order(3.9, 3.9), undefined],
+    ["an order without it", 1, [], undefined],
+    ["an order without its cost", 1, order(undefined), undefined],
+    ["an order at 0", 1, order(0), undefined],
+    ["an order at the box cost", 24, order(47), undefined],
+    ["an order that can't be read", 1, null, undefined],
+  ])("%s", (_name, pack, linked, use) => {
+    const note = boxCostOnPieces(row(pack), p, linked);
+    expect(note).toMatchObject({ box: 12, pieces: pack ?? 1 });
+    expect(note?.use).toBe(use);
+  });
+
+  it.each([
+    ["the box itself", row("12"), undefined],
+    ["an order that took 47.00 for 24", row(24), order(1.9583)],
+    ["a typed cost", { ...row(), costTyped: true }, undefined],
+    ["an order's line", { ...row(), orderCost: true }, undefined],
+    ["a line with its own unit", { ...row(), unitLabel: "lot" }, undefined],
+    ["another figure", { ...row(), unitCost: "40.0000" }, undefined],
+  ])("nothing for %s", (_name, line, linked) => {
+    expect(boxCostOnPieces(line, p, linked)).toBeNull();
   });
 });

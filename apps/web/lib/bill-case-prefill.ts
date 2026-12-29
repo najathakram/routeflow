@@ -252,3 +252,28 @@ export function scanTarget(
   };
   return { existing, fresh };
 }
+
+/**
+ * W-3581: a filled piece cost that is plainly a whole box's. `use` is the right one for the line's pieces: the box's
+ * share, or the linked order's cost if that is lower or over a cent more; none if the order (null: unreadable) is unclear.
+ */
+export function boxCostOnPieces(
+  row: Parameters<typeof toPieces>[0] & { productId: string; unitLabel?: string | null },
+  p: Parameters<typeof caseCostPrefill>[0],
+  order: ReadonlyArray<{ productId: string; unitCost?: number | string }> | null | undefined,
+) {
+  const box = Math.trunc(Number(p.unitsPerBox));
+  const pieces = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
+  if (row.costTyped || row.orderCost || row.unitLabel || pieces === box) return null;
+  if (!suspectBlank(p) || row.unitCost !== pieceCost(p)) return null;
+  const at = (piece: number) => Number(costPerSellingUnit(piece, pieces).toFixed(4));
+  const share = at(onePiece(p) / box);
+  if (order === undefined) return { box, pieces, use: share };
+  const lines = (order ?? []).filter((o) => o.productId === row.productId);
+  const each = lines.length === 1 ? Number(lines[0].unitCost) : 0;
+  // An order cost that is itself a box's is no piece cost.
+  if (!(each > 0) || isCaseCostSuspect(each * box, Number(p.pricePerUnit))) return { box, pieces };
+  const agreed = at(each);
+  if (Math.abs(agreed - Number(row.unitCost)) <= 0.01) return null; // the order took the filled cost
+  return { box, pieces, use: agreed >= share && agreed - share <= 0.01 ? share : agreed };
+}

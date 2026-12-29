@@ -1,7 +1,8 @@
 import { flushSync } from "react-dom";
 import { DEFAULT_PACK_LABEL, billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
 import { usePurchaseOrder } from "@/lib/api/inventory";
-import { toPieces } from "@/lib/bill-case-prefill";
+import { boxCostOnPieces, toPieces } from "@/lib/bill-case-prefill";
+import { fmt } from "@/lib/formatting";
 
 /** What the case line reads and writes on a bill line. */
 export interface CaseRow {
@@ -23,12 +24,14 @@ export interface CaseRow {
   casesWas?: { packSize: number; packTapped?: boolean; suspectCost?: boolean; piece?: number };
 }
 
-type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost"> & {
-  packSize: number;
+type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost" | "costTyped"> & {
+  packSize?: number;
+  touched?: boolean;
   unitCost?: string;
 };
 
-type OrderItems = ReadonlyArray<{ productId: string; qtyOrdered: number | string }>;
+type OrderLine = { productId: string; qtyOrdered: number | string; unitCost?: number | string };
+type OrderItems = ReadonlyArray<OrderLine>;
 
 /** Rows filled from a purchase order carry its price. */
 export const ofOrder = <T,>(rows: T[]) => rows.map((r) => ({ ...r, orderCost: true }));
@@ -109,7 +112,7 @@ const times = (qty: number, pack: number) => Number((qty * pack).toFixed(3));
  * what one piece SELLS for (a piece price); the average cost is not read, because an earlier booking like this
  * one has already skewed it.
  */
-export function CasePackHint({
+function PackLine({
   row,
   rows,
   orderItems,
@@ -122,6 +125,7 @@ export function CasePackHint({
   /** Every line of the bill: lines of one product share what the order allows. */
   rows: ReadonlyArray<CaseRow>;
   orderItems?: OrderItems | null;
+  linked?: boolean; // to an order, also when reading it failed
   /** The lines' products, from the form's one `useProductsByIds` read. */
   products: ReadonlyArray<{
     id: string;
@@ -226,3 +230,42 @@ export function CasePackHint({
     </div>
   );
 }
+
+type HintProps = Parameters<typeof PackLine>[0];
+
+/** A filled piece cost that is a whole box's: says so, and a press types the right one (W-3581). */
+function BoxCostNote({ row, products, orderItems, linked, inputId, onUse, className }: HintProps) {
+  const product = products.find((p) => p.id === row.productId);
+  const order = linked ? (orderItems ?? null) : orderItems;
+  const note = product && boxCostOnPieces(row, product, order);
+  if (!note) return null;
+  const { box, pieces, use } = note;
+  const button = use && `Use ${fmt(use)} for ${count(pieces, "piece")}`;
+  return (
+    <div className={`flex flex-wrap items-center gap-2 text-xs text-navy/70 ${className ?? ""}`}>
+      <p role="status" className="min-w-0 break-words">
+        {`${fmt(Number(row.unitCost))} looks like the cost of a box of ${box}.`}
+      </p>
+      {use && (
+        <button
+          type="button"
+          aria-label={product.name && `${button}, ${product.name}`}
+          onClick={() => {
+            onUse({ unitCost: use.toFixed(4), touched: true, costTyped: true });
+            document.getElementById(inputId.replace("pack", "cost"))?.focus(); // the button is gone
+          }}
+          className="min-h-9 rounded border border-brand-500 bg-white px-3 py-1.5 font-medium text-brand-600 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
+        >
+          {button}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export const CasePackHint = (props: HintProps) => (
+  <>
+    <BoxCostNote {...props} />
+    <PackLine {...props} />
+  </>
+);
