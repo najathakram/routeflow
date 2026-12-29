@@ -65,6 +65,8 @@ export function ProductSearchInput({
     scanLevel?: SellLevel,
     /** W-3272: the scanned code belongs to more than one level. */
     shared?: boolean,
+    /** W-3445: when it was scanned (undefined for a picker tap). */
+    scannedAt?: number,
     /** W-745: false = the pick was refused (the customer's prices are not confirmed); the box keeps what was typed. */
   ) => boolean | void;
   onCreateProduct?: (searchTerm: string) => void;
@@ -139,7 +141,7 @@ export function ProductSearchInput({
     return () => document.removeEventListener("mousedown", handle);
   }, []);
 
-  function selectProduct(p: any, scanLevel?: SellLevel, shared?: boolean) {
+  function selectProduct(p: any, scanLevel?: SellLevel, shared?: boolean, scannedAt?: number) {
     if (isFamilyProduct(p)) return; // a FAMILY is a container, never a line (B1215 C7)
     const label = displayProductName(p);
     const accepted = onChange(
@@ -151,6 +153,7 @@ export function ProductSearchInput({
       p,
       scanLevel,
       shared,
+      scannedAt,
     );
     if (accepted !== false) setQuery(label);
     setOpen(false);
@@ -191,6 +194,7 @@ export function ProductSearchInput({
         inputRef={inputRef}
         className="max-md:h-11 max-md:w-11 max-md:shrink-0"
         onScan={async (code) => {
+          const at = performance.now();
           try {
             const product = await apiClient
               .get(`/products/barcode/${encodeURIComponent(code)}`)
@@ -198,7 +202,7 @@ export function ProductSearchInput({
             if (product) {
               const level = scanLevelForHit(code, product);
               // on the page before the next answer reads it
-              flushSync(() => selectProduct(product, level, scanCodeIsShared(code, product)));
+              flushSync(() => selectProduct(product, level, scanCodeIsShared(code, product), at));
               return;
             }
           } catch {

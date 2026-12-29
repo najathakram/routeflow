@@ -1165,6 +1165,79 @@ describe("W-3444: a slow scan on an empty line is kept when that line is gone", 
   });
 });
 
+describe("W-3445: a slow scan never takes a line from what came after it", () => {
+  /** The first code scanned waits for its answer; every later one is answered at once. */
+  const slow = async (user: User, code: string) => {
+    const release = held();
+    await wedge(user, code, field());
+    mockAnswer = undefined;
+    return release;
+  };
+
+  it.each(["scanned", "picked from the list"])(
+    "another product %s meanwhile: both",
+    async (how) => {
+      const user = await open();
+      const release = await slow(user, B);
+      if (how === "scanned") await wedge(user, SODA_PACK, field());
+      else {
+        mockRows = [SODA];
+        await user.clear(field());
+        await user.type(field(), "So");
+        await user.click(
+          await screen.findByText("Soda", { selector: "[data-testid=picker-name]" }),
+        );
+      }
+      await screen.findByDisplayValue("Soda");
+      await type(user, price(), "55");
+      await release(BETA);
+      await settle();
+      expect(names()).toEqual(["Soda", "Beta"]);
+      expect(await saved(user)).toEqual([
+        ["p-s", 55, 24],
+        ["p-b", 7, 1],
+      ]);
+    },
+  );
+
+  it("answered on the chooser after Change: both", async () => {
+    const user = await open();
+    const release = await slow(user, B);
+    await wedge(user, SODA_PACK, field());
+    await screen.findByDisplayValue("Soda");
+    await user.click(screen.getByRole("button", { name: /^change$/i }));
+    await release(BETA);
+    await user.click(await screen.findByRole("button", { name: FEE }));
+    expect(await saved(user)).toEqual([
+      ["p-s", 60, 24],
+      ["p-b", 7, 1],
+    ]);
+  });
+
+  it("the line's own code scanned after it: one more, and the other product", async () => {
+    const user = await open();
+    const release = await slow(user, B);
+    await wedge(user, A, field());
+    await settle();
+    await release(BETA);
+    await settle();
+    expect(await saved(user)).toEqual([
+      ["p-a", 4, 2],
+      ["p-b", 7, 1],
+    ]);
+  });
+
+  it("answered in the order scanned: the last one has the line, as before", async () => {
+    const user = await open();
+    const first = await slow(user, B);
+    const second = await slow(user, SODA_PACK);
+    await first(BETA);
+    await second(SODA);
+    await settle();
+    expect(names()).toEqual(["Soda"]);
+  });
+});
+
 describe("W-3446: the box price behind a Case line", () => {
   const unitOf = () => field().parentElement!.parentElement!.querySelector("select")!;
   const sellBy = async (user: User, name: RegExp) => {

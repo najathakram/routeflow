@@ -27,7 +27,7 @@ export function useScanLines(o: {
   blockPick: boolean;
   items: LineItemState[];
   setItems: React.Dispatch<React.SetStateAction<LineItemState[]>>;
-  waiting: React.RefObject<Set<string>>;
+  unpriced: React.RefObject<Set<string>>;
   picked: React.RefObject<Map<string, any>>;
   priceMap: Record<string, number>;
   tierFor: (productId: string) => number;
@@ -39,7 +39,7 @@ export function useScanLines(o: {
     unitsPerBox: number | undefined,
   ) => Partial<LineItemState>;
 }) {
-  const { customer, blockPick, setItems, waiting } = o;
+  const { customer, blockPick, setItems, unpriced } = o;
   // A late answer holds an old render: prices, gate and lines are read from the latest one.
   const live = React.useRef(o);
   live.current = o;
@@ -88,8 +88,8 @@ export function useScanLines(o: {
   // A layout effect: a provisional price is never painted with Save enabled.
   React.useLayoutEffect(() => {
     if (!customer || blockPick) return;
-    const waited = new Set(waiting.current);
-    waiting.current!.clear();
+    const waited = new Set(unpriced.current);
+    unpriced.current!.clear();
     setItems((prev) => {
       const next = prev.map((it) => {
         const waits = waited.has(it.key);
@@ -100,7 +100,8 @@ export function useScanLines(o: {
       return next.some((it, i) => it !== prev[i]) ? next : prev;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
-  }, [customer?.id, blockPick, o.items.some((it) => waiting.current!.has(it.key))]);
+  }, [customer?.id, blockPick, o.items.some((it) => unpriced.current!.has(it.key))]);
+  const filledAt = React.useRef(new Map<string, number>());
   const change = (key: string, fn: (it: LineItemState) => LineItemState) =>
     setItems((prev) => prev.map((it) => (it.key === key ? fn(it) : it)));
   return {
@@ -110,6 +111,12 @@ export function useScanLines(o: {
     cleared,
     /** The line as it is now, also while the form isn't drawn; undefined once it is gone. */
     now: (key: string) => live.current.items.filter((it) => it.key === key).map(lineHeld)[0],
+    /** W-3445: was this scanned before what the line took last? Then it may not replace it. */
+    isOld: (key: string, scannedAt = performance.now()) => {
+      const old = scannedAt < (filledAt.current.get(key) ?? 0);
+      if (!old) filledAt.current.set(key, scannedAt);
+      return old;
+    },
     /** A scan re-prices its own line; a kept draft's line also gets its last-price start. */
     meet: (key: string, product: any) => {
       live.current.picked.current!.set(product.id, product);
@@ -166,6 +173,7 @@ export function scanAgainWith(o: {
   const add = (product: any, level: SellLevel, dflt: boolean) => {
     if (o.add(product, level, { startOnDefaultUnit: dflt }) === false)
       o.toast({ title: PRICE_LAYER_FAILED_COPY, variant: "error" });
+    return false; // the line it was asked for is not touched
   };
   /** W-3444: a line that was empty is gone once another takes its place: its scan is kept. One removed with its product stays away. */
   const late = (was: LineItemState, product: any, level?: SellLevel, dflt = false) => {
@@ -187,5 +195,5 @@ export function scanAgainWith(o: {
     );
     if (o.unitsOn && was.unitLabel) add(product, level, dflt);
   };
-  return { again, late };
+  return { again, late, add };
 }
