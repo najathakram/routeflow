@@ -393,6 +393,20 @@ interface PaginatedResponse<T> {
 /** The cache key of the list read below, shared with callers that reset it. */
 export const invoicesKey = (params?: unknown) => ["invoices", params] as const;
 
+/**
+ * W-3532: the invoice list, for the page and its CSVs. An older API answers 400 to `searchProducts`; ask once more
+ * without it, so the search still works by number, customer and tracking.
+ */
+export async function getInvoiceList<P extends { searchProducts?: boolean }>(params?: P) {
+  try {
+    return await apiClient.get("/invoices", { params });
+  } catch (err) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (!params?.searchProducts || status !== 400) throw err;
+    return apiClient.get("/invoices", { params: { ...params, searchProducts: undefined } });
+  }
+}
+
 export function useInvoices(
   params?: {
     customerId?: string;
@@ -435,7 +449,7 @@ export function useInvoices(
 ) {
   return useQuery<PaginatedResponse<Invoice>>({
     queryKey: invoicesKey(params),
-    queryFn: () => apiClient.get("/invoices", { params }).then((r) => r.data),
+    queryFn: () => getInvoiceList(params).then((r) => r.data),
     ...options,
   });
 }

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { renderWithProviders, screen, waitFor, fireEvent } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
+import { downloadCsv } from "@/lib/export";
 import InvoicesPage from "./page";
 
 /** W-3532: the staff's search also looks for product words, on the page and in its CSV alike. */
@@ -47,6 +48,7 @@ jest.mock("@/lib/export", () => ({
 const list = () => mockUseInvoices.mock.calls.at(-1)![0];
 
 beforeEach(() => {
+  (downloadCsv as jest.Mock).mockClear();
   mockQuery = "search=mint+pod";
   mockGet.mockReset().mockResolvedValue({ data: { data: [], meta: { total: 0 } } });
 });
@@ -64,6 +66,26 @@ describe("InvoicesPage: product search (W-3532)", () => {
     const csv = () => mockGet.mock.calls.find(([url]) => url === "/invoices");
     await waitFor(() => expect(csv()).toBeDefined());
     expect(csv()![1].params).toEqual(expect.objectContaining(same));
+  });
+
+  it("an API that refuses the flag (400): the CSV is asked for once more without it", async () => {
+    mockGet.mockImplementation(
+      async (_url: string, config?: { params?: Record<string, unknown> }) => {
+        if (config?.params?.searchProducts) throw { response: { status: 400 } };
+        return { data: { data: [{ invoiceNumber: "INV-9" }], meta: { total: 1 } } };
+      },
+    );
+    renderWithProviders(<InvoicesPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^export$/i }));
+    await waitFor(() => expect(downloadCsv).toHaveBeenCalledTimes(1));
+    expect((downloadCsv as jest.Mock).mock.calls[0][2][0][0]).toBe("INV-9");
+    const asked = mockGet.mock.calls
+      .filter(([url]) => url === "/invoices")
+      .map(([, { params }]) => [params.search, params.searchProducts]);
+    expect(asked).toEqual([
+      ["mint pod", true],
+      ["mint pod", undefined],
+    ]);
   });
 
   it("no search text: the flag is not sent", () => {

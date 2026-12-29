@@ -34,6 +34,7 @@ import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { downloadCsv, csvDate } from "@/lib/export";
 import {
+  getInvoiceList,
   useInvoices,
   useInvoiceKpiSummary,
   useDeleteInvoice,
@@ -42,7 +43,6 @@ import {
 } from "@/lib/api/invoices";
 import { resolveInvoiceListBalance, resolveInvoiceListBalanceTone } from "./invoice-list-balance";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
-import { apiClient } from "@/lib/api-client";
 import { invoiceListStatusParams } from "@/lib/invoice-list-filter";
 import { useBookkeepingSummary } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
@@ -635,23 +635,21 @@ export default function InvoicesPage() {
     setIsExporting(true);
     try {
       const EXPORT_LIMIT = 1000;
-      const res = await apiClient.get("/invoices", {
-        params: {
-          ...invoiceListStatusParams(statusFilter),
-          statuses: composedStatuses,
-          search: debouncedSearch || undefined,
-          searchProducts: (!isCustomer && !!debouncedSearch) || undefined,
-          dateFrom: dateFrom || undefined,
-          dateTo: dateTo || undefined,
-          dueFrom: dueFrom || undefined,
-          dueTo: dueTo || undefined,
-          toCollect: toCollectOn || undefined,
-          customerId: customerFilter || undefined,
-          sortBy,
-          sortOrder,
-          page: 1,
-          limit: EXPORT_LIMIT,
-        },
+      const res = await getInvoiceList({
+        ...invoiceListStatusParams(statusFilter),
+        statuses: composedStatuses,
+        search: debouncedSearch || undefined,
+        searchProducts: (!isCustomer && !!debouncedSearch) || undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        dueFrom: dueFrom || undefined,
+        dueTo: dueTo || undefined,
+        toCollect: toCollectOn || undefined,
+        customerId: customerFilter || undefined,
+        sortBy,
+        sortOrder,
+        page: 1,
+        limit: EXPORT_LIMIT,
       });
       const payload = res.data as { data: Invoice[]; meta?: { total?: number } };
       const rows = payload.data ?? [];
