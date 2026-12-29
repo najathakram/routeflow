@@ -496,6 +496,25 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     const receiveAgain = (w: World, id: string) =>
       inTenant(w, () => bills.receive(id, undefined, w.userId) as Promise<unknown>);
 
+    /** One bill with a line per cost, 10 of each. */
+    const tens = async (w: World, ...costs: number[]): Promise<Bill> => {
+      const items = costs.map((unitCost) => ({
+        productId: w.productId,
+        description: "Widget",
+        qty: 10,
+        unitCost,
+      }));
+      const dto = { supplierId: w.supplierId, billDate: BILL_DATE, items };
+      const made: any = await inTenant(w, () => bills.create(dto as never));
+      await receiveAgain(w, made.id);
+      return made;
+    };
+    const count = (w: World, quantity: number) => {
+      const dto = { productId: w.productId, quantity, reason: "OTHER", notes: "Shelf count" };
+      return inTenant(w, () => inventory.recordAdjustment(dto as any, w.userId));
+    };
+    const box2 = (w: World) => answer(w, 2, "box", null, undefined, "box");
+
     // prettier-ignore
     const STORIES: [string, string[], Story][] = [
       // Master 500@2.2, 250@2.4.
@@ -627,8 +646,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       ["counted at 480, first voided", ["230@12"], async (w) => {
         const [first] = await two(w);
         await say(w, "box", "piece");
-        const dto = { productId: w.productId, quantity: -20, reason: "OTHER", notes: "Shelf count" };
-        await inTenant(w, () => inventory.recordAdjustment(dto as any, w.userId));
+        await count(w, -20);
         await voidIt(w, first.id);
       }],
       // Master 750@14.6667.
@@ -877,6 +895,39 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
           await receiveAgain(w, made.id);
         }]),
     ];
+    // Counted pieces cost the average of their day while no other cost is known before them (ruling of 2026-12-29).
+    // prettier-ignore
+    const COUNTED: [string, string, (w: World) => Promise<unknown>][] = [
+      ["4 and 8 on one bill, Boxes, voided", "20@3", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await box2(w); await voidIt(w, a.id); }],
+      ["the same, the lines turned round", "20@3", async (w) => { const a = await tens(w, 8, 4); await count(w, 10); await box2(w); await voidIt(w, a.id); }],
+      ["4 and 8 on one bill, Boxes, back and again today", "60@3", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await box2(w); await putBack(w, a.id); await redate(a.id, null); await receiveAgain(w, a.id); }],
+      ["no box size, voided", "10@6", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await voidIt(w, a.id); }],
+      ["no box size, the lines turned round", "10@6", async (w) => { const a = await tens(w, 8, 4); await count(w, 10); await voidIt(w, a.id); }],
+      ["no box size, back and again today", "30@6", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await putBack(w, a.id); await redate(a.id, null); await receiveAgain(w, a.id); }],
+      ["voided, then 10 at 10 arrive", "20@8", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await voidIt(w, a.id); await receivedBill(w, 10, 10, null); }],
+      ["10 at 10 arrive, then voided", "20@8", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await receivedBill(w, 10, 10, null); await voidIt(w, a.id); }],
+      ["two bills, both voided", "10@6", async (w) => { const a = await tens(w, 4); const b = await tens(w, 8); await count(w, 10); await voidIt(w, a.id); await voidIt(w, b.id); }],
+      ["two bills, both voided, Boxes", "20@3", async (w) => { const a = await tens(w, 4); const b = await tens(w, 8); await count(w, 10); await box2(w); await voidIt(w, a.id); await voidIt(w, b.id); }],
+      ["counted up 10 and down 4, voided", "6@6", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await count(w, -4); await voidIt(w, a.id); }],
+      ["100 back as 20, Set cost 17.50, back and again", "20@17.5", async (w) => { const a = await receivedBill(w, 100, 4.5); await putBack(w, a.id); await edit(w, a.id, { qty: 20 }); await redate(a.id, null); await receiveAgain(w, a.id); await setCost(w, 17.5); await putBack(w, a.id); await receiveAgain(w, a.id); }],
+      // Right before too.
+      ["two bills, only the first voided, Boxes", "40@4", async (w) => { const a = await tens(w, 4); await tens(w, 8); await count(w, 10); await box2(w); await voidIt(w, a.id); }],
+      ["two bills, only the first voided", "20@8", async (w) => { const a = await tens(w, 4); await tens(w, 8); await count(w, 10); await voidIt(w, a.id); }],
+      ["5 typed after the count, Boxes, voided", "20@5", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await box2(w); await setCost(w, 5); await voidIt(w, a.id); }],
+      ["one line, voided", "10@4", async (w) => { const a = await tens(w, 4); await count(w, 10); await voidIt(w, a.id); }],
+    ];
+    it.each(COUNTED)(
+      "10 counted up, %s: %s, and working it out again moves nothing",
+      async (_name, right, story) => {
+        const w = await seedWorld("w3458count");
+        const now = async () => `${await stock(w)}@${await average(w)}`;
+        await story(w);
+        const first = await now();
+        await replay(w);
+        expect([first, await now()]).toEqual([right, right]);
+      },
+    );
+
     it.each(STORIES)("%s: %j", async (_name, expected, story) => {
       const w = await seedWorld("w3360");
       const got: string[] = [];

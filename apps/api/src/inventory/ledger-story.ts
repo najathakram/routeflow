@@ -29,7 +29,7 @@ export async function withBillDates(
 }
 
 /** `away`: from when to when these goods were off stock: until they first came, and while their bill was back in draft. */
-type Told = StoryRow & { quantity: Prisma.Decimal; away: number[][]; gone: boolean };
+type Told = StoryRow & { quantity: Prisma.Decimal; away: number[][]; gone: number };
 /** `was`: what a piece counted as, in its own day's terms, `factor` times what its row says. */
 type Receipt = {
   pieces: Prisma.Decimal;
@@ -132,7 +132,7 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
       const undone = receipts.get(takenBack(m) || "");
       if (undone && !undone.told[0].gone && dec(undone.row.quantity).add(m.quantity).isZero()) {
         for (const t of undone.told) {
-          t.gone = true;
+          t.gone = at(m);
           stock = stock.sub(t.quantity);
           back.push({ of: undone, quantity: t.quantity, away: t.away, at: at(m) });
         }
@@ -141,14 +141,15 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
       const cost = since(at(m), "cost");
       const quantity = dec(m.quantity).mul(since(at(m), "pack"));
       const scaled = (n: FoldRow["unitCost"]) => (n == null ? null : dec(n).div(cost));
-      const row = { ...m, quantity, away: [[0, at(m)]], gone: false, unitCost: scaled(m.unitCost) };
+      const row = { ...m, quantity, away: [[0, at(m)]], gone: 0, unitCost: scaled(m.unitCost) };
       const told: Told[] = [];
       if (isReceipt(m)) {
         // Goods that come back are the goods that left, and their cost counts in the terms it was first answered in.
         const came = back.filter((g) => sameBill(g.of.row, m) && g.at >= +(m.billMadeAt ?? 0));
+        came.sort((x, y) => stay(y.of.row) - stay(x.of.row)); // what left last comes back first
         const went = [...new Set(came.map((g) => g.of))];
         const olds = went
-          .filter((of) => stay(of.row) === stay(went[went.length - 1].row))
+          .filter((of) => stay(of.row) === stay(went[0].row))
           .map((of) => {
             const k = since(at(of.row), "cost") / cost;
             const pack = since(at(of.row), "pack") / since(at(m), "pack");
@@ -202,9 +203,23 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
 
     // A receipt taken back never happened. While nothing else gives a cost, its own is remembered, as `costing.ts` does.
     const first = out.findIndex((m) => !m.gone && (m.type === COST_BASIS || isCosted(m)));
-    const kept = out.flatMap((m, i) =>
-      !m.gone ? [m] : first < 0 || i < first ? [m, { ...m, quantity: m.quantity.neg() }] : [],
-    );
+    const inAndOut = (m: Told) => [m, { ...m, quantity: m.quantity.neg() }];
+    const kept = out.flatMap((m, i) => (!m.gone ? [m] : first < 0 || i < first ? inAndOut(m) : []));
+    // Pieces that came without a cost while nothing else gives one keep the average of their day.
+    const early = !back.length ? [] : first < 0 ? out : out.slice(0, first);
+    const counted = new Map<Told, Told>();
+    early.forEach((m, i) => {
+      if (m.gone || m.unitCost != null || m.quantity.lte(0)) return;
+      let known = false; // that day, a cost that still stood came before
+      const then = early.slice(0, i).flatMap((x) => {
+        if (at(x) >= at(m)) return [];
+        if (x.gone && x.gone < at(m)) return inAndOut(x);
+        known ||= isCosted(x);
+        return [known ? x : (counted.get(x) ?? x)];
+      });
+      const avg = average(then);
+      if (avg) counted.set(m, { ...m, type: ADJUSTMENT, unitCost: avg, avgCostAfter: avg });
+    });
     // Goods a cost was typed on keep it when their bill comes back with a later date. Goods first recorded after a typed
     // cost and dated before it go on top of it.
     const sets = kept.filter((s) => s.type === COST_BASIS);
@@ -224,7 +239,7 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
       const set = after(m);
       return !(set && late.get(set)!.push(m));
     });
-    return rest.flatMap((m) => [m, ...(late.get(m) ?? [])]);
+    return rest.flatMap((m) => [counted.get(m) ?? m, ...(late.get(m) ?? [])]);
   };
 
   // Oldest first. An answer whose cost the rows before it don't give stands on a cost typed without a row: it counts as

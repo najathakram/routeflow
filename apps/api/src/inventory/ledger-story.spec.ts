@@ -220,6 +220,12 @@ class Book {
     this.put({ type: MovementType.SALE, quantity: -pieces });
     return this;
   }
+  /** A shelf count or a return: pieces without a cost. */
+  count(pieces: number) {
+    this.step();
+    this.put({ type: MovementType.ADJUSTMENT, quantity: pieces });
+    return this;
+  }
   charge(value: number, sameDay = false) {
     if (!sameDay) this.step();
     this.avg = r4(
@@ -373,6 +379,46 @@ describe("W-3458: the average is worked out from the product's own receipts", ()
   ];
   it.each(DRAFTED)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
 
+  // Ruling of 2026-12-29 on counted pieces: they cost the average of their day while no other cost is known before them.
+  const counted = (...of: Line[]) => new Book().bill("A", 0, 0, lines(...of)).count(10);
+  const both = () => counted([10, 4], [10, 8]);
+  const turned = () => counted([10, 8], [10, 4]);
+  const box = (b: Book) => b.answer(2, "box", "box");
+  const bills = () => new Book().bill("A", 10, 4).bill("B", 10, 8).count(10);
+  const today = { day: 99 };
+  // prettier-ignore
+  const COUNTED: Case[] = [
+    ["two lines, 4 and 8, 10 counted up, Boxes of 2 and a box, voided", "20@3", () => box(both()).void("A")],
+    ["the same, the lines turned round", "20@3", () => box(turned()).void("A")],
+    ["the same, back and again today", "60@3", () => box(both()).again("A", today)],
+    ["two lines, 4 and 8, 10 counted up, no box size, voided", "10@6", () => both().void("A")],
+    ["no box size, the lines turned round", "10@6", () => turned().void("A")],
+    ["no box size, back and again today", "30@6", () => both().again("A", today)],
+    ["no box size, voided, then 10 at 10 arrive", "20@8", () => both().void("A").bill("B", 10, 10)],
+    ["no box size, 10 at 10 arrive, then voided", "20@8", () => both().bill("B", 10, 10).void("A")],
+    ["two bills, both voided after a count", "10@6", () => bills().void("A").void("B")],
+    ["4, count, 8, count, both voided: each count its own day", "20@4.6667", () => new Book().bill("A", 10, 4).count(10).bill("B", 10, 8).count(10).void("A").void("B")],
+    ["4 voided, count, a 20 bill dated before the count, voided too", "10@4", () => new Book().bill("A", 10, 4).void("A").count(10).bill("B", 10, 20, { day: 2.5 }).void("B")],
+    ["30 freight after the count, then voided", "10@9", () => both().charge(30).void("A")],
+    ["100 back as 20, Set cost 17.50, back and again", "20@17.5", () => new Book().bill("A", 100, 4.5).again("A", { qty: 20, day: 99 }).type(17.5).again("A")],
+    ["counted up 10, then down 4, voided", "6@6", () => both().count(-4).void("A")],
+    ["5 sold, 15 returned, Boxes, voided", "20@3", () => box(new Book().bill("A", 0, 0, lines([10, 4], [10, 8])).sell(5).count(15)).void("A")],
+    // The page said 6.00 at the first count and 8.00 at the second: that day the 8 bill still stood before both.
+    ["two bills, count, first voided, count, second voided", "20@7", () => bills().void("A").count(10).void("B")],
+    // Right before too.
+    ["two bills, only the first voided, with boxes", "40@4", () => box(bills()).void("A")],
+    ["the same, no box size", "20@8", () => bills().void("A")],
+    ["5 typed after the count, voided", "20@5", () => box(both()).type(5).void("A")],
+    ["counted on an empty shelf", "10@8", () => new Book().bill("A", 0, 0, lines([10, 4], [10, 8])).void("A").count(10).recompute()],
+    ["the same while the bill is in draft, received today", "30@6.6667", () => new Book().bill("A", 0, 0, lines([10, 4], [10, 8])).back("A").count(10).receive("A", today)],
+    ["one line, voided", "10@4", () => counted([10, 4]).void("A")],
+  ];
+  it.each(COUNTED)("%s: %s, and working it out again moves nothing", (_name, right, story) => {
+    const b = story();
+    expect(b.now).toBe(right);
+    expect(b.recompute().now).toBe(right);
+  });
+
   it.each(READERS)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
 
   it("a changed price counts as the line says: 10 (as it was), 10.50, 11, 50, 55, 30 on a line with a box of 5", () => {
@@ -486,6 +532,8 @@ function told(seed: number, trace?: string[], flip = false) {
   >();
   const sets: { c: number; t: number }[] = [];
   const sales: { q: number; t: number }[] = [];
+  /** Pieces counted up without a cost, and the average of their day. */
+  const counts: { q: number; c: number; t: number }[] = [];
   let t = 0;
   const each = (name: string, f: (b: Book, again: boolean) => unknown) => {
     t += 1;
@@ -531,6 +579,7 @@ function told(seed: number, trace?: string[], flip = false) {
         }
     sets.forEach((s) => row(MovementType.COST_BASIS, 0, s.c, s.t, s.t));
     sales.forEach((s) => row(MovementType.SALE, -s.q, null, s.t, s.t));
+    counts.forEach((c) => row(MovementType.ADJUSTMENT, c.q, null, c.t, c.t));
     rows.sort((x, y) => x.at - y.at || x.rec - y.rec);
     // A typed cost holds for the goods that were there; goods booked later come on top.
     const order = rows.flatMap((m) =>
@@ -540,6 +589,13 @@ function told(seed: number, trace?: string[], flip = false) {
           ? []
           : [m],
     );
+    // While nothing before them gives a cost, counted pieces keep the average of their day.
+    const first = order.findIndex((m) => m.unitCost != null);
+    const early = first < 0 ? order : order.slice(0, first);
+    for (const m of early) {
+      const c = counts.find((x) => m.type === MovementType.ADJUSTMENT && x.t === m.at)?.c;
+      if (c) Object.assign(m, { unitCost: c, avgCostAfter: dec(c) });
+    }
     return foldLedger(order, { isStandard: false, averageCost: null });
   };
   const price = () => pick([1, 2, 4, 5, 6, 10, 12, 20, 24]);
@@ -566,8 +622,17 @@ function told(seed: number, trace?: string[], flip = false) {
     );
   };
   const avg = () => right().avg;
+  /** Only while goods are on the shelf: an empty one shows what the last undo left, on master as here. */
+  const count = () => {
+    const now = right();
+    if (!now.avg?.gt(0) || now.stock.lte(0)) return;
+    const q = 10 * pick([1, 3]);
+    each(`count ${q}`, (b) => b.count(q));
+    counts.push({ q: q * inPieces, c: Number(now.avg), t });
+  };
   buy("A");
   if (rnd() < 0.7) buy("B");
+  if (rnd() < 0.2) count();
   const setCost = () => {
     const now = avg();
     if (!now?.gt(0)) return;
@@ -602,9 +667,10 @@ function told(seed: number, trace?: string[], flip = false) {
   for (let i = 0; i < 2 + Math.floor(rnd() * 4); i++) {
     const live = [...bills].filter(([, b]) => b.live).map(([no]) => no);
     const no = pick(live);
-    const kind = pick(["void", "again", "again", "again", "sell", "buy", "set", "reuse"]);
+    const kind = pick(["void", "again", "again", "again", "sell", "buy", "set", "reuse", "count"]);
     if (kind === "buy") buy(`N${i}`, rnd() < 0.5 ? t + 1 : 0.5 + Math.floor(rnd() * t));
     else if (kind === "set") setCost();
+    else if (kind === "count") count();
     else if (kind === "sell") {
       const q = 10 * pick([1, 5, 20]);
       each(`sell ${q}`, (b) => b.sell(q));
@@ -625,6 +691,7 @@ function told(seed: number, trace?: string[], flip = false) {
       b.live = false;
       const from = t;
       if (rnd() < 0.4) setCost();
+      if (rnd() < 0.2) count();
       b.live = true;
       let lines = b.lines.map(([q, c]): Line => [q, c]);
       if (rnd() < 0.4) {
