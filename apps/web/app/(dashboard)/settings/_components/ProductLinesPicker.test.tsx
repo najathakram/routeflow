@@ -151,6 +151,18 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(list("Apple · Berry · Kiwi")).toBeVisible();
   });
 
+  it("the title says Zero Nicotine, and a title that can't gives no tick", async () => {
+    const flavors = ["Mint", "Lime", "Kiwi"];
+    mockProducts = ["Zero Nicotine", "Tobacco Free Nicotine"].flatMap((kind) =>
+      flavors.map((f) => product(`Nimbus 5000 ${kind} ${f}`)),
+    );
+    await find();
+    const zero = { name: "Nimbus 5000 ZERO NICOTINE 3 products" };
+    expect(await screen.findByRole("checkbox", zero)).toBeChecked();
+    const why = "The line's name leaves out a word like zero or free.";
+    expect(box(`Nimbus 5000 NICOTINE 3 products. ${why}`)).not.toBeChecked();
+  });
+
   it("no tick without a size, or with only two products", async () => {
     const creams = ["Acme Cream - Aloe", "Acme Cream - Mint"].map((n) => product(n));
     mockProducts = [...SCENTS, ...KITS.slice(0, 2), ...creams];

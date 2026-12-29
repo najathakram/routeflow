@@ -17,6 +17,7 @@ const WHY: Record<ProductLineDoubt["why"], string> = {
   pack: "Another pack size",
   word: "Another word after the number",
   words: "Check that the word after the number isn't a size",
+  turn: "The line's name leaves out a word like zero or free",
   size: "No size in the name",
   brand: "Only a brand and a pack count in the name",
   two: "Only two products",

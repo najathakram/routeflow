@@ -295,12 +295,73 @@ describe("findProductLines", () => {
     const names = ["Mint Ice", "Lime Ice", "Kiwi Ice", "Zero Nicotine Mint", "Zero Nicotine Lime"];
     expect(offers(priced(names.map((f) => `Nimbus 5000 - ${f}`)))).toEqual([
       "Nimbus 5000 [tick] Kiwi Ice · Lime Ice · Mint Ice",
-      "Nimbus 5000 NICOTINE [two: ] Zero Nicotine Lime · Zero Nicotine Mint",
+      "Nimbus 5000 ZERO NICOTINE [two: ] Zero Nicotine Lime · Zero Nicotine Mint",
     ]);
     // without a dash the flavor may be a measure, so a person looks first
     expect(offers(priced(names.map((f) => `Nimbus 5000 ${f}`)))[0]).toBe(
       "Nimbus 5000 [words: ] Kiwi Ice · Lime Ice · Mint Ice",
     );
+  });
+
+  it.each([
+    ["Zero Nicotine *", "ZERO NICOTINE"],
+    ["ZERO NICOTINE *", "ZERO NICOTINE"],
+    ["* Nicotine Free", "NICOTINE FREE"],
+    ["* (Nicotine-Free)", "NICOTINE FREE"],
+    ["* Non-Nicotine", "NON NICOTINE"],
+    ["* Without Nicotine Kit", "WITHOUT NICOTINE KIT"],
+    ["* Mini Less Nicotine", "MINI LESS NICOTINE"],
+    ["* 0 mg Nicotine 5ct", "0MG NICOTINE 5CT"],
+    ["0 Nicotine * 5ct", "0 NICOTINE 5CT"],
+    ["* Kit 0% Nicotine", "KIT 0% NICOTINE"],
+    ["* No Battery", "NO BATTERY"],
+    ["* No Case", "NO CASE"],
+    ["* 5.0 Nicotine", "NICOTINE 5.0"],
+  ])("a title keeps the word that turns another: %s", (flavor, title) => {
+    for (const start of ["Nimbus 5000 - ", "Nimbus 5000 "]) {
+      const all = ["Mint", "Lime", "Kiwi"].map((f) => start + flavor.replace("*", f));
+      const normal = ["Mint", "Lime"].map((f) => `${start}${f} Nicotine`);
+      const named = (names: string[]) => findProductLines(priced(names), []).map((l) => l.name);
+      expect(named(all)).toEqual([`Nimbus 5000 ${title}`]);
+      expect(named([...normal, ...all])).toEqual([`Nimbus 5000 ${title}`, "Nimbus 5000 NICOTINE"]);
+    }
+  });
+
+  it("gives no tick when the title leaves out a word that turns another", () => {
+    const at = (...flavors: string[]) => flavors.map((f) => `Nimbus 5000 - ${f}`);
+    const normal = at("Mint Nicotine", "Lime Nicotine", "Kiwi Nicotine");
+    const odd = "Nicotine and Tobacco Free Plum";
+    expect(offers(priced([...normal, ...at(odd)]))[0]).toContain(`NICOTINE [turn: ${odd}]`);
+    expect(offers(priced([...normal, ...at(odd)]), [line("Mine", normal)])).toEqual([
+      `Mine [turn: ${odd}] known ${odd}`,
+    ]);
+    const all = ["Mint", "Lime", "Kiwi"].map((f) => `Tobacco Free Nicotine ${f}`);
+    expect(offers(priced(at(...all)))[0]).toContain("Nimbus 5000 NICOTINE [turn: ]");
+  });
+
+  it("a ticked title has its words in the order of every product, and each word that turns one", () => {
+    let seed = 7;
+    const pick = (from: string[]) => from[(seed = (seed * 48271) % 2147483647) % from.length];
+    const turns = ["zero", "no", "non", "low", "less", "without", "free"];
+    let tried = 0;
+    for (let set = 0; set < 2000; set++) {
+      const words = [1, 2, 3, 4].map(() =>
+        pick([...turns, "nicotine", "kit", "ice", "5ct", "case"]),
+      );
+      const names = ["Mint", "Lime", "Kiwi"].map((f) => `Nimbus 5000 - ${f} ${words.join(" ")}`);
+      const isWord = (w: string) => !/\d/.test(w);
+      for (const l of findProductLines(priced(names), []).filter((f) => !f.doubts.length)) {
+        const title = l.name.toLowerCase().split(" ").filter(isWord);
+        const read = words.filter((w) => isWord(w) && title.includes(w));
+        expect([names[0], ["nimbus", ...read]]).toEqual([names[0], title]);
+        expect([names[0], words.filter((w) => turns.includes(w) && !title.includes(w))]).toEqual([
+          names[0],
+          [],
+        ]);
+        tried++;
+      }
+    }
+    expect(tried).toBeGreaterThan(300);
   });
 
   it.each([

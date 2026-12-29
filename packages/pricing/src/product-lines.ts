@@ -106,6 +106,8 @@ const NUMBER_AND_WORD = /(?<![\p{L}\p{N}])\d[\d.,/]*(?:[\s(]+|-)(\p{L}+)/gu;
 /** Sizes, models and kinds of goods: each makes a line of its own. */
 const KEEPS_APART =
   /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
+/** Words that turn the meaning of the next word, or of the last one: "Zero Nicotine", "Nicotine-Free". */
+const TURNS = /^(?:zero|non?|none|not|without|low|less|free|0(?:\.0+)?(?:%|mg)?)$/;
 const PACK_COUNT = /^\d+(?:ct|cnt|count|pk|pack|pc|piece|case|box)$/;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 
@@ -148,13 +150,18 @@ function splitName(raw: string) {
   if (!words.some((w) => /^\p{L}{2}/u.test(w) && !UNIT.test(w))) return null;
   const flavor = name.slice(cut).replace(/^\s*[-–—|\uFFFD]?\s+/, "");
   // a number keeps its sign, point and unit: whatever differs there or in the beginning is another line
-  const more = [
-    ...textOf(flavor)
-      .split(" ")
-      .filter((w) => hasNumber(w) || UNIT.test(w)),
-    ...wordsOf(flavor).filter((w) => !hasNumber(w) && KEEPS_APART.test(w)),
-  ];
-  return { key: textOf([start, ...more].join(" ")), name, start, more, flavor };
+  const all = textOf(flavor)
+    .split(" ")
+    .flatMap((w) => (hasNumber(w) || UNIT.test(w) ? w : wordsOf(w)));
+  const isKept = (w = "") => !hasNumber(w) && (UNIT.test(w) || KEEPS_APART.test(w));
+  const isTurn = (w: string, i: number) =>
+    TURNS.test(w) &&
+    ((w !== "free" && isKept(all[i + 1])) || (/free|less/.test(w) && isKept(all[i - 1])));
+  // the words first, right behind the beginning: "Nimbus 5000 0 Nicotine Mint 5ct" is cut after the 0
+  const isWord = (w: string, i: number) => isTurn(w, i) || isKept(w);
+  const more = [...all.filter(isWord), ...all.filter((w, i) => hasNumber(w) && !isWord(w, i))];
+  const isTurned = all.some((w, i) => TURNS.test(w) && !hasNumber(w) && !isTurn(w, i));
+  return { key: textOf([start, ...more].join(" ")), name, start, more, flavor, isTurned };
 }
 
 const wordsAfterNumbers = (name: string): string =>
@@ -169,7 +176,7 @@ function mostUsed<T>(values: T[]): T {
 
 /** Why a line comes without its tick; `odd`: the flavors that differ from most of the line. */
 export interface ProductLineDoubt {
-  why: "price" | "pack" | "word" | "words" | "size" | "brand" | "two";
+  why: "price" | "pack" | "word" | "words" | "turn" | "size" | "brand" | "two";
   odd: string[];
 }
 
@@ -204,19 +211,21 @@ export function findProductLines<
       const start = same(base.find((m) => m.line === name)!.start);
       const fresh = all
         .filter(isNew)
-        .map((m) => ({ p: m.p, text: (same(m.start) === start && m.flavor) || m.name }));
+        .map((m) => ({ ...m, text: (same(m.start) === start && m.flavor) || m.name }));
       const oddBy = (of: (p: P) => unknown) => {
         const usual = mostUsed(base.map(({ p }) => of(p)));
         return fresh.filter(({ p }) => of(p) !== usual).map((f) => f.text);
       };
       const words = oddBy((p) => wordsAfterNumbers(p.name));
-      const isMixed = words.length * 2 >= all.length; // no usual word: naming most of the line says nothing
+      const turned = fresh.filter((m) => m.isTurned).map((m) => m.text);
+      const isMost = (odd: string[]) => odd.length * 2 >= all.length; // naming most of the line says nothing
       const doubts: ProductLineDoubt[] = [
         { why: "price", odd: oddBy((p) => Number(p.pricePerUnit ?? 1)) } as const,
         { why: "pack", odd: oddBy((p) => Number(p.unitsPerBox ?? 1)) } as const,
-        { why: "word", odd: isMixed ? [] : words } as const,
+        { why: "word", odd: isMost(words) ? [] : words } as const,
       ].filter((d) => d.odd.length);
-      if (isMixed) doubts.push({ why: "words", odd: [] });
+      if (isMost(words)) doubts.push({ why: "words", odd: [] });
+      if (turned.length) doubts.push({ why: "turn", odd: isMost(turned) ? [] : turned });
       if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
       else if (
         !known &&
