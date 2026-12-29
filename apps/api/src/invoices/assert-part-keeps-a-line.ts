@@ -6,8 +6,9 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
-import { splitDraftPairs } from "./split-draft-reconcile";
+import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { splitAfterEdit } from "./invoice-order-match";
+import { handSplitDrafts, readOnlySplitDeps, splitDraftPairs } from "./split-draft-reconcile";
 
 interface Line {
   id: string;
@@ -15,6 +16,7 @@ interface Line {
   name: string | null;
   status: string;
   qty: unknown;
+  invoicedQty?: unknown;
 }
 
 export interface PartLines {
@@ -22,12 +24,14 @@ export interface PartLines {
   parts: Array<{ id: string; invoiceNumber: string; billed: Line[] }>;
   /** Every order line id before the edit: an id outside this set is one the edit created. */
   held: Set<string>;
+  /** Something was billed short before the edit. */
+  short: boolean;
 }
 
 const linesOf = (tx: any, orderId: string): Promise<Line[]> =>
   tx.orderItem.findMany({
     where: { orderId },
-    select: { id: true, productId: true, name: true, status: true, qty: true },
+    select: { id: true, productId: true, name: true, status: true, qty: true, invoicedQty: true },
   });
 const isLive = (l: Line) => l.status !== "CANCELLED" && Number(l.qty) > 0;
 
@@ -56,7 +60,8 @@ export async function readPartLines(tx: any, orderId: string): Promise<PartLines
       };
     })
     .filter((p) => p.billed.length > 0);
-  return { parts, held: new Set(lines.map((l) => l.id)) };
+  const short = shouldSkipInPlaceResync(lines.filter(isLive));
+  return { parts, held: new Set(lines.map((l) => l.id)), short };
 }
 
 export async function assertPartKeepsALine(
@@ -64,6 +69,7 @@ export async function assertPartKeepsALine(
   orderId: string,
   before: PartLines | null | undefined,
   role: string | undefined,
+  invoiceLed = false,
 ): Promise<void> {
   if (!before?.parts.length) return;
   const now = await linesOf(tx, orderId);
@@ -88,15 +94,12 @@ export async function assertPartKeepsALine(
   const emptied = gone.find((p) => drafts.has(p.id));
   if (!emptied) return;
   // The split's own rebuild (after the commit) refills every draft, e.g. a product swapped inside its category.
-  const plan = await splitDraftPairs(
-    {
-      groupOrderLinesForInvoicing: (items, db) =>
-        groupOrderLinesForInvoicing(items, db, () => undefined),
-    },
-    orderId,
-    tx,
-  );
+  const plan = await splitDraftPairs(readOnlySplitDeps, orderId, tx);
   if (plan?.pairs.every((p) => p.lines.some((l) => Number(l.qty) > 0))) return;
+  // W-2667: split by hand, the emptied draft follows to 0.00
+  if (await handSplitDrafts(tx, orderId, invoiceLed || !before.short)) return;
+  // W-2938: split after an edit that kept a count: saved, the invoices stay as they are
+  if (invoiceLed && (await splitAfterEdit(tx, orderId))) return;
 
   const askOffice = role === UserRole.CUSTOMER || role === UserRole.DRIVER;
   const products = emptied.billed.length;

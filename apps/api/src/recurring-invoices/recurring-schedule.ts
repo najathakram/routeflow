@@ -1,21 +1,28 @@
 import { RecurringFrequency } from "@prisma/client";
-import { CronExpression } from "@nestjs/schedule";
 import { CronTime } from "cron";
+import { startOfCalendarDay } from "../common/calendar-date";
+import { resolveZone } from "../common/tenant-time-zone";
 
 /**
- * The midnight run's OWN schedule: the SAME `CronExpression` member `RecurringInvoicesService.generateDueRecurringInvoices`
- * is decorated with (`@LeaderCron` sites must carry an inline expression, so the decorator names the member and this
- * constant names it too; a structural pin fails if either drifts). A customer restore asks THIS definition when a
- * billing tick fell (SA-308: never a second, hand-typed definition of "when does the cron run"). The cron's "due"
- * rule is `nextRunAt <= tick`.
+ * The run's OWN schedule: the SAME text `RecurringInvoicesService.generateDueRecurringInvoices` is decorated with
+ * (`@LeaderCron` sites must carry an inline expression; a structural pin fails if either drifts). A customer restore
+ * and a resume ask THIS definition when a billing tick fell (SA-308). W-3063: at 10:00 UTC the US is on the due day;
+ * 00:00 UTC takes a template typed for today. The cron's "due" rule is `nextRunAt <= the business's own day at the tick`.
  */
-export const RECURRING_INVOICES_CRON = CronExpression.EVERY_DAY_AT_MIDNIGHT;
+export const RECURRING_INVOICES_CRON = "0 0,10 * * *";
 
 /** The first billing tick AT OR AFTER `t`, from the cron's own schedule (server-local time, like `@Cron`). */
 export function firstTickAtOrAfter(t: Date): Date {
   return new CronTime(RECURRING_INVOICES_CRON)
     .getNextDateFrom(new Date(t.getTime() - 1))
     .toJSDate();
+}
+
+/** The last billing tick at or before `now`. A cycle has been offered iff it is due by the business's day at THIS tick. */
+export function lastTickAtOrBefore(now: Date): Date {
+  let tick = firstTickAtOrAfter(new Date(now.getTime() - 86_400_000));
+  for (let t = tick; t <= now; t = firstTickAtOrAfter(new Date(t.getTime() + 1))) tick = t;
+  return tick;
 }
 
 /**
@@ -74,10 +81,10 @@ export function calcNextRunAt(
 
 /**
  * F-05 (SA-290, SA-308): a customer RESTORE is a pause ending — but only cycles the removal actually skipped are
- * skipped. For each of the customer's ACTIVE templates that is due (`nextRunAt <= now`, the cron's own rule), a
- * billing tick T fell INSIDE the removal iff `max(nextRunAt, deletedAt) <= T <= now`, with T taken from the cron's
- * own schedule (`firstTickAtOrAfter`, i.e. `RECURRING_INVOICES_CRON`). Then, in the restore's own transaction, the
- * template is advanced to the next occurrence after now and the reactivation-class audit row (reason
+ * skipped. A cycle was missed iff the last billing tick T (`lastTickAtOrBefore`, i.e. `RECURRING_INVOICES_CRON`) fell
+ * INSIDE the removal (`deletedAt <= T <= now`) and the ACTIVE template was due at it (`nextRunAt <= the business's day
+ * at T`, the cron's own rule). Then, in the restore's own transaction, the
+ * template is advanced to the first occurrence after that day and the reactivation-class audit row (reason
  * CUSTOMER_RESTORED, the skipped cycle, the restoring actor) is written. Otherwise nextRunAt is untouched and the
  * cron bills it normally: an Undo within the same day, a template due today that was never billed, or a failed run
  * given back for retry with no tick inside the removal. A make-up is only an explicit "Run now".
@@ -90,6 +97,10 @@ export async function resumeSchedulesOnRestore(
   actorUserId: string | null = null,
   now: Date = new Date(),
 ): Promise<number> {
+  const tick = lastTickAtOrBefore(now);
+  if (customer.deletedAt && customer.deletedAt > tick) return 0; // no billing tick fell inside the removal
+  const { zone } = await resolveZone(tx, { tenantId: customer.tenantId ?? "" });
+  const billedDay = startOfCalendarDay(tick, zone);
   const rows: {
     id: string;
     frequency: RecurringFrequency;
@@ -97,15 +108,12 @@ export async function resumeSchedulesOnRestore(
     dayOfMonth: number | null;
     nextRunAt: Date;
   }[] = await tx.recurringInvoice.findMany({
-    where: { customerId: customer.id, isActive: true, nextRunAt: { lte: now } },
+    where: { customerId: customer.id, isActive: true, nextRunAt: { lte: billedDay } },
     select: { id: true, frequency: true, dayOfWeek: true, dayOfMonth: true, nextRunAt: true },
   });
   let advanced = 0;
   for (const r of rows) {
-    const gone = customer.deletedAt;
-    const from = gone && gone.getTime() > r.nextRunAt.getTime() ? gone : r.nextRunAt;
-    if (firstTickAtOrAfter(from).getTime() > now.getTime()) continue; // no billing tick fell inside the removal
-    const resumedAt = calcNextRunAt(r.frequency, r.dayOfWeek, r.dayOfMonth, now);
+    const resumedAt = calcNextRunAt(r.frequency, r.dayOfWeek, r.dayOfMonth, billedDay);
     const { count } = await tx.recurringInvoice.updateMany({
       where: { id: r.id, isActive: true, nextRunAt: r.nextRunAt },
       data: { nextRunAt: resumedAt },

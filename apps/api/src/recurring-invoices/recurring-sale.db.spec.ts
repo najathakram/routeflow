@@ -820,4 +820,50 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     ]).toEqual([2, 6, 30, 12, 100]);
     expect(Number(inv.total)).toBe(100);
   }, 120_000);
+
+  // ───────────────────────────── W-3063: the day the schedule names, both paths ─────────────────────────────
+
+  it.each([
+    ["on (a sale)", true],
+    ["off (a plain invoice)", false],
+  ])(
+    "W-3063 the switch %s: New York, due Jan 1: nothing at 00:00 UTC, one invoice of 2027 at 10:00 UTC",
+    async (_name, on) => {
+      const t = await seed({ on });
+      await h.prisma.tenantConfig.create({
+        data: { tenantId: t.tenantId, timezone: "America/New_York" },
+      });
+      const ri = await t.template({ lines: TWO_LINES });
+      await h.prisma.recurringInvoice.update({
+        where: { id: ri.id },
+        data: { nextRunAt: new Date("2027-01-01T00:00:00Z") },
+      });
+      // the sweep must bill only this spec's tenant, whatever else the database holds
+      const tenants = jest
+        .spyOn(h.prisma.tenant, "findMany")
+        .mockResolvedValue([{ id: t.tenantId }] as never);
+      const tick = async (iso: string) => {
+        jest.useFakeTimers({
+          now: new Date(iso),
+          doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
+        });
+        await recurring.generateDueRecurringInvoices();
+      };
+      try {
+        await tick("2027-01-01T00:00:00Z");
+        expect(await t.invoices()).toHaveLength(0); // master: one, dated 2026-12-31
+        await tick("2027-01-01T10:00:00Z");
+        await tick("2027-01-02T00:00:00Z");
+      } finally {
+        jest.useRealTimers();
+        tenants.mockRestore();
+      }
+      const invoices = await t.invoices();
+      expect(invoices.map((i) => i.issueDate.toISOString().slice(0, 10))).toEqual(["2027-01-01"]);
+      expect(invoices[0].invoiceNumber).toContain("2027");
+      expect(await t.orders()).toHaveLength(on ? 1 : 0);
+      expect((await t.tpl(ri.id)).lastRunStatus).toBe("SUCCESS");
+    },
+    120_000,
+  );
 });

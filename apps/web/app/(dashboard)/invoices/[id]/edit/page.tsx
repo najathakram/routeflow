@@ -1274,7 +1274,7 @@ export default function EditInvoicePage() {
               ? undefined
               : issued
                 ? said.filter(Boolean).join(" ")
-                : "Draft invoice has been saved.",
+                : ["Draft invoice has been saved.", saved?.notice].filter(Boolean).join(" "),
             variant: "success" as const,
           };
           // W-2604: the one success path of a quiet and a reviewed save.
@@ -2060,8 +2060,10 @@ export default function EditInvoicePage() {
                         data-tax-key={item.key}
                         // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
                         disabled={orderLines || isNsfLine(item)}
-                        title={isNsfLine(item) ? "The NSF fee is never taxed" : undefined}
-                        aria-label={isNsfLine(item) ? "Tax rate (NSF fee: never taxed)" : "Tax %"}
+                        title={isNsfLine(item) ? "This line is never taxed." : undefined}
+                        aria-label={
+                          isNsfLine(item) ? "Tax rate (this line is never taxed)" : "Tax %"
+                        }
                         // W-1752: the field is a percent; the line keeps the stored fraction. No max: a clamp would
                         // quietly turn 825 into 100%, so a percent over 100 gets a sentence and holds the save.
                         onChange={(v) =>

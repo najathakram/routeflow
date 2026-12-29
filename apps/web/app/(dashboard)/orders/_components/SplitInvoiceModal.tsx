@@ -51,7 +51,7 @@ export function SplitInvoiceModal({
     if (!isOpen) return;
     const next: Record<string, number> = {};
     items.forEach((it) => {
-      const remaining = Math.max(0, it.qty - it.invoicedQty);
+      const remaining = Math.max(0, it.open);
       next[it.id] = remaining;
     });
     setQtyById(next);
@@ -61,7 +61,7 @@ export function SplitInvoiceModal({
     setSend(false);
   }, [isOpen, items]);
 
-  const billable = items.filter((it) => it.qty - it.invoicedQty > 0.001);
+  const billable = items.filter((it) => it.open > 0.001);
   const selectedTotal = roundMoney(
     billable.reduce((s, it) => s + previewSplitLineTotal(it, qtyById[it.id] ?? 0), 0),
   );
@@ -165,7 +165,7 @@ export function SplitInvoiceModal({
               </thead>
               <tbody>
                 {billable.map((it) => {
-                  const remaining = it.qty - it.invoicedQty;
+                  const remaining = it.open;
                   const q = qtyById[it.id] ?? 0;
                   const leftId = `split-left-${it.id}`;
                   return (

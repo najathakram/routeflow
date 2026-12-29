@@ -19,12 +19,14 @@ import type { OrderCancelBlockedReason } from "@routeflow/types";
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
+  RECONCILE_KEPT,
   RECONCILE_PARTIALS,
   invoicesNeedReview,
   orderInvoicesNeedReviewError,
 } from "../invoices/invoice-partition";
 import { isCutOff } from "../invoices/send-after-commit";
 import { lookForInvoice } from "../invoices/billed-meanwhile";
+import { billsOnlyGoneGoods } from "../invoices/split-draft-reconcile";
 import { SHIPPING_FULFILMENT_MODES } from "./shipping-fulfilment-modes";
 import { SHIP_STATE_REOPENED } from "./ship-state-markers"; // a leaf: order-ship-state.ts imports THIS file
 import type { OrdersService } from "./orders.service";
@@ -108,13 +110,15 @@ export async function settleOrderInvoice(
   let partials = false;
   if (draft) {
     try {
-      // SA-681: "partials" = the draft is one of several invoices (or a lone partial) and was left
+      // SA-681: "partials" = the draft is one of several invoices (or must stay as it is) and was left
       // untouched; fall through to bill only the un-invoiced remainder (qty - invoicedQty).
       const res = await self.invoicesService.reconcileOrderDraftInvoice(id, {
         basis: "order",
         shortDraftIsPartial: true,
+        owed: true, // W-2846: what the edits still owe it is billed now, and the record closed
+        finish: { handOver }, // W-2846: the order's one open draft takes the rest, never a second invoice beside it
       });
-      if (res !== RECONCILE_PARTIALS) return undefined;
+      if (res !== RECONCILE_PARTIALS && res !== RECONCILE_KEPT) return undefined;
       partials = true;
     } catch (err: any) {
       // The status write and the customer email never depend on the invoice: report it afterwards.
@@ -132,19 +136,27 @@ export async function settleOrderInvoice(
   // trusted, so bill nothing and ask for a review. Runs on EVERY path that reaches the create, with
   // or without an open draft (PARTIALLY_DELIVERED with the partials sent; DELIVERED after a
   // shipment-time settle). Beside open partials the review also applies when nothing remains.
-  try {
-    if (await invoicesNeedReview(self.prisma.forTenant(), id, { onlyWhenRemainder: !partials })) {
-      return orderInvoicesNeedReviewError();
+  const review = async (asks: () => Promise<boolean>) => {
+    try {
+      return (await asks()) ? orderInvoicesNeedReviewError() : undefined;
+    } catch (err: any) {
+      logger.error(`Failed to check invoices for order ${id}: ${err?.message ?? err}`);
+      return new ConflictException({
+        code: API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED,
+        message:
+          `The order was marked ${moment}, but its invoice could not be checked` +
+          `${quoted(err)}. Open the invoice from the order page to review it.`,
+      });
     }
-  } catch (err: any) {
-    logger.error(`Failed to check invoices for order ${id}: ${err?.message ?? err}`);
-    return new ConflictException({
-      code: API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED,
-      message:
-        `The order was marked ${moment}, but its invoice could not be checked` +
-        `${quoted(err)}. Open the invoice from the order page to review it.`,
-    });
-  }
+  };
+  const first = await review(() =>
+    invoicesNeedReview(self.prisma.forTenant(), id, { onlyWhenRemainder: !partials }),
+  );
+  if (first) return first;
+  // W-2667: asked before the rest is billed (its links are the drafts as they stand), answered after it
+  const gone = partials
+    ? await review(() => billsOnlyGoneGoods(self.prisma.forTenant(), id))
+    : undefined;
   const capturedTenantId = self.prisma.getTenantId();
   const MAX_INVOICE_ATTEMPTS = 3;
   let lastErr: any;
@@ -162,7 +174,7 @@ export async function settleOrderInvoice(
       if (!(err instanceof ConflictException)) break;
     }
   }
-  if (!lastErr) return undefined;
+  if (!lastErr) return gone;
   logger.error(
     `Failed to auto-create invoice for order ${id} after ${attemptsMade} attempt(s): ${lastErr?.message ?? lastErr}`,
   );

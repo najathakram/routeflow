@@ -5,6 +5,8 @@
  * toast adds one line saying so. Web and mobile both build the line here.
  */
 
+import type { InvoiceRestated } from "./api/order-edit-invoice-out-of-step";
+
 /** A filed (GENERATED or LOCKED) regulated filing period, as the API returns it. */
 export interface FiledPeriod {
   periodKey: string; // "YYYY-MM"
@@ -15,6 +17,8 @@ export interface FiledPeriod {
 /** POST /invoices/:id/unvoid: the restored DRAFT invoice plus the filed month of the void it undid. */
 export interface UnvoidInvoiceResult {
   amendedPeriod?: FiledPeriod | null;
+  /** W-2938: the open drafts that gave the restored goods back. */
+  invoicesRestated?: InvoiceRestated[];
 }
 
 const monthLabel = (year: number, monthIndex: number): string =>
@@ -36,6 +40,21 @@ export function unvoidAmendedPeriodNote(
   const bookedMonth = monthLabel(now.getUTCFullYear(), now.getUTCMonth());
   return `Restored. The void was in ${voidMonth}, which is already filed. This sale is booked in ${bookedMonth}; an amended return for ${voidMonth} may be needed.`;
 }
+
+/** The unvoid toast's text: the drafts that gave the goods back (W-2938), then the filed-month line. "" when neither. */
+export const unvoidedNote = (
+  res: UnvoidInvoiceResult | undefined,
+  money: (amount: number) => string,
+): string =>
+  [
+    ...(res?.invoicesRestated ?? []).map(
+      (r) =>
+        `${r.invoiceNumber ?? "A draft invoice"} changed from ${money(r.totalBefore)} to ${money(r.totalAfter)}.`,
+    ),
+    unvoidAmendedPeriodNote(res?.amendedPeriod),
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 /**
  * SA-839 §3, the undo twin: a cancelled return or a voided credit note whose regulated reversal sat in

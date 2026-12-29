@@ -181,6 +181,10 @@ export class SplitInvoiceFakeDb {
         args.orderBy,
       ).map((i) => this.hydrate(i, args.include, args.select)),
     );
+    p.invoice.findUnique.mockImplementation(async (args: Row) => {
+      const hit = this.invoices.find((i) => matches(i, args.where));
+      return hit ? this.hydrate(hit, args.include, args.select) : null;
+    });
     p.invoice.findFirst.mockImplementation(async (args: Row) => {
       const hit = sortAsc(
         this.invoices.filter((i) => matches(i, args.where)),
@@ -231,6 +235,11 @@ export class SplitInvoiceFakeDb {
       if (!it) throw new Error("invoiceItem.update: not found");
       Object.assign(it, args.data);
       return clone(it);
+    });
+    p.invoiceItem.updateMany.mockImplementation(async (args: Row) => {
+      const hit = this.invoiceItems.filter((it) => matches(it, args.where));
+      for (const it of hit) Object.assign(it, args.data);
+      return { count: hit.length };
     });
     p.invoiceItem.deleteMany.mockImplementation(async (args: Row) => {
       const keep = this.invoiceItems.filter((it) => !matches(it, args.where));
