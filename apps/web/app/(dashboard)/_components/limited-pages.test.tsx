@@ -97,7 +97,7 @@ const show = (ui: React.ReactElement, access = I) =>
   renderWithProviders(<StaffAccessValue value={access}>{ui}</StaffAccessValue>);
 const record = (path: string, access = I) => {
   mockPath = path;
-  return show(<StaffAccessPages>full page</StaffAccessPages>, access);
+  return show(<StaffAccessPages limited={access.limited}>full page</StaffAccessPages>, access);
 };
 const settled = () => new Promise((r) => setTimeout(r, 100));
 const button = (name: string | RegExp) => screen.queryByRole("button", { name });
