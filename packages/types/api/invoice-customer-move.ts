@@ -199,7 +199,7 @@ export function invoiceCustomerMoveNotice(oldCustomerName: string): string {
 
 /** Shown on a sent invoice in place of the picker (owner Q2: two steps for staff who are not admins). */
 export const invoiceCustomerMoveSentNotice = (oldName: string): string =>
-  `This invoice was sent to ${oldName}. Return it to draft to change the customer.`;
+  `This invoice was issued to ${oldName}. Return it to draft to change the customer.`;
 
 /**
  * W-1909 PR-2 (the W-1913 panel's dead end): voidInvoice refuses an invoice with cash, check or card money on it, so a

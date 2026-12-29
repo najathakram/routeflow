@@ -103,7 +103,7 @@ describe("invoiceSendStateLine", () => {
     ).toMatch(/^Emailed Oct \d{1,2}, 2026\. Changes since then can't be checked\.$/);
     expect(
       invoiceSendStateLine({ state: "markedSentNotEmailed", lastSentAt: at, lastSentTo: null }),
-    ).toMatch(/^Issued Oct \d{1,2}, 2026\. Not emailed\.$/);
+    ).toMatch(/^Issued Oct \d{1,2}, 2026\. No email on record\.$/);
   });
 });
 

@@ -306,7 +306,7 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
               {status === "PENDING"
                 ? "They get your usual messages for both steps: order confirmed, then delivered."
                 : "They get your usual delivered message."}{" "}
-              You can send the invoice next.
+              You can issue the invoice next.
             </p>
             <p>
               Pressed by mistake?{" "}

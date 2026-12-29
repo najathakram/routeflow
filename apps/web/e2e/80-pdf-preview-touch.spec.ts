@@ -175,7 +175,7 @@ test.describe("touch", () => {
     await servePdf(page);
     await pointInvoicePdfAtFixture(page);
     await openInvoicePreview(page);
-    for (const name of ["Close", "Send invoice"]) {
+    for (const name of ["Close", "Issue invoice"]) {
       const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.x).toBeGreaterThanOrEqual(0);

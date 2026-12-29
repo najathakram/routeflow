@@ -12,6 +12,7 @@ import {
  * server sent its two figures (`balanceDue`, `isOverdue`). Brackets: what the stored-status view showed before.
  */
 const fact = {
+  emailed: null,
   total: 100,
   balanceDue: 100,
   isOverdue: true,
@@ -22,7 +23,7 @@ const fact = {
 describe("InvoiceStatusText (staff list) reads the two-fact view", () => {
   it.each([
     // [Overdue by 10 days]: the payment state was dropped
-    ["SENT", { isOverdue: true }, "Sent · Overdue by 10 days", "danger"],
+    ["SENT", { isOverdue: true }, "Issued · Overdue by 10 days", "danger"],
     // [Overdue by 10 days]: a stored OVERDUE hid the part payment
     ["OVERDUE", { balanceDue: 40 }, "Partial · Overdue by 10 days", "danger"],
     // [Sent]: a stored SENT with money confirmed against it is Partial
@@ -38,7 +39,7 @@ describe("InvoiceStatusText (staff list) reads the two-fact view", () => {
     expect(cell).toHaveAttribute("data-tone", tone);
     expect(cell).toHaveAttribute("data-invoice-status", status);
     const aria = label.replace(/ · (.)/, (_m, c: string) => `, ${c.toLowerCase()}`);
-    expect(cell).toHaveAttribute("aria-label", aria); // "Sent, overdue by 10 days"
+    expect(cell).toHaveAttribute("aria-label", aria); // "Issued, overdue by 10 days"
   });
 
   it("a read without balanceDue keeps the stored-status view (customer page, older reads)", () => {
@@ -73,7 +74,7 @@ describe("StatusRibbon (staff detail) reads the two-fact state and tone", () => 
   });
   it("a stored SENT the server calls overdue keeps the word Sent in the danger ribbon [blue]", () => {
     render(<StatusRibbon status="SENT" staff twoFact={fact} />);
-    expect(ribbon()).toHaveTextContent("Sent");
+    expect(ribbon()).toHaveTextContent("Issued");
     expect(ribbon().className).toContain(INVOICE_STATUS_RIBBON_CLASS.danger);
   });
   it("a CUSTOMER keeps master's ribbon", () => {

@@ -77,7 +77,11 @@ function setRows(rows: Record<string, unknown>[]) {
 
 /** W-1470 PR-3: the staff word is the shared two-fact helper's, never re-derived here. */
 const twoFact = (r: Record<string, unknown>) =>
-  invoiceTwoFactView({ ...(r as unknown as InvoiceTwoFactInput), tenantDay: mockTenantDay }).label;
+  invoiceTwoFactView({
+    ...(r as unknown as InvoiceTwoFactInput),
+    tenantDay: mockTenantDay,
+    emailed: null,
+  }).label;
 
 /** Only the clock moves: timers stay real so queries and effects run. */
 function setBrowserClock(iso: string) {
@@ -191,7 +195,7 @@ describe("InvoicesPage status word (W-1470)", () => {
 
   it.each([
     [40, "Partial · Due today"],
-    [100, "Sent · Due today"], // SA-1554 c1: a stored PARTIAL owing the whole total reads Sent
+    [100, "Issued · Due today"], // SA-1554 c1: a stored PARTIAL owing the whole total reads Sent
   ])("S-2: due today is the tenant's day (balance %i reads %s)", (balanceDue, expected) => {
     setBrowserClock("2026-11-27T12:00:00Z");
     const [r] = setRows([

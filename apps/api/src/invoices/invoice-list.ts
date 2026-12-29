@@ -7,6 +7,7 @@ import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { computeDepositFields } from "./deposit-fields";
 import { listAuditFacts } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
+import { emailedByInvoice } from "./invoice-send-state";
 import { listRowFlags } from "./invoice-row-flags";
 import { seesStaffNote } from "./invoice-staff-note";
 import { splitConfirmed } from "./payment-predicates";
@@ -123,6 +124,9 @@ export async function listInvoices(
     data,
     !isBuyer,
   );
+  // W-3600: staff only, one read for the page; a customer's list never asks.
+  const ids = isBuyer ? [] : data.map((inv) => inv.id);
+  const emailed = await emailedByInvoice(deps.prisma, tenantId, ids);
   const overdueBy = overdueCutoff(new Date(), tz);
   const todayIso = overdueBy.toISOString().slice(0, 10); // the tenant's day, like isOverdue (and the deposit check)
   const computedData = data.map((inv) => {
@@ -153,7 +157,12 @@ export async function listInvoices(
       pendingAmount: pendingAmountOf(inv.payments), // P-30: shown beside balanceDue, never subtracted
       overpaidBy: overpaidByOf(inv.total, paidAmount), // SA-763r P-3
       revisedAt: revisedAt.get(inv.id) ?? null,
-      ...(!isBuyer && tenantId ? { movedFrom: movedFrom.get(inv.id) ?? null } : {}),
+      ...(!isBuyer && tenantId
+        ? {
+            movedFrom: movedFrom.get(inv.id) ?? null,
+            emailed: emailed.get(inv.id) ?? false,
+          }
+        : {}),
       ...(isBuyer ? {} : { ...disputeFlagOf(inv), followUpState: undefined }),
       paidAmount,
       creditApplied,

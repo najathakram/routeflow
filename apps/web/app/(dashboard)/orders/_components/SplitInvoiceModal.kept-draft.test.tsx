@@ -46,7 +46,7 @@ describe("SplitInvoiceModal — send failure after create (row 466)", () => {
     expect(onCreated).toHaveBeenCalledWith("inv-split");
     expect(onClose).toHaveBeenCalled();
     expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Saved as a draft, not sent", variant: "warning" }),
+      expect.objectContaining({ title: "Saved as a draft, not issued", variant: "warning" }),
     );
     expect(JSON.stringify(mockToast.mock.calls)).not.toContain("raw");
   });

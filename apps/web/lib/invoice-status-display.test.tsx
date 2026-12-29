@@ -75,7 +75,7 @@ describe("invoiceStatusView", () => {
   it("a sent invoice not yet due reads Sent in the blue (info) tone", () => {
     expect(
       invoiceStatusView("SENT", DUE_28, { isOverdue: false, tenantDay: "2026-11-26" }),
-    ).toEqual({ label: "Sent", tone: "info" });
+    ).toEqual({ label: "Issued", tone: "info" });
   });
 
   it("with the tenant day unknown it claims no count (S-3)", () => {
@@ -88,7 +88,7 @@ describe("invoiceStatusView", () => {
     expect(invoiceStatusView("PARTIAL", DUE_16, { isOverdue: true }).label).toBe(
       "Partial · Overdue",
     );
-    expect(invoiceStatusView("SENT", DUE_16, { isOverdue: false }).label).toBe("Sent");
+    expect(invoiceStatusView("SENT", DUE_16, { isOverdue: false }).label).toBe("Issued");
   });
 
   it("paid, void, written off and draft ignore the due date and the overdue flag", () => {
@@ -179,7 +179,7 @@ describe("InvoiceStatusLegend", () => {
     ]);
     expect(items.map((i) => i.textContent)).toEqual([
       "Draft",
-      "Sent",
+      "Issued (Sent once emailed)",
       "Viewed",
       "Partial",
       "Paid",

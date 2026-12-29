@@ -217,10 +217,11 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     // both bounds: z (before) and c (after) stay out; the rows keep the statement's order (no sort in memory)
     expect(data.map((r: any) => r.id)).toEqual(["a", "b"]);
     await service.getArAgingDetails(undefined, undefined, "c1");
-    const statement = prisma.$queryRaw.mock.calls.at(-1)?.[0] as {
-      sql: string;
-      values?: unknown[];
-    };
+    // the last receivables statement (the emailed read, W-3600, comes after it)
+    const statement = prisma.$queryRaw.mock.calls
+      .map((c) => c[0] as { sql: string; values?: unknown[] })
+      .filter((q) => q.sql.includes("ORDER BY"))
+      .at(-1)!;
     expect(statement.values).toEqual(expect.arrayContaining([["c1"]])); // one bound customer array
     // newest issue first, the invoice number as tiebreak, in SQL (the db spec reads the real order)
     expect(statement.sql.replace(/\s+/g, " ")).toContain(
@@ -357,6 +358,7 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
           "dueDate",
           "invoiceNumber",
           "status",
+          "emailed",
           "customerName",
           "customerId",
           "ageDays",

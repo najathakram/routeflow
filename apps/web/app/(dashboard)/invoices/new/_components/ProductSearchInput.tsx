@@ -50,11 +50,14 @@ function PickerStock({ p }: { p: any }) {
 
 export function ProductSearchInput({
   value,
+  picked,
   onChange,
   onCreateProduct: createProduct,
   onBarcodeNotFound,
 }: {
   value: string;
+  /** The picked product's name while its field is typed over. */
+  picked?: string;
   onChange: (
     description: string,
     productId: string,
@@ -84,10 +87,14 @@ export function ProductSearchInput({
   const ref = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const leave = useDismissOnLeave(setOpen);
-  const { before, unknownCode } = useUnknownCode(inputRef, (text) => {
-    setQuery(text);
-    onChange(text, "", "0"); // the old name in full is the old line again
-  });
+  const { before, unknownCode } = useUnknownCode(
+    inputRef,
+    (text) => {
+      setQuery(text);
+      onChange(text, "", "0"); // the old name in full is the old line again
+    },
+    picked,
+  );
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 150);

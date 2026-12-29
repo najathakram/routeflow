@@ -80,6 +80,9 @@ const ALLOWED: Record<string, string> = {
   "backfill-b297-rate-snapshot.mjs": "--local mode only (writer: requireProxy otherwise)",
   // The drift gate and the production guard deliberately read the raw variable.
   "schema-drift.mjs": "drift gate (railway-db-url.mjs: read-only drift check)",
+  // W-3450: the DB-spec runner, CI's throwaway Postgres only. It hands each jest process its own database on the server
+  // it was given; the specs themselves refuse a target that is not local (common/testing/db-spec.ts).
+  "run-db-tests.mjs": "the DB-spec lane: names each process's throwaway database",
   // Writers, destructive/QA and admin scripts: out of B768's scope (a separate decision). Listed so
   // any change to them is deliberate. propose-pack-sizes.mjs reports by default but WRITES
   // unitsPerBox under --execute, so it is a writer.

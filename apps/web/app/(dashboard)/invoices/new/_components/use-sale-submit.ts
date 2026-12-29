@@ -296,7 +296,7 @@ export function useSaleSubmit({
             body.asDraft
               ? { title: "Draft saved", variant: "success" }
               : {
-                  title: deliveredNow ? "Invoice issued" : send ? "Invoice sent" : "Invoice saved",
+                  title: deliveredNow || send ? "Invoice issued" : "Invoice saved",
                   variant: "success",
                   ...(invoiceLed || limited
                     ? {}

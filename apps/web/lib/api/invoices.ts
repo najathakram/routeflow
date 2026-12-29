@@ -259,6 +259,8 @@ export interface Invoice extends Pick<
   overpaidBy?: number | null;
   /** #2088: the tracked email state ("emailed, modified since" ...) and the pre-delivery lock; staff reads only. */
   sendState?: InvoiceSendState;
+  /** W-3600: an email of it really went out (staff list read); the detail says it through `sendState`. */
+  emailed?: boolean | null;
   sendLocked?: InvoiceSendLock | null;
   /** IF-2.13: the server's edit decision for the viewing staff user (never derived here), the switch, and the money-edit count. */
   editAction?: InvoiceEditAction | null;
@@ -833,8 +835,8 @@ export function useSendInvoiceReminder() {
   return useMutation<SendInvoiceEmailResult, Error, { id: string; email?: string }>({
     mutationFn: ({ id, email }) =>
       apiClient.post(`/invoices/${id}/send-reminder`, { email }).then((r) => r.data),
-    // W-1493: the server logs the reminder as a contact, so an open Follow up list re-reads.
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
+    // W-3600 / W-1493: the server records the email and a contact, so the invoice and Follow up re-read.
+    onSuccess: (_, { id }) => invalidateInvoiceMoney(qc, id),
   });
 }
 

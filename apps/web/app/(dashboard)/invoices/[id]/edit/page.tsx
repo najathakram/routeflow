@@ -15,6 +15,7 @@ import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { useInvoice, useUpdateInvoice, type Invoice } from "@/lib/api/invoices";
 import { rebaseInvoiceEdit, type RebaseServer, type SameChange } from "@/lib/invoice-edit-rebase";
 import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
+import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
@@ -1555,6 +1556,7 @@ export default function EditInvoicePage() {
     const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
+        emailed={emailedOf(invoice.sendState)}
         body={review.dto}
         orderNumber={mirror ? orderNo : undefined}
         soldAs={soldLines}
@@ -2317,7 +2319,9 @@ export default function EditInvoicePage() {
                       onChange={(e) => setValue(e.target.value)}
                       className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                     />
-                    {saleEdit && <ReadOnlyWhy>{what} is fixed once the sale is sent.</ReadOnlyWhy>}
+                    {saleEdit && (
+                      <ReadOnlyWhy>{what} is fixed once the sale is issued.</ReadOnlyWhy>
+                    )}
                     {mirror && (
                       <ReadOnlyWhy>
                         {what} can&apos;t be changed {untilMoment}.

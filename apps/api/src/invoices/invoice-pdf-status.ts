@@ -1,7 +1,7 @@
 import type { InvoiceStatusTone } from "@routeflow/types";
 import {
-  INVOICE_STATUS_LABEL,
   invoiceStatusTone,
+  invoiceStatusWord,
   invoiceTwoFactView,
 } from "./invoice-two-fact-status";
 import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
@@ -46,6 +46,7 @@ const view = (input: PdfStatusInput, balance: number | string) =>
     isOverdue: input.isOverdue ?? false,
     dueDate: input.dueDate,
     tenantDay: input.tenantDay,
+    emailed: true, // W-3600: the paper keeps its word, "Sent"
   });
 
 const hasFigures = (i: PdfStatusInput) => i.balanceDue != null && i.isOverdue != null;
@@ -73,8 +74,7 @@ export function pdfStatusBadge(input: PdfStatusInput, hidePayment = false): PdfS
   // with the payment fact hidden a stored PARTIAL speaks as Sent.
   if (!hasFigures(input)) {
     const status = hidePayment && input.status === "PARTIAL" ? "SENT" : input.status;
-    const label = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
-    return { label: label ?? status, ...TONE_COLORS[invoiceStatusTone(status)] };
+    return { label: invoiceStatusWord(status, true), ...TONE_COLORS[invoiceStatusTone(status)] };
   }
   const v = view(input, hidePayment ? input.total : (input.balanceDue as number | string));
   return { label: v.label, ...TONE_COLORS[v.tone] };

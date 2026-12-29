@@ -1,5 +1,5 @@
 import * as React from "react";
-import { InvoiceStatusText } from "@/lib/invoice-status-display";
+import { InvoiceStatusText, type InvoiceStatusContext } from "@/lib/invoice-status-display";
 
 /**
  * Row 325 (BT-5): the customer page's invoice status badge. W-1470: a thin call into the shared invoice status view
@@ -10,7 +10,7 @@ import { InvoiceStatusText } from "@/lib/invoice-status-display";
 export function renderInvoiceStatus(
   status: string,
   dueDate?: string | null,
-  ctx: { isOverdue?: boolean; tenantDay?: string } = {},
+  ctx: InvoiceStatusContext = {},
 ): React.ReactNode {
   return (
     <InvoiceStatusText
@@ -18,6 +18,7 @@ export function renderInvoiceStatus(
       dueDate={dueDate}
       isOverdue={ctx.isOverdue}
       tenantDay={ctx.tenantDay}
+      emailed={ctx.emailed}
     />
   );
 }

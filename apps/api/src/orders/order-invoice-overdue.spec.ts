@@ -92,11 +92,12 @@ describe("attachOrderInvoiceOverdue", () => {
     expect(o.invoices[0]).toMatchObject({ balanceDue: 0, isOverdue: false });
   });
 
-  it("the read is one statement narrowed to the order's customer", async () => {
+  it("the figures are one statement narrowed to the order's customer, plus one emailed read (W-3600)", async () => {
     const d = db([row()]);
     await run(d, order());
-    expect(d.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(d.$queryRaw).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(d.$queryRaw.mock.calls[0][0])).toContain("c1");
+    expect(JSON.stringify(d.$queryRaw.mock.calls[1][0])).toContain("invoice.emailed");
   });
 
   it.each([
