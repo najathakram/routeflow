@@ -35,6 +35,9 @@ const wordsOf = (text: string): string[] =>
     .match(/\$?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu) ??
   [];
 
+const plainWords = (words: string[]): string[] =>
+  words.filter((w) => /^\p{L}/u.test(w) && !hasNumber(w) && !UNIT.test(w));
+
 /**
  * What a name says before its flavor, plus any size ("1 qt") or version the flavor holds. Only with a dash,
  * and only when two plain words and a size or model number come before it: in doubt, no group.
@@ -45,8 +48,7 @@ function nameStem(name: string): LineFamily | null {
   if (!dash) return null;
   const text = clean.slice(0, dash.index);
   const stem = wordsOf(text);
-  if (stem.filter((w) => /^\p{L}/u.test(w) && !hasNumber(w) && !UNIT.test(w)).length < 2)
-    return null;
+  if (plainWords(stem).length < 2) return null;
   if (!stem.some((w) => hasNumber(w) && !COUNT_OR_PRICE.test(w))) return null;
   const more = wordsOf(clean.slice(dash.index + dash[0].length)).filter(
     (w, i, all) => hasNumber(w) || VERSION.test(w) || BARE_NUMBER.test(all[i - 1] ?? ""),
@@ -86,10 +88,19 @@ function pickedStem(name: string, picked: ReadonlySet<string>): LineFamily | nul
  */
 export function summarizeByProduct<L extends CountableLine>(
   lines: ReadonlyArray<L>,
-  productOf: (line: L) => FamilyProduct | null | undefined,
+  read: (line: L) => FamilyProduct | null | undefined,
   picked: ReadonlyArray<string> = [],
 ): FamilyRow[] {
-  const beginnings = new Set(picked.map((text) => wordsOf(tidy(text)).join(" ")));
+  // read without a name for its row: not known, so the list hides as for a product that wasn't read
+  const productOf = (line: L) => {
+    const p = read(line);
+    return p && productFamily(p)?.name == null ? undefined : p;
+  };
+  const beginnings = new Set(
+    picked
+      .map((text) => wordsOf(tidy(text)))
+      .flatMap((w) => (plainWords(w).length ? w.join(" ") : [])),
+  );
   const undashed: string[] = []; // product ids
   const stems = new Map<string, LineFamily>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
@@ -101,8 +112,11 @@ export function summarizeByProduct<L extends CountableLine>(
     if (!p || !own) continue;
     // a parent sold beside its own linked flavors stays with them
     if (own.key !== p.id || parents.has(p.id)) {
-      const key = wordsOf(tidy(own.name)).join(" ");
-      real.set(key, real.has(key) && real.get(key)?.key !== own.key ? null : own);
+      const words = wordsOf(tidy(own.name));
+      const key = words.join(" ");
+      // only a barcode, marks or a size is no name to join by
+      if (plainWords(words).length)
+        real.set(key, real.has(key) && real.get(key)?.key !== own.key ? null : own);
       continue;
     }
     const stem = nameStem(p.name);
