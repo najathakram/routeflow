@@ -2,12 +2,13 @@
 // `rf status` no longer leaves an item stuck. planAutoStatus is pure; runAutoStatus does the IO.
 //
 //   all explicitly linked PRs landed (train landings included) -> shipping
-//   ... and the last of them landed at or before the latest SUCCESS deploy of BOTH api and web -> live
+//   ... in the latest SUCCESS deploy of BOTH api and web, and one of them says "Closes <id>" in its
+//   body (link-check.mjs closedBy)                               -> live
 //   an open (non-draft) linked PR                                -> review
 // An open PR that names an item (link-check.mjs itemsNamedBy) gets its link event in the same pass.
 //
-// Guards: an item with an open child, or with a PR linked as a part, stays where it is when its PRs land;
-// an item somebody took back from live needs a merge that landed after it was live; forward-only (a status is never lowered, and live/verified/parked/dropped never move);
+// Guards: an item with an open child never goes live; one taken back from live needs a closing PR that
+// landed after it was live; forward-only (a status is never lowered, and live/verified/parked/dropped never move);
 // blocked items are skipped; a linked PR closed unmerged is ignored while another linked PR exists;
 // an item a lane touched within GRACE_MS (10 min) waits (the lane may be about to
 // write its own status); a status the lane wrote AFTER the merge (work reopened) is never overridden;
@@ -35,6 +36,18 @@ const toMs = (t) => {
   const n = Date.parse(t ?? "");
   return Number.isFinite(n) ? n : null;
 };
+
+const event = (kind, item, data, at, machine, rand) => ({
+  v: 1,
+  id: newEventId(machine, at, rand),
+  ts: new Date(at).toISOString(),
+  machine,
+  actor: AUTO_STATUS_ACTOR,
+  lane: null,
+  kind,
+  item,
+  data,
+});
 
 /** Dedupe keys of the auto-status events already written: `item|status|#11, #12`. */
 function writtenKeys(events) {
@@ -90,6 +103,7 @@ export function planAutoStatus({
     // Where each linked PR stands: landed (at ms), open, or unknown (not seen, closed, or in an unlanded train).
     let landed = 0;
     let latestLanded = -Infinity;
+    let closedAt = -Infinity; // the newest landed PR that says it finishes the item
     let openOne = false;
     for (const n of linked) {
       const m = mergedBy.get(n);
@@ -97,20 +111,20 @@ export function planAutoStatus({
       if (at !== null && at !== undefined) {
         landed++;
         latestLanded = Math.max(latestLanded, at);
+        if (m.closes?.includes(it.id)) closedAt = Math.max(closedAt, at);
       } else if (openBy.has(n) && !openBy.get(n).draft) openOne = true;
     }
     const allLanded = landed === linked.length;
-    if (allLanded) {
-      if (linked.some((n) => it.partPrs.includes(n)) || openChildren(state.items, it.id).length)
-        continue;
-      const wasLive = (it.history ?? []).filter((h) => h.status === "live").map((h) => h.ts);
-      if (latestLanded <= Math.max(-Infinity, ...wasLive)) continue; // taken back: not by the same merge
-    }
+    const wasLive = (it.history ?? []).filter((h) => h.status === "live").map((h) => h.ts);
 
     let target = null;
     let reason = null;
     if (allLanded) {
-      if (latestLanded <= cut) {
+      if (
+        latestLanded <= cut &&
+        closedAt > Math.max(-Infinity, ...wasLive) &&
+        !openChildren(state.items, it.id).length
+      ) {
         target = "live";
         reason = "merged and in the latest deploy";
       } else {
@@ -128,42 +142,24 @@ export function planAutoStatus({
 
     const prKey = linked.map((n) => `#${n}`).join(", ");
     if (written.has(`${it.id}|${target}|${prKey}`)) continue;
-    due.push({ id: it.id, status: target, note: `auto-status: PR ${prKey} ${reason}` });
+    const note = `auto-status: PR ${prKey} ${reason}`.slice(0, 500);
+    due.push({ id: it.id, data: { status: target, note } });
   }
 
   due.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const out = due.slice(0, max).map((d, i) => ({
-    v: 1,
-    id: newEventId(machine, now + i, rand),
-    ts: new Date(now + i).toISOString(),
-    machine,
-    actor: AUTO_STATUS_ACTOR,
-    lane: null,
-    kind: "status",
-    item: d.id,
-    data: { status: d.status, note: d.note.slice(0, 500) },
-  }));
+  const out = due
+    .slice(0, max)
+    .map((d, i) => event("status", d.id, d.data, now + i, machine, rand));
   return { events: out, capped: Math.max(0, due.length - max) };
 }
 
 /** Pure: a link event per item an open PR names and is not linked to yet. */
 export function planAutoLinks({ state, open = [], now, machine, rand }) {
-  const due = open.flatMap((p) =>
-    itemsNamedBy(p, state.items)
-      .filter(({ id }) => !state.items.get(id).links.prs.includes(p.number))
-      .map(({ id, part }) => ({ id, data: { prs: [p.number], ...(part ? { part } : {}) } })),
-  );
-  return due.slice(0, MAX_EVENTS_PER_RUN).map((d, i) => ({
-    v: 1,
-    id: newEventId(machine, now + i, rand),
-    ts: new Date(now + i).toISOString(),
-    machine,
-    actor: AUTO_STATUS_ACTOR,
-    lane: null,
-    kind: "link",
-    item: d.id,
-    data: d.data,
-  }));
+  return open
+    .flatMap((p) => itemsNamedBy(p, state.items).map((id) => [id, p.number]))
+    .filter(([id, n]) => !state.items.get(id).links.prs.includes(n))
+    .slice(0, MAX_EVENTS_PER_RUN)
+    .map(([id, n], i) => event("link", id, { prs: [n] }, now + i, machine, rand));
 }
 
 /** One pass's plan: the missing links, then the moves they and the older links allow. */

@@ -78,7 +78,6 @@ function newItem(id, fields, ts) {
     related: [...(fields.related ?? [])],
     blockedBy: [...(fields.blockedBy ?? [])],
     links,
-    partPrs: [], // linked PRs that are only a part of the item (rf event link --part)
     refPrs: uniq([...split.refPrs, ...(fields.refPrs ?? [])]),
     registerFields: {},
     problem: fields.problem ?? null,
@@ -436,7 +435,6 @@ export function fold(events, { bugs = new Map() } = {}) {
         it = resolve(ev.item, ev);
         if (!it) break;
         mergeLinks(it.links, d);
-        if (d.part) it.partPrs = uniq([...it.partPrs, ...d.prs]);
         touched = true;
         break;
       }
@@ -591,18 +589,12 @@ export function fold(events, { bugs = new Map() } = {}) {
         if (it?.claimedBy) touchLane({ lane: it.claimedBy, kind: ev.kind }, ts);
         // A merge moves in-flight work to shipping once EVERY PR linked to the item has merged (the same event an
         // `rf status <id> shipping` would write). Done items stay done; a later explicit status event still wins.
-        // An item with an open child or a part mark stays where it is.
         if (it && d.action === "merge" && MERGE_ADVANCES.has(it.status)) {
           const merged = new Set(
             state.prEvents.filter((e) => e.action === "merge").map((e) => e.number),
           );
           merged.add(d.number);
-          if (
-            it.links.prs.every((n) => merged.has(n)) &&
-            !it.partPrs.length &&
-            !openChildren(state.items, it.id).length
-          )
-            setStatus(it, "shipping");
+          if (it.links.prs.every((n) => merged.has(n))) setStatus(it, "shipping");
         }
         state.prEvents.push({
           ts,

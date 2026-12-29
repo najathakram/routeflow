@@ -1,4 +1,4 @@
-Closes #
+Closes W- <!-- alone on its line, only if this PR finishes the item; else write: Part of W- -->
 
 <!-- Worker: <person> · <machine> · <session title> -->
 

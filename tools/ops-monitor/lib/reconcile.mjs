@@ -296,21 +296,42 @@ export function reconcile({
       if (l.at === null) continue;
       if (!hit || l.at > hit.at) hit = { p, at: l.at, via: l.via };
     }
-    if (!hit || now - hit.at <= 2 * HOUR || openChildren(state.items, it.id).length) continue;
+    if (!hit || now - hit.at <= 2 * HOUR) continue;
     const at = hit.at;
-    const part = it.partPrs?.length > 0; // waits for the next part: worth a look, not an error
     add({
       kind: "status-behind-merge",
-      severity: !part && now - at >= 24 * HOUR ? "error" : "warn",
+      severity: now - at >= 24 * HOUR ? "error" : "warn",
       message:
         hit.via === null
           ? `PR #${hit.p.number} merged ${ago(now - at)} ago but item is ${it.status}`
           : `PR #${hit.p.number} landed ${ago(now - at)} ago via train PR #${hit.via} but item is ${it.status}`,
-      suggest: part
-        ? `link the next part, or rf status ${it.id} live when all parts are`
-        : `rf status ${it.id} shipping`,
+      suggest: `rf status ${it.id} shipping`,
       item: it.id,
       pr: hit.p.number,
+    });
+  }
+
+  // merged-not-live: auto-status stops at shipping unless a merged PR says "Closes <id>" (W-3585).
+  // Timed from the item's own status: a merge is out of the polled window within two days.
+  for (const it of state.items.values()) {
+    const prs = it.links?.prs ?? [];
+    if (it.status !== "shipping" || !prs.length || prs.some((n) => openNumbers.has(String(n))))
+      continue;
+    const said = (it.history ?? []).filter((h) => h.status !== undefined).map((h) => toMs(h.ts));
+    const landed = prs.map((n) => toMs(mergedByNumber.get(String(n))?.mergedAt));
+    const since = Math.max(toMs(it.createdAt) ?? 0, ...said, ...landed);
+    const kids = openChildren(state.items, it.id);
+    // A child being worked on is a reason to wait; one nobody started is not.
+    const idle = (k) => ["idea", "planned", "spec"].includes(state.items.get(k).status);
+    if (now - since <= DAY || !kids.every(idle)) continue;
+    add({
+      kind: "merged-not-live",
+      severity: "warn",
+      message:
+        `merged, not said live: ${prs.map((n) => `#${n}`).join(", ")}, at shipping for ${ago(now - since)}` +
+        (kids.length ? `, open child: ${kids.join(", ")}` : ""),
+      suggest: `rf status ${it.id} live, or link its next PR`,
+      item: it.id,
     });
   }
 

@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileToArea, areaDomain, buildAreaTree, guessDomainFromText } from "./areas.mjs";
 import { GITHUB_REPO, opsHome } from "./config.mjs";
+import { closedBy } from "./link-check.mjs";
 import { lookupPrs } from "./pr-lookup.mjs";
 import { registryDir } from "./registry.mjs";
 import { parseRegisterReport } from "./backfill.mjs";
@@ -284,6 +285,7 @@ export function parsePrGraphql(json) {
     number: n.number,
     title: n.title,
     body: clipBody(n.body),
+    closes: closedBy(n.body), // from the whole body: the line can stand past the clip
     branch: n.headRefName,
     mergedAt: n.mergedAt ?? null,
     mergeSha: n.mergeCommit?.oid ?? null,

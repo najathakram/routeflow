@@ -113,26 +113,33 @@ test("a linked PR the monitor cannot see is not read as merged", () => {
 test("merged at or before the latest SUCCESS api+web deploy -> live; after it -> shipping", () => {
   const ev1 = item("5", { status: "shipping", prs: [11] });
   const deploys = [deploy("api", NOW - 5 * H), deploy("web", NOW - 5 * H)];
-  assert.deepEqual(statusesOf(plan(ev1, { merged: [merged(11, NOW - 6 * H)], deploys })), [
-    "5:live",
-  ]);
-  assert.deepEqual(statusesOf(plan(ev1, { merged: [merged(11, NOW - 4 * H)], deploys })), []);
+  assert.deepEqual(
+    statusesOf(plan(ev1, { merged: [merged(11, NOW - 6 * H, { closes: ["5"] })], deploys })),
+    ["5:live"],
+  );
+  assert.deepEqual(
+    statusesOf(plan(ev1, { merged: [merged(11, NOW - 4 * H, { closes: ["5"] })], deploys })),
+    [],
+  );
   // from an earlier status the first step is shipping when the deploy has not covered it
   const early = item("6", { status: "review", prs: [12] });
-  assert.deepEqual(statusesOf(plan(early, { merged: [merged(12, NOW - 4 * H)], deploys })), [
-    "6:shipping",
-  ]);
+  assert.deepEqual(
+    statusesOf(plan(early, { merged: [merged(12, NOW - 4 * H, { closes: ["6"] })], deploys })),
+    ["6:shipping"],
+  );
   // a failed deploy is no deploy
   const failed = [deploy("api", NOW - 5 * H, "FAILED"), deploy("web", NOW - 5 * H, "FAILED")];
   assert.deepEqual(
-    statusesOf(plan(ev1, { merged: [merged(11, NOW - 6 * H)], deploys: failed })),
+    statusesOf(
+      plan(ev1, { merged: [merged(11, NOW - 6 * H, { closes: ["5"] })], deploys: failed }),
+    ),
     [],
   );
 });
 
 test("live needs every service's latest SUCCESS deploy: a failed web build with api redeployed is not live", () => {
   const ev1 = item("5", { status: "shipping", prs: [11] });
-  const m = [merged(11, NOW - 6 * H)];
+  const m = [merged(11, NOW - 6 * H, { closes: ["5"] })];
   // api redeployed after the merge, web's last good deploy is older than the merge, web's newer build failed
   const partial = [
     deploy("@routeflow/api", NOW - 1 * H),
@@ -681,36 +688,48 @@ test("W-2314: rf wires --catch-up and the collector's lookup", () => {
 
 // ---------- W-3585: the board is true by itself ----------
 
+const DEPLOYED = [deploy("api", NOW - H), deploy("web", NOW - H)];
 const LANDED = {
-  merged: [merged(6111, NOW - 2 * H)],
-  deploys: [deploy("api", NOW - H), deploy("web", NOW - H)],
+  merged: [merged(6111, NOW - 2 * H, { closes: ["W-1", "W-3361"] })],
+  deploys: DEPLOYED,
 };
 
-test("W-3585 (W-3361's case): one part of the work landed and deployed -> the item stays where it is", () => {
-  const whole = item("W-3361", { status: "review", prs: [6111] });
-  assert.deepEqual(statusesOf(plan(whole, LANDED)), ["W-3361:live"], "no mark: as before");
-  const part = [...whole, ev("link", "W-3361", { prs: [6111], part: true })];
-  assert.deepEqual(statusesOf(plan(part, LANDED)), []);
-  const next = [...part, ev("link", "W-3361", { prs: [6150] })];
-  assert.deepEqual(
-    statusesOf(plan(next, { ...LANDED, merged: [...LANDED.merged, merged(6150, NOW - 2 * H)] })),
-    [],
-    "a later PR without the mark does not lift it",
-  );
+test("W-3585 (W-3361's case): a linked PR that landed and deployed is shipping; live only by its Closes line", () => {
+  const events = item("W-3361", { status: "review", prs: [6111] }); // linked by hand
+  for (const closes of [undefined, [], ["W-1"]]) {
+    const part = plan(events, { ...LANDED, merged: [merged(6111, NOW - 2 * H, { closes })] });
+    assert.deepEqual(statusesOf(part), ["W-3361:shipping"]);
+    assert.match(part.events[0].data.note, /PR #6111 merged to master/);
+  }
+  assert.deepEqual(statusesOf(plan(events, LANDED)), ["W-3361:live"]);
+  const next = [...events, ev("link", "W-3361", { prs: [6150] })];
+  const openToo = { ...LANDED, open: [open(6150)] };
+  assert.deepEqual(statusesOf(plan(next, openToo)), [], "another linked PR is still open");
 });
 
-test("W-3585: an open child holds the item; once it is live, verified, parked or dropped the item moves", () => {
+test("W-3585: the Closes line is read past the clip, from the poll and from a lookup by number", async () => {
+  const body = `${"x".repeat(5000)}\nCloses W-1\n`;
+  const node = { number: 7, state: "MERGED", title: "t", body, headRefName: "b" };
+  const { parsePrGraphql } = await import("../lib/collector.mjs");
+  const { parseLookup, buildLookupQuery } = await import("../lib/pr-lookup.mjs");
+  const polled = parsePrGraphql({ data: { repository: { merged: { nodes: [node] } } } });
+  assert.deepEqual(polled.merged[0].closes, ["W-1"]);
+  assert.match(buildLookupQuery([7], "o", "r"), /\bbody\b/);
+  assert.deepEqual(parseLookup({ data: { repository: { p7: node } } }, [7])[7].closes, ["W-1"]);
+});
+
+test("W-3585: an open child keeps the item from live, also with Closes; a finished one lets it go", () => {
   const child = (status) => [
     ...item("W-1", { status: "review", prs: [6111] }),
     ev("item.new", "W-2", { title: "Child", type: "feature", parent: "W-1", status }),
   ];
   for (const s of ["planned", "building", "shipping"])
-    assert.deepEqual(statusesOf(plan(child(s), LANDED)), [], s);
+    assert.deepEqual(statusesOf(plan(child(s), LANDED)), ["W-1:shipping"], s);
   for (const s of ["live", "verified", "parked", "dropped"])
     assert.deepEqual(statusesOf(plan(child(s), LANDED)), ["W-1:live"], s);
 });
 
-test("W-3585: an item taken back from live never returns by the same merge, only by a newer one", () => {
+test("W-3585: an item taken back from live never returns by the same merge, only by a newer Closes", () => {
   for (const back of ["building", "shipping"]) {
     const events = [
       ...item("W-1", { status: "review", prs: [6111] }),
@@ -719,20 +738,24 @@ test("W-3585: an item taken back from live never returns by the same merge, only
       // a second, older merge linked afterwards: the PR set differs, the news does not
       ev("link", "W-1", { prs: [6100] }, { at: NOW - H / 2 + 1000 }),
     ];
-    const old = [...LANDED.merged, merged(6100, NOW - 3 * H)];
+    const old = [...LANDED.merged, merged(6100, NOW - 3 * H, { closes: ["W-1"] })];
     assert.deepEqual(statusesOf(plan(events, { ...LANDED, merged: old })), [], back);
     const more = [...events, ev("link", "W-1", { prs: [6150] }, { at: NOW - H / 2 + 2000 })];
-    const newer = plan(more, {
-      merged: [...old, merged(6150, NOW - H / 4)],
-      deploys: [deploy("api", NOW - H / 8), deploy("web", NOW - H / 8)],
-    });
-    assert.deepEqual(statusesOf(newer), ["W-1:live"], back);
+    const newer = (closes) =>
+      statusesOf(
+        plan(more, {
+          merged: [...old, merged(6150, NOW - H / 4, { closes })],
+          deploys: [deploy("api", NOW - H / 8), deploy("web", NOW - H / 8)],
+        }),
+      );
+    assert.deepEqual(newer([]), back === "building" ? ["W-1:shipping"] : [], back);
+    assert.deepEqual(newer(["W-1"]), ["W-1:live"], back);
   }
 });
 
 test("W-3585: an open PR that names items is linked in the pass that sees it, once, and the item moves", async () => {
   let events = [...item("W-1"), ...item("W-2")];
-  const prs = [open(70, { title: "fix(api): one press (W-1)", body: "Item W-1, part 1 of 2." })];
+  const prs = [open(70, { title: "fix(api): one press (W-1)", body: "Item W-1." })];
   const run = () =>
     runAutoStatus({
       dir: "/s",
@@ -751,19 +774,14 @@ test("W-3585: an open PR that names items is linked in the pass that sees it, on
     });
   assert.equal((await run()).appended, 2);
   const it = fold(events).items.get("W-1");
-  assert.deepEqual([it.links.prs, it.partPrs, it.status], [[70], [70], "review"]);
+  assert.deepEqual([it.links.prs, it.status], [[70], "review"]);
   assert.equal(fold(events).items.get("W-2").status, "building");
   assert.equal((await run()).appended, 0, "seen again: nothing");
   assert.equal(new Set(events.map((e) => e.id)).size, events.length);
 });
 
-test("W-3585: a link typed by hand is not written again, and its part mark stays", () => {
-  const state = fold([...item("W-1"), ev("link", "W-1", { prs: [70], part: true })]);
-  const links = planAutoLinks({
-    state,
-    open: [open(70, { title: "x (W-1)" })],
-    now: NOW,
-    machine: "box",
-  });
-  assert.deepEqual(links, []);
+test("W-3585: a link typed by hand is not written again", () => {
+  const args = { open: [open(70, { title: "x (W-1)" })], now: NOW, machine: "box" };
+  assert.equal(planAutoLinks({ state: fold(item("W-1")), ...args }).length, 1);
+  assert.deepEqual(planAutoLinks({ state: fold(item("W-1", { prs: [70] })), ...args }), []);
 });

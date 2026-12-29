@@ -1113,7 +1113,7 @@ function noteReconciled(rec, warnings) {
     warnings.push(`dropped ${r.event.kind} ${r.event.item ?? "-"} (${r.event.id}): ${r.error}`);
 }
 
-/** The commit the clone is at: what a plan made without the lock was read from. */
+/** The commit the clone is at: what a plan made without the lock was read from; "" when git fails. */
 export const headSha = async (dir) => (await git(dir, ["rev-parse", "HEAD"])).stdout.trim();
 
 /** True when what a register plan reads is as it was at `sha`: heartbeats never touch an item. */
@@ -1137,7 +1137,7 @@ async function doAppend(
   const sync = await syncSpecs(dir, { bugIds, afterCommit, fetched, deadline });
   if (!sync.ok) warnings.push(`sync: ${sync.error}`);
   if (sync.reconciled?.rewrote) noteReconciled(sync.reconciled, warnings);
-  if (basis && !(await planStands(dir, basis)))
+  if (basis !== undefined && !(basis && (await planStands(dir, basis))))
     return { events: [], moved: true, pushed: false, attempts: 0, warnings, refused: [] };
 
   const current = readAllEvents(dir);
@@ -1149,10 +1149,8 @@ async function doAppend(
   let touched = new Set();
   for (const input of events) {
     const ev = structuredClone(input);
-    if (
-      touched.size &&
-      (!ev.item || touched.has(null) || idsIn(ev).some((id) => touched.has(id)))
-    ) {
+    const ids = ev.item ? idsIn(ev) : [null]; // null: no item, so anything
+    if (touched.has(null) || ids.some((id) => (id ? touched.has(id) : touched.size))) {
       state = fold([...current, ...accepted]);
       touched = new Set();
     }
@@ -1164,7 +1162,7 @@ async function doAppend(
       continue;
     }
     accepted.push(ev);
-    for (const id of ev.item ? idsIn(ev) : [null]) touched.add(id); // null: no item, so anything
+    for (const id of ids) touched.add(id);
   }
   if (errors.length) throw new RefusedError(errors);
 

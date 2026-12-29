@@ -601,14 +601,6 @@ test("event link prints the title and refuses a PR that shares no word with it",
     assert.equal((await rf("event", "link", id, "--pr", "8", "--force")).code, 0);
     assert.deepEqual(await links(), [7, 8]);
 
-    // W-3585: --part marks the PR as one part of the item; it needs a PR to mark
-    assert.equal((await rf("event", "link", id, "--pr", "7", "--part")).code, 0);
-    const shown = JSON.parse((await rf("item", "show", id, "--json")).stdout);
-    assert.deepEqual([shown.links.prs, shown.partPrs], [[7, 8], [7]]);
-    const noPr = await rf("event", "link", id, "--branch", "fix/x", "--part");
-    assert.equal(noPr.code, 1);
-    assert.match(noPr.stderr, /part needs prs/);
-
     const unread = await rf("event", "link", id, "--pr", "9");
     assert.equal(unread.code, 0, unread.stderr);
     assert.match(unread.stderr, /could not read PR #9/);

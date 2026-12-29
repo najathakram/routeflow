@@ -669,7 +669,9 @@ test(
       const beat = mk("heartbeat", null, { session: "s1", lastActiveAt: "2026-10-19T11:00:00Z" });
       await appendEvents([beat], { dir: r.dir, home: r.home });
       const planned = mk("item.new", "W-1", { title: "Acme", type: "bug" });
-      const write = (ev) => appendEvents([ev], { dir: r.dir, home: r.home, basis });
+      const write = (ev, from = basis) =>
+        appendEvents([ev], { dir: r.dir, home: r.home, basis: from });
+      assert.equal((await write(planned, "")).moved, true, "git could not say where it was read");
       assert.equal((await write(planned)).events.length, 1);
       const late = await write(mk("item.new", "W-2", { title: "Acme 2", type: "bug" }));
       assert.deepEqual([late.moved, late.events], [true, []], "W-1 is news: nothing written");

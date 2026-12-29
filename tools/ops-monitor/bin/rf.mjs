@@ -95,7 +95,6 @@ const BOOLEAN_FLAGS = new Set([
   "dry",
   "apply",
   "catch-up",
-  "part",
   "open",
   "help",
   "no-sync",
@@ -139,7 +138,6 @@ const USAGE = `usage: rf <command> [args]
         [--summary S] [--question Q] [--answer A] [--recommended R] [--text T] [--pr N]...
         [--branch B]... [--url U]... [--sha S] [--repo O/R] [--action A] [--number N]
         link refuses an unknown item, or a PR whose title shares no word with the item's: [--force]
-        link --part: the PR is one part of the item, so its merge alone never makes the item live
   claim <id> [--lane L] [--branch B] [--steal]     release <id> [--lane L]
   status <id> <status> [--note T]                  block <id> --by X [--unblocker Y]   unblock <id>
   comment <id> "<text>" [--to lane|member,...] [--reply-to <eventId>]   talk on the item (the only channel)
@@ -455,7 +453,6 @@ function buildEventData(kind, flags) {
         prs: flags.pr?.map((n) => num(n, "pr")),
         branches: flags.branch,
         urls: flags.url,
-        part: flags.part ? true : undefined,
       });
     case "push":
       return drop({
@@ -1117,7 +1114,7 @@ export async function cmdAutoStatus(flags, env, { poll } = {}) {
   if (res.dry) {
     const lines = res.planned.map((e) =>
       e.kind === "link"
-        ? `  ${e.item} linked to #${e.data.prs[0]}${e.data.part ? " as a part" : ""}`
+        ? `  ${e.item} linked to #${e.data.prs[0]}`
         : `  ${e.item} -> ${e.data.status} (${e.data.note})`,
     );
     const more = res.capped ? `, ${res.capped} more past the cap` : "";

@@ -101,17 +101,34 @@ test("status-behind-merge: warn within 24h, error after, exact id and suggestion
 const ago = (ms) => new Date(NOW - ms).toISOString();
 const mergedPr = (number, ms) => ({ number, branch: "b", mergedAt: ago(ms), base: "master" });
 
-test("W-3585 status-behind-merge: an open child silences it; a part asks for the next one, never as an error", () => {
-  const links = { prs: ["3467"], branches: [], urls: [] };
-  const merged = [{ number: 3467, branch: "feat/x", mergedAt: ago(30 * HOUR), base: "master" }];
-  const alarm = (...items) =>
-    find(run({ state: mkState(items), prs: { open: [], merged } }), "status-behind-merge:525");
-  const child = item("526", { parent: "525", status: "planned" });
-  assert.equal(alarm(item("525", { links }), child), undefined);
-  assert.equal(alarm(item("525", { links }), { ...child, status: "live" }).severity, "error");
-  const part = alarm(item("525", { links, partPrs: [3467] }));
-  assert.equal(part.severity, "warn");
-  assert.match(part.suggest, /next part, or rf status 525 live/);
+test("W-3585 merged-not-live: 24 h at shipping after the last merge asks, also for a parent whose child nobody started", () => {
+  const links = { prs: [3467], branches: [], urls: [] };
+  const at = (h, over = {}) =>
+    item("525", {
+      status: "shipping",
+      links,
+      history: [{ ts: NOW - h * HOUR, kind: "status", actor: "auto-status", status: "shipping" }],
+      ...over,
+    });
+  const alarm = (items, prs = {}) =>
+    find(
+      run({ state: mkState(items), prs: { open: [], merged: [], ...prs } }),
+      "merged-not-live:525",
+    );
+  const a = alarm([at(25)]); // its PR is long out of the polled window
+  assert.match(a.message, /merged, not said live: #3467, at shipping for 25h$/);
+  assert.match(a.suggest, /rf status 525 live/);
+  assert.equal(alarm([at(23)]), undefined);
+  assert.equal(alarm([at(25)], { merged: [mergedPr(3467, 2 * HOUR)] }), undefined, "merged since");
+  assert.equal(
+    alarm([at(25)], { open: [{ number: 3467, branch: "b" }] }),
+    undefined,
+    "one is open",
+  );
+  assert.equal(alarm([at(25, { status: "live" })]), undefined);
+  const child = (status) => item("526", { parent: "525", status });
+  assert.match(alarm([at(25), child("planned")]).message, /open child: 526/);
+  assert.equal(alarm([at(25), child("building")]), undefined);
 });
 
 test("status-behind-merge: 2h grace, ready/shipping never fire, open sibling PR silences", () => {
