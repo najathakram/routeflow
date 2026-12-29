@@ -142,10 +142,11 @@ export function handBackLine(tender: InlineRefundTender, amount: string): string
 }
 
 /** Where a store-credit return's money lands, which decides how far the sentence can go:
- *  - "nextOrder": the settled counter sale (no order of its own waits on the credit).
+ *  - "thisSale" / "chosenSale": the return window, opened on a sale or with its sale picked. The credit pays that sale first,
+ *    and the page can't know what is open on it at the save (W-3430), so no figure is named.
  *  - "thisOrder": order create/edit, where the credit is held for the carrying order first.
- *  - "account": the Returns page, which also asks which order the credit applies to. */
-export type CreditContext = "nextOrder" | "thisOrder" | "account";
+ *  - "account": no sale named (the credit memo form). */
+export type CreditContext = "thisSale" | "chosenSale" | "thisOrder" | "account";
 
 /** W-712: what the money does, in the cashier's words (the quote-step note under the Total). */
 export function creditOutcomeLine(
@@ -154,15 +155,16 @@ export function creditOutcomeLine(
   customerName?: string,
 ): string {
   const who = customerName?.trim() || "the customer";
+  if (context === "thisSale" || context === "chosenSale")
+    return `${amount} credit for ${who}. It first pays what is still open on ${context === "thisSale" ? "this sale" : "the sale you chose"} and no payment covers yet, and the rest stays as store credit.`;
   const base = `${amount} is given as store credit for ${who}`;
-  if (context === "nextOrder") return `${base}, to use on the next order.`;
   if (context === "thisOrder") return `${base} and goes toward this order when you save.`;
   return `${base}.`;
 }
 export const NO_CREDIT_MEMO_SAVED = "Return saved. No credit memo.";
 /** W-712: the confirm button names the action and the amount. */
 export function takeBackCreditLabel(amount: string): string {
-  return `Take back items and give ${amount} store credit`;
+  return `Take back items and give ${amount} credit`;
 }
 export function takeBackRefundLabel(amount: string): string {
   return `Take back items and refund ${amount}`;

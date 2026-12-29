@@ -13,8 +13,10 @@ import type {
   InlineReturnQuoteResponse,
   InlineReturnRecord,
   InlineReturnRefundResponse,
+  OlderInvoiceNow,
   QuoteInlineReturnRequest,
   RefundInlineReturnRequest,
+  ReturnCashLeft,
 } from "@routeflow/types";
 
 export type {
@@ -155,6 +157,7 @@ export interface StandardUndoPreview {
   creditRemoved: number;
   invoices: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
   stock: Array<{ productId: string; quantity: number }>;
+  cash?: ReturnCashLeft | null;
 }
 
 /** B1660 PR-2b: the STANDARD sheet's lines. A refusal arrives as a coded 409 (the sheet maps it to fixed copy). */
@@ -172,11 +175,32 @@ export function useUndoPreview(returnId: string, enabled: boolean) {
   });
 }
 
+/** W-3361: `cashInvoice` is the invoice that bills what was paid out of the return's credit. */
+export interface UndoSaid {
+  code?: unknown;
+  cashInvoice?: {
+    id: string;
+    invoiceNumber: string;
+    amount: number;
+    /** The older invoice that paid it, and what that one owes now. */
+    paidFrom?: OlderInvoiceNow;
+  } | null;
+}
+type UndoneReturn = InlineReturnRecord & UndoSaid;
+
+/** What the sheet showed, and the older invoice when the person chose it. */
+export interface UndoRequest {
+  expectedCash?: number;
+  olderInvoiceId?: string;
+  olderOwes?: number;
+}
+
 /** B1660 PR-1: undo a return; the server re-decides under its locks, a success refreshes all it touched. */
 export function useUndoReturn() {
   const qc = useQueryClient();
-  return useMutation<InlineReturnRecord, Error, { id: string; kind: UndoKind }>({
-    mutationFn: (ret) => apiClient.post(undoReturnUrl(ret), {}).then((r) => r.data),
+  return useMutation<UndoneReturn, Error, { id: string; kind: UndoKind } & UndoRequest>({
+    mutationFn: ({ id, kind, ...shown }) =>
+      apiClient.post(undoReturnUrl({ id, kind }), shown).then((r) => r.data),
     // the sheet shows fixed copy by code; the global toast would stack a second message on top of it
     meta: { localErrorToast: true },
     // Smooth-it 3: the call's own onSuccess (close the sheet, toast) runs only after the refetches settle, so the toast

@@ -80,11 +80,7 @@ const UNAUDITED: Record<string, [number, string]> = {
     1,
     "advancePayment.updateMany: connect charge review",
   ],
-  "src/returns/inline-returns.service.ts": [
-    3,
-    "orderCreditNote.create/deleteMany: inline return link; applyStockMovements (~:2126) restocks the return",
-  ],
-  "src/returns/return-undo.ts": [1, "orderCreditNote.deleteMany: return undo link"],
+  // W-3361: both return undo doors left it: they reach the audit wrapper of a paid-out credit (refund.moved)
   "src/inventory/stock-movements.ts": [
     1,
     "applyStockMovements itself: the shared stock-movement writer (createManyAndReturn)",

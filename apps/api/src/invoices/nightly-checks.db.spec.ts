@@ -2,7 +2,7 @@
  * W-3300 (decision 2026-12-28), real Postgres: the nightly questions against sales made, edited, returned, voided and merged
  * by the real services. A planted fault is named, and `findAllOutOfStepOrders` as the job called it before stays silent on it.
  * Every road a person can take stays silent, with the invoice-led switch on and off. The stock question answers the
- * same ids as the script query it comes from. Runs only under `npm run local:test:db`.
+ * same ids as the script query it comes from, and so do the four money questions. Runs only under `npm run local:test:db`.
  */
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({ getOrGenerate: jest.fn() })),
@@ -11,16 +11,28 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
+import { spawnSync } from "child_process";
+import { Logger } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { readFileSync } from "fs";
 import path from "path";
-import { describeDb } from "../common/testing/db-spec";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { IdempotencyService } from "../common/idempotency.service";
+import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { CustomersService } from "../customers/customers.service";
+import { NumberingService } from "../import/numbering.service";
+import { recordRefund } from "../refunds/refund-writer";
+import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { ReturnsService } from "../returns/returns.service";
 import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
 import { InvoiceSaleVoider } from "./correction/void-sale";
+import { statusFromPayments } from "./invoice-status";
 import { nightlyFindings } from "./nightly-checks";
 import { findAllOutOfStepOrders } from "./out-of-step-finder";
+import { markOverdueForTenant } from "./overdue-sweep.service";
 
 const ROOT = path.resolve(__dirname, "../../../..");
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -595,4 +607,265 @@ describeDb("W-3300: the nightly questions", () => {
     expect(await a.codes()).toEqual([`STOCK_DRIFT ${a.A}`]);
     expect(await b.codes()).toEqual([]);
   });
+
+  /** The four money questions as scripts/data-integrity-report.mjs asks them: the ids it names, by its own names. */
+  const script = (s: Shop) => {
+    const res = spawnSync(
+      "node",
+      [path.join(ROOT, "scripts", "data-integrity-report.mjs"), "--tenant", s.slug, "--verbose"],
+      {
+        env: { ...process.env, DATABASE_URL: requireLocalDatabaseUrl() },
+        encoding: "utf8",
+        timeout: 120_000,
+      },
+    );
+    expect([0, 1]).toContain(res.status); // 1: critical rows found; 2: it did not run
+    const blocks = (res.stdout.split("--- VERBOSE")[1] ?? "").split(/\n(?=\[\w+\] )/);
+    return (id: string) =>
+      [
+        "invoice-paid-with-balance",
+        "invoice-unpaid-with-payments",
+        "creditnote-used-drift",
+        "advance-balance-drift",
+      ].filter((name) => blocks.find((b) => b.includes(`] ${name} (`))?.includes(id));
+  };
+
+  it("the four money questions name the planted record, as the integrity script does, and no clean one", async () => {
+    const s = await shop();
+    const { p, tenantId, customerId } = s;
+    const sent = async (status: string, amount: number, more = {}) => {
+      const { id } = await s.inv(await s.sell([{ productId: s.A, qty: 4 }]));
+      await p.invoice.update({ where: { id }, data: { status } });
+      const row = { tenantId, invoiceId: id, amount, method: "CASH", status: "PAID", ...more };
+      await p.invoicePayment.create({ data: row });
+      return id as string;
+    };
+    const wallet = { tenantId, customerId, amount: 20 };
+    const memo = async (amountUsed: number): Promise<string> =>
+      (
+        await p.creditNote.create({
+          data: { ...wallet, creditNoteNumber: `CM-${RUN}-${++seq}`, amountUsed },
+        })
+      ).id;
+    const advance = async (balance: number, reference?: string): Promise<string> =>
+      (
+        await p.advancePayment.create({
+          data: { ...wallet, balance, method: "CASH", ...(reference ? { reference } : {}) },
+        })
+      ).id;
+    const paidShort = await sent("PAID", 10);
+    const unpaid = await sent("SENT", 5);
+    const badMemo = await memo(5);
+    const badAdvance = await advance(15);
+    const marked = await advance(15, "typed:REVERSED"); // a mark on money still there hides nothing
+    const goodMemo = await memo(5);
+    const goodAdvance = await advance(15);
+    const overpaid = statusFromPayments(50, 43.2, null, "SENT", null, "NOT_PAID");
+    expect(overpaid).toBe("SENT"); // on purpose: nothing is owed
+    const clean = [
+      await sent("PAID", 43.2),
+      await sent(overpaid, 50),
+      await sent("PARTIAL", 5, { method: "CREDIT_NOTE", creditNoteId: goodMemo }),
+      await sent("PARTIAL", 5, { method: "ADVANCE", advancePaymentId: goodAdvance }),
+      goodMemo,
+      goodAdvance,
+    ];
+    expect(await s.before()).toEqual([]);
+    expect(await s.codes()).toEqual(
+      [
+        `ADVANCE_BALANCE ${badAdvance}`,
+        `ADVANCE_BALANCE ${marked}`,
+        `CREDIT_USE ${badMemo}`,
+        `PAID_WITH_BALANCE ${paidShort}`,
+        `UNPAID_WITH_PAYMENTS ${unpaid}`,
+      ].sort(),
+    );
+    const named = script(s);
+    expect(named(paidShort)).toEqual(["invoice-paid-with-balance"]);
+    expect(named(unpaid)).toEqual(["invoice-unpaid-with-payments"]);
+    expect(named(badMemo)).toEqual(["creditnote-used-drift"]);
+    expect(named(badAdvance)).toEqual(["advance-balance-drift"]);
+    expect(named(marked)).toEqual(["advance-balance-drift"]);
+    expect(clean.flatMap(named)).toEqual([]);
+  }, 180_000);
+
+  /** The money steps a person can take, by the real services, on two sent invoices of 43.20. */
+  const money = async (road: string) => {
+    const s = await shop();
+    const { p, tenantId, customerId, principal, inT } = s;
+    const memos = new CreditNotesService(
+      h.prisma,
+      h.module.get(RouteFlowGateway),
+      h.module.get(RegulatedLedgerService),
+      h.module.get(CommissionEngineService),
+      h.module.get(NumberingService),
+    );
+    const commissions = h.module.get(CommissionEngineService);
+    const wallet = Object.assign(Object.create(CustomersService.prototype), {
+      prisma: h.prisma,
+      commissionEngine: commissions,
+      logger: new Logger("w3300"),
+    }) as CustomersService;
+    const o = await s.sell([{ productId: s.A, qty: 4 }]);
+    const o2 = await s.sell([{ productId: s.A, qty: 4 }]);
+    const [one, two]: string[] = [(await s.inv(o)).id, (await s.inv(o2)).id];
+    if (!road.startsWith("draft")) await steps.send(s, o);
+    await steps.send(s, o2);
+    const where = { tenantId };
+    const pay = (amount: number, method = "CASH") =>
+      inT(() =>
+        h.invoicesService.recordStandalonePayment(
+          {
+            customerId,
+            totalAmount: amount,
+            method,
+            status: "PAID",
+            ...(method === "CHECK" ? { checkNumber: `7${++seq}` } : {}),
+            allocations: [{ invoiceId: one, amount: Math.min(amount, 43.2), seenBalance: 43.2 }],
+            scopeInvoiceIds: [one],
+          } as any,
+          {
+            by: TEST_RECORDER,
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+            handSplit: { principal },
+          },
+        ),
+      );
+    const payment = (more: object) => p.invoicePayment.findFirst({ where: { ...where, ...more } });
+    const advance = () => p.advancePayment.findFirst({ where });
+    const memo = () => p.creditNote.findFirst({ where });
+    const undo = async (more: object) => {
+      const { id, invoiceId } = await payment(more);
+      await inT(() => h.invoicesService.voidPayment(invoiceId, id, principal));
+    };
+    const refund = async (sourceKind: "ADVANCE" | "CREDIT_NOTE", threshold: number) => {
+      const sourceId = (await (sourceKind === "ADVANCE" ? advance() : memo())).id;
+      await inT(() =>
+        recordRefund(h.prisma, {
+          tenantId,
+          customerId,
+          sourceKind,
+          sourceId,
+          amount: 3,
+          tender: "CASH",
+          reason: "asked for it",
+          registerKey: null,
+          idempotencyKey: randomUUID(),
+          requestedById: principal.sub,
+          threshold,
+          selfApprove: false,
+        }),
+      );
+    };
+    const acts: Record<string, () => Promise<unknown>> = {
+      draft: async () => undefined, // the first invoice isn't sent yet
+      send: () => steps.send(s, o),
+      cheaper: () => s.save(o, { unitPrice: 8 }),
+      orderCheaper: () => steps.orderPagePrice(s, o),
+      part: () => pay(20),
+      full: () => pay(43.2),
+      over: () => pay(60),
+      overCheck: () => pay(60, "CHECK"),
+      cut: () => s.save(o, { qty: 3 }, "CAME_BACK"),
+      raise: () => s.save(o, { qty: 8 }),
+      undoCash: () => undo({ method: "CASH" }),
+      bounce: async () => {
+        const { id } = await payment({ method: "CHECK" });
+        await inT(() =>
+          h.invoicesService.setCheckStatus(
+            one,
+            id,
+            { status: "BOUNCED", nsfFeeAmount: 25 } as any,
+            principal,
+          ),
+        );
+      },
+      useAdvance: async () => {
+        const { id } = await advance();
+        await inT(() =>
+          wallet.applyAdvancePaymentToInvoice(id, { invoiceId: two }, customerId, TEST_RECORDER),
+        );
+      },
+      undoAdvance: () => undo({ method: "ADVANCE" }),
+      refundAdvance: () => refund("ADVANCE", 100),
+      askRefund: () => refund("ADVANCE", 0),
+      memo: () =>
+        inT(() => memos.create({ customerId, amount: 10, reason: "goodwill" }, {} as any)),
+      useMemo: async () => {
+        const { id } = await memo();
+        await inT(() => memos.applyToInvoice(id, two, TEST_RECORDER, 6));
+      },
+      takeMemoBack: async () => {
+        const { id } = await memo();
+        await inT(() => memos.unapplyFromInvoice(id, two, principal.sub));
+      },
+      refundMemo: () => refund("CREDIT_NOTE", 100),
+      voidMemo: async () => {
+        const { id } = await memo();
+        await inT(() => memos.voidWithReversal(id, principal.sub, "x"));
+      },
+      voidTwo: () =>
+        inT(() => h.invoicesService.voidInvoice(two, principal, { reason: "x" } as any)),
+      sweep: async () => {
+        await p.invoice.updateMany({ where, data: { dueDate: new Date("2026-01-01") } });
+        await inT(() => markOverdueForTenant(h.prisma, tenantId, new Date()));
+      },
+    };
+    expect(await s.codes()).toEqual([]);
+    const invoices = h.invoicesService as any;
+    const standIn = invoices.creditNotes;
+    invoices.creditNotes = memos; // the real one, for these steps only
+    try {
+      for (const act of road.split(",")) await acts[act]();
+    } finally {
+      invoices.creditNotes = standIn;
+    }
+    const status = async (id: string) => (await p.invoice.findUnique({ where: { id } })).status;
+    const asked = ["PAID_WITH_BALANCE", "UNPAID_WITH_PAYMENTS", "CREDIT_USE", "ADVANCE_BALANCE"];
+    const rung = (await s.codes()).filter((c) => asked.includes(c.split(" ")[0]));
+    return { s, rung, statuses: [await status(one), await status(two)], advance: await advance() };
+  };
+
+  // each step ends in a state the four questions read: [road, the first invoice's status, the second's]
+  it.each([
+    ["part", "PARTIAL", "SENT"],
+    ["part,sweep", "PARTIAL", "OVERDUE"],
+    ["full", "PAID", "SENT"],
+    ["full,undoCash", "SENT", "SENT"],
+    ["over", "PAID", "SENT"],
+    ["over,useAdvance", "PAID", "PARTIAL"],
+    ["over,useAdvance,undoAdvance", "PAID", "SENT"],
+    ["over,refundAdvance", "PAID", "SENT"],
+    ["over,askRefund", "PAID", "SENT"],
+    ["full,raise", "PARTIAL", "SENT"],
+    ["full,cut", "PAID", "SENT"], // what is over is kept as credit
+    ["draft,full,cheaper,send", "PAID", "SENT"],
+    ["draft,full,orderCheaper,send", "PAID", "SENT"],
+    ["memo", "SENT", "SENT"],
+    ["memo,useMemo", "SENT", "PARTIAL"],
+    ["memo,useMemo,takeMemoBack", "SENT", "SENT"],
+    ["memo,useMemo,refundMemo", "SENT", "PARTIAL"],
+    ["memo,useMemo,voidMemo", "SENT", "SENT"],
+    ["memo,useMemo,voidTwo", "SENT", "VOID"],
+  ])(
+    "money taken the ordinary way is silent: %s",
+    async (road, first, second) => {
+      const { rung, statuses } = await money(road);
+      expect([rung, statuses]).toEqual([[], [first, second]]);
+    },
+    120_000,
+  );
+
+  it.each(["overCheck,bounce", "overCheck,useAdvance,bounce"])(
+    "a returned check whose kept credit was reversed is silent: %s",
+    async (road) => {
+      const w = await money(road);
+      expect(w.rung).toEqual([]);
+      expect([Number(w.advance.amount) > 0, Number(w.advance.balance)]).toEqual([true, 0]);
+      expect(w.advance.reference).toMatch(/:REVERSED$/);
+      expect(script(w.s)(w.advance.id)).toEqual([]);
+    },
+    180_000,
+  );
 });
