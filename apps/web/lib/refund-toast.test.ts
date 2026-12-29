@@ -40,6 +40,22 @@ describe("refundSuccessToast (B959)", () => {
     });
   });
 
+  describe("W-3198: less cash than the refund", () => {
+    const res = { creditNoteId: "cn-1", refundAmount: 26.91 };
+
+    it("names both parts", () => {
+      const t = refundSuccessToast("EXTERNAL_REFUND", { ...res, cashPaid: 16.13 });
+      expect(t.title).toBe("Refund recorded: $16.13 in cash, $10.78 as credit");
+      expect(t.description).toBe("A credit memo was issued to the customer.");
+    });
+
+    it("the cash could not be recorded: all of it is store credit, and no cash is handed over", () => {
+      const t = refundSuccessToast("EXTERNAL_REFUND", { ...res, cashPaid: 0 });
+      expect(t.title).toBe("Credit issued: $26.91");
+      expect(t.description).toMatch(/^No cash was recorded, so don't hand any over\./);
+    });
+  });
+
   describe("B1458 (SA-C W-1447 §A): nothing refunded", () => {
     const never = [
       {
@@ -111,6 +127,25 @@ describe("refundSuccessToast (B959)", () => {
   });
 });
 
+describe("refundSuccessToast: the title names what was saved (W-3198)", () => {
+  it.each([
+    ["CASH", 24.68, "Refund recorded: $24.68 in cash"],
+    ["CARD", 5.2, "Refund recorded: $5.20 by card"],
+    ["CHECK", 5.2, "Refund recorded: $5.20 by check"],
+    [null, 5.2, "Refund recorded: $5.20"],
+  ] as const)("%s", (refundTender, refundAmount, title) => {
+    const res = { refundAmount: refundAmount as any, refundTender };
+    expect(refundSuccessToast("EXTERNAL_REFUND", res).title).toBe(title);
+  });
+
+  it.each(["CREDIT_NOTE", "EXTERNAL_REFUND"] as const)("%s closed at 0.00", (method) => {
+    expect(refundSuccessToast(method, { creditNoteId: null, refundAmount: 0 as any })).toEqual({
+      title: "Nothing to refund",
+      description: "The return is closed at $0.00.",
+    });
+  });
+});
+
 describe("refundSuccessToast: where the store credit went (SA-1553 r1, SA-C's words)", () => {
   it("all applied: names the invoice and what it now owes", () => {
     expect(
@@ -120,7 +155,7 @@ describe("refundSuccessToast: where the store credit went (SA-1553 r1, SA-C's wo
         creditApplied: { invoiceNumber: "INV-7", applied: 40, balanceDue: 60, kept: 0 },
       }),
     ).toEqual({
-      title: "Credit issued",
+      title: "Credit issued: $40.00",
       description: "Applied to invoice INV-7. It now owes $60.00.",
     });
   });
@@ -133,7 +168,7 @@ describe("refundSuccessToast: where the store credit went (SA-1553 r1, SA-C's wo
         creditApplied: { invoiceNumber: "INV-7", applied: 30, balanceDue: 0, kept: 10 },
       }),
     ).toEqual({
-      title: "Credit issued",
+      title: "Credit issued: $40.00",
       description: "$30.00 applied to invoice INV-7. $10.00 kept as credit.",
     });
   });
@@ -163,6 +198,9 @@ describe("refundSuccessToast: where the store credit went (SA-1553 r1, SA-C's wo
         refundAmount: 40 as any,
         creditApplied: null,
       }),
-    ).toEqual({ title: "Credit issued", description: "A credit memo was issued to the customer." });
+    ).toEqual({
+      title: "Credit issued: $40.00",
+      description: "A credit memo was issued to the customer.",
+    });
   });
 });

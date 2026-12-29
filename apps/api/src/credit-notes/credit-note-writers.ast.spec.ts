@@ -31,7 +31,7 @@ const CALLERS: Record<string, string[]> = {
   ],
   mintStandaloneInTx: [
     "returns/inline-returns.service.ts::InlineReturnsService.issueCreditInTx",
-    "returns/cash-left.ts::billCashLeftInTx", // W-3361: the paid-out part of an undone return's memo
+    "returns/cash-left.ts::takeCashOffInTx", // W-3361: the paid-out part of a memo an undo takes back
   ],
 };
 

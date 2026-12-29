@@ -133,7 +133,7 @@ const SITES: Site[] = [
     fn: "payFromOlderInvoiceInTx",
     gate: "EXEMPT",
     why: "W-3361: money that already sits on the older invoice pays the invoice for paid-out credit; nothing new is collected, and a refusal here would stop an undo.",
-    caller: "billCashLeftInTx (the two undo doors, signed-in office staff only)",
+    caller: "writeCashBillInTx (the two undo doors, signed-in office staff only)",
   },
   {
     file: "invoices/standalone-payment-writer.ts",

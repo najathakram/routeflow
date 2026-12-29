@@ -461,6 +461,131 @@ describe("refund flow", () => {
     expect(captureMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("W-3198: the refusal says how much cash is left: the split shows, and the next press saves it", async () => {
+    const err = apiErr(409, "REFUND_EXCEEDS_CASH_PAID");
+    refundReturn.mockRejectedValueOnce({
+      response: { ...err.response, data: { ...err.response.data, cashLeft: 2.4 } },
+    });
+    storeCreditInstead.mockResolvedValueOnce({
+      id: "ret-1",
+      status: "REFUNDED",
+      refundMethod: "CREDIT_NOTE",
+      refundAmount: "12.4",
+      creditNoteId: "cn-1",
+      cashPaid: 2.4,
+    });
+    const { onRecorded } = await refundFlow(quote({ paidMethods: ["CASH"] }));
+    fireEvent.click(confirmBtn(/^take back items and refund/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+    captureOk();
+    await findLine(REFUND_COPY.exceedsCash);
+    expect(screen.getByText("$2.40 in cash, $10.00 as credit")).toBeInTheDocument();
+    const select = screen.getByLabelText("Refund by");
+    fireEvent.change(select, { target: { value: "CARD" } });
+    expect(screen.queryByText(/as credit/)).toBeNull();
+    fireEvent.change(select, { target: { value: "CASH" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry refund" }));
+    await waitFor(() => expect(storeCreditInstead).toHaveBeenCalledWith("ret-1", 2.4));
+    expect(refundReturn).toHaveBeenCalledTimes(1);
+    await screen.findByText(
+      "Refunded $2.40 in cash, $10.00 as credit. Hand $2.40 back to the customer.",
+    );
+    expect(onRecorded).toHaveBeenCalledWith(
+      expect.objectContaining({ creditNoteId: "cn-1" }),
+      expect.objectContaining({ resolution: "REFUND", amount: 12.4, cashPaid: 2.4 }),
+    );
+  });
+
+  describe("W-3198: less cash is left than the refund, and the quote says so", () => {
+    const mixed = {
+      ...RECORD,
+      refundMethod: "CREDIT_NOTE",
+      refundAmount: "12.4",
+      creditNoteId: "cn-1",
+      cashPaid: 2.4,
+    };
+    const short = (cashLeft: number, extra: Partial<RefundQuote> = {}) =>
+      quote({ paidMethods: ["CASH", "CHECK"], cashLeft, ...extra });
+    const press = async () => {
+      fireEvent.click(confirmBtn(/^take back items and refund/i));
+      await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+      captureOk();
+    };
+    const refundBy = () => screen.getByLabelText<HTMLSelectElement>("Refund by");
+    const saysMixed = () =>
+      screen.findByText(
+        "Refunded $2.40 in cash, $10.00 as credit. Hand $2.40 back to the customer.",
+      );
+
+    it("some left: the split is announced before the press, and one press saves it", async () => {
+      storeCreditInstead.mockResolvedValueOnce(mixed);
+      await refundFlow(short(2.4));
+      expect(refundBy().value).toBe("CASH");
+      expect(screen.getByRole("status")).toHaveTextContent("$2.40 in cash, $10.00 as credit");
+      expect(screen.queryByText(/^Hand/)).toBeNull();
+      await press();
+      await saysMixed();
+      expect(storeCreditInstead).toHaveBeenCalledWith("ret-1", 2.4);
+      expect(refundReturn).not.toHaveBeenCalled();
+    });
+
+    it("none left: Cash isn't offered, the window says why, and one press by check saves it", async () => {
+      refundReturn.mockResolvedValueOnce({ ...RECORD, refundTender: "CHECK" });
+      await refundFlow(short(0));
+      expect(refundBy().value).toBe("CHECK");
+      expect(screen.queryByRole("option", { name: "Cash" })).toBeNull();
+      expect(
+        screen.getByText(
+          "This sale has $0.00 of its cash left, so the $12.40 can't go back in cash.",
+        ),
+      ).toBeInTheDocument();
+      await press();
+      await waitFor(() =>
+        expect(refundReturn).toHaveBeenCalledWith("ret-1", {
+          tender: "CHECK",
+          expectedAmount: 12.4,
+        }),
+      );
+    });
+
+    it("a walk-in with too little left: no Cash and no store credit", async () => {
+      await toQuote(short(2.4, { customerIsWalkIn: true }));
+      expect(refundBy().value).toBe("CHECK");
+      expect(screen.queryByRole("option", { name: "Cash" })).toBeNull();
+      expect(
+        screen.getByText(/\$2\.40 of its cash left, so the \$12\.40 can't go back in cash/),
+      ).toBeInTheDocument();
+    });
+
+    it("somebody else took the last cash meanwhile: Cash goes, and nothing says to hand it back", async () => {
+      const err = apiErr(409, "REFUND_EXCEEDS_CASH_PAID");
+      refundReturn.mockRejectedValueOnce({
+        response: { ...err.response, data: { ...err.response.data, cashLeft: 0 } },
+      });
+      await refundFlow(quote({ paidMethods: ["CASH", "CREDIT_CARD"] }));
+      await press();
+      await findLine(REFUND_COPY.exceedsCash);
+      expect(refundBy().value).toBe("CARD");
+      expect(screen.queryByRole("option", { name: "Cash" })).toBeNull();
+      expect(screen.queryByText(/^Hand/)).toBeNull();
+    });
+
+    it.each(["Retry refund", "Give store credit instead"])(
+      "the answer to the split is lost: %s names the cash that was given",
+      async (button) => {
+        storeCreditInstead.mockRejectedValueOnce(new Error("Network Error"));
+        storeCreditInstead.mockResolvedValueOnce(mixed);
+        await refundFlow(short(2.4));
+        await press();
+        await findLine(REFUND_COPY.failed);
+        expect(screen.queryByText(/^Hand/)).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: button }));
+        await saysMixed();
+        expect(refundReturn).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   it("SA-750r3: a refund dated inside a closed day gets its own fixed copy; Retry is not offered, store credit is", async () => {
     refundReturn.mockRejectedValueOnce(apiErr(409, "COUNTER_SALE_DAY_CLOSED"));
     const { onRecorded } = await refundFlow();
@@ -803,7 +928,7 @@ describe("refund flow", () => {
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     captureOk();
     fireEvent.click(await screen.findByRole("button", { name: "Give store credit instead" }));
-    await waitFor(() => expect(storeCreditInstead).toHaveBeenCalledWith("ret-1"));
+    await waitFor(() => expect(storeCreditInstead).toHaveBeenCalledWith("ret-1", undefined));
     await waitFor(() =>
       expect(onRecorded).toHaveBeenCalledWith(expect.anything(), {
         resolution: "STORE_CREDIT",

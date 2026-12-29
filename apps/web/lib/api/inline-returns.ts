@@ -13,10 +13,10 @@ import type {
   InlineReturnQuoteResponse,
   InlineReturnRecord,
   InlineReturnRefundResponse,
+  InlineUndoPreview,
   OlderInvoiceNow,
   QuoteInlineReturnRequest,
   RefundInlineReturnRequest,
-  ReturnCashLeft,
 } from "@routeflow/types";
 
 export type {
@@ -134,10 +134,10 @@ export function refundReturn(
 /**
  * SA-727b: POST /returns/inline/:id/store-credit — a saved REFUND-intent return whose refund is still
  * pending is credited instead (mints the credit note). Replay-safe; 409 RETURN_ALREADY_RESOLVED when
- * the return was already refunded or credited.
+ * the return was already refunded or credited. W-3198: `cashShown` (the refund 409's `cashLeft`) of it is paid in cash.
  */
-export function storeCreditInstead(id: string): Promise<InlineReturnRecord> {
-  return apiClient.post(`/returns/inline/${id}/store-credit`, {}).then((r) => r.data);
+export function storeCreditInstead(id: string, cashShown?: number): Promise<InlineReturnRecord> {
+  return apiClient.post(`/returns/inline/${id}/store-credit`, { cashShown }).then((r) => r.data);
 }
 
 /** The kinds the undo takes: INLINE (PR-1) and a STANDARD return refunded to credit (PR-2a/2b). */
@@ -149,24 +149,26 @@ export function undoReturnUrl(ret: { id: string; kind: UndoKind }): string {
   return ret.kind === "STANDARD" ? `/returns/${id}/undo` : `/returns/inline/${id}/cancel`;
 }
 
-/** What `GET /returns/:id/undo-preview` says a STANDARD undo takes back (the same plan the undo writes; the web adds nothing). */
-export interface StandardUndoPreview {
+/**
+ * What `GET /returns/:id/undo-preview` says a STANDARD undo takes back (the same plan the undo writes; the web adds nothing).
+ * An INLINE return's own route sends the `InlineUndoPreview` part alone.
+ */
+export interface StandardUndoPreview extends Partial<InlineUndoPreview> {
   returnId: string;
   creditNoteId: string;
   creditNoteNumber: string;
   creditRemoved: number;
   invoices: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
   stock: Array<{ productId: string; quantity: number }>;
-  cash?: ReturnCashLeft | null;
 }
 
 /** B1660 PR-2b: the STANDARD sheet's lines. A refusal arrives as a coded 409 (the sheet maps it to fixed copy). */
-export function useUndoPreview(returnId: string, enabled: boolean) {
+export function useUndoPreview(returnId: string, enabled: boolean, kind: UndoKind) {
+  const path = `/returns/${kind === "INLINE" ? "inline/" : ""}${encodeURIComponent(returnId)}/undo-preview`;
   return useQuery<StandardUndoPreview>({
     // its own key, not under ["returns", id]: the undo refetches that prefix and a re-read after the undo would only refuse
     queryKey: ["undo-preview", returnId],
-    queryFn: () =>
-      apiClient.get(`/returns/${encodeURIComponent(returnId)}/undo-preview`).then((r) => r.data),
+    queryFn: () => apiClient.get(path).then((r) => r.data),
     enabled: enabled && !!returnId,
     retry: false,
     staleTime: 0,
@@ -178,6 +180,8 @@ export function useUndoPreview(returnId: string, enabled: boolean) {
 /** W-3361: `cashInvoice` is the invoice that bills what was paid out of the return's credit. */
 export interface UndoSaid {
   code?: unknown;
+  /** The written-off invoice behind a refusal. */
+  invoiceNumber?: string;
   cashInvoice?: {
     id: string;
     invoiceNumber: string;

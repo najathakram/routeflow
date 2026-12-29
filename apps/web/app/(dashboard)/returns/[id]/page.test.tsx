@@ -305,6 +305,25 @@ describe("ReturnDetailPage (#2406)", () => {
     expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
   });
 
+  it.each(["INLINE", "STANDARD"])(
+    "W-3198: %s given partly in cash: 'Undo this return' is there, as on its credit memo",
+    async (kind) => {
+      mockReturn = {
+        ...baseReturn,
+        kind,
+        status: "REFUNDED",
+        refundAmount: 20,
+        refundMethod: "CREDIT_NOTE",
+        creditNoteId: "cn-1",
+        creditNote: { id: "cn-1", creditNoteNumber: "CN-0001", amount: 20, status: "ISSUED" },
+        cashPaid: 5,
+      } as unknown as Return;
+      renderWithProviders(<ReturnDetailPage />);
+      expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+      expect(screen.queryByText(/paid back in cash, card or check/)).not.toBeInTheDocument();
+    },
+  );
+
   // SA 01:19Z: a $0.00 capture mints no memo and stays RECEIVED (issueCredit returns null): never billed, nothing to undo.
   it("INLINE closed at 0.00 with no memo: no 'Undo this return'", async () => {
     mockReturn = {

@@ -16,7 +16,16 @@ import { creditPaymentTargets, lockCreditNotes } from "../credit-notes/credit-no
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { withAfterCommit } from "../common/after-commit";
-import { alreadyUndone, billCashLeftInTx, previewCashLeft, shownCash } from "./cash-left";
+import {
+  alreadyUndone,
+  consumed,
+  openCashBillInTx,
+  othersOverCredited,
+  previewCashLeft,
+  shownCash,
+  takeCashOffInTx,
+  writeCashBillInTx,
+} from "./cash-left";
 import type { UndoReturnDto } from "./dto/undo-return.dto";
 import { ReturnsService } from "./returns.service";
 import { EXTERNAL_REFUND_METHOD } from "./inline-return-refund";
@@ -155,8 +164,8 @@ export class ReturnUndoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly returns: ReturnsService,
-    private readonly creditNotes: CreditNotesService,
-    private readonly gateway: RouteFlowGateway,
+    readonly creditNotes: CreditNotesService,
+    readonly gateway: RouteFlowGateway,
   ) {}
 
   async preview(id: string): Promise<ReturnUndoPlan & { cash: ReturnCashLeft | null }> {
@@ -223,13 +232,10 @@ export class ReturnUndoService {
       let amendedPeriod: FiledPeriod | null = moved.amendedPeriod;
       // Pulls back every live payment of this ONE memo and voids it; RETURN_CREDIT_CONSUMED if some use can't be traced.
       // W-3361: what was paid out of it moves off first and is billed.
-      const cashInvoice = await billCashLeftInTx(this.creditNotes, this.gateway, tx, after, {
-        ...fresh,
-        creditNoteId,
-        tenantId,
-        shown,
-        user,
-      });
+      const bill = await openCashBillInTx({ door: this, tx, after, tenantId, user, shown });
+      const ownCash = await takeCashOffInTx(bill, { ...fresh, creditNoteId });
+      if (ownCash && (await othersOverCredited(tx, creditNoteId))) throw consumed();
+      const cashInvoice = await writeCashBillInTx(bill);
       const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, creditNoteId);
       amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
       voidedNote = cancelledNote?.voided;

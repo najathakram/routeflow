@@ -20,7 +20,9 @@ import {
   PACK_LINE_SELECT,
   bookedOutByProduct,
   shelfGapByProduct,
+  shippedQtyOf,
   standardPackBases,
+  type OrderLineForPieces,
 } from "./returns-pieces.util";
 import { chargedByProductOf } from "./returns-returnable";
 import { isLive, noLiveLineProducts, type ProductPackBasis } from "./returns-restock-pieces";
@@ -60,6 +62,8 @@ export interface NeverBilledGap {
   gone: Set<string>;
   /** R-920 MINOR 1, in PIECES: what other live returns (STANDARD `qty x pack`, INLINE as stored) named on each order line. */
   priorOnLine: Map<string, number>;
+  /** W-3361, in PIECES: what was handed over and never billed (`plainGapOf`); no entry = the count isn't certain. */
+  plain?: Map<string, number>;
 }
 
 /** Pieces per line unit for a product on this order; null when the pack is not known (unknown or mixed). */
@@ -72,6 +76,49 @@ export function gapFactorOf(
   if (b) return null; // known to the order but unknown or mixed: never guess
   const s = gap.shelfFactor?.get(productId);
   return s && s > 0 ? s : null;
+}
+
+/** The pack of a product the order can't name: what the stock book took per delivered unit, when every bill row says the same. */
+function shelfPackOf(live: OrderLineForPieces[], rows: any[], booked: number): number | null {
+  const f = booked / live.reduce((n, l) => n + Number(l.deliveredQty ?? 0), 0);
+  const agreed =
+    rows.length > 0 && rows.every((it) => it.boxes == null && Number(it.unitsPerBox) === f);
+  return agreed && f >= 1 && live.every((l) => l.boxes == null) ? f : null;
+}
+
+/**
+ * W-3361: per product, the pieces handed over and never billed: handed over minus billed, never below 0. A product whose count isn't
+ * certain has no entry, so nothing is settled on it: no known pack, a bill that disagrees with the order's lines, or a stock book that
+ * disagrees with the delivered count.
+ */
+export function plainGapOf(
+  gap: Pick<NeverBilledGap, "packBases" | "shelfFactor">,
+  lines: readonly OrderLineForPieces[],
+  invoices: ReadonlyArray<{ status: string; items?: any[] | null }>,
+  bookedOut: ReadonlyMap<string, number>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const voided = invoices.length > 0 && invoices.every((inv) => inv.status === "VOID");
+  const billRows = invoices
+    .filter((inv) => !(CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status))
+    .flatMap((inv) => inv.items ?? []);
+  for (const [productId, booked] of bookedOut) {
+    const live = lines.filter((l) => l.productId === productId && l.status !== "CANCELLED");
+    const rows = billRows.filter((it) => it.productId === productId);
+    if (live.length === 0 || (rows.length === 0 && !voided)) continue;
+    const f = gapFactorOf(gap, productId) ?? shelfPackOf(live, rows, booked);
+    if (f == null || f > MAX_PIECE_PACK) continue;
+    const perQty = (it: any) =>
+      it.boxes != null ? 1 : it.unitsPerBox != null ? piecesPerQtyOf(it) : f;
+    if (rows.some((it) => it.boxes == null && perQty(it) !== f)) continue;
+    const billed = rows.reduce((n, it) => n + Number(it.qty ?? 0) * perQty(it), 0);
+    const ordered = live.reduce((n, l) => n + Number(l.qty ?? 0) * f, 0);
+    const handedOver = live.reduce((n, l) => n + shippedQtyOf(l) * f, 0);
+    if (!voided && r3(billed - ordered) !== 0) continue;
+    if (r3(booked - handedOver) !== 0) continue;
+    out.set(productId, r3(Math.max(0, handedOver - billed)));
+  }
+  return out;
 }
 
 /**
@@ -206,6 +253,7 @@ export async function readNeverBilledGap(
     gone: noLiveLineProducts((lines as any[]) ?? []),
     priorOnLine: new Map(),
   };
+  gap.plain = plainGapOf(gap, lines ?? [], invoices, bookedOut);
   // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
   // product adds nothing (a truck return of it is refused)
   for (const [productId, g] of shelfGapByProduct(lines, bookedOut, packBases))

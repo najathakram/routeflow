@@ -1,4 +1,5 @@
-import { IsBoolean, IsIn, IsOptional } from "class-validator";
+import { IsBoolean, IsIn, IsNumber, IsOptional } from "class-validator";
+import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { REFUND_TENDERS, type RefundTender } from "../inline-return-refund";
 
 export const REFUND_METHODS = ["CREDIT_NOTE", "EXTERNAL_REFUND"] as const;
@@ -21,6 +22,16 @@ export class ProcessRefundDto {
   @IsOptional()
   @IsIn(REFUND_TENDERS)
   tender?: RefundTender;
+
+  /** W-3198: what the page showed. Never the amount recorded; without it an older page gets the figure it did show. */
+  @IsOptionalNotNull()
+  @IsNumber()
+  amountShown?: number;
+
+  /** W-3198: less cash is left than `amountShown`: the cash the window offered. The rest is store credit, in the same press. */
+  @IsOptional()
+  @IsNumber()
+  cashShown?: number;
 
   /**
    * Deprecated and ignored. The endpoint never read a body, so the deployed web bundle sends

@@ -15,7 +15,7 @@ import type { ReturnReason } from "./enums";
 
 export type { ReturnPriceSource } from "./enums";
 import type { ReturnPriceSource } from "./enums";
-import type { MemoAutoApplyResult } from "./credit-notes";
+import type { MemoAutoApplyResult, ReturnCashLeft } from "./credit-notes";
 
 // ─── Request: POST /returns/inline/quote ────────────────────────────────────────
 //
@@ -241,6 +241,8 @@ export interface InlineReturnRefundEligibility {
   paidWithStoreCredit: boolean;
   /** The customer is the tenant's system walk-in customer (a counter sale to an anonymous buyer). */
   customerIsWalkIn: boolean;
+  /** W-3198: the most cash can give of this return; sent only with `canRefund` and when that is less than the total. */
+  cashLeft?: number;
 }
 
 /** The exact shape `POST /returns/inline/quote` resolves to: `quote()`'s `QuoteBreakdown & { productBreakdown, ...the five
@@ -327,6 +329,18 @@ export interface InlineReturnParkedReversals {
   pieces: number;
 }
 
+/** W-3361: a memo of another return of the sale that an undo replaced. No `from` = it had none; no `to` = nothing is left to credit. */
+export interface MemoReplaced {
+  from: { number: string; amount: number } | null;
+  to: { number: string; amount: number } | null;
+}
+
+/** W-3361: what undoing a "Record return" does, before it is done. `invoices`: what each one owes again. */
+export interface InlineUndoPreview extends Pick<InlineReturnRecord, "memosReplaced" | "cashLeft"> {
+  cash: ReturnCashLeft | null;
+  invoices?: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
+}
+
 export interface InlineReturnRecord {
   id: string;
   returnNumber: string | null;
@@ -341,6 +355,11 @@ export interface InlineReturnRecord {
   /** A Prisma Decimal: JSON carries it as a STRING ("22.5000"); consumers parse it (refundAmountOf). */
   refundAmount?: number | string | null;
   refundedAt?: string | null;
+  /** W-3198: of a store-credit answer, the part paid out in cash. */
+  cashPaid?: number;
+  /** W-3361: on an undo's answer: the memos of the sale's other returns it changed, and cash paid out for goods that aren't back that nobody could be billed for. */
+  memosReplaced?: MemoReplaced[];
+  cashLeft?: number;
   kind: "INLINE";
   returnKey?: string | null;
   /** "DRIVER_CAP" while a driver-captured return awaits approval above the driver cap, or "ALREADY_RETURNED" (B961, wins over

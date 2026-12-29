@@ -1449,9 +1449,11 @@ export class RegulatedLedgerService {
     // source order, so this is a no-op change for it.
     const prior = await db.regulatedSalesLedger.findMany({
       where: { returnId, orderId, entryType: "REVERSAL" },
-      select: { id: true },
+      select: { id: true, correctsEntryId: true },
     });
-    if (prior.length > 0) return;
+    // W-3361: a reversal that was itself undone (its counter-entry names it) doesn't count: the goods are back again
+    const undone = new Set(prior.map((r: any) => r.correctsEntryId));
+    if (prior.some((r: any) => !r.correctsEntryId && !undone.has(r.id))) return;
 
     const built = await this.buildLineRemainingBalances(db, orderId);
     if (!built) return;

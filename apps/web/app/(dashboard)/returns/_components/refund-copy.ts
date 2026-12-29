@@ -1,6 +1,7 @@
 // POS-4b: fixed copy + error classification for the refund-vs-credit choice. Never render
 // server text for these errors (apps/web/lib/raw-message-allowlist.json must not grow).
 import { fmt } from "@/lib/formatting";
+import { cashAndCredit } from "@/lib/refund-toast";
 import { API_ERROR_CODES, type InlineRefundTender } from "@routeflow/types";
 import { isReadOnlyRefusal, readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 
@@ -57,7 +58,7 @@ export const REFUND_COPY = {
   paidWithCredit: "Paid with store credit, so it goes back as store credit",
   /** SA-749r2 #9: the cash refund is more than the cash taken for the sale (less cash already refunded). Not terminal: switch the tender. */
   exceedsCash:
-    "Return recorded. That's more cash than was taken for this sale. Refund the rest by card or check, or give store credit.",
+    "Return recorded. This sale has less cash left than that. Check Refund by and retry, or give store credit.",
   /** SA-959: the same over-cash refusal for a walk-in, who can't hold store credit: only another tender is left. */
   exceedsCashWalkIn:
     "Return recorded. That's more cash than was taken for this sale. Refund the rest by card or check.",
@@ -125,14 +126,27 @@ export function refundErrorKind(err: unknown): RefundErrorKind {
 
 /** SA-727: the quote's `paidMethods` are PaymentMethod values (sorted); the first one a refund can use preselects the
  *  "Refund by" tender (CREDIT_CARD -> CARD). Anything else (ACH, OTHER, none) falls back to Cash. */
-export function tenderFromPaidMethods(methods: readonly string[] | undefined): InlineRefundTender {
+export function tenderFromPaidMethods(
+  methods: readonly string[] | undefined,
+  noCash = false,
+): InlineRefundTender {
   for (const m of methods ?? []) {
-    if (m === "CASH") return "CASH";
+    if (m === "CASH" && !noCash) return "CASH";
     if (m === "CREDIT_CARD" || m === "CARD") return "CARD";
     if (m === "CHECK") return "CHECK";
   }
-  return "CASH";
+  return noCash ? "CARD" : "CASH";
 }
+
+/** W-3198: why Cash isn't in the list. */
+export const noCashLine = (cashLeft: number, amount: string): string =>
+  `This sale has ${fmt(cashLeft)} of its cash left, so the ${amount} can't go back in cash.`;
+
+/** W-3198: what one press gave in cash and as credit; `cash` 0 means none could be recorded. */
+export const mixedRefundLine = (cash: number, total: number): string =>
+  cash > 0
+    ? `Refunded ${cashAndCredit(cash, total)}. Hand ${fmt(cash)} back to the customer.`
+    : `No cash was recorded, so don't hand any over. ${fmt(total)} given as credit.`;
 
 /** The hand-back sentence: card refunds go back on the card, cash/check are handed over. */
 export function handBackLine(tender: InlineRefundTender, amount: string): string {

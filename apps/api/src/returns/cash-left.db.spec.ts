@@ -351,14 +351,12 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
   /** What a person does: the page reads the preview, then sends what it showed. */
   const undo = async (s: Seed, kind: Kind, id: string): Promise<any> =>
     press(s, kind, id, (await previewCash(s, kind, id))?.amount ?? 0);
-  const previewCash = async (s: Seed, kind: Kind, id: string) => {
-    const noteId = (await memoOf(id)).id;
-    return as(s, async () =>
+  const previewCash = (s: Seed, kind: Kind, id: string) =>
+    as(s, async () =>
       kind === "INLINE"
-        ? (await mod.get(CreditNotesService).voidPreview(noteId)).cash
+        ? (await inline.undoPreview(id, s.admin)).cash
         : (await mod.get(ReturnUndoService).preview(id)).cash,
     );
-  };
   const voidDeps = (): any => ({
     creditNotes: mod.get(CreditNotesService),
     commissionEngine: mod.get(CommissionEngineService),
@@ -553,10 +551,8 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         before + c.back,
       ]);
       await payOut(s, id, c.credit);
-      expect(await previewCash(s, kind, id)).toMatchObject({
-        amount: c.credit,
-        overCredited: false,
-      });
+      const said = await previewCash(s, kind, id);
+      expect([said.amount, said.overCredited ?? false]).toEqual([c.credit, false]);
       expect((await undo(s, kind, id)).cashInvoice.amount).toBe(c.credit);
       expect([await owes(s), await shelf(s)]).toEqual([c.credit.toFixed(2), before]);
       // The same goods come back a second time, and that return is undone too.
@@ -680,11 +676,12 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       await payOut(s, id, 5);
       const memo = await memoOf(id);
       await prisma.creditNote.update({ where: { id: memo.id }, data: { amountUsed: 8 } });
-      expect(await previewCash(s, kind, id)).toBeNull();
-      expect(await refusal(undo(s, kind, id))).toMatchObject({
-        status: 400,
-        code: "RETURN_CREDIT_CONSUMED",
-      });
+      const consumed = { status: 400, code: "RETURN_CREDIT_CONSUMED" };
+      // "Record return" runs the undo to say what it does, so the page has the refusal before the press
+      if (kind === "INLINE")
+        expect(await refusal(previewCash(s, kind, id))).toMatchObject(consumed);
+      else expect(await previewCash(s, kind, id)).toBeNull();
+      expect(await refusal(press(s, kind, id, 0))).toMatchObject(consumed);
       expect(await cashInvoices(s)).toEqual([]);
       expect(Number((await memoOf(id)).amountUsed)).toBe(8);
     });
@@ -782,7 +779,7 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
   });
 
   /**
-   * 40 handed over, the bill cut to 6 ($12.00). `back`: pieces per return; `paid`: what left of each return's credit (null =
+   * 40 handed over, the bill cut to 6 ($12.00), and no stock booked: the count isn't certain, so nothing is settled. `back`: pieces per return; `paid`: what left of each return's credit (null =
    * all of it); `undo`: which return. `owed`: the right balance, or null where master's stop stays because another return of the
    * sale keeps credit for pieces nobody was billed for.
    */
@@ -835,15 +832,21 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
           });
         }
         const id = ids[row.undo];
-        const cash = await previewCash(s, "INLINE", id);
-        expect(cash).toMatchObject({ canBill: true, overCredited: row.owed === null });
         const at = await owes(s);
         if (row.owed !== null) {
           await undo(s, "INLINE", id);
           return expect(await owes(s)).toBe(row.owed);
         }
-        for (const shown of [undefined, cash!.amount])
-          expect(await refusal(press(s, "INLINE", id, shown))).toMatchObject({
+        const left = await prisma.customerRefund.aggregate({
+          where: { creditNoteId: (await memoOf(id)).id },
+          _sum: { amount: true },
+        });
+        for (const asked of [
+          () => previewCash(s, "INLINE", id),
+          () => press(s, "INLINE", id),
+          () => press(s, "INLINE", id, Number(left._sum.amount)),
+        ])
+          expect(await refusal(asked())).toMatchObject({
             status: 400,
             code: "RETURN_CREDIT_CONSUMED",
           });

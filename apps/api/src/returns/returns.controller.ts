@@ -166,8 +166,12 @@ export class ReturnsController {
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
   @UseGuards(AddonGuard)
   @RequireAddon("orders_inline_returns")
-  storeCreditInline(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.inlineReturns.storeCreditInstead(id, user);
+  storeCreditInline(
+    @Param("id") id: string,
+    @CurrentUser() user: JwtPayload,
+    @Body("cashShown") cashShown?: number, // W-3198: only the exact cash left is taken, so a wrong type is a 409
+  ) {
+    return this.inlineReturns.storeCreditInstead(id, user, cashShown);
   }
 
   /** m-5: undoes a captured inline return (restock/ledger/credit) and cancels the row. */
@@ -181,6 +185,15 @@ export class ReturnsController {
     @Body() dto?: UndoReturnDto,
   ) {
     return this.inlineReturns.cancel(id, user, dto);
+  }
+
+  /** W-3361: the paid-out credit that undo would bill. Nothing is written. */
+  @Get("inline/:id/undo-preview")
+  @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
+  @UseGuards(AddonGuard)
+  @RequireAddon("orders_inline_returns")
+  undoPreviewInline(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.inlineReturns.undoPreview(id, user);
   }
 
   // Parked restocks (B665 follow-up): a STANDARD return's restock whose sold-line pack was unknown. Declared

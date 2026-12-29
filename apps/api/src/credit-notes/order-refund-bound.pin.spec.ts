@@ -59,7 +59,7 @@ describe("SA-1091 (RR-12): each value-giver calls the one order-wide bound", () 
     ])
       for (const l of read(rel).split("\n"))
         if (l.includes("loadOrderRefundRoom(")) calls.push(`${rel}: ${l.trim()}`);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4); // W-3198: the return's own amount is cut to it (`fitToRoom`)
     const helper = read("credit-notes/line-credit-headroom.ts");
     expect(helper.match(/export async function loadOrderRefundRoom/g)).toHaveLength(1);
     expect(helper.match(/export function orderRoomRefusal/g)).toHaveLength(1);

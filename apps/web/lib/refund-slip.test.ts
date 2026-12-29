@@ -109,6 +109,22 @@ describe("buildRefundSlip", () => {
     expect(m.payout).toEqual({ kind: "STORE_CREDIT", label: "Store credit CN-12", amount: 5 });
   });
 
+  it("W-3198: cash paid out of the credit memo in the same press: both parts, adding up to the refund", () => {
+    const m = build({
+      refundMethod: "CREDIT_NOTE",
+      refundTender: null,
+      creditNote: { id: "cn1", creditNoteNumber: "CN-12", amount: 5, status: "ISSUED" },
+      cashPaid: 3.05,
+    });
+    expect(m.total).toBe(5);
+    expect(m.payout).toEqual({
+      kind: "STORE_CREDIT",
+      label: "Store credit CN-12",
+      amount: 1.95,
+      cash: 3.05,
+    });
+  });
+
   it("the footer is the business's own text, trimmed; none when blank", () => {
     expect(build({}, { profile: { receiptFooter: "  Thanks!  " } }).footer).toBe("Thanks!");
     expect(build({}, { profile: { receiptFooter: "   " } }).footer).toBeNull();

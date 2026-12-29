@@ -7,6 +7,7 @@
  */
 import {
   refundableInvoiceOf,
+  refundableLineShare,
   refundableProductPoolShare,
   roundMoney,
   type RefundableInvoice,
@@ -15,6 +16,7 @@ import {
 } from "@routeflow/pricing";
 import {
   compareInvoiceFillOrder,
+  creditDriftTol,
   planProductRefund,
   toHeadroomLine,
   type HeadroomLine,
@@ -23,6 +25,18 @@ import {
   type RefundItem,
   type RefundRefusal,
 } from "../credit-notes/line-credit-headroom";
+
+/**
+ * SA-840: the invoice columns the slices are priced from, spread into EVERY read that feeds the pricer (processRefund, findAll,
+ * findOne, and the replay of earlier refunds) so a refund and its estimates can never disagree.
+ */
+export const INVOICE_TAX_SELECT = { taxAmount: true, discount: true } as const;
+export const INVOICE_ITEM_TAX_SELECT = {
+  taxRate: true,
+  categoryTaxAmount: true,
+  systemKind: true,
+  description: true,
+} as const;
 
 /** The frozen split of a refund (what `Return.creditSubtotal / creditTax / creditCategoryTax` store). */
 export interface RefundSplit {
@@ -65,6 +79,57 @@ export type CreditableInvoice = Omit<StoredInvoice, "items"> & {
 };
 
 /**
+ * W-3198: what a return worth `asked` gives when it brings back the last billed goods and nothing on the sale was set by hand:
+ * no more than the sale has left, else exactly what the goods still cost when only rounding parts the two (`creditDriftTol`, or a
+ * cent for each line in net, in tax and in category tax). `taken`: its qty per line. A charge with no goods (a delivery fee) stays in the room.
+ */
+export async function withLastCents(
+  db: any,
+  orderId: string,
+  asked: number,
+  left: { billed: number; room: number },
+  creditable: readonly CreditableInvoice[],
+  credited: ReadonlyMap<string, LineCredit>,
+  taken: ReadonlyMap<string, number>,
+): Promise<number> {
+  let goods = 0;
+  let cents = 0.001;
+  for (const inv of creditable)
+    for (const it of (inv.items ?? []).filter((l) => l.productId)) {
+      const [lineId, returnedQty] = [it.id!, Number(it.qty)];
+      const out = returnedQty - (credited.get(lineId)?.qty ?? 0) - (taken.get(lineId) ?? 0);
+      if (Number(it.subtotal) > 0 && out > 0.002) return asked;
+      const prior = { qty: 0, net: 0, tax: 0, categoryTax: 0 };
+      const invoice = toRefundableInvoice(inv);
+      const cost = refundableLineShare({ invoice, lineId, returnedQty, prior });
+      goods += cost.total;
+      cents += 0.01 * [cost.net, cost.tax, cost.categoryTax].filter((n) => n > 0).length;
+    }
+  const due = roundMoney(left.room - left.billed + goods);
+  const over = asked > left.room;
+  const drift = creditDriftTol([...credited.values()].reduce((t, c) => t + (c.items ?? 0), 0));
+  const near = Math.abs(roundMoney(due - asked)) <= Math.max(cents, drift);
+  if (!(asked > 0 && left.room > 0 && (over || near))) return asked;
+  return due !== asked && (await noneByHand(db, orderId)) ? (over ? left.room : due) : asked;
+}
+
+/** W-3198: RouteFlow worked out all this sale gave back: no typed credit memo, no price set by hand. */
+async function noneByHand(db: any, orderId: string): Promise<boolean> {
+  const refunds: any[] = await db.return.findMany({
+    where: { orderId, creditNoteId: { not: null } },
+    select: { creditNoteId: true },
+  });
+  const own = refunds.map((r) => r.creditNoteId);
+  const memo = { invoice: { orderId }, status: { not: "VOID" }, id: { notIn: own } };
+  const live = { status: { notIn: ["CANCELLED", "REJECTED"] } };
+  const price = { sourceOrderId: orderId, priceSource: "MANUAL", return: live };
+  return (
+    !(await db.creditNote.findFirst({ where: memo })) &&
+    !(await db.returnItem.findFirst({ where: price }))
+  );
+}
+
+/**
  * Every billed line of `productId` across the creditable invoices, oldest invoice first (the fill order), with the invoice
  * each sits on. A fixture / legacy item with no id gets a positional one: the preview never writes it anywhere.
  */
@@ -100,7 +165,7 @@ export function billedLinesOf(creditable: readonly CreditableInvoice[], productI
  */
 export function refundSourceInvoice(
   creditable: readonly Pick<CreditableInvoice, "id" | "createdAt">[],
-  touched: ReadonlySet<string>,
+  touched: Pick<ReadonlySet<string>, "has">,
 ): string {
   const ordered = [...creditable].sort(compareInvoiceFillOrder);
   if (ordered.length === 0) throw new Error("refundSourceInvoice: no creditable invoice");
@@ -161,12 +226,12 @@ export function priceProductSlice(args: {
   const items: RefundItem[] = [];
   for (const [invoice, group] of byInvoice) {
     const poolLines = group.map((l) => {
-      const c = credited.get(l.id) ?? { amount: 0, qty: 0 };
+      const c: LineCredit = credited.get(l.id) ?? { amount: 0, qty: 0 };
       return {
         id: l.id,
         pieces: l.qty * factorOf(l),
         // regular tax is not stored on a CreditNoteItem: the slice telescopes on the credited QTY, so the net is the cap
-        prior: { qty: c.qty * factorOf(l), net: c.amount, tax: 0, categoryTax: 0 },
+        prior: { qty: c.qty * factorOf(l), net: c.net ?? c.amount, tax: 0, categoryTax: 0 },
       };
     });
     const takes = group.map((l) => takenPieces.get(l.id) ?? 0);

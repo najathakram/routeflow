@@ -24,27 +24,34 @@ import { resolveRefundInvoiceIds } from "./inline-return-refund";
  * same payment, and the credit pays the new invoice. So the older invoice opens again and its lines never change.
  */
 
+/** A return whose credit was paid out. `items` as they stood before the undo; left out for a "Create Return". */
+export interface CashReturn {
+  creditNoteId: string;
+  items?: Array<{ sourceInvoiceItemId: string | null }>;
+}
+
 /** The older invoice, which of its payments would give, and what the page says about it. Null: no invoice to speak of. */
 async function lookAtOlderInvoice(
   db: any,
-  creditNoteId: string,
+  rets: CashReturn[],
   amount: number,
 ): Promise<{ choice: OlderInvoiceChoice; inv?: any; shares?: any[] } | null> {
+  const [{ creditNoteId, items }] = rets;
   const memo = await db.creditNote.findFirst({
     where: { id: creditNoteId },
     include: { invoice: true },
   });
-  const ret = await db.return.findFirst({ where: { creditNoteId }, include: { items: true } });
-  if (!memo || !ret) return null;
-  const inline = ret.kind === "INLINE";
+  const ret = await db.return.findFirst({ where: { creditNoteId } });
+  if (!memo || (!items && !ret)) return null;
+  const lineIds = rets.flatMap((r) => (r.items ?? []).map((i) => i.sourceInvoiceItemId));
   const { invoiceIds } = await resolveRefundInvoiceIds(
     db,
-    inline
-      ? { kind: "LINES", sourceInvoiceItemIds: ret.items.map((i: any) => i.sourceInvoiceItemId) }
+    items
+      ? { kind: "LINES", sourceInvoiceItemIds: lineIds }
       : { kind: "ORDER", orderId: ret.orderId },
   );
   if (invoiceIds.length > 1) return { choice: { invoiceNumber: null, why: "SEVERAL" } };
-  const found = inline || memo.invoiceId === invoiceIds[0] ? invoiceIds[0] : undefined;
+  const found = items || memo.invoiceId === invoiceIds[0] ? invoiceIds[0] : undefined;
   const inv = found
     ? await db.invoice.findFirst({
         where: { id: found },
@@ -75,8 +82,8 @@ async function lookAtOlderInvoice(
 }
 
 /** For the previews: the older invoice as a choice, or why only the new invoice is offered. */
-export const readOlderInvoice = async (db: any, creditNoteId: string, amount: number) =>
-  (await lookAtOlderInvoice(db, creditNoteId, amount))?.choice ?? null;
+export const readOlderInvoice = async (...of: Parameters<typeof lookAtOlderInvoice>) =>
+  (await lookAtOlderInvoice(...of))?.choice ?? null;
 
 /**
  * The older invoice pays the new one, in the undo's transaction. Both doors locked it before the memo. Read again here: another
@@ -87,7 +94,7 @@ export async function payFromOlderInvoiceInTx(
   gateway: RouteFlowGateway,
   tx: any,
   after: AfterCommit,
-  ret: { creditNoteId: string; tenantId: string; user: RecorderUser },
+  ret: { rets: CashReturn[]; tenantId: string; user: RecorderUser },
   asked: { id: string; owes?: number },
   cash: {
     invoiceId: string;
@@ -97,8 +104,7 @@ export async function payFromOlderInvoiceInTx(
     timeZone: string | null;
   },
 ): Promise<OlderInvoiceNow> {
-  const { choice, inv, shares } =
-    (await lookAtOlderInvoice(tx, ret.creditNoteId, cash.amount)) ?? {};
+  const { choice, inv, shares } = (await lookAtOlderInvoice(tx, ret.rets, cash.amount)) ?? {};
   if (!choice || !shares || "why" in choice || inv.id !== asked.id || choice.owes !== asked.owes)
     throw new ConflictException({
       code: API_ERROR_CODES.RETURN_CANCEL_RETRY,

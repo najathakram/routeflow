@@ -110,10 +110,6 @@ const UNAUDITED: Record<string, [number, string]> = {
     1,
     "return restock: stock movements via applyStockMovements",
   ],
-  "src/returns/returns.service.ts": [
-    1,
-    "return restock (~:2312): stock movements via applyStockMovements",
-  ],
   "src/inventory/b562-repair/d2-repair.ts": [
     1,
     "stockMovement.create COST_BASIS: one-off B562 cost-ledger repair (legacy auditLog row only)",

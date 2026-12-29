@@ -5,6 +5,7 @@ import {
   type ReceiptBusinessProfile,
 } from "./counter-receipt";
 import type { Return } from "./api/returns";
+import { roundMoney } from "@routeflow/pricing";
 
 /**
  * The refund slip as a pure view model, built from `GET /returns/:id` and the business profile. It carries what the cashier
@@ -25,7 +26,8 @@ export interface RefundSlipLine {
 
 export type RefundSlipPayout =
   | { kind: "TENDER"; label: string; amount: number }
-  | { kind: "STORE_CREDIT"; label: string; amount: number }
+  /** `cash`: the part of the credit paid out in cash in the same press (W-3198); `amount` is the rest. */
+  | { kind: "STORE_CREDIT"; label: string; amount: number; cash?: number }
   | { kind: "NONE" };
 
 export interface RefundSlipModel {
@@ -74,7 +76,8 @@ export function buildRefundSlip(input: {
     payout = {
       kind: "STORE_CREDIT",
       label: number ? `Store credit ${number}` : "Store credit",
-      amount,
+      amount: roundMoney(amount - (ret.cashPaid ?? 0)),
+      ...(ret.cashPaid ? { cash: ret.cashPaid } : {}),
     };
   } else if (ret.refundMethod === "EXTERNAL_REFUND") {
     const tender = ret.refundTender ? TENDER_LABEL[ret.refundTender] : undefined;

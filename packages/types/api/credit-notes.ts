@@ -11,8 +11,10 @@ export interface ReturnCashLeft {
   /** Every pay-out was in cash (not a check, card or transfer). */
   inCash: boolean;
   canBill: boolean;
-  /** Another return of the same sale keeps too much credit, so this undo is refused (RETURN_CREDIT_CONSUMED). */
+  /** "Create Return" only: another return of the same sale keeps too much credit, so this undo is refused. */
   overCredited?: boolean;
+  /** "Record return" only: the part that was paid out of the sale's other returns, for goods that aren't back. */
+  ofOthers?: number;
   /** The invoice the goods were sold on, as the other place for the balance (previews only). */
   older?: OlderInvoiceChoice | null;
 }
@@ -57,8 +59,6 @@ export interface CreditNoteVoidPreview {
     kind: "STANDARD" | "INLINE";
     status: string;
   } | null;
-  /** W-3361: null when nothing was paid out, or some use of the memo is unexplained (its undo is then refused). */
-  cash?: ReturnCashLeft | null;
 }
 
 /**

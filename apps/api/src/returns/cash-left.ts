@@ -10,7 +10,6 @@ import { startOfCalendarDay } from "../common/calendar-date";
 import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (builds a NEW document: no source to load, its own createdAt)
 import { numberYear } from "../common/number-year";
 import { tenantTimeZone } from "../common/tenant-time-zone";
-import { lockCreditNotes } from "../credit-notes/credit-note-locks";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { newInvoiceText, resolveDefaultTermsFor } from "../invoices/default-terms";
 import { BILLABLE_CUSTOMER_SELECT, isBillableCustomer } from "../invoices/invoice-customer-move";
@@ -35,8 +34,8 @@ import {
 } from "./never-billed-gap";
 
 /**
- * W-3361 PR 1a: the credit of a return was paid out in money and the return is then undone. The goods are the customer's
- * again, so the customer owes that money: it goes on an ordinary invoice in the undo's own transaction.
+ * W-3361: the credit of a return was paid out in money, and an undo leaves less to credit than that. The customer has the goods
+ * and the money, so the money is owed: one ordinary invoice bills it in the undo's own transaction.
  */
 
 type Cash = ReturnCashLeft & {
@@ -53,16 +52,30 @@ export type CashInvoice = {
 /** What the page showed, as sent with the undo. */
 type Shown = { cash: number; older?: { id: string; owes?: number } };
 
+/** What one undo bills: each memo gives up its paid-out part (`takeCashOffInTx`), then one invoice bills them all. */
+export interface CashBill {
+  door: { creditNotes: CreditNotesService; gateway: RouteFlowGateway };
+  tx: any;
+  after: AfterCommit;
+  tenantId: string | null;
+  user: RecorderUser;
+  /** Undefined: the page showed nothing, so nothing is billed. */
+  shown?: Shown;
+  id: string;
+  invoiceNumber: string;
+  taken: Array<Cash & { ret: Undone & olderInvoice.CashReturn }>;
+}
+
 type Undone = { id: string; returnNumber: string | null };
 const numberOf = (ret: Undone) => ret.returnNumber ?? `RET-${ret.id.slice(0, 8)}`;
 const lineEnd = (returnNumber: string) => ` for ${returnNumber}. ${PAID_OUT_LINE_END}`;
 
 /**
  * True when another live return of the same sale keeps credit for pieces nobody was billed for: its credited pieces would still
- * fit the sale's never-billed count. The undo would then save with too little owed, so it is refused as before. The next pull
- * requests of W-3361 correct that credit and take this stop out.
+ * fit the sale's never-billed count. The undo would then save with too little owed, so it is refused as before. "Record return"
+ * asks after `settleSaleCreditInTx`: only what that couldn't correct is left.
  */
-async function othersOverCredited(db: any, creditNoteId: string): Promise<boolean> {
+export async function othersOverCredited(db: any, creditNoteId: string): Promise<boolean> {
   const ret = await db.return.findFirst({
     where: { creditNoteId },
     select: { id: true, orderId: true, items: { select: { sourceOrderId: true } } },
@@ -121,7 +134,6 @@ export async function readCashLeft(
     amount,
     inCash: outs.every((o) => o.tender === "CASH"),
     canBill: isBillableCustomer(memo.customer),
-    overCredited: await othersOverCredited(db, creditNoteId),
     customerId: memo.customerId,
     outs: outs
       .map((o) => ({ id: o.id, amount: roundMoney(Number(o.amount)), refundedAt: o.refundedAt }))
@@ -129,15 +141,21 @@ export async function readCashLeft(
   };
 }
 
-/** For the previews: what was paid out, and the older invoice as the other place for it. */
+/** For the preview of a "Create Return": what was paid out, and the older invoice as the other place for it. */
 export async function previewCashLeft(
   db: any,
   tenantId: string | null,
   creditNoteId: string,
 ): Promise<ReturnCashLeft | null> {
   const cash = await readCashLeft(db, tenantId, creditNoteId);
-  if (!cash?.canBill || cash.overCredited) return cash;
-  return { ...cash, older: await olderInvoice.readOlderInvoice(db, creditNoteId, cash.amount) };
+  if (!cash) return null;
+  const overCredited = await othersOverCredited(db, creditNoteId);
+  if (!cash.canBill || overCredited) return { ...cash, overCredited };
+  return {
+    ...cash,
+    overCredited,
+    older: await olderInvoice.readOlderInvoice(db, [{ creditNoteId }], cash.amount),
+  };
 }
 
 /** What the page showed, as sent with the undo. Somebody without FINANCE never agrees to a bill: as not sent. */
@@ -152,54 +170,135 @@ export async function shownCash(
   return { cash, ...(id && { older: { id, owes } }) };
 }
 
-const consumed = (message: string = API_ERROR_CODES.RETURN_CREDIT_CONSUMED) =>
+export const consumed = (message: string = API_ERROR_CODES.RETURN_CREDIT_CONSUMED) =>
   new BadRequestException({ code: API_ERROR_CODES.RETURN_CREDIT_CONSUMED, message });
 
+/** Opens the undo's bill. Its number comes before any credit memo's, as everywhere both are taken; none for a page that showed 0. */
+export async function openCashBillInTx(
+  by: Omit<CashBill, "id" | "invoiceNumber" | "taken">,
+): Promise<CashBill> {
+  const { tx, tenantId, shown } = by;
+  const invoiceNumber =
+    tenantId && shown?.cash
+      ? await by.door.creditNotes.numbering.reserveNext("INVOICE", {
+          year: await numberYear(tx, tenantId),
+          tenantId,
+          tx,
+        })
+      : "";
+  return { ...by, id: randomUUID(), invoiceNumber, taken: [] };
+}
+
 /**
- * Right before the return's memo is taken back: the paid-out amount gets a memo of its own, fully used, the pay-out rows move
- * there unchanged, and one ordinary invoice bills them, a line per pay-out. Null, with nothing written, as `readCashLeft`.
- * Refused with nothing written: an amount the page never showed (`shown`), or a customer nobody can bill.
+ * Right before a return's memo is taken back: the paid-out amount gets a memo of its own, fully used, and the pay-out rows move
+ * there unchanged. The caller holds the memo. False, with nothing written, where `readCashLeft` is null; refused when the page
+ * showed nothing or nobody can be billed.
  */
-export async function billCashLeftInTx(
-  creditNotes: CreditNotesService,
-  gateway: RouteFlowGateway,
-  tx: any,
-  after: AfterCommit,
-  ret: Undone & {
-    creditNoteId: string;
-    tenantId: string | null;
-    shown?: Shown;
-    user: RecorderUser;
-  },
-): Promise<CashInvoice | null> {
-  const { tenantId, shown } = ret;
-  await lockCreditNotes(tx, tenantId, [ret.creditNoteId]);
+export async function takeCashOffInTx(
+  bill: CashBill,
+  ret: Undone & olderInvoice.CashReturn,
+): Promise<boolean> {
+  const { tx, tenantId } = bill;
+  const { creditNotes } = bill.door;
   const cash = await readCashLeft(tx, tenantId, ret.creditNoteId);
-  if (cash && (cash.overCredited || shown === undefined)) throw consumed();
-  if (shown !== undefined && shown.cash !== (cash?.amount ?? 0))
-    throw new ConflictException({
-      code: API_ERROR_CODES.RETURN_CANCEL_RETRY,
-      message: "What was paid out of this credit changed. Check it and try again.",
-    });
-  if (!cash || !tenantId) return null;
+  if (!cash || !tenantId) return false;
+  if (!bill.shown) throw consumed();
   const { amount, customerId, outs } = cash;
   if (!cash.canBill)
     throw consumed(
       `$${roundMoney(amount).toFixed(2)} of this credit was paid out and this customer can't be billed, so the return can't be undone.`,
     );
-  const { numbering, commissionEngine } = creditNotes;
-  const what = cash.inCash ? "Cash" : "Credit";
-  const returnNumber = numberOf(ret);
+  const reason = `${cash.inCash ? "Cash" : "Credit"} paid out for ${numberOf(ret)}, billed on ${bill.invoiceNumber}`;
+  const refs = [{ type: "Return", id: ret.id }];
   const year = await numberYear(tx, tenantId);
-  const invoiceNumber = await numbering.reserveNext("INVOICE", { year, tenantId, tx });
-  const reason = `${what} paid out for ${returnNumber}, billed on ${invoiceNumber}`;
   const own = await creditNotes.mintStandaloneInTx(
     tx,
     { customerId, amount, reason },
-    await numbering.reserveNext("CREDIT_NOTE", { year, tenantId, tx }),
+    await creditNotes.numbering.reserveNext("CREDIT_NOTE", { year, tenantId, tx }),
     tenantId,
-    [{ type: "Return", id: ret.id }],
+    refs,
   );
+  await movePaidPayoutsInTx(tx, {
+    tenantId,
+    ids: outs.map((o) => o.id),
+    amount,
+    from: ret.creditNoteId,
+    to: own.id,
+    billed: true,
+    refs: [...refs, { type: "Invoice", id: bill.id }],
+    reason,
+  });
+  bill.taken.push({ ...cash, ret });
+  return true;
+}
+
+/** A return's memo is replaced and what was paid out of it is still due: the pay-out rows move to the new memo. False as above. */
+export async function movePaidOutInTx(
+  tx: any,
+  ret: { id: string; tenantId: string | null },
+  from: string,
+  to: string,
+): Promise<boolean> {
+  const { id, tenantId } = ret;
+  const cash = await readCashLeft(tx, tenantId, from);
+  if (!cash || !tenantId) return false;
+  await movePaidPayoutsInTx(tx, {
+    tenantId,
+    ids: cash.outs.map((o) => o.id),
+    amount: cash.amount,
+    from,
+    to,
+    billed: false,
+    refs: [{ type: "Return", id }],
+    reason: "Its credit memo was replaced",
+  });
+  return true;
+}
+
+const sumOf = (taken: Cash[]) => roundMoney(taken.reduce((n, t) => n + t.amount, 0));
+
+/** For the preview of a "Record return", read inside the undo it rolls back: what the bill would be. */
+export async function readCashBill(
+  { tx, taken }: CashBill,
+  ownNoteId: string | null,
+): Promise<ReturnCashLeft | null> {
+  if (taken.length === 0) return null;
+  const amount = sumOf(taken);
+  const rets = taken.map((t) => t.ret);
+  return {
+    amount,
+    inCash: taken.every((t) => t.inCash),
+    canBill: true,
+    ofOthers: sumOf(taken.filter((t) => t.ret.creditNoteId !== ownNoteId)),
+    older: await olderInvoice.readOlderInvoice(tx, rets, amount),
+  };
+}
+
+/** The live credit payments on each invoice. Read before and after an undo, the difference is what the invoice owes again. */
+export const creditOnInvoices = (tx: any, ids: string[]): Promise<any[]> =>
+  tx.invoice.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      // scan-ok: draft-payment-not-void — CREDIT_NOTE payments are never DRAFT/PENDING (see cancelStandaloneInTx).
+      payments: { where: { method: "CREDIT_NOTE", status: { not: "VOID" } } },
+    },
+    orderBy: { invoiceNumber: "asc" },
+  });
+
+/** The one ordinary invoice for all that was taken, a line per pay-out. Another amount than the page showed asks to try again. */
+export async function writeCashBillInTx(bill: CashBill): Promise<CashInvoice | null> {
+  const { tx, after, tenantId, user, shown, taken, invoiceNumber } = bill;
+  const { creditNotes, gateway } = bill.door;
+  const amount = sumOf(taken);
+  if (shown !== undefined && shown.cash !== amount)
+    throw new ConflictException({
+      code: API_ERROR_CODES.RETURN_CANCEL_RETRY,
+      message: "What was paid out of this credit changed. Check it and try again.",
+    });
+  if (taken.length === 0 || !tenantId) return null;
+  const { customerId } = taken[0];
   const zone = await tenantTimeZone(tx, { tenantId });
   const issueDate = startOfCalendarDay(new Date(), zone);
   // Every setting is read through this transaction, so it never waits for a second connection (B100).
@@ -217,9 +316,9 @@ export async function billCashLeftInTx(
   const invoice = await writeFeeInvoiceInTx(
     tx,
     after,
-    { gateway, commissionEngine, tenantId },
+    { gateway, commissionEngine: creditNotes.commissionEngine, tenantId },
     {
-      feeInvoiceId: randomUUID(),
+      feeInvoiceId: bill.id,
       invoiceNumber,
       customerId,
       issueDate,
@@ -227,32 +326,28 @@ export async function billCashLeftInTx(
       terms: newInvoiceText(config?.invoiceTerms, null),
       stamp: stampDiscountMode(),
     },
-    outs.map((o) => ({
-      ...nsfFeeLineData({}, o.amount),
-      description: `${what} paid out on ${o.refundedAt.toLocaleDateString("en-US", day)}${lineEnd(returnNumber)}`,
-    })),
+    taken.flatMap((t) =>
+      t.outs.map((o) => ({
+        ...nsfFeeLineData({}, o.amount),
+        description: `${t.inCash ? "Cash" : "Credit"} paid out on ${o.refundedAt.toLocaleDateString("en-US", day)}${lineEnd(numberOf(t.ret))}`,
+      })),
+    ),
   );
-  await movePaidPayoutsInTx(tx, {
-    tenantId,
-    ids: outs.map((o) => o.id),
-    amount,
-    from: ret.creditNoteId,
-    to: own.id,
-    refs: [
-      { type: "Return", id: ret.id },
-      { type: "Invoice", id: invoice.id },
-    ],
-    reason,
-  });
   if (!shown?.older) return { ...invoice, amount };
   const paidFrom = await olderInvoice.payFromOlderInvoiceInTx(
     creditNotes,
     gateway,
     tx,
     after,
-    { ...ret, tenantId },
+    { rets: taken.map((t) => t.ret), tenantId, user },
     shown.older,
-    { invoiceId: invoice.id, invoiceNumber, returnNumber, amount, timeZone: zone },
+    {
+      invoiceId: invoice.id,
+      invoiceNumber,
+      returnNumber: taken.map((t) => numberOf(t.ret)).join(", "),
+      amount,
+      timeZone: zone,
+    },
   );
   return { ...invoice, amount, paidFrom };
 }
@@ -265,6 +360,7 @@ export async function alreadyUndone(
 ): Promise<string | { message: string; cashInvoice: CashInvoice }> {
   const line = await tx.invoiceItem.findFirst({
     where: { systemKind: "NSF_FEE", description: { endsWith: lineEnd(numberOf(ret)) } },
+    orderBy: { createdAt: "desc" }, // another return's undo may have billed this one's credit before
     select: { invoice: { select: { id: true, invoiceNumber: true, total: true } } },
   });
   if (!line) return message;

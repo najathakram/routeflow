@@ -39,6 +39,7 @@ import {
   packFromOwnSplit,
   refundableInvoiceOf,
   roundMoney,
+  scaleFrozenSplit,
 } from "@routeflow/pricing";
 import { returnedPiecesByProduct } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
@@ -60,9 +61,14 @@ import { NO_RESTOCK_REASONS } from "./returns.service";
 import {
   lineTakeRefusal,
   loadLineCredits,
+  loadOrderPool,
+  loadOrderRefundRoom,
+  oneBillEach,
   toHeadroomLine,
   type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
+import { cashPartsOf, refundAmountsBySale } from "./cash-refund-cap";
+import { withLastCents } from "./standard-refund-pricing";
 import {
   allocateReturnedPieces,
   applyCreditOverride,
@@ -194,6 +200,7 @@ export class InlineReturnsQuoteService {
       paidMethods: string[];
       paidWithStoreCredit: boolean;
       customerIsWalkIn: boolean;
+      cashLeft?: number;
       carryingOrderId?: string | null;
       noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
       invoiceLines?: InlineReturnInvoiceLine[];
@@ -217,11 +224,17 @@ export class InlineReturnsQuoteService {
         priced.chunks.map((c) => c.sourceInvoiceItemId),
       ),
     ]);
+    // F4/F5: paid in full AND none of it paid with store credit (store credit is never turned into cash) AND worth money
+    const canRefund =
+      canRefundRole(user.role) && sourcesAreRefundable(source) && priced.total > 0.001;
+    // W-3198: the figure the refund checks, so the window says it before the press
+    const sales = refundAmountsBySale(priced.chunks, priced.total);
+    const cash = canRefund && (await cashPartsOf(db, this.prisma.getTenantId()!, "", sales));
     return {
       ...priced,
       ...(opts.memoFields ? await this.memoFields(db, dto, priced) : {}),
-      // F4/F5: paid in full AND none of it paid with store credit (store credit is never turned into cash) AND worth money
-      canRefund: canRefundRole(user.role) && sourcesAreRefundable(source) && priced.total > 0.001,
+      canRefund,
+      ...(cash && cash.total < priced.total && { cashLeft: cash.total }),
       paidInFull: source.paidInFull,
       paidMethods: source.paidMethods,
       paidWithStoreCredit: source.paidWithStoreCredit,
@@ -380,6 +393,9 @@ export class InlineReturnsQuoteService {
       defaultSourceOrderId?: string | null;
       editingOrderId?: string;
       lockGapOrders?: readonly string[];
+      // W-3361: a saved return priced again on its own sale (`sale-credit.ts`), with exactly these never-billed pieces per product:
+      // the sale is read at any age, a removed customer is no stop, and a typed price above today's is today's
+      settle?: Map<string, number>;
     } = {},
   ): Promise<QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> }> {
     // Q5/§7: buyers keep the post-delivery request flow — never captured at order-entry
@@ -442,7 +458,7 @@ export class InlineReturnsQuoteService {
     // refuses a soft-deleted (removed) customer, matching the B131 removed-customer convention
     // used elsewhere (orders.service.ts).
     const customer = await db.customer.findFirst({
-      where: { id: dto.customerId, deletedAt: null },
+      where: { id: dto.customerId, ...(opts.settle ? {} : { deletedAt: null }) },
       select: { id: true, pricingTier: true, isTaxExempt: true, isWalkIn: true },
     });
     if (!customer) throw new NotFoundException("Customer not found");
@@ -509,6 +525,7 @@ export class InlineReturnsQuoteService {
       excludeInvoiceIds,
       sourceOrderId,
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
+      ...(opts.settle ? { soldWindowDays: null } : {}),
       seenOrderIds,
     });
     const gapOrderIds = [...new Set([...seenOrderIds, ...(sourceOrderId ? [sourceOrderId] : [])])];
@@ -825,8 +842,15 @@ export class InlineReturnsQuoteService {
         return want - left;
       };
       let allocated: AllocatedChunk[];
-      if (neverBilledFirst) {
-        const taken = await takeGap(requestedPieces);
+      const settled = opts.settle?.get(item.productId) ?? 0;
+      if (settled > 0)
+        neverBilledTaken.push({
+          sourceOrderId: sourceOrderId!,
+          pieces: settled,
+          overDelivery: false,
+        });
+      if (neverBilledFirst || opts.settle) {
+        const taken = opts.settle ? settled : await takeGap(requestedPieces);
         allocated = allocateReturnedPieces(
           matchingSet,
           remainingByKey,
@@ -857,7 +881,7 @@ export class InlineReturnsQuoteService {
         if (want > 1e-6) allocated.push({ line: null, pieces: want });
       }
       // SA-740: a walk-in never gets an unreferenced chunk (cash out with no sale behind it): over the sale is a 409.
-      if (walkIn) assertWalkInCoveredBySale(item.productId, productName, allocated);
+      if (walkIn || opts.settle) assertWalkInCoveredBySale(item.productId, productName, allocated);
 
       const tierForProduct = pc.layered
         ? (pc.cpMap.get(item.productId) ?? pc.defaultTier)
@@ -947,7 +971,7 @@ export class InlineReturnsQuoteService {
                 taxExempt: customer.isTaxExempt,
               },
         );
-        if (result.overCap) {
+        if (result.overCap && !opts.settle) {
           throw new BadRequestException({
             code: RETURN_CREDIT_OVERRIDE_ERROR_CODES.OVER_CAP,
             productId: item.productId,
@@ -958,8 +982,9 @@ export class InlineReturnsQuoteService {
               `credit is $${roundMoney(result.defaultUnitPrice).toFixed(2)} per unit.`,
           });
         }
-        if (chunk.line) noteChunkTaken(chunk.line, result.chunk);
-        return flag(result.chunk);
+        const typed = result.overCap ? priced : result.chunk;
+        if (chunk.line) noteChunkTaken(chunk.line, typed);
+        return flag(typed);
       });
 
       // F8: the never-billed pieces, at 0.00 (no tax, no levy), restocked like any sold-before chunk. Sourced to the order whose
@@ -984,6 +1009,40 @@ export class InlineReturnsQuoteService {
       allChunks.push(...chunks);
     }
 
+    // W-3198: goods worth a cent more than their sale has left give that cent less; its last goods take the cents left (`withLastCents`)
+    for (const orderId of new Set(allChunks.map((c) => c.sourceInvoiceItemId && c.sourceOrderId))) {
+      const mine = allChunks.filter((c) => c.sourceInvoiceItemId && c.sourceOrderId === orderId);
+      const left = await loadOrderRefundRoom(db, { orderId });
+      const byRoute = mine.filter((m) => m.subtotal > 0.01 && m.priceSource !== "MANUAL");
+      if (!orderId || !left || !byRoute.length) continue;
+      const { lines, invoices, credited } = await loadOrderPool(db, orderId);
+      if (!invoices || !(await oneBillEach(db, [orderId]))) continue;
+      const asked = totalChunks(mine).total;
+      let gives = roundMoney(asked - left.room) === 0.01 ? left.room : asked;
+      const unit = new Map(lines.map((l) => [l.id, l.piecesPerQty ?? 1]));
+      if (gives === asked && !mine.some((m) => m.priceSource === "MANUAL")) {
+        const taken = new Map<string, number>();
+        for (const { sourceInvoiceItemId: id, pieces } of mine)
+          taken.set(id!, (taken.get(id!) ?? 0) + pieces / (unit.get(id!) ?? 1));
+        gives = await withLastCents(db, orderId, asked, left, invoices, credited, taken);
+      }
+      let off = roundMoney(gives - asked);
+      for (const c of byRoute) {
+        if (off === 0) break;
+        const own = { net: c.subtotal, tax: c.taxAmount, categoryTax: c.categoryTax };
+        const had = totalChunks([c]).total;
+        const gets = Math.max(0, roundMoney(had + off));
+        const { net, tax, categoryTax } = scaleFrozenSplit(own, gets);
+        // up only as far as the line itself holds; what doesn't fit isn't given, as before
+        const line = lines.find((l) => l.id === c.sourceInvoiceItemId);
+        const qty = c.pieces / (unit.get(c.sourceInvoiceItemId!) ?? 1);
+        if (gets > had && line && lineTakeRefusal(line, credited, { qty, amount: net })) continue;
+        off = roundMoney(off - (gets - had));
+        const unitPrice = roundMoney(net / c.pieces);
+        Object.assign(c, { subtotal: net, taxAmount: tax, categoryTax, unitPrice });
+        productBreakdown[c.productId] = totalChunks(productBreakdown[c.productId].chunks);
+      }
+    }
     return { ...totalChunks(allChunks), productBreakdown };
   }
 

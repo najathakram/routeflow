@@ -8,6 +8,7 @@ import * as path from "node:path";
 import type { DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import {
   freezeFromGap,
+  plainGapOf,
   readNeverBilledGap,
   takeNeverBilledPieces,
   type NeverBilledGap,
@@ -354,5 +355,64 @@ describe("#4943 master's R-920 MINOR 1 and B1531b rules, in pieces", () => {
       priorOnLine: new Map(),
     };
     expect(takeNeverBilledPieces(gap, "P", 100)).toBe(6); // before: 10 (what the invoice charged was never taken off)
+  });
+});
+
+describe("W-3361: what was handed over and never billed, in pieces, only when it is certain", () => {
+  const line = (over: object = {}) => ({
+    productId: "P",
+    qty: 6,
+    deliveredQty: 40,
+    status: "DELIVERED",
+    boxes: null,
+    ...over,
+  });
+  const bill = (over: object = {}, status = "SENT") => ({
+    status,
+    items: [{ productId: "P", qty: 6, boxes: null, unitsPerBox: null, ...over }],
+  });
+  const count = (o: { factor?: number; lines?: any[]; bills?: any[]; booked?: number } = {}) =>
+    plainGapOf(
+      {
+        packBases: new Map([["P", { factor: "factor" in o ? o.factor : 1 }]]) as any,
+        shelfFactor: new Map(),
+      },
+      o.lines ?? [line()],
+      o.bills ?? [bill()],
+      new Map([["P", o.booked ?? 40]]),
+    ).get("P");
+
+  it.each([
+    ["40 handed over, 6 billed", {}, 34],
+    ["more billed than handed over is none", { lines: [line({ deliveredQty: 0 })], booked: 6 }, 0],
+    ["the only bill is voided: nothing is billed", { bills: [bill({}, "VOID")] }, 40],
+    [
+      "5 packs of 12 with 2 billed",
+      {
+        factor: 12,
+        lines: [line({ qty: 2, deliveredQty: 5 })],
+        bills: [bill({ qty: 24, boxes: 2, unitsPerBox: 12 })],
+        booked: 60,
+      },
+      36,
+    ],
+  ])("%s", (_name, given, pieces) => {
+    expect(count(given as any)).toBe(pieces);
+  });
+
+  it.each([
+    ["the stock book says 38", { booked: 38 }],
+    ["the bill says 5, the line 6", { bills: [bill({ qty: 5 })] }],
+    ["no known pack", { factor: undefined }],
+    ["no live line", { lines: [line({ status: "CANCELLED" })] }],
+    ["not on any bill", { bills: [{ status: "SENT", items: [] }] }],
+    [
+      "off the bill and put back with 6",
+      {
+        lines: [line({ status: "CANCELLED", qty: 0 }), line({ deliveredQty: 6 })],
+      },
+    ],
+  ])("not certain, no entry: %s", (_name, given) => {
+    expect(count(given as any)).toBeUndefined();
   });
 });

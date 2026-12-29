@@ -169,7 +169,7 @@ describeDb("SA-839: regulated ledger void / unvoid / undo on a real Postgres", (
             priceInlineReturn: jest.fn(),
           },
         },
-        { provide: IdempotencyService, useValue: { acquireLock: jest.fn() } },
+        { provide: IdempotencyService, useValue: { acquireLock: jest.fn(), hashFor: jest.fn() } },
       ],
     }).compile();
     invoices = mod.get(InvoicesService);

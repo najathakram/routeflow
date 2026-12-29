@@ -23,7 +23,6 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated-ledger.service";
 import { creditRoomRefusal } from "../regulated/credit-reversal-room";
 import { paidOutOf, refundHistoryOf } from "../refunds/refund-reader";
-import { previewCashLeft } from "../returns/cash-left";
 import { creditUsesOf, toCreditUseLines } from "../customers/credit-uses";
 import { roundMoney, sumConfirmed, remainingCapacity, uncreditedExcess } from "@routeflow/pricing";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
@@ -83,7 +82,7 @@ import { withAdvisoryLock, LockTimeoutError } from "../common/db-locks";
 import * as cnAudit from "./credit-audit"; // W-1504 PR-3b: the note's own audit rows
 import { requestAuditActor } from "../audit/request-actor";
 import { auditPaymentEdit } from "../invoices/payment-audit";
-import { releasePaymentRowInTx } from "../invoices/payment-row-writer";
+import { releasePaymentRowInTx, SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { IdempotencyService } from "../common/idempotency.service";
 import { assertInvoiceCurrent } from "../invoices/invoice-current";
 import {
@@ -555,6 +554,52 @@ export class CreditNotesService {
       refs,
     });
     return { ...row, customer };
+  }
+
+  /**
+   * W-3361: the memo that replaces a return's memo of another amount. It keeps the old one's expiry, auto-apply switch, order picks
+   * and removed pairs, and pays the invoices the old one paid (`paid`, read before its void), oldest payment first; the rest stays credit.
+   */
+  async carryOverInTx(
+    tx: any,
+    old: {
+      id: string;
+      paid: ReadonlyArray<{ invoiceId: string; amount: unknown; autoApplied: boolean }>;
+    },
+    minted: { id: string; amount: unknown },
+    tenantId: string | null,
+  ): Promise<void> {
+    const { expiresAt, autoApplyExcluded } = await tx.creditNote.findUnique({
+      where: { id: old.id },
+    });
+    await tx.creditNote.update({
+      where: { id: minted.id },
+      data: { expiresAt, autoApplyExcluded },
+    });
+    for (const pick of await tx.orderCreditNote.findMany({ where: { creditNoteId: old.id } }))
+      await tx.orderCreditNote.update({
+        where: { id: pick.id },
+        data: {
+          creditNoteId: minted.id,
+          amount: pick.amount && Math.min(Number(pick.amount), Number(minted.amount)),
+        },
+      });
+    await tx.creditNoteApplyBlock.updateMany({
+      where: { creditNoteId: old.id },
+      data: { creditNoteId: minted.id },
+    });
+    const tz = await tenantTimeZone(this.prisma, { tenantId });
+    for (const p of old.paid) {
+      const cn = await tx.creditNote.findUnique({ where: { id: minted.id } });
+      const inv = await tx.invoice.findUnique({
+        where: { id: p.invoiceId },
+        include: { payments: true },
+      });
+      await this.applyCreditInTx(tx, tz, cn, inv, SYSTEM_RECORDER, Number(p.amount), {
+        tenantId,
+        autoApplied: p.autoApplied,
+      });
+    }
   }
 
   // SA-998: "is an inline return's carrying order met" lives in auto-apply-candidates (isCarryingOrderMet), read by sweepableCredits.
@@ -1740,7 +1785,6 @@ export class CreditNotesService {
       restoresTotal: roundMoney(invoices.reduce((s, i) => s + i.amount, 0)),
       invoices,
       ...(await this.previewRefusal(db, cn, payments)),
-      cash: await previewCashLeft(db, this.prisma.getTenantId(), cn.id),
       // B1660: the live return this note backs (the void's own filter), so the screen can offer its undo. Read-only.
       backingReturn:
         (await db.return.findFirst({

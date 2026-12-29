@@ -35,6 +35,18 @@ import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 
 let stock!: ReturnType<typeof wireStockHelper>;
 
+/** W-3198: what `loadOrderRefundRoom` reads: the order's invoices, and one earlier credit memo on them. */
+function mockOrderRoom(prisma: any, totals: Record<string, number>, credited: number) {
+  prisma.invoice.count = jest.fn().mockResolvedValue(Object.keys(totals).length);
+  prisma.invoice.findMany.mockResolvedValue(
+    Object.entries(totals).map(([id, total]) => ({ id, total, createdAt: new Date(0), items: [] })),
+  );
+  // the itemless-refund reads ask with `items`; only the room's read sees the memo
+  prisma.creditNote.findMany.mockImplementation(async ({ where }: any) =>
+    where?.items ? [] : [{ id: "cn-earlier", amount: credited }],
+  );
+}
+
 /**
  * F08 round 4: build the `order.invoices` rows a mocked `return.findUnique` returns by
  * PROJECTING a full invoice record through the `select` processRefund actually passed, so
@@ -757,101 +769,46 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
     expect(creditNotesCreate).not.toHaveBeenCalled();
   });
 
-  it("REG-B53 a SINGLE creditable invoice is capped by its OWN remaining room too", async () => {
-    // credit-notes.create() caps on the source invoice regardless of how many invoices
-    // the order has, so the single-invoice case needs the same pre-claim guard the 2+
-    // case got: one $100 SENT invoice already carrying $70 of credit (an earlier partial
-    // return) leaves $30 of room, and this return prices at $50. Without the guard the
-    // RECEIVED->REFUNDED claim commits, create() throws, B68 bounces the row back to
-    // RECEIVED, and the refund is unachievable by CREDIT_NOTE forever.
-    // The invoice rows are PROJECTED through processRefund's own select (see
-    // `invoicesAsSelected`), so the human number below only reaches billedBasisFor if the
-    // production query selects `invoiceNumber`.
-    (prisma.return.findUnique as unknown as jest.Mock).mockImplementation(async (args: any) => ({
-      id: "ret-53g",
-      returnNumber: "RET-2026-060",
-      status: "RECEIVED",
-      customerId: "cust-1",
-      items: [{ productId: "p1", qty: 5 }],
-      order: {
-        id: "ord-53g",
-        orderNumber: "ORD-060",
-        invoices: invoicesAsSelected(args, [
-          {
-            id: "inv-only",
-            invoiceNumber: "INV-060",
-            status: "SENT",
-            total: 100,
-            taxAmount: 0,
-            discount: 0,
-            createdAt: new Date("2026-01-01"),
-            items: [{ productId: "p1", qty: 10, subtotal: 100 }],
-          },
-        ]),
-        lineItems: [{ productId: "p1", qty: 10, unitPrice: 10, subtotal: 100 }],
-      },
-    }));
-    prisma.return.updateMany.mockResolvedValue({ count: 1 });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 70 } });
-    creditNotesCreate.mockResolvedValue({ id: "cn-53g", creditNoteNumber: "CN-2026-0060" });
-
-    const err = await service.processRefund("ret-53g").catch((e: any) => e);
-    expect(err).toBeInstanceOf(BadRequestException);
-    // The operator reads this string: it must name the invoice the way the UI does — the
-    // human number — and must NOT leak the row id, which the same select also carries.
-    expect(err.message).toContain("INV-060");
-    expect(err.message).not.toContain("inv-only");
-    // Refused BEFORE the claim: no status write, no mint, no compensation churn.
-    expect(prisma.return.updateMany).not.toHaveBeenCalled();
-    expect(creditNotesCreate).not.toHaveBeenCalled();
-    // It is the SOURCE-invoice check that refused, not the order-wide headroom one:
-    // a single creditable invoice consults exactly one aggregate, scoped by invoiceId.
-    expect(prisma.creditNote.aggregate).toHaveBeenCalledTimes(1);
-    expect(prisma.creditNote.aggregate.mock.calls[0][0].where).toMatchObject({
-      status: { not: "VOID" },
-      invoiceId: "inv-only",
-    });
+  // W-3198 (was a refusal): with one live invoice the amount is cut to what is left, and the return closes.
+  const unit10 = (id: string, qty: number, createdAt: string) => ({
+    id,
+    invoiceNumber: id.toUpperCase(),
+    status: "SENT",
+    total: qty * 10,
+    taxAmount: 0,
+    discount: 0,
+    createdAt: new Date(createdAt),
+    items: [{ productId: "p1", qty, subtotal: qty * 10 }],
   });
-
-  it("REG-B53 the refusal's invoice name comes from the SELECT: a row without `invoiceNumber` degrades to the raw id", async () => {
-    // The mirror of the pin above, and the reason that one is a claim about the query
-    // rather than about the template: hand billedBasisFor the PRE-FIX row shape — an
-    // invoice with no `invoiceNumber` — and the identical refusal falls back to a UUID no
-    // operator can act on. This is what production emitted while the select omitted the
-    // field, and it is exactly what the previous test would print if the field were
-    // dropped again (the fixture there cannot supply what the select does not ask for).
+  it.each([
+    ["one invoice of 100, 70 credited: 50 is cut to 30", [10], 70, 5, 30],
+    ["one invoice of 100, all of it credited: it closes at 0", [10], 100, 5, 0],
+  ])("REG-B53 / W-3198 %s", async (_, qtys, credited, qty, amount) => {
+    const invoices = qtys.map((n, i) => unit10(`inv-${i + 1}`, n, `2026-0${i + 1}-01`));
     prisma.return.findUnique.mockResolvedValue({
-      id: "ret-53g2",
-      returnNumber: "RET-2026-061",
+      id: "ret-53c",
+      returnNumber: "RET-2026-055",
       status: "RECEIVED",
       customerId: "cust-1",
-      items: [{ productId: "p1", qty: 5 }],
+      items: [{ productId: "p1", qty }],
       order: {
-        id: "ord-53g2",
-        orderNumber: "ORD-061",
-        invoices: [
-          {
-            // Deliberately NOT projected through the select — this is the old shape.
-            id: "inv-unnamed",
-            status: "SENT",
-            total: 100,
-            taxAmount: 0,
-            discount: 0,
-            createdAt: new Date("2026-01-01"),
-            items: [{ productId: "p1", qty: 10, subtotal: 100 }],
-          },
-        ],
-        lineItems: [{ productId: "p1", qty: 10, unitPrice: 10, subtotal: 100 }],
+        id: "ord-53c",
+        orderNumber: "ORD-055",
+        invoices,
+        lineItems: [{ productId: "p1", qty: 15, unitPrice: 10, subtotal: 150 }],
       },
     });
+    mockOrderRoom(prisma, Object.fromEntries(invoices.map((i) => [i.id, i.total])), credited);
     prisma.return.updateMany.mockResolvedValue({ count: 1 });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 70 } });
+    prisma.return.update.mockResolvedValue({ id: "ret-53c", status: "REFUNDED" });
+    creditNotesCreate.mockResolvedValue({ id: "cn-53c", creditNoteNumber: "CN-2026-0055" });
 
-    const err = await service.processRefund("ret-53g2").catch((e: any) => e);
-    expect(err).toBeInstanceOf(BadRequestException);
-    expect(err.message).toContain("inv-unnamed"); // the fallback: an id, not a label
-    expect(prisma.return.updateMany).not.toHaveBeenCalled();
-    expect(creditNotesCreate).not.toHaveBeenCalled();
+    await service.processRefund("ret-53c");
+
+    expect(prisma.return.updateMany.mock.calls[0][0].data.refundAmount).toBe(amount);
+    expect(creditNotesCreate).toHaveBeenCalledTimes(amount > 0 ? 1 : 0);
+    if (amount > 0)
+      expect(creditNotesCreate.mock.calls[0][0]).toMatchObject({ invoiceId: "inv-1", amount });
   });
 
   it("REG-B53 no creditable invoice refuses; no invoice at all falls back to the order line", async () => {

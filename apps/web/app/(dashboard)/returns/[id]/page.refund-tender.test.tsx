@@ -38,9 +38,10 @@ const received = {
   updatedAt: "2026-09-01T00:00:00.000Z",
 } as unknown as Return;
 
-async function openResolve(counterSale = false) {
+async function openResolve(counterSale = false, more: object = {}) {
   mockReturn = {
     ...received,
+    ...more,
     order: { id: "o1", orderNumber: "ORD-1", counterSale },
   } as unknown as Return;
   renderWithProviders(<ReturnDetailPage />);
@@ -123,6 +124,73 @@ describe("Resolve Return on a COUNTER order: the tender is required (the cash ca
     fireEvent.click(within(dialog).getByRole("radio", { name: /refund \(cash/i }));
     expect((within(dialog).getByLabelText(/refund by/i) as HTMLSelectElement).value).toBe("");
     expect(within(dialog).getByRole("button", { name: "Resolve Return" })).not.toBeDisabled();
+  });
+});
+
+describe("Resolve Return: the cash left from the sale (W-3198)", () => {
+  const openRefund = async (more: object, walkIn = false) => {
+    const customer = { id: "c1", businessName: "Acme", isWalkIn: walkIn };
+    const dialog = await openResolve(walkIn, { ...more, customer });
+    if (!walkIn) fireEvent.click(within(dialog).getByRole("radio", { name: /refund \(cash/i }));
+    return { dialog, select: within(dialog).getByLabelText(/refund by/i) as HTMLSelectElement };
+  };
+  const resolve = (dialog: HTMLElement) => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Resolve Return" }));
+    return processMutate.mock.calls[0][0];
+  };
+
+  it("26.91 due, 16.13 of cash: Cash says both parts and sends both, Card gives it all", async () => {
+    const some = { refundEstimate: 21.98, refundable: 26.91, cashLeft: 16.13 };
+    const { dialog, select } = await openRefund(some);
+    fireEvent.change(select, { target: { value: "CARD" } });
+    expect(dialog).toHaveTextContent("Nothing is minted");
+    fireEvent.change(select, { target: { value: "CASH" } });
+    expect(within(dialog).queryByRole("status")).toBeNull();
+    expect(dialog).toHaveTextContent("$16.13 in cash, $10.78 as credit");
+    expect(dialog).toHaveTextContent("Choose how the $26.91");
+    expect(dialog).not.toHaveTextContent("Nothing is minted");
+    expect(resolve(dialog)).toMatchObject({ tender: "CASH", amountShown: 26.91, cashShown: 16.13 });
+  });
+
+  const short = { refundEstimate: 5.2, refundable: 5.2, cashLeft: 1.38 };
+
+  it("no cash left: no Cash to choose, and the line says so before the press", async () => {
+    const { dialog } = await openRefund({ ...short, cashLeft: 0 });
+    expect(within(dialog).queryByRole("option", { name: "Cash" })).toBeNull();
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "This sale has $0.00 of its cash left, so the $5.20 can't go back in cash.",
+    );
+  });
+
+  it("no cash left: store credit is chosen when the window opens", async () => {
+    const dialog = await openResolve(false, { ...short, cashLeft: 0 });
+    expect(resolve(dialog)).toEqual({ id: "ret-1", method: "CREDIT_NOTE" });
+  });
+
+  it("the same for a walk-in: Card is chosen already, one press finishes", async () => {
+    const { dialog, select } = await openRefund(short, true);
+    expect(select.value).toBe("CARD");
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "This sale has $1.38 of its cash left, so the $5.20 can't go back in cash.",
+    );
+    expect(resolve(dialog)).toMatchObject({ tender: "CARD", amountShown: 5.2 });
+  });
+
+  it("a sale that never took cash: no way is chosen for the clerk", async () => {
+    const { select } = await openRefund({ ...short, cashLeft: 0 }, true);
+    expect(select.value).toBe("");
+  });
+
+  it("an older server sends no new figures: nothing changes and no amount is sent", async () => {
+    const { dialog, select } = await openRefund({});
+    expect(within(dialog).queryByRole("status")).toBeNull();
+    fireEvent.change(select, { target: { value: "CASH" } });
+    expect(resolve(dialog)).toEqual({ id: "ret-1", method: "EXTERNAL_REFUND", tender: "CASH" });
+  });
+
+  it("store credit sends no amount", async () => {
+    const dialog = await openResolve(false, short);
+    expect(resolve(dialog)).toEqual({ id: "ret-1", method: "CREDIT_NOTE" });
   });
 });
 

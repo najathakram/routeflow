@@ -814,7 +814,7 @@ describe("RegulatedLedgerService", () => {
       // entryType: "REVERSAL" }`) fails this exact-match assertion.
       expect(prisma.regulatedSalesLedger.findMany).toHaveBeenNthCalledWith(1, {
         where: { returnId: "ret-1", orderId: "ord-1", entryType: "REVERSAL" },
-        select: { id: true },
+        select: { id: true, correctsEntryId: true }, // W-3361: a reversal that was itself undone doesn't count
       });
     });
 

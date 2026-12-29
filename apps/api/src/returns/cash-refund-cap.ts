@@ -14,6 +14,8 @@
 import { ConflictException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { oneBillEach } from "../credit-notes/line-credit-headroom";
+import { cashPayoutsOfSales } from "../refunds/refund-reader";
 import { EXTERNAL_REFUND_METHOD, type RefundTender } from "./inline-return-refund";
 
 const DEAD_INVOICE_STATUSES = ["VOID", "WRITTEN_OFF"];
@@ -67,11 +69,13 @@ export function refundAmountsBySale(
   return bySale;
 }
 
-/** Throws 409 REFUND_EXCEEDS_CASH_PAID when a CASH refund asks for more than a sale's cash room. No-op for any other tender. */
+/**
+ * Throws 409 REFUND_EXCEEDS_CASH_PAID when a CASH refund asks for more than a sale's cash room. No-op for any other tender.
+ */
 export async function assertCashRefundWithinCap(
   tx: any,
   input: {
-    /** this refund's own return: its row is never an "earlier" refund */
+    tenantId: string;
     returnId: string;
     tender: RefundTender | null | undefined;
     /**
@@ -87,8 +91,46 @@ export async function assertCashRefundWithinCap(
   if (!asCash) return;
   const orderIds = [...input.perOrder.keys()].sort();
   if (orderIds.length === 0) return;
+  const rooms = await cashRoomOf(tx, input.tenantId, input.returnId, orderIds);
 
-  const [payments, earlierInline, earlierStandard]: [any[], any[], any[]] = await Promise.all([
+  for (const orderId of orderIds) {
+    const requested = roundMoney(input.perOrder.get(orderId) ?? 0);
+    const room = rooms.get(orderId) ?? 0;
+    if (requested > room + 0.001) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID,
+        message:
+          `This is more cash than was taken for this sale (less the cash already refunded): at most $${roundMoney(room).toFixed(2)} can ` +
+          "go back in cash. Refund the rest by card or check, or give store credit.",
+        maxCashRefund: room,
+        cashLeft: (await cashPartsOf(tx, input.tenantId, input.returnId, input.perOrder))?.total,
+        requested,
+      });
+    }
+  }
+}
+
+/** W-3198: what cash can give of a refund, sale by sale. Null: as before (`oneBillEach`). */
+export async function cashPartsOf(
+  tx: any,
+  tenantId: string,
+  returnId: string,
+  perOrder: ReadonlyMap<string, number>,
+) {
+  if (!(await oneBillEach(tx, [...perOrder.keys()]))) return null;
+  const rooms = await cashRoomOf(tx, tenantId, returnId, [...perOrder.keys()]);
+  const parts = [...perOrder].map(([id, n]) => [id, Math.min(n, rooms.get(id) ?? 0)] as const);
+  return { parts, total: roundMoney(parts.reduce((t, [, n]) => t + n, 0)) };
+}
+
+/** Each sale's cash room: the cash applied to it less the cash already refunded or paid out for it (W-3198), `returnId` (this refund's own row) left out. */
+export async function cashRoomOf(
+  tx: any,
+  tenantId: string,
+  returnId: string,
+  orderIds: string[],
+): Promise<Map<string, number>> {
+  const [payments, earlierInline, earlierStandard, payouts]: any[][] = await Promise.all([
     tx.invoicePayment.findMany({
       where: {
         method: "CASH",
@@ -104,7 +146,7 @@ export async function assertCashRefundWithinCap(
           kind: "INLINE",
           status: "REFUNDED",
           refundMethod: EXTERNAL_REFUND_METHOD,
-          id: { not: input.returnId },
+          id: { not: returnId },
           OR: [{ refundTender: null }, { refundTender: "CASH" }],
         },
       },
@@ -116,38 +158,29 @@ export async function assertCashRefundWithinCap(
         kind: "STANDARD",
         status: "REFUNDED",
         refundMethod: EXTERNAL_REFUND_METHOD,
-        id: { not: input.returnId },
+        id: { not: returnId },
         OR: [{ refundTender: null }, { refundTender: "CASH" }],
       },
       select: { orderId: true, refundAmount: true },
     }),
+    cashPayoutsOfSales(tx, tenantId, orderIds),
   ]);
 
   const cashPaid = new Map<string, number>();
-  for (const p of payments) {
+  for (const p of payments ?? []) {
     const orderId = p.invoice?.orderId;
     if (orderId) cashPaid.set(orderId, roundMoney((cashPaid.get(orderId) ?? 0) + num(p.amount)));
   }
-  const refunded = amountsBySourceOrder(earlierInline);
-  for (const r of earlierStandard) {
-    refunded.set(r.orderId, roundMoney((refunded.get(r.orderId) ?? 0) + num(r.refundAmount)));
+  const refunded = amountsBySourceOrder(earlierInline ?? []);
+  for (const r of [...(earlierStandard ?? []), ...payouts]) {
+    const gave = num(r.refundAmount ?? r.amount);
+    refunded.set(r.orderId, roundMoney((refunded.get(r.orderId) ?? 0) + gave));
   }
 
-  for (const orderId of orderIds) {
-    const requested = roundMoney(input.perOrder.get(orderId) ?? 0);
-    const room = Math.max(
-      0,
-      roundMoney((cashPaid.get(orderId) ?? 0) - (refunded.get(orderId) ?? 0)),
-    );
-    if (requested > room + 0.001) {
-      throw new ConflictException({
-        code: API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID,
-        message:
-          `This is more cash than was taken for this sale (less the cash already refunded): at most $${roundMoney(room).toFixed(2)} can ` +
-          "go back in cash. Refund the rest by card or check, or give store credit.",
-        maxCashRefund: room,
-        requested,
-      });
-    }
-  }
+  return new Map(
+    orderIds.map((id) => [
+      id,
+      Math.max(0, roundMoney((cashPaid.get(id) ?? 0) - (refunded.get(id) ?? 0))),
+    ]),
+  );
 }

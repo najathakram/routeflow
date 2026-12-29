@@ -585,3 +585,46 @@ describe("review fold (row 341): dead keys under full netting, and the piece rat
     expect(written()[0]).toMatchObject({ qty: -5, unitBasisQty: -60 });
   });
 });
+
+describe("W-3361: a return whose reversal was itself undone books again", () => {
+  const reverse = (db: any) =>
+    new RegulatedLedgerService({} as any).reverseReturnEntries({
+      returnId: "ret-1",
+      orderId: "o1",
+      returnedByProduct: new Map([["p1", 4]]),
+      returnedUnit: "LINE_UNIT",
+      db,
+    });
+  const booked = (over: object) =>
+    row({
+      id: "r1",
+      entryType: "REVERSAL",
+      returnId: "ret-1",
+      qty: -4,
+      unitBasisQty: -4,
+      netSales: -40,
+      categoryTax: -0.2,
+      createdAt: new Date("2026-10-02T00:00:00Z"),
+      ...over,
+    });
+  const undone = booked({
+    id: "c1",
+    correctsEntryId: "r1",
+    qty: 4,
+    unitBasisQty: 4,
+    netSales: 40,
+    categoryTax: 0.2,
+  });
+
+  it("a standing reversal: nothing is written", async () => {
+    const { db, written } = dbOver([row(), booked({})]);
+    await reverse(db);
+    expect(written()).toEqual([]);
+  });
+
+  it("RED the reversal was undone: it is booked again, once", async () => {
+    const { db, written } = dbOver([row(), booked({}), undone]);
+    await reverse(db);
+    expect(written().map((r) => [r.entryType, r.qty])).toEqual([["REVERSAL", -4]]);
+  });
+});

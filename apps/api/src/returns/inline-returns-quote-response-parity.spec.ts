@@ -130,6 +130,7 @@ describe("packages/types/api/inline-returns.ts stays pinned to the pricing engin
       "paidMethods",
       "paidWithStoreCredit",
       "customerIsWalkIn",
+      "cashLeft", // W-3198: optional, only when cash can't give all of it
     ]);
     // the engine adds exactly the response's own key plus the eligibility fields: a rename, drop or add on either side fails here
     // PR-3c: headroomRefusal is added by the door (InlineReturnsService.quote, "credit-memo"), not by the engine's own annotation

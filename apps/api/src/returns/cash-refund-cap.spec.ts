@@ -20,8 +20,13 @@ type EarlierItem = {
 };
 type EarlierStd = { orderId: string; refundAmount: number };
 
-function fakeTx(rows: { pay?: Pay[]; items?: EarlierItem[]; std?: EarlierStd[] }) {
-  const calls: Record<string, any[]> = { pay: [], items: [], std: [] };
+function fakeTx(rows: {
+  pay?: Pay[];
+  items?: EarlierItem[];
+  std?: EarlierStd[];
+  payouts?: Array<{ orderId: string; amount: number }>;
+}) {
+  const calls: Record<string, any[]> = { pay: [], items: [], std: [], payouts: [] };
   return {
     calls,
     tx: {
@@ -33,6 +38,9 @@ function fakeTx(rows: { pay?: Pay[]; items?: EarlierItem[]; std?: EarlierStd[] }
       },
       return: {
         findMany: jest.fn(async (args: any) => (calls.std.push(args), rows.std ?? [])),
+      },
+      customerRefund: {
+        findMany: jest.fn(async (args: any) => (calls.payouts.push(args), rows.payouts ?? [])),
       },
     },
   };
@@ -46,6 +54,7 @@ const run = async (
 ) => {
   const f = fakeTx(rows);
   const out = await assertCashRefundWithinCap(f.tx, {
+    tenantId: "t1",
     returnId: "ret-now",
     tender,
     perOrder: new Map(perOrder),
@@ -56,6 +65,22 @@ const run = async (
   );
   return { out, ...f };
 };
+
+describe("W-3198: cash paid out of a return's memo for the sale", () => {
+  const pay = [{ amount: 24.68, invoice: { orderId: "o1" } }];
+
+  it("uses up the sale's cash like a cash refund: 24.68 taken, 16.13 paid out, 8.55 left", async () => {
+    const payouts = [{ orderId: "o1", amount: 16.13 }];
+    expect((await run({ pay, payouts }, [["o1", 8.55]])).out).toBeNull();
+    const { out, calls } = await run({ pay, payouts }, [["o1", 8.56]]);
+    expect(out?.body).toMatchObject({ code: "REFUND_EXCEEDS_CASH_PAID", maxCashRefund: 8.55 });
+    expect(calls.payouts[0].where).toMatchObject({
+      tenantId: "t1",
+      status: "PAID",
+      tender: "CASH",
+    });
+  });
+});
 
 describe("assertCashRefundWithinCap", () => {
   it("a split sale (cash 40 of 100): refunding 40.00 in cash is fine, 40.01 is 409 REFUND_EXCEEDS_CASH_PAID with the maximum", async () => {
@@ -262,6 +287,7 @@ describe("an unreferenced chunk of a multi-sale return cannot escape the cap", (
       "carry",
     );
     const err: any = await assertCashRefundWithinCap(f.tx, {
+      tenantId: "t1",
       returnId: "ret-now",
       tender: "CASH",
       perOrder,

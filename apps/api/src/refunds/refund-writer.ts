@@ -49,6 +49,8 @@ export interface RecordRefundInput {
   customerId: string;
   sourceKind: "ADVANCE" | "CREDIT_NOTE";
   sourceId: string;
+  /** W-3198: the sale whose cash this is; it then counts against that sale's cash. */
+  orderId?: string;
   amount: number;
   tender: (typeof REFUND_CREDIT_TENDERS)[number];
   /** A non-cash tender needs one (a check number, a transfer id). */
@@ -279,6 +281,7 @@ export async function recordRefundInTx(tx: any, input: RecordRefundInput): Promi
         advancePaymentId: input.sourceKind === "ADVANCE" ? input.sourceId : null,
         creditNoteId: input.sourceKind === "CREDIT_NOTE" ? input.sourceId : null,
         invoiceId: first.kind === "CREDIT_NOTE" ? first.row.invoiceId : null,
+        orderId: input.orderId ?? null,
         amount,
         tender: input.tender,
         reference: input.reference?.trim() || null,
@@ -496,8 +499,9 @@ export async function repointCustomerRefundsInTx(
 }
 
 /**
- * W-3361: the PAID payouts of one credit memo move to another, and the use they stand for with them. Only `creditNoteId`
- * changes: the amount, day, tender and till stay, so a closed day does too. The caller holds the first memo's lock.
+ * W-3361: the PAID payouts of one credit memo move to another, and the use they stand for with them. When the money is `billed`
+ * on its own invoice, the row names no sale any more and no longer uses up a sale's cash (W-3198); otherwise it stays given. The
+ * amount, day, tender and till stay, so a closed day does too. The caller holds the first memo's lock.
  */
 export async function movePaidPayoutsInTx(
   tx: any,
@@ -507,13 +511,14 @@ export async function movePaidPayoutsInTx(
     amount: number;
     from: string;
     to: string;
+    billed: boolean;
     refs: AuditRef[];
     reason: string;
   },
 ): Promise<void> {
   await tx.customerRefund.updateMany({
     where: { tenantId: i.tenantId, creditNoteId: i.from, id: { in: i.ids } },
-    data: { creditNoteId: i.to },
+    data: { creditNoteId: i.to, ...(i.billed && { orderId: null }) },
   });
   await raiseNoteUsed(tx, i.tenantId, i.from, -i.amount);
   await raiseNoteUsed(tx, i.tenantId, i.to, i.amount);

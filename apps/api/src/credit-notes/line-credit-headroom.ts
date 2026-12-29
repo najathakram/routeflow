@@ -1,6 +1,16 @@
-import { packFromOwnSplit, roundMoney } from "@routeflow/pricing";
+import {
+  packFromOwnSplit,
+  refundableInvoiceOf,
+  roundMoney,
+  type StoredInvoice,
+} from "@routeflow/pricing";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { billedPart } from "../returns/never-billed-split";
+import {
+  INVOICE_ITEM_TAX_SELECT,
+  INVOICE_TAX_SELECT,
+  priceProductSlice,
+} from "../returns/standard-refund-pricing";
 
 /**
  * SA-628 — ONE per-line credit headroom for credit notes AND return refunds (a line may never be credited past its value
@@ -59,6 +69,8 @@ export interface LineCredit {
   qty: number;
   /** how many prior credit items sit in `amount` (each carries <= half a cent of rounding drift) */
   items?: number;
+  /** W-3198: what was really given on the line; `amount` counts refunds without lines at list price, although discounted */
+  net?: number;
 }
 export interface RefundItem {
   invoiceItemId: string;
@@ -231,6 +243,7 @@ export function addCredits(
       amount: prev.amount + it.amount,
       qty: prev.qty + it.qty,
       items: (prev.items ?? 0) + 1,
+      ...(prev.net != null ? { net: prev.net + it.amount } : {}),
     });
   }
   return out;
@@ -245,10 +258,19 @@ export interface RefundGroup {
   productId: string;
   orderItemId: string | null;
 }
+type RefundMade = { creditSubtotal?: unknown; refundedAt?: Date | null };
 /** A Return's item as the history terms read it: its group and qty (in the line's own unit). */
 export interface ReturnedQty extends RefundGroup {
   qty: number;
+  /** W-3198: the Return it came from; without `creditSubtotal` it was refunded at list price */
+  refund?: RefundMade;
 }
+const atListPrice = (
+  lines: readonly HeadroomLine[],
+  credited: ReadonlyMap<string, LineCredit>,
+  productId: string,
+  qty: number,
+): RefundItem[] => planProductRefund(lines, credited, productId, qty, "count").items;
 /** The lines a group is counted on: a line group's own, a pooled group's every line of the product. */
 export const groupLines = (lines: readonly HeadroomLine[], group: RefundGroup): HeadroomLine[] =>
   lines.filter(
@@ -265,6 +287,7 @@ export function replayReturnedQty(
   lines: readonly HeadroomLine[],
   credited: ReadonlyMap<string, LineCredit>,
   returned: Iterable<ReturnedQty>,
+  itemsOf = atListPrice,
 ): Map<string, LineCredit> {
   const byGroup = new Map<string, ReturnedQty>();
   for (const r of returned) {
@@ -279,11 +302,56 @@ export function replayReturnedQty(
   );
   let acc: ReadonlyMap<string, LineCredit> = credited;
   for (const g of ordered)
-    acc = addCredits(
-      acc,
-      planProductRefund(groupLines(lines, g), acc, g.productId, g.qty, "count").items,
-    );
+    acc = addCredits(acc, itemsOf(groupLines(lines, g), acc, g.productId, g.qty));
   return new Map(acc);
+}
+
+/**
+ * W-3198: `counted` at list price decides what still fits; `net` says what the refunds gave, for the pricer. They are walked in
+ * the order they were made. A refund that gave more than its goods cost at today's discount counts at that, spread by list price.
+ */
+function withNet(
+  lines: readonly HeadroomLine[],
+  credited: ReadonlyMap<string, LineCredit>,
+  counted: Map<string, LineCredit>,
+  returned: readonly ReturnedQty[],
+  own: StoredInvoice,
+): Map<string, LineCredit> {
+  if (!(Number(own.discount) > 0)) return counted;
+  const invoice = refundableInvoiceOf(own);
+  const asCharged: typeof atListPrice = (mine, before, productId, qty) => {
+    const priced = priceProductSlice({
+      lines: mine,
+      invoiceOf: () => invoice,
+      credited: before,
+      productId,
+      axis: { pieces: false, returned: qty },
+      mode: "count",
+    });
+    return priced.refusal ? atListPrice(mine, before, productId, qty) : priced.items;
+  };
+  const sum = (m: ReadonlyMap<string, LineCredit>) =>
+    [...m.values()].reduce((t, c) => t + c.amount, 0);
+  const made = (r?: RefundMade) => Number(r?.refundedAt ?? 0);
+  let given = new Map(credited);
+  for (const refund of [...new Set(returned.map((r) => r.refund))].sort(
+    (a, b) => made(a) - made(b),
+  )) {
+    const own = returned.filter((r) => r.refund === refund);
+    const cost = replayReturnedQty(lines, given, own, asCharged);
+    const most = sum(cost) - sum(given) + 0.01 * (own.length + 1); // a cent of rounding per item
+    const gave = refund?.creditSubtotal == null ? null : Number(refund.creditSubtotal);
+    const before = given;
+    given = gave != null && gave <= most ? cost : replayReturnedQty(lines, before, own);
+    const atList = sum(given) - sum(before);
+    if (gave != null && gave > most && gave < atList)
+      for (const [id, c] of given) {
+        const had = before.get(id)?.amount ?? 0;
+        given.set(id, { ...c, amount: had + ((c.amount - had) * gave) / atList });
+      }
+  }
+  for (const [id, c] of counted) counted.set(id, { ...c, net: given.get(id)?.amount ?? 0 });
+  return counted;
 }
 
 /**
@@ -300,11 +368,7 @@ async function externalRefundReturned(
   // SA-840 A-2: a priced Return leaves its OWN recorded refund out (the detail estimate of an already-resolved return)
   opts: { excludeReturnId?: string } = {},
 ): Promise<ReturnedQty[]> {
-  const rows: Array<{
-    orderId?: string | null;
-    refundMethod?: string | null;
-    items?: Array<ReplayedReturnItem>;
-  }> =
+  const rows: Array<Partial<ReplayedReturn> & { orderId?: string; refundMethod?: string }> =
     (await db.return?.findMany?.({
       where: {
         kind: { not: "INLINE" },
@@ -317,9 +381,7 @@ async function externalRefundReturned(
       select: {
         orderId: true,
         refundMethod: true,
-        items: {
-          select: { productId: true, qty: true, sourceOrderItemId: true, neverBilledQty: true },
-        },
+        ...REPLAYED_SELECT,
       },
     })) ?? [];
   const out: ReturnedQty[] = [];
@@ -331,6 +393,7 @@ async function externalRefundReturned(
         productId: it.productId,
         orderItemId: it.sourceOrderItemId ?? null,
         qty: Number(billedPart(it).qty),
+        refund: ret,
       });
   }
   return out;
@@ -347,17 +410,21 @@ export interface ReplayedReturnItem {
   neverBilledQty?: unknown;
 }
 
+type ReplayedReturn = RefundMade & { items: Array<ReplayedReturnItem> };
+const REPLAYED_SELECT = {
+  creditSubtotal: true,
+  refundedAt: true,
+  items: { select: { productId: true, qty: true, sourceOrderItemId: true, neverBilledQty: true } },
+} as const;
+
 /** The items of the Returns behind these itemless credit notes, as the replay reads them (their billed part, B1458). */
-const returnedOf = (
-  returns: Array<{
-    items: Array<ReplayedReturnItem>;
-  }>,
-): ReturnedQty[] =>
+const returnedOf = (returns: ReplayedReturn[]): ReturnedQty[] =>
   returns.flatMap((ret) =>
     (ret.items ?? []).map((it) => ({
       productId: it.productId,
       orderItemId: it.sourceOrderItemId ?? null,
       qty: Number(billedPart(it).qty),
+      refund: ret,
     })),
   );
 
@@ -620,9 +687,7 @@ export async function loadLineCredits(
     where: { invoiceId, status: { not: "VOID" }, items: { none: {} }, ...notThis },
     select: { id: true },
   });
-  const returns: Array<{
-    items: Array<ReplayedReturnItem>;
-  }> = [];
+  const returns: ReplayedReturn[] = [];
   if (itemless.length > 0) {
     returns.push(
       ...(await db.return.findMany({
@@ -631,9 +696,7 @@ export async function loadLineCredits(
         // stamp of an invoice/credit-note link on an inline note cannot count it twice.
         where: { creditNoteId: { in: itemless.map((c) => c.id) }, kind: { not: "INLINE" } },
         select: {
-          items: {
-            select: { productId: true, qty: true, sourceOrderItemId: true, neverBilledQty: true },
-          },
+          ...REPLAYED_SELECT,
         },
       })),
     );
@@ -645,12 +708,19 @@ export async function loadLineCredits(
   let sole: boolean | undefined;
   const isSoleInvoice = async (): Promise<boolean> =>
     (sole ??= orderId != null && (await countCreditableInvoices(db, orderId)) === 1);
-  const orderId: string | null =
-    (
-      (await db.invoice?.findFirst?.({ where: { id: invoiceId }, select: { orderId: true } })) as {
-        orderId: string | null;
-      } | null
-    )?.orderId ?? null;
+  const invoice: (StoredInvoice & { orderId: string | null }) | null =
+    (await db.invoice?.findFirst?.({
+      where: { id: invoiceId },
+      select: {
+        orderId: true,
+        ...INVOICE_TAX_SELECT,
+        items: {
+          select: { id: true, qty: true, subtotal: true, ...INVOICE_ITEM_TAX_SELECT },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        },
+      },
+    })) ?? null;
+  const orderId = invoice?.orderId ?? null;
   if (orderId) {
     const counted = new Set(itemless.map((c) => c.id));
     const unlinked = await loadUnlinkedRefundReturns(db, orderId, {
@@ -659,7 +729,9 @@ export async function loadLineCredits(
     const fresh = unlinked.returns.filter((r) => !counted.has(r.creditNoteId));
     if (fresh.length > 0 && (await isSoleInvoice())) returns.push(...fresh);
   }
-  if (returns.length > 0) credited = replayReturnedQty(lines, credited, returnedOf(returns));
+  const base = credited;
+  const replayed = returnedOf(returns);
+  if (returns.length > 0) credited = replayReturnedQty(lines, credited, replayed);
 
   // SA-727 (M4): external refunds of STANDARD returns, attributed to this invoice only when it is its order's SOLE
   // creditable invoice (with 2+ the order pool carries them: a return is not tied to one of several invoices).
@@ -668,9 +740,12 @@ export async function loadLineCredits(
     { order: { invoices: { some: { id: invoiceId } } } },
     { excludeReturnId: opts.excludeReturnId },
   );
-  if (external.length > 0 && (await isSoleInvoice()))
+  if (external.length > 0 && (await isSoleInvoice())) {
     credited = replayReturnedQty(lines, credited, external);
-  return credited;
+    replayed.push(...external);
+  }
+  const own = (await oneBillEach(db, [orderId])) && invoice;
+  return own ? withNet(lines, base, credited, replayed, own) : credited;
 }
 
 /**
@@ -690,6 +765,7 @@ export interface OrderPool {
   invoiceCount: number;
   lines: HeadroomLine[];
   credited: Map<string, LineCredit>;
+  invoices?: Array<StoredInvoice & { items: any[] }>; // W-3198: they say what all the goods cost
   /**
    * SA-1042 A-3: the PINNED part of `credited`: what the LINE-NAMED return lumps (a Return item with a `sourceOrderItemId`)
    * took from each invoice line, on the same axis as `credited`. A-2c attributes such a lump to its own line exactly, so a typed
@@ -719,13 +795,16 @@ export async function loadOrderPool(
   orderId: string,
   opts: { excludeCreditNoteId?: string; excludeReturnId?: string } = {},
 ): Promise<OrderPool> {
-  const invoices: Array<{ id: string; createdAt: Date; items: any[] }> = await db.invoice.findMany({
+  type PoolInvoice = StoredInvoice & { id: string; createdAt: Date; items: any[] };
+  const invoices: PoolInvoice[] = await db.invoice.findMany({
     where: { orderId, status: { notIn: CREDIT_SOURCE_EXCLUDED } },
     select: {
       id: true,
       createdAt: true,
+      ...INVOICE_TAX_SELECT,
       items: {
         select: {
+          ...INVOICE_ITEM_TAX_SELECT,
           id: true,
           orderItemId: true,
           productId: true,
@@ -771,9 +850,7 @@ export async function loadOrderPool(
           },
           select: { id: true },
         });
-  const returns: Array<{
-    items: Array<ReplayedReturnItem>;
-  }> = [];
+  const returns: ReplayedReturn[] = [];
   if (itemless.length > 0) {
     returns.push(
       ...(await db.return.findMany({
@@ -786,9 +863,7 @@ export async function loadOrderPool(
           orderId,
         },
         select: {
-          items: {
-            select: { productId: true, qty: true, sourceOrderItemId: true, neverBilledQty: true },
-          },
+          ...REPLAYED_SELECT,
         },
       })),
     );
@@ -824,7 +899,7 @@ export async function loadOrderPool(
       if (take.amount > 0 || take.qty > 0) pinned.set(id, take);
     }
   }
-  return { invoiceCount: invoices.length, lines, credited, pinned };
+  return { invoiceCount: invoices.length, invoices, lines, credited, pinned };
 }
 
 /**
@@ -995,6 +1070,15 @@ export async function lockOrderPoolRows(
   await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${inv.orderId} AND "tenantId" = ${tenantId} FOR UPDATE`;
   for (const s of siblings)
     await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${s.id} AND "tenantId" = ${tenantId} FOR UPDATE`;
+}
+
+/** W-3198 counts only here: each sale has one invoice, voided ones counted, and no refund from before it. Else as before (W-3361). */
+export async function oneBillEach(db: any, orderIds: Array<string | null | undefined>) {
+  for (const orderId of orderIds) {
+    if (!orderId || (await db.invoice?.count?.({ where: { orderId } })) !== 1) return false;
+    if ((await loadUnlinkedRefundReturns(db, orderId)).returns.length > 0) return false;
+  }
+  return orderIds.length > 0;
 }
 
 /** B947: how many creditable invoices the order has (the pool only matters from 2): ONE cheap count before any pool read. */

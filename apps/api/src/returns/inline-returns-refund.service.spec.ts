@@ -1337,6 +1337,20 @@ describe("InlineReturnsQuoteService.quote: the additive refund fields (SA-727)",
     });
   });
 
+  it("W-3198: cashLeft is sent when cash can't give all of it, and only with canRefund", async () => {
+    priced([chunk("ii-1")]);
+    const paidInCash = (amount: number) =>
+      prisma.invoicePayment.findMany.mockResolvedValue([{ amount, invoice: { orderId: "o1" } }]);
+    prisma.invoice.count.mockResolvedValue(1);
+    paidInCash(4);
+    expect(await quote.quote(dto, OPERATOR)).toMatchObject({ canRefund: true, cashLeft: 4 });
+    expect(await quote.quote({ ...dto, routeRunStopId: "s" }, DRIVER)).not.toHaveProperty(
+      "cashLeft",
+    );
+    paidInCash(10);
+    expect(await quote.quote(dto, OPERATOR)).not.toHaveProperty("cashLeft");
+  });
+
   it("canRefund is ALWAYS an explicit boolean: false for an unpaid sale, false for a caller without the gate, false with an unreferenced line", async () => {
     priced([chunk("ii-1")]);
     prisma.invoice.findMany.mockResolvedValue([paidInvoice({ payments: [] })]);
