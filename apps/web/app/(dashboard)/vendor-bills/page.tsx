@@ -363,7 +363,7 @@ function CreateBillModal({
   function takeScan(i: number, product: ProductOption, held: Partial<LineItemRow>) {
     if (!scans.open()) return;
     const same = (row?: LineItemRow) =>
-      row?.productId === held.productId && row.description === held.description;
+      row?.productId === held.productId && row?.description === held.description;
     const description = displayProductName(product);
     setLineItems((prev) => {
       const at = same(prev[i]) ? i : prev.findIndex(same);

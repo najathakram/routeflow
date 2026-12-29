@@ -299,13 +299,13 @@ export function SearchableProductPicker({
       onCode(one);
       if (!newest) return;
       setSearch("");
-      return setOpen(false);
+      return void setOpen(false);
     }
     // Ended by typing or a pick: nothing to say. Ended by the next code: the caller names this one.
     if (!newest && (named || usable || entered.current === asked)) return;
     if (newest && hit && !hit.archived) {
       if (held.current !== expected) return; // the line moved on: never write over it
-      if (usable && gone === pickersGone) return selectRef.current(one, named);
+      if (usable && gone === pickersGone) return void selectRef.current(one, named);
       if (named) return;
     }
     const none = `No product was picked for "${code.trim()}".`;

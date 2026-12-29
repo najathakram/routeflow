@@ -155,7 +155,7 @@ export function ProductCombobox({
     const typed = barcodeInputRef.current?.value;
     const { product, matches, miss } = await resolveBillScan(code);
     if (product) {
-      if (!onScanned) return handleSelect(product);
+      if (!onScanned) return void handleSelect(product);
       onScanned(product, value);
       setOpen(false);
       // An emptied field given its own product again: the line does not change, so the name is put back here.
