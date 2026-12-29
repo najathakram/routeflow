@@ -46,7 +46,7 @@ export const SENDS_AFTER_DELIVERY_COPY =
   "This invoice sends after delivery. Edit the order instead; the invoice updates automatically.";
 
 export interface InvoiceResendCopy {
-  /** The action's label: "Send" (never emailed) or "Email again". */
+  /** The action's label: "Send", "Email invoice" or "Issue and email" (never emailed), or "Email again". */
   action: string;
   /** The confirmation sentence shown before sending; null = no confirmation needed (a first send). */
   confirm: string | null;
@@ -64,10 +64,16 @@ const dateOf = (iso: string | null | undefined): string => {
 /**
  * The copy for the Send / Email again action given the server's state. `never` (or an absent state from an older
  * API) is the plain first send: no confirmation. Every other state asks first, in the owner's words.
+ * W-3600: `draft` true = emailing also issues it; false = already issued; left out = "Send" (mobile).
  */
 export function invoiceResendCopy(
   sendState: InvoiceSendState | null | undefined,
+  draft?: boolean,
 ): InvoiceResendCopy {
+  if (draft) {
+    const both = "Issue and email";
+    return { ...invoiceResendCopy(sendState), action: both, confirmButton: both };
+  }
   const state = sendState?.state ?? "never";
   const when = dateOf(sendState?.lastSentAt);
   switch (state) {
@@ -90,10 +96,12 @@ export function invoiceResendCopy(
         confirmButton: "Email again",
       };
     case "markedSentNotEmailed":
-      // Never emailed: a first email, no confirmation (the detail line says it was only marked as sent).
+      // Never emailed: a first email, no confirmation (the detail line says it was only issued).
       return { action: "Email invoice", confirm: null, confirmButton: "Email invoice" };
-    default:
-      return { action: "Send", confirm: null, confirmButton: "Send" };
+    default: {
+      const first = draft === false ? "Email invoice" : "Send";
+      return { action: first, confirm: null, confirmButton: first };
+    }
   }
 }
 
@@ -109,7 +117,7 @@ export function invoiceSendStateLine(
   const to = sendState.lastSentTo ? ` to ${sendState.lastSentTo}` : "";
   switch (sendState.state) {
     case "markedSentNotEmailed":
-      return `Marked as sent ${when}. No email on record.`;
+      return `Issued ${when}. Not emailed.`;
     case "unchanged":
       return `Emailed ${when}${to}. No changes since.`;
     case "changedSinceSent":

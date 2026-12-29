@@ -281,18 +281,14 @@ export function useIssueDraftSale(
                 <p>
                   The goods count as delivered today and the invoice is issued. Stock already went
                   out when you saved it.{" "}
-                  {noEmail
-                    ? "This customer has no email on file."
-                    : "The customer gets your usual invoice notice."}
+                  {noEmail ? "This customer has no email on file." : "No email goes out."}
                 </p>
               ) : (
                 <p>
                   {confirm.order?.status === "DRAFT"
-                    ? "Stock goes out now, the invoice is marked sent"
-                    : "Stock already went out. The invoice is marked sent"}
-                  {noEmail
-                    ? ". This customer has no email on file."
-                    : ", and the customer gets your usual invoice notice."}
+                    ? "Stock goes out now, the invoice is issued"
+                    : "Stock already went out. The invoice is issued"}
+                  {noEmail ? ". This customer has no email on file." : ". No email goes out."}
                 </p>
               )}
               {errorLine}

@@ -76,7 +76,9 @@ const INVENTORY: { label: string; name: RegExp }[] = [
   { label: "More actions", name: /^More actions$/ }, // title attribute on the icon-only button
   { label: "Print", name: /^Print$/ },
   { label: "PDF", name: /^PDF$/ },
-  { label: "Send", name: /^Send$/ },
+  { label: "Issue invoice", name: /^Issue invoice$/ },
+  { label: "Issue and email", name: /^Issue and email$/ },
+  { label: "Email invoice", name: /^Email invoice$/ },
   { label: "Email again", name: /^Email again$/ },
   // Shipment card (a standalone invoice always shows it); "Edit shipment" appears once a carrier is recorded.
   { label: "Add tracking", name: /^Add tracking$/ },

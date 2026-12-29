@@ -153,14 +153,14 @@ describe("InvoiceDetailPage: a send of an invoice that changed stops (W-3455)", 
     post.mockReset();
   });
 
-  it("Send: one toast; the next press posts the latest version", async () => {
+  it("Issue and email: one toast; the next press posts the latest version", async () => {
     mockServer = invoice();
     staleOnce(changed());
     mount();
-    await press(/^send$/i);
+    await press(/^issue and email$/i);
     await expectOneStoppedToast();
 
-    await press(/^send$/i);
+    await press(/^issue and email$/i);
     await waitFor(() => expect(versions()).toEqual([V1, V2]));
   });
 
@@ -204,17 +204,106 @@ describe("InvoiceDetailPage: a send of an invoice that changed stops (W-3455)", 
     expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 
-  it("Mark as Sent with no email on file: one toast; the next press posts the latest", async () => {
+  it("Issue invoice with no email on file: one toast; the next press posts the latest", async () => {
     const customer = { id: "c1", businessName: "Acme Foods", email: null };
     mockServer = invoice({ customer });
     staleOnce(changed({ customer }));
     mount();
-    await press(/^send$/i);
-    await press(/mark as sent/i);
+    await press(/^issue invoice$/i);
     await expectOneStoppedToast();
 
-    await press(/^send$/i);
-    await press(/mark as sent/i);
+    await press(/^issue invoice$/i);
     await waitFor(() => expect(versions()).toEqual([V1, V2]));
+  });
+});
+
+describe("InvoiceDetailPage: issue a draft without emailing it (W-3600)", () => {
+  const button = (name: string) => screen.findByRole("button", { name });
+  const urls = () => post.mock.calls.map((c) => c[0]);
+  const emailedBefore = { state: "changedSinceSent", lastSentAt: V1, lastSentTo: "ap@acme.test" };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    post.mockReset().mockResolvedValue({ data: { sentTo: "ap@acme.test" } });
+    mockServer = invoice();
+  });
+
+  it.each([
+    ["with an address", "ap@acme.test"],
+    ["with no address", null],
+  ])("Issue invoice %s: one press, issued, nothing emailed", async (_name, email) => {
+    mockServer = invoice({ customer: { id: "c1", businessName: "Acme Foods", email } });
+    mount();
+    await userEvent.setup().dblClick(await button("Issue invoice"));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(urls()).toEqual(["/invoices/inv-1/send"]);
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "Invoice issued",
+      description: "No email was sent.",
+      variant: "success",
+    });
+  });
+
+  it("Issue and email: one email, and it is the second button", async () => {
+    mount();
+    const email = await button("Issue and email");
+    const issue = await button("Issue invoice");
+    expect(issue.compareDocumentPosition(email)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await userEvent.setup().dblClick(email);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(urls()).toEqual(["/invoices/inv-1/send-email"]);
+  });
+
+  it("issues the version on the screen, not the one first opened", async () => {
+    const client = queryClientWithGlobalErrorToast(mockGlobalToast);
+    client.setQueryData(["invoices", "inv-1"], mockServer);
+    renderWithProviders(<InvoiceDetailPage />, { queryClient: client });
+    await button("Issue invoice");
+    mockServer = changed();
+    act(() => {
+      client.setQueryData(["invoices", "inv-1"], mockServer);
+    });
+    await press(/^issue invoice$/i);
+    await waitFor(() => expect(versions()).toEqual([V2]));
+  });
+
+  it.each([
+    ["Issue invoice", "Issue and email"],
+    ["Issue and email", "Issue invoice"],
+  ])("while %s runs, %s is greyed and posts nothing", async (first, second) => {
+    post.mockReturnValue(new Promise(() => {}));
+    mount();
+    const user = userEvent.setup();
+    await user.click(await button(first));
+    await waitFor(() => expect(screen.getByRole("button", { name: first })).toBeDisabled());
+    const other = screen.getByRole("button", { name: second });
+    expect(other).toBeDisabled();
+    expect(other).toHaveAttribute("aria-busy", "false");
+    await user.click(other);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("a reopened draft that was emailed: Issue and email still asks first", async () => {
+    mockServer = invoice({ sendState: emailedBefore });
+    mount();
+    await press(/^issue and email$/i);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("It has changed since it was sent.");
+    expect(post).not.toHaveBeenCalled();
+    await userEvent.setup().click(within(dialog).getByRole("button", { name: "Issue and email" }));
+    await waitFor(() => expect(urls()).toEqual(["/invoices/inv-1/send-email"]));
+  });
+
+  it("already issued, no address: the window offers nothing to issue", async () => {
+    mockServer = invoice({
+      status: "SENT",
+      customer: { id: "c1", businessName: "Acme Foods", email: null },
+    });
+    mount();
+    expect(screen.queryByRole("button", { name: "Issue invoice" })).toBeNull();
+    await press(/^email invoice$/i);
+    const dialog = await screen.findByRole("dialog", { name: "No email on file" });
+    expect(within(dialog).queryByRole("button", { name: /issue|mark as sent/i })).toBeNull();
+    expect(dialog).not.toHaveTextContent(/issue|mark/i);
   });
 });

@@ -165,7 +165,7 @@ import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { MirrorDelivery } from "./_components/MirrorDelivery";
-import { NoEmailModal } from "./_components/NoEmailModal";
+import { NoEmailModal, type SendBlocked } from "./_components/NoEmailModal";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
@@ -606,12 +606,10 @@ export default function InvoiceDetailPage() {
   const [isUnvoidOpen, setIsUnvoidOpen] = React.useState(false);
   // Why the email path is blocked: no usable address on file, or the server refused
   // the send (EMAIL_SEND_FAILED). Either way the operator gets the same recovery
-  // modal — Mark as Sent / Download / Print — instead of a dead-end toast that
+  // modal — Issue invoice / Download / Print — instead of a dead-end toast that
   // leaves the invoice stuck in DRAFT (and payments locked).
-  const [sendBlocked, setSendBlocked] = React.useState<
-    null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>
-  >(null);
-  const shownAtSend = React.useRef(invoice); // W-3455: what the press before Mark as Sent showed
+  const [sendBlocked, setSendBlocked] = React.useState<SendBlocked | null>(null);
+  const shownAtSend = React.useRef(invoice); // W-3455: what the press on the bar showed
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const dupEdit = useDuplicatePaymentWarning(editingPayment?.id);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
@@ -782,12 +780,12 @@ export default function InvoiceDetailPage() {
   const handleSend = (ccRemove?: string[]) => {
     shownAtSend.current = invoice;
     // An import sentinel (`…@imported.local` / `…@placeholder.local`) is not a real
-    // inbox — treat it as "no email on file" so the operator gets the Mark-as-Sent
+    // inbox — treat it as "no email on file" so the operator gets the Issue invoice
     // path instead of a send that can only fail.
     const rawEmail = invoice.customer?.email;
     const customerEmail = rawEmail && !isInternalEmail(rawEmail) ? rawEmail : undefined;
     if (!customerEmail) {
-      setSendBlocked({ kind: "no-email" });
+      setSendBlocked({ kind: "no-email", alreadySent: status !== "DRAFT" });
       return;
     }
     sendInvoiceEmail.mutate(
@@ -839,7 +837,7 @@ export default function InvoiceDetailPage() {
             return;
           }
           if (code === "EMAIL_SEND_FAILED") {
-            // Nothing was written, so the status is unchanged (R5 honesty). A draft offers Mark as Sent, so a broken
+            // Nothing was written, so the status is unchanged (R5 honesty). A draft offers Issue invoice, so a broken
             // mail transport can't leave the invoice stuck and payments locked.
             setSendBlocked(sendFailedCopy(isAccountAdmin(user), status !== "DRAFT"));
             return;
@@ -854,8 +852,8 @@ export default function InvoiceDetailPage() {
       onSuccess: () => {
         setSendBlocked(null);
         toast({
-          title: "Invoice marked as sent",
-          description: "Status updated — no email was sent.",
+          title: "Invoice issued",
+          description: "No email was sent.",
           variant: "success",
         });
       },
@@ -1291,6 +1289,9 @@ export default function InvoiceDetailPage() {
   const showAdjust =
     status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
+  // W-3600: issue without emailing; a draft sale has its own button, a waiting draft can't be issued yet
+  const canIssue =
+    status === "DRAFT" && !isPendingMirror && !invoice.sendLocked && !saleUi.issuable;
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
   const reloadNotice = <FailedReloadNotice query={query} />;
@@ -1393,7 +1394,23 @@ export default function InvoiceDetailPage() {
                 hidden={saleUi.issuable && !saleUi.deliver}
               />
             </OtherAction>
-            {/* #2088: Send / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
+            {canIssue && (
+              <>
+                <WriteButton
+                  size="sm"
+                  loading={sendInvoice.isPending}
+                  disabled={sendInvoiceEmail.isPending}
+                  onClick={() => {
+                    shownAtSend.current = invoice;
+                    handleMarkAsSent();
+                  }}
+                >
+                  Issue invoice
+                </WriteButton>
+                <ReadOnlyHint />
+              </>
+            )}
+            {/* #2088: Issue and email / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
             {!saleUi.issuable &&
               ((status === "DRAFT" && !isPendingMirror) ||
                 canEmailAgain(status) ||
@@ -1402,14 +1419,16 @@ export default function InvoiceDetailPage() {
                   sendState={invoice.sendState}
                   sendLocked={invoice.sendLocked}
                   lockedLabel={sendsAfterLabel(orderStoreOnly)}
-                  loading={sendInvoiceEmail.isPending || sendInvoice.isPending}
+                  draft={status === "DRAFT"}
+                  loading={sendInvoiceEmail.isPending}
+                  disabled={sendInvoice.isPending}
                   onSend={handleSend}
                   ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
                   to={invoice.customer?.email}
                   ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
                   ccFailed={invoiceCc.isError}
                   onCcRetry={() => void invoiceCc.refetch()}
-                  primary={!paymentPrimary && !noEmailOnRecord} // W-1870 V8: one primary on the bar
+                  primary={!paymentPrimary && !noEmailOnRecord && !canIssue} // W-1870 V8: one primary on the bar
                   noEmail={noEmailOnRecord}
                 />
               )}

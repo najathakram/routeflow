@@ -7,6 +7,9 @@ import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 
 // ─── Send-blocked recovery modal (no email on file / email send failed) ───────
 
+export type SendBlocked =
+  { kind: "no-email"; alreadySent: boolean } | ReturnType<typeof sendFailedCopy>;
+
 export function NoEmailModal({
   reason,
   onClose,
@@ -16,7 +19,7 @@ export function NoEmailModal({
   onPrint,
   isPending,
 }: {
-  reason: null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>;
+  reason: SendBlocked | null;
   onClose: () => void;
   customerName: string;
   onMarkSent: () => void;
@@ -25,7 +28,7 @@ export function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
-  const alreadySent = reason?.kind === "send-failed" && reason.alreadySent;
+  const alreadySent = reason?.alreadySent;
   const returnFocus = useFocusReturn(undefined, { focusFirst: true });
   return (
     <Modal
@@ -36,7 +39,11 @@ export function NoEmailModal({
       description={
         sendFailed
           ? reason.description
-          : `${customerName} has no email address saved. You can download or print the invoice to send it manually, or mark it as sent to update its status.`
+          : `${customerName} has no email address saved. ${
+              alreadySent
+                ? "You can print or download the invoice instead."
+                : "You can issue the invoice without an email, then print or download it."
+            }`
       }
       footer={
         <>
@@ -61,16 +68,16 @@ export function NoEmailModal({
           </Button>
           {!alreadySent && (
             <Button variant="primary" onClick={onMarkSent} loading={isPending}>
-              Mark as Sent
+              Issue invoice
             </Button>
           )}
         </>
       }
     >
-      {!alreadySent && (
+      {!(sendFailed && alreadySent) && (
         <p className="text-sm text-navy/70">
           {sendFailed
-            ? "Marking as sent only updates the invoice status — no email goes out."
+            ? "Issuing doesn't send an email."
             : "Add an email address to this customer's profile to send invoices by email in the future."}
         </p>
       )}
