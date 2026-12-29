@@ -46,6 +46,7 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
  * - Sold before the release (W-3357's proof): the order's own SALE rows add up to what its lines hold, so each line's
  *   pieces and size are known. A reopened order holds nothing: there the cancel's row is what its lines take again
  *   (`retaken`). Rows that say anything else prove nothing, and the line stays empty.
+ * - A pack answer newer than the line: figures that don't add up to the rows are emptied, and a size it leaves open isn't filled in.
  */
 export async function lineFigures(
   db: any,
@@ -60,7 +61,7 @@ export async function lineFigures(
       l.id &&
       l.productId &&
       l.createdAt &&
-      (l.packAtSale === 1 || (l.outPieces === null && l.status !== "CANCELLED")),
+      (l.outPieces === null ? l.status !== "CANCELLED" : l.outPieces !== undefined),
   );
   if (asked.length === 0) return figures;
   const { packs, answers } = read ?? (await readPacks(db, asked));
@@ -73,15 +74,18 @@ export async function lineFigures(
       figures.set(l.id as string, { outPieces: round3(Number(l.outPieces) * n), packAtSale: n });
   }
 
+  const answered = (l: Line) =>
+    (answers.get(l.productId as string) ?? []).some((a) => a.at > (l.createdAt as Date));
   const old = asked.filter((l) => l.outPieces === null);
-  if (old.length === 0) return figures;
+  const checked = asked.filter((l) => l.outPieces === null || answered(l));
+  if (checked.length === 0) return figures;
   const rows: { productId: string; quantity: unknown; createdAt: Date }[] =
     await db.stockMovement.findMany({
-      where: { reference, type: "SALE", productId: { in: old.map((l) => l.productId) } },
+      where: { reference, type: "SALE", productId: { in: checked.map((l) => l.productId) } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: { productId: true, quantity: true, createdAt: true },
     });
-  for (const id of new Set(old.map((l) => l.productId as string))) {
+  for (const id of new Set(checked.map((l) => l.productId as string))) {
     const live = packs.get(id);
     const boxes = boxIntrosIn(answers.get(id) ?? []);
     const taken = rows
@@ -97,20 +101,24 @@ export async function lineFigures(
     /** What the line holds; NaN, so never proved, for another line that doesn't know. */
     const holds = (l: Line) => {
       if (sizes.has(l.id)) return Math.max(piecesOf(l, l.qty), piecesOf(l, l.deliveredQty ?? 0));
-      if (l.status === "CANCELLED" && !Number(l.deliveredQty)) return 0;
-      return Number(figures.get(l.id as string)?.outPieces ?? l.outPieces ?? NaN);
+      const unknown = l.status === "CANCELLED" && !Number(l.deliveredQty) ? 0 : NaN;
+      return Number(figures.get(l.id as string)?.outPieces ?? l.outPieces ?? unknown);
     };
     const held = lines.filter((l) => l.productId === id);
     const before = round3(held.reduce((sum, l) => sum + holds(l), 0));
     const again = (retaken ?? []).filter((l) => l.productId === id);
     const after = round3(again.reduce((sum, l) => sum + piecesOf(l, l.qty), 0));
+    if (before !== out)
+      for (const l of checked)
+        if (l.productId === id && l.outPieces !== null)
+          figures.set(l.id as string, { outPieces: null, packAtSale: null });
     const proved =
       before !== 0
         ? before === out
         : out === 0 && after > 0 && after === round3(-(taken.at(-1) ?? 0));
     if (!proved) continue;
     for (const l of held)
-      if (sizes.has(l.id))
+      if (sizes.has(l.id) && (sizes.get(l.id) || !answered(l)))
         figures.set(l.id as string, {
           outPieces: round3(holds(l)),
           // A box split without a pack of its own: its rows prove the pieces, nothing says the size.
@@ -178,7 +186,8 @@ export async function withLineFigures<L extends Line>(
 /**
  * What the lines a saved list deleted had out (`gone`), plus what the save moved, on the lines of the same product it made
  * in their place (`added`): each its own count, the rest on the first, below 0 too, so the figures still add up to the SALE
- * rows. They keep the size the goods left in; sizes that disagree leave it empty. Nothing is known when one of `gone` isn't.
+ * rows. They keep the size the goods left in. Nothing is known when one of `gone` isn't, or when that size isn't sure: two
+ * sizes, or a new line with another own pack whose goods wouldn't leave in that size today.
  */
 export function handOnFigures(
   gone: readonly Line[],
@@ -196,15 +205,12 @@ export function handOnFigures(
   for (const f of added) {
     // A bill fills in a pack on a line sold without one, so with no equal pack at all the product decides.
     const from = samePack ? sold.filter((l) => packOf(l) === packOf(f)) : sold;
-    const size =
-      from.length > 0
-        ? from[0].packAtSale
-        : save.draft
-          ? null
-          : packToday(f.unitsPerBox, save.live);
+    const today = packToday(f.unitsPerBox, save.live);
+    const size = from.length > 0 ? from[0].packAtSale : save.draft ? null : today;
+    if (from.some((l) => l.packAtSale !== size || (packOf(l) !== packOf(f) && size !== today)))
+      return new Map();
     const outPieces = save.draft ? 0 : toPieces(f, f.qty, size ?? save.live);
-    const agreed = from.every((l) => l.packAtSale === size);
-    figures.set(f.id as string, { outPieces, packAtSale: (agreed && size) || null });
+    figures.set(f.id as string, { outPieces, packAtSale: size ?? null });
     rest -= outPieces;
   }
   const first = figures.get(added[0].id as string)!;
@@ -233,11 +239,8 @@ export async function keepDraftFigures(
     const stays = new Set([...final.map((f) => f.id), ...(await struckLinesLeft(db, held))]);
     const heldIds = new Set(held.map((h) => h.id));
     // The new lines are in, and their key to the product keeps a "Boxes" answer waiting: nothing here goes stale.
-    const gone = await withLineFigures(
-      db,
-      orderStockReference(orderId),
-      known.filter((h) => !stays.has(h.id)),
-    );
+    const all = await withLineFigures(db, orderStockReference(orderId), known);
+    const gone = all.filter((h) => !stays.has(h.id));
     for (const id of new Set(gone.map((h) => h.productId)))
       for (const [line, own] of handOnFigures(
         gone.filter((h) => h.productId === id),
