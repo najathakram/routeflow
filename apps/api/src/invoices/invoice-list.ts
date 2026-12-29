@@ -67,7 +67,8 @@ export async function listInvoices(
   } else if (customerId) {
     where.customerId = customerId;
   }
-  applyInvoiceSearchAndDateFilters(where, query);
+  const productsOf = query.searchProducts && !isBuyer ? deps.prisma.getTenantId() : null;
+  applyInvoiceSearchAndDateFilters(where, query, productsOf);
   // W-1985: staff only, ANDed so it intersects every other filter.
   const byCollector = isBuyer ? null : collectorWhere(query.collector, user?.sub);
   if (byCollector) where.AND = [...(where.AND ?? []), byCollector];

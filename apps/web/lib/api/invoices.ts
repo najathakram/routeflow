@@ -405,6 +405,8 @@ export function useInvoices(
      */
     statuses?: string[];
     search?: string;
+    /** W-3532: `search` also finds invoices by a product on one line; staff only, honoured by the server. */
+    searchProducts?: boolean;
     dateFrom?: string;
     dateTo?: string;
     /** Due-date window (YYYY-MM-DD, inclusive) — the invoices-page due-soon chips. */

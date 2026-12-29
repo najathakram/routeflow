@@ -106,15 +106,33 @@ export async function applyDueSoonBalanceFilter(
   return true;
 }
 
-/** Search / issue-date / due-date filters: the second stage, after the buyer scoping. */
-export function applyInvoiceSearchAndDateFilters(where: any, query: ListInvoicesDto): void {
+const MAX_PRODUCT_WORDS = 8;
+
+/**
+ * Search / issue-date / due-date filters: the second stage, after the buyer scoping.
+ * @param productsOf W-3532: the tenant whose lines the search reads too: ONE line holds every word. `forTenant()` doesn't
+ * scope a relation filter, so the line names its tenant. A search with no letter (an invoice number) reads no lines.
+ */
+export function applyInvoiceSearchAndDateFilters(
+  where: any,
+  query: ListInvoicesDto,
+  productsOf?: string | null,
+): void {
   const { search, dateFrom, dateTo, dueFrom, dueTo } = query;
   if (search) {
+    const has = (contains: string) => ({ contains, mode: "insensitive" });
     where.OR = [
-      { customer: { businessName: { contains: search, mode: "insensitive" } } },
-      { invoiceNumber: { contains: search, mode: "insensitive" } },
-      { shippingTrackingNumber: { contains: search, mode: "insensitive" } },
+      { customer: { businessName: has(search) } },
+      { invoiceNumber: has(search) },
+      { shippingTrackingNumber: has(search) },
     ];
+    if (productsOf && /\p{L}/u.test(search)) {
+      const words = search.trim().split(/\s+/).slice(0, MAX_PRODUCT_WORDS);
+      const AND = words.map((w) => ({
+        OR: [{ description: has(w) }, { product: { name: has(w) } }],
+      }));
+      where.OR.push({ items: { some: { tenantId: productsOf, AND } } });
+    }
   }
   if (dateFrom || dateTo) {
     where.issueDate = {};
