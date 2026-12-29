@@ -41,12 +41,12 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
   });
 
   it("keeps models named before the dash apart, and groups one whose number is not a size", () => {
-    const models = ["ACME BAR PULSE 15K 5CT", "ACME BAR PULSE X 25K 5CT", "ACME BAR PULSE 2 5CT"];
+    const models = ["ACME BAR WAVE 15K 5CT", "ACME BAR WAVE X 25K 5CT", "ACME BAR WAVE 2 5CT"];
     const sold = ["MINT", "ICE"].flatMap((flavor) => models.map((m) => `${m} - ${flavor}`));
     expect(rows(...sold)).toEqual([
-      ["ACME BAR PULSE 15K 5CT", "5 pcs"],
-      ["ACME BAR PULSE X 25K 5CT", "7 pcs"],
-      ["ACME BAR PULSE 2 5CT", "9 pcs"],
+      ["ACME BAR WAVE 15K 5CT", "5 pcs"],
+      ["ACME BAR WAVE X 25K 5CT", "7 pcs"],
+      ["ACME BAR WAVE 2 5CT", "9 pcs"],
     ]);
   });
 
