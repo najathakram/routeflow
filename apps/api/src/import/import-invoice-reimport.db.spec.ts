@@ -498,16 +498,18 @@ describeDb(
         async (key) => {
           const { tenantId } = await seed(`short-old-${key}`);
           const downtown = await addCustomer(tenantId, "Acme Deli Downtown");
-          await addCustomer(tenantId, "Acme Deli");
           const inv = await stored(tenantId, downtown.id, "INV-7", 1200);
+          // with a number the short name may be another customer's whole name; without one see "this can be"
           if (key === "ID") await keyOf(tenantId, "INV-7", inv.id);
+          else await addCustomer(tenantId, "Acme Deli");
+          const customers = await customerCount(tenantId);
           const r = await importInvoices(
             tenantId,
             file("INV-7", "Acme Deli", "1200.00", "Paid", key),
           );
           expect(r).toMatchObject({ imported: 0, updated: 1, errors: [] });
           expect(await invoicesOf(tenantId)).toEqual(["INV-7 Acme Deli Downtown 1200 PAID"]);
-          expect(await customerCount(tenantId)).toBe(3);
+          expect(await customerCount(tenantId)).toBe(customers);
         },
         30_000,
       );
@@ -567,30 +569,86 @@ describeDb(
         ]);
       }, 30_000);
 
+      it("no invoice number, the Invoice ID was used before: a short name is found under its own key", async () => {
+        const { tenantId } = await seed("own-key");
+        const market = await addCustomer(tenantId, "Acme Market");
+        const downtown = await addCustomer(tenantId, "Acme Deli Downtown");
+        await keyOf(tenantId, "1", (await stored(tenantId, market.id, "INV-1", 80)).id);
+        const inv = await stored(tenantId, downtown.id, "INV-2", 50);
+        await keyOf(tenantId, `1|${downtown.id}|50.00`, inv.id);
+        const r = await importInvoices(tenantId, file("1", "Acme Deli", "50.00", "Paid", "ID"));
+        expect(await invoicesOf(tenantId)).toEqual([
+          "INV-1 Acme Market 80 SENT",
+          "INV-2 Acme Deli Downtown 50 PAID",
+        ]);
+        expect(r).toMatchObject({ imported: 0, updated: 1, errors: [], customersCreated: [] });
+        expect(await customerCount(tenantId)).toBe(3);
+      }, 30_000);
+
       it.each([
-        ["50.00", "not a customer", false],
-        ["500.00", "another customer", true],
+        ["the plain Invoice ID", false],
+        ["its own key", true],
       ])(
-        "no invoice number, the Invoice ID was used before: %s of a short name (%s) is found under its own key",
-        async (total, _why, known) => {
-          const { tenantId } = await seed("own-key");
-          const market = await addCustomer(tenantId, "Acme Market");
+        "no invoice number, the file's name is a customer, the invoice under %s is a longer name's: reported, and both ways out work",
+        async (_why, ownKey) => {
+          const { tenantId } = await seed("both-stored");
           const downtown = await addCustomer(tenantId, "Acme Deli Downtown");
-          if (known) await addCustomer(tenantId, "Acme Deli");
-          const customers = await customerCount(tenantId);
-          await keyOf(tenantId, "1", (await stored(tenantId, market.id, "INV-1", 80)).id);
-          const inv = await stored(tenantId, downtown.id, "INV-2", Number(total));
-          await keyOf(tenantId, `1|${downtown.id}|${total}`, inv.id);
-          const r = await importInvoices(tenantId, file("1", "Acme Deli", total, "Paid", "ID"));
-          expect(await invoicesOf(tenantId)).toEqual([
-            "INV-1 Acme Market 80 SENT",
-            `INV-2 Acme Deli Downtown ${Number(total)} PAID`,
-          ]);
-          expect(r).toMatchObject({ imported: 0, updated: 1, errors: [], customersCreated: [] });
-          expect(await customerCount(tenantId)).toBe(customers);
+          await addCustomer(tenantId, "Acme Deli");
+          if (ownKey) {
+            const market = await addCustomer(tenantId, "Acme Market");
+            await keyOf(tenantId, "1", (await stored(tenantId, market.id, "INV-1", 80)).id);
+          }
+          const inv = await stored(tenantId, downtown.id, "INV-7", 50);
+          await keyOf(tenantId, ownKey ? `1|${downtown.id}|50.00` : "1", inv.id);
+          const invoices = async () =>
+            (await invoicesOf(tenantId)).filter((i) => !i.includes("Acme Market"));
+          const payments = () => prisma.invoicePayment.count({ where: { tenantId } });
+
+          const csv = file("1", "Acme Deli", "50.00", "Paid", "ID");
+          for (let run = 0; run < 2; run++) {
+            const r = await importInvoices(tenantId, csv);
+            expect(await invoices()).toEqual(["INV-7 Acme Deli Downtown 50 SENT"]);
+            expect(await payments()).toBe(0);
+            expect(r).toMatchObject({ imported: 0, updated: 0, skipped: 1, customersCreated: [] });
+            expect(r.errors).toEqual([
+              "Invoice ID 1 skipped: this can be INV-7 of Acme Deli Downtown. If it is, use that customer's name in the file. If not, give this invoice a number. Then import the file again.",
+            ]);
+          }
+
+          const longName = file("1", "Acme Deli Downtown", "50.00", "Paid", "ID");
+          for (const updated of [1, 0]) {
+            const r = await importInvoices(tenantId, longName);
+            expect(r).toMatchObject({ imported: 0, updated, errors: [] });
+            expect(await invoices()).toEqual(["INV-7 Acme Deli Downtown 50 PAID"]);
+            expect(await payments()).toBe(1);
+          }
+          for (const imported of [1, 0]) {
+            const r = await importInvoices(tenantId, file("INV-9", "Acme Deli", "50.00"));
+            expect(r).toMatchObject({ imported, updated: 0, errors: [], customersCreated: [] });
+            expect(await invoices()).toEqual([
+              "INV-7 Acme Deli Downtown 50 PAID",
+              "INV-9 Acme Deli 50 PAID",
+            ]);
+            expect(await payments()).toBe(2);
+          }
         },
         30_000,
       );
+
+      it("no invoice number, both names have an invoice of the same total and day: the file's own customer's is updated", async () => {
+        const { tenantId } = await seed("both-own");
+        const downtown = await addCustomer(tenantId, "Acme Deli Downtown");
+        const deli = await addCustomer(tenantId, "Acme Deli");
+        await keyOf(tenantId, "1", (await stored(tenantId, downtown.id, "INV-7", 50)).id);
+        const own = await stored(tenantId, deli.id, "INV-8", 50);
+        await keyOf(tenantId, `1|${deli.id}|50.00`, own.id);
+        const r = await importInvoices(tenantId, file("1", "Acme Deli", "50.00", "Paid", "ID"));
+        expect(await invoicesOf(tenantId)).toEqual([
+          "INV-7 Acme Deli Downtown 50 SENT",
+          "INV-8 Acme Deli 50 PAID",
+        ]);
+        expect(r).toMatchObject({ imported: 0, updated: 1, errors: [] });
+      }, 30_000);
 
       it("no invoice number, another day: a name that is only part of the stored name gets its own invoice, once", async () => {
         const { tenantId } = await seed("other-day");
@@ -640,7 +698,7 @@ describeDb(
         ]);
         expect(r).toMatchObject({ imported: 0, updated: 0, skipped: 1, customersCreated: [] });
         expect(r.errors).toEqual([
-          "Invoice ID 1 skipped: Acme Deli can be Acme Deli Downtown or Acme Deli Uptown. If so, use the name shown in RouteFlow. If not, give this invoice a number. Then import the file again.",
+          "Invoice ID 1 skipped: this can be INV-0 of Acme Deli Downtown or INV-1 of Acme Deli Uptown. If it is, use that customer's name in the file. If not, give this invoice a number. Then import the file again.",
         ]);
       }, 30_000);
 
@@ -677,7 +735,7 @@ describeDb(
         ]);
         expect(r).toMatchObject({ imported: 0, updated: 0, skipped: 1, customersCreated: [] });
         expect(r.errors).toEqual([
-          "Invoice ID 1 skipped: Acme Deli can be Acme Deli Downtown. If so, use the name shown in RouteFlow. If not, add Acme Deli as a customer first. Then import the file again.",
+          "Invoice ID 1 skipped: this can be INV-2 of Acme Deli Downtown. If it is, use that customer's name in the file. If not, add Acme Deli as a customer first. Then import the file again.",
         ]);
         expect(await customerCount(tenantId)).toBe(3);
 

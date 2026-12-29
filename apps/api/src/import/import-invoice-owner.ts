@@ -98,20 +98,20 @@ export async function findInvoiceOwner(
   const alike = all.filter((i) => sameTotal(i) && alias(i));
   const fits = row.number
     ? all.filter((i) => named(i) || (sameTotal(i) && (alias(i) || sameDay(i))))
-    : alike.filter((i) => named(i) || sameDay(i));
+    : alike.filter((i) => named(i) || (sameDay(i) && !sameName.length));
   const closestFits = closest(fits, row.name, (i) => i.customer.businessName);
   const papers = closestFits.some(sameDay) ? closestFits.filter(sameDay) : closestFits;
   if (papers.length && papers.every((i) => i.customerId === papers[0].customerId))
     return { stored: papers[0], customer: papers[0].customer, why: null };
-  // on another day it can be this invoice with an edited date or another customer's: only a customer of that name tells
-  const canBe = papers.length || sameName.length ? papers : alike;
+  // nothing tells an old short name or an edited date from this customer's own new invoice, so a person decides
+  const canBe = papers.length ? papers : alike.filter((i) => !sameName.length || sameDay(i));
   let why: string | null = null;
   if (stored && row.number)
     why = `this number is already on an invoice for ${stored.customer.businessName}, not ${row.name}. If this is the same customer, use the name shown in RouteFlow. If not, give this invoice another number. Then import the file again`;
   else if (sameName.length > 1)
     why = `${sameName.length} customers are named ${row.name}. Rename one of them in RouteFlow, then import the file again`;
   else if (canBe.length)
-    why = `${row.name} can be ${canBe.map((i) => i.customer.businessName).join(" or ")}. If so, use the name shown in RouteFlow. If not, ${papers.length ? "give this invoice a number" : `add ${row.name} as a customer first`}. Then import the file again`;
+    why = `this can be ${canBe.map((i) => `${i.invoiceNumber} of ${i.customer.businessName}`).join(" or ")}. If it is, use that customer's name in the file. If not, ${papers.length || sameName.length ? "give this invoice a number" : `add ${row.name} as a customer first`}. Then import the file again`;
   return { stored: alike[0] ?? all[0] ?? null, customer: sameName[0] ?? null, why };
 }
 
