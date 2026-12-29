@@ -166,6 +166,55 @@ describe("InvoiceNote", () => {
     );
   });
 
+  it("typed text comes back after the page is left, unsaved; Cancel lets it go", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Call Acme" />);
+    await user.type(box(), " first");
+    unmount();
+    const again = renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Call Acme" />);
+    expect(box()).toHaveValue("Call Acme first");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved yet. Press Save note.");
+    expect(mockPatch).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(box()).toHaveValue("Call Acme");
+    expect(screen.queryByRole("alert")).toBeNull();
+    again.unmount();
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Call Acme" />);
+    expect(box()).toHaveValue("Call Acme");
+  });
+
+  it("text typed back to the saved note is nothing to keep", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Call" />);
+    await user.type(box(), "!");
+    expect(heldInvoiceNote("inv-1")).toEqual({ note: "Call!", saved: "Call" });
+    await user.type(box(), "{Backspace}");
+    expect(heldInvoiceNote("inv-1")).toBeNull();
+  });
+
+  it("the row went away while Save was on its way: once the note is saved, nothing says it isn't", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    await user.type(box(), "Mine");
+    unmount();
+    const { rerender } = renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved yet");
+    rerender(<InvoiceNote invoiceId="inv-1" note="Mine" />); // the read after that save
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(saveButton()).toBeNull();
+  });
+
+  it("a colleague's note written while the typed text waited shows first", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    await user.type(box(), "Mine");
+    unmount();
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Pat: call first" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pat: call first");
+    expect(box()).toHaveValue("Mine");
+  });
+
   it("after a conflict the kept note never saves itself, also once theirs is gone", async () => {
     patHasOne();
     await holdInvoiceNote("inv-1", "Mine");
@@ -283,6 +332,23 @@ describe("InvoiceNoteCell", () => {
     await user.type(box(), "{Backspace}{Escape}");
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.getByRole("button", { name: /^Edit/ })).toHaveFocus();
+  });
+
+  it("text typed in a row that went away (a tab, a sort, a search) shows again there, and in its box", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(<InvoiceNoteCell inv={inv(null)} />);
+    await user.click(screen.getByRole("button", { name: /^Add note/ }));
+    await user.type(box(), "Call Acme");
+    unmount();
+    const { rerender } = renderWithProviders(<InvoiceNoteCell inv={inv("Call Acme")} />);
+    expect(screen.queryByText(/Not saved yet/)).toBeNull(); // that save did land
+    rerender(<InvoiceNoteCell inv={inv(null)} />);
+    expect(screen.getByText("Not saved yet: Call Acme")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Edit/ }));
+    expect(box()).toHaveValue("Call Acme");
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Not saved yet/)).toBeNull();
+    expect(screen.getByRole("button", { name: /^Add note/ })).toHaveFocus();
   });
 
   it("a long note shows with More, a short one with Edit; Cancel drops what was typed", async () => {

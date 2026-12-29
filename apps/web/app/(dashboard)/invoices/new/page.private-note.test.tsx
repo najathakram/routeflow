@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { act, cleanup, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { heldInvoiceNote } from "@/lib/held-invoice-note";
 
@@ -17,6 +17,7 @@ jest.mock("next/navigation", () => ({
 let mockCustomers: Array<Record<string, unknown>> = [];
 const mockCreateSale = jest.fn();
 const mockToast = jest.fn();
+const mockDismiss = jest.fn();
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: mockCustomers } }),
   useCustomerPrices: () => ({ data: [] }),
@@ -95,7 +96,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: mockToast, dismiss: jest.fn() }),
+  useToast: () => ({ toast: mockToast, dismiss: mockDismiss }),
 }));
 
 const WIDGET = { id: "prod-1", name: "Widget", pricePerUnit: "9.99" };
@@ -217,6 +218,53 @@ describe("the private note on New invoice (W-3530)", () => {
     });
     expect(mockPush).not.toHaveBeenCalled();
     await waitFor(() => expect(said()).toHaveLength(2)); // failed again: said again
+  });
+
+  it("on the form that message stays until the note is saved or the page is left, and there is only one", async () => {
+    createInvoiceMutateAsync.mockResolvedValue({ id: "inv-1" });
+    let n = 0;
+    mockToast.mockImplementation((t) => (/private note/i.test(t.title) ? `note-${++n}` : "other"));
+    const user = await openSaleWithLine(/^fee or correction \(no products\)$/i);
+    await typeNote(user);
+    const download = screen.getByRole("button", { name: /^download$/i });
+    await user.click(download);
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect(said()[0].duration).toBe(Infinity);
+    expect(mockDismiss).not.toHaveBeenCalledWith("note-1");
+
+    await waitFor(() => expect(download).toBeEnabled());
+    await user.click(download); // fails again: the new message takes the old one's place
+    await waitFor(() => expect(said()).toHaveLength(2));
+    expect(mockDismiss).toHaveBeenCalledWith("note-1");
+
+    mockApiPatch.mockResolvedValue({ data: {} });
+    act(() => said()[1].action.onClick());
+    await waitFor(() => expect(mockApiPatch).toHaveBeenCalledTimes(3));
+    expect(mockDismiss).toHaveBeenCalledWith("note-2");
+    expect(said()).toHaveLength(2);
+
+    mockApiPatch.mockRejectedValue(new Error("Network Error"));
+    await user.type(screen.getByRole("textbox", { name: "Private note" }), "!");
+    await waitFor(() => expect(download).toBeEnabled());
+    await user.click(download);
+    await waitFor(() => expect(said()).toHaveLength(3));
+    cleanup(); // the page is left
+    expect(mockDismiss).toHaveBeenCalledWith("note-3");
+  });
+
+  it("the save fails once the page is left: the message opens the invoice and goes by itself", async () => {
+    createInvoiceMutateAsync.mockResolvedValue({ id: "inv-1" });
+    let fail = (_: unknown) => {};
+    mockApiPatch.mockReturnValue(new Promise((_, no) => (fail = no)));
+    const user = await openSaleWithLine(/^fee or correction \(no products\)$/i);
+    await typeNote(user);
+    await user.click(screen.getByRole("button", { name: /^download$/i }));
+    await waitFor(() => expect(mockApiPatch).toHaveBeenCalledTimes(1));
+    cleanup();
+    fail(new Error("Network Error"));
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect(said()[0].action.label).toBe("Open invoice");
+    expect(said()[0].duration).toBeLessThan(Infinity);
   });
 
   it("the note's own save failed after the sale: the button opens the invoice", async () => {

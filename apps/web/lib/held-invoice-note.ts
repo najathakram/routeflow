@@ -3,7 +3,7 @@ import { HELD_NOTES_KEY } from "@/lib/invoice-draft-storage";
 
 /**
  * W-3530: a private note typed on New invoice, kept in this tab until the invoice's own page has saved it. The sale
- * itself never waits for the note and never fails because of it.
+ * itself never waits for the note and never fails because of it. Text typed in the note's own box is kept here too.
  */
 type HeldNote = { note: string; saved: string }; // `saved`: what this tab last saved there; a save replaces only that
 function all(): Record<string, HeldNote | undefined> {
@@ -52,5 +52,9 @@ export function heldInvoiceNote(invoiceId: string): HeldNote | null {
   const held = all()[invoiceId];
   return held && held.note !== held.saved ? held : null;
 }
+
+/** Typed on the invoice or in the list, and nobody pressed Save yet. */
+export const keepTypedNote = (invoiceId: string, note: string, saved: string) =>
+  keep(invoiceId, note.trim() === saved.trim() ? undefined : { note, saved });
 
 export const dropInvoiceNote = (invoiceId: string) => keep(invoiceId);

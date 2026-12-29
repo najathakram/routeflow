@@ -4,7 +4,12 @@ import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, cn } from "@routeflow/ui/web";
 import { useSaveInvoiceNote, type Invoice } from "@/lib/api/invoices";
-import { dropInvoiceNote, heldInvoiceNote, noteSends } from "@/lib/held-invoice-note";
+import {
+  dropInvoiceNote,
+  heldInvoiceNote,
+  keepTypedNote,
+  noteSends,
+} from "@/lib/held-invoice-note";
 import { WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 
 /** What a person may type; a longer note (two orders merged) can still be edited at its own length. */
@@ -98,13 +103,13 @@ export function InvoiceNote({
 
   // A fresh read brought another text: shown, unless this person has typed something.
   React.useEffect(() => {
-    if (changed) return;
+    if (changed && text.trim() !== latest) return; // the same text: a save from before did land
     setSeen(latest);
     setText(latest);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the read alone triggers it
   }, [latest]);
 
-  // Typed on New invoice, and its own save hasn't succeeded: shown here, and only the person saves it.
+  // Typed before (here, in the list or on New invoice) and not saved: shown again, and only the person saves it.
   React.useEffect(() => {
     const held = heldInvoiceNote(invoiceId);
     if (!held) return;
@@ -134,7 +139,10 @@ export function InvoiceNote({
       )}
       <PrivateNoteField
         value={text}
-        onChange={setText}
+        onChange={(value) => {
+          setText(value);
+          keepTypedNote(invoiceId, value, seen); // a tab, a sort or another page may take the box away
+        }}
         max={Math.min(SAVED_MAX, Math.max(TYPED_MAX, seen.length))}
         readOnly={busy}
         autoFocus={!!onClose}
@@ -147,8 +155,7 @@ export function InvoiceNote({
       />
       {failed && changed && (
         <p role="alert" className="text-sm text-danger">
-          Not saved yet.{" "}
-          {text.length > SAVED_MAX ? "Shorten it first." : "Press Save note to try again."}
+          Not saved yet. {text.length > SAVED_MAX ? "Shorten it first." : "Press Save note."}
         </p>
       )}
       <p aria-live="polite" className="text-xs text-navy/70">
@@ -166,32 +173,21 @@ export function InvoiceNote({
               Save note
             </WriteButton>
           )}
-          {theirs !== null && changed && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="max-md:min-h-[44px]"
-              onClick={() => {
-                setText(theirs);
-                setTheirs(null);
-                dropInvoiceNote(invoiceId);
-                focusBox();
-              }}
-            >
-              Keep theirs
-            </Button>
-          )}
-          {onClose && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="max-md:min-h-[44px]"
-              aria-expanded
-              onClick={onClose}
-            >
-              {changed ? "Cancel" : "Close"}
-            </Button>
-          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            className="max-md:min-h-[44px]"
+            aria-expanded={onClose && true}
+            onClick={() => {
+              setText(seen);
+              setTheirs(null);
+              dropInvoiceNote(invoiceId);
+              focusBox();
+              if (theirs === null || !changed) onClose?.();
+            }}
+          >
+            {!changed ? "Close" : theirs !== null ? "Keep theirs" : "Cancel"}
+          </Button>
         </div>
       )}
     </div>
@@ -208,12 +204,19 @@ export function InvoiceNoteCell({ inv, card }: { inv: Invoice; card?: boolean })
         <InvoiceNote invoiceId={inv.id} note={inv.staffNote} onClose={() => setOpen(false)} />
       </div>
     );
+  const typed = heldInvoiceNote(inv.id)?.note; // before a tab, a sort or a search took the row away
+  const kept = typed === (inv.staffNote ?? "") ? undefined : typed;
   const long = /(.*\n){2}|.{80}/.test(inv.staffNote ?? "");
-  const word = long ? "More" : inv.staffNote ? "Edit" : "Add note";
+  const word = kept ? "Edit" : long ? "More" : inv.staffNote ? "Edit" : "Add note";
   return (
     <div className="text-sm text-navy">
       {inv.staffNote && (
         <p className="line-clamp-2 whitespace-pre-line break-words">{inv.staffNote}</p>
+      )}
+      {kept !== undefined && (
+        <p className="line-clamp-2 whitespace-pre-line break-words text-danger">
+          Not saved yet: {kept || "note removed"}
+        </p>
       )}
       <button
         autoFocus={used.current}

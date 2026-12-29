@@ -54,7 +54,7 @@ export const StartOver = React.createContext<() => void>(() => undefined);
  */
 export function useOpeningRouter() {
   const router = useRouter();
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const qc = useQueryClient();
   const startOver = React.useContext(StartOver);
   const [opening, setOpening] = React.useState(false);
@@ -66,19 +66,34 @@ export function useOpeningRouter() {
   React.useEffect(() => {
     if (opening && !moving) startOver(); // an invoice that opened took this page away before
   }, [opening, moving, startOver]);
-  /** `done`: the form is finished. Until then nothing may lead away from what is typed on it. */
-  const keepNote = (id: string, done = false) =>
+  // On the form the "not saved" message stays until the note is saved, it is dismissed or the page is left.
+  const said = React.useRef<string>(undefined);
+  const left = React.useRef(false);
+  const unsay = () => void (said.current && dismiss(said.current));
+  React.useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      unsay();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on leaving only
+  }, []);
+  /** `finished`: until then nothing may lead away from what is typed on the form. */
+  const keepNote = (id: string, finished = false) =>
     void holdInvoiceNote(id, typed.current).then((saved) => {
+      unsay();
+      const done = finished || left.current;
       if (saved) return qc.invalidateQueries({ queryKey: ["invoices"] });
       if (saved === undefined || window.location.pathname.endsWith(id)) return; // the invoice's own page says it
-      toast({
+      const shown = toast({
         title: `Your private note isn't saved.${done ? " Open the invoice to save it." : ""}`,
         variant: "warning",
-        duration: LONG_TOAST_MS,
+        duration: done ? LONG_TOAST_MS : Infinity,
         action: done
           ? { label: "Open invoice", onClick: () => router.push(`/invoices/${id}`) }
           : { label: "Try again", onClick: () => keepNote(id) },
       });
+      if (!done) said.current = shown;
     });
   const push = (to: string) => {
     if (to.startsWith("/invoices/")) {
