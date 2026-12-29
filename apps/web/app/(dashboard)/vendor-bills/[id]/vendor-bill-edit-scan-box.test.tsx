@@ -1,4 +1,4 @@
-import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import VendorBillDetailPage from "./page";
 
@@ -40,12 +40,19 @@ const FOUND: Record<string, object> = {
   COLA,
   CASE: { ...CRATE, ...level("CASE", "BOX") },
   PIECE: { ...CRATE, ...level("PIECE", "UNIT") },
+  "733000000011": COLA,
+  "1042": { ...CRATE, ...level("1042", "BOX") },
+  "1099": { ...CRATE, id: "p-free", averageCost: null },
+  "733000": { ...CRATE, ...level("733000", "BOX") },
+  "733000000028": { ...CRATE, ...level("733000000028", "BOX") },
 };
 
 let bill: typeof draft;
 let near: object[];
 /** The lookups that are out, oldest first. */
 let answers: Array<() => void>;
+let down: string; // a code whose lookup fails
+let lag: ((code: string) => number) | null; // a lookup answers by itself after so many ms
 const mockPatch = jest.fn();
 type GetOpts = { params?: Record<string, string>; timeout?: number };
 const mockGet = jest.fn((url: string, opts?: GetOpts) => {
@@ -57,12 +64,17 @@ const mockGet = jest.fn((url: string, opts?: GetOpts) => {
       (_ok, no) => opts?.timeout && setTimeout(() => no(new Error("timeout")), opts.timeout),
     );
   if (code)
-    return new Promise((resolve, reject) =>
-      answers.push(() =>
-        FOUND[code] ? resolve({ data: FOUND[code] }) : reject({ response: { status: 404 } }),
-      ),
-    );
+    return new Promise((resolve, reject) => {
+      const reply = () =>
+        FOUND[code] && code !== down
+          ? resolve({ data: FOUND[code] })
+          : reject({ response: { status: code === down ? 500 : 404 } });
+      if (lag) setTimeout(reply, lag(code));
+      else answers.push(reply);
+    });
+  if ((opts?.params?.scanCode ?? "").length > 64) return Promise.reject(new Error("400")); // as the API
   if (opts?.params?.scanCode) return Promise.resolve({ data: { data: near } });
+  if (url === "/products") return Promise.resolve({ data: { data: [CRATE] } });
   return Promise.resolve({ data: [] });
 });
 jest.mock("@/lib/api-client", () => ({
@@ -78,6 +90,9 @@ beforeEach(() => {
   bill = draft;
   near = [];
   answers = [];
+  down = "";
+  lag = null;
+  mockGet.mockClear();
   mockPatch.mockReset().mockImplementation(() => Promise.resolve({ data: bill }));
 });
 
@@ -435,3 +450,407 @@ it.each(["RECEIVED", "PARTIAL", "PAID", "VOID", "DRAFT"])(
     expect(queryBox()).toBeNull();
   },
 );
+
+/** W-3592: keys at `gap` ms, with the time in the event as a browser gives it. Only a `wait` rests. */
+let at = 0;
+async function wait(ms: number) {
+  at += ms;
+  await act(() => jest.advanceTimersByTimeAsync(ms));
+}
+async function keys(text: string, gap = 10) {
+  for (const key of text) {
+    await wait(gap);
+    put(box().value + key);
+  }
+}
+/** The box's text after one key, one paste or one edit. */
+function put(value: string) {
+  const event = createEvent.change(box(), { target: { value } });
+  Object.defineProperty(event, "timeStamp", { value: at });
+  fireEvent(box(), event);
+}
+async function reply(n = answers.length) {
+  answers.splice(0, n).forEach((a) => a());
+  await wait(0);
+}
+
+describe("a scanner that sends no end key", () => {
+  const [A, B, UNKNOWN] = ["733000000011", "733000000028", "999000111222"];
+  beforeEach(async () => {
+    await edit();
+    jest.useFakeTimers();
+  });
+  afterEach(() => jest.useRealTimers());
+  /** The press on Save changes, which leaves the box first. */
+  function leaveAndSave() {
+    fireEvent.blur(box());
+    pressSave();
+  }
+
+  it("a code without an end key counts", async () => {
+    await keys(A);
+    await wait(300);
+    await reply();
+    expect(shown()).toBe("2  40");
+    expect(box()).toHaveValue("");
+  });
+
+  it("two codes without an end key, a second apart", async () => {
+    for (const code of [A, B]) {
+      await keys(code);
+      await wait(1_000);
+      await reply();
+    }
+    expect(shown()).toBe("2  40 1 24 12.0000");
+    expect(box()).toHaveValue("");
+  });
+
+  it("a code without an end key, then Save at once", async () => {
+    await keys(B);
+    leaveAndSave();
+    expect(mockPatch).not.toHaveBeenCalled();
+    await reply();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it("Save by a tap that stays in the box, right after a scan: saved with it", async () => {
+    await keys(B);
+    pressSave();
+    expect(mockPatch).not.toHaveBeenCalled();
+    await reply();
+    expect(lines()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  /** The one message about text that stayed in the box. */
+  const left = (text: string) => screen.queryAllByText(`Left in the scan box, not added: ${text}`);
+
+  it("a scan that ends just before the 6 seconds is named", async () => {
+    await keys(B);
+    pressSave(); // no blur
+    await wait(5_900);
+    put(box().value + UNKNOWN);
+    await wait(200);
+    expect(lines()).toEqual([COLA_1]);
+    expect(left(B + UNKNOWN)).toHaveLength(1);
+  });
+
+  it("an unknown code without an end key does not take Save back", async () => {
+    await keys(UNKNOWN);
+    leaveAndSave();
+    await reply();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1]);
+    expect(left(UNKNOWN)).toHaveLength(1);
+    expect(screen.queryByText(/isn't saved yet/)).toBeNull();
+  });
+
+  it("no answer in 6 seconds: saved without it, and the code is named", async () => {
+    await keys(B);
+    leaveAndSave();
+    await wait(6_000);
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1]);
+    expect(left(B)).toHaveLength(1);
+  });
+
+  it("an unknown code with Enter beside it still takes Save back", async () => {
+    scan("NO-SUCH");
+    await keys(B);
+    leaveAndSave();
+    await reply();
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(shown()).toBe("1  40 1 24 12.0000");
+  });
+
+  const line = () => document.querySelector("p[aria-live=polite]")!.textContent;
+  async function count(code: string) {
+    await keys(code);
+    await wait(300);
+    await reply();
+    await wait(1_000);
+  }
+
+  it("a failed lookup asks for Enter, which counts it once", async () => {
+    down = A;
+    await count(A);
+    expect(line()).toBe(`${A}: scan lookup failed. Press Enter to try again.`);
+    down = "";
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await reply();
+    expect(shown()).toBe("2  40");
+  });
+
+  it("a failed lookup, then the same item scanned again: 1, the failed one stays and is named", async () => {
+    down = A;
+    await count(A);
+    down = "";
+    await wait(1_000);
+    await count(A);
+    expect(shown()).toBe("2  40");
+    expect(box()).toHaveValue(A);
+    expect(line()).toBe(`Added Acme Cola. ${A}: scan lookup failed. Press Enter to try again.`);
+  });
+
+  it("a failed lookup is named also while a later scan is looked up", async () => {
+    down = A;
+    await keys(A);
+    await wait(1_000);
+    await keys(B);
+    await wait(300);
+    await reply(1);
+    await wait(100);
+    expect(screen.getAllByText(`Not on the bill: ${A}`).length).toBeGreaterThan(0);
+  });
+
+  it("two of three codes scanned at once stay: both are named", async () => {
+    for (const code of ["999000111222", A, "888000111222"]) {
+      await wait(200);
+      await keys(code);
+    }
+    await wait(300);
+    await reply();
+    expect(
+      screen.getAllByText("Not on the bill: 999000111222, 888000111222").length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("two unknown codes: no Enter for both together", async () => {
+    await count(UNKNOWN);
+    await count("888000111222");
+    expect(line()).toBe(
+      "888000111222 is not on the bill. Keep only this code in the box, then press Enter.",
+    );
+    expect(screen.getAllByText(`Not on the bill: ${UNKNOWN}, 888000111222`).length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it("a good code behind five unknown ones counts", async () => {
+    for (const n of [1, 2, 3, 4, 5]) await count(UNKNOWN + n);
+    await count(A);
+    expect(shown()).toBe("2  40");
+  });
+
+  const named = () => screen.queryByText(/Not on the bill|not added/);
+
+  it("two codes a second apart, then Save at once: both are saved, none is named", async () => {
+    await keys(A);
+    await wait(1_000);
+    await keys(B);
+    leaveAndSave();
+    await reply();
+    expect(lines()).toEqual(["i1 p1 2 x 40", CRATE_1]);
+    expect(named()).toBeNull();
+  });
+
+  it("the same, and the first question never answers: only its code is named", async () => {
+    await keys(A);
+    await wait(1_000);
+    await keys(B);
+    leaveAndSave();
+    answers.shift();
+    await reply();
+    await wait(6_000);
+    expect(lines()).toEqual([COLA_1, CRATE_1]);
+    expect(named()).toHaveTextContent(`Left in the scan box, not added: ${A}`);
+  });
+
+  /** Scans one a second, 10 ms a key or in one piece. */
+  async function steady(codes: string[], piece = false) {
+    for (const code of codes) {
+      if (piece) put(box().value + code);
+      else await keys(code);
+      await wait(1_000 - (piece ? 0 : 10 * code.length));
+    }
+  }
+  const lookups = () => mockGet.mock.calls.filter(([url]) => /\/products\/barcode\//.test(url));
+
+  it.each([800, 2_000])("25 scans one a second, answers of %i ms: 25", async (ms) => {
+    lag = () => ms;
+    await steady(
+      Array.from({ length: 25 }, (_, i) => (i % 2 ? B : A)),
+      true,
+    );
+    await wait(3_000);
+    expect(shown()).toBe("14  40 12 24 12.0000");
+    expect(box()).toHaveValue("");
+    expect(lookups()).toHaveLength(25);
+  });
+
+  it("the same product 10 times, answers of 2 s: 10", async () => {
+    lag = () => 2_000;
+    await steady(Array(10).fill(A));
+    await wait(3_000);
+    expect(shown()).toBe("11  40");
+    expect(lookups()).toHaveLength(10);
+  });
+
+  it("answers in the wrong order: every scan counts, in the order of the scans", async () => {
+    lag = (code) => (code === B ? 2_500 : 200);
+    await steady([B, A, A]);
+    await wait(3_000);
+    expect(shown()).toBe("3  40 1 24 12.0000");
+    expect(box()).toHaveValue("");
+  });
+
+  it("an unknown code in the middle stays alone and is named", async () => {
+    lag = () => 1_500;
+    await steady([A, "999000111222", B, A]);
+    await wait(3_000);
+    expect(shown()).toBe("3  40 1 24 12.0000");
+    expect(box()).toHaveValue("999000111222");
+    expect(line()).toMatch(/999000111222 is not on the bill\. Press Enter to look it up\.$/);
+    expect(lookups()).toHaveLength(4);
+  });
+
+  it("an unknown code answered late does not name the good one behind it", async () => {
+    lag = (code) => (code === B ? 200 : 1_500);
+    await steady([UNKNOWN, B]);
+    await wait(3_000);
+    expect(shown()).toBe("1  40 1 24 12.0000");
+    expect(box()).toHaveValue(UNKNOWN);
+    expect(screen.getAllByText(`Not on the bill: ${UNKNOWN}`).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Not on the bill: .*733/)).toBeNull();
+  });
+
+  it("a scan that comes while an older answer is due is not cut", async () => {
+    lag = () => 640; // the answer is there in the middle of the next scan
+    await steady([A, B]);
+    await wait(3_000);
+    expect(shown()).toBe("2  40 1 24 12.0000");
+    expect(box()).toHaveValue("");
+  });
+
+  it("a lookup that never answers holds the next scans 6 seconds, then they count", async () => {
+    let first = true;
+    lag = () => (first ? ((first = false), 1e9) : 300);
+    await steady([A, B, B]);
+    await wait(6_000);
+    expect(shown()).toBe("1  40 2 24 12.0000");
+    expect(box()).toHaveValue(A);
+  });
+
+  it("Save while the last of three is open: all three are saved", async () => {
+    lag = () => 1_500;
+    await steady([A, B, A]);
+    leaveAndSave();
+    expect(mockPatch).not.toHaveBeenCalled();
+    await wait(2_000);
+    expect(lines()).toEqual(["i1 p1 3 x 40", CRATE_1]);
+    expect(named()).toBeNull();
+  });
+
+  async function replyAll() {
+    for (let i = 0; i < 5; i++) await reply();
+  }
+
+  it("an answer just before Save, not drawn yet: saved with it", async () => {
+    scan(B);
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    answers.splice(0).forEach((a) => a());
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    expect(shown()).toBe("1  40");
+    button(/save changes/i).click();
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    await wait(100);
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it.each([
+    ["a short code", "1042", () => keys("1042")],
+    ["a short code typed slowly", "1042", () => keys("1042", 220)],
+    ["letters only", "CASE", () => keys("CASE")],
+    ["a long code typed slowly", B, () => keys(B, 220)],
+    ["a code cut by hand", "1042", async () => (await keys("10423"), put("1042"))],
+    ["a code of a product without a cost", "1099", () => keys("1099")],
+    ["an unknown short code", "1055", () => keys("1055")],
+    ["text with a space", "acme cola", () => keys("acme cola")],
+  ])("%s left in the box: saved on the first press, without it, named", async (_n, text, type) => {
+    await type();
+    leaveAndSave();
+    await wait(1_000);
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1]);
+    expect(answers).toHaveLength(0);
+    expect(queryBox()).toBeNull();
+    expect(left(text)).toHaveLength(1); // still there after the edit
+  });
+
+  const cutCode = async () => {
+    await keys(A.slice(0, 6));
+    await wait(400);
+    await keys(A.slice(6));
+  };
+  it.each([
+    ["a code a longer one starts with", () => ((near = [{ sku: B + "1" }]), keys(B)), [], B],
+    [
+      "a short code, then a long one",
+      async () => (await keys("1042"), await wait(200), await keys(B)),
+      [CRATE_1],
+      "1042",
+    ],
+    [
+      "a long code, then a short one",
+      async () => (await count(B), await keys("1042")),
+      [CRATE_1],
+      "1042",
+    ],
+    [
+      "a code cut by a pause, its first part saved too",
+      () => ((near = [{ sku: A }]), cutCode()),
+      [],
+      A,
+    ],
+    ["a code cut by a pause", () => ((down = "733000"), cutCode()), [], A],
+    [
+      "1042 around an unknown scan",
+      async () => {
+        await keys("10");
+        await wait(1_000);
+        await count(UNKNOWN);
+        await keys("42");
+      },
+      [],
+      `10${UNKNOWN}42`,
+    ],
+    [
+      "an unknown code named a minute ago",
+      async () => (await count(UNKNOWN), await wait(60_000)),
+      [],
+      UNKNOWN,
+    ],
+  ])("%s, then Save: named once, no wrong product", async (_n, type, more, text) => {
+    await type();
+    leaveAndSave();
+    await replyAll();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1, ...more]);
+    expect(left(text)).toHaveLength(1);
+    expect(screen.queryByText(/isn't saved yet/)).toBeNull();
+  });
+
+  it("a short code typed, its item picked in a line, then Save: once, the text is named", async () => {
+    await keys("1042");
+    fireEvent.click(button(/add item/i));
+    fireEvent.focus(screen.getAllByPlaceholderText(/Search products/).at(-1)!);
+    await wait(1_000);
+    fireEvent.mouseDown(screen.getByRole("option", { name: /Acme Crate/ }));
+    pressSave();
+    await replyAll();
+    expect(lines()).toEqual([COLA_1, CRATE_1]);
+    expect(left("1042")).toHaveLength(1);
+  });
+
+  it("a scan without an answer, then a short code, then Save: one message with both", async () => {
+    await keys(B);
+    await wait(1_000);
+    await keys("1042");
+    pressSave();
+    await wait(6_000);
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(left(`${B}1042`)).toHaveLength(1);
+  });
+});

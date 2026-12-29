@@ -1,8 +1,10 @@
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
+import { askRest, codeLike, createScanRest, type Piece, PRESS_ALL } from "@/lib/scan-rest";
 import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 import type { useBillScans } from "./use-bill-scans";
@@ -25,11 +27,19 @@ export function BillScanBox({
   >([]);
   const offer = offers[0];
   const scanInputRef = scans.box;
+  const onRest = React.useRef(rested);
+  onRest.current = rested;
+  const [rest] = React.useState(() => createScanRest((run) => onRest.current(run)));
+  React.useEffect(() => rest.end, [rest]);
+  scans.ask.current = (late) => {
+    if (!late) rest.now();
+    return rest.text().trim();
+  };
 
   // No `source` is a camera: the cursor stays out of the box, or a phone opens its keyboard.
   function add(product: ProductOption, source?: "field") {
     onAdd(product);
-    scans.setAdded(displayProductName(product));
+    scans.setStatus(`Added ${displayProductName(product)}`);
     if (source) scheduleScannerRefocus(scanInputRef, 50);
   }
 
@@ -40,6 +50,28 @@ export function BillScanBox({
     if (!matches) return;
     if (matches.length) setOffers((prev) => [...prev, { code, matches, source }]);
     if (source) scheduleScannerRefocus(scanInputRef, 50);
+  }
+
+  /** W-3592: the keys stopped without an end key. What is exactly a saved code counts and leaves the box, no more. */
+  async function rested(run: Piece[]) {
+    const codes = run.map((p) => p.text).filter(codeLike);
+    if (!codes.length || busy) return scans.setStatus(PRESS_ALL);
+    const asked = askRest(run, (code) => resolveBillScan(code, scans), scans.timeoutMs);
+    const find = asked.then((product) => ({ product, miss: "" }));
+    const take = (answers: Awaited<typeof asked>) => {
+      // Not before their turn: an older scan's message would name one that counts a moment later.
+      answers.forEach((a) => a.of.forEach((p) => (p.why = a.why)));
+      const stay = answers.filter((a) => !a.product || !rest.take(a.of));
+      answers.forEach((a) => a.product && !stay.includes(a) && add(a.product));
+      const why = rest.why();
+      if (why) scans.setStatus((was) => (stay.length < answers.length ? `${was}. ${why}` : why));
+      const named = stay.some((a) => a.code && a.of.some(rest.has)) ? rest.left() : [];
+      return named.map((p) => p.text.trim()).join(", ");
+    };
+    const quiet = { calm: rest.calm, left: () => run.some(rest.has) };
+    await scans.place(codes.join(", "), find, take, quiet);
+    // At once: an Enter that comes now must not find the code in the box again. After `place`, which a Save may wait for.
+    flushSync(() => setScanInput(rest.text()));
   }
 
   return (
@@ -55,7 +87,13 @@ export function BillScanBox({
             placeholder="Scan barcode or SKU" // fits at 390 px
             value={scanInput}
             readOnly={busy}
-            onChange={(e) => setScanInput(e.target.value)}
+            onChange={(e) => {
+              rest.push(e.target.value, e.timeStamp);
+              setScanInput(e.target.value);
+              // PRESS_ALL is said once, not at every key.
+              if (!e.target.value || scans.status !== PRESS_ALL) scans.setStatus("");
+            }}
+            onBlur={rest.now}
             onKeyDown={(e) => {
               // Some scanners end with Tab. In an empty box it goes on to the next field.
               const tab = e.key === "Tab" && !e.shiftKey && !busy && scanInput.trim();
@@ -63,6 +101,7 @@ export function BillScanBox({
               e.preventDefault();
               e.stopPropagation();
               if (busy) return;
+              rest.end();
               setScanInput(""); // before the lookup: a scanner's next code must not join this one
               scan(scanInput, "field");
             }}
@@ -71,7 +110,7 @@ export function BillScanBox({
           <BarcodeScannerButton onScan={scan} disabled={busy} title="Scan with the camera" />
         </div>
         <p aria-live="polite" className="min-h-4 break-words px-3 text-xs text-navy/70">
-          {scans.looking ? "Looking up…" : scans.added && `Added ${scans.added}`}
+          {scans.looking ? "Looking up…" : scans.status}
         </p>
       </div>
       {offer && (
@@ -85,7 +124,10 @@ export function BillScanBox({
             onConfirm={(m) => {
               const picked = offer.matches.find((p) => p.id === m.id);
               if (!picked || busy) return;
-              setScanInput(""); // what is left in the box must not join the next scan
+              if (!scans.looking) {
+                rest.end();
+                setScanInput(""); // what is left in the box must not join the next scan
+              }
               setOffers((prev) => prev.slice(1));
               add(picked, offer.source);
             }}
