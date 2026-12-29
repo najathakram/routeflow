@@ -13,6 +13,7 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "./invoice-led";
 const SRC = path.resolve(__dirname, "..");
 const KEY_FILES = ["invoices/invoice-led.ts", "billing/feature-registry.ts"];
 const CALLERS = [
+  "auth/access/own-draft.ts", // W-3531: a person with a ready-made access changes his own draft where the invoice leads (no stock write)
   "orders/invoice-owed.ts", // W-2846: a draft keeps its short count only where the invoice leads; no stock write here
   "invoices/order-backsync.ts", // W-3234: the order follows an invoice beside a short line only where the invoice leads
   "orders/delivered-line-facts.ts",

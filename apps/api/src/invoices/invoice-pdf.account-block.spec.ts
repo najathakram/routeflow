@@ -62,6 +62,9 @@ async function render(opts: {
   handed?: InvoiceAccountBalance;
   customer?: Record<string, unknown>;
   zone?: string;
+  /** W-3531: a print by someone with a ready-made access. */
+  access?: "INVOICES_ONLY" | "INVOICES_AND_PAYMENTS";
+  invoice?: Record<string, unknown>;
   /** Runs inside the account block's open-set query (a slow render's clock moving on). */
   duringAccountRead?: () => void;
 }) {
@@ -69,6 +72,7 @@ async function render(opts: {
   const prisma = createMockPrisma();
   prisma.invoice.findUnique.mockResolvedValue({
     ...INVOICE,
+    ...opts.invoice,
     customer: { ...INVOICE.customer, ...(opts.customer ?? {}) },
   } as any);
   prisma.invoice.findMany.mockImplementation((async () => {
@@ -107,11 +111,16 @@ async function render(opts: {
     ],
   }).compile();
   const service = module.get(InvoicePdfService);
-  await service.getOrGenerate("inv-1", opts.handed ? { account: opts.handed } : undefined);
+  const how = { account: opts.handed, access: opts.access };
+  await service.getOrGenerate("inv-1", opts.handed || opts.access ? how : undefined);
   return {
     props: mockCapturedInvoice,
     findMany: prisma.invoice.findMany,
     configReads: prisma.tenantConfig.findUnique,
+    uploads: storage.upload.mock.calls.map(([key]: any[]) => key),
+    signed: storage.presignedUrl.mock.calls.map(([key]: any[]) => key),
+    pointerWrites:
+      prisma.$executeRaw.mock.calls.length + prisma.invoice.updateMany.mock.calls.length,
   };
 }
 
@@ -308,5 +317,32 @@ describe("InvoicePdfService: the account block (SA-1197)", () => {
 
   it("C7: the snapshot / PDF include selects isWalkIn, so a real model can carry the block", () => {
     expect(SEND_SNAPSHOT_INCLUDE.customer.select).toMatchObject({ isWalkIn: true });
+  });
+
+  it("W-3531: a print by someone with a ready-made access has no account block, its own file, and leaves the customer's alone", async () => {
+    const paid = { amount: 20, status: "PAID", method: "CASH", paidAt: new Date(), id: "p1" };
+    const invoice = { status: "PARTIAL", payments: [paid], pdfUrl: null, paidAt: new Date() };
+    const print = (access?: "INVOICES_ONLY" | "INVOICES_AND_PAYMENTS") =>
+      render({ config: ON, others: [{ total: 30 }], invoice, access });
+
+    const everyone = await print();
+    expect(everyone.props).toMatchObject({ totalPaid: 20, balanceDue: 30, hideAmountPaid: false });
+    expect(everyone.uploads).toEqual(["invoice-pdfs/inv-1.pdf"]);
+    expect(everyone.pointerWrites).toBe(1);
+
+    const only = await print("INVOICES_ONLY");
+    expect(only.props).toMatchObject({ total: 50, totalPaid: 0, payments: [], paidAt: null });
+    expect(only.props).toMatchObject({ hideAmountPaid: true, hideBalanceDue: true });
+    const both = await print("INVOICES_AND_PAYMENTS");
+    expect(both.props).toMatchObject({ totalPaid: 20, balanceDue: 30, hideAmountPaid: false });
+    expect(both.props.payments).toHaveLength(1);
+    for (const [his, file] of [
+      [only, "invoice-pdfs/inv-1-staff.pdf"],
+      [both, "invoice-pdfs/inv-1-staff-pay.pdf"],
+    ] as const) {
+      expect(his.props).not.toHaveProperty("accountRows");
+      expect(his.findMany).not.toHaveBeenCalled();
+      expect([his.uploads, his.signed, his.pointerWrites]).toEqual([[file], [file], 0]);
+    }
   });
 });

@@ -24,7 +24,12 @@ const ALL = [
   "NOTIFICATIONS", "REPORTS", "BAD_DEBT", "COUNTER",
 ]; // prettier-ignore
 const EDITABLE = ALL_PERMISSION_GROUPS.filter((g) => !["PAYMENT_SPLIT"].includes(g));
-const VIEW_EXTRA = { editable: EDITABLE, locked: [], enforcedNow: ENFORCED_NOW };
+const VIEW_EXTRA = {
+  editable: EDITABLE,
+  locked: [],
+  enforcedNow: ENFORCED_NOW,
+  access: "EVERYTHING",
+};
 const without = (...off: string[]) => ALL.filter((g) => !off.includes(g));
 const row = (denied: string[] = [], version = 0) => ({
   role: "OPERATOR", status: "ACTIVE", isAdmin: false, canActAsDriver: false,

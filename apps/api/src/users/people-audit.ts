@@ -15,6 +15,7 @@ export const USER_AUDIT_SELECT = {
   isAdmin: true,
   canActAsDriver: true,
   deniedPermissionGroups: true,
+  deniedCapabilities: true,
   permissionsVersion: true,
   forcePasswordChange: true,
   failedLoginAttempts: true,
@@ -28,6 +29,7 @@ export type UserAuditRow = {
   isAdmin: boolean;
   canActAsDriver: boolean;
   deniedPermissionGroups: string[];
+  deniedCapabilities: string[];
   permissionsVersion: number;
   forcePasswordChange: boolean;
   failedLoginAttempts: number;
@@ -93,7 +95,10 @@ export type UserAuditEvent = {
 /** The events each writer can emit, so a writer names an event, never a field list of its own. */
 export const USER_EVENTS = {
   role: { action: "user.role-changed", fields: ["role"] },
-  permissions: { action: "user.permissions-changed", fields: ["deniedPermissionGroups"] },
+  permissions: {
+    action: "user.permissions-changed",
+    fields: ["deniedPermissionGroups", "deniedCapabilities"],
+  },
   status: { action: "user.status-changed", fields: ["status"] },
   admin: { action: "user.admin-changed", fields: ["isAdmin"] },
   driverPermit: { action: "user.driver-permit-changed", fields: ["canActAsDriver"] },
