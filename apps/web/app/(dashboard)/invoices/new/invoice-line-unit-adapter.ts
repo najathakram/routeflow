@@ -154,7 +154,7 @@ export function fromUnitLine<T extends InvoiceUnitFields>(
             pricing: orig.pricing,
             priceEdited: orig.priceEdited,
           });
-  } else if (orig.unitLabel) {
+  } else if (orig.unitLabel && !v.unitLabel) {
     // back on the pack: its own display, exactly as it was
     next.regularPrice = orig.packDisplay?.regularPrice;
     next.isSpecialPrice = orig.packDisplay?.isSpecialPrice;

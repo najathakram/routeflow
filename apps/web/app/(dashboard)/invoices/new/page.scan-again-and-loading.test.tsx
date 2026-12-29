@@ -152,6 +152,7 @@ function mockLookup(code: string): Promise<unknown> {
     : Promise.reject({ response: { status: 404 } });
 }
 let mockUnits: unknown[] | undefined;
+let mockBetaUnits: unknown[] = [];
 let mockMemory: Record<string, unknown> = {};
 let mockLayer: Promise<unknown> | undefined;
 const mockGet = jest.fn((url: string): Promise<unknown> => {
@@ -159,7 +160,7 @@ const mockGet = jest.fn((url: string): Promise<unknown> => {
     return Promise.resolve({ data: { flags: ["flag.units_v1"] } });
   if (url === "/products/p-s/units" && mockUnits)
     return Promise.resolve(mockUnits).then((data) => ({ data })); // a promise holds the read
-  if (url.endsWith("/units")) return Promise.resolve({ data: [] });
+  if (url.endsWith("/units")) return Promise.resolve({ data: mockBetaUnits });
   if (url === "/orders/price-history") return Promise.resolve({ data: mockMemory });
   if (url.endsWith("/price-layer") && mockLayer) return mockLayer;
   // the reads a restore makes to price a kept draft again
@@ -191,8 +192,19 @@ const names = () =>
     .getAllByPlaceholderText("Description / product…")
     .map((el) => (el as HTMLInputElement).value)
     .filter(Boolean);
-/** A wedge scanner: it types the code and Enter into the focused field. */
-const wedge = (user: User, code: string, el: HTMLElement) => user.type(el, `${code}{Enter}`);
+/**
+ * A wedge scanner: it types the code and Enter into the focused field. A browser stamps a key when it is pressed, jsdom
+ * when it is handled: on a busy machine a scan would read as typing. So the keys carry a scanner's pace of their own.
+ */
+async function wedge(user: User, code: string, el: HTMLElement) {
+  let at = new Event("now").timeStamp;
+  const stamp = jest.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => at);
+  const key = () => void (at += 5);
+  window.addEventListener("keyup", key, true);
+  await user.type(el, `${code}{Enter}`);
+  window.removeEventListener("keyup", key, true);
+  stamp.mockRestore();
+}
 const camera = (code: string, el: HTMLInputElement) =>
   act(async () => {
     for (const [ref, onScan] of mockCameras)
@@ -281,6 +293,7 @@ beforeEach(() => {
   mockV2 = false;
   mockRole = undefined;
   mockUnits = undefined;
+  mockBetaUnits = [];
   mockAnswer = undefined;
   mockMemory = {};
   mockLayer = undefined;
@@ -1239,10 +1252,10 @@ describe("W-3445: a slow scan never takes a line from what came after it", () =>
 });
 
 describe("W-3446: the box price behind a Case line", () => {
-  const unitOf = () => field().parentElement!.parentElement!.querySelector("select")!;
-  const sellBy = async (user: User, name: RegExp) => {
-    const to = [...unitOf().options].find((o) => name.test(o.textContent ?? ""))!;
-    await user.selectOptions(unitOf(), to);
+  const unitOf = (row = 0) => field(row).parentElement!.parentElement!.querySelector("select")!;
+  const sellBy = async (user: User, name: RegExp, row = 0) => {
+    const to = [...unitOf(row).options].find((o) => name.test(o.textContent ?? ""))!;
+    await user.selectOptions(unitOf(row), to);
     await settle();
   };
   const boxLine = async () => {
@@ -1264,6 +1277,55 @@ describe("W-3446: the box price behind a Case line", () => {
     expect(price()).toHaveValue("24.00");
     await sellBy(user, back);
     expect(await sent(user)).toEqual([["p-s", 48, qty]]);
+  });
+
+  const betaCase = () =>
+    unit({ id: "u-b", productId: "p-b", price: "70.00", isDefaultSelling: false });
+  /** A second line picks its unit: the first line did not change. */
+  const andBetaByCase = async (user: User) => {
+    await wedge(user, B, bar());
+    await settle();
+    await sellBy(user, /^case/i, 1);
+  };
+
+  it("a second line picks a unit, another customer, back to the box: that customer's 48.00", async () => {
+    mockBetaUnits = [betaCase()];
+    const user = await boxLine();
+    await sellBy(user, /^case/i);
+    await andBetaByCase(user);
+    await pick(user, "Acme Two");
+    await settle();
+    await sellBy(user, /^each/i);
+    expect(price()).toHaveValue("48.00");
+  });
+
+  /** Soda by the Case at a typed 25.00, then Beta by the Case. */
+  const typedCaseAndBeta = async () => {
+    mockBetaUnits = [betaCase()];
+    const user = await boxLine();
+    await sellBy(user, /^case/i);
+    await type(user, price(), "25");
+    await andBetaByCase(user);
+    return user;
+  };
+
+  it("prices by unit on: a typed Case price stays when a second line picks a unit", async () => {
+    mockV2 = true;
+    const row = { ref: "u-c", label: "Case", price: 28, listPrice: 30, source: "customer" };
+    const pack = { ref: "pack", label: null, price: 60, listPrice: 60, source: "list" };
+    mockLayer = Promise.resolve({
+      data: { customerId: "cust-1", complete: true, products: { "p-s": [pack, row] } },
+    });
+    await typedCaseAndBeta();
+    await settle();
+    expect(price()).toHaveValue("25.00");
+  });
+
+  it("a typed Case price stays in the kept draft after a second line picked a unit", async () => {
+    const user = await typedCaseAndBeta();
+    expect(await leaveAndRestore(user)).toBe(true);
+    await settle();
+    expect(price()).toHaveValue("25.00");
   });
 
   it("a typed box price stays: another customer, and then the line's own code", async () => {
