@@ -34,7 +34,7 @@ export const STAFF_ACCESS_COPY = {
   closedPage: "This isn't part of your access.",
   askAdmin: "Ask your admin if you need it.",
   changed: "Your admin changed your access.",
-  fixedDay: "Only an admin can set another day.",
+  fixedDay: "Ask your admin to set another day.",
   goToInvoices: "Go to invoices",
   couldNotLoad: (what: string) => `This ${what} couldn't load.`,
   notFound: (what: string) => `${what[0].toUpperCase()}${what.slice(1)} not found.`,

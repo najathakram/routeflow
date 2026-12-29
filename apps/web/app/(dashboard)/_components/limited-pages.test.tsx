@@ -23,7 +23,8 @@ let mockPath = "/invoices";
 let mockRole = "OPERATOR";
 let mockSearch = new URLSearchParams();
 const mockPush = jest.fn();
-const mockUser = () => ({ id: "u1", role: mockRole, tenantSlug: "acme" });
+let mockId = "u1";
+const mockUser = () => ({ id: mockId, role: mockRole, tenantSlug: "acme" });
 jest.mock("next/navigation", () => {
   const router = { push: (u: string) => mockPush(u), replace: jest.fn(), back: jest.fn() };
   return {
@@ -118,6 +119,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   sessionStorage.clear();
+  mockId = "u1";
   mockSend.mockReset();
   mockAsked.length = 0;
   mockParams.length = 0;
@@ -430,10 +432,30 @@ describe("New invoice", () => {
     const box = within(await screen.findByRole("dialog"));
     await userEvent.click(box.getByRole("button", { name: "Start a new sale" }));
     expect(screen.getByDisplayValue("Widget")).toBeEnabled();
+    await new Promise((r) => setTimeout(r, 700)); // the old cart, offered later, would make the sale twice
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("rf.invoice-draft"))).toEqual([]);
     back.unmount();
     show(<NewInvoicePage />);
     await settled();
     expect(screen.queryByTestId("sale-unknown")).toBeNull();
+  });
+  it("someone else signs in on the same tab: the kept sale is only for who made it", async () => {
+    mockSend.mockRejectedValue(new Error("Network Error"));
+    let left!: ReturnType<typeof show>;
+    await sell((view) => void (left = view));
+    await screen.findByTestId("sale-unknown");
+    left.unmount();
+    window.history.replaceState({}, "", "/invoices/new");
+    mockId = "u2";
+    const other = show(<NewInvoicePage />);
+    await screen.findByRole("heading", { name: "New invoice" });
+    await settled();
+    expect(screen.queryByTestId("sale-unknown")).toBeNull();
+    expect(screen.queryByDisplayValue("Widget")).toBeNull();
+    other.unmount();
+    mockId = "u1";
+    show(<NewInvoicePage />);
+    expect(await screen.findByTestId("sale-unknown")).toBeInTheDocument();
   });
   it("an order he can't open: the way to look is his invoices", async () => {
     mockSend.mockRejectedValue(
@@ -451,7 +473,7 @@ describe("New invoice", () => {
     await screen.findByRole("heading", { name: "New invoice" });
     expect(day()).toBeDisabled();
     expect(day()).toHaveValue("2026-12-29");
-    expect(screen.getAllByText("Only an admin can set another day.")).toHaveLength(2);
+    expect(screen.getAllByText("Ask your admin to set another day.")).toHaveLength(2);
   });
   it("deliver later: any later day; a past one goes back to today, on the page and in the sale", async () => {
     mockToday = "2026-12-29";
@@ -478,7 +500,7 @@ describe("New invoice", () => {
     const body = await sell(() => {
       fireEvent.change(day(), { target: { value: "2026-12-03" } });
       expect(day()).toBeEnabled();
-      expect(screen.queryByText("Only an admin can set another day.")).toBeNull();
+      expect(screen.queryByText("Ask your admin to set another day.")).toBeNull();
     }, ALL);
     expect(body).toMatchObject({ deliveredNow: true, deliveredOn: "2026-12-03" });
   });

@@ -434,7 +434,12 @@ export function keepHeldSale(key: string | null, sale: HeldSale | null): void {
   if (!key || impersonating()) return;
   try {
     if (!sale) return window.sessionStorage.removeItem(key);
-    const lines = sale.form.lines.map((l) => ({ ...l, avgCost: undefined })); // a cost is never stored
+    // a cost is never stored
+    const lines = sale.form.lines.map((l) => ({
+      ...l,
+      avgCost: undefined,
+      packBase: l.packBase && { ...l.packBase, unitCost: undefined },
+    }));
     const json = JSON.stringify({ ...sale, form: { ...sale.form, lines } });
     window.sessionStorage.setItem(key, json);
   } catch {
