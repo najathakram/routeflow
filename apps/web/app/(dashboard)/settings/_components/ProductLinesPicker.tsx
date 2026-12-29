@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Button } from "@routeflow/ui/web";
+import { Button, Input } from "@routeflow/ui/web";
 import {
   findProductLines,
   type FamilyProduct,
@@ -58,6 +58,8 @@ export function ProductLinesPicker({
   const [asked, setAsked] = React.useState(false);
   const catalog = useCatalogWhenOpen(asked, { isActive: true });
   const [ticks, setTicks] = React.useState<Record<string, boolean | undefined>>({});
+  /** Names typed by a person, by the name RouteFlow suggests. */
+  const [typed, setTyped] = React.useState<Record<string, string>>({});
   const [cleared, setCleared] = React.useState(false);
   const heading = React.useRef<HTMLHeadingElement>(null);
   const added = React.useRef<HTMLDetailsElement>(null);
@@ -105,9 +107,20 @@ export function ProductLinesPicker({
     const count = countOf(inLine.length, known ? "new product" : "product");
     const note = [count, ...why].join(". ") + (why.length ? "." : "");
     return (
-      <div key={name}>
+      <div key={inLine[0].name}>
         {box(name, on, (tick) => setTicks({ ...ticks, [name]: tick }), note)}
         <Names of={inLine.map((p) => p.text)} />
+        {on && !known && why.length > 0 && (
+          <div className="ml-7 pb-3">
+            <Input
+              label={`Name for ${name}`}
+              placeholder={name}
+              maxLength={200}
+              value={typed[name] ?? ""}
+              onChange={(e) => setTyped({ ...typed, [name]: e.target.value })}
+            />
+          </div>
+        )}
       </div>
     );
   };
@@ -151,13 +164,14 @@ export function ProductLinesPicker({
           onClick={() => {
             if (saving || !chosen.length) return;
             const add = chosen.map((l) => ({
-              name: l.name,
+              name: typed[l.name]?.trim() || l.name,
               products: l.products.map((p) => p.name),
             }));
             change({ productLinesOn: add }, -1, () => {
               setTapped(add);
               // a tick by hand is for these products, not for the next ones of the line
-              setTicks({ ...ticks, ...Object.fromEntries(add.map((l) => [l.name, undefined])) });
+              setTicks({ ...ticks, ...Object.fromEntries(chosen.map((l) => [l.name, undefined])) });
+              setTyped({});
             });
           }}
         >

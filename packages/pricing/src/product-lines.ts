@@ -218,7 +218,7 @@ export function findProductLines<
       const words = oddBy((p) => wordsAfterNumbers(p.name));
       // a word of a flavor in the title may mean the opposite there ("Reduced Nicotine", "Jar Excluded")
       const saysWord = ({ more }: Member) =>
-        wordsOf(more.join(" ").replace(/\/\p{L}+/gu, "")).some((w) => !hasNumber(w)); // "15/Box" is a count
+        /\p{L}/u.test(more.join("|").replace(NUMBER_AND_UNIT, "$1")); // more than a measure ("5ct")
       const claimed = fresh.filter(saysWord).map((m) => m.text);
       const isMost = (odd: string[]) => odd.length * 2 >= all.length; // naming most of the line says nothing
       const doubts: ProductLineDoubt[] = [

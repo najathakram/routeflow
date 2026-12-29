@@ -164,6 +164,51 @@ describe("ProductLinesPicker (W-2719)", () => {
       ).not.toBeChecked();
   });
 
+  it("a line ticked by hand takes a name from the person; empty keeps the one RouteFlow suggests", async () => {
+    const of = (kind: string, ...flavors: string[]) => flavors.map((f) => product(`${kind} ${f}`));
+    const reduced = of("Nimbus 5000 Reduced Nicotine", "Mint", "Lime", "Kiwi");
+    const jars = of("Bean 40 - Jar", "Mint", "Lime", "Kiwi");
+    mockProducts = [...KITS, ...reduced, ...jars];
+    await find();
+    await screen.findByRole("checkbox", { name: `${KIT} 3 products` });
+    expect(screen.queryByRole("textbox")).toBeNull(); // only for a line a person ticks
+    await userEvent.click(box(/^Nimbus 5000 NICOTINE/));
+    await userEvent.click(box(/^Bean 40 JAR/));
+    const field = screen.getByRole("textbox", { name: "Name for Nimbus 5000 NICOTINE" });
+    expect(field).toHaveAttribute("placeholder", "Nimbus 5000 NICOTINE");
+    await userEvent.type(field, " Nimbus Reduced Nicotine ");
+    await userEvent.type(screen.getByRole("textbox", { name: "Name for Bean 40 JAR" }), "  ");
+    await userEvent.click(button("Add 3 product lines"));
+    const [, sent] = mockPatch.mock.calls[0];
+    const sentNames = sent.productLinesOn.map((l: ProductLine) => l.name).sort();
+    expect(sentNames).toEqual([KIT, "Bean 40 JAR", "Nimbus Reduced Nicotine"].sort());
+
+    // taken off, it is offered under the suggested name, without the tick or the text
+    await openAdded("3 product lines added");
+    await userEvent.click(box("Nimbus Reduced Nicotine 3 products"));
+    const again = await screen.findByRole("checkbox", { name: /^Nimbus 5000 NICOTINE/ });
+    expect(again).not.toBeChecked();
+    await userEvent.click(again);
+    expect(screen.getByRole("textbox")).toHaveValue("");
+  });
+
+  it("new products of two lines a person gave one name: both are offered for it", async () => {
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    mockLines = [saved("Mine", ...names(KITS.slice(0, 2)), ...names(CUPS.slice(0, 2)))];
+    mockProducts = [...KITS, ...CUPS];
+    await find();
+    expect(await screen.findAllByRole("checkbox", { name: "Mine 1 new product" })).toHaveLength(2);
+    expect(error).not.toHaveBeenCalled(); // two rows with one key
+    error.mockRestore();
+    await userEvent.click(button("Add 2 product lines"));
+    expect(mockLines).toEqual(
+      [saved("Mine", ...names([...KITS, ...CUPS]))].map((l) => ({
+        ...l,
+        products: expect.arrayContaining(l.products),
+      })),
+    );
+  });
+
   it("no tick without a size, or with only two products", async () => {
     const creams = ["Acme Cream - Aloe", "Acme Cream - Mint"].map((n) => product(n));
     mockProducts = [...SCENTS, ...KITS.slice(0, 2), ...creams];

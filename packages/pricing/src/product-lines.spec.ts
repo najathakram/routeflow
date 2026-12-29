@@ -228,9 +228,10 @@ describe("findProductLines", () => {
     const saved = at(one, "Mint", "Lime", "Kiwi");
     expect(offers(priced([...at(two, "Apple"), ...saved]), [line("Mine", saved)])).toEqual([]);
     const both = [...at(one, "Mint", "Lime"), ...at(two, "Apple"), `Acme Gummy - Berry ${two}`];
+    const why = one === "15/Box" ? "turn: ; two: " : "two: "; // Case comes out of "Berry 15/Case"
     expect(offers(priced(both))).toEqual([
       `Acme Gummy ${one} [two: ] Lime · Mint`,
-      `Acme Gummy ${two} [two: ] Acme Gummy - Berry ${two} · Apple`,
+      `Acme Gummy ${two} [${why}] Acme Gummy - Berry ${two} · Apple`,
     ]);
   });
 
@@ -355,6 +356,29 @@ describe("findProductLines", () => {
       expect(plum.doubts).toContainEqual({ why: "turn", odd: [flavor.replace("*", "Plum")] });
     }
   });
+
+  it.each([
+    "* 2Batteries Not Included",
+    "* 3mg/Nicotine Free Base",
+    "* Reduced 3mg/Nicotine",
+    "* 2Pods Excluded",
+    "* 1/Charger Sold Separately",
+    "* Nicotine.3mg",
+    "* 0, Case",
+    "* 15/Box",
+    "* 5/Jar",
+  ])("a word written onto a number gives no tick either: %s", (flavor) => {
+    const all = ["Mint", "Lime", "Kiwi"].map((f) => `Nimbus 5000 - ${flavor.replace("*", f)}`);
+    expect(offers(priced(all))).toEqual([expect.stringContaining("[turn: ]")]);
+  });
+
+  it.each(["* 6", "* 1.5", "* 5%", "* 5-CT", "* 3 mg"])(
+    "a number or a measure keeps its tick: %s",
+    (flavor) => {
+      const all = ["Mint", "Lime", "Kiwi"].map((f) => `Nimbus 5000 - ${flavor.replace("*", f)}`);
+      expect(ticked(all)).toHaveLength(1);
+    },
+  );
 
   it("a title has its words in the order of every product, a ticked one none from a flavor", () => {
     let seed = 7;
