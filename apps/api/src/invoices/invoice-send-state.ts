@@ -359,7 +359,7 @@ export function decideSendState(
   }
   if (legacySentAt) {
     // No row: before tracking began this may well have been an email (changes cannot be checked); on/after it every
-    // real email has a row, so this send was only MARKED (Mark as Sent, counter sale, pickup hand-over, deposit).
+    // real email has a row, so this send was only MARKED (Mark as Sent, deposit, a counter sale or hand-over with no email).
     return {
       state: wasEmailed(false, legacySentAt) ? "sentBeforeTracking" : "markedSentNotEmailed",
       lastSentAt: legacySentAt.toISOString(),
