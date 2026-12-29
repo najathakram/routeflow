@@ -774,6 +774,23 @@ describeDb(
         await expect(h.memo(s, 0, 1, "A")).rejects.toBeDefined();
       });
 
+      it.each([undefined, "C"])(
+        "a memo by hand where a return's memo already sits (line: %s): only what is left",
+        async (line) => {
+          const s = await h.seed(h.byCategory);
+          const some: Step = [
+            ["A", 10],
+            ["C", 1],
+          ];
+          expect((await h.back(s, some)).amount).toBe(45.9);
+          await h.memo(s, 2, 2, line, line && 1);
+          await expect(h.memo(s, 2, 4, line)).rejects.toMatchObject({ status: 400 }); // INV 3 is 5.20
+          await h.back(s, [["B", 5]]);
+          const { room } = (await loadOrderRefundRoom(h.prisma, { orderId: s.orderId }))!;
+          expect(room).toBeCloseTo(0.6, 5); // 65.82 less 45.90, 2.00 and 17.32
+        },
+      );
+
       it.each([undefined, "CARD"] as const)(
         "the customer's older memo takes nothing off (%s)",
         async (tender) => {

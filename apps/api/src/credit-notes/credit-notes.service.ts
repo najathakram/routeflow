@@ -215,18 +215,25 @@ export class CreditNotesService {
     }
 
     // One read of the invoice's own live notes serves both caps (W-1884: the invoice-total cap and the excess bound).
-    const ownNotes: Array<{ amount: unknown }> = await db.creditNote.findMany({
+    const ownNotes: Array<{ id: string; amount: unknown }> = await db.creditNote.findMany({
       where: {
         invoiceId: dto.invoiceId,
         status: { not: "VOID" },
         ...(opts.excludeCreditNoteId ? { id: { not: opts.excludeCreditNoteId } } : {}),
       },
-      select: { amount: true },
+      select: { id: true, amount: true },
     });
     const totalExisting = roundMoney(ownNotes.reduce((sum, n) => sum + Number(n.amount), 0));
     const invoiceTotal = Number(invoice.total);
     // W-3361: one memo for goods of several invoices is bound by the whole sale (below), not by the invoice it sits on
-    if (!opts.pooledRefund && totalExisting + dto.amount > invoiceTotal + 0.001) {
+    const over = !opts.pooledRefund && totalExisting + dto.amount > invoiceTotal + 0.001;
+    const several =
+      over && invoice.orderId && (await countCreditableInvoices(db, invoice.orderId)) > 1;
+    const ofReturns = { creditNoteId: { in: ownNotes.map((n) => n.id) }, kind: { not: "INLINE" } };
+    const pooled =
+      several && (await db.return.aggregate({ where: ofReturns, _sum: { refundAmount: true } }));
+    const byReturns = pooled ? Number(pooled._sum.refundAmount ?? 0) : 0;
+    if (over && totalExisting - byReturns + dto.amount > invoiceTotal + 0.001) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
         `Credit memo amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${totalExisting}.`,
