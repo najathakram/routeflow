@@ -1,0 +1,330 @@
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { renderWithProviders, screen } from "@/test-utils/render";
+import VendorBillDetailPage from "./page";
+
+/** W-3341: a saved draft bill in Edit has New bill's scan box; Save waits for a lookup that is still out. */
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "bill-1" }),
+  useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
+}));
+
+const COLA_LINE = { id: "i1", description: "Acme Cola", qty: 1, unitCost: 40, productId: "p1" };
+const draft = {
+  id: "bill-1",
+  billNumber: "BILL-000001",
+  supplierId: "sup-1",
+  supplier: { id: "sup-1", name: "Acme Supply" },
+  status: "DRAFT",
+  billDate: "2026-12-01",
+  dueDate: "2026-12-31",
+  totalOwed: 40,
+  totalPaid: 0,
+  items: [COLA_LINE] as object[],
+  payments: [],
+  createdAt: "2026-12-01T10:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+};
+const COLA = { id: "p1", name: "Acme Cola", unit: "piece", isActive: true, averageCost: "40" };
+// 24 a case at 0.50 a piece: 12.00 a case.
+const CRATE = {
+  id: "p-crate",
+  name: "Acme Crate",
+  unit: "piece",
+  isActive: true,
+  unitsPerBox: 24,
+  averageCost: "0.50",
+  pricePerUnit: "20",
+};
+const level = (code: string, ...levels: string[]) => ({ scanMatch: { code, levels } });
+const FOUND: Record<string, object> = {
+  COLA,
+  CASE: { ...CRATE, ...level("CASE", "BOX") },
+  PIECE: { ...CRATE, ...level("PIECE", "UNIT") },
+};
+
+let bill: typeof draft;
+let near: object[];
+/** The lookups that are out, oldest first. */
+let answers: Array<() => void>;
+const mockPatch = jest.fn();
+const mockGet = jest.fn((url: string, opts?: { params?: Record<string, string> }) => {
+  if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
+  const code = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
+  if (code)
+    return new Promise((resolve, reject) =>
+      answers.push(() =>
+        FOUND[code] ? resolve({ data: FOUND[code] }) : reject({ response: { status: 404 } }),
+      ),
+    );
+  if (opts?.params?.scanCode) return Promise.resolve({ data: { data: near } });
+  return Promise.resolve({ data: [] });
+});
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: (url: string, o?: { params?: Record<string, string> }) => mockGet(url, o),
+    post: jest.fn(),
+    patch: (...a: unknown[]) => mockPatch(...a),
+    put: (...a: unknown[]) => mockPatch(...a),
+    delete: jest.fn(),
+  },
+}));
+beforeEach(() => {
+  bill = draft;
+  near = [];
+  answers = [];
+  mockPatch.mockReset().mockImplementation(() => Promise.resolve({ data: bill }));
+});
+
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 0)));
+const button = (name: RegExp) => screen.getByRole("button", { name });
+const queryBox = () => screen.queryByPlaceholderText<HTMLInputElement>(/Scan barcode/);
+const box = () => screen.getByPlaceholderText<HTMLInputElement>(/Scan barcode/);
+async function edit(items: object[] = [COLA_LINE]) {
+  bill = { ...draft, items };
+  renderWithProviders(<VendorBillDetailPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+}
+function scan(code: string) {
+  fireEvent.change(box(), { target: { value: box().value + code } });
+  fireEvent.keyDown(box(), { key: "Enter" });
+}
+/** The next `n` lookups answer at the same moment (all of them when not said). */
+async function answer(n = answers.length) {
+  answers.splice(0, n).forEach((a) => a());
+  await settle();
+}
+/** Qty, Pcs/case and cost of every line, as shown. */
+const shown = () =>
+  (screen.getAllByRole("spinbutton") as HTMLInputElement[]).map((b) => b.value).join(" ");
+const field = (n: number, value: string) =>
+  fireEvent.change(screen.getAllByRole("spinbutton")[n], { target: { value } });
+const pressSave = () => fireEvent.click(button(/save changes/i));
+const lines = (call = 0) =>
+  mockPatch.mock.calls[call][1].items.map(
+    (i: { id?: string; productId: string; qty: number; unitCost: number; packSize?: number }) =>
+      `${i.id ?? "new"} ${i.productId} ${i.qty} x ${i.unitCost}${i.packSize ? ` pack ${i.packSize}` : ""}`,
+  );
+async function saved() {
+  pressSave();
+  await settle();
+  expect(mockPatch).toHaveBeenCalledTimes(1);
+  return lines();
+}
+const COLA_1 = "i1 p1 1 x 40";
+const CRATE_1 = "new p-crate 1 x 12 pack 24";
+
+describe("counts what is scanned", () => {
+  it("a case code five times in a burst is one line of 5", async () => {
+    await edit();
+    for (let n = 0; n < 5; n++) scan("CASE");
+    expect(screen.getByText("Looking up…")).toBeVisible();
+    await answer();
+    expect(screen.queryByText("Looking up…")).toBeNull();
+    expect(await saved()).toEqual([COLA_1, "new p-crate 5 x 12 pack 24"]);
+  });
+
+  it("a product already on the bill counts up on its own line", async () => {
+    await edit();
+    for (let n = 0; n < 3; n++) scan("COLA");
+    await answer();
+    expect(await saved()).toEqual(["i1 p1 4 x 40"]);
+  });
+
+  it("a cost typed between two scans stays", async () => {
+    await edit();
+    scan("CASE");
+    await answer();
+    field(5, "15");
+    scan("CASE");
+    await answer();
+    expect(await saved()).toEqual([COLA_1, "new p-crate 2 x 15 pack 24"]);
+  });
+
+  it("a case code and a piece code are two lines", async () => {
+    await edit();
+    scan("CASE");
+    scan("PIECE");
+    await answer();
+    expect(await saved()).toEqual([COLA_1, CRATE_1, "new p-crate 1 x 0.5"]);
+  });
+
+  it("a saved case line counts up at its own cost", async () => {
+    await edit([
+      {
+        id: "i2",
+        description: "Acme Crate",
+        qty: 2,
+        unitCost: 11.75,
+        packSize: 24,
+        productId: "p-crate",
+      },
+    ]);
+    scan("CASE");
+    await answer();
+    expect(await saved()).toEqual(["i2 p-crate 3 x 11.75 pack 24"]);
+  });
+
+  it("a lot line is never counted", async () => {
+    await edit([
+      {
+        id: "i3",
+        description: "Acme Crate",
+        qty: 2,
+        unitCost: 10,
+        packSize: 24,
+        unitLabel: "24 Pieces",
+        familyGroupId: "g1",
+        productId: "p-crate",
+      },
+    ]);
+    scan("CASE");
+    await answer();
+    expect(await saved()).toEqual(["i3 p-crate 2 x 10 pack 24", CRATE_1]);
+  });
+
+  it("an unknown code offers the near product and adds it only when told", async () => {
+    near = [CRATE];
+    await edit();
+    scan("CRAT");
+    await answer();
+    expect(screen.getByText("Item not found: CRAT")).toBeInTheDocument();
+    expect(screen.queryByText(/isn't saved yet/)).toBeNull();
+    expect(shown()).toBe("1  40");
+    const offer = screen.getByRole("group", { name: "Did you mean" });
+    fireEvent.click(within(offer).getByRole("button", { name: "Add" }));
+    expect(screen.queryByRole("group", { name: "Did you mean" })).toBeNull();
+    expect(await saved()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it("what is typed or added while a lookup is out stays", async () => {
+    await edit();
+    scan("CASE");
+    field(0, "7");
+    fireEvent.click(button(/add item/i));
+    await answer();
+    expect(await saved()).toEqual(["i1 p1 7 x 40", CRATE_1]);
+  });
+});
+
+describe("Save with a lookup out", () => {
+  it.each([1, 2])("%i out: waits for the last one, then sends once", async (n) => {
+    await edit();
+    for (let i = 0; i < n; i++) scan("CASE");
+    pressSave();
+    for (let i = 0; i < n; i++) {
+      await settle();
+      expect(mockPatch).not.toHaveBeenCalled();
+      expect(button(/save changes/i)).toBeDisabled();
+      expect(button(/^cancel$/i)).toBeEnabled();
+      await answer(1);
+    }
+    await settle();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1, `new p-crate ${n} x 12 pack 24`]);
+    await waitFor(() => expect(queryBox()).toBeNull());
+  });
+
+  it("an unknown code keeps the edit open and says so; Save again sends without it", async () => {
+    await edit();
+    scan("NO-SUCH");
+    pressSave();
+    await answer();
+    expect(screen.getByText("Item not found: NO-SUCH")).toBeInTheDocument();
+    expect(
+      screen.getByText("The bill isn't saved yet. Save again to save it without this item."),
+    ).toBeInTheDocument();
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(await saved()).toEqual([COLA_1]);
+  });
+
+  it("Cancel while Save waits sends nothing, and Edit again shows the saved lines", async () => {
+    await edit();
+    scan("CASE");
+    pressSave();
+    fireEvent.click(button(/^cancel$/i));
+    await answer();
+    expect(mockPatch).not.toHaveBeenCalled();
+    fireEvent.click(button(/^edit$/i));
+    expect(shown()).toBe("1  40");
+    expect(button(/save changes/i)).toBeEnabled();
+  });
+
+  it("a code not found after Cancel is named, with nothing about a save", async () => {
+    await edit();
+    scan("NO-SUCH");
+    pressSave();
+    fireEvent.click(button(/^cancel$/i));
+    await answer();
+    expect(screen.getByText("Item not found: NO-SUCH")).toBeInTheDocument();
+    expect(screen.queryByText(/isn't saved yet/)).toBeNull();
+  });
+
+  it("an answer to a cancelled edit is not on the next one", async () => {
+    await edit();
+    scan("CASE");
+    fireEvent.click(button(/^cancel$/i));
+    fireEvent.click(button(/^edit$/i));
+    await answer();
+    expect(shown()).toBe("1  40");
+    expect(await saved()).toEqual([COLA_1]);
+  });
+
+  it("no scan is taken while the bill is being sent, and the box keeps the cursor", async () => {
+    let refuse!: () => void;
+    mockPatch.mockImplementationOnce(
+      () => new Promise((_ok, no) => (refuse = () => no({ response: { status: 500 } }))),
+    );
+    await edit();
+    box().focus();
+    pressSave();
+    await settle();
+    expect(box()).toHaveAttribute("readonly");
+    scan("CASE");
+    expect(answers).toHaveLength(0);
+    expect(box()).toHaveFocus();
+    refuse();
+    await waitFor(() => expect(box()).not.toHaveAttribute("readonly"));
+  });
+
+  it("the duplicate banner's button waits too, then saves anyway", async () => {
+    mockPatch.mockImplementationOnce(() =>
+      Promise.reject({
+        response: {
+          status: 409,
+          data: {
+            code: "DUPLICATE_VENDOR_BILL",
+            duplicate: {
+              billId: "b9",
+              billNumber: "BILL-000009",
+              totalOwed: 40,
+              billDate: "2026-12-01",
+              resumable: false,
+            },
+          },
+        },
+      }),
+    );
+    await edit();
+    pressSave();
+    const anyway = await screen.findByRole("button", { name: /anyway/i });
+    scan("CASE");
+    fireEvent.click(anyway);
+    await settle();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    await answer();
+    await settle();
+    expect(mockPatch).toHaveBeenCalledTimes(2);
+    expect(mockPatch.mock.calls[1][1]).toMatchObject({ allowDuplicate: true });
+    expect(lines(1)).toEqual([COLA_1, CRATE_1]);
+  });
+});
+
+it.each(["RECEIVED", "PARTIAL", "PAID", "VOID", "DRAFT"])(
+  "a %s bill outside Edit has no scan box",
+  async (status) => {
+    bill = { ...draft, status };
+    renderWithProviders(<VendorBillDetailPage />);
+    await screen.findByRole("heading", { name: "BILL-000001" });
+    expect(queryBox()).toBeNull();
+  },
+);

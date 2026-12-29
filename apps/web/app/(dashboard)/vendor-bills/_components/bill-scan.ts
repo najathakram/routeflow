@@ -1,4 +1,10 @@
-import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
+import {
+  archivedMessage,
+  resolveProductByCode,
+  SCAN_LOOKUP_TIMEOUT_MS,
+} from "@/lib/barcode-resolve";
+import { scanTarget } from "@/lib/bill-case-prefill";
+import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
 import type { ProductOption } from "./ProductCombobox";
 
@@ -11,7 +17,9 @@ export async function resolveBillScan(
 ): Promise<{ product?: ProductOption; matches?: ProductOption[]; miss: string }> {
   const miss = `Item not found: ${code.trim()}`;
   try {
-    const result = await resolveProductByCode<ProductOption>(code);
+    const result = await resolveProductByCode<ProductOption>(code, {
+      timeoutMs: SCAN_LOOKUP_TIMEOUT_MS,
+    });
     if (result.archived) return { miss: archivedMessage(result.product) };
     if (result.notFound) return { matches: [], miss };
     const matches = sellableOnly(result.matches ?? [result.product]);
@@ -20,4 +28,26 @@ export async function resolveBillScan(
   } catch {
     return { miss: "Scan lookup failed — try again" };
   }
+}
+
+/**
+ * The lines with a scanned product on them: one more on the line of the same unit, else a new line. Call it on the
+ * newest lines, so two answers together both count.
+ */
+export function withScanned<Row extends Parameters<typeof scanTarget>[1][number] & { qty: string }>(
+  rows: Row[],
+  product: ProductOption,
+  toRow: (
+    fresh: { productId: string; description: string } & ReturnType<typeof scanTarget>["fresh"],
+  ) => Row,
+): Row[] {
+  const { existing, fresh } = scanTarget(product, rows);
+  if (existing >= 0)
+    return rows.map((row, i) =>
+      i === existing ? { ...row, qty: String(parseFloat(row.qty || "1") + 1) } : row,
+    );
+  return [
+    ...rows,
+    toRow({ productId: product.id, description: displayProductName(product), ...fresh }),
+  ];
 }
