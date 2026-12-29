@@ -1454,6 +1454,41 @@ describe("PickupCompleteDialog: the invoice email outcome (W-1286)", () => {
     expect(outcome).not.toHaveTextContent(/delivered/i);
   });
 
+  it("an address saved meanwhile: once the order is re-read, no line and no link", async () => {
+    balance(25);
+    post.mockResolvedValueOnce(result());
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (customerEmail?: string) => (
+      <QueryClientProvider client={qc}>
+        <PickupCompleteDialog
+          open
+          onClose={() => undefined}
+          orderId="o1"
+          total={25}
+          invoices={invoices(25)}
+          isWalkIn={false}
+          completeMode
+          customerId="c1"
+          customerEmail={customerEmail}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view());
+    fireEvent.click(await screen.findByRole("button", { name: "Card" }));
+    fireEvent.click(screen.getByRole("button", { name: "Complete" }));
+    const outcome = await screen.findByTestId("pickup-outcome");
+    expect(outcome).toHaveTextContent("No email on file");
+    rerender(view("orders@acme.example"));
+    expect(outcome).not.toHaveTextContent(/email/i);
+    expect(within(outcome).queryByRole("link", { name: "Add an email" })).toBeNull();
+  });
+
+  it("already picked up (someone else may have emailed it): no line and no link", async () => {
+    const outcome = await completeWith({ alreadyPickedUp: true });
+    expect(outcome).not.toHaveTextContent(/No email on file|not emailed/);
+    expect(within(outcome).queryByRole("link", { name: "Add an email" })).toBeNull();
+  });
+
   it("T27 NOT_SENT: says the email did not send, with no Add an email", async () => {
     const outcome = await completeWith({ emailOutcome: "NOT_SENT" }, "orders@acme.example");
     expect(outcome).toHaveTextContent(
