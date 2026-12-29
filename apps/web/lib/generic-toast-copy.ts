@@ -329,6 +329,8 @@ const CODE_COPY: Record<string, string> = {
     "The pack size changed since this request was filed, so it can't be approved. Nothing was changed. Choose Decline, then add the item to the next order again.",
   [API_ERROR_CODES.MERGE_ALREADY_DECIDED]:
     "This merge request was already decided by someone else. Refresh to see its status.",
+  [API_ERROR_CODES.INVOICE_NOTE_CHANGED]:
+    "Someone changed this note, so yours wasn't saved. Open the invoice to read theirs.",
   [API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY]:
     "The invoice changed while this was happening. Refresh and try again.",
   // B1 R3: a variant name that is only its product's name and the separator; nothing was saved.

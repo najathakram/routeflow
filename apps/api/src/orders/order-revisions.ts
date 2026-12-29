@@ -188,12 +188,34 @@ export async function appendStoredRevisionInTx(
   await appendOrderRevisionInTx(tx, tenantId, orderId, user, totals, source, reason);
 }
 
-/** A merge folded loser carts into the winner. */
+/** A merge folded loser carts into the winner. `notes`: the private notes it carried (W-3530), staff only. */
 export const appendMergeRevisionInTx = (
   tx: Prisma.TransactionClient,
   tenantId: string | null,
   winnerId: string,
-) => appendStoredRevisionInTx(tx, tenantId, winnerId, SYSTEM_MERGE_REVISION);
+  notes: string[] = [],
+) =>
+  appendStoredRevisionInTx(
+    tx,
+    tenantId,
+    winnerId,
+    SYSTEM_MERGE_REVISION,
+    undefined,
+    notes.join("\n") || undefined,
+  );
+
+/** W-3530: the notes earlier merges left in these orders' history; read before a merge deletes the orders. */
+export async function mergeNotesOf(
+  tx: Prisma.TransactionClient,
+  orderIds: string[],
+): Promise<string[]> {
+  const rows = await tx.orderRevision.findMany({
+    where: { orderId: { in: orderIds }, source: SYSTEM_MERGE_REVISION, reason: { not: null } },
+    orderBy: { createdAt: "asc" },
+    select: { reason: true },
+  });
+  return rows.map((r) => r.reason as string);
+}
 
 /** A reopen put every item-CANCELLED line back live (a new sale of the whole order). */
 export const appendReopenRevisionInTx = (

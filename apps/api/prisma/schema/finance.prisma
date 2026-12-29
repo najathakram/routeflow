@@ -238,6 +238,9 @@ model Invoice {
   paidAt                 DateTime?
   notes                  String?
   internalNotes          String?
+  // W-3530: the staff's private note. NOT `internalNotes`: RouteFlow writes its own lines there and reads them back.
+  // Left out of every query unless a reader names it (invoices/invoice-staff-note.ts).
+  staffNote              String?
   referenceNumber        String?
   subject                String?
   terms                  String?
@@ -1288,6 +1291,11 @@ model VendorBillItem {
   familyProductId String?
   familyGroupId   String?
   familyProduct   Product? @relation("VendorBillItemFamily", fields: [familyProductId], references: [id], onDelete: SetNull)
+
+  // W-3345: the goods of this line that came in before the bill, a list of { paper, pieces }: paper = the purchase order's
+  // number or the stock row of a Quick Restock. An edit that makes the lines new must carry it along. Null = none, the bill
+  // books its goods in full. No writer or reader yet.
+  alreadyIn Json?
 
   @@index([familyGroupId])
   @@index([familyProductId])
