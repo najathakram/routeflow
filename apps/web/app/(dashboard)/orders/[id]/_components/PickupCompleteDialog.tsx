@@ -58,6 +58,7 @@ import {
   resolveTender,
   validatePayment,
   writeHeldPickupKey,
+  type HeldPickup,
 } from "@/lib/counter-sale";
 
 const money = (n: number) =>
@@ -67,7 +68,7 @@ const money = (n: number) =>
 const EMAIL_INVOICE_STARTS_ON = true;
 
 /** The key of an attempt whose outcome is UNKNOWN, held by the parent across close/reopen, per order. */
-export type HeldPickupKey = { orderId: string; key: string } | null;
+export type HeldPickupKey = ({ orderId: string } & HeldPickup) | null;
 
 type Body = {
   payment?: {
@@ -204,7 +205,7 @@ export function PickupCompleteDialog({
     if (open) {
       if (held.current?.orderId !== orderId) {
         const stored = readHeldPickupKey(storeKey);
-        held.current = stored ? { orderId, key: stored } : null;
+        held.current = stored && { orderId, ...stored };
       }
       keyRef.current = held.current?.orderId === orderId ? held.current.key : newIdempotencyKey();
       decidedRef.current = false;
@@ -213,7 +214,7 @@ export function PickupCompleteDialog({
       setTendered("");
       setReference("");
       setCheckNotReceived(false);
-      setEmailInvoice(EMAIL_INVOICE_STARTS_ON);
+      setEmailInvoice(held.current?.emailInvoice ?? EMAIL_INVOICE_STARTS_ON);
       setError(null);
       setErrorCode(undefined);
       setErrorRunId(null);
@@ -274,7 +275,8 @@ export function PickupCompleteDialog({
     lastBody.current = body;
     try {
       const res = await complete.mutateAsync({
-        body: rw.attach(asksEmail ? { ...body, emailInvoice } : body), // every send, a retry too
+        // every send, a retry too; "no" goes along even if the address is gone since, because a left-out answer emails
+        body: rw.attach(asksEmail || !emailInvoice ? { ...body, emailInvoice } : body),
         idempotencyKey: keyRef.current,
       });
       const code = res.paymentRecorded ? undefined : res.paymentErrorCode;
@@ -298,8 +300,9 @@ export function PickupCompleteDialog({
       if (rw.handle(err, () => send(lastBody.current))) return;
       const status = (err as { response?: { status?: number } } | null)?.response?.status;
       const unknown = status === undefined || status >= 500;
-      held.current = unknown ? { orderId, key: keyRef.current } : null;
-      if (unknown) writeHeldPickupKey(storeKey, keyRef.current);
+      const attempt = { key: keyRef.current, emailInvoice };
+      held.current = unknown ? { orderId, ...attempt } : null;
+      if (unknown) writeHeldPickupKey(storeKey, attempt);
       else clearHeldPickupKey(storeKey);
       setErrorCode(pickupErrorCode(err));
       const runId = (err as { response?: { data?: { runId?: unknown } } } | null)?.response?.data

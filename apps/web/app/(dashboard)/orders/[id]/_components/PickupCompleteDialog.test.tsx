@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useOrder } from "@/lib/api/orders";
@@ -1669,6 +1669,44 @@ describe("PickupHandOverDialog: the invoice email is asked for (W-3600)", () => 
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect([sent(0), sent(1)]).toEqual([false, false]);
   });
+
+  it("unticked: every retry of the sale says no, after a reload and when the address is gone", async () => {
+    post.mockRejectedValueOnce(new Error("Network Error"));
+    await open();
+    fireEvent.click(tick());
+    press();
+    await screen.findByRole("alert");
+    cleanup(); // a reload: only the browser's own storage is left
+    post.mockResolvedValueOnce(result({ paymentRecorded: false, paymentErrorCode: "X", paid: 0 }));
+    await open();
+    expect(tick()).not.toBeChecked();
+    press();
+    await screen.findByRole("button", { name: "Retry" });
+    cleanup();
+    post.mockRejectedValueOnce(new Error("Network Error"));
+    await open();
+    fireEvent.click(tick());
+    press();
+    await screen.findByRole("alert");
+    cleanup();
+    await open({ email: "" });
+    press();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(4));
+    expect([sent(0), sent(1), sent(2), sent(3)]).toEqual([false, false, false, false]);
+  });
+
+  it.each([
+    ["Picked up", {}, "Picked up and paid."],
+    ["Complete", { complete: true }, "Completed at counter."],
+  ])(
+    "%s, turned off, no emailOutcome in the answer: not a word about email",
+    async (name, door, line) => {
+      await open(door);
+      fireEvent.click(tick());
+      press(name);
+      expect((await screen.findByTestId("pickup-outcome")).textContent).toBe(line);
+    },
+  );
 
   it("the driver's-run question: the answer on screen goes along with the confirm", async () => {
     post.mockRejectedValueOnce({
