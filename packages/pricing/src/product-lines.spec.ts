@@ -66,6 +66,46 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
     expect(rows(["Acme Cup 5"], ...cups)).toEqual([]);
   });
 
+  it.each<[string, string, string[], string[]]>([
+    [
+      "inches and feet",
+      "Acme Steel Chain 6",
+      ['6 " Zinc', '6 " Brass', "6 ' Zinc"],
+      ['Acme Steel Chain 6 ": 2', "Acme Steel Chain 6 ' Zinc: 1"],
+    ],
+    ["a percent", "Acme Alcohol 70", ["70 % Mint", "70 Mint"], []],
+    [
+      "ounces and pounds",
+      "Acme Candy 5",
+      ["5 ounce Mint", "5 ounce Lime", "5 pound Mint"],
+      ["Acme Candy 5 OUNCE: 2", "Acme Candy 5 pound Mint: 1"],
+    ],
+    ["other units in words", "Acme Wire 5", ["5 meter Red", "5 kilo Red", "5 gram Red"], []],
+  ])("keeps %s behind a picked number apart", (_case, picked, sizes, shown) => {
+    const brand = picked.replace(/ \d+$/, "");
+    expect(rows([picked], ...sizes.map((size) => `${brand} ${size}`))).toEqual(shown);
+  });
+
+  it("reads a kind word behind a dash too, in any order of the lines", () => {
+    const sold = ["- Kit Mango", "Mango", "Kit Lime"].map((f) => `Acme Bar 20K ${f}`);
+    const shown = ["Acme Bar 20K KIT: 2", "Acme Bar 20K Mango: 1"];
+    expect(rows(["Acme Bar 20K"], ...sold)).toEqual(shown);
+    expect(rows(["Acme Bar 20K"], ...[...sold].reverse()).sort()).toEqual(shown);
+    expect(rows(["Acme Bar 20K"], ...sold.slice(0, 2))).toEqual([]);
+    expect(rows(["Acme Bar 20K"], ...sold.slice(0, 2).reverse())).toEqual([]);
+    const ice = ["Acme Kit 30K Mango - Ice", "Acme Kit 30K Lime"];
+    expect(rows(["Acme Kit 30K"], ...ice)).toEqual(["Acme Kit 30K: 2"]);
+  });
+
+  it("two kits that group by their dash keep their row, and no bar joins it", () => {
+    const kits = ["Acme Bar 20K - Kit Mango", "Acme Bar 20K - Kit Lime"];
+    const bars = ["Acme Bar 20K Mango", "Acme Bar 20K Lime"];
+    expect(rows(["Acme Bar 20K"], ...kits, ...bars)).toEqual([
+      "Acme Bar 20K: 2",
+      ...alone(...bars),
+    ]);
+  });
+
   it("counts a name under the longest beginning it starts with", () => {
     const picked = ["Acme Jar 30ct 2g", "Acme Jar 30ct 2g Twin Roll"];
     const two = ["Acme Jar 30ct 2g: 3", "Acme Jar 30ct 2g Twin Roll: 3"];
