@@ -42,6 +42,7 @@ const Names = ({ of }: { of: string[] }) => (
   </p>
 );
 
+type Done = (before: ProductLine[]) => void;
 type Undo = { title: string; change: InvoiceSettingsUpdate };
 
 /**
@@ -60,7 +61,7 @@ export function ProductLinesPicker({
   readPicked: () => void;
   /** What the card is saving now. */
   saving?: InvoiceSettingsUpdate;
-  save: (change: InvoiceSettingsUpdate, what: string, done?: () => void, undo?: Undo) => void;
+  save: (change: InvoiceSettingsUpdate, what: string, done?: Done, undo?: Undo) => void;
   box: (label: string, on: boolean, tick: (on: boolean) => void, note?: string) => React.ReactNode;
 }) {
   const [asked, setAsked] = React.useState(false);
@@ -75,6 +76,7 @@ export function ProductLinesPicker({
   const pressed = React.useRef<number>(undefined);
   /** What the last press added. */
   const [tapped, setTapped] = React.useState<ProductLine[]>([]);
+  const [had, setHad] = React.useState(new Set<string>()); // the products saved before it
   const [refused, setRefused] = React.useState<Record<string, string>>({}); // why, by line
   const products = catalog.data?.data;
   const found = React.useMemo(
@@ -97,28 +99,32 @@ export function ProductLinesPicker({
   const named = chosen.map((l) => ({ name: l.final, products: l.products.map((p) => p.name) }));
   const add = parseProductLines(changeProductLines(null, named, []));
   /** Names that put two lines in one total. New products of a saved line belong there. */
-  const joined = add.filter(({ name }) => {
+  const joined = add.flatMap(({ name }) => {
     const rows = chosen.filter((l) => lineNameKey(l.final) === lineNameKey(name));
-    return rows.some((l) => !l.known) && (saved.has(lineNameKey(name)) || rows.length > 1);
+    const isTwo = saved.has(lineNameKey(name)) || rows.length > 1;
+    return isTwo && rows.some((l) => !l.known) ? [name] : [];
   });
 
-  const lineOf = new Map(picked.flatMap((l) => l.products.map((p) => [p, lineNameKey(l.name)])));
-  /** The part of it that stands in its lines now: Undo takes back that, and nothing saved elsewhere. */
+  const lineOf = new Map(picked.flatMap((l) => l.products.map((p) => [p, l.name])));
+  const isIn = (p: string, name: string) => lineNameKey(lineOf.get(p) ?? "") === lineNameKey(name);
+  /** The part of it that stands in its lines now: Undo takes back that, and nothing saved elsewhere or before. */
   const undoable = tapped
-    .map(({ name, products: all }) => all.filter((p) => lineOf.get(p) === lineNameKey(name)))
+    .map(({ name, products: all }) => all.filter((p) => !had.has(p) && isIn(p, name)))
     .filter((names) => names.length);
-  const stayed = tapped.filter(
-    ({ name, products: all }) =>
-      !chosen.length && all.some((p) => lineOf.has(p) && lineOf.get(p) !== lineNameKey(name)),
+  const old = tapped.flatMap(({ name, products: all }) =>
+    all.some((p) => had.has(p) && isIn(p, name)) ? [name] : [],
   );
+  const stayed = tapped.flatMap(({ name, products: all }) => {
+    const where = new Set(all.filter((p) => !isIn(p, name)).flatMap((p) => lineOf.get(p) ?? []));
+    return where.size ? [`products of ${name}, in ${[...where].join(", ")}`] : [];
+  });
 
-  const notice =
-    (joined.length > 0 &&
-      `These lines have the same name and become one total: ${joined.map((l) => l.name).join(", ")}.`) ||
-    (stayed.length > 0 &&
-      `Already saved in another line, so they stay there: products of ${stayed.map((l) => l.name).join(", ")}.`);
+  const say = (what: string, of: string[]) => (of.length ? `${what}: ${of.join("; ")}.` : "");
+  const notice = chosen.length
+    ? say("These lines have the same name and become one total", joined)
+    : `${say("Already saved in another line, so they stay there", stayed)} ${say("Already saved before you pressed Add, so Undo leaves them", old)}`.trim();
 
-  const change = (names: InvoiceSettingsUpdate, row = -1, done?: () => void, undo?: Undo) => {
+  const change = (names: InvoiceSettingsUpdate, row = -1, done?: Done, undo?: Undo) => {
     pressed.current = row;
     save(names, "Product lines", done, undo);
   };
@@ -174,22 +180,38 @@ export function ProductLinesPicker({
   };
 
   /** Above the lines and below them: ticked, the list can be 25 phone screens long. */
-  const addButton = (margin = "") => (
-    <Button
-      size="sm"
-      className={`${margin} aria-disabled:opacity-50`}
-      aria-disabled={!!saving || !chosen.length}
-      onClick={() => {
-        if (saving || !chosen.length) return;
-        change({ productLinesOn: add }, -1, () => {
-          setTapped(add);
-          setTicks([]);
-          setTyped({ ...typed, ...Object.fromEntries(chosen.map((l) => [l.id, ""])) });
-        });
-      }}
-    >
-      {`Add ${countOf(add.length, "product line")}`}
-    </Button>
+  const buttons = (margin = "") => (
+    <>
+      {lines.length > 0 && (
+        <Button
+          size="sm"
+          className={`${margin} aria-disabled:opacity-50`}
+          aria-disabled={!!saving || !chosen.length}
+          onClick={() => {
+            if (saving || !chosen.length) return;
+            change({ productLinesOn: add }, -1, (before) => {
+              setTapped(add);
+              setHad(new Set(before.flatMap((l) => l.products)));
+              setTicks([]);
+              setTyped({ ...typed, ...Object.fromEntries(chosen.map((l) => [l.id, ""])) });
+            });
+          }}
+        >
+          {`Add ${countOf(add.length, "product line")}`}
+        </Button>
+      )}
+      {undoable.length > 0 && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className={`${margin} aria-disabled:opacity-50`}
+          aria-disabled={!!saving}
+          onClick={() => !saving && change({ productLinesOff: undoable.flat() })}
+        >
+          {`Undo adding ${countOf(undoable.length, "product line")}`}
+        </Button>
+      )}
+    </>
   );
   return (
     <section aria-labelledby="product-lines" className="mt-4 border-t border-surface-border pt-4">
@@ -233,7 +255,7 @@ export function ProductLinesPicker({
           >
             {isAllOn ? "Untick all" : "Tick all"}
           </Button>
-          {addButton()}
+          {buttons()}
           {notice && <p className="w-full break-words text-sm text-navy">{notice}</p>}
           <p id="tick-all-note" className="min-w-0 flex-1 basis-60 text-xs text-navy/70">
             Read the names under each line first: each ticked line becomes one total. Lines under
@@ -251,18 +273,7 @@ export function ProductLinesPicker({
       <p aria-live="polite" className="mt-3 break-words text-sm text-navy empty:mt-0">
         {notice}
       </p>
-      {lines.length > 0 && addButton("mt-3")}
-      {undoable.length > 0 && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="mt-3 aria-disabled:opacity-50"
-          aria-disabled={!!saving}
-          onClick={() => !saving && change({ productLinesOff: undoable.flat() })}
-        >
-          {`Undo adding ${countOf(undoable.length, "product line")}`}
-        </Button>
-      )}
+      {buttons("mt-3")}
       {picked.length > 0 && (
         <details ref={added} className="mt-3">
           <summary className="cursor-pointer py-3 text-sm font-medium text-navy">

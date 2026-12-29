@@ -1509,8 +1509,11 @@ export function useInvoiceSettings() {
 
 export function useUpdateInvoiceSettings(meta?: { localErrorToast: (err: unknown) => boolean }) {
   const qc = useQueryClient();
-  return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate>({
+  return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate, ProductLine[] | undefined>({
     meta,
+    // W-2719: what is saved just before an add, so that its Undo leaves what somebody else had added
+    onMutate: async ({ productLinesOn }) =>
+      productLinesOn && (await apiClient.get("/settings/invoice")).data.productLines,
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
     onSuccess: (saved) => {
       qc.setQueryData(["invoice-settings"], saved); // the saved values show even if the re-read below fails

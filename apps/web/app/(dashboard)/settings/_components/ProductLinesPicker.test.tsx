@@ -38,7 +38,7 @@ let mockHold: Promise<void> | undefined;
 const mockPatch = jest.fn();
 const mockGet = jest.fn();
 /** As the real one: a message has an id, and its Undo works until it is closed. */
-const mockToast = jest.fn((_message: { title: string; action?: { onClick: () => void } }) =>
+const mockToast = jest.fn((_message: { title: string; action?: { onClick: () => void } }): string =>
   String(mockToast.mock.calls.length),
 );
 const mockDismiss = jest.fn();
@@ -96,7 +96,8 @@ const list = (text: string | RegExp) =>
       el?.tagName === "P" &&
       (typeof text === "string" ? el.textContent === text : text.test(el.textContent!)),
   );
-const undo = () => screen.queryByRole("button", { name: /^Undo/ });
+/** Beside both Add buttons: this is the one below. */
+const undo = () => screen.queryAllByRole("button", { name: /^Undo/ }).at(-1) ?? null;
 const catalogReads = () => mockGet.mock.calls.filter(([url]) => url === "/products");
 const start = () => renderWithProviders(<ProductTotalsCard />);
 const find = async () => {
@@ -581,10 +582,31 @@ describe("ProductLinesPicker (W-2719)", () => {
 
         await b.press("Tick all");
         await b.press("Add 1 product line");
-        const why = "Already saved in another line, so they stay there: products of Nimbus 5000.";
+        const why =
+          "Already saved in another line, so they stay there: products of Nimbus 5000, in My name.";
         expect(await b.findByText(why)).toBeVisible();
         expect(mockLines).toEqual(mine);
         expect(b.queryByRole("button", { name: /^Undo/ })).toBeNull(); // nothing of it is B's
+      });
+
+      it("Undo leaves a line that somebody else had added before this press, and says so", async () => {
+        mockProducts = [...NORMAL, ...KITS];
+        const [a, b] = [await open(), await open()];
+        await a.tick(/^Nimbus 5000/);
+        await a.press("Add 1 product line");
+        const theirs = [saved("Nimbus 5000", ...names(NORMAL))];
+        await waitFor(() => expect(mockLines).toEqual(theirs));
+
+        await b.tick(/^Nimbus 5000/);
+        await b.tick(/^Acme Kit/);
+        await b.press("Add 2 product lines");
+        await b.findByText("2 product lines added");
+        await userEvent.click(b.getByRole("button", { name: /^Undo adding/ }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(3));
+        expect(mockLines).toEqual(theirs);
+        const why = "Already saved before you pressed Add, so Undo leaves them: Nimbus 5000.";
+        expect(await b.findAllByText(why)).toHaveLength(2);
+        expect(b.queryByRole("button", { name: /^Undo/ })).toBeNull();
       });
 
       it("Find reads the saved lines again: one name for two lines is said before Add", async () => {
@@ -846,6 +868,20 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(box("Acme Pod 1 product")).toBeChecked();
   });
 
+  it("what stands below the lines after Add stands beside the upper Add too", async () => {
+    mockProducts = [...KITS, ...CUPS];
+    await find();
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Acme Kit 30K/ }));
+    await userEvent.click(button("Add 1 product line"));
+    await waitFor(() => expect(undo()).toBeVisible());
+    const adds = screen.getAllByRole("button", { name: "Add 0 product lines" });
+    const undos = screen.getAllByRole("button", { name: "Undo adding 1 product line" });
+    expect(adds.map((add) => add.nextElementSibling)).toEqual(undos);
+    expect(undos).toHaveLength(2);
+    await userEvent.click(undos[0]);
+    await waitFor(() => expect(mockLines).toEqual([]));
+  });
+
   it("a line cleared by hand after the press no longer counts for Undo", async () => {
     mockProducts = [...KITS, ...CUPS];
     await find();
@@ -853,9 +889,8 @@ describe("ProductLinesPicker (W-2719)", () => {
     await userEvent.click(button("Add 2 product lines"));
     await openAdded("2 product lines added");
     await userEvent.click(box(/Acme Cup/));
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Undo adding 1 product line" }),
-    );
+    await waitFor(() => expect(undo()).toHaveTextContent("Undo adding 1 product line"));
+    await userEvent.click(undo()!);
     expect(mockPatch).toHaveBeenLastCalledWith("/settings/invoice", {
       productLinesOff: names(KITS),
     });

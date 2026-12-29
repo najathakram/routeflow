@@ -27,14 +27,14 @@ const PRINTED: ReadonlyArray<[ProductTotalsPlace, string]> = [
 ];
 
 /** The sent lines that met products the card didn't show there: somebody saved the name meanwhile (W-2719). */
-const metLines = (sent: ProductLine[] = [], shown: ProductLine[] = [], saved: ProductLine[] = []) =>
+const metLines = (sent: ProductLine[] = [], ...lists: Array<ProductLine[] | undefined>) =>
   sent.flatMap(({ name, products }) => {
-    const inLine = (lines: ProductLine[]) =>
-      lines.find((l) => lineNameKey(l.name) === lineNameKey(name))?.products ?? [];
-    const now = new Set(inLine(saved).map(lineNameKey));
-    const mine = products.filter((p) => now.has(lineNameKey(p)));
-    [...products, ...inLine(shown)].forEach((p) => now.delete(lineNameKey(p)));
-    return mine.length && now.size ? [{ name, products: mine }] : [];
+    const [shown, before, saved] = lists.map(
+      (lines) => lines?.find((l) => lineNameKey(l.name) === lineNameKey(name))?.products ?? [],
+    );
+    const mine = products.filter((p) => saved.includes(p) && !before.includes(p));
+    const isMet = saved.some((p) => !products.includes(p) && !shown.includes(p));
+    return mine.length && isMet ? [{ name, products: mine }] : [];
   });
 
 /**
@@ -55,14 +55,15 @@ export function ProductTotalsCard() {
   const save = (
     change: InvoiceSettingsUpdate,
     what = "Total by product",
-    done?: () => void,
+    done?: (before: ProductLine[]) => void,
     undo?: { title?: string; change: InvoiceSettingsUpdate },
   ) => {
     if (update.isPending) return;
     update.mutate(change, {
-      onSuccess: ({ productLines }) => {
-        done?.();
-        const met = metLines(change.productLinesOn, settings.data?.productLines, productLines);
+      onSuccess: ({ productLines }, _change, before) => {
+        done?.(before ?? []);
+        const shown = settings.data?.productLines;
+        const met = metLines(change.productLinesOn, shown, before, productLines);
         const title = met.length
           ? `${met.map((l) => l.name).join(", ")} ${met.length > 1 ? "were already there: one total each" : "was already there: one total"} now`
           : undo?.title;
@@ -70,10 +71,10 @@ export function ProductTotalsCard() {
         const id = toast({
           variant: "success",
           title: title ?? `${what} saved`,
-          duration: title ? LONG_TOAST_MS : undefined,
-          action: title
-            ? { label: "Undo", onClick: () => save(back, what, undefined, { change }) }
-            : undefined,
+          ...(title && {
+            duration: LONG_TOAST_MS,
+            action: { label: "Undo", onClick: () => save(back, what, undefined, { change }) },
+          }),
         });
         if (what !== "Product lines") return;
         dismiss(lastLines.current); // its Undo could join what this change took apart
