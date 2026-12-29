@@ -705,9 +705,10 @@ export async function loadLineCredits(
   // invoice. An invoice with no order adds nothing. Like the SA-727 (M4) term below, they are attributed to this invoice only
   // when it is its order's SOLE creditable invoice (A-1): with 2+ the order pool counts them once per product, and replaying them
   // onto every invoice that bills the product would refuse an inline capture of a unit still owed. ONE count gates both terms.
-  let sole: boolean | undefined;
-  const isSoleInvoice = async (): Promise<boolean> =>
-    (sole ??= orderId != null && (await countCreditableInvoices(db, orderId)) === 1);
+  let bills: number | undefined;
+  const liveBills = async () =>
+    (bills ??= orderId == null ? 0 : await countCreditableInvoices(db, orderId));
+  const isSoleInvoice = async () => (await liveBills()) === 1;
   const invoice: (StoredInvoice & { orderId: string | null }) | null =
     (await db.invoice?.findFirst?.({
       where: { id: invoiceId },
@@ -731,7 +732,7 @@ export async function loadLineCredits(
   }
   const base = credited;
   // W-3361: a memo on this invoice can be for goods of the order's other invoices too: with 2+ only the pool counts it
-  const pooled = returns.length > 0 && orderId && (await countCreditableInvoices(db, orderId)) > 1;
+  const pooled = returns.length > 0 && (await liveBills()) > 1;
   const replayed = pooled ? [] : returnedOf(returns);
   if (replayed.length > 0) credited = replayReturnedQty(lines, credited, replayed);
 
