@@ -939,9 +939,12 @@ export class ReturnsService {
     return { data: enriched, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
-  /** W-3465: writes only while the return still has the status the step starts from, as `receive` does. */
+  /** W-3465: one step of a RETURN, written only while it still has the status the step starts from, as in `receive`. */
   private async claimStep(id: string, from: ReturnStatus, to: ReturnStatus, refusal: string) {
     const db = this.prisma.forTenant();
+    const ret = await db.return.findUnique({ where: { id } });
+    if (!ret) throw new NotFoundException("Return not found");
+    if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
     const claimed = await db.return.updateMany({
       where: { id, status: from },
       data: { status: to },
@@ -951,29 +954,16 @@ export class ReturnsService {
   }
 
   async approve(id: string) {
-    const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
-    if (!ret) throw new NotFoundException("Return not found");
-    if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
     return this.claimStep(id, "PENDING", "APPROVED", "Only PENDING returns can be approved");
   }
 
   async reject(id: string) {
-    const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
-    if (!ret) throw new NotFoundException("Return not found");
-    if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
     return this.claimStep(id, "PENDING", "REJECTED", "Only PENDING returns can be rejected");
   }
 
   async markInTransit(id: string) {
-    const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
-    if (!ret) throw new NotFoundException("Return not found");
-    if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
-    return this.claimStep(
-      id,
-      "APPROVED",
-      "IN_TRANSIT",
-      "Only APPROVED returns can be marked in transit",
-    );
+    const refusal = "Only APPROVED returns can be marked in transit";
+    return this.claimStep(id, "APPROVED", "IN_TRANSIT", refusal);
   }
 
   /** B1531b: `GET /returns/returnable?orderId=`, the products with no live line and what may still come back of each. */

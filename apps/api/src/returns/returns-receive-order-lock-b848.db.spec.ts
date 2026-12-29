@@ -325,6 +325,7 @@ describeDb("B848 receive() takes the Order row lock — real Postgres", () => {
             expect((await goodsIn()).ok).toBe(true);
             return read;
           },
+          updateMany: (args: any) => db().return.updateMany(args),
         },
       })) as any);
       const late = await act(() => returns[step](id));
