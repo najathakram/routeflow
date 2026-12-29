@@ -62,6 +62,7 @@ import { InvoiceNoteCell } from "@/components/InvoiceNote";
 import { INVOICE_COLUMNS } from "./invoice-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
+import { useStaffAccess } from "@/lib/staff-access";
 
 /** Add calendar days to a YYYY-MM-DD date, in UTC end to end — mirrors
  *  invoices/new/page.tsx's addDaysIso (local-getter math loses a day across a
@@ -370,6 +371,7 @@ export default function InvoicesPage() {
   const { setTitle } = usePageTitle();
   const { user } = useAuth();
   const isCustomer = user?.role === "CUSTOMER";
+  const { limited } = useStaffAccess(); // W-3531: a ready-made access has the list, without money sums and side doors
   // W-1470: the status word counts days on the TENANT's day (undefined while the zone loads: no count claimed).
   // GET /settings is staff-only: a CUSTOMER on this list never asks for the tenant day (no 403 per visit).
   const tenantDay = useTenantToday(!isCustomer);
@@ -464,7 +466,7 @@ export default function InvoicesPage() {
                 )}
               </button>
             )}
-            {!isCustomer && inv.status === "DRAFT" && (
+            {!isCustomer && !limited && inv.status === "DRAFT" && (
               <button
                 title="Delete invoice"
                 aria-label={`Delete invoice ${inv.invoiceNumber}`}
@@ -490,8 +492,8 @@ export default function InvoicesPage() {
     customerId: "", // the customer chip's link: one customer's list
     view: "", // P-30: "follow-up" = the Follow up view (staff)
   });
-  const followUpOn = urlFilters.view === "follow-up" && !isCustomer;
-  const toCollectOn = urlFilters.toCollect === "true";
+  const followUpOn = urlFilters.view === "follow-up" && !isCustomer && !limited;
+  const toCollectOn = urlFilters.toCollect === "true" && !limited;
   const customerFilter = (urlFilters.customerId as string) ?? "";
   const statusFilter = (urlFilters.status as string) ?? "";
   const dateFrom = (urlFilters.dateFrom as string) ?? "";
@@ -701,58 +703,67 @@ export default function InvoicesPage() {
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="shrink">
           <h2 className="whitespace-nowrap text-2xl font-bold text-navy">Invoices</h2>
-          <p className="mt-1 hidden text-sm text-navy/70 md:block">
-            Track receivables — what&apos;s outstanding, due soon, and overdue across your
-            customers.
-          </p>
+          {!limited && (
+            <p className="mt-1 hidden text-sm text-navy/70 md:block">
+              Track receivables — what&apos;s outstanding, due soon, and overdue across your
+              customers.
+            </p>
+          )}
         </div>
         {!isCustomer && (
           <div className="max-w-full shrink-0">
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={
-                  isExporting ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Download className="h-3.5 w-3.5" />
-                  )
-                }
-                onClick={handleExport}
-                disabled={isExporting}
-                title="Export filtered invoices as CSV"
-                className="hidden md:inline-flex"
-              >
-                {isExporting ? "Exporting…" : "Export"}
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => router.push("/invoices/payments")}
-                className="hidden md:inline-flex"
-              >
-                Payments Received
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => router.push("/invoices/recurring")}
-                className="hidden md:inline-flex"
-              >
-                Recurring
-              </Button>
-              <InvoicesMoreMenu
-                items={[
-                  {
-                    label: isExporting ? "Exporting…" : "Export",
-                    onSelect: handleExport,
-                    disabled: isExporting,
-                  },
-                  { label: "Payments Received", onSelect: () => router.push("/invoices/payments") },
-                  { label: "Recurring", onSelect: () => router.push("/invoices/recurring") },
-                ]}
-              />
+              {!limited && (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={
+                      isExporting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )
+                    }
+                    onClick={handleExport}
+                    disabled={isExporting}
+                    title="Export filtered invoices as CSV"
+                    className="hidden md:inline-flex"
+                  >
+                    {isExporting ? "Exporting…" : "Export"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => router.push("/invoices/payments")}
+                    className="hidden md:inline-flex"
+                  >
+                    Payments Received
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => router.push("/invoices/recurring")}
+                    className="hidden md:inline-flex"
+                  >
+                    Recurring
+                  </Button>
+                  <InvoicesMoreMenu
+                    items={[
+                      {
+                        label: isExporting ? "Exporting…" : "Export",
+                        onSelect: handleExport,
+                        disabled: isExporting,
+                      },
+                      {
+                        label: "Payments Received",
+                        onSelect: () => router.push("/invoices/payments"),
+                      },
+                      { label: "Recurring", onSelect: () => router.push("/invoices/recurring") },
+                    ]}
+                  />
+                </>
+              )}
               <WriteButton
                 size="sm"
                 className="min-h-[44px] md:min-h-0"
@@ -768,12 +779,14 @@ export default function InvoicesPage() {
       </div>
 
       {/* Payment Summary — KPI stat tiles */}
-      <PaymentSummaryBar
-        activeFilter={statusFilter}
-        onFilter={handleFilterChange}
-        dueTodayActive={activeDueChip === "today"}
-        onDueTodayClick={() => handleDueChipClick("today")}
-      />
+      {!limited && (
+        <PaymentSummaryBar
+          activeFilter={statusFilter}
+          onFilter={handleFilterChange}
+          dueTodayActive={activeDueChip === "today"}
+          onDueTodayClick={() => handleDueChipClick("today")}
+        />
+      )}
 
       {/* Status filter tabs */}
       <div className="flex snap-x items-center gap-1 overflow-x-auto border-b border-surface-border scrollbar-hide">
@@ -795,7 +808,7 @@ export default function InvoicesPage() {
 
       {/* Due-soon chips */}
       <div className="flex snap-x items-center gap-2 overflow-x-auto py-1 scrollbar-hide md:flex-wrap md:overflow-visible md:py-0">
-        {!isCustomer && (
+        {!isCustomer && !limited && (
           <button
             type="button"
             onClick={() => setFilter("view", "follow-up")}
@@ -804,7 +817,7 @@ export default function InvoicesPage() {
             Follow up
           </button>
         )}
-        {!isCustomer && (
+        {!isCustomer && !limited && (
           <button
             type="button"
             aria-pressed={toCollectOn}

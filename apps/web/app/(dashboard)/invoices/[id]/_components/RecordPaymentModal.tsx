@@ -25,6 +25,7 @@ export function RecordPaymentModal({
   prefill,
   onKeepAsCredit,
   notice,
+  staysOpen = false,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -41,6 +42,8 @@ export function RecordPaymentModal({
   onKeepAsCredit?: (form: PaymentFormState, file: File | null) => void;
   /** W-3140: said before anything is saved: the balance below may be old. */
   notice?: React.ReactNode;
+  /** W-3531: `onKeepAsCredit` saves from here, so the form stays; a balance that moves meanwhile keeps what was typed. */
+  staysOpen?: boolean;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
@@ -83,7 +86,7 @@ export function RecordPaymentModal({
       setFile(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
-  }, [isOpen, balanceDue, prefill]);
+  }, [isOpen, staysOpen || balanceDue, prefill]);
 
   const overOwed = roundMoney(parseFloat(form.amount) || 0) > roundMoney(balanceDue);
 
@@ -167,8 +170,10 @@ export function RecordPaymentModal({
                   variant="secondary"
                   disabled={isPending}
                   onClick={() => {
-                    handedOver.current = true;
-                    onClose();
+                    if (!staysOpen) {
+                      handedOver.current = true;
+                      onClose();
+                    }
                     onKeepAsCredit(form, file);
                   }}
                 >

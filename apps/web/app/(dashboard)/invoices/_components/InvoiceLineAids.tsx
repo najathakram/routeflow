@@ -7,6 +7,7 @@ import { MarginHint } from "@/components/MarginHint";
 import { PriceHistoryButton, lineHistoryHints, usableChipRows } from "@/components/PriceHistory";
 import { isAboveListLine } from "@routeflow/pricing";
 import { avgCostText } from "@/components/CostPerBox";
+import { useStaffAccess } from "@/lib/staff-access";
 import {
   useAutoFetchSlot,
   usePriceSummary,
@@ -102,9 +103,10 @@ export function InvoiceLineAids({
   // The Avg. cost line stands wherever the 2xl column would show its figure: with no customer yet, no product, or a
   // locked line the history aids are gone but the figure stays (it is not a history aid).
   const fmtDate = useIsoDayLabel();
+  const { limited } = useStaffAccess(); // W-3531: price history is not part of a ready-made access
   // The line's fetch slot is held for as long as the aids are live, so the chip going away (no past sales) never frees
   // its slot for a later line: the mount-time budget stays what it was (AUTO_FETCH_BUDGET).
-  useAutoFetchSlot(locked ? null : customer?.id, item.productId);
+  useAutoFetchSlot(locked || limited ? null : customer?.id, item.productId);
   const avgLine = avgCost ? (
     <span
       data-testid="avg-cost-line"
@@ -113,7 +115,7 @@ export function InvoiceLineAids({
       Avg cost {avgCostText(avgCost.value, item.unitsPerBox)}
     </span>
   ) : null;
-  if (!customer || !item.productId || locked) return avgLine;
+  if (!customer || !item.productId || locked || limited) return avgLine;
   const hints = lineHistoryHints(item);
   const entry = summary.data?.[item.productId];
   // Only a settled answer for THIS customer may say "none": never while loading, after a failed read,

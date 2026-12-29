@@ -74,7 +74,8 @@ import { apiClient } from "@/lib/api-client";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanRowQty } from "../../invoice-scan-level";
-import { EDIT_LINE_GRID } from "../../new/row-grid";
+import { useUnknownCode } from "../../use-unknown-code";
+import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
@@ -86,6 +87,7 @@ import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import { EditSaveBar } from "./_components/EditSaveBar";
 import {
   editBody,
+  servedOnly,
   lineFreeUnits,
   lineSplit,
   offersReason,
@@ -101,6 +103,7 @@ import { sellableFlat } from "@/lib/product-search-groups";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { ChangeCustomerCard } from "@/components/invoices/ChangeCustomerDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import {
@@ -169,7 +172,7 @@ interface TierPriceableProduct {
 function ProductSearchInput({
   value,
   onChange,
-  onCreateProduct,
+  onCreateProduct: createProduct,
   onBarcodeNotFound,
   tierPriceFor,
   pricingPending,
@@ -207,12 +210,19 @@ function ProductSearchInput({
   /** W-2653: a new charge: a typed name, no product search. */
   charge?: boolean;
 }) {
+  const { limited } = useStaffAccess(); // W-3531: new products are the admin's
+  const onCreateProduct = limited ? undefined : createProduct;
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const leave = useDismissOnLeave(setOpen);
+  const { before, unknownCode } = useUnknownCode(inputRef, (text) => {
+    setOpen(false);
+    setQuery(text);
+    if (!keepWording) onChange(text);
+  });
 
   React.useEffect(() => {
     if (keepWording && !open) setQuery(value);
@@ -263,7 +273,10 @@ function ProductSearchInput({
           if (!keepWording) onChange(e.target.value, undefined, undefined);
           setOpen(true);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          before.current = query;
+          setOpen(true);
+        }}
         {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
         className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:cursor-not-allowed disabled:bg-surface-raised"
       />
@@ -303,7 +316,8 @@ function ProductSearchInput({
             } catch {
               // product not found by barcode
             }
-            if (onBarcodeNotFound) onBarcodeNotFound(code);
+            if (limited) unknownCode(code);
+            else onBarcodeNotFound?.(code);
           }}
         />
       )}
@@ -613,6 +627,8 @@ export default function EditInvoicePage() {
   const [stale, setStale] = React.useState(false);
   const saleEdit = !!invoice && isSentSale(invoice);
   const priceEditAllowed = usePriceEditAllowed();
+  // W-3531: a ready-made access changes products, quantities, notes, terms and due date; the order stays unread.
+  const { limited } = useStaffAccess();
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
   const pendingDraft = !!invoice && mirrorState(invoice).mirror;
   // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
@@ -653,7 +669,7 @@ export default function EditInvoicePage() {
   const orderLines = saleEdit || mirror;
   const orderNo = invoice?.order?.orderNumber ?? "";
   // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
-  const { data: order } = useOrder(mirror ? (invoice?.orderId ?? "") : "");
+  const { data: order } = useOrder(mirror && !limited ? (invoice?.orderId ?? "") : "");
   const hideBalance = mirror && !(order && !order.orderCreditNotes?.length);
   // A pickup order is handed over, never delivered (SA-1066 M3).
   const untilMoment = savedDraft
@@ -949,8 +965,9 @@ export default function EditInvoicePage() {
         break;
       }
       if (!it.description.trim()) {
-        errs.items =
-          saleEdit || mirrorEdit
+        errs.items = limited
+          ? STAFF_ACCESS_COPY.pickProduct(items.indexOf(it) + 1)
+          : saleEdit || mirrorEdit
             ? "Pick a product from the list for every line."
             : "All line items must have a description.";
         break;
@@ -1054,7 +1071,7 @@ export default function EditInvoicePage() {
       );
     if (!validate()) return;
 
-    const dto = editBody({
+    const dto = (limited ? servedOnly : editBody)({
       id,
       expectedUpdatedAt: openedUpdatedAt.current,
       header: formValue,
@@ -1620,6 +1637,7 @@ export default function EditInvoicePage() {
     );
   }
 
+  const lineGrid = limited ? EDIT_LINE_GRID_SHORT : EDIT_LINE_GRID;
   return (
     <div
       data-testid="edit-page-root"
@@ -1633,7 +1651,7 @@ export default function EditInvoicePage() {
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-4">
         {/* ── Left column (3/4, from xl) ── */}
         <div className="space-y-5 xl:col-span-3">
-          {!mirror && (
+          {!mirror && !limited && (
             <ChangeCustomerCard
               invoice={invoice}
               dirty={carry.dirtyBesidesStarts}
@@ -1647,29 +1665,33 @@ export default function EditInvoicePage() {
           {/* Dates */}
           <Card title="Invoice dates" inert={held}>
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">Issue date</label>
-                <input
-                  type="date"
-                  aria-label="Issue date"
-                  ref={issueRef}
-                  disabled={mirror}
-                  value={issueDate}
-                  onChange={(e) => handleIssueDateChange(e.target.value)}
-                  className={cn(
-                    "h-11 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:h-10",
-                    errors.issueDate ? "border-danger" : "border-surface-border",
+              {!limited && (
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-navy/80">
+                    Issue date
+                  </label>
+                  <input
+                    type="date"
+                    aria-label="Issue date"
+                    ref={issueRef}
+                    disabled={mirror}
+                    value={issueDate}
+                    onChange={(e) => handleIssueDateChange(e.target.value)}
+                    className={cn(
+                      "h-11 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:h-10",
+                      errors.issueDate ? "border-danger" : "border-surface-border",
+                    )}
+                  />
+                  {errors.issueDate && (
+                    <p role="alert" className="mt-1 text-xs text-danger">
+                      {errors.issueDate}
+                    </p>
                   )}
-                />
-                {errors.issueDate && (
-                  <p role="alert" className="mt-1 text-xs text-danger">
-                    {errors.issueDate}
-                  </p>
-                )}
-                {mirror && (
-                  <ReadOnlyWhy>The issue date can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
-                )}
-              </div>
+                  {mirror && (
+                    <ReadOnlyWhy>The issue date can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
+                  )}
+                </div>
+              )}
               <div className="order-last col-span-2 sm:order-none sm:col-span-1">
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">
                   Payment terms
@@ -1725,7 +1747,7 @@ export default function EditInvoicePage() {
                   Wording, line discount and tax stay as billed on a sent sale.
                 </ReadOnlyWhy>
               )}
-              {mirrorEdit && (
+              {mirrorEdit && !limited && (
                 <ReadOnlyWhy>
                   Wording, line discount and tax can&apos;t be changed from the invoice.
                 </ReadOnlyWhy>
@@ -1736,7 +1758,7 @@ export default function EditInvoicePage() {
                   product.
                 </ReadOnlyWhy>
               )}
-              {mirror && !mirrorEdit && (
+              {mirror && !mirrorEdit && !limited && (
                 <p className="text-sm text-navy/80">
                   The items can&apos;t be changed here before delivery. Change them on the order.{" "}
                   <Link className={DOOR_LINK} href={`/orders/${invoice.orderId}`}>
@@ -1748,12 +1770,16 @@ export default function EditInvoicePage() {
               <fieldset disabled={mirror && !mirrorEdit} className="min-w-0 space-y-2">
                 {/* Table header */}
                 {/* B890: the column header is sm+ only; below sm each field carries its own label. */}
-                <div className={cn("hidden gap-2 px-1 md:grid", EDIT_LINE_GRID)}>
+                <div className={cn("hidden gap-2 px-1 md:grid", lineGrid)}>
                   <span className="text-xs font-medium text-navy/70">Description</span>
                   <span className="text-xs font-medium text-navy/70 text-right">Qty</span>
                   <span className="text-xs font-medium text-navy/70 text-right">Unit price</span>
-                  <span className="text-xs font-medium text-navy/70 text-right">Disc. $</span>
-                  <span className="text-xs font-medium text-navy/70 text-right">Tax %</span>
+                  {!limited && (
+                    <>
+                      <span className="text-xs font-medium text-navy/70 text-right">Disc. $</span>
+                      <span className="text-xs font-medium text-navy/70 text-right">Tax %</span>
+                    </>
+                  )}
                   <span className="text-xs font-medium text-navy/70 text-right">Amount</span>
                   <span />
                 </div>
@@ -1767,7 +1793,7 @@ export default function EditInvoicePage() {
                     // six-column grid applies from sm up.
                     className={cn(
                       "grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:items-start md:border-0 md:pb-0",
-                      EDIT_LINE_GRID,
+                      lineGrid,
                     )}
                   >
                     <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
@@ -1829,6 +1855,8 @@ export default function EditInvoicePage() {
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
+                            // W-3531: the old line's discount was the admin's; a new line of his has none
+                            ...(swapped && limited ? { discount: 0 } : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
                             ...(swapped
                               ? {
@@ -1891,6 +1919,11 @@ export default function EditInvoicePage() {
                                 }
                               />
                             ),
+                        )}
+                      {limited &&
+                        !item.id &&
+                        Number(invoice.items?.find((l) => l.id === item.key)?.discount) > 0 && (
+                          <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>
                         )}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
@@ -2000,7 +2033,7 @@ export default function EditInvoicePage() {
                             aria-describedby={
                               byPiece(item) && item.unitPrice > 0 ? `${item.key}-each` : undefined
                             }
-                            disabled={orderLines && isNsfLine(item)}
+                            disabled={(orderLines && isNsfLine(item)) || limited}
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) => fam.typed(item.key, v ?? 0)}
@@ -2016,7 +2049,7 @@ export default function EditInvoicePage() {
                             </p>
                           )}
                           {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
-                          {!item.unitLabel && (
+                          {!item.unitLabel && !limited && (
                             <EditPriceAids
                               aids={aids}
                               item={item}
@@ -2029,7 +2062,7 @@ export default function EditInvoicePage() {
                             />
                           )}
                           {/* W-2854: an optional reason, only beside a staff price or a saved one. */}
-                          {offersReason(item) && (
+                          {!limited && offersReason(item) && (
                             <PriceReason
                               key={item.key}
                               value={item.overrideReason}
@@ -2038,41 +2071,45 @@ export default function EditInvoicePage() {
                             />
                           )}
                         </MobileField>
-                        <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
-                          <MoneyInput
-                            aria-label="Disc. $"
-                            disabled={orderLines}
-                            min={0}
-                            value={item.discount}
-                            onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
-                            className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                          />
-                        </MobileField>
+                        {!limited && (
+                          <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
+                            <MoneyInput
+                              aria-label="Disc. $"
+                              disabled={orderLines}
+                              min={0}
+                              value={item.discount}
+                              onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
+                              className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                            />
+                          </MobileField>
+                        )}
                       </>
                     )}
-                    <MobileField label="Tax %" className="col-span-2 md:col-span-1">
-                      <DecimalInput
-                        decimals={TAX_PERCENT_DECIMALS}
-                        trimZeros
-                        min={0}
-                        value={isNsfLine(item) ? 0 : taxFractionToPercent(shownRate(item))}
-                        placeholder="8.25"
-                        data-tax-key={item.key}
-                        // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
-                        disabled={orderLines || isNsfLine(item)}
-                        title={isNsfLine(item) ? "This line is never taxed." : undefined}
-                        aria-label={
-                          isNsfLine(item) ? "Tax rate (this line is never taxed)" : "Tax %"
-                        }
-                        // W-1752: the field is a percent; the line keeps the stored fraction. No max: a clamp would
-                        // quietly turn 825 into 100%, so a percent over 100 gets a sentence and holds the save.
-                        onChange={(v) =>
-                          updateItem(item.key, { taxRate: taxPercentToFraction(v ?? 0) })
-                        }
-                        className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                      />
-                      {!isNsfLine(item) && <TaxPercentNote fraction={shownRate(item)} />}
-                    </MobileField>
+                    {!limited && (
+                      <MobileField label="Tax %" className="col-span-2 md:col-span-1">
+                        <DecimalInput
+                          decimals={TAX_PERCENT_DECIMALS}
+                          trimZeros
+                          min={0}
+                          value={isNsfLine(item) ? 0 : taxFractionToPercent(shownRate(item))}
+                          placeholder="8.25"
+                          data-tax-key={item.key}
+                          // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
+                          disabled={orderLines || isNsfLine(item)}
+                          title={isNsfLine(item) ? "This line is never taxed." : undefined}
+                          aria-label={
+                            isNsfLine(item) ? "Tax rate (this line is never taxed)" : "Tax %"
+                          }
+                          // W-1752: the field is a percent; the line keeps the stored fraction. No max: a clamp would
+                          // quietly turn 825 into 100%, so a percent over 100 gets a sentence and holds the save.
+                          onChange={(v) =>
+                            updateItem(item.key, { taxRate: taxPercentToFraction(v ?? 0) })
+                          }
+                          className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                        />
+                        {!isNsfLine(item) && <TaxPercentNote fraction={shownRate(item)} />}
+                      </MobileField>
+                    )}
                     <div
                       data-testid="line-amount"
                       className="hidden text-right text-sm font-medium text-navy md:block md:self-start md:pt-2"
@@ -2259,48 +2296,38 @@ export default function EditInvoicePage() {
         {/* ── Right column (1/4, from xl) ── */}
         <div className="space-y-4 xl:col-span-1">
           {/* Adjustments */}
-          <Card title="Adjustments" inert={held}>
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                  Invoice discount ($)
-                </label>
-                <input
-                  aria-label="Invoice discount ($)"
-                  disabled={saleEdit || mirror}
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  value={discount}
-                  onChange={(e) => setDiscount(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-                {saleEdit && (
-                  <ReadOnlyWhy>The discount is fixed once the sale is sent.</ReadOnlyWhy>
-                )}
-                {mirror && (
-                  <ReadOnlyWhy>The discount can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
-                )}
+          {!limited && (
+            <Card title="Adjustments" inert={held}>
+              <div className="space-y-3">
+                {(
+                  [
+                    ["Invoice discount ($)", discount, setDiscount, "The discount"],
+                    ["Shipping fee ($)", shippingFee, setShippingFee, "Shipping"],
+                  ] as const
+                ).map(([label, value, setValue, what]) => (
+                  <div key={label}>
+                    <label className="mb-1.5 block text-sm font-medium text-navy/80">{label}</label>
+                    <input
+                      aria-label={label}
+                      disabled={saleEdit || mirror}
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={value}
+                      onChange={(e) => setValue(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    />
+                    {saleEdit && <ReadOnlyWhy>{what} is fixed once the sale is sent.</ReadOnlyWhy>}
+                    {mirror && (
+                      <ReadOnlyWhy>
+                        {what} can&apos;t be changed {untilMoment}.
+                      </ReadOnlyWhy>
+                    )}
+                  </div>
+                ))}
               </div>
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                  Shipping fee ($)
-                </label>
-                <input
-                  aria-label="Shipping fee ($)"
-                  disabled={saleEdit || mirror}
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  value={shippingFee}
-                  onChange={(e) => setShippingFee(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-                {saleEdit && <ReadOnlyWhy>Shipping is fixed once the sale is sent.</ReadOnlyWhy>}
-                {mirror && <ReadOnlyWhy>Shipping can&apos;t be changed {untilMoment}.</ReadOnlyWhy>}
-              </div>
-            </div>
-          </Card>
+            </Card>
+          )}
 
           {/* Summary */}
           <div data-testid="invoice-summary-card" className="xl:sticky xl:top-4 xl:self-start">
@@ -2381,7 +2408,7 @@ export default function EditInvoicePage() {
       />
       {rw.dialog}
       {leave.dialog}
-      {mayRefund && invoice?.customerId && (
+      {mayRefund && !limited && invoice?.customerId && (
         <AdvanceIds key={invoice.customerId} customerId={invoice.customerId} into={advanceIds} />
       )}
     </div>

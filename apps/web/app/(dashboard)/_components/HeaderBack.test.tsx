@@ -4,6 +4,7 @@ import { leavingHref } from "@/app/(dashboard)/orders/[id]/edit-leave-guard";
 import { useTrackEntry } from "@/lib/entry-from";
 import { HeaderBack } from "./HeaderBack";
 import type { NavLeaf } from "./nav-config";
+import { StaffAccessValue } from "@/lib/staff-access";
 import { usePageParent, type PageParent } from "@/lib/page-parent";
 
 let mockPathname = "/dashboard";
@@ -23,6 +24,31 @@ function at(pathname: string) {
   mockPathname = pathname;
   return render(<HeaderBack leaves={[]} />);
 }
+
+describe("W-3531: for a ready-made access it never names a closed page", () => {
+  const HIS: NavLeaf[] = [{ kind: "leaf", label: "Invoices", href: "/invoices", icon: Package }];
+  const his = (pathname: string) => {
+    mockPathname = pathname;
+    return render(
+      <StaffAccessValue value={{ limited: true, mayRecordPayments: false }}>
+        <HeaderBack leaves={HIS} />
+      </StaffAccessValue>,
+    );
+  };
+  it.each([
+    "/finance/payments/pay-1",
+    "/credit-notes/cn-1",
+    "/routes/r-1/dispatch",
+    "/invoices/recurring/new",
+  ])("%s offers no named way back", (pathname) => {
+    his(pathname);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+  it("an invoice still goes back to Invoices", () => {
+    his("/invoices/11111111-1111-4111-8111-111111111111");
+    expect(screen.getByRole("link", { name: "Back to Invoices" })).toBeInTheDocument();
+  });
+});
 
 describe("header back control (W-2538)", () => {
   it.each([

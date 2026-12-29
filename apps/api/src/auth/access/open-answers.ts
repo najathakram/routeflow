@@ -1,4 +1,4 @@
-import { HttpException } from "@nestjs/common";
+import { ForbiddenException, HttpException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { isRow, pick, shape, type Row } from "../../common/staff-only-fields";
 import { deriveInvoiceDetailFields } from "../../invoices/invoice-detail-read";
@@ -36,7 +36,7 @@ export const invoice = only(
   `id invoiceNumber status issueDate dueDate createdAt updatedAt sentAt viewedAt customerId orderId subtotal taxAmount
   discount discountTaxBase shippingFee total notes terms paymentTermsLabel referenceNumber subject lineGrouping
   issueSaleOffered deliverLater pendingMirror sendLocked orderRevisionNumber leftAsDraft pdfVariant hideOriginalPrice
-  hidePerPiece showCategorySummary editAction linesEditableBeforeDelivery`,
+  hidePerPiece showCategorySummary editAction linesEditableBeforeDelivery isOverdue`,
   {
     customer: only(CUSTOMER),
     order: only("orderNumber status"),
@@ -71,7 +71,7 @@ export const settings =
   invoiceStartMode invoiceLed`);
 export const invoiceSettings =
   only(`defaultTerms hideOriginalPrice hideBarcodes hidePerPiece hideSectionSubtotals
-  showCategorySummary showCategorySections hideDueTerms footerText productTotalsPlaces`);
+  showCategorySummary showCategorySections hideDueTerms footerText productTotalsPlaces productLines`);
 
 const page =
   (fn: Answer): Answer =>
@@ -113,6 +113,12 @@ const refusal = only("statusCode error code message orderId invoiceId missing", 
   recorded: only("orderId orderNumber"),
   invoices: only("id number"),
 });
+export const fieldNotIncluded = () =>
+  new ForbiddenException({
+    statusCode: 403,
+    code: API_ERROR_CODES.ACCESS_FIELD_NOT_INCLUDED,
+    message: "Your access doesn't include this change. Ask your account admin to make it.",
+  });
 /** A refusal keeps its status; over the credit limit it loses the figures, on a restricted product the way around it. */
 export function plainError(
   err: unknown,
@@ -121,6 +127,8 @@ export function plainError(
 ): unknown {
   const body = err instanceof HttpException ? err.getResponse() : null;
   if (!isRow(body)) return err;
+  // A 403 that names no reason comes from a rule on staff rights: with the code his page switches at once.
+  if (err instanceof ForbiddenException && !body.code) return fieldNotIncluded();
   const kept = refusal(body);
   if (body.code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED)
     Object.assign(kept, buildCreditRefusal({ action, limit: 0, exposure: 0 }, false).getResponse());

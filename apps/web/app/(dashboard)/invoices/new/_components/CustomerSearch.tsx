@@ -10,6 +10,7 @@ import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
 import { addNewCustomerLabel, noCustomersText } from "@/lib/customer-search-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useAuth } from "@/lib/auth-context";
+import { useStaffAccess } from "@/lib/staff-access";
 import { seesStaffControls } from "@/lib/default-unit-line";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useNewCustomerDoor } from "../../../orders/_components/useNewCustomerDoor";
@@ -27,7 +28,8 @@ function AddCustomer({
 }) {
   const { user } = useAuth();
   const denied = useDeniedGroups();
-  if (denied.includes("CUSTOMERS") || !seesStaffControls(user?.role)) return null;
+  const { limited } = useStaffAccess(); // W-3531: it holds no group, and adds customers
+  if ((!limited && denied.includes("CUSTOMERS")) || !seesStaffControls(user?.role)) return null;
   return (
     <div className="px-3 pb-2">
       <WriteButton

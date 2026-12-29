@@ -4,6 +4,7 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { OrderSuggestionProduct } from "@routeflow/types";
 import type { useToast } from "@routeflow/ui/web";
+import { useStaffAccess } from "@/lib/staff-access";
 import { apiClient } from "@/lib/api-client";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 import { customerPriceHistoryOptions } from "@/lib/api/orders";
@@ -59,6 +60,7 @@ interface Deps {
  * The address is read from `window.location` after mount (no `useSearchParams`, so no Suspense boundary).
  */
 export function useSellAgain(d: Deps) {
+  const { limited } = useStaffAccess();
   const [ask, setAsk] = React.useState<{ customerId: string; orderId: string | null } | null>(null);
   const picked = React.useRef(false);
   const added = React.useRef(false);
@@ -76,7 +78,7 @@ export function useSellAgain(d: Deps) {
     const q = new URLSearchParams(window.location.search);
     const customerId = q.get("customerId");
     if (!customerId) return;
-    const orderId = q.get("orderId");
+    const orderId = limited ? null : q.get("orderId"); // W-3531: a ready-made access reads no order
     setAsk({ customerId, orderId });
     if (orderId) {
       d.setBasis("newSale");

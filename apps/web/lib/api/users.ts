@@ -1,4 +1,4 @@
-import type { PreferencePatch } from "@routeflow/types";
+import type { PreferencePatch, StaffAccess } from "@routeflow/types";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { emailEditRefusalCopy } from "../email-change-copy";
@@ -15,6 +15,8 @@ export interface AppUser {
   createdAt: string;
   /** B461: the new login email this user is waiting to confirm, else null. */
   pendingEmail?: string | null;
+  /** W-3531: the ready-made access, on the admin's list only. */
+  access?: StaffAccess;
 }
 
 interface PaginatedResponse<T> {
@@ -52,7 +54,7 @@ export function useCreateOperator() {
   return useMutation<
     { user: AppUser; tempPassword: string },
     Error,
-    { name: string; email: string; username: string }
+    { name: string; email: string; username: string; access?: StaffAccess }
   >({
     mutationFn: ({ name: _name, ...dto }) =>
       apiClient.post("/users/operator", dto).then((r) => r.data),
