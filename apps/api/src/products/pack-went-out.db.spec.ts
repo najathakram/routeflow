@@ -283,9 +283,12 @@ describeDb("W-3356: a first pack when the bills prove what came in", () => {
       applyStockMovements(tx, w.tenantId, [{ productId: w.productId, ...row } as StockMovementRow]),
     );
   /** Five days pass: everything stored so far moves back. */
-  const days = (w: World) =>
-    prisma.$executeRaw`UPDATE "StockMovement" SET "effectiveAt" = "effectiveAt" - interval '5 days',
+  const days = async (w: World) => {
+    await prisma.$executeRaw`UPDATE "StockMovement" SET "effectiveAt" = "effectiveAt" - interval '5 days',
       "createdAt" = "createdAt" - interval '5 days' WHERE "productId" = ${w.productId}`;
+    await prisma.$executeRaw`UPDATE "VendorBill" SET "billDate" = "billDate" - interval '5 days'
+      WHERE "id" = ANY(${w.bills})`;
+  };
 
   const shelf = async (w: World) => {
     const p = await prisma.product.findUniqueOrThrow({ where: { id: w.productId } });
@@ -502,12 +505,12 @@ describeDb("W-3356: a first pack when the bills prove what came in", () => {
     ];
     // prettier-ignore
     const TWO_PRICES: [string[], ...string[]][] = [
-      [["box", "box"], "960@2.2083", "1060@3.3207", "965@2.2083", "1000@2.2083", "460@2.4347", "960@2.4347", "60@2.2083"],
-      [["box", "piece"], "960@11.0417", "1060@11.3208", "965@11.0417", "1000@11.0417", "460@20.8696", "960@20.8696", "60@11.0417"],
-      [["piece", "box"], "192@2.2083", "292@6.2466", "197@2.2083", "232@2.2083", "92@2.2083", "192@2.2083", "60@2.2083"],
-      [["piece", "piece"], "192@11.0417", "292@12.0548", "197@11.0417", "232@11.0417", "92@12", "192@10.9583", "60@11.0417"],
-      [["box"], "960@2.2083", "1060@3.3207", "965@2.2083", "1000@2.2083", "460@2.4347", "960@2.4347", "60@2.2083"],
-      [["piece"], "192@11.0417", "292@12.0548", "197@11.0417", "232@11.0417", "92@12", "192@10.9583", "60@11.0417"],
+      [["box", "box"], "960@2.2083", "1060@3.3207", "965@2.2083", "1000@2.2083", "460@2.4", "960@2.2083", "60@2.2083"],
+      [["box", "piece"], "960@11.0417", "1060@11.3208", "965@11.0417", "1000@11.0417", "460@12", "960@11.0417", "60@11.0417"],
+      [["piece", "box"], "192@2.2083", "292@6.2466", "197@2.2083", "232@2.2083", "92@2.4", "192@2.2083", "60@2.2083"],
+      [["piece", "piece"], "192@11.0417", "292@12.0548", "197@11.0417", "232@11.0417", "92@12", "192@11.0417", "60@11.0417"],
+      [["box"], "960@2.2083", "1060@3.3207", "965@2.2083", "1000@2.2083", "460@2.4", "960@2.2083", "60@2.2083"],
+      [["piece"], "192@11.0417", "292@12.0548", "197@11.0417", "232@11.0417", "92@12", "192@11.0417", "60@11.0417"],
     ];
     const rows = [
       ...STATED.map(([a, ...f]) => [`stated bill, ${a.join(" + ")}`, oneStated, a, f] as const),

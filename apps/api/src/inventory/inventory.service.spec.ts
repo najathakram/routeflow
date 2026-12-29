@@ -22,6 +22,10 @@ const D = (n: number | string) => new Prisma.Decimal(n);
 // A caller who may see cost (`maySeeCost`), for the overview tests that read cost figures.
 const COST_VIEWER = { sub: "u-admin", tenantId: "t-1", role: "TENANT_ADMIN" } as const;
 
+// Ledger rows as the replay reads them: each carries the time it was recorded (W-3458).
+const recorded = <T extends object>(rows: T[]) =>
+  rows.map((r, i) => ({ ...r, createdAt: new Date(Date.UTC(2026, 0, 1 + i)) }));
+
 const product = (overrides: Record<string, unknown> = {}) => ({
   id: "prod-1",
   name: "Flour 25lb",
@@ -309,10 +313,12 @@ describe("InventoryService", () => {
         costingMethod: "AVCO",
       });
       // The ledger the replay actually sees — no trace of the 15-unit sale.
-      prisma.stockMovement.findMany.mockResolvedValue([
-        { id: "m1", type: "PURCHASE", quantity: D(20), unitCost: D(1) },
-        { id: "m2", type: "PURCHASE", quantity: D(10), unitCost: D(10) },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          { id: "m1", type: "PURCHASE", quantity: D(20), unitCost: D(1) },
+          { id: "m2", type: "PURCHASE", quantity: D(10), unitCost: D(10) },
+        ]),
+      );
 
       await expect(
         service.recordAdjustment(
@@ -358,10 +364,12 @@ describe("InventoryService", () => {
         averageCost: D(7),
         costingMethod: "AVCO",
       });
-      prisma.stockMovement.findMany.mockResolvedValue([
-        { id: "m1", type: "PURCHASE", quantity: D(20), unitCost: D(1) },
-        { id: "m2", type: "PURCHASE", quantity: D(10), unitCost: D(10) },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          { id: "m1", type: "PURCHASE", quantity: D(20), unitCost: D(1) },
+          { id: "m2", type: "PURCHASE", quantity: D(10), unitCost: D(10) },
+        ]),
+      );
 
       const result = await service.recomputeProductInTx(prisma.forTenant() as any, "prod-1", {
         throwOnGap: false,
@@ -383,17 +391,19 @@ describe("InventoryService", () => {
         averageCost: D(2),
         costingMethod: "AVCO",
       });
-      prisma.stockMovement.findMany.mockResolvedValue([
-        { id: "m1", type: "PURCHASE", quantity: D(10), unitCost: D(2), avgCostAfter: D(2) },
-        {
-          id: "m2",
-          type: "PURCHASE",
-          quantity: D(-10),
-          unitCost: D(2),
-          avgCostAfter: D(2),
-          notes: "BILL_REVERTED — reverses m1",
-        },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          { id: "m1", type: "PURCHASE", quantity: D(10), unitCost: D(2), avgCostAfter: D(2) },
+          {
+            id: "m2",
+            type: "PURCHASE",
+            quantity: D(-10),
+            unitCost: D(2),
+            avgCostAfter: D(2),
+            notes: "BILL_REVERTED — reverses m1",
+          },
+        ]),
+      );
 
       const result = await service.recomputeProductInTx(prisma.forTenant() as any, "prod-1");
 
@@ -410,11 +420,13 @@ describe("InventoryService", () => {
         costingMethod: "AVCO",
       });
       // Accounting order: receipt A, its backdated reversal, then receipt B.
-      prisma.stockMovement.findMany.mockResolvedValue([
-        { id: "a", type: "PURCHASE", quantity: D(10), unitCost: D(2), avgCostAfter: D(2) },
-        { id: "ra", type: "PURCHASE", quantity: D(-10), unitCost: D(2), avgCostAfter: D(2) },
-        { id: "b", type: "PURCHASE", quantity: D(10), unitCost: D(4), avgCostAfter: D(3) },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          { id: "a", type: "PURCHASE", quantity: D(10), unitCost: D(2), avgCostAfter: D(2) },
+          { id: "ra", type: "PURCHASE", quantity: D(-10), unitCost: D(2), avgCostAfter: D(2) },
+          { id: "b", type: "PURCHASE", quantity: D(10), unitCost: D(4), avgCostAfter: D(3) },
+        ]),
+      );
 
       const result = await service.recomputeProductInTx(prisma.forTenant() as any, "prod-1");
 
@@ -435,9 +447,9 @@ describe("InventoryService", () => {
         averageCost: null,
         costingMethod: "AVCO",
       });
-      prisma.stockMovement.findMany.mockResolvedValue([
-        { id: "m1", type: "PURCHASE", quantity: D(10), unitCost: null },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([{ id: "m1", type: "PURCHASE", quantity: D(10), unitCost: null }]),
+      );
 
       const result = await service.recomputeProductInTx(prisma.forTenant() as any, "prod-1");
 
@@ -907,7 +919,7 @@ describe("InventoryService", () => {
 
   describe("recomputeCosts (B562 PR-3, SA-136 §4: history-preserving)", () => {
     // The §0 pair: buy 10 @ $1, sell 8, buy 10 @ $3 → true average (2×1 + 10×3)/12 = 2.6667.
-    const pair = [
+    const pair = recorded([
       {
         id: "m1",
         type: "PURCHASE",
@@ -932,7 +944,7 @@ describe("InventoryService", () => {
         reference: null,
         avgCostAfter: D("2.6667"),
       },
-    ];
+    ]);
     const pairProduct = () => product({ currentStock: D(12), averageCost: D(2) }); // sales-blind 2.0
 
     it("dry run is the DEFAULT: reports the corrected average and writes nothing", async () => {
@@ -1024,32 +1036,34 @@ describe("InventoryService", () => {
       prisma.product.findMany.mockResolvedValue([
         product({ currentStock: D(250), averageCost: D("14.4") }),
       ]);
-      prisma.stockMovement.findMany.mockResolvedValue([
-        {
-          id: "d1",
-          type: "PURCHASE",
-          quantity: D(100),
-          unitCost: D(10),
-          reference: null,
-          avgCostAfter: D(10),
-        },
-        {
-          id: "d2",
-          type: "PURCHASE",
-          quantity: D(100),
-          unitCost: D(20),
-          reference: null,
-          avgCostAfter: D("14.4"),
-        },
-        {
-          id: "d4",
-          type: "PURCHASE",
-          quantity: D(50),
-          unitCost: D(12),
-          reference: null,
-          avgCostAfter: D("10.6667"),
-        },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          {
+            id: "d1",
+            type: "PURCHASE",
+            quantity: D(100),
+            unitCost: D(10),
+            reference: null,
+            avgCostAfter: D(10),
+          },
+          {
+            id: "d2",
+            type: "PURCHASE",
+            quantity: D(100),
+            unitCost: D(20),
+            reference: null,
+            avgCostAfter: D("14.4"),
+          },
+          {
+            id: "d4",
+            type: "PURCHASE",
+            quantity: D(50),
+            unitCost: D(12),
+            reference: null,
+            avgCostAfter: D("10.6667"),
+          },
+        ]),
+      );
       prisma.product.update.mockResolvedValue({ currentStock: D(250) } as any);
       prisma.stockMovement.create.mockResolvedValue({ id: "corr-t" } as any);
 
@@ -1071,19 +1085,21 @@ describe("InventoryService", () => {
       prisma.product.findMany.mockResolvedValue([
         product({ currentStock: D(22), averageCost: D("2.6667") }),
       ]);
-      prisma.stockMovement.findMany.mockResolvedValue([
-        pair[0],
-        { id: "m4", type: "PURCHASE", quantity: D(10), unitCost: D(5), reference: null },
-        pair[1],
-        pair[2],
-        {
-          id: "c1",
-          type: "COST_BASIS",
-          quantity: D(0),
-          unitCost: D("2.6667"),
-          reference: "RECOMPUTE:ENDPOINT",
-        },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          pair[0],
+          { id: "m4", type: "PURCHASE", quantity: D(10), unitCost: D(5), reference: null },
+          pair[1],
+          pair[2],
+          {
+            id: "c1",
+            type: "COST_BASIS",
+            quantity: D(0),
+            unitCost: D("2.6667"),
+            reference: "RECOMPUTE:ENDPOINT",
+          },
+        ]),
+      );
 
       const result = await service.recomputeCosts({});
 
@@ -1107,11 +1123,13 @@ describe("InventoryService", () => {
       prisma.product.findMany.mockResolvedValue([
         product({ currentStock: D(20), averageCost: D(3) }),
       ]);
-      prisma.stockMovement.findMany.mockResolvedValue([
-        { id: "m1", type: "PURCHASE", quantity: D(10), unitCost: D(1), reference: null },
-        { id: "b1", type: "COST_BASIS", quantity: D(0), unitCost: D(4), reference: null },
-        { id: "m2", type: "PURCHASE", quantity: D(10), unitCost: D(2), reference: null },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          { id: "m1", type: "PURCHASE", quantity: D(10), unitCost: D(1), reference: null },
+          { id: "b1", type: "COST_BASIS", quantity: D(0), unitCost: D(4), reference: null },
+          { id: "m2", type: "PURCHASE", quantity: D(10), unitCost: D(2), reference: null },
+        ]),
+      );
 
       const result = await service.recomputeCosts({});
 
@@ -1123,10 +1141,12 @@ describe("InventoryService", () => {
       prisma.product.findMany.mockResolvedValue([
         product({ currentStock: D(10), averageCost: D(1) }),
       ]);
-      prisma.stockMovement.findMany.mockResolvedValue([
-        { id: "m1", type: "PURCHASE", quantity: D(10), unitCost: D(1), reference: null },
-        { id: "b1", type: "COST_BASIS", quantity: D(0), unitCost: D(4), reference: null },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          { id: "m1", type: "PURCHASE", quantity: D(10), unitCost: D(1), reference: null },
+          { id: "b1", type: "COST_BASIS", quantity: D(0), unitCost: D(4), reference: null },
+        ]),
+      );
 
       const result = await service.recomputeCosts({});
 
@@ -1137,10 +1157,12 @@ describe("InventoryService", () => {
       prisma.product.findMany.mockResolvedValue([
         product({ averageCost: null, currentStock: D(2) }),
       ]);
-      prisma.stockMovement.findMany.mockResolvedValue([
-        { id: "m1", type: "SALE", quantity: D(-2), unitCost: null, reference: null },
-        { id: "m2", type: "ADJUSTMENT", quantity: D(4), unitCost: null, reference: null },
-      ]);
+      prisma.stockMovement.findMany.mockResolvedValue(
+        recorded([
+          { id: "m1", type: "SALE", quantity: D(-2), unitCost: null, reference: null },
+          { id: "m2", type: "ADJUSTMENT", quantity: D(4), unitCost: null, reference: null },
+        ]),
+      );
 
       const result = await service.recomputeCosts({ dryRun: false });
 
@@ -1159,8 +1181,12 @@ describe("InventoryService", () => {
       prisma.stockMovement.findMany.mockImplementation(({ where }: any) =>
         Promise.resolve(
           where.productId === "prod-1"
-            ? [{ id: "m1", type: "PURCHASE", quantity: D(6), unitCost: D(2), reference: null }]
-            : [{ id: "m2", type: "PURCHASE", quantity: D(6), unitCost: D(3), reference: null }],
+            ? recorded([
+                { id: "m1", type: "PURCHASE", quantity: D(6), unitCost: D(2), reference: null },
+              ])
+            : recorded([
+                { id: "m2", type: "PURCHASE", quantity: D(6), unitCost: D(3), reference: null },
+              ]),
         ),
       );
       prisma.product.update.mockResolvedValue({ currentStock: D(6) } as any);

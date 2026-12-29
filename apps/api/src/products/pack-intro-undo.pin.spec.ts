@@ -37,6 +37,8 @@ const DECISIONS: Record<string, Decision> = {
     "not stored: worked out from the live line, in today's pieces",
   "orders/order-stock.ts | quantity: -delta,":
     "not stored: worked out from the live line, in today's pieces",
+  "inventory/ledger-story.ts | !m.gone ? [m] : first < 0 || i < first ? [m, { ...m, quantity: m.quantity.neg() }] : [],":
+    "not stored: an undone receipt's other half, only while the average is read",
   "products/pack-intro-undo.ts | { ...row, type: MovementType.ADJUSTMENT, quantity: remainder.negated() },":
     "not stored: the remainder, already in today's pieces",
 };

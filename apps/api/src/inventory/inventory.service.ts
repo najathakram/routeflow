@@ -95,7 +95,8 @@ import { auditIdentity } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
 import { costDecimal, planLotConsumption } from "./costing";
-import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
+import { REPLAY_CORRECTION_PREFIX, isReplayCorrection } from "./fold-ledger";
+import { foldStory } from "./ledger-story";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
 import { readStockPositions } from "./stock-position";
 import { assertPoHasNoPostedCharges, settleLandedCharge } from "./landed-cost-posting";
@@ -106,6 +107,7 @@ import {
   boxIntrosOf,
   introsAfter,
   packFactor,
+  packIntrosOf,
   receivedBeforePackError,
 } from "../products/pack-intro-undo";
 import { documentStockDate, stockWriteDate, type DocumentStockDate } from "./stock-write-date";
@@ -4838,6 +4840,9 @@ export class InventoryService {
         costValue: true,
         reference: true,
         avgCostAfter: true,
+        notes: true,
+        reasonNote: true,
+        createdAt: true,
       },
     });
     // The as-of-now snapshot the point-in-time cost index reads (the last row in accounting order).
@@ -4848,8 +4853,9 @@ export class InventoryService {
     // weighted average here would fabricate a bogus correction, so mirror that:
     // carry the existing average forward untouched and never correct it.
     const isStandard = product.costingMethod === CostingMethod.STANDARD;
-    // Row 635 (SA-902 MUST 3): the ONE fold, shared with the B562 D2 repair.
-    const { stock, avg, hasCostfulHistory, unplaceableAtStock } = foldLedger(movements, {
+    // Row 635 (SA-902 MUST 3): the ONE fold, shared with the B562 D2 repair. W-3458: over the rows read as one story.
+    const answers = isStandard ? [] : await packIntrosOf(client, product.id);
+    const { stock, avg, hasCostfulHistory, unplaceableAtStock } = foldStory(movements, answers, {
       isStandard,
       averageCost: product.averageCost,
     });

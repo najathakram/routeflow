@@ -1,0 +1,415 @@
+/**
+ * W-3458, W-3360, W-3520: the reading of the ledger behind the average cost, pure. `Book` writes the rows the live writers
+ * write (receive, void, back to draft, box-size answer, Set cost, landed charge, sale) and replays through `foldStory`.
+ * Figures are worked out by hand from the documents: `pieces@cost`. "Before" is what `foldLedger` alone gave.
+ */
+import { MovementType, Prisma } from "@prisma/client";
+import * as fs from "fs";
+import * as path from "path";
+import type { PackIntroRow } from "../products/pack-intro-undo";
+import {
+  BILL_VOID_SHORTFALL_NOTE,
+  billReceiptNote,
+  billReversalNote,
+  poReversalNote,
+} from "./bill-revert";
+import { nextAverageCost, reverseAverageCost } from "./costing";
+import { COST_AS_TYPED_NOTE, foldStory, type StoryRow } from "./ledger-story";
+
+const dec = (n: Prisma.Decimal.Value) => new Prisma.Decimal(n);
+const r4 = (n: Prisma.Decimal.Value) => dec(n).toDecimalPlaces(4);
+const DAY = 86_400_000;
+const START = Date.UTC(2026, 0, 1);
+
+type Row = StoryRow & { effectiveAt: Date };
+type Line = [qty: number, cost: number];
+type Bill = { lines: Line[]; day: number; pack: number; stated?: boolean };
+type Edit = Partial<Bill> & { qty?: number; cost?: number };
+
+class Book {
+  rows: Row[] = [];
+  answers: PackIntroRow[] = [];
+  stock = dec(0);
+  avg: Prisma.Decimal | null = null;
+  standard = false;
+  private bills: Record<string, Bill> = {};
+  private day = 0;
+  private n = 0;
+  private stamp = START;
+  constructor(private readonly po = false) {}
+
+  /** A new day: everything written next carries it. */
+  private step() {
+    this.day += 1;
+    this.stamp = START + this.day * DAY;
+  }
+  private put(
+    row: Partial<Omit<Row, "quantity">> & { quantity?: Prisma.Decimal.Value; day?: number },
+  ) {
+    const { day, quantity, ...more } = row;
+    this.stock = this.stock.add(quantity ?? 0);
+    const createdAt = new Date(this.stamp++);
+    const made: Row = {
+      id: `m${String(++this.n).padStart(4, "0")}`,
+      type: MovementType.PURCHASE,
+      quantity: dec(quantity ?? 0),
+      unitCost: null,
+      costValue: null,
+      reference: null,
+      notes: null,
+      reasonNote: null,
+      stockAfter: this.stock,
+      avgCostAfter: this.avg,
+      createdAt,
+      effectiveAt: day == null || day === this.day ? createdAt : new Date(START + day * DAY),
+      ...more,
+    };
+    this.rows.push(made);
+    return made;
+  }
+  private replay() {
+    if (this.standard) return;
+    const rows = [...this.rows].sort(
+      (x, y) =>
+        +x.effectiveAt - +y.effectiveAt || +x.createdAt - +y.createdAt || (x.id < y.id ? -1 : 1),
+    );
+    const { stock, avg, unplaceableAtStock } = foldStory(rows, this.answers, {
+      isStandard: false,
+      averageCost: null,
+    });
+    expect(stock.toString()).toBe(this.stock.toString());
+    if (unplaceableAtStock != null) throw new Error("refused");
+    if (avg && !avg.eq(this.avg ?? -1)) {
+      this.avg = avg;
+      this.put({ type: MovementType.COST_BASIS, unitCost: avg, reference: "RECOMPUTE:spec" });
+    }
+  }
+  private later = (day: number) => this.rows.some((m) => +m.effectiveAt > START + day * DAY);
+  private note = (no: string) => (this.po ? null : billReceiptNote(no));
+  private since = (m: Row) =>
+    this.answers.reduce(
+      (f, a) => (a.at > m.createdAt && a.reading === "box" ? f * Number(a.to) : f),
+      1,
+    );
+
+  bill(no: string, qty: number, cost: number, more: Partial<Bill> = {}) {
+    this.bills[no] = { lines: [[qty, cost]], day: this.day + 1, pack: 1, ...more };
+    return this.receive(no);
+  }
+  receive(no: string, { qty, cost, ...edit }: Edit = {}) {
+    this.step();
+    const b = Object.assign(this.bills[no], edit);
+    if (qty ?? cost) b.lines = [[qty ?? b.lines[0][0], cost ?? b.lines[0][1]]];
+    const day = Math.min(b.day, this.day);
+    const reasonNote = b.stated ? COST_AS_TYPED_NOTE : null;
+    for (const [n, each] of b.lines) {
+      const quantity = dec(n).mul(b.pack);
+      const unitCost = r4(r4(each).div(b.pack));
+      if (!this.standard) this.avg = nextAverageCost(this.stock, this.avg, quantity, unitCost);
+      this.put({ quantity, unitCost, reference: no, notes: this.note(no), reasonNote, day });
+      this.replay();
+    }
+    return this;
+  }
+  /** `back`: to draft, where a line of a bill older than a Boxes answer takes the box size. */
+  private undo(no: string, back: boolean, filed: boolean) {
+    this.step();
+    const gone = this.rows.map((m) => m.notes ?? "").join("\n");
+    const live = this.rows.filter(
+      (m) =>
+        m.type === MovementType.PURCHASE &&
+        m.reference === no &&
+        Number(m.quantity) > 0 &&
+        !gone.includes(`reverses ${m.id}`),
+    );
+    const parts = live.map((m) => ({ m, n: this.since(m) }));
+    let [stock, avg] = [this.stock, this.avg];
+    for (const { m, n } of parts) {
+      const quantity = dec(m.quantity).mul(n);
+      if (avg && !this.standard)
+        avg = reverseAverageCost(stock, avg, quantity, dec(m.unitCost ?? 0).div(n)) ?? avg;
+      stock = stock.sub(quantity);
+    }
+    const day = (m: Row) => (filed ? this.day : (+m.effectiveAt - START) / DAY);
+    for (const { m } of parts)
+      this.put({
+        quantity: dec(m.quantity).neg(),
+        unitCost: m.unitCost,
+        reference: no,
+        notes: (this.po ? poReversalNote : billReversalNote)(m.id),
+        ...(filed ? {} : { effectiveAt: m.effectiveAt }),
+        day: day(m),
+      });
+    if (parts.some((p) => p.n > 1)) {
+      const closing = {
+        reference: no,
+        notes: `${BILL_VOID_SHORTFALL_NOTE}${no}: in today's pieces`,
+      };
+      const rest = parts.reduce((t, { m, n }) => t.add(dec(m.quantity).mul(n - 1)), dec(0));
+      this.put({ ...closing, type: MovementType.ADJUSTMENT, quantity: rest.neg() });
+      if (avg) this.put({ ...closing, type: MovementType.COST_BASIS, unitCost: avg });
+      if (back) this.bills[no].pack = parts[0].n;
+    }
+    this.avg = avg;
+    this.replay();
+    return this;
+  }
+  void = (no: string) => this.undo(no, false, false);
+  voidFiled = (no: string) => this.undo(no, false, true);
+  back = (no: string) => this.undo(no, true, false);
+  again = (no: string, edit: Edit = {}) => this.back(no).receive(no, edit);
+
+  answer(to: number, reading: "box" | "piece", costAnswer?: "box" | "piece") {
+    this.step();
+    const text = `Units per box set to ${to}`;
+    const was = this.avg;
+    if (reading === "box") {
+      this.put({
+        type: MovementType.ADJUSTMENT,
+        quantity: this.stock.mul(to - 1),
+        reasonNote: text,
+      });
+      if (was) {
+        this.avg = r4(was.div(to));
+        this.put({ type: MovementType.COST_BASIS, unitCost: this.avg, notes: text });
+      }
+    }
+    if (was && costAnswer && costAnswer !== reading) {
+      this.avg = costAnswer === "box" ? r4(was.div(to)) : was;
+      const notes = `Cost per box entered at pack of ${to}`;
+      this.put({ type: MovementType.COST_BASIS, unitCost: this.avg, notes });
+    }
+    // The audit row never carries the stamp of the rows.
+    this.answers.push({ id: `a${this.n}`, at: new Date(this.stamp + 7), reading, to, costAnswer });
+    return this;
+  }
+  type(cost: number, notes: string | null = null) {
+    this.step();
+    this.avg = dec(cost);
+    this.put({ type: MovementType.COST_BASIS, unitCost: this.avg, notes });
+    return this;
+  }
+  /** A cost on the product with no row behind it. */
+  known(cost: number) {
+    this.avg = dec(cost);
+    return this;
+  }
+  sell(pieces: number) {
+    this.step();
+    this.put({ type: MovementType.SALE, quantity: -pieces });
+    return this;
+  }
+  charge(value: number, sameDay = false) {
+    if (!sameDay) this.step();
+    this.avg = r4(
+      this.stock
+        .mul(this.avg as Prisma.Decimal)
+        .add(value)
+        .div(this.stock),
+    );
+    // Dated the morning of the day it's posted.
+    this.put({
+      type: MovementType.LANDED_COST,
+      costValue: dec(value),
+      effectiveAt: new Date(START + this.day * DAY - 1),
+    });
+    this.replay();
+    return this;
+  }
+  purchase(qty: number, cost: number, day: number) {
+    this.step();
+    this.avg = nextAverageCost(this.stock, this.avg, dec(qty), dec(cost));
+    this.put({ quantity: qty, unitCost: dec(cost), day });
+    this.replay();
+    return this;
+  }
+  recompute() {
+    this.replay();
+    return this;
+  }
+  get now() {
+    return `${this.stock}@${this.avg}`;
+  }
+}
+
+/** A = 50 at 10, B = 50 at 12. */
+const two = (a: [number, number] = [50, 10], b: [number, number] = [50, 12]) =>
+  new Book().bill("A", ...a).bill("B", ...b);
+/** Then "Boxes" of 5, and what the cost was for: 500 pieces at 11.00 for a piece, at 2.20 for a box. */
+const boxed = (cost: "box" | "piece" = "piece") => two().answer(5, "box", cost);
+
+describe("W-3458: the average is worked out from the product's own receipts", () => {
+  type Case = [name: string, right: string, story: () => Book];
+  // Numbers: section 5 of the decision of 2026-12-29. Third column on the right: what the raw fold gave.
+  // prettier-ignore
+  const DECISION: Case[] = [
+    ["1 A voided", "250@12", () => boxed().void("A")],
+    ["2 A put back", "250@12", () => boxed().back("A")],
+    ["2 received again on its own date", "500@11", () => boxed().again("A")],
+    ["3 received again with today's date", "500@11", () => boxed().again("A", { day: 99 })],
+    ["5 300 sold in between", "200@11", () => boxed().sell(300).again("A")],
+    ["6 the same, for a box", "200@2.2", () => boxed("box").sell(300).again("A")],
+    ["7 a dear bill, for a box, 200 sold", "300@4", () => two([50, 10], [50, 30]).answer(5, "box", "box").sell(200).again("B")],
+    ["8 late bill below zero", "30@11.8182", () => boxed().sell(520).bill("C", 10, 100, { day: 1.5, pack: 5 })],
+    ["9 corrected to 11, today's date", "500@11.5", () => boxed().again("A", { cost: 11, day: 99 })],
+    ["9 corrected to 11, own date", "500@11.5", () => boxed().again("A", { cost: 11 })],
+    ["10 corrected to 10.50", "500@11.25", () => boxed().again("A", { cost: 10.5, day: 99 })],
+    ["11 the small dear bill corrected to 21", "500@11.1", () => two([90, 10], [10, 20]).answer(5, "box", "piece").again("B", { cost: 21 })],
+    ["12 retyped as a box, 50", "500@11", () => boxed().again("A", { cost: 50 })],
+    ["12 retyped as a box, 55", "500@11.5", () => boxed().again("A", { cost: 55 })],
+    ["14 nothing left, back and again", "0@11", () => boxed().sell(500).again("A")],
+    ["15 all sold, A voided", "-250@12", () => boxed().sell(500).void("A")],
+    ["16 a late bill", "1000@11.5", () => boxed().bill("C", 100, 60, { day: 1.5, pack: 5 })],
+    ["16 then A voided", "750@12", () => boxed().bill("C", 100, 60, { day: 1.5, pack: 5 }).void("A")],
+    ["17 100 sold, A voided", "150@12", () => boxed().sell(100).void("A")],
+    ["18 a cost typed to put the unit right", "80@4", () => new Book().bill("A", 10, 14).answer(2, "box", "piece").bill("B", 80, 4).type(4.6).void("A")],
+    ["19 two bills voided one after the other", "40@19", () => new Book().bill("A", 60, 18).answer(2, "box", "piece").bill("B", 40, 19).bill("C", 90, 5).void("A").void("C")],
+    ["20 back, again, back, again", "500@11", () => boxed().again("A").again("A", { day: 99 })],
+    ["20 then voided", "250@12", () => boxed().again("A").again("A", { day: 99 }).void("A")],
+    ["22 Pieces, for a box, A voided", "50@2.4", () => two().answer(5, "piece", "box").void("A")],
+    ["back to draft, stated as 250 pieces at 2.00", "500@7", () => boxed().again("A", { qty: 250, cost: 2, pack: 1, stated: true })],
+    ["the same, put back and received once more", "500@7", () => boxed().again("A", { qty: 250, cost: 2, pack: 1, stated: true }).again("A")],
+    ["corrected to 11, then put back and received again", "500@11.5", () => boxed().again("A", { cost: 11 }).again("A")],
+  ];
+  it.each(DECISION)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
+
+  it("13 costing switched to average after Boxes, the first bill voided: only the 2.40 goods are left", () => {
+    const b = new Book();
+    b.standard = true;
+    b.bill("A", 50, 10).answer(5, "box");
+    b.standard = false;
+    expect(b.bill("B", 1000, 2.4).void("A").now).toBe("1000@2.4");
+  });
+
+  // prettier-ignore
+  const BASE: Case[] = [
+    ["typed 10 on 50, then 50 at 6 dated before it", "100@8", () => new Book().bill("A", 50, 6).type(10).purchase(50, 6, 1.5)],
+    ["typed 10 on 50, its own bill back and again", "50@10", () => new Book().bill("A", 50, 6).type(10).again("A")],
+    ["typed 10 on 50, its bill comes back with 80", "80@8.5", () => new Book().bill("A", 50, 6).type(10).again("A", { qty: 80 })],
+    ["typed 10, one of two bills voided", "50@10", () => new Book().bill("A", 50, 6).bill("B", 50, 14).type(10).void("A")],
+    ["the same, in a filed month", "50@10", () => new Book().bill("A", 50, 6).bill("B", 50, 14).type(10).voidFiled("A")],
+    ["a landed charge posted after a typed cost, dated the same morning", "50@12", () => new Book().bill("A", 50, 6).type(10).charge(100, true)],
+    ["Boxes, typed 3, first bill back and again", "500@3", () => boxed("box").type(3).again("A")],
+    ["oversold, back and again", "400@2.2", () => boxed("box").sell(100).sell(500).bill("C", 100, 11, { pack: 5 }).again("A")],
+    ["two box answers, first bill back and again", "1000@1.1", () => boxed("box").answer(2, "box", "box").again("A")],
+    ["a price typed by hand holds after a void", "250@11.5", () => boxed().type(11.5).void("A")],
+    ["A's unit put right with Set cost, A voided", "250@2.4", () => boxed().type(2.2).void("A")],
+    ["the same, Set cost before the answer", "250@2.4", () => two().type(2.2).answer(5, "box", "piece").void("A")],
+    ["a bill rewritten in pieces, then Pieces and a box, back and again", "200@2.2", () => new Book().bill("A", 20, 50).again("A", { qty: 100, cost: 10 }).bill("B", 100, 12).answer(5, "piece", "box").again("A")],
+    ["Pieces and a box corrected by Boxes and a piece, A voided", "250@2.4", () => two().answer(5, "piece", "box").answer(5, "box", "piece").void("A")],
+    ["three bills, one voided, 13 typed, one voided", "250@13", () => two().bill("C", 50, 14).answer(5, "box", "piece").void("A").type(13).void("B")],
+    ["100 at 10, 80 sold, 100 at 6 dated before the sale", "120@8", () => new Book().bill("A", 100, 10).sell(80).purchase(100, 6, 1.5)],
+    ["a purchase order edited after Pieces and a box", "100@2.2", () => new Book(true).bill("A", 50, 10).bill("B", 50, 12).answer(5, "piece", "box").again("A")],
+  ];
+  it.each(BASE)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
+
+  it("nearest reading: 10.50, 11, 50 and 55 count as 10.50, 11, 10 and 11", () => {
+    const only = (cost: number) =>
+      new Book().bill("A", 50, 10).answer(5, "box", "piece").again("A", { cost }).now;
+    expect([10, 10.5, 11, 50, 55, 30].map(only)).toEqual([
+      "250@10",
+      "250@10.5",
+      "250@11",
+      "250@10",
+      "250@11",
+      "250@6",
+    ]);
+  });
+
+  // The one story the reading gets wrong: at a box of 2 nothing on record tells a new price a piece from a price a box. The
+  // draft bill says "Counts as $1.50 a piece" before Receive, and a line stated in pieces counts as it stands (part 2).
+  it("known limit, a box of 2: 2.00 for a piece corrected to 3.00 counts as 1.50, stated in pieces as 3", () => {
+    const small = () => new Book().bill("A", 50, 2).answer(2, "box", "piece");
+    expect(small().again("A", { cost: 3 }).now).toBe("100@1.5");
+    expect(small().again("A", { qty: 100, cost: 3, pack: 1, stated: true }).now).toBe("100@3");
+  });
+
+  it("a bill that was free and is priced after it comes back counts at the bill's own money", () => {
+    const b = new Book().bill("A", 50, 0).answer(5, "box", "piece").again("A", { cost: 10 });
+    expect(b.now).toBe("250@2");
+  });
+
+  it("a cost typed on the product with no row, then Boxes: late goods go on top of it", () => {
+    const b = new Book().bill("A", 50, 10).known(10.5).answer(5, "box", "box");
+    expect(b.now).toBe("250@2.1");
+    expect(b.purchase(250, 1.1, 0.5).now).toBe("500@1.6");
+  });
+
+  it("a person who types an answer's or a void's words sets a cost all the same", () => {
+    const words = ["Units per box set to 5", "Void of vendor bill X: in today's pieces"];
+    for (const note of words)
+      expect(new Book().bill("A", 50, 6).type(10, note).purchase(50, 6, 0.5).now).toBe("100@8");
+  });
+
+  it("when the story doesn't add up to the counter, or an answer can't be read, today's reading stands", () => {
+    const b = two().type(9);
+    const rows = (book: Book) => [...book.rows].sort((x, y) => +x.effectiveAt - +y.effectiveAt);
+    const opts = { isStandard: false, averageCost: null };
+    const bad = (to: unknown): PackIntroRow => ({
+      id: "x",
+      at: new Date(START + 90 * DAY),
+      reading: "box",
+      to,
+      costAnswer: null,
+    });
+    for (const answers of [[bad(5)], [bad("5")], [bad(null)]])
+      expect(foldStory(rows(b), answers, opts).avg?.toString()).toBe("9");
+  });
+
+  it("a STANDARD product keeps its average", () => {
+    const b = boxed();
+    expect(
+      foldStory(b.rows, b.answers, { isStandard: true, averageCost: "3" }).avg?.toString(),
+    ).toBe("3");
+  });
+
+  it("two lines of one product, 10 and 12, put back and received again, count as 10 and 12 in either order", () => {
+    const lines: Line[] = [
+      [50, 10],
+      [50, 12],
+    ];
+    for (const again of [lines, [...lines].reverse()]) {
+      const b = new Book()
+        .bill("A", 0, 0, { lines })
+        .answer(5, "box", "piece")
+        .again("A", { lines: again });
+      expect(b.now).toBe("500@11");
+      expect(
+        b.rows
+          .filter((m) => m.type === MovementType.PURCHASE)
+          .slice(-2)
+          .map((m) => Number(m.unitCost)),
+      ).toEqual(
+        again.map(([, cost]) => cost / 5), // the rows keep the bill's own money
+      );
+    }
+  });
+
+  it("a bill received in two parts, before and after Boxes, then voided", () => {
+    const b = new Book().bill("A", 20, 10).bill("B", 50, 12).answer(5, "box", "piece");
+    expect(b.receive("A", { qty: 30, cost: 50, pack: 5 }).now).toBe("500@11");
+    expect(b.void("A").now).toBe("250@12");
+  });
+});
+
+/** Every file that writes a COST_BASIS row, and whether the row is a figure somebody gave or a restatement of the average. */
+const WRITERS: Record<string, "fact" | "restatement" | "both"> = {
+  "inventory/b562-repair/d2-reconstruct.ts": "fact",
+  "inventory/b562-repair/d2-repair.ts": "fact",
+  "inventory/inventory.service.ts": "both", // Set cost, and the replay's own correction (skipped by isReplayCorrection)
+  "inventory/unit-repair/unit-repair.ts": "fact",
+  "products/pack-intro-apply.ts": "restatement",
+  "products/pack-intro-undo.ts": "restatement",
+};
+it("every writer of a COST_BASIS row is known to the story: a new one says fact or restatement here", () => {
+  const src = path.join(__dirname, "..");
+  const files = (dir: string): string[] =>
+    fs
+      .readdirSync(dir, { withFileTypes: true })
+      .flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+  const found = files(src)
+    .filter((f) => f.endsWith(".ts") && !f.endsWith("spec.ts"))
+    .filter((f) => /\btype: MovementType\.COST_BASIS,/.test(fs.readFileSync(f, "utf8")))
+    .map((f) => path.relative(src, f).replace(/\\/g, "/"));
+  expect(found.sort()).toEqual(Object.keys(WRITERS).sort());
+});

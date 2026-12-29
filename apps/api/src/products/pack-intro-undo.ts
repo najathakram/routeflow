@@ -25,6 +25,8 @@ export interface PackIntroRow {
   at: Date;
   reading: unknown;
   to: unknown;
+  /** What the cost was for, when it was asked (W-2159). */
+  costAnswer: unknown;
 }
 
 /**
@@ -40,8 +42,10 @@ export async function packIntrosOf(tx: IntroTx, productId: string): Promise<Pack
     },
     orderBy: { createdAt: "asc" },
     select: { id: true, createdAt: true, meta: true },
-  })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
-  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
+  })) as { id: string; createdAt: Date; meta: Partial<PackIntroRow> | null }[];
+  return rows.map(({ id, createdAt: at, meta }) => {
+    return { id, at, reading: meta?.reading, to: meta?.to, costAnswer: meta?.costAnswer };
+  });
 }
 
 /** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */
@@ -109,6 +113,17 @@ export function revertPackOf(
   if (factor === 1) return { factor };
   const plain = lines.every((l) => (l.packSize ?? 1) <= 1 && !l.unitLabel && !l.familyProductId);
   return plain ? { factor } : null;
+}
+
+/** The box size a bill's put-back last stamped on its lines, per product (its own audit row, W-2212). */
+export async function stampedPacksOf(tx: IntroTx, billId: string): Promise<Map<string, number>> {
+  const rows = (await tx.auditLog.findMany({
+    where: { entityType: "VendorBill", entityId: billId, action: "supplier-bill.reverted" },
+    orderBy: { createdAt: "asc" },
+    select: { meta: true },
+  })) as { meta: { extra?: { packStamped?: { productId: string; factor: number }[] } } | null }[];
+  const stamps = rows.flatMap((r) => r.meta?.extra?.packStamped ?? []);
+  return new Map(stamps.map((s) => [s.productId, s.factor]));
 }
 
 /**

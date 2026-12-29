@@ -25,6 +25,9 @@ const rows = (...r: Row[]) =>
     costValue: x.costValue == null ? null : D(x.costValue),
     reference: x.reference ?? null,
     avgCostAfter: x.avgCostAfter == null ? null : D(x.avgCostAfter),
+    notes: null,
+    reasonNote: null,
+    createdAt: new Date(Date.UTC(2026, 8, 1 + i)),
   }));
 
 /** The live replay over `movements`, through the public in-tx entry, writing nothing (no drift → no correction read). */
@@ -54,6 +57,7 @@ async function liveReplay(
       findMany: jest.fn().mockResolvedValue(movements),
       create: jest.fn().mockResolvedValue({ id: "corr" }),
     },
+    auditLog: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const svc = new InventoryService({} as any, {} as any);
   return svc.recomputeProductInTx(tx as any, "p1", { throwOnGap: opts.throwOnGap ?? false });

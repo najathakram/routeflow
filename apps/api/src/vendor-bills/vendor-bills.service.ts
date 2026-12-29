@@ -57,6 +57,7 @@ import {
   packVoidClosingRows,
   receivedBeforePackError,
   revertPackOf,
+  stampedPacksOf,
   type BoxIntro,
 } from "../products/pack-intro-undo";
 import {
@@ -66,11 +67,13 @@ import {
   type StockMovementRow,
 } from "../inventory/stock-movements";
 import {
+  BILL_REVERTED_NOTE,
   BILL_VOID_SHORTFALL_NOTE,
   billReceiptNote,
   billReversalNote,
   pairedReceiptIds,
 } from "../inventory/bill-revert";
+import { COST_AS_TYPED_NOTE } from "../inventory/ledger-story";
 import { documentStockDate, type DocumentStockDate } from "../inventory/stock-write-date";
 import { qtyUsedSinceReceipt } from "../inventory/po-use-since-receipt";
 import { assertBillWithinPo, type BillLinePieces } from "./po-bill-match";
@@ -1822,6 +1825,7 @@ export class VendorBillsService {
       const gapsDetected: { productId: string; name: string; stockDrift: number }[] = [];
       // W-1483: lines whose landed-cost charge has no stock or cost to sit on; not a ledger gap.
       const landedCostUnplaceable: { productId: string; name: string }[] = [];
+      const stamped = await stampedPacksOf(tx, id);
       for (const { item, receiveQty } of plan) {
         if (!item.productId || !item.product) continue;
         // Guard (e): a bill linked to a purchase order NEVER touches stock — the
@@ -1873,6 +1877,10 @@ export class VendorBillsService {
               supplierId: bill.supplierId,
               reference: bill.billNumber,
               notes: billReceiptNote(bill.billNumber),
+              // W-3458: a case size changed after the put-back says the cost itself; the average reads it as it stands.
+              ...(![undefined, billLineUnit(item).factor].includes(stamped.get(item.productId)) && {
+                reasonNote: COST_AS_TYPED_NOTE,
+              }),
               performedById: performedById ?? null,
               effectiveAt: rowDate,
             },
@@ -1884,8 +1892,15 @@ export class VendorBillsService {
         // product like recordPurchase (a dated COST_BASIS correction, SA-136 §4).
         // `throwOnGap: false` — a gap here must flag this ONE line, never
         // abort the whole bill (see the comment above the loop).
+        // W-3458: also when this bill was put back before: its goods count as they first did.
         const newer = await tx.stockMovement.count({
-          where: { productId: item.productId, effectiveAt: { gt: rowDate } },
+          where: {
+            productId: item.productId,
+            OR: [
+              { effectiveAt: { gt: rowDate } },
+              { reference: bill.billNumber, notes: { startsWith: BILL_REVERTED_NOTE } },
+            ],
+          },
         });
         if (newer > 0) {
           const replay = await this.inventory.recomputeProductInTx(tx, item.productId, {
@@ -2160,7 +2175,9 @@ export class VendorBillsService {
           intros: introsAfter(intros, original.createdAt as Date),
         });
         const prior = earliestReversal.get(productId);
-        if (!prior || when.effectiveAt < prior) earliestReversal.set(productId, when.effectiveAt);
+        // W-3458: the receipt's own date, so a reversal moved out of a filed month is replayed too.
+        if (!prior || original.effectiveAt < prior)
+          earliestReversal.set(productId, original.effectiveAt);
         dated.push({ original, when });
       }
       const shortfallWhen = shortfall.gt(0) || afterPack ? await stockDateOf(productId, now) : null;

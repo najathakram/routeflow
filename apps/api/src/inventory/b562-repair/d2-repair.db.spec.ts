@@ -7,8 +7,8 @@
  * Under test (the SA-902 red rows):
  * - D2-1: the plan reconstructs X_c = X_now = 2.6667, EXACT; the apply (through the runner the owner script imports)
  *   writes the REPAIR input dated at the cutover, PR-3's correction dated now, `Product.averageCost` 2.6667, one audit row;
- * - R-D2a: after the repair, a purchase dated between the cutover and the repair keeps its cost; the plan's original shape
- *   (a pin dated NOW) is observed erasing it;
+ * - R-D2a: after the repair, a purchase dated between the cutover and the repair keeps its cost; so it does with the plan's
+ *   original shape (a pin dated NOW), which erased it before W-3458;
  * - R-D2b: the apply's assert (X_now vs the replay's average) throws and rolls everything back;
  * - R-D2c: a residual (D1's quantity ≠ Σ interposed) is APPROX and still repairs;
  * - R-D2d: a re-run writes nothing ("already repaired"; the old hash is refused);
@@ -313,7 +313,7 @@ describeDb("B562 D2 average repair — real Postgres (row 635, SA-902)", () => {
     expect(n((await product(w)).averageCost)).toBe(3.7273);
   }, 120_000);
 
-  it("R-D2a observe: the plan's ORIGINAL shape (a pin dated now) erases that bill's cost", async () => {
+  it("R-D2a: the plan's ORIGINAL shape (a pin dated now) keeps that bill's cost too (W-3458)", async () => {
     const w = await seed("d2a-obs");
     // What D2-7 first proposed: a COST_BASIS input at X_now, dated NOW.
     await movement(w, MovementType.COST_BASIS, 0, new Date(), {
@@ -322,8 +322,9 @@ describeDb("B562 D2 average repair — real Postgres (row 635, SA-902)", () => {
     });
     await prisma.product.update({ where: { id: w.productId }, data: { averageCost: 2.6667 } });
     await lateBill(w);
-    // The bill folds BEFORE the pin, so the replay pins the average back to 2.6667: the $5 is gone.
-    expect(n((await product(w)).averageCost)).toBe(2.6667);
+    // The pin holds for the 12 that were there, and the bill entered after it goes on top. Before W-3458 the pin erased the
+    // bill's $5: 2.6667.
+    expect(n((await product(w)).averageCost)).toBe(3.7273);
   }, 120_000);
 
   it("R-D2b: the apply's assert throws and rolls back every write when D2 and the replay disagree", async () => {

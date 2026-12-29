@@ -71,6 +71,31 @@ export function billLinePieceView(item: {
 }
 
 /**
+ * W-3458: what a piece counts as on a bill line that came back from draft. `typed` is the line's piece cost as booked; an
+ * old receipt of the line counted `was`, `factor` times what it booked. Of the two honest readings, typed x factor or typed
+ * as it stands, the one nearer to what the line went out at. Nothing to compare with: as it stands.
+ */
+export function nearestPieceCost(
+  typed: number,
+  olds: readonly { was: number; factor: number }[],
+): { cost: number; factor: number } {
+  let best = { cost: typed, factor: 1 };
+  let near = Infinity;
+  for (const { was, factor } of olds) {
+    // Left as it was: the exact figure, not the one rounded for the bill's row.
+    const asBefore = round4(was / factor) === round4(typed) ? was : typed * factor;
+    for (const read of [
+      { cost: asBefore, factor },
+      { cost: typed, factor: 1 },
+    ]) {
+      const far = Math.max(read.cost / was, was / read.cost);
+      if (far < near) [best, near] = [read, far];
+    }
+  }
+  return best;
+}
+
+/**
  * A lot, or a child of a split group, is locked to its own unit: an edit may change `unitCost` only
  * (SA-1207 S2b spec 6). The API refuses the rest (409 SPLIT_LINE_LOCKED); the web disables those fields.
  */
