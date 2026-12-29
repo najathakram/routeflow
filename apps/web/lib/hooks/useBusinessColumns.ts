@@ -7,8 +7,8 @@ import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { useStaffAccess } from "@/lib/staff-access";
 
-/** W-3531: money, credit and cost columns a ready-made access never shows, whatever the business shows. */
-const NOT_IN_ACCESS = ["toCollect", "receivables", "credits", "averageCost", "noCost"];
+/** W-3531: columns a ready-made access isn't served (money, credit, cost, other price tiers): never shown to it. */
+const NOT_IN_ACCESS = /^(toCollect|receivables|credits|averageCost|noCost|priceTier\d|msrp)$/;
 
 type Settings = { listColumns?: ListColumnsHidden } | undefined;
 
@@ -61,7 +61,7 @@ export function useBusinessColumns(list: BusinessListId, columns: readonly ListK
     ids.filter((id) => columns.some((c) => c.id === id && c.hideable));
   const hidden = off ? [] : known(picked ?? settings.data ?? []);
   const closed = (id: string) =>
-    limited && (NOT_IN_ACCESS.includes(id) || (id === "balance" && !mayRecordPayments));
+    limited && (NOT_IN_ACCESS.test(id) || (id === "balance" && !mayRecordPayments));
   const loading = !off && settings.isPending; // a query that is off stays pending
 
   return {

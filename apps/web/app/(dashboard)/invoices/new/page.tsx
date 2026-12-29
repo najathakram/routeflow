@@ -155,7 +155,7 @@ import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
 import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
-import { checkDraftReferences, soldFromToday } from "./invoice-draft-restore";
+import { checkDraftReferences, soldFromToday, useSoldFromToday } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import { useStaffAccess } from "@/lib/staff-access";
 import { AdjustmentRow } from "./_components/AdjustmentRow";
@@ -365,7 +365,8 @@ export default function NewInvoicePage() {
   const qtyNote = useQtySignNote();
   const [notes, setNotes, notesWire] = useClearableText(); // B1579
   const [termsText, setTermsText, termsWire] = useClearableText();
-  const [adjustment, setAdjustment] = React.useState(0);
+  const [typedAdjustment, setAdjustment] = React.useState(0);
+  const adjustment = limited ? 0 : typedAdjustment; // W-3531
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [showAvgCost, setShowAvgCost] = React.useState(false);
 
@@ -874,6 +875,7 @@ export default function NewInvoicePage() {
     if (days !== null && d) setDueDate(addDaysIso(d, days));
   }
 
+  useSoldFromToday(saleToday, handleIssueDateChange, setDeliveredOn);
   // W-3531: an answer without the customer's own terms: the server works the due date out, unless one was picked here.
   const termsUnknown =
     limited && customer?.defaultPaymentTerms === undefined && termsSourceRef.current !== "manual";
