@@ -1292,6 +1292,11 @@ model VendorBillItem {
   familyGroupId   String?
   familyProduct   Product? @relation("VendorBillItemFamily", fields: [familyProductId], references: [id], onDelete: SetNull)
 
+  // W-3345: the goods of this line that came in before the bill, a list of { paper, pieces }: paper = the purchase order's
+  // number or the stock row of a Quick Restock. An edit that makes the lines new must carry it along. Null = none, the bill
+  // books its goods in full. No writer or reader yet.
+  alreadyIn Json?
+
   @@index([familyGroupId])
   @@index([familyProductId])
 }

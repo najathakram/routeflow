@@ -10,6 +10,7 @@ jest.mock("../common/db-locks", () => ({
 jest.mock("../receivables/receivables-reader", () => ({ readReceivables: jest.fn() }));
 
 import { DUE_ALERT_OFFSET_VALUES as SHARED_VALUES, PREF } from "@routeflow/types";
+import { INVOICES_AND_PAYMENTS, INVOICES_ONLY } from "../auth/access/invoices-only";
 import { DUE_ALERT_OFFSET_VALUES } from "../policy/policy-registry";
 import { readReceivables } from "../receivables/receivables-reader";
 import { DueAlertService } from "./due-alert.service";
@@ -236,6 +237,31 @@ describe("DueAlertService", () => {
     expect(email.sendInvoiceDueDigest.mock.calls.map((c: any[]) => c[0].to)).toEqual([
       "boss@acme.test",
       "fin@acme.test",
+    ]);
+  });
+
+  it("W-3531: a person with a ready-made access gets no digest, though no feature group is off", async () => {
+    const users = [
+      { id: "u1", email: "boss@acme.test", role: "TENANT_ADMIN", deniedCapabilities: [] },
+      { id: "u2", email: "x@acme.test", role: "OPERATOR", deniedCapabilities: [INVOICES_ONLY] },
+      {
+        id: "u3",
+        email: "y@acme.test",
+        role: "OPERATOR",
+        deniedCapabilities: [INVOICES_AND_PAYMENTS],
+      },
+    ].map((u) => ({ ...u, deniedPermissionGroups: [] }));
+    const { svc, email, tdb } = make();
+    tdb.user.findMany.mockImplementation(async ({ where: { NOT } }: any) =>
+      users.filter(
+        (u) =>
+          u.role !== NOT?.role ||
+          !u.deniedCapabilities.some((v) => NOT.deniedCapabilities.hasSome.includes(v)),
+      ),
+    );
+    await svc.sendDueAlerts(AT_SEVEN_LOCAL);
+    expect(email.sendInvoiceDueDigest.mock.calls.map((c: any[]) => c[0].to)).toEqual([
+      "boss@acme.test",
     ]);
   });
 

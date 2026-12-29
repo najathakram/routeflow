@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { OperatorPermissionGroup, UserRole } from "@prisma/client";
-import type { MyPermissions, PermissionsMode } from "@routeflow/types";
+import type { MyPermissions, PermissionsMode, StaffAccess } from "@routeflow/types";
+import { accessOf } from "../access/invoices-only";
 import { OPERATOR_GRANT_REQUIRED_GROUPS } from "./operator-default-denied";
 import { priceEditReported } from "./price-edit-answer";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -25,6 +26,8 @@ export interface PermissionPrincipal {
 export interface EffectivePermissions {
   groups: OperatorPermissionGroup[];
   version: number;
+  /** W-3531: a ready-made access; its holder has no feature group. Absent = no such limit. */
+  access?: StaffAccess;
 }
 
 /**
@@ -63,9 +66,11 @@ export class OperatorPermissionsService {
     // runs (guards run before it), so the query never relies on it.
     const row = await this.prisma.user.findFirst({
       where: { id: user.sub, tenantId: user.tenantId, deletedAt: null },
-      select: { deniedPermissionGroups: true, permissionsVersion: true },
+      select: { deniedPermissionGroups: true, permissionsVersion: true, deniedCapabilities: true },
     });
     if (!row) return { groups: [], version: 0 };
+    const access = accessOf(row);
+    if (access) return { groups: [], version: row.permissionsVersion, access };
     return {
       groups: groupsFromDenied(row.deniedPermissionGroups),
       version: row.permissionsVersion,
@@ -91,7 +96,7 @@ export class OperatorPermissionsService {
 
   /** The `GET /users/me/permissions` payload for the caller. */
   async mine(user: PermissionPrincipal): Promise<MyPermissions> {
-    const { groups, version } = await this.effective(user);
+    const { groups, version, access } = await this.effective(user);
     return {
       role: user.role,
       isAccountAdmin: user.role === UserRole.TENANT_ADMIN || user.role === UserRole.SUPER_ADMIN,
@@ -99,6 +104,7 @@ export class OperatorPermissionsService {
       version,
       mode: PERMISSIONS_MODE,
       priceEditAllowed: priceEditReported(user.role, groups, ALL_PERMISSION_GROUPS),
+      access,
     };
   }
 }

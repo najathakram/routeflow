@@ -1042,6 +1042,8 @@ export const API_ERROR_CODES = {
    * that would have opened it. Nothing was written.
    */
   PERMISSION_DENIED: "PERMISSION_DENIED",
+  /** W-3531: 403 when the operator's ready-made access does not include the endpoint. Nothing was read or written. */
+  ACCESS_NOT_INCLUDED: "ACCESS_NOT_INCLUDED",
   /**
    * 409 from PUT /users/:id/permissions: the operator's permissions changed since the caller loaded them
    * (`expectedVersion` is stale). Nothing was written; reload and retry.
