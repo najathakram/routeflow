@@ -72,7 +72,7 @@ export function useBillScans(holds: boolean) {
    * Returns the near matches of a code that is not found, if the form is still there.
    */
   async function place(code: string, find: Promise<Found>, add: (product: ProductOption) => void) {
-    const scan: Scan = { title: `No answer for ${code.trim()}.` };
+    const scan: Scan = { title: `${code.trim()} was not added in time.` };
     const before = turn.current;
     const late = new Promise((end) => setTimeout(end, SCAN_LOOKUP_TIMEOUT_MS));
     turn.current = Promise.race([Promise.all([find, before]), late]);

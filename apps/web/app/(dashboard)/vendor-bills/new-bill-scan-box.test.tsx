@@ -274,13 +274,13 @@ describe("Create with a lookup out", () => {
       await giveUp();
       expect(sent()).toEqual(COLA_ONLY);
       expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
-      expect(screen.getByText("No answer for BAG-01.")).toBeInTheDocument();
+      expect(screen.getByText("BAG-01 was not added in time.")).toBeInTheDocument();
     });
 
     it("the codes scanned after it are on the bill", async () => {
       await giveUp("CRATE-PC", "COLA-CASE");
       expect(sent()).toEqual(["cola 2 x 41.25 pack 5", "crate 1 x 0.5"]);
-      expect(screen.getByText("No answer for BAG-01.")).toBeInTheDocument();
+      expect(screen.getByText("BAG-01 was not added in time.")).toBeInTheDocument();
     });
 
     it("answered after the bill is saved: not on it, nor on the next", async () => {
@@ -300,7 +300,7 @@ describe("Create with a lookup out", () => {
       expect(mockCreateBill).toHaveBeenCalledTimes(1);
       expect(sent()).toEqual(COLA_ONLY);
       act(() => done());
-      expect(screen.getByText("No answer for BAG-01.")).toBeInTheDocument();
+      expect(screen.getByText("BAG-01 was not added in time.")).toBeInTheDocument();
       await formGone();
       await openForm();
       expect(shown()).toEqual([" | 1 |  | "]);

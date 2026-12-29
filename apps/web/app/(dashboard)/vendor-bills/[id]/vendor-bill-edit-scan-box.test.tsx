@@ -338,7 +338,7 @@ describe("Save with a lookup out", () => {
       jest.useRealTimers();
     }
     expect(mockPatch).not.toHaveBeenCalled();
-    expect(screen.getByText("No answer for CASE.")).toBeInTheDocument();
+    expect(screen.getByText("CASE was not added in time.")).toBeInTheDocument();
     expect(screen.getAllByText(/The bill isn't saved yet/).length).toBeGreaterThan(0);
     await answer(); // too late: it was said to be left out
     expect(await saved()).toEqual([COLA_1]);
