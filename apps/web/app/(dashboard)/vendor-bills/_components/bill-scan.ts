@@ -1,8 +1,4 @@
-import {
-  archivedMessage,
-  resolveProductByCode,
-  SCAN_LOOKUP_TIMEOUT_MS,
-} from "@/lib/barcode-resolve";
+import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
 import { scanTarget } from "@/lib/bill-case-prefill";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
@@ -14,12 +10,11 @@ import type { ProductOption } from "./ProductCombobox";
  */
 export async function resolveBillScan(
   code: string,
+  opts?: { timeoutMs?: number },
 ): Promise<{ product?: ProductOption; matches?: ProductOption[]; miss: string }> {
   const miss = `Item not found: ${code.trim()}`;
   try {
-    const result = await resolveProductByCode<ProductOption>(code, {
-      timeoutMs: SCAN_LOOKUP_TIMEOUT_MS,
-    });
+    const result = await resolveProductByCode<ProductOption>(code, opts);
     if (result.archived) return { miss: archivedMessage(result.product) };
     if (result.notFound) return { matches: [], miss };
     const matches = sellableOnly(result.matches ?? [result.product]);

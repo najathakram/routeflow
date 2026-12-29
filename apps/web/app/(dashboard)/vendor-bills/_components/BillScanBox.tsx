@@ -16,6 +16,7 @@ export function BillScanBox({
   onMiss,
   saveWaits,
   busy,
+  timeoutMs,
 }: {
   onAdd: (product: ProductOption) => void;
   /** How many lookups are out; told in the same step as `onAdd`. */
@@ -26,6 +27,8 @@ export function BillScanBox({
   saveWaits?: boolean;
   /** A save is on its way: no scan is taken. */
   busy?: boolean;
+  /** A lookup's deadline, for a page whose Save waits for it. */
+  timeoutMs?: number;
 }) {
   const { toast } = useToast();
   const [scanInput, setScanInput] = React.useState("");
@@ -60,7 +63,7 @@ export function BillScanBox({
     setScanInput(""); // before the lookup: a scanner's next code must not join this one
     setScanMatches([]);
     count(1);
-    const { product, matches, miss } = await resolveBillScan(code);
+    const { product, matches, miss } = await resolveBillScan(code, { timeoutMs });
     if (!gone.current) count(-1);
     if (product) {
       if (!gone.current) add(product);
@@ -107,7 +110,9 @@ export function BillScanBox({
           matches={scanMatches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
           onConfirm={(m) => {
             const picked = scanMatches.find((p) => p.id === m.id);
-            if (picked && !busy) add(picked);
+            if (!picked || busy) return;
+            setScanInput(""); // what is left in the box must not join the next scan
+            add(picked);
           }}
           onCancel={() => {
             setScanMatches([]);

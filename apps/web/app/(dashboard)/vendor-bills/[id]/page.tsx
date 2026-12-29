@@ -55,6 +55,7 @@ import { BillScanBox } from "../_components/BillScanBox";
 import { withScanned } from "../_components/bill-scan";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
+import { SCAN_LOOKUP_TIMEOUT_MS } from "@/lib/barcode-resolve";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { alreadySaved, paymentFailureToast } from "@/lib/api/supplier-payments";
@@ -1744,6 +1745,7 @@ export default function VendorBillDetailPage() {
                     onMiss={() => setPressed(null)}
                     saveWaits={pressed !== null}
                     busy={updateBill.isPending}
+                    timeoutMs={SCAN_LOOKUP_TIMEOUT_MS}
                   />
                 </div>
                 <EditLineItems

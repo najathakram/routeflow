@@ -47,9 +47,15 @@ let near: object[];
 /** The lookups that are out, oldest first. */
 let answers: Array<() => void>;
 const mockPatch = jest.fn();
-const mockGet = jest.fn((url: string, opts?: { params?: Record<string, string> }) => {
+type GetOpts = { params?: Record<string, string>; timeout?: number };
+const mockGet = jest.fn((url: string, opts?: GetOpts) => {
   if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
   const code = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
+  // As axios: without a deadline it waits for ever.
+  if (code === "DEAD")
+    return new Promise(
+      (_ok, no) => opts?.timeout && setTimeout(() => no(new Error("timeout")), opts.timeout),
+    );
   if (code)
     return new Promise((resolve, reject) =>
       answers.push(() =>
@@ -61,7 +67,7 @@ const mockGet = jest.fn((url: string, opts?: { params?: Record<string, string> }
 });
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: (url: string, o?: { params?: Record<string, string> }) => mockGet(url, o),
+    get: (url: string, o?: GetOpts) => mockGet(url, o),
     post: jest.fn(),
     patch: (...a: unknown[]) => mockPatch(...a),
     put: (...a: unknown[]) => mockPatch(...a),
@@ -196,6 +202,18 @@ describe("counts what is scanned", () => {
     expect(await saved()).toEqual([COLA_1, CRATE_1]);
   });
 
+  it("Add on a near product empties the box, so the next scan is read whole", async () => {
+    near = [COLA];
+    await edit();
+    scan("NO-SUCH");
+    await answer();
+    fireEvent.change(box(), { target: { value: "12" } });
+    fireEvent.click(button(/^add$/i));
+    scan("CASE");
+    await answer();
+    expect(await saved()).toEqual(["i1 p1 2 x 40", CRATE_1]);
+  });
+
   it("what is typed or added while a lookup is out stays", async () => {
     await edit();
     scan("CASE");
@@ -233,6 +251,24 @@ describe("Save with a lookup out", () => {
     expect(
       screen.getByText("The bill isn't saved yet. Save again to save it without this item."),
     ).toBeInTheDocument();
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(await saved()).toEqual([COLA_1]);
+  });
+
+  it("a lookup that never answers ends after 6 seconds; Save again sends without it", async () => {
+    await edit();
+    jest.useFakeTimers();
+    try {
+      scan("DEAD");
+      pressSave();
+      await act(() => jest.advanceTimersByTimeAsync(5_900));
+      expect(button(/save changes/i)).toBeDisabled();
+      await act(() => jest.advanceTimersByTimeAsync(200));
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(screen.getByText("Scan lookup failed — try again")).toBeInTheDocument();
+    expect(screen.getByText(/The bill isn't saved yet/)).toBeInTheDocument();
     expect(mockPatch).not.toHaveBeenCalled();
     expect(await saved()).toEqual([COLA_1]);
   });

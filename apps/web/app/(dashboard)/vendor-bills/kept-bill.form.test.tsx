@@ -242,8 +242,10 @@ describe("the scan box belongs to one form (W-3341)", () => {
   const get = jest.requireMock("@/lib/api-client").apiClient.get as jest.Mock;
   const BAG = { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 };
   const scan = (d: HTMLElement, code: string) => {
-    set(within(d).getByPlaceholderText(/Scan barcode/), code);
-    fireEvent.keyDown(within(d).getByPlaceholderText(/Scan barcode/), { key: "Enter" });
+    // as a scanner does it: behind whatever the box still holds
+    const box = within(d).getByPlaceholderText<HTMLInputElement>(/Scan barcode/);
+    set(box, box.value + code);
+    fireEvent.keyDown(box, { key: "Enter" });
   };
   const products = (d: HTMLElement) =>
     within(d)
@@ -266,6 +268,46 @@ describe("the scan box belongs to one form (W-3341)", () => {
     d = await open();
     await act(async () => found());
     expect(products(d)).toEqual([""]);
+  });
+
+  it("an answer after 7 seconds still adds the product", async () => {
+    // As axios: a deadline, if one is set, ends the request first.
+    get.mockImplementation((url: string, opts?: { timeout?: number }) =>
+      url === "/products/barcode/BAG-1"
+        ? new Promise((resolve, reject) => {
+            setTimeout(() => resolve({ data: BAG }), 7_000);
+            if (opts?.timeout) setTimeout(() => reject(new Error("timeout")), opts.timeout);
+          })
+        : Promise.resolve({ data: {} }),
+    );
+    renderWithProviders(<VendorBillsPage />);
+    const d = await open();
+    jest.useFakeTimers();
+    try {
+      scan(d, "BAG-1");
+      await act(() => jest.advanceTimersByTimeAsync(7_100));
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(products(d)).toEqual(["Acme Bag"]);
+  });
+
+  it("Add on a near product empties the box, so the next scan is read whole", async () => {
+    const CRATE = { ...BAG, id: "p2", name: "Acme Crate" };
+    get.mockImplementation((url: string) => {
+      if (url === "/products/barcode/CASE") return Promise.resolve({ data: CRATE });
+      if (url.startsWith("/products/barcode/"))
+        return Promise.reject({ response: { status: 404 } });
+      return Promise.resolve({ data: url === "/products" ? { data: [BAG] } : {} });
+    });
+    renderWithProviders(<VendorBillsPage />);
+    const d = await open();
+    scan(d, "NO-SUCH");
+    await within(d).findByText("Did you mean Acme Bag?");
+    set(within(d).getByPlaceholderText(/Scan barcode/), "12");
+    fireEvent.click(within(d).getByRole("button", { name: "Add" }));
+    scan(d, "CASE");
+    await waitFor(() => expect(products(d)).toEqual(["Acme Bag", "Acme Crate"]));
   });
 
   it("Start empty takes an open offer away", async () => {
