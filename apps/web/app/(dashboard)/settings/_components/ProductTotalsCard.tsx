@@ -37,6 +37,9 @@ const metLines = (sent: ProductLine[] = [], ...lists: Array<ProductLine[] | unde
     return mine.length && isMet ? [{ name, products: mine }] : [];
   });
 
+/** The last product line message. Kept outside the card: its Undo stays open after the page is left. */
+let lastLines = "";
+
 /**
  * W-2719: where "Total by product" shows (Settings > Invoicing). Saved on tick through
  * PATCH /settings/invoice, which takes the change from Finance. A tick sends its own place only, so two
@@ -44,7 +47,6 @@ const metLines = (sent: ProductLine[] = [], ...lists: Array<ProductLine[] | unde
  */
 export function ProductTotalsCard() {
   const { toast, dismiss } = useToast();
-  const lastLines = React.useRef("");
   const settings = useInvoiceSettings();
   const update = useUpdateInvoiceSettings({ localErrorToast: outcomeUnknown });
   const saving = update.isPending ? update.variables : undefined;
@@ -77,8 +79,8 @@ export function ProductTotalsCard() {
           }),
         });
         if (what !== "Product lines") return;
-        dismiss(lastLines.current); // its Undo could join what this change took apart
-        lastLines.current = id;
+        dismiss(lastLines); // its Undo could join what this change took apart
+        lastLines = id;
       },
       onError: (err) =>
         ownedErrorToast(toast, err, () => ({

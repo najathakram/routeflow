@@ -241,26 +241,30 @@ export function ProductLinesPicker({
             ? "Couldn't read your products."
             : products && !lines.length && "No new product lines found."}
       </p>
-      {plain.length > 0 && (
+      {(plain.length > 0 || (lines.length > 0 && (undoable.length > 0 || notice))) && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <Button
-            variant="secondary"
-            size="sm"
-            className="aria-disabled:opacity-50"
-            aria-disabled={!!saving}
-            aria-describedby="tick-all-note"
-            onClick={() =>
-              !saving && setTicks(isAllOn ? [] : [...ticks, ...plain.map((line) => line.id)])
-            }
-          >
-            {isAllOn ? "Untick all" : "Tick all"}
-          </Button>
+          {plain.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="aria-disabled:opacity-50"
+              aria-disabled={!!saving}
+              aria-describedby="tick-all-note"
+              onClick={() =>
+                !saving && setTicks(isAllOn ? [] : [...ticks, ...plain.map((line) => line.id)])
+              }
+            >
+              {isAllOn ? "Untick all" : "Tick all"}
+            </Button>
+          )}
           {buttons()}
           {notice && <p className="w-full break-words text-sm text-navy">{notice}</p>}
-          <p id="tick-all-note" className="min-w-0 flex-1 basis-60 text-xs text-navy/70">
-            Read the names under each line first: each ticked line becomes one total. Lines under
-            Check these first are ticked by hand.
-          </p>
+          {plain.length > 0 && (
+            <p id="tick-all-note" className="min-w-0 flex-1 basis-60 text-xs text-navy/70">
+              Read the names under each line first: each ticked line becomes one total. Lines under
+              Check these first are ticked by hand.
+            </p>
+          )}
         </div>
       )}
       {unsure.length > 0 && (

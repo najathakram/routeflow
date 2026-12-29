@@ -38,14 +38,17 @@ let mockHold: Promise<void> | undefined;
 const mockPatch = jest.fn();
 const mockGet = jest.fn();
 /** As the real one: a message has an id, and its Undo works until it is closed. */
+let mockToastId = 0; // never reused: the card remembers the last one across tests too
 const mockToast = jest.fn(
   (_message: { title: string; action?: { label: string; onClick: () => void } }): string =>
-    String(mockToast.mock.calls.length),
+    String(++mockToastId),
 );
 const mockDismiss = jest.fn();
 const openUndos = () =>
   mockToast.mock.calls.flatMap(([{ action }], i) =>
-    action && !mockDismiss.mock.calls.some(([id]) => id === String(i + 1)) ? [action] : [],
+    action && !mockDismiss.mock.calls.some(([id]) => id === mockToast.mock.results[i].value)
+      ? [action]
+      : [],
   );
 
 jest.mock("@routeflow/ui/web", () => ({
@@ -734,9 +737,7 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(await screen.findByText("1 product line added")).toBeVisible();
     expect(mockPatch).toHaveBeenCalledTimes(1);
     expect(mockLines).toEqual([saved(KIT, ...names(KITS))]);
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Product lines" })).toHaveFocus(),
-    );
+    expect(top).toHaveFocus(); // lines are left, so the button stays
   });
 
   it.each([
@@ -881,6 +882,38 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(undos).toHaveLength(2);
     await userEvent.click(undos[0]);
     await waitFor(() => expect(mockLines).toEqual([]));
+  });
+
+  it.each([
+    ["only lines with a note are left", [...KITS, ...SCENTS], 2],
+    ["no line is left", KITS, 1],
+  ])("after Tick all and Add, when %s, Undo is in view", async (_case, catalog, times) => {
+    mockProducts = catalog;
+    await find();
+    await tickAll();
+    await userEvent.click(screen.getAllByRole("button", { name: "Add 1 product line" })[0]);
+    await screen.findByText("1 product line added");
+    const undos = screen.getAllByRole("button", { name: "Undo adding 1 product line" });
+    expect(undos).toHaveLength(times);
+    expect(screen.queryByRole("button", { name: "Tick all" })).toBeNull();
+    if (times === 2)
+      expect(undos[0].compareDocumentPosition(box(/^Acme Scent/))).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+  });
+
+  it("an Undo of before the page was left is closed by the next change", async () => {
+    mockLines = [saved("Acme Jar", "Jar a"), saved("Acme Pod", "Pod a")];
+    const card = start();
+    await openAdded("2 product lines added");
+    await rename("Acme Jar", "Acme Pot");
+    await waitFor(() => expect(openUndos()).toHaveLength(1));
+    card.unmount();
+    start();
+    await openAdded("2 product lines added");
+    await rename("Acme Pod", "Acme Jar");
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(2));
+    expect(openUndos()).toHaveLength(1);
   });
 
   it("a line cleared by hand after the press no longer counts for Undo", async () => {
