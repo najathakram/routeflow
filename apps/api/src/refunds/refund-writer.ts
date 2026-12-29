@@ -495,6 +495,42 @@ export async function repointCustomerRefundsInTx(
   return moved.count;
 }
 
+/**
+ * W-3361: the PAID payouts of one credit memo move to another, and the use they stand for with them. Only `creditNoteId`
+ * changes: the amount, day, tender and till stay, so a closed day does too. The caller holds the first memo's lock.
+ */
+export async function movePaidPayoutsInTx(
+  tx: any,
+  i: {
+    tenantId: string;
+    ids: string[];
+    amount: number;
+    from: string;
+    to: string;
+    refs: AuditRef[];
+    reason: string;
+  },
+): Promise<void> {
+  await tx.customerRefund.updateMany({
+    where: { tenantId: i.tenantId, creditNoteId: i.from, id: { in: i.ids } },
+    data: { creditNoteId: i.to },
+  });
+  await raiseNoteUsed(tx, i.tenantId, i.from, -i.amount);
+  await raiseNoteUsed(tx, i.tenantId, i.to, i.amount);
+  const [before, after] = [i.from, i.to].map((id) => sourceRef("CREDIT_NOTE", id));
+  for (const id of i.ids)
+    await writeAuditEvent(tx, {
+      tenantId: i.tenantId,
+      action: "refund.moved",
+      entity: { type: "CustomerRefund", id },
+      actor: requestAuditActor(),
+      before: { creditNoteId: i.from },
+      after: { creditNoteId: i.to },
+      reason: i.reason,
+      refs: [before, after, ...i.refs],
+    });
+}
+
 /** The financial-data wipe's step: the tenant's refund rows go before the invoices, notes and advances they point at. */
 export async function deleteTenantRefundsInTx(tx: any, tenantId: string): Promise<number> {
   return (await tx.customerRefund.deleteMany({ where: { tenantId } })).count;

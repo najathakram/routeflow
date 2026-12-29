@@ -103,6 +103,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
   },
   "invoices/invoice-list.ts": { v: "I", why: "the invoice list shows every invoice" },
   "invoices/invoice-payments.ts": { v: "N/A", why: "payment writes on one invoice by id" },
+  "invoices/nightly-checks.ts": { v: "I", why: "does each stored status match its payments" },
   "invoices/nsf-fee-invoice.ts": {
     v: "N/A",
     why: "W-1903: writes one new fee invoice and reads one invoice by id for the write-off ledger check",
@@ -219,6 +220,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
   "regulated/regulated-ledger.service.ts": {
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "returns/cash-on-older-invoice.ts": {
+    v: "N/A",
+    why: "by id: the one invoice the returned goods were sold on, and the new one it pays",
   },
   "returns/inline-return-refund.ts": {
     v: "N/A",

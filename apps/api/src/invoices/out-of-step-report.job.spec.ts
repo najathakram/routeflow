@@ -88,6 +88,8 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
   let soldByTenant: Record<string, Array<{ id: string }>>;
   /** The ids the stock question answers, per business. */
   let driftByTenant: Record<string, string[]>;
+  /** The ids a money question answers for T_A, by a part of its SQL. */
+  let moneyBySql: Record<string, string[]>;
   let warn: jest.SpyInstance;
   let log: jest.SpyInstance;
   let error: jest.SpyInstance;
@@ -102,6 +104,7 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
     ];
     ordersByTenant = {};
     driftByTenant = {};
+    moneyBySql = {};
     soldByTenant = {};
     auditRows = [];
     orderFindMany = jest.fn(
@@ -135,7 +138,9 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
         $queryRaw: async (q: { sql: string; values: string[] }) =>
           q.sql.includes('"StockMovement"')
             ? (driftByTenant[q.values[0]] ?? []).map((id) => ({ id }))
-            : [],
+            : Object.entries(moneyBySql)
+                .filter(([part]) => q.sql.includes(part) && q.values.includes(T_A))
+                .flatMap(([, ids]) => ids.map((id) => ({ id }))),
       }),
     };
     const mod = await Test.createTestingModule({
@@ -392,6 +397,41 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
     expect(await job.reportOutOfStep()).toMatchObject({ fresh: 1, open: 0 });
     expect(mailText()).toContain("By kind: 1 pieces out of stock not what the order says.");
     expect(mailText()).not.toContain("o-short");
+  });
+
+  it("W-3300: a mail with money findings says what is off, never 'no invoices', and always shows the new ids", async () => {
+    process.env.PLATFORM_ALERT_EMAILS = "alerts@example.invalid";
+    auditRows = [v1({})];
+    moneyBySql = {
+      "i.status = 'PAID'": ["i-1"],
+      'FROM "CreditNote"': ["cm-1"],
+      'FROM "AdvancePayment"': ["ad-1"],
+    };
+    await job.reportOutOfStep();
+    expect(mailText()).not.toContain("by status"); // three records are listed, none of them an order
+    expect(mailText()).toContain(
+      `Known: Tenant ${T_A}, credit memo cm-1: used amount not the sum of its uses and refunds (CREDIT_USE)`,
+    );
+    expect(mailText()).toContain(
+      `Known: Tenant ${T_A}, advance ad-1: balance left not the amount received less its uses and refunds (ADVANCE_BALANCE)`,
+    );
+    // 205 older stock findings come before the money ones in the list, and push them out of it
+    auditRows = [v1({})];
+    driftByTenant[T_A] = Array.from({ length: 205 }, (_, n) => `p-${n}`);
+    sendPlatform.mockClear();
+    await job.reportOutOfStep();
+    expect(mailText()).not.toContain("cm-1");
+    expect(mailText()).toContain("And 8 more known ones; the numbers by kind count them.");
+    expect(mailText()).toContain("1 marked paid with money still owed");
+    // the next night 201 new ones: every one is shown
+    moneyBySql["i.status = 'PAID'"] = Array.from({ length: 202 }, (_, n) => `i-${n}`);
+    sendPlatform.mockClear();
+    expect(await job.reportOutOfStep()).toMatchObject({ fresh: 201, open: 208 });
+    expect(
+      mailText()
+        .split("\n")
+        .filter((l) => l.startsWith("New: ")),
+    ).toHaveLength(201);
   });
 
   it("W-3300: what the second read doesn't find again is no finding", async () => {

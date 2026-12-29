@@ -37,7 +37,7 @@ import {
 
 const EPS = 1e-6;
 /** REG-F8R3: `Math.round(r3(j / f) * f) === j` holds for every pack up to 1000; a bigger pack takes no INLINE gap. */
-const MAX_PIECE_PACK = 1000;
+export const MAX_PIECE_PACK = 1000;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** The statuses whose frozen split no longer holds a gap (the receive's filter, unchanged). */
 const DEAD = ["CANCELLED", "REJECTED"];

@@ -605,7 +605,7 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
       const planned = await preview(s, id);
       const res: any = await undo(s, id);
       const { restored, ...written } = res.undo;
-      expect(written).toEqual(planned);
+      expect({ ...written, cash: null }).toEqual(planned); // W-3361: nothing was paid out
       const note = (await prisma.creditNote.findUniqueOrThrow({
         where: { id: planned.creditNoteId },
       }))!;

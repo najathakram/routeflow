@@ -80,11 +80,11 @@ export const HELD_LINE_SELECT = {
   promoFreeUnits: true,
   overrideReason: true,
   authorChannel: true, // SA ruling #3418: carried onto a re-created line (editedLineAuthors)
-  outPieces: true, // W-3345: the stock settle hands both to the lines a saved list makes again
-  packAtSale: true,
   // W-2667: the invoice rows a full list that leaves this line out takes off (relinkFullList)
   name: true,
   invoiceItems: { select: { id: true, invoiceId: true, invoice: { select: { status: true } } } },
+  outPieces: true, // W-3345: the stock settle hands both to the lines a saved list makes again
+  packAtSale: true,
 } as const;
 
 /** The at-stop door's held read (narrower than `heldLinesOf`), taken before a sent invoice goes back to draft. */

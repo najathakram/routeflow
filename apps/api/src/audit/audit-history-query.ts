@@ -178,6 +178,7 @@ type MovementRow = {
   performedById: string | null;
   reason: string | null;
   reasonNote: string | null;
+  notes: string | null;
   reference: string | null;
 };
 
@@ -492,6 +493,7 @@ export async function readAuditHistory(
           performedById: true,
           reason: true,
           reasonNote: true,
+          notes: true,
           reference: true,
         },
       });
