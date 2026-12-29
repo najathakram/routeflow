@@ -84,6 +84,8 @@ export interface CreateOrderOptions {
   separateOnce?: boolean;
   internalCustomerDraft?: boolean;
   allowArchived?: boolean;
+  /** INTERNAL, only the buyer's cart: the waiting order it would have joined before days were kept apart (W-3578). It is judged as a change to that order. */
+  besideOrder?: { id: string; lineItems: ReadonlyArray<{ productId: string | null }> };
   sourceLines?: SourceLines;
   fulfillPath?: FulfillPath;
   counterSale?: boolean;

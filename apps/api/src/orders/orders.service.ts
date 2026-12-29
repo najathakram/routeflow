@@ -781,7 +781,8 @@ export class OrdersService implements OnApplicationBootstrap {
       catalogIds.length > 0
         ? await this.prisma.forTenant().product.findMany(portalGateArgs(catalogIds))
         : [];
-    assertBuyerLines(user, products, { skip: options.allowArchived }); // buyer 409 before the staff FAMILY 400
+    const heldBeside = options.besideOrder?.lineItems; // W-3578
+    assertBuyerLines(user, products, { skip: options.allowArchived, held: heldBeside }); // buyer 409 before the staff FAMILY 400
 
     const productMap = new Map(products.map((p) => [p.id, p]));
     assertSellableLines(products); // WS8: a FAMILY is never a line
@@ -793,17 +794,11 @@ export class OrdersService implements OnApplicationBootstrap {
       entitlements: this.entitlements,
     });
 
-    // B142 (cause-ruling.md §2/§3, D3): staff AND buyer order create share this
-    // one branch (cause-refutation.md §2 row 1) — reject a NEW order carrying an
-    // archived product line at this interactive edge.
-    // Fable train-2 fix round, item 4: EXEMPT via `options.allowArchived` —
-    // the ONLY caller that passes it is the driver change-request draft path
-    // (ChangeRequestsService.approve → :350ish `this.ordersService.create(...,
-    // { allowArchived: true })`), which drafts a NEXT_DELIVERY order for a
-    // product the customer already has on an existing (possibly since
-    // archived) line; every other caller — staff create, buyer createOrder —
-    // still rejects a new archived line (REG-B142-E/F).
-    if (!options.allowArchived) {
+    // B142 (cause-ruling.md §2/§3, D3): a NEW order carrying an archived product line is rejected here, staff's and a
+    // buyer's alike (REG-B142-E/F). Exempt: `options.allowArchived` (only the driver change-request draft,
+    // ChangeRequestsService.approve: the customer already has the product on a line), and a buyer's cart beside the
+    // waiting order it would have joined (W-3578: that save has no archived check).
+    if (!options.allowArchived && !options.besideOrder) {
       const archivedCreate = products.find((p: any) => p.isActive === false);
       if (archivedCreate) {
         throw new BadRequestException(
@@ -1209,6 +1204,7 @@ export class OrdersService implements OnApplicationBootstrap {
         this.creditGate("order.create", {
           customerId,
           projectedTotal,
+          asEdit: !!options.besideOrder,
           principal: user,
           onWatch: (h) => (creditHit = h),
           lock: (h) => (creditHold = h),
@@ -2313,7 +2309,8 @@ export class OrdersService implements OnApplicationBootstrap {
           // Customers send items as { productId, qty } — replace all line items
           const productIds = dto.items.map((i) => i.productId).filter(Boolean) as string[];
           const products = await tx.product.findMany(portalGateArgs(productIds));
-          assertBuyerLines(user, products, { held: heldItems }); // the LOCKED held lines (n1)
+          const heldLines = [...heldItems, ...(opts?.besideOrder?.lineItems ?? [])];
+          assertBuyerLines(user, products, { held: heldLines }); // the LOCKED held lines (n1)
           const productMap = new Map<string, any>(products.map((p: any) => [p.id, p]));
           assertSellableLines(products); // WS8
           // B297 (SA-098a): this pack-line create() is disconnected from `uctx.categoryMap`
@@ -3688,7 +3685,7 @@ export class OrdersService implements OnApplicationBootstrap {
   /** B585: the credit check at a named site; MUST run before any write / stock tx. */
   async creditGate(site: CreditSiteName, p: CreditPointParams): Promise<void> {
     await judgeCreditPoint(
-      site,
+      p.asEdit ? "order.edit" : site,
       {
         prisma: this.prisma,
         entitlements: this.entitlements,

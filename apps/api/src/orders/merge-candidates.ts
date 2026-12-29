@@ -214,7 +214,13 @@ export async function findActiveOrderImpl(
   });
 }
 
-/** What a draft isn't asked, as a buyer is refused it; and a key whose first press was saved as a draft. */
+/** The code of a coded refusal, else "". */
+export function refusalCode(error: unknown): string {
+  const body = error instanceof HttpException ? error.getResponse() : null;
+  return (body as { code?: string } | null)?.code ?? "";
+}
+
+/** What a draft isn't asked, as a buyer is refused it (a hidden item is: it stays refused); and a key saved as a draft. */
 const DRAFT_TAKES: readonly string[] = [
   ...OFFLINE_GATE_FINDING_CODES,
   API_ERROR_CODES.CREDIT_LIMIT_REFUSED,
@@ -222,17 +228,25 @@ const DRAFT_TAKES: readonly string[] = [
   API_ERROR_CODES.IDEMPOTENCY_KEY_DRAFT_MISMATCH,
 ];
 
-/** W-3578: a buyer's cart was refused, but before days were kept apart a waiting draft would have taken it in unjudged. */
+/**
+ * W-3578: a buyer's cart was refused, but before days were kept apart it was taken in: by a waiting draft, unjudged, or by
+ * `beside`, the order it would have joined, under staff's license exception for that order alone.
+ */
 export async function savedAsDraftBefore(
   orders: { findActiveOrder(id: string, opts: MergeSearchOpts): Promise<object | null> },
   customerId: string,
   search: MergeSearchOpts,
   error: unknown,
+  prisma: Pick<PrismaService, "forTenant">,
+  beside?: { id: string },
 ): Promise<boolean> {
-  const body = error instanceof HttpException ? error.getResponse() : null;
-  if (!DRAFT_TAKES.includes((body as { code?: string } | null)?.code ?? "")) return false;
+  const code = refusalCode(error);
+  if (!DRAFT_TAKES.includes(code)) return false;
   const draft = await orders.findActiveOrder(customerId, { ...search, drafts: true });
-  return !!draft && !mergeBlockedByDiscount([draft]);
+  if (draft && !mergeBlockedByDiscount([draft])) return true;
+  if (!beside || code !== API_ERROR_CODES.REGULATED_AUTH_REQUIRED) return false;
+  const where = { customerId, scope: `ORDER:${beside.id}` };
+  return !!(await prisma.forTenant().authorizationOverride.findFirst({ where }));
 }
 
 /**

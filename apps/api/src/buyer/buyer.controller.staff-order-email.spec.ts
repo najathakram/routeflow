@@ -240,6 +240,37 @@ describe("SA-1063 BuyerController tells the office", () => {
       expect(staff.notifyStaffEvent).not.toHaveBeenCalled();
     });
 
+    it("the join is refused: a draft at once, never tried as an order", async () => {
+      svc.findActiveOrder.mockImplementation(async (_id: string, opts: { day?: string }) => ({
+        id: opts.day ? "ord-monday" : "ord-friday",
+        status: opts.day ? "PENDING" : "DRAFT",
+        lineItems: [],
+      }));
+      svc.updateOrderItems.mockRejectedValueOnce(refused("CREDIT_LIMIT_REFUSED"));
+      svc.create.mockResolvedValue({ id: "ord-draft", status: "DRAFT", lineItems: [] });
+      await press("key-1");
+      expect(svc.create).toHaveBeenCalledTimes(1);
+      const [body, , options] = svc.create.mock.calls[0];
+      expect(body).toMatchObject({ status: "DRAFT", idempotencyKey: "key-1" });
+      expect(options).toMatchObject({ internalCustomerDraft: true });
+    });
+
+    it.each([
+      ["SELLING_RESTRICTED", 2],
+      ["IDEMPOTENCY_KEY_DRAFT_MISMATCH", 3],
+    ])("the draft is refused too (%s): created %i times", async (code, times) => {
+      draftWaits();
+      const error = refused(code);
+      svc.create
+        .mockRejectedValueOnce(refused("CREDIT_LIMIT_REFUSED"))
+        .mockRejectedValueOnce(error)
+        .mockResolvedValueOnce({ id: "ord-live", status: "PENDING", lineItems: [] });
+      const answer = await press("key-1").catch((e: unknown) => e);
+      expect(svc.create).toHaveBeenCalledTimes(times);
+      if (times === 2) expect(answer).toBe(error);
+      else expect(answer).toMatchObject({ id: "ord-live" }); // the twin's live order replays
+    });
+
     it.each(["PRODUCT_NOT_FOUND", undefined])(
       "a refusal that isn't one of those checks (%s) is thrown, asked once",
       async (code) => {

@@ -78,7 +78,9 @@ import {
   normalizeBoxUnawareSnapshots,
 } from "../orders/merge-items";
 import { withAdvisoryLock } from "../common/db-locks";
-import { savedAsDraftBefore } from "../orders/merge-candidates";
+import { refusalCode, savedAsDraftBefore } from "../orders/merge-candidates";
+import type { CreateOrderOptions } from "../orders/order-create-options";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "../orders/merge-discount-guard";
 import { collectedDayOf, overdueCutoff } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -692,8 +694,12 @@ export class BuyerController {
         ...(dto.fulfillPath ? { explicit: dto.fulfillPath } : {}),
       },
     };
+    // W-3578: the order this cart would have joined before days were kept apart; what it allowed stays allowed.
+    let beside = undefined as CreateOrderOptions["besideOrder"];
+    let joinRefused = false;
     const wasDraft = async (e: unknown) =>
-      !dto.forceNew && (await savedAsDraftBefore(this.ordersService, ctx.customerId, search, e));
+      !dto.forceNew &&
+      savedAsDraftBefore(this.ordersService, ctx.customerId, search, e, this.prisma, beside);
     // Check if buyer has an active DRAFT/PENDING order (unless forceNew is set)
     if (!dto.forceNew) {
       // IMP-02 (R2 companion): this is the SAME read-fold-absolute-write critical
@@ -726,6 +732,7 @@ export class BuyerController {
           async () => {
             const waiting = await this.ordersService.findActiveOrder(ctx.customerId, search);
             if (!waiting) return null;
+            if (!mergeBlockedByDiscount([waiting])) beside = waiting;
             // W-3578 (owner Q57): a cart with a day joins that day's order only, else it becomes its own. Read before the key,
             // so an order the same key makes meanwhile is never folded into; judged after it, so a retry still replays.
             const day = dto.requestedDeliveryDate;
@@ -853,13 +860,17 @@ export class BuyerController {
               lineItems,
               new Map([...capPacks, ...upbByProduct]),
             );
+            const editOpts = {
+              ...(idempotencyKey && {
+                idempotency: { key: idempotencyKey, responseHash: requestHash! },
+              }),
+              ...(beside && beside.id !== activeOrder.id && { besideOrder: beside }),
+            };
             await this.ordersService.updateOrderItems(
               activeOrder.id,
               { items: mergedItems, replaceAll: true } as UpdateOrderItemsDto,
               makePseudoUser(ctx),
-              ...(idempotencyKey
-                ? [{ idempotency: { key: idempotencyKey, responseHash: requestHash! } }]
-                : []),
+              ...(Object.keys(editOpts).length ? [editOpts] : []),
             );
             if (idempotencyKey) {
               // Order-column stamp for create()'s replay path (best-effort; the key row already
@@ -919,6 +930,7 @@ export class BuyerController {
         merged = lock.value;
       } catch (lockErr) {
         if (!(await wasDraft(lockErr))) mapLockError(lockErr);
+        joinRefused = true;
       }
 
       if (merged) {
@@ -991,6 +1003,7 @@ export class BuyerController {
       // one never fold it back into the pending order they chose to leave alone.
       ...(dto.forceNew ? { skipAutoMerge: true } : {}),
       ...(idempotencyKey ? { onReplay: () => void (replayed = { replayed: true }) } : {}),
+      ...(beside && { besideOrder: beside }),
     };
     const place = (asDraft: boolean) => {
       const body = asDraft ? { ...createDto, status: "DRAFT" } : createDto;
@@ -1001,12 +1014,19 @@ export class BuyerController {
         ...(Object.keys(options).length ? [options] : []),
       );
     };
-    const insteadAs = (asDraft: boolean) => async (e: unknown) => {
-      if (!(await wasDraft(e))) throw e;
-      return place(asDraft);
-    };
-    // W-3578: staff check it when they confirm it. Then as an order again: the same key, pressed twice at once, may have made one.
-    const created = await place(false).catch(insteadAs(true)).catch(insteadAs(false));
+    // W-3578: refused, so a draft that staff check when they confirm it; never live by another way. Only a key whose twin
+    // press made a live order meanwhile goes back to that order: it replays.
+    const placeDraft = () =>
+      place(true).catch((e: unknown) => {
+        if (refusalCode(e) !== API_ERROR_CODES.IDEMPOTENCY_KEY_DRAFT_MISMATCH) throw e;
+        return place(false);
+      });
+    const created = joinRefused
+      ? await placeDraft()
+      : await place(false).catch(async (e: unknown) => {
+          if (!(await wasDraft(e))) throw e;
+          return placeDraft();
+        });
     if (created.status === "DRAFT" && !replayed.replayed)
       void this.staffOrderEmail?.notifyStaffEvent("STAFF_NEW_ORDER", { orderId: created.id });
     if (dto.forceNew) {

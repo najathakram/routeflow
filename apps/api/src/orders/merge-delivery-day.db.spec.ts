@@ -26,6 +26,8 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
 import { BuyerController } from "../buyer/buyer.controller";
 import { PolicyService } from "../policy/policy.service";
+import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
+import { AuthorizationOverridesService } from "../authorizations/authorization-overrides.service";
 import { OrdersController } from "./orders.controller";
 import { OrderTemplatesService } from "../order-templates/order-templates.service";
 
@@ -53,6 +55,7 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
   let tenantId = "";
   let customerId = "";
   let productId = "";
+  let otherId = ""; // a second product, 10.00 a piece
   let operator: any;
   let buyerId = "";
 
@@ -65,19 +68,19 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
   const price = (pricePerUnit: number) =>
     raw.product.update({ where: { id: productId }, data: { pricePerUnit } });
   /** The customer's own waiting order, placed a minute before the clock, at 10.00 a piece. */
-  async function waiting(day: string | null, qty = CART, each = 10): Promise<string> {
+  async function waiting(day: string | null, qty = CART, each = 10, of = productId) {
     const now = new Date();
     await price(each);
     const dto = {
       customerId,
-      items: [{ productId, qty }],
+      items: [{ productId: of, qty }],
       requestedDeliveryDate: day ?? undefined,
     };
     const { id } = await as<any>(() => orders.create(dto, operator, { skipAutoMerge: true }));
     const updatedAt = new Date(now.getTime() - 60_000);
     await raw.order.update({ where: { id }, data: { skipAutoMerge: false, updatedAt } });
     await price(12);
-    return id;
+    return id as string;
   }
   const standingRun = () => templates.generateDailyOrders();
   const hourlyLook = () => orders.sweepAllPendingOrders();
@@ -138,11 +141,12 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     const where = { where: { tenantId } };
     await raw.orderRevision.deleteMany(where);
     await raw.auditLog.deleteMany(where);
-    await raw.stockMovement.deleteMany({ where: { productId } });
+    await raw.stockMovement.deleteMany({ where: { productId: { in: [productId, otherId] } } });
     await raw.orderItem.deleteMany(where);
     await raw.order.deleteMany(where);
     await raw.routeRun.deleteMany(where);
     await raw.route.deleteMany(where);
+    await raw.authorizationOverride.deleteMany(where);
   }
 
   beforeAll(async () => {
@@ -193,6 +197,8 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     customerId = (await raw.customer.create({ data: customer })).id;
     const product = { tenantId, name: `p ${run}`, unit: "each", pricePerUnit: 12 };
     productId = (await raw.product.create({ data: product })).id;
+    const other = { ...product, name: `o ${run}`, pricePerUnit: 10, currentStock: 100 };
+    otherId = (await raw.product.create({ data: other })).id;
     await raw.orderTemplate.create({
       data: {
         tenantId,
@@ -208,7 +214,8 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
 
   beforeEach(async () => {
     await wipe();
-    await raw.product.update({ where: { id: productId }, data: { currentStock: 100 } });
+    const usual = { portalVisible: true, isActive: true, trackedCategoryId: null };
+    await raw.product.updateMany({ where: { tenantId }, data: { ...usual, currentStock: 100 } });
     at(FRIDAY_12AM);
   });
 
@@ -220,6 +227,7 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     await raw.orderTemplateItem.deleteMany(where).catch(swallow);
     await raw.orderTemplate.deleteMany(where).catch(swallow);
     await raw.product.deleteMany(where).catch(swallow);
+    await raw.trackedCategory.deleteMany(where).catch(swallow);
     await raw.customer.deleteMany(where).catch(swallow);
     await raw.user.deleteMany(where).catch(swallow);
     await raw.tenantConfig.deleteMany(where).catch(swallow);
@@ -411,7 +419,7 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
           orderBy: [{ requestedDeliveryDate: "asc" }, { status: "desc" }],
         })
       ).map((o) => [
-        o.requestedDeliveryDate?.toISOString().slice(0, 10),
+        o.requestedDeliveryDate?.toISOString().slice(0, 10) ?? null,
         o.status,
         o.lineItems.reduce((n, l) => n + Number(l.qty), 0),
         Number(o.total),
@@ -436,11 +444,189 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
       expect(await stock()).toBe(left);
     });
 
-    it("a second cart for Monday goes over (nothing stored): one live order for Monday", async () => {
+    const fridayIs = (data: object) => raw.order.update({ where: { id: friday }, data });
+    /** Monday's own live order, placed `minutes` after Friday's. */
+    async function mondayWaits(minutes: number, of = productId) {
+      const id = await waiting(MONDAY, CART, 10, of);
+      const createdAt = new Date(Date.now() + minutes * 60_000);
+      await raw.order.update({ where: { id }, data: { createdAt } });
+      await price(10);
+    }
+    const LIVE = [MONDAY, "PENDING", CART, 30];
+    const DRAFTED = [MONDAY, "DRAFT", CART, 30];
+
+    it("a second cart for Monday goes over (nothing stored): a draft beside the live order", async () => {
       await rules(50);
       await cart(MONDAY);
       await cart(MONDAY);
+      expect(await kinds()).toEqual([LIVE, DRAFTED]);
+      expect(await stock()).toBe(100 - CART);
+    });
+
+    it.each([
+      ["a cart for Monday", MONDAY],
+      ["a cart without a day", undefined],
+    ])(
+      "an older draft waits, Monday's live order is the newest, the join is refused (nothing stored, 50.00): %s",
+      async (_name, day) => {
+        await mondayWaits(5);
+        await rules(50);
+        await cart(day);
+        expect(await kinds()).toEqual([LIVE, [day ?? null, "DRAFT", CART, 30]]);
+      },
+    );
+
+    it("Friday's live order waits, a cart for Monday goes over (nothing stored, 80.00): refused, as on master", async () => {
+      await fridayIs({ status: "PENDING" });
+      await rules(80);
+      expect((await refusal(cart(MONDAY)))?.code).toBe("CREDIT_LIMIT_REFUSED");
+      expect(await book()).toEqual([[FRIDAY, AUTO, 60]]);
+    });
+
+    it("a draft for Friday waits, over the limit by itself (nothing stored, 20.00): a draft", async () => {
+      await rules(20);
+      expect((await cart(MONDAY)).status).toBe("DRAFT");
+      expect(await book()).toEqual(APART);
+      expect(await stock()).toBe(100);
+    });
+
+    it("Friday's live order waits, the cart just fits (nothing stored, 90.00): live (guard)", async () => {
+      await fridayIs({ status: "PENDING" });
+      await rules(90);
+      await cart(MONDAY);
+      expect(await kinds()).toEqual([LIVE]);
+    });
+
+    it.each([
+      ["nothing waits", { status: "CANCELLED" }, {}],
+      ["a new order is asked for", { status: "PENDING" }, { forceNew: true }],
+    ])("%s, over the limit (nothing stored, 20.00): live (guard)", async (_name, data, more) => {
+      await fridayIs(data);
+      await rules(20);
+      await cart(MONDAY, undefined, more);
+      expect(await kinds()).toEqual([LIVE]);
+    });
+
+    const HIDDEN = { portalVisible: false };
+    const ARCHIVED = { isActive: false };
+    const since = (id: string, data: object) => raw.product.update({ where: { id }, data });
+    const cartOf = (id: string, more = {}) =>
+      cart(MONDAY, undefined, { items: [{ productId: id, qty: CART }], ...more });
+
+    it.each(["PENDING", "DRAFT"])(
+      "hidden from the portal since, Friday's %s holds it: a live order for Monday",
+      async (status) => {
+        await fridayIs({ status });
+        await since(productId, HIDDEN);
+        await cart(MONDAY);
+        expect(await kinds()).toEqual([LIVE]);
+        expect(await book()).toEqual(APART);
+      },
+    );
+
+    it.each([
+      ["PENDING", "holds it", () => productId],
+      ["PENDING", "doesn't hold it", () => otherId],
+      ["DRAFT", "holds it", () => productId],
+      ["DRAFT", "doesn't hold it", () => otherId],
+    ])("archived since, Friday's %s waits and %s: a live order for Monday", async (...row) => {
+      const [status, , of] = row;
+      await fridayIs({ status });
+      await since(of(), ARCHIVED);
+      await cartOf(of());
+      expect(await kinds()).toEqual([LIVE]);
+    });
+
+    it.each(["PENDING", "DRAFT"])(
+      "hidden, Friday's %s doesn't hold it: refused, as on master (guard)",
+      async (status) => {
+        await fridayIs({ status });
+        await since(otherId, HIDDEN);
+        expect((await refusal(cartOf(otherId)))?.code).toBe("SELLING_RESTRICTED");
+        expect(await kinds()).toEqual([]);
+      },
+    );
+
+    it.each([
+      ["nothing waits", { status: "CANCELLED" }, {}],
+      ["Friday's has a discount", { discountAmount: 5 }, {}],
+      ["a new order is asked for", {}, { forceNew: true }],
+    ])("%s, a hidden or an archived item: refused, as on master (guard)", async (...row) => {
+      const [, data, more] = row;
+      await fridayIs(data);
+      await since(productId, HIDDEN);
+      expect((await refusal(cartOf(productId, more)))?.code).toBe("SELLING_RESTRICTED");
+      await since(productId, { portalVisible: true, ...ARCHIVED });
+      expect((await refusal(cartOf(productId, more)))?.message).toContain("is archived");
+      expect(await kinds()).toEqual([]);
+    });
+
+    it("hidden, held by Friday's newest order, not by Monday's: joins Monday's", async () => {
+      await fridayIs({ status: "PENDING" });
+      await mondayWaits(-5, otherId);
+      await since(productId, HIDDEN);
+      await cart(MONDAY);
       expect(await kinds()).toEqual([[MONDAY, "PENDING", 2 * CART, 60]]);
+      expect(await book()).toContainEqual([FRIDAY, AUTO, 60]);
+    });
+
+    describe("the item needs a license the customer doesn't have, Friday's order is live", () => {
+      let stub: unknown;
+      beforeEach(async () => {
+        const name = `c ${randomUUID()}`;
+        const data = { tenantId, name, requiresLicense: true };
+        const { id: trackedCategoryId } = await raw.trackedCategory.create({ data });
+        await fridayIs({ status: "PENDING" });
+        await since(productId, { trackedCategoryId });
+        stub = orders.authGuard;
+        const overrides = new AuthorizationOverridesService(prisma, {} as any);
+        orders.authGuard = new AuthorizationGuardService(prisma, overrides);
+      });
+      afterEach(() => {
+        orders.authGuard = stub;
+      });
+      async function exceptionForFriday() {
+        const { trackedCategoryId } = await raw.product.findUniqueOrThrow({
+          where: { id: productId },
+        });
+        const scope = `ORDER:${friday}`;
+        await raw.authorizationOverride.create({
+          data: { tenantId, customerId, trackedCategoryId: trackedCategoryId!, scope, reason: "x" },
+        });
+      }
+
+      it("staff's license exception is for Friday's live order: the cart for Monday is a draft", async () => {
+        await exceptionForFriday();
+        const { id } = await cart(MONDAY);
+        expect(await kinds()).toEqual([DRAFTED]);
+        expect(await stock()).toBe(100);
+        expect((await refusal(confirm(id)))?.code).toBe("REGULATED_AUTH_REQUIRED");
+      });
+
+      it("the same, the key pressed twice at once: one draft", async () => {
+        await exceptionForFriday();
+        const [a, b] = await twice(`l-${run}`);
+        expect(b.id).toBe(a.id);
+        expect(await kinds()).toEqual([DRAFTED]);
+      });
+
+      it("no exception: refused, as on master (guard)", async () => {
+        expect((await refusal(cart(MONDAY)))?.code).toBe("REGULATED_AUTH_REQUIRED");
+        expect(await kinds()).toEqual([]);
+      });
+    });
+
+    it.each([
+      ["the join is refused", 50, 5],
+      ["over the limit by itself", 20, 0],
+    ])("%s (nothing stored), the same key twice at once: one draft", async (...row) => {
+      const [, limit, monday] = row;
+      if (monday) await mondayWaits(monday);
+      await rules(limit);
+      const [a, b] = await twice(`n-${run}-${limit}`);
+      expect(b.id).toBe(a.id);
+      expect(await cart(MONDAY, `n-${run}-${limit}`)).toMatchObject({ id: a.id, replayed: true });
+      expect(await kinds()).toEqual(monday ? [LIVE, DRAFTED] : [DRAFTED]);
     });
 
     it("a second cart for Monday is short: a draft beside the live order", async () => {
