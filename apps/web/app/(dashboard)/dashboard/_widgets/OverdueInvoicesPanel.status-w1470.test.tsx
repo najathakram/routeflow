@@ -48,13 +48,13 @@ describe("OverdueInvoicesPanel: the shared status rule (W-1470)", () => {
 
   it("stored OVERDUE but the server says not overdue: no Overdue time fact", () => {
     render([inv({ isOverdue: false })]);
-    expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(/^Sent$/);
+    expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(/^Issued$/);
   });
 
   it("the tenant day unknown: the word with no day count, no crash", () => {
     mockTenantDay = undefined;
     render([inv()]);
-    expect(screen.getByText("Sent · Overdue")).toBeInTheDocument();
+    expect(screen.getByText("Issued · Overdue")).toBeInTheDocument();
   });
 
   it("a read without the server's two figures keeps the stored word", () => {

@@ -1,12 +1,12 @@
 import * as React from "react";
-import { render, screen } from "@testing-library/react";
+import { renderWithProviders as render, screen } from "@/test-utils/render";
 import { RouteGuard } from "./RouteGuard";
 
 /**
  * B449 fix-round finding 5: a wiring test for the layer the bug actually lived in.
  * `RouteGuard` itself never renders `LockedPage` — it delegates the lock/spinner/real-page
  * decision entirely to `PlanGateBoundary` (mocked here to a prop-recording stub) and must:
- *   1. pass `children` straight through, never wrapped in anything of its own;
+ *   1. pass `children` straight through (StaffAccessPages hands them on as they are, W-3531);
  *   2. map `useSubscription()`'s `isSuccess`/`isError` onto `subscriptionResolved`/
  *      `subscriptionErrored` without inverting or dropping either;
  *   3. resolve `planGateKey` from the current pathname for a staff role, and pass `null`
@@ -28,6 +28,7 @@ jest.mock("next/navigation", () => ({
 }));
 
 jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: mockUser }),
 }));
 

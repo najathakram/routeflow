@@ -56,7 +56,8 @@ describe("UserRowActions parity", () => {
 
   it("a tenant admin keeps Feature access when the stored token has expired", () => {
     renderCell({ user: row("op", "ACTIVE", "OPERATOR"), isAdmin: true });
-    expect(screen.getByRole("button", { name: "Feature access for op-name" })).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Feature access for op-name" });
+    expect(button).toHaveTextContent("Access");
   });
 
   it("a super admin with no business chosen sees no Feature access", () => {

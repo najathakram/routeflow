@@ -66,9 +66,9 @@ export function UserRowActions({
             title="Feature access"
             aria-label={`Feature access for ${user.username}`}
             onClick={() => setFeatureOpen(true)}
-            className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
+            className="flex items-center gap-1 rounded p-1.5 text-xs text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
           >
-            <SlidersHorizontal className="h-4 w-4" />
+            <SlidersHorizontal className="h-4 w-4" /> Access
           </button>
         )}
         {isAdmin && user.role === "TENANT_ADMIN" && (

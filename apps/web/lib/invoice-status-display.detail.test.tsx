@@ -111,7 +111,7 @@ describe("InvoiceStatusBadge (S-9, F4)", () => {
               : "?";
 
   const staffCases: [string, string, string][] = [
-    ["SENT", "info", "Sent"],
+    ["SENT", "info", "Issued"],
     ["VIEWED", "info", "Viewed"],
     ["PARTIAL", "warning", "Partial"],
     ["OVERDUE", "danger", "Overdue"],

@@ -61,6 +61,18 @@ export function rawPollers(files: string[], read: (f: string) => string): string
     .sort();
 }
 
+/**
+ * W-3450: the DB lane runs several databases on ONE server, and these two views show all of them. A query that
+ * is not bound to its own database, a known session, or a hashed lock key goes green on a neighbour's wait.
+ * (A subselect `WHERE l.pid = a.pid` leans on its outer query, which is checked itself.)
+ */
+export function unboundActivityQueries(src: string): string[] {
+  const queries = src.match(/(?:FROM|JOIN)\s+pg_(?:stat_activity|locks)\b[\s\S]*?(?=`|"\s*[,)])/g);
+  const bound =
+    /datname = current_database\(\)|= ANY\(pg_blocking_pids\(|\bpid = (?:ANY\()?\$|\bpid = pg_backend_pid\(\)|hashtext\(\$|WHERE l\.pid = a\.pid/;
+  return (queries ?? []).filter((q) => !bound.test(q));
+}
+
 describe("W-1003 blocked-wait inventory", () => {
   const files = collectTs(SRC_ROOT);
   const pollers = rawPollers(files, (f) => fs.readFileSync(f, "utf8"));
@@ -83,6 +95,27 @@ describe("W-1003 blocked-wait inventory", () => {
     const src = fs.readFileSync(HELPER, "utf8");
     expect(src).toMatch(RAW_POLL);
     expect(src).toMatch(/await clearStatSnapshot\(db\);\s*\n\s*const exclude/);
+  });
+
+  it("W-3450: every pg_stat_activity / pg_locks query looks only at its own database or session", () => {
+    const offenders = files
+      .filter((f) => f !== SELF && f !== HELPER)
+      .flatMap((f) => unboundActivityQueries(fs.readFileSync(f, "utf8")).map((q) => [rel(f), q]));
+    expect(offenders).toEqual([]);
+    expect(fs.readFileSync(HELPER, "utf8")).toContain("where = `a.datname = current_database()");
+    // The three queries this rule was written for, and the cure.
+    const planted = [
+      "`SELECT 1 FROM pg_locks WHERE NOT granted`",
+      "`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%\"User\"%'`",
+      "`SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE NOT l.granted`",
+      "`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()`",
+    ];
+    expect(planted.map((q) => unboundActivityQueries(q).length > 0)).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
   });
 
   it("the scanner flags a planted raw poll and ignores a helper user", () => {

@@ -1,7 +1,7 @@
 /**
  * Row 492 (SA-837): the invoice form's fixed bottom action bar wraps instead of overflowing, so
- * "Save and Send" is never clipped at phone width. Read-only: nothing is saved or sent. At 1440 / 768 /
- * 390 the bar has no horizontal overflow, every control (Preview, Download, Save as draft, Save and Send,
+ * "Save and issue" is never clipped at phone width. Read-only: nothing is saved or sent. At 1440 / 768 /
+ * 390 the bar has no horizontal overflow, every control (Preview, Download, Save as draft, Save and issue,
  * Cancel) is fully inside the viewport and is at least 44 px tall, and a hit-test at each control's
  * centre lands on the control itself (nothing sits over it). Scrolled to the bottom, the last form control
  * ends above the bar's top edge (the page pads itself from the measured bar height).
@@ -14,13 +14,13 @@ const VIEWPORTS = [
   { width: 390, height: 844 },
 ] as const;
 
-const CONTROLS = ["Preview", "Download", "Save as draft", "Save and Send", "Cancel"] as const;
+const CONTROLS = ["Preview", "Download", "Save as draft", "Save and issue", "Cancel"] as const;
 
 for (const vp of VIEWPORTS) {
   test.describe(`invoice action bar — ${vp.width}px`, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } });
 
-    test(`no overflow, Save and Send fully visible (${vp.width}px)`, async ({ page }) => {
+    test(`no overflow, Save and issue fully visible (${vp.width}px)`, async ({ page }) => {
       await page.goto("/invoices/new");
       await page
         .getByRole("button", { name: /fee or correction \(no products\)/i })
@@ -59,7 +59,7 @@ for (const vp of VIEWPORTS) {
       ).toBeGreaterThanOrEqual(0);
 
       for (const name of CONTROLS) {
-        const control = bar.getByRole("button", { name, exact: name !== "Save and Send" });
+        const control = bar.getByRole("button", { name, exact: name !== "Save and issue" });
         await expect(control, name).toBeVisible();
         const box = await control.boundingBox();
         expect(box, name).not.toBeNull();

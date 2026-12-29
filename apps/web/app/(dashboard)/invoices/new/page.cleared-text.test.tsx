@@ -114,7 +114,7 @@ describe("B1579: a cleared prefilled note or terms stays cleared on a new invoic
     const user = await open("charge");
     await user.clear(notesBox());
     await user.clear(termsBox());
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     await waitFor(() => expect(mockCreateBodies).toHaveLength(1));
     expect(mockCreateBodies[0].notes).toBe("");
     expect(mockCreateBodies[0].terms).toBe("");
@@ -134,7 +134,7 @@ describe("B1579: a cleared prefilled note or terms stays cleared on a new invoic
   it("control: the seeded default, kept, is sent as typed", async () => {
     mockSettings = DEFAULTS;
     const user = await open("charge");
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     await waitFor(() => expect(mockCreateBodies).toHaveLength(1));
     expect(mockCreateBodies[0].notes).toBe(DEFAULTS.invoiceNotes);
     expect(mockCreateBodies[0].terms).toBe(DEFAULTS.invoiceTerms);
@@ -154,7 +154,7 @@ describe("B1579: a cleared prefilled note or terms stays cleared on a new invoic
     const user = await open("charge");
     await user.type(notesBox(), "Call first");
     await user.clear(notesBox());
-    await user.click(screen.getByRole("button", { name: /save and send/i }));
+    await user.click(screen.getByRole("button", { name: /save and issue/i }));
     await waitFor(() => expect(mockCreateBodies).toHaveLength(1));
     expect(mockCreateBodies[0].notes).toBe("");
     expect(mockCreateBodies[0].terms).toBeUndefined();

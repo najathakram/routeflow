@@ -1,6 +1,7 @@
 import { BadgePercent, Handshake, MapPin, ShieldCheck, Store, Truck } from "lucide-react";
 import type { NavLayout, NavPreset } from "@routeflow/types";
 import { applyNavLayout } from "./nav-layout";
+import { navLeaves } from "./nav-index";
 import { driverNavItemVisible } from "@/lib/portal-routing";
 import { matchPlanGatedRoute, modeGatedVisible, planFlagVisible } from "@/lib/plan-gated-nav";
 import {
@@ -49,6 +50,8 @@ export type OperatorNavContext = {
   modes?: Readonly<Record<string, string>>;
   /** The business's saved sidebar layout (GET /settings); undefined while loading or when the read failed. */
   navLayout?: NavLayout;
+  /** W-3531: one of the two invoicing accesses: Invoices, Customers and Products are the whole menu. */
+  limited?: boolean;
 };
 
 /** The group that holds orders: `orders` in the classic grouping, `sales` in Sales / Purchasing / Finance (W-1500). */
@@ -197,7 +200,10 @@ function withInsights(entries: NavEntry[], insightsAccess: boolean): NavEntry[] 
 export function buildOperatorNav(ctx: OperatorNavContext): NavEntry[] {
   const base = buildBaseNav(ctx);
   const isStaff = ctx.role !== "CUSTOMER" && ctx.role !== "DRIVER";
-  return isStaff ? applyNavLayout(base, ctx.navLayout) : base;
+  // W-3531: Invoices is what a ready-made access is for, so it always stays.
+  return isStaff
+    ? applyNavLayout(base, ctx.navLayout, ctx.limited ? "/invoices" : undefined)
+    : base;
 }
 
 /**
@@ -209,7 +215,12 @@ export function buildOperatorNavIndex(ctx: OperatorNavContext): NavEntry[] {
   return buildBaseNav(ctx);
 }
 
+const LIMITED_NAV = ["/invoices", "/customers", "/products"].map((href) =>
+  navLeaves(OPERATOR_NAV).find((l) => l.href === href)!,
+);
+
 function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
+  if (ctx.limited) return LIMITED_NAV;
   const { role, counterEnabled, addonsLoading, hasSalesAgents, regulatedLoading } = ctx;
   const isStaff = role !== "CUSTOMER" && role !== "DRIVER";
   // CUSTOMER/DRIVER menus have neither a Dispatch nor a Sales agents entry and never take a preset. The Dispatch

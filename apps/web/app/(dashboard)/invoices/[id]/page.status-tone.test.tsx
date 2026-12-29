@@ -5,8 +5,8 @@ import InvoiceDetailPage from "./page";
 
 /**
  * W-1470 PR-2, S-9 / AC10: staff read the invoice detail's ribbon and header badge from the ONE shared tone table, so the
- * detail says what the list says (Sent is blue, Partial amber, Void grey). The word is the stored status: the detail page
- * has no tenant day, so a past-due Sent invoice still reads "Sent" here (Q2, a follow-up row). Harness as
+ * detail says what the list says (Issued is blue, Partial amber, Void grey). The word is the stored status: the detail page
+ * has no tenant day, so a past-due Sent invoice still reads "Issued" here (Q2, a follow-up row). Harness as
  * page.customer-role.test.tsx; a CUSTOMER keeps master's look (pinned there).
  */
 let mockInvoice: Record<string, unknown>;
@@ -85,7 +85,7 @@ const STAFF_RIBBON: Record<string, string> = {
 
 describe("S-9 the staff ribbon and header badge read the shared tone", () => {
   it.each([
-    ["SENT", "Sent", /bg-info-bg/],
+    ["SENT", "Issued", /bg-info-bg/],
     ["VIEWED", "Viewed", /bg-info-bg/],
     ["PARTIAL", "Partial", /bg-warning-bg/],
     ["PAID", "Paid", /bg-success-bg/],
@@ -109,7 +109,7 @@ describe("S-9 the staff ribbon and header badge read the shared tone", () => {
     },
   );
 
-  it("Sent is no longer teal and Void no longer red for staff (master's colours are gone)", () => {
+  it("Issued is no longer teal and Void no longer red for staff (master's colours are gone)", () => {
     seedSession("TENANT_ADMIN");
     mockInvoice = invoice({ status: "SENT", dueDate: "2099-10-01" });
     const first = renderWithProviders(<InvoiceDetailPage />);

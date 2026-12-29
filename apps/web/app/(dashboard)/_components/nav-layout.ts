@@ -40,11 +40,18 @@ function dropLeaves(nav: NavEntry[], drop: ReadonlySet<string>): NavEntry[] {
  * from where they were (a page is listed once), the top level is ordered by `order`, and a "Pinned" group goes first.
  * Each list is read on its own: one that is not a list of strings reads as empty.
  */
-export function applyNavLayout(nav: NavEntry[], layout: NavLayout | undefined): NavEntry[] {
+export function applyNavLayout(
+  nav: NavEntry[],
+  layout: NavLayout | undefined,
+  /** A page this viewer keeps even when the business hides it. */
+  keep?: string,
+): NavEntry[] {
   if (!layout || typeof layout !== "object") return nav;
   const pinnedIn = stringList(layout.pinned);
   const order = stringList(layout.order);
-  const hidden = new Set(stringList(layout.hidden).filter((h) => h !== NAV_LAYOUT_NEVER_HIDDEN));
+  const hidden = new Set(
+    stringList(layout.hidden).filter((h) => h !== NAV_LAYOUT_NEVER_HIDDEN && h !== keep),
+  );
   if (pinnedIn.length === 0 && order.length === 0 && hidden.size === 0) return nav;
 
   let rest = hidden.size > 0 ? dropLeaves(nav, hidden) : nav;

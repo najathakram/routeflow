@@ -133,7 +133,7 @@ describeDb("SA-733r3 N2 catch-up claim (real Postgres)", () => {
     for (let i = 0; i < 100 && !blocked; i++) {
       const q = await pool.query(
         `SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-          WHERE NOT l.granted AND a.query ILIKE '%FROM "Tenant"%FOR UPDATE%'`,
+          WHERE NOT l.granted AND a.datname = current_database() AND a.query ILIKE '%FROM "Tenant"%FOR UPDATE%'`,
       );
       blocked = q.rowCount! > 0;
       if (!blocked) await new Promise((r) => setTimeout(r, 25));

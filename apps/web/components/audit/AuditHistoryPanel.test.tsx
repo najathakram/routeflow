@@ -165,17 +165,17 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
 
   it("T37f show more: the next request carries the cursor and appends page 2 after page 1", async () => {
     mockGet
-      .mockResolvedValueOnce(page([entry({ id: "p1", label: "Invoice sent" })], "c1"))
+      .mockResolvedValueOnce(page([entry({ id: "p1", label: "Invoice issued" })], "c1"))
       .mockResolvedValueOnce(page([entry({ id: "p2", label: "Invoice created" })], null));
     renderPanel();
-    await screen.findByText("Invoice sent");
+    await screen.findByText("Invoice issued");
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await screen.findByText("Invoice created");
     expect(mockGet).toHaveBeenLastCalledWith("/audit/history", {
       params: { entityType: "invoice", entityId: "inv-1", cursor: "c1" },
     });
     const labels = screen.getAllByTestId("audit-history-label").map((n) => n.textContent);
-    expect(labels).toEqual(["Invoice sent", "Invoice created"]);
+    expect(labels).toEqual(["Invoice issued", "Invoice created"]);
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
@@ -198,7 +198,7 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     );
     renderPanel();
     expect(await screen.findByText("Total: $100.00 → $0.00")).toBeInTheDocument();
-    expect(screen.getByText("Status: Sent → Void")).toBeInTheDocument();
+    expect(screen.getByText("Status: Issued → Void")).toBeInTheDocument();
     expect(screen.queryByText(/passwordHash/i)).toBeNull();
     expect(screen.getByText("Payment recorded")).toBeInTheDocument();
     expect(screen.queryByText(/Amount:/)).toBeNull();

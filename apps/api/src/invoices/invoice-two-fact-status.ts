@@ -25,7 +25,7 @@ export const INVOICE_STATUS_TONE: Record<InvoiceStatus, InvoiceStatusTone> = {
 
 export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
   DRAFT: "Draft",
-  SENT: "Sent",
+  SENT: "Issued",
   VIEWED: "Viewed",
   PARTIAL: "Partial",
   PAID: "Paid",
@@ -33,6 +33,12 @@ export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
   VOID: "Void",
   WRITTEN_OFF: "Written off",
 };
+
+/** W-3600: the stored SENT means issued; it reads "Sent" only when an email really went out (`emailed`; null = not known). */
+export const invoiceStatusWord = (status: string, emailed: boolean | null | undefined): string =>
+  status === "SENT" && emailed === true
+    ? "Sent"
+    : ((INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status] ?? status);
 
 /** The tone for a status string; a status this build does not know yet is neutral. */
 export function invoiceStatusTone(status: string): InvoiceStatusTone {
@@ -50,6 +56,8 @@ export interface InvoiceTwoFactInput {
   dueDate: string | null | undefined;
   /** The tenant's "today", YYYY-MM-DD; null while unknown. */
   tenantDay: string | null | undefined;
+  /** Did an email of it go out? Staff reads only; null = the read does not say ("Issued"). */
+  emailed: boolean | null;
 }
 
 export type InvoiceTimeFact =
@@ -115,7 +123,7 @@ export function invoiceTwoFactView(input: InvoiceTwoFactInput): InvoiceTwoFactVi
     // reads Sent; with nothing owed it keeps its own state.
     else if (status === "PARTIAL" && balance >= total) state = "SENT";
   }
-  const stateLabel = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[state] ?? state;
+  const stateLabel = invoiceStatusWord(state, input.emailed);
 
   // Fact 2.
   let time: InvoiceTimeFact | null = null;

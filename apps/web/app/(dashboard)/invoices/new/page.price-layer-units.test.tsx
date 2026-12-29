@@ -9,7 +9,7 @@ import NewInvoicePage from "./page";
 
 /**
  * S19b slice C review fixes (SA-811a, SA-813): MUST-1 a unit pick is priced from the customer layer, MUST-2 Preview, Download,
- * Save and Send are held while prices are unconfirmed, plus the M1 incomplete-layer case. Harness copied from
+ * Save and issue are held while prices are unconfirmed, plus the M1 incomplete-layer case. Harness copied from
  * page.unit-picker.test.tsx. (Original header: VU-4a / B1218 (M, U, S, P): the box / piece / unit picker on /invoices/new. Expected money comes from
  * @routeflow/pricing only. Fixture: a Box of 24 @ 48.00 with a Case of 12 pcs @ 24.00 on the ladder; the Piece
  * is implicit. Box and Piece are PACK lines (prorated, no unitLabel); only the Case is a unit line.)
@@ -234,30 +234,30 @@ describe("S19b MUST-2 / M3: every outbound action is held while prices are uncon
     ["pending", () => new Promise(() => {})],
     ["failed", () => Promise.reject(new Error("boom"))],
   ])(
-    "%s layer: Preview, Download, Save as draft and Save and Send are all disabled",
+    "%s layer: Preview, Download, Save as draft and Save and issue are all disabled",
     async (_n, r) => {
       layerResponder = r as () => Promise<unknown>;
       await open(3);
       await waitFor(() => expect(btn(/save as draft/i)).toBeDisabled());
       expect(btn(/^preview$/i)).toBeDisabled();
       expect(btn(/download/i)).toBeDisabled();
-      expect(btn(/save and send/i)).toBeDisabled();
+      expect(btn(/save and issue/i)).toBeDisabled();
     },
   );
 
-  it("MUST-2: the preview's Send invoice is held when the layer read fails after the preview opened", async () => {
+  it("MUST-2: the preview's Issue invoice is held when the layer read fails after the preview opened", async () => {
     const { user, queryClient } = await open(3);
     await notChecking();
     await scan(user, BOXED);
     await user.click(btn(/^preview$/i));
-    const send = await screen.findByRole("button", { name: /send invoice/i });
+    const send = await screen.findByRole("button", { name: /issue invoice/i });
     expect(send).toBeEnabled();
     layerResponder = () => Promise.reject(new Error("boom"));
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: ["customers", "cust-1", "price-layer"] });
     });
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /send invoice/i })).toBeDisabled(),
+      expect(screen.getByRole("button", { name: /issue invoice/i })).toBeDisabled(),
     );
   });
 
@@ -270,7 +270,7 @@ describe("S19b MUST-2 / M3: every outbound action is held while prices are uncon
       await screen.findByText("This customer has too many prices to load here."),
     ).toBeInTheDocument();
     expect(btn(/save as draft/i)).toBeDisabled();
-    expect(btn(/save and send/i)).toBeDisabled();
+    expect(btn(/save and issue/i)).toBeDisabled();
   });
 });
 

@@ -53,7 +53,7 @@ describe("finance/payments/[id]: invoice status reads the server's isOverdue (W-
   it("isOverdue true shows Overdue even before the client's due date", () => {
     mockInvoice = { isOverdue: true, dueDate: "2999-01-01T00:00:00.000Z" };
     renderWithProviders(<PaymentDetailPage />);
-    expect(badge()).toHaveTextContent(/Sent · Overdue/);
+    expect(badge()).toHaveTextContent(/Issued · Overdue/);
   });
 
   it("isOverdue false shows no Overdue even after the client's due date", () => {
@@ -65,6 +65,6 @@ describe("finance/payments/[id]: invoice status reads the server's isOverdue (W-
   it("a read without isOverdue keeps the stored word", () => {
     mockInvoice = { dueDate: "2020-01-01T00:00:00.000Z" };
     renderWithProviders(<PaymentDetailPage />);
-    expect(badge()).toHaveTextContent("Sent");
+    expect(badge()).toHaveTextContent("Issued");
   });
 });

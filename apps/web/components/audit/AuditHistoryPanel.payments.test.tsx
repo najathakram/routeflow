@@ -57,8 +57,8 @@ describe("History lines (W-2963)", () => {
     const change = { before: { status: "DRAFT" }, after: { status: "SENT" } };
     show({ action: "invoice.marked-sent", ...change });
     expect(screen.getByText("Status: Draft → Issued")).toBeInTheDocument();
-    show({ action: "invoice.reopened", ...change });
-    expect(screen.getByText("Status: Draft → Sent")).toBeInTheDocument();
+    show({ action: "invoice.reopened", ...change }); // every status line; only the email's own line says Sent
+    expect(screen.getAllByText("Status: Draft → Issued")).toHaveLength(2);
   });
 
   it("W-3148: a moved invoice date and its due date read old to new", () => {

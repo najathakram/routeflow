@@ -318,6 +318,11 @@ export function createSaleKeyHolder(mint: () => string = mintSaleKey) {
     unknown(): UnknownSale | null {
       return unknown;
     },
+    /** The clerk came back to a sale that was left unknown: its own key and lock again. */
+    resume(key: string, was: UnknownSale): void {
+      held = { key, fingerprint: "" };
+      unknown = was;
+    },
     startNew(): void {
       held = null;
       unknown = null;

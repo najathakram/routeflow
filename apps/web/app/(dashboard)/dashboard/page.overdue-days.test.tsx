@@ -103,6 +103,6 @@ afterEach(() => jest.useRealTimers());
 
 it("BF-5: due the 10th, 8 pm on the 11th in Chicago reads Overdue by 1 day", async () => {
   renderWithProviders(<DashboardPage />);
-  expect(await screen.findByText("Sent · Overdue by 1 day")).toBeInTheDocument();
+  expect(await screen.findByText("Issued · Overdue by 1 day")).toBeInTheDocument();
   expect(screen.queryByText(/Overdue by 2 days/)).toBeNull();
 });

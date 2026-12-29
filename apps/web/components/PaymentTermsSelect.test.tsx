@@ -157,9 +157,9 @@ describe("R-345 F6: a create or edit form holds submit while the custom box show
     expect(src).toContain(hold);
   });
 
-  it("R-345d N6: every invoices/new save button (Download, Save as draft, Save and send) is held by saveBlocked", () => {
+  it("R-345d N6: every invoices/new save button (Download, Save as draft, Save and issue) is held by saveBlocked", () => {
     const src = fs.readFileSync(path.join(APP, "invoices/new/page.tsx"), "utf8");
-    for (const label of ["Download", "Save as draft", "Save and send"]) {
+    for (const label of ["Download", "Save as draft", "Save and issue"]) {
       const end = src.indexOf(`\n                  ${label}\n`);
       expect({ label, found: end > 0 }).toEqual({ label, found: true });
       const button = src.slice(src.lastIndexOf("<WriteButton", end), end);

@@ -259,6 +259,8 @@ export interface Invoice extends Pick<
   overpaidBy?: number | null;
   /** #2088: the tracked email state ("emailed, modified since" ...) and the pre-delivery lock; staff reads only. */
   sendState?: InvoiceSendState;
+  /** W-3600: an email of it really went out (staff list read); the detail says it through `sendState`. */
+  emailed?: boolean | null;
   sendLocked?: InvoiceSendLock | null;
   /** IF-2.13: the server's edit decision for the viewing staff user (never derived here), the switch, and the money-edit count. */
   editAction?: InvoiceEditAction | null;
@@ -343,6 +345,8 @@ export interface Invoice extends Pick<
     /** True for a counter (till) sale. Lets the invoice page leave out terms / due date on a sale paid at the till. */
     counterSale?: boolean | null;
   };
+  /** W-3531: a person with an invoicing access may change this draft (his own). Only his answers carry it. */
+  editableByMe?: boolean;
   /** The server's default PDF stage (detail endpoint): a shipment invoice is "final" before delivery. */
   pdfVariant?: InvoicePdfVariant;
   recurringInvoiceId?: string;
@@ -831,8 +835,8 @@ export function useSendInvoiceReminder() {
   return useMutation<SendInvoiceEmailResult, Error, { id: string; email?: string }>({
     mutationFn: ({ id, email }) =>
       apiClient.post(`/invoices/${id}/send-reminder`, { email }).then((r) => r.data),
-    // W-1493: the server logs the reminder as a contact, so an open Follow up list re-reads.
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
+    // W-3600 / W-1493: the server records the email and a contact, so the invoice and Follow up re-read.
+    onSuccess: (_, { id }) => invalidateInvoiceMoney(qc, id),
   });
 }
 
@@ -1053,12 +1057,12 @@ export function useRecordInvoicePayment() {
       ),
     // SA-750r3: the invoice page answers a closed-day refusal with its own fixed copy (dayClosedCopy): no second toast.
     // Row 498: and a duplicate-reference refusal with its own "Record anyway" toast.
-    // W-2858: the page also says a 400's own sentence (paying more than is owed), so one toast.
+    // W-2858: the page also says a 400's own sentence (paying more than is owed), W-3531: and a 403's, so one toast.
     meta: {
       localErrorToast: (err: unknown) =>
         open.current &&
         (isRecordPaymentLocalRefusal(err) ||
-          (err as { response?: { status?: number } }).response?.status === 400),
+          [400, 403].includes((err as { response?: { status?: number } }).response?.status ?? 0)),
     },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);

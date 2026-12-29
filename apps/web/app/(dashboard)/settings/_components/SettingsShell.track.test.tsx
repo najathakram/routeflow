@@ -1,6 +1,7 @@
 import * as React from "react";
 import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
+import { StaffAccessValue } from "@/lib/staff-access";
 import { SettingsShell } from "./SettingsShell";
 
 /**
@@ -68,5 +69,17 @@ describe("settings rail track (row 468)", () => {
     mockRole = "CUSTOMER";
     const { container } = renderWithProviders(tree());
     expect(track(container)).toBeNull();
+  });
+
+  it("W-3531: a ready-made access gets no menu of closed pages, only the screen", () => {
+    mockXl = true;
+    mockRole = "OPERATOR";
+    const { container } = renderWithProviders(
+      <StaffAccessValue value={{ limited: true, mayRecordPayments: true }}>
+        {tree()}
+      </StaffAccessValue>,
+    );
+    expect(track(container)).toBeNull();
+    expect(screen.getByText("pane")).toBeInTheDocument();
   });
 });

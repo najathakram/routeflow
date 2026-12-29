@@ -17,6 +17,7 @@ import {
  */
 const TODAY = "2026-11-30";
 const base: InvoiceTwoFactInput = {
+  emailed: true,
   status: "SENT",
   total: 100,
   balanceDue: 100,
@@ -138,7 +139,7 @@ describe("fact 1: the payment state (SA-1554 rule 2)", () => {
 
   it("the state word is the shared staff word", () => {
     for (const status of INVOICE_STATUS_VALUES) {
-      const v = view({ status, balanceDue: 100, dueDate: null });
+      const v = view({ status, balanceDue: 100, dueDate: null, emailed: false });
       expect({ status, word: v.stateLabel }).toEqual({
         status,
         word: INVOICE_STATUS_LABEL[v.state as keyof typeof INVOICE_STATUS_LABEL],

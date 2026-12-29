@@ -282,6 +282,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
         const view = invoiceStatusView(inv.status, inv.dueDate, {
           isOverdue: (inv as { isOverdue?: boolean }).isOverdue,
           tenantDay,
+          emailed: inv.emailed,
         });
         return {
           id: inv.id,

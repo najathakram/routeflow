@@ -43,6 +43,7 @@ import { CustomerFormModal } from "./_components/CustomerFormModal";
 import { CUSTOMER_COLUMNS } from "./customer-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
+import { useStaffAccess } from "@/lib/staff-access";
 import {
   useCustomers,
   useUpdateCustomerStatus,
@@ -235,17 +236,19 @@ export default function CustomersPage() {
     removed: false,
   });
   const statusFilter = urlFilters.status;
-  const regulatedFilter = urlFilters.regulated;
+  // W-3531: a ready-made access looks a customer up and adds one: no licence, route or removed list, no changes.
+  const { limited } = useStaffAccess();
+  const regulatedFilter = !limited && urlFilters.regulated;
   // REG-B156: URL-synced like status/regulated, and sent to the server (see
   // customersQueryParams) instead of filtering client-side over one page.
   // Fleet-off: there are no routes to be unassigned from, so the filter (and ?unassigned=1) is inert.
-  const { fleet } = useFleetAccess();
+  const fleet = useFleetAccess().fleet && !limited;
   const unassignedFilter = fleet && urlFilters.unassigned;
   React.useEffect(() => {
     if (!fleet && urlFilters.unassigned) setUrlFilter("unassigned", false);
   }, [fleet, urlFilters.unassigned, setUrlFilter]);
   // REG-B170: an explicit trash view — never mixed with live customers.
-  const removedFilter = urlFilters.removed;
+  const removedFilter = !limited && urlFilters.removed;
   const [typeFilter, setTypeFilter] = React.useState("");
   const [tagFilter, setTagFilter] = React.useState("");
   // Seed the tag filter from ?tag= (bell notification deep-links, e.g. the
@@ -366,7 +369,7 @@ export default function CustomersPage() {
   const [linkedStatement] = React.useState(() => searchParams.get("statement"));
   useClampPage(setPage, page, meta?.totalPages);
 
-  const { data: assignments } = useCustomerRouteAssignments();
+  const { data: assignments } = useCustomerRouteAssignments({ enabled: !limited });
   const { data: tags } = useCustomerTags();
   const exportCustomers = useExportCustomers();
   const mergeCustomers = useMergeCustomers();
@@ -377,7 +380,9 @@ export default function CustomersPage() {
   const restoreCustomer = useRestoreCustomer();
 
   // ── Pending portal approvals ──────────────────────────────────────────────
-  const { data: pendingApprovals = [] } = usePendingPortalApprovals();
+  const { data: pendingApprovals = [] } = usePendingPortalApprovals({
+    enabled: !limited,
+  });
   const approveFromList = useApprovePortalRequest();
   const [approvalsExpanded, setApprovalsExpanded] = React.useState(true);
 
@@ -1009,45 +1014,51 @@ export default function CustomersPage() {
                 Import
               </Button>
             )}
-            <Button
-              variant="secondary"
-              leftIcon={<Download className="h-4 w-4" />}
-              onClick={() => exportCustomers.mutate(exportParams)}
-              loading={exportCustomers.isPending}
-              className="hidden md:inline-flex"
-            >
-              Export
-            </Button>
-            {!removedFilter && (
-              <Button
-                variant="secondary"
-                leftIcon={
-                  selectMode ? <X className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />
-                }
-                onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
-                className="hidden md:inline-flex"
-              >
-                {selectMode ? "Cancel" : "Select"}
-              </Button>
+            {!limited && (
+              <>
+                <Button
+                  variant="secondary"
+                  leftIcon={<Download className="h-4 w-4" />}
+                  onClick={() => exportCustomers.mutate(exportParams)}
+                  loading={exportCustomers.isPending}
+                  className="hidden md:inline-flex"
+                >
+                  Export
+                </Button>
+                {!removedFilter && (
+                  <Button
+                    variant="secondary"
+                    leftIcon={
+                      selectMode ? <X className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />
+                    }
+                    onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                    className="hidden md:inline-flex"
+                  >
+                    {selectMode ? "Cancel" : "Select"}
+                  </Button>
+                )}
+                <CustomersMoreMenu
+                  items={[
+                    ...(canImport
+                      ? [{ label: "Import", onSelect: () => setIsImportOpen(true) }]
+                      : []),
+                    {
+                      label: "Export",
+                      onSelect: () => exportCustomers.mutate(exportParams),
+                      disabled: exportCustomers.isPending,
+                    },
+                    ...(!removedFilter
+                      ? [
+                          {
+                            label: selectMode ? "Cancel" : "Select",
+                            onSelect: () => (selectMode ? exitSelectMode() : setSelectMode(true)),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+              </>
             )}
-            <CustomersMoreMenu
-              items={[
-                ...(canImport ? [{ label: "Import", onSelect: () => setIsImportOpen(true) }] : []),
-                {
-                  label: "Export",
-                  onSelect: () => exportCustomers.mutate(exportParams),
-                  disabled: exportCustomers.isPending,
-                },
-                ...(!removedFilter
-                  ? [
-                      {
-                        label: selectMode ? "Cancel" : "Select",
-                        onSelect: () => (selectMode ? exitSelectMode() : setSelectMode(true)),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
             <WriteButton className="min-h-[44px] md:min-h-0" onClick={() => setIsAddOpen(true)}>
               New customer
             </WriteButton>
@@ -1220,19 +1231,21 @@ export default function CustomersPage() {
 
             {/* Regulated filter chip — customers holding at least one authorization against a
                 license-requiring tracked category (API side: WP15) */}
-            <button
-              title="Customers who sell regulated items such as tobacco"
-              onClick={() => setUrlFilter("regulated", !regulatedFilter)}
-              className={cn(
-                "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors md:h-7",
-                regulatedFilter
-                  ? "border-navy bg-navy text-white"
-                  : "border-surface-border bg-white text-navy hover:bg-surface-raised",
-              )}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Regulated
-            </button>
+            {!limited && (
+              <button
+                title="Customers who sell regulated items such as tobacco"
+                onClick={() => setUrlFilter("regulated", !regulatedFilter)}
+                className={cn(
+                  "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors md:h-7",
+                  regulatedFilter
+                    ? "border-navy bg-navy text-white"
+                    : "border-surface-border bg-white text-navy hover:bg-surface-raised",
+                )}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Regulated
+              </button>
+            )}
 
             {/* Unassigned only toggle chip (fleet accounts only) */}
             {fleet && (
@@ -1261,19 +1274,21 @@ export default function CustomersPage() {
             )}
 
             {/* REG-B170: removed (soft-deleted) customers trash view */}
-            <button
-              title="Show removed customers instead of the live list"
-              onClick={() => setUrlFilter("removed", !removedFilter)}
-              className={cn(
-                "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors max-md:order-first md:h-7 md:order-2",
-                removedFilter
-                  ? "border-danger bg-danger-bg text-danger"
-                  : "border-surface-border bg-white text-navy hover:bg-surface-raised",
-              )}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Show removed
-            </button>
+            {!limited && (
+              <button
+                title="Show removed customers instead of the live list"
+                onClick={() => setUrlFilter("removed", !removedFilter)}
+                className={cn(
+                  "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors max-md:order-first md:h-7 md:order-2",
+                  removedFilter
+                    ? "border-danger bg-danger-bg text-danger"
+                    : "border-surface-border bg-white text-navy hover:bg-surface-raised",
+                )}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Show removed
+              </button>
+            )}
           </div>
 
           {/* Type + Tag filters, and the phone sort control */}
@@ -1404,7 +1419,7 @@ export default function CustomersPage() {
                       ) : undefined
                     }
                     actions={
-                      c.deletedAt ? (
+                      limited ? undefined : c.deletedAt ? (
                         <button
                           type="button"
                           aria-label={`Restore ${name}`}
@@ -1479,7 +1494,10 @@ export default function CustomersPage() {
               className="border-0 rounded-none overflow-x-auto"
               data={visibleCustomers}
               columns={columns}
-              columnVisibility={Object.fromEntries(CUSTOMER_COLUMNS.map((c) => [c.id, show(c.id)]))}
+              columnVisibility={{
+                ...Object.fromEntries(CUSTOMER_COLUMNS.map((c) => [c.id, show(c.id)])),
+                actions: !limited, // the name and the row open the customer
+              }}
               // F023: the server sorts; without these the th click also client-sorts the page and the two disagree
               sorting={sortBy ? [{ id: sortBy, desc: sortDir === "desc" }] : []}
               manualSorting

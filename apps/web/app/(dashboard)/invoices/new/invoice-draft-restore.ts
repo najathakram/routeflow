@@ -1,3 +1,4 @@
+import * as React from "react";
 import {
   costPerSellingUnit,
   customerLinePrice,
@@ -8,8 +9,10 @@ import {
   type CustomerLayerUnit,
 } from "@routeflow/pricing";
 import type { ProductUnitLevel } from "@routeflow/types";
+import { useStaffAccess } from "@/lib/staff-access";
 import { buildUnitOptions } from "@/lib/unit-options";
 import type { InvoiceDraftLine, InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
+import { addDaysIso, getDaysForTerms } from "@/lib/invoice-terms";
 import { catalogPricing } from "./invoice-catalog-price";
 
 /**
@@ -31,6 +34,33 @@ export interface RestoreCheck {
   unitsDropped: number;
   /** Catalog lines whose price could not be re-checked (a read failed): kept as stored, not counted as updated. */
   pricesUnchecked: number;
+}
+
+/** W-3531: a ready-made access sells from today on and without an adjustment, whatever its draft was saved with. */
+export function soldFromToday(s: InvoiceDraftSnapshot, today: string): InvoiceDraftSnapshot {
+  const days = getDaysForTerms(s.terms);
+  return {
+    ...s,
+    issueDate: today,
+    dueDate: s.dueDateEdited || days === null ? s.dueDate : addDaysIso(today, days),
+    deliveredOn: s.deliveredOn < today ? "" : s.deliveredOn,
+    adjustment: 0,
+  };
+}
+
+/** The same for the open form, when the limit arrives or the business's day turns: no day before today. */
+export function useSoldFromToday(
+  today: string | undefined,
+  setSaleDay: (day: string) => void,
+  setDeliveredOn: (next: (day: string) => string) => void,
+) {
+  const { limited } = useStaffAccess();
+  React.useEffect(() => {
+    if (!limited || !today) return;
+    setSaleDay(today);
+    setDeliveredOn((day) => (day && day < today ? today : day));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per day, not on every keystroke
+  }, [limited, today]);
 }
 
 type Get = (url: string) => Promise<{ data?: unknown }>;

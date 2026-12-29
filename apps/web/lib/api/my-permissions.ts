@@ -73,19 +73,23 @@ export function usePriceGridEditAllowed(): boolean {
 }
 
 /** A till call the server refused because the account's admin has not turned selling on (403 PERMISSION_DENIED). */
-export function isPermissionDenied(err: unknown): boolean {
+export function isPermissionDenied(
+  err: unknown,
+  code: string = API_ERROR_CODES.PERMISSION_DENIED,
+): boolean {
   return (
     (err as { response?: { data?: { code?: unknown } } } | null | undefined)?.response?.data
-      ?.code === API_ERROR_CODES.PERMISSION_DENIED
+      ?.code === code
   );
 }
 
 /**
  * Mount on a screen whose calls the permission can refuse (the Counter). A query or mutation that fails with
  * PERMISSION_DENIED re-reads `["me","permissions"]`, so the gate flips and the screen shows its no-access panel
- * instead of an error toast. The permissions read itself is ignored (it cannot loop).
+ * instead of an error toast. The permissions read itself is ignored (it cannot loop). The dashboard mounts it for
+ * ACCESS_NOT_INCLUDED (W-3531).
  */
-export function usePermissionDeniedWatcher(): void {
+export function usePermissionDeniedWatcher(code?: string): void {
   const qc = useQueryClient();
   React.useEffect(() => {
     const refresh = () => void qc.invalidateQueries({ queryKey: MY_PERMISSIONS_KEY });
@@ -94,7 +98,7 @@ export function usePermissionDeniedWatcher(): void {
         event.type === "updated" &&
         event.action.type === "error" &&
         event.query.queryKey[0] !== MY_PERMISSIONS_KEY[0] &&
-        isPermissionDenied(event.action.error)
+        isPermissionDenied(event.action.error, code)
       )
         refresh();
     });
@@ -102,7 +106,7 @@ export function usePermissionDeniedWatcher(): void {
       if (
         event.type === "updated" &&
         event.action.type === "error" &&
-        isPermissionDenied(event.action.error)
+        isPermissionDenied(event.action.error, code)
       )
         refresh();
     });
@@ -110,7 +114,7 @@ export function usePermissionDeniedWatcher(): void {
       offQueries();
       offMutations();
     };
-  }, [qc]);
+  }, [qc, code]);
 }
 
 /**

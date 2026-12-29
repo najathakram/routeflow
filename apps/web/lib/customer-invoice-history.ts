@@ -123,6 +123,7 @@ export function historyCsvRows(
       | "creditApplied"
       | "advanceApplied"
       | "isOverdue"
+      | "emailed"
     >
   >,
   tenantDay: string | undefined,
@@ -140,7 +141,11 @@ export function historyCsvRows(
       money(inv.balanceDue),
       daysOverdue ? daysOverdue : "", // as the table: no count shows a dash, never 0
       // R-581: the word the table shows (the one staff status rule), never the raw status.
-      invoiceStatusView(inv.status, inv.dueDate, { isOverdue: inv.isOverdue, tenantDay }).label,
+      invoiceStatusView(inv.status, inv.dueDate, {
+        isOverdue: inv.isOverdue,
+        tenantDay,
+        emailed: inv.emailed,
+      }).label,
     ];
   });
 }

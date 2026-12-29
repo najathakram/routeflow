@@ -3,7 +3,7 @@
  * already sent back into a draft. The numbers are the order read's `editRevertsSentInvoices` (the edit's own revert set,
  * computed by the server); nothing here re-derives which invoices revert. Pure, so the page and its test cannot drift.
  */
-export const EDIT_REVERTS_SENT_TITLE = "Invoice already sent";
+export const EDIT_REVERTS_SENT_TITLE = "Invoice already issued";
 export const EDIT_REVERTS_SENT_CONFIRM = "Edit anyway";
 
 export function editRevertsSentCopy(numbers: readonly string[] | null | undefined): string | null {
@@ -11,13 +11,13 @@ export function editRevertsSentCopy(numbers: readonly string[] | null | undefine
   if (list.length === 0) return null;
   if (list.length === 1) {
     return (
-      `Invoice ${list[0]} was already sent. This edit turns it back into a draft. ` +
-      "It is sent again when the order is handed over or delivered."
+      `Invoice ${list[0]} was already issued. This edit turns it back into a draft. ` +
+      "It is issued again when the order is handed over or delivered."
     );
   }
   const names = `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
   return (
-    `Invoices ${names} were already sent. This edit turns them back into drafts. ` +
-    "They are sent again when the order is handed over or delivered."
+    `Invoices ${names} were already issued. This edit turns them back into drafts. ` +
+    "They are issued again when the order is handed over or delivered."
   );
 }

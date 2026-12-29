@@ -6,7 +6,9 @@ import { useAuth } from "@/lib/auth-context";
 import { useSubscription } from "@/lib/api/billing";
 import { useRoutesAccess, useDeliveryAccess } from "@/lib/api/addons";
 import { matchPlanGatedRoute } from "@/lib/plan-gated-nav";
+import { useStaffAccess } from "@/lib/staff-access";
 import { PlanGateBoundary } from "./PlanGateBoundary";
+import { StaffAccessPages } from "../staff-access/StaffAccessPages";
 
 /**
  * Moved out of `(dashboard)/layout.tsx` (B449 fix-round finding 1/5): a named export
@@ -117,9 +119,10 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
     enabled: isStaffRole,
   });
 
+  const { limited } = useStaffAccess();
   React.useEffect(() => {
     const role = user?.role;
-    if (!role) return;
+    if (!role || limited) return;
     let allowed: string[] | null = null;
     if (role === "CUSTOMER") allowed = CUSTOMER_ALLOWED;
     if (role === "DRIVER") allowed = DRIVER_ALLOWED;
@@ -153,6 +156,7 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
     }
   }, [
     user?.role,
+    limited,
     pathname,
     router,
     routesAccess,
@@ -165,7 +169,7 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
   // current plan doesn't grant renders the locked panel in place of the page — never
   // a redirect (unlike the addon-gated prefixes above), so the URL stays intact and
   // "See plans" is one click away.
-  const planGateKey = isStaffRole ? matchPlanGatedRoute(pathname) : null;
+  const planGateKey = isStaffRole && !limited ? matchPlanGatedRoute(pathname) : null;
 
   return (
     <PlanGateBoundary
@@ -175,7 +179,8 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
       subscriptionResolved={subscriptionResolved}
       subscriptionErrored={subscriptionErrored}
     >
-      {children}
+      {/* W-3531: one tree for everyone, so a page keeps its typed text when an access becomes known */}
+      <StaffAccessPages limited={limited}>{children}</StaffAccessPages>
     </PlanGateBoundary>
   );
 }

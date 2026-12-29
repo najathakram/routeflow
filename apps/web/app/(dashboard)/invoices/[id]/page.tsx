@@ -116,7 +116,11 @@ import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { EditPaymentModal } from "./_components/EditPaymentModal";
 import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components/VoidReasonModals";
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
-import { type PaymentFormState } from "./_components/payment-form";
+import {
+  closeOnFoundPayment,
+  paymentFieldsOf,
+  type PaymentFormState,
+} from "./_components/payment-form";
 import { FailedReloadNotice } from "./FailedReloadNotice";
 import { RecordPaymentModal } from "./_components/RecordPaymentModal";
 import { KeepAsCreditPayment } from "./_components/KeepAsCreditPayment";
@@ -145,7 +149,6 @@ import {
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { TenantLogo } from "@/components/TenantLogo";
-import { checkFieldsOf } from "@/components/PaymentMethodPicker";
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -169,6 +172,7 @@ import { MirrorDelivery } from "./_components/MirrorDelivery";
 import { NoEmailModal, type SendBlocked } from "./_components/NoEmailModal";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
+import { IssueInvoiceAction, canIssueDraft, useFocusAfterIssue } from "./IssueInvoiceAction";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { DraftPaymentBadge } from "./DraftPaymentBadge";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
@@ -180,19 +184,17 @@ import {
   writtenOffGrowAsk,
   writtenOffLockedCopy,
 } from "@/lib/written-off-locked";
-import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
-import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
+import { ReadOnlyHint, useReadOnlyGate } from "@/lib/read-only-gate";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { GiveCreditAction } from "./GiveCreditAction";
 import { ChangeCustomerAction } from "@/components/invoices/ChangeCustomerDialog";
 import {
-  PAYMENT_PHOTO_LATER_COPY,
-  finishFoundPayment,
   forgetPaymentProof,
   paymentKeyRefusalCopy,
   rememberPaymentProof,
@@ -200,7 +202,6 @@ import {
   usePaymentSubmitKey,
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
-import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
@@ -567,24 +568,17 @@ export default function InvoiceDetailPage() {
   // selected proof photo to the found payment (the same upload the 2xx path runs).
   const paymentStatus = usePaymentStatusCheck(
     paymentKey,
-    async (payment) => {
-      const photo = await finishFoundPayment<File>(keyScope, payment, (paymentId, file) =>
-        uploadPaymentImage.mutateAsync({ paymentId, file }),
-      );
-      setIsPaymentOpen(false);
-      toast(
-        photo === "later"
-          ? { title: PAYMENT_PHOTO_LATER_COPY, variant: "info" }
-          : { title: PAYMENT_STATUS_COPY.recorded, variant: "success" },
-      );
-      if (photo === "failed") {
-        toast({
+    (payment) =>
+      closeOnFoundPayment(keyScope, payment, {
+        upload: (paymentId, file) => uploadPaymentImage.mutateAsync({ paymentId, file }),
+        close: () => setIsPaymentOpen(false),
+        toast,
+        photoFailed: {
           title: "Payment saved, image upload failed",
           description: "You can attach it later from Payment History.",
           variant: "error",
-        });
-      }
-    },
+        },
+      }),
     isPaymentOpen,
   );
   // Payment row whose "Remove credit" was clicked — confirm before un-applying.
@@ -621,16 +615,7 @@ export default function InvoiceDetailPage() {
   // Floating "View order" preview popup.
   const [orderPreviewOpen, setOrderPreviewOpen] = React.useState(false);
 
-  // W-3600: "Issue invoice" leaves the bar once issued; focus goes to its next action, Record payment first.
-  const wasDraft = React.useRef(false);
-  React.useEffect(() => {
-    const draft = invoice?.status === "DRAFT";
-    if (wasDraft.current && !draft && document.activeElement === document.body)
-      document
-        .querySelector<HTMLElement>('[data-testid="invoice-action-bar"] button:not([disabled])')
-        ?.focus();
-    wasDraft.current = draft;
-  });
+  useFocusAfterIssue(invoice?.status);
 
   React.useEffect(() => {
     // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
@@ -1004,13 +989,8 @@ export default function InvoiceDetailPage() {
     recordPayment.mutate(
       {
         id: invoice.id,
-        method: data.method,
+        ...paymentFieldsOf(data),
         amount: parseFloat(data.amount),
-        paidAt: data.paidAt || undefined,
-        settledAt: data.settledAt || undefined,
-        ...checkFieldsOf(data.check),
-        reference: data.method === "CHECK" ? undefined : data.reference.trim() || undefined,
-        notes: data.notes.trim() || undefined,
         submitKey: paymentKey,
         ...(recordAnyway ? { recordAnyway: true } : {}),
       },
@@ -1049,6 +1029,7 @@ export default function InvoiceDetailPage() {
             description:
               paymentKeyRefusalCopy(err) ??
               dayClosedCopy(err) ??
+              codedToastCopy(err) ??
               err?.response?.data?.message ??
               "Please try again.",
             variant: "error",
@@ -1308,9 +1289,7 @@ export default function InvoiceDetailPage() {
   const showAdjust =
     status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
-  // W-3600: issue without emailing; a draft sale has its own button, a waiting draft can't be issued yet
-  const canIssue =
-    status === "DRAFT" && !isPendingMirror && !invoice.sendLocked && !saleUi.issuable;
+  const canIssue = canIssueDraft(invoice, saleUi);
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
   const reloadNotice = <FailedReloadNotice query={query} />;
@@ -1353,7 +1332,8 @@ export default function InvoiceDetailPage() {
             {!invoiceFirst && (invoice as any).orderNumber
               ? ` · from ${(invoice as any).orderNumber}`
               : ""}{" "}
-            · issued {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
+            · {isStaff ? "dated" : "issued"}{" "}
+            {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
             {invoice.dueDate && showTerms ? ` · due ${fmtCalendarDate(invoice.dueDate)}` : ""}
           </p>
           {/* Row 342: where and by whom the linked order was handed over (staff reads only) */}
@@ -1414,20 +1394,14 @@ export default function InvoiceDetailPage() {
               />
             </OtherAction>
             {canIssue && (
-              <>
-                <WriteButton
-                  size="sm"
-                  loading={sendInvoice.isPending}
-                  disabled={sendInvoiceEmail.isPending}
-                  onClick={() => {
-                    shownAtSend.current = invoice;
-                    handleMarkAsSent();
-                  }}
-                >
-                  Issue invoice
-                </WriteButton>
-                <ReadOnlyHint />
-              </>
+              <IssueInvoiceAction
+                loading={sendInvoice.isPending}
+                disabled={sendInvoiceEmail.isPending}
+                onClick={() => {
+                  shownAtSend.current = invoice;
+                  handleMarkAsSent();
+                }}
+              />
             )}
             {/* #2088: Issue and email / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
             {!saleUi.issuable &&

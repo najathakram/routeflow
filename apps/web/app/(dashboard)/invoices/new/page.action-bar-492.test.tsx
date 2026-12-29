@@ -5,7 +5,7 @@ import NewInvoicePage from "./page";
 
 /**
  * Row 492 — the invoice form's fixed bottom action bar overflowed at 390 px and clipped
- * "Save and Send". jsdom has no layout, so this pins the contract that keeps every control
+ * "Save and issue". jsdom has no layout, so this pins the contract that keeps every control
  * reachable: the bar wraps, nothing is removed, and each action is a 44 px target.
  */
 
@@ -93,7 +93,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
 }));
 
-const CONTROLS = [/^preview$/i, /^download$/i, /^save as draft$/i, /save and send/i, /^cancel$/i];
+const CONTROLS = [/^preview$/i, /^download$/i, /^save as draft$/i, /save and issue/i, /^cancel$/i];
 
 describe("row 492 — invoice action bar at phone width", () => {
   async function bar() {
@@ -114,9 +114,9 @@ describe("row 492 — invoice action bar at phone width", () => {
     }
   });
 
-  it("gives Save as draft and Save and Send 44 px targets", async () => {
+  it("gives Save as draft and Save and issue 44 px targets", async () => {
     await bar();
-    for (const name of [/^save as draft$/i, /save and send/i, /^preview$/i, /^download$/i]) {
+    for (const name of [/^save as draft$/i, /save and issue/i, /^preview$/i, /^download$/i]) {
       expect(screen.getByRole("button", { name }).className).toMatch(/min-h-\[?(11|44px)\]?/);
     }
     expect(screen.getByRole("button", { name: /^cancel$/i }).className).toMatch(

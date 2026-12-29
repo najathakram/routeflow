@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authorizations";
+import { useStaffAccess } from "@/lib/staff-access";
 import { LicenseGuardModal } from "../../../orders/_components/LicenseGuardModal";
 
 /**
@@ -18,6 +19,7 @@ export function useInvoiceLicenseGuard(
   customer: { id: string; businessName?: string } | null | undefined,
   onRemoveLines?: (categoryIds: string[]) => void,
 ) {
+  const { limited } = useStaffAccess(); // W-3531: licences are the admin's; the server's sentence shows
   const [state, setState] = React.useState<{
     blocked: BlockedCategory[];
     orderId?: string;
@@ -27,7 +29,7 @@ export function useInvoiceLicenseGuard(
   /** True when `err` is the license refusal and the modal is now open; the caller then shows no toast. */
   const handle = (err: unknown, retry: () => void, orderId?: string): boolean => {
     const blocked = parseRegulatedAuthError(err);
-    if (!blocked?.length || !customer) return false;
+    if (!blocked?.length || !customer || limited) return false;
     setState({ blocked, orderId, retry });
     return true;
   };

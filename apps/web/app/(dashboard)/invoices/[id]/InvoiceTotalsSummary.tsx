@@ -18,7 +18,11 @@ export interface InvoiceTotalsSummaryProps {
   creditApplied: number;
   /** Confirmed ADVANCE applications — reduces balanceDue, never cash. */
   advanceApplied: number;
-  balanceDue: number;
+  /** Absent for a person who may not see what is owed (W-3531): no row, never $0.00. */
+  balanceDue?: number;
+  /** W-3531: the invoice total and what is paid, as served; each prints a row when given. */
+  total?: number;
+  paid?: number;
   /** A DRAFT is not owed yet: its Balance due is neutral, never danger red or success green (SA-1066 M5). */
   isDraft?: boolean;
   /** W-1185: the lines/units count, already formatted ("12 lines · 30 boxes · 6 pcs"). Not money. */
@@ -51,6 +55,8 @@ export function InvoiceTotalsSummary({
   creditApplied,
   advanceApplied,
   balanceDue,
+  total,
+  paid,
   isDraft = false,
   itemCount,
   accountBlock = [],
@@ -120,15 +126,29 @@ export function InvoiceTotalsSummary({
           <span className="money">-{fmt(advanceApplied)}</span>
         </div>
       )}
-      <div
-        className={cn(
-          "mt-1.5 flex items-center justify-between border-t border-navy pt-2.5 text-base font-semibold",
-          isDraft ? "text-navy" : balanceDue > 0 ? "text-danger" : "text-success",
-        )}
-      >
-        <span>Balance due</span>
-        <span className="money">{fmt(balanceDue)}</span>
-      </div>
+      {total !== undefined && (
+        <div className="flex justify-between py-0.5 font-semibold text-navy">
+          <span>Total</span>
+          <span className="money">{fmt(total)}</span>
+        </div>
+      )}
+      {paid !== undefined && (
+        <div className="flex justify-between py-0.5">
+          <span className="text-navy/70">Paid</span>
+          <span className="money text-navy">{fmt(paid)}</span>
+        </div>
+      )}
+      {balanceDue !== undefined && (
+        <div
+          className={cn(
+            "mt-1.5 flex items-center justify-between border-t border-navy pt-2.5 text-base font-semibold",
+            isDraft ? "text-navy" : balanceDue > 0 ? "text-danger" : "text-success",
+          )}
+        >
+          <span>Balance due</span>
+          <span className="money">{fmt(balanceDue)}</span>
+        </div>
+      )}
       {/* SA-1197: the customer's open balance, smaller and neutral so Balance due stays the one big figure. */}
       <InvoiceAccountRows
         // W-2859: a draft's figure already counts this invoice; the label says so, the amount is the server's

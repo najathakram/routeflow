@@ -10,6 +10,7 @@ import {
   saleRecoveryBody,
   type UnknownSale,
 } from "@routeflow/types/sale-attempt";
+import { useStaffAccess } from "@/lib/staff-access";
 
 /**
  * Row 485: shown while a New sale's outcome is UNKNOWN (a 5xx, a dropped connection, or an error that names a
@@ -32,7 +33,12 @@ export function SaleUnknownPanel({
   onStartNew: () => void;
 }) {
   const [confirming, setConfirming] = React.useState(false);
-  const recovery = saleRecovery(unknown);
+  // W-3531: a ready-made access opens no order; the sale is on his invoices list.
+  const { limited } = useStaffAccess();
+  const shown = limited ? { ...unknown, orderId: null } : unknown;
+  const recovery = saleRecovery(shown);
+  const list = limited ? "/invoices" : "/orders";
+  const his = (text: string) => (limited ? text.replace("recent orders", "recent invoices") : text);
   const ref = React.useRef<HTMLDivElement>(null);
   // The clerk must SEE this: bring the panel into view and put focus on Try again (after the form behind it
   // disabled, which drops focus from whatever field they were in). Runs again if a retry fails and replaces it.
@@ -50,7 +56,7 @@ export function SaleUnknownPanel({
       className="mx-6 mt-6 space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm"
     >
       {unknown.missing ? null : <p className="font-semibold">{COPY.title}</p>}
-      <p>{saleRecoveryBody(unknown)}</p>
+      <p>{his(saleRecoveryBody(shown))}</p>
       {note.trim() && recovery.kind !== "invoice" && (
         <p className="max-h-40 overflow-y-auto whitespace-pre-line break-words">
           {`Your private note isn't saved. Copy it if you leave this page:\n${note}`}
@@ -77,10 +83,10 @@ export function SaleUnknownPanel({
           </Link>
         ) : (
           <Link
-            href="/orders"
+            href={list}
             className="inline-flex min-h-[44px] items-center text-brand-700 underline"
           >
-            {COPY.recentOrders}
+            {his(COPY.recentOrders)}
           </Link>
         )}
         <Button
@@ -113,10 +119,10 @@ export function SaleUnknownPanel({
           </>
         }
       >
-        <p className="text-sm">{COPY.confirmBody}</p>
+        <p className="text-sm">{his(COPY.confirmBody)}</p>
         <p className="mt-2 text-sm">
-          <Link href="/orders" className="text-brand-700 underline">
-            {COPY.recentOrders}
+          <Link href={list} className="text-brand-700 underline">
+            {his(COPY.recentOrders)}
           </Link>
         </p>
       </Modal>

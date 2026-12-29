@@ -1,9 +1,9 @@
 import { InvoicesService } from "../invoices/invoices.service";
 
 /**
- * W-1949: a page of the invoices list that holds moved-in invoices makes EXACTLY 5 calls, whatever the number of moved
- * rows or customers (invoice rows, the count, the one audit read, the one customer-name read, and the page's one other
- * read). The page with no move stays at the pinned 4 in `list-query-count.spec.ts`. New assertion; that pin is untouched.
+ * W-1949: a page of the invoices list that holds moved-in invoices makes EXACTLY 6 calls, whatever the number of moved
+ * rows or customers (invoice rows, the count, the one audit read, the one customer-name read, the page's one other
+ * read, and W-3600's one email-record read). The page with no move is pinned at 5 in `list-query-count.spec.ts`.
  */
 async function callsFor(n: number): Promise<number> {
   const calls: string[] = [];
@@ -82,8 +82,8 @@ async function callsFor(n: number): Promise<number> {
 }
 
 describe("InvoicesService.findAll with moved-in invoices (W-1949)", () => {
-  it("makes exactly 5 calls for 2 moved invoices from different customers, and the same for 200", async () => {
-    expect(await callsFor(2)).toBe(5);
-    expect(await callsFor(200)).toBe(5);
+  it("makes exactly 6 calls for 2 moved invoices from different customers, and the same for 200", async () => {
+    expect(await callsFor(2)).toBe(6);
+    expect(await callsFor(200)).toBe(6);
   });
 });

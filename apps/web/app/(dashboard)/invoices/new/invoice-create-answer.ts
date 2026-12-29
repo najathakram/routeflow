@@ -10,6 +10,7 @@ import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { keptDraftToast } from "@/lib/kept-draft-invoice";
 import { apiClient } from "@/lib/api-client";
 import { holdInvoiceNote } from "@/lib/held-invoice-note";
+import { useStaffAccess } from "@/lib/staff-access";
 
 /** W-3358: marks the invoice as sent; the server waits for no mail here, so a minute without an answer is a lost one. */
 export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
@@ -18,8 +19,8 @@ export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
 export const sendFailedToast = (err: unknown) =>
   outcomeUnknown(err)
     ? {
-        title: "We couldn't confirm that your invoice was sent",
-        description: "Here it is. Check it before you send it again.",
+        title: "We couldn't confirm that your invoice was issued",
+        description: "Here it is. Check it before you issue it again.",
       }
     : keptDraftToast(err);
 
@@ -30,7 +31,7 @@ const ALREADY_SAVED_COPY =
   "Your earlier invoice was saved. Open it, or press Save again to make a second one.";
 const REPLAYED_COPY = "Your earlier invoice had already been saved. No second invoice was made.";
 const changedCopy = (send: boolean) =>
-  `Your earlier invoice was already saved and has been updated since${send ? ", so nothing was sent" : ""}. Here is the latest.`;
+  `Your earlier invoice was already saved and has been updated since${send ? ", so it wasn't issued" : ""}. Here is the latest.`;
 /** Thrown once an invoice was opened, or offered in a message; the caller stops without a word. */
 export const OPENED = new Error("opened");
 const REPLACED_COPY = "Your earlier invoice was voided or deleted, so this is a new one.";
@@ -58,7 +59,9 @@ export function useOpeningRouter() {
   const qc = useQueryClient();
   const startOver = React.useContext(StartOver);
   const [opening, setOpening] = React.useState(false);
-  const [note, setNote] = React.useState("");
+  const [entered, setNote] = React.useState("");
+  const { limited } = useStaffAccess();
+  const note = limited ? "" : entered; // W-3531: not part of a ready-made access, also when it was typed before
   // A save's answer holds an older render: it must hand over what is typed by then.
   const typed = React.useRef(note);
   typed.current = note;

@@ -31,7 +31,7 @@ import {
   focusSkipTargetNextFrame,
   useFocusNewLine,
 } from "./use-focus-new-line";
-import { useCreateSale, type CreateSaleDto } from "@/lib/api/orders";
+import { useCreateSale } from "@/lib/api/orders";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { useCustomerPrices, type Customer, type CustomerPrice } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
@@ -157,8 +157,10 @@ import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
 import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
-import { checkDraftReferences } from "./invoice-draft-restore";
+import { checkDraftReferences, soldFromToday, useSoldFromToday } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
+import { AdjustmentRow } from "./_components/AdjustmentRow";
 import {
   DRAFT_CANCELLED_COPY,
   InvoiceDraftBanner,
@@ -213,14 +215,11 @@ export default function NewInvoicePage() {
   // Row 485: set while the outcome of a sale is UNKNOWN; the cart is locked behind it.
   const [saleUnknown, setSaleUnknown] = React.useState<UnknownSale | null>(null);
   const saleLocked = saleUnknown !== null;
-  const lastSaleRef = React.useRef<{
-    saleDto: CreateSaleDto & { paymentTermsLabel?: string };
-    saleLines: LineItemState[];
-    send: boolean;
-  } | null>(null);
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
-  const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const [pickedBasis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const { limited } = useStaffAccess();
+  const basis = limited ? "newSale" : pickedBasis; // W-3531: a ready-made access has the New sale only
   const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const answer = useInvoiceCreateAnswer(toaster, router);
@@ -366,7 +365,8 @@ export default function NewInvoicePage() {
   const qtyNote = useQtySignNote();
   const [notes, setNotes, notesWire] = useClearableText(); // B1579
   const [termsText, setTermsText, termsWire] = useClearableText();
-  const [adjustment, setAdjustment] = React.useState(0);
+  const [typedAdjustment, setAdjustment] = React.useState(0);
+  const adjustment = limited ? 0 : typedAdjustment; // W-3531
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [showAvgCost, setShowAvgCost] = React.useState(false);
 
@@ -673,6 +673,7 @@ export default function NewInvoicePage() {
               businessName: customer.businessName,
               pricingTier: customer.pricingTier,
               defaultPaymentTerms: customer.defaultPaymentTerms,
+              isTaxExempt: customer.isTaxExempt, // for a held sale; a draft drops it
             },
             reference,
             subject,
@@ -718,7 +719,7 @@ export default function NewInvoicePage() {
       items,
     ],
   );
-  const draft = useInvoiceDraft(draftKey, draftForm);
+  const draft = useInvoiceDraft(draftKey, saleLocked ? null : draftForm);
   const createInvoice = useCreateInvoice(draft.submitKey);
   const [draftBusy, setDraftBusy] = React.useState(false);
   const [draftNotice, setDraftNotice] = React.useState<string | null>(null);
@@ -727,6 +728,42 @@ export default function NewInvoicePage() {
   const draftBusyRef = React.useRef(false);
   const draftFormRef = React.useRef(draftForm);
   draftFormRef.current = draftForm;
+  function fillForm(kept: NonNullable<typeof draft.offer>["snapshot"]) {
+    const s = limited ? soldFromToday(kept, saleToday ?? "") : kept;
+    // The seeding effects above must not overwrite what the user had chosen.
+    didPrefillRef.current = true;
+    didSeedTermsRef.current = true;
+    seededCustomerIdRef.current = s.customer?.id ?? null;
+    // Terms that are just the customer's (or tenant's) default stay re-seedable; only a different pick is manual.
+    if (s.terms) {
+      termsSourceRef.current =
+        s.terms === s.customer?.defaultPaymentTerms
+          ? "customer"
+          : s.terms === invoiceSettings?.defaultTerms
+            ? "tenant"
+            : "manual";
+    }
+    dueDateEditedRef.current = s.dueDateEdited;
+    setBasis(s.basis);
+    setCustomer((s.customer as Customer | null) ?? null);
+    setReference(s.reference);
+    setSubject(s.subject);
+    setTerms(s.terms);
+    const restoredIssue = s.issueDate || saleToday || "";
+    setIssueDate(restoredIssue);
+    setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
+    setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
+    setNotes(s.notes, !!s.submitKey && s.notesCleared);
+    router.setNote(s.staffNote ?? "");
+    setDeliveredNow(s.deliveredNow);
+    if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
+    setDeliveredOn(s.deliveredOn || saleToday || "");
+    restoreDeposit(s, s.customer?.id);
+    setAdjustment(s.adjustment);
+    const lines = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
+    setItems(lines.length ? lines : [createEmptyItem()]);
+    setErrors({});
+  }
   async function restoreDraft() {
     if (!draft.offer || draftBusyRef.current) return;
     draftBusyRef.current = true;
@@ -742,41 +779,8 @@ export default function NewInvoicePage() {
         return;
       }
       setDraftNotice(null);
-      const s = r.snapshot;
-      // The seeding effects above must not overwrite what the user had chosen.
-      didPrefillRef.current = true;
-      didSeedTermsRef.current = true;
-      seededCustomerIdRef.current = s.customer?.id ?? null;
-      // Terms that are just the customer's (or tenant's) default stay re-seedable; only a different pick is manual.
-      if (s.terms) {
-        termsSourceRef.current =
-          s.terms === s.customer?.defaultPaymentTerms
-            ? "customer"
-            : s.terms === invoiceSettings?.defaultTerms
-              ? "tenant"
-              : "manual";
-      }
-      dueDateEditedRef.current = s.dueDateEdited;
-      setBasis(s.basis);
-      setCustomer((s.customer as Customer | null) ?? null);
-      setReference(s.reference);
-      setSubject(s.subject);
-      setTerms(s.terms);
-      const restoredIssue = s.issueDate || saleToday || "";
-      setIssueDate(restoredIssue);
-      setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
-      setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
-      setNotes(s.notes, !!s.submitKey && s.notesCleared);
-      router.setNote(s.staffNote ?? "");
-      setDeliveredNow(s.deliveredNow);
-      if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
-      setDeliveredOn(s.deliveredOn || saleToday || "");
-      restoreDeposit(s, s.customer?.id);
-      setAdjustment(s.adjustment);
+      fillForm(r.snapshot);
       seenProducts.current = r.products;
-      const lines = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
-      setItems(lines.length ? lines : [createEmptyItem()]);
-      setErrors({});
       setDraftNotice(
         draftNoticeCopy(
           r.droppedLines,
@@ -850,7 +854,11 @@ export default function NewInvoicePage() {
     if (days !== null && d) setDueDate(addDaysIso(d, days));
   }
 
-  const { saleBodyOf, handleSubmitSale, postSale } = useSaleSubmit({
+  useSoldFromToday(saleToday, handleIssueDateChange, setDeliveredOn);
+  // W-3531: an answer without the customer's own terms: the server works the due date out, unless one was picked here.
+  const termsUnknown =
+    limited && customer?.defaultPaymentTerms === undefined && termsSourceRef.current !== "manual";
+  const { saleBodyOf, handleSubmitSale, tryAgain, startNew } = useSaleSubmit({
     items,
     customer,
     saleLocked,
@@ -859,7 +867,7 @@ export default function NewInvoicePage() {
     dueDate,
     dueDateEditedRef,
     saleToday,
-    terms,
+    terms: termsUnknown ? "" : terms,
     termsWire,
     notesWire,
     adjustment,
@@ -869,7 +877,9 @@ export default function NewInvoicePage() {
     deliveredOn,
     setErrors,
     setSaleUnknown,
-    lastSaleRef,
+    heldKey: draftKey,
+    formRef: draftFormRef,
+    fillForm,
     saleKey,
     createSale,
     rw,
@@ -1221,6 +1231,7 @@ export default function NewInvoicePage() {
     } catch {
       // fall through to create-product modal
     }
+    if (limited) return void toast({ title: "No product has that code", variant: "warning" });
     // 3) Nothing matched — open create-product pre-filled with this code as SKU
     setCreateProductInitialName("");
     setCreateProductInitialSku(code);
@@ -1458,8 +1469,8 @@ export default function NewInvoicePage() {
       await sendDraft(currentDraftId, draftToken.current);
       draft.clear();
       toast({
-        title: "Invoice sent",
-        description: "The draft has been sent.",
+        title: "Invoice issued",
+        description: "No email was sent.",
         variant: "success",
       });
       router.push(`/invoices/${currentDraftId}`);
@@ -1468,13 +1479,13 @@ export default function NewInvoicePage() {
       if (lost || isInvoiceStale(err)) {
         draft.clear();
         const title =
-          "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
+          "The invoice changed after your preview, so it wasn't issued. Here is the latest.";
         const said = lost ? sendFailedToast(err) : { title };
         toast({ ...said, variant: lost ? "warning" : "info", duration: LONG_TOAST_MS });
         return router.push(`/invoices/${currentDraftId}`);
       }
       toast({
-        title: "Send failed",
+        title: "Couldn't issue the invoice",
         description: "Please try again from the invoice detail page.",
         variant: "error",
       });
@@ -1521,8 +1532,8 @@ export default function NewInvoicePage() {
             if (sendFailed) toast({ ...sendFailedToast(sendFailed.err), variant: "warning" });
             else
               toast({
-                title: sendNow ? "Invoice sent" : "Draft saved",
-                description: `Billed to ${customer?.businessName}.`,
+                title: sendNow ? "Invoice issued" : "Draft saved",
+                description: `Billed to ${customer?.businessName}.${sendNow ? " No email was sent." : ""}`,
                 variant: "success",
               });
             router.push(`/invoices/${live}`);
@@ -1554,9 +1565,9 @@ export default function NewInvoicePage() {
         draft.clear();
         if (!answer.replayed(invoice, sendNow))
           toast({
-            title: sendNow ? "Invoice sent" : "Draft saved",
+            title: sendNow ? "Invoice issued" : "Draft saved",
             description: sendNow
-              ? `Invoice ${invoice.invoiceNumber} has been sent.`
+              ? `${invoice.invoiceNumber} was issued. No email was sent.`
               : `Invoice ${invoice.invoiceNumber} saved as draft.`,
             variant: "success",
           });
@@ -1680,15 +1691,8 @@ export default function NewInvoicePage() {
           unknown={saleUnknown}
           note={router.note}
           busy={createSale.isPending}
-          onTryAgain={() => {
-            const last = lastSaleRef.current;
-            if (last) postSale(last.saleDto, last.saleLines, last.send);
-          }}
-          onStartNew={() => {
-            saleKey.startNew();
-            lastSaleRef.current = null;
-            setSaleUnknown(null);
-          }}
+          onTryAgain={tryAgain}
+          onStartNew={startNew}
         />
       ) : null}
       {/* Row 485: a sale with an unknown outcome locks every control behind the panel above. */}
@@ -1704,17 +1708,19 @@ export default function NewInvoicePage() {
         {draftBanner}
         {sellAgain}
         {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
-        <button
-          onClick={() => setBasis(null)}
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          {!(saleStart && isSale)
-            ? "Change"
-            : invoiceFirst
-              ? "Fee or correction"
-              : "Bill an order / Fee or correction"}
-        </button>
+        {!limited && (
+          <button
+            onClick={() => setBasis(null)}
+            className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            {!(saleStart && isSale)
+              ? "Change"
+              : invoiceFirst
+                ? "Fee or correction"
+                : "Bill an order / Fee or correction"}
+          </button>
+        )}
 
         <h1 tabIndex={-1} data-page-heading className="text-2xl font-bold text-navy outline-none">
           {isSale ? "New invoice" : "Fee or correction"}
@@ -1793,6 +1799,7 @@ export default function NewInvoicePage() {
                       // onChange path stays handleIssueDateChange, which re-anchors the due date.
                       <CounterDateChip
                         noun="sale"
+                        disabled={limited}
                         shape="field"
                         policy="OFFICE"
                         today={saleToday}
@@ -1813,6 +1820,9 @@ export default function NewInvoicePage() {
                     )}
                     {errors.issueDate && (
                       <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>
+                    )}
+                    {limited && (
+                      <p className="mt-1 text-xs text-navy/70">{STAFF_ACCESS_COPY.fixedDay}</p>
                     )}
                   </div>
                   <div>
@@ -2005,20 +2015,22 @@ export default function NewInvoicePage() {
                 {/* Avg cost toggle */}
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-medium text-navy/70">Line items</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowAvgCost((v) => !v)}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
-                      showAvgCost
-                        ? "bg-brand-500/10 text-brand-500"
-                        : "text-navy/70 hover:text-navy",
-                    )}
-                    title="Show cost and margin on every line (not included in invoice)"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    {showAvgCost ? "Hide cost" : "Show cost"}
-                  </button>
+                  {!limited && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAvgCost((v) => !v)}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
+                        showAvgCost
+                          ? "bg-brand-500/10 text-brand-500"
+                          : "text-navy/70 hover:text-navy",
+                      )}
+                      title="Show cost and margin on every line (not included in invoice)"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {showAvgCost ? "Hide cost" : "Show cost"}
+                    </button>
+                  )}
                 </div>
                 {/* Table header */}
                 <div
@@ -2080,6 +2092,7 @@ export default function NewInvoicePage() {
                         ) : (
                           <ProductSearchInput
                             value={item.description}
+                            picked={item.was?.description}
                             onCreateProduct={(searchTerm) => {
                               const idx = items.findIndex((it) => it.key === item.key);
                               const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
@@ -2090,10 +2103,9 @@ export default function NewInvoicePage() {
                               updateItem(item.key, { was: undefined }); // typed, not scanned: it stays
                             }}
                             onBarcodeNotFound={(barcode) => {
-                              const idx = items.findIndex((it) => it.key === item.key);
                               setCreateProductInitialName("");
                               setCreateProductInitialSku(barcode);
-                              setCreateProductTargetIdx(idx);
+                              setCreateProductTargetIdx(items.indexOf(item));
                               setCreateProductOpen(true);
                             }}
                             onChange={latest<PickArgs, boolean | void>(
@@ -2371,7 +2383,7 @@ export default function NewInvoicePage() {
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) => fam.typed(item.key, v ?? 0)}
-                            readOnly={!!pendingUnitOf(item)}
+                            readOnly={!!pendingUnitOf(item) || limited}
                             aria-disabled={!!pendingUnitOf(item) || undefined}
                             aria-label="Unit price"
                             className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
@@ -2392,7 +2404,7 @@ export default function NewInvoicePage() {
                             onBackToTier={fam.back}
                             avgCost={showAvgCost ? { value: item.avgCost } : undefined}
                           />
-                          {saleLineStaffPriced(item) && (
+                          {!limited && saleLineStaffPriced(item) && (
                             <PriceReason
                               key={item.key}
                               value={item.overrideReason}
@@ -2560,21 +2572,7 @@ export default function NewInvoicePage() {
                     </div>
                   )}
                   {/* Adjustment row (may be negative) */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-navy/70">Adjustment</span>
-                    <span className="relative flex items-center">
-                      <span aria-hidden className="absolute left-2 text-navy/70">
-                        $
-                      </span>
-                      <MoneyInput
-                        allowNegative
-                        placeholder="0.00"
-                        value={adjustment}
-                        onChange={(v) => setAdjustment(v ?? 0)}
-                        className="w-28 rounded border border-surface-border bg-white py-1 pl-5 pr-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                      />
-                    </span>
-                  </div>
+                  {!limited && <AdjustmentRow value={adjustment} onChange={setAdjustment} />}
                   <div className="flex justify-between gap-3 border-t border-surface-border pt-2 text-sm text-navy">
                     <span>Total quantity</span>
                     <span>{totalQty}</span>
@@ -2735,7 +2733,7 @@ export default function NewInvoicePage() {
                   loading={createInvoice.isPending || updateInvoice.isPending}
                   disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
                 >
-                  Save and send
+                  Save and issue
                 </WriteButton>
               </>
             )}
@@ -2816,7 +2814,7 @@ export default function NewInvoicePage() {
                   onClick={handleSendFromPreview}
                   disabled={previewLoading || priceBlocked || sending || downloadLoading}
                 >
-                  {sending ? "Sending…" : "Send invoice"}
+                  {sending ? "Issuing…" : "Issue invoice"}
                 </Button>
               </div>
             </div>
