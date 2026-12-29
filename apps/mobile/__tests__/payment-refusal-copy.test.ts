@@ -20,10 +20,7 @@ const err = (data: Record<string, unknown>) => ({
 
 describe("paymentRefusalCopy (mobile reads the ruled words)", () => {
   it.each([
-    [
-      "DRAFT",
-      "This invoice is still a draft. Send it to the customer first, then record the payment.",
-    ],
+    ["DRAFT", "This invoice is still a draft. Issue it first, then record the payment."],
     ["VOID", "This invoice is void, so it can't take a payment."],
     ["WRITTEN_OFF", "This invoice was written off, so it can't take a payment."],
   ])("INVOICE_NOT_PAYABLE (%s) -> its own sentence, never the raw text", (reason, sentence) => {

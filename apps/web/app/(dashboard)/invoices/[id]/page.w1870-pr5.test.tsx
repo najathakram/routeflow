@@ -220,7 +220,8 @@ describe("V8: the bar at 1440, 768 and 390", () => {
       "Sell again",
       "Edit",
       "Edit terms",
-      "Email invoice",
+      "Issue and email",
+      "Issue invoice",
       "Reopen invoice",
       "Update from order",
       "Void invoice",
@@ -388,7 +389,7 @@ describe("V8: the bar at 1440, 768 and 390", () => {
     const email = within(bar()).getByRole("button", { name: "Email invoice" });
     expect(PRIMARY.test(email.className)).toBe(false);
     expect(
-      within(bar()).getByText(/No email on file\. Add an email address to this customer first\./),
+      within(bar()).getByText(/No email on file\. Add one to this customer to email the invoice\./),
     ).toBeInTheDocument();
   });
 });

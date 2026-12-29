@@ -141,10 +141,11 @@ describe("invoice page: the pending-mirror wording follows the order, then the c
     expect(text).not.toMatch(/ready to send after delivery/i);
   });
 
-  it("R4a: Send is disabled and the reason beside it is what describes it", () => {
+  it("R4a: the email button is disabled and the reason beside it is what describes it", () => {
     show("ROUTE", MIXED);
-    const send = screen.getByRole("button", { name: "Send" });
+    const send = screen.getByRole("button", { name: "Issue and email" });
     expect(send).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Issue invoice" })).toBeNull(); // W-3600: nor issued early
     expect(send).toHaveAccessibleDescription("Sends after delivery");
   });
 });
@@ -163,10 +164,10 @@ describe("invoice page: a saved draft (W-2672)", () => {
     return document.body.textContent ?? "";
   };
 
-  it("lines open: no note, no locked Send, no Update from order, no Edit on order; Edit stays", () => {
+  it("lines open: no note, no locked email button, no Update from order, no Edit on order; Edit stays", () => {
     const text = saved(true);
     expect(text).not.toContain("This invoice follows order");
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Issue and email" })).toBeNull();
     expect(screen.queryByText("Update from order")).toBeNull();
     expect(screen.queryByText("Edit on order")).toBeNull();
     expect(screen.getAllByRole("link", { name: "Edit" }).length).toBeGreaterThan(0);
@@ -174,6 +175,6 @@ describe("invoice page: a saved draft (W-2672)", () => {
 
   it("lines shut (switch off, or not theirs to issue): as before", () => {
     expect(saved(false)).toContain("This invoice follows order");
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Issue and email" })).toBeDisabled();
   });
 });
