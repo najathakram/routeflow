@@ -109,7 +109,7 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
       ],
     ],
     ["fractions after the dash", ["Acme Hinge 5K - \u00bdin", "Acme Hinge 5K - \u00bcin"]],
-    ["sizes behind the word UPC", ["Acme Bar UPC 15K 5CT - Mint", "Acme Bar UPC 25K 5CT - Ice"]],
+    ["sizes behind the word UPC", ["Acme Bar 60ML UPC 3MG - Mint", "Acme Bar 60ML UPC 6MG - Ice"]],
     [
       "part numbers of 8 digits",
       ["Acme Saw 18V 10012345 - Blade", "Acme Saw 18V 10012346 - Blade"],
@@ -130,7 +130,10 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ],
     ["a whole brand", ["Acme - Rose 100ML", "Acme - Oud 100ML"]],
     ["a brand with a number", ["3M - Duct Tape", "3M - Safety Glasses", "A1 - Tape", "A1 - Bulbs"]],
-    ["a brand with only a size", ["Acme 12oz - Hot Cups", "Acme 12 oz - Lids"]],
+    [
+      "a brand with only a size",
+      ["Acme 12oz - Hot Cups", "Acme 12 oz - Lids", "Acme 2 in - Tee", "Acme 2 in - Cap"],
+    ],
     ["goods that share only a count", ["Acme Shop 12CT - Lighter", "Acme Shop 12CT - Grinder"]],
     [
       "goods that share only a pack",
