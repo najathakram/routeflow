@@ -58,6 +58,17 @@ describe("pickLineUpdate / scanTarget", () => {
     );
     expect(fresh.unitCost).toBe("3.0000");
   });
+  it.each([
+    ["a case line of a saved bill", { packSize: "24" }, ["BOX"], 0],
+    ["a line by the piece", { packSize: "" }, ["UNIT"], 0],
+    ["a case line for a piece code", { packSize: "24" }, ["UNIT"], -1],
+    ["a locked line", { packSize: "24", locked: true }, ["BOX"], -1],
+    ["a lot", { packSize: "24", unitLabel: "24 Pieces" }, ["BOX"], -1],
+    ["a saved line with no label", { packSize: "24", unitLabel: null }, ["BOX"], 0],
+  ])("a scan and %s", (_name, row, levels, expected) => {
+    const crate = { id: "p7", unit: "piece", unitsPerBox: 24, scanMatch: { levels } };
+    expect(scanTarget(crate as never, [{ productId: "p7", ...row }]).existing).toBe(expected);
+  });
 });
 
 describe("W-2135 PR-A2 box-cost guard", () => {

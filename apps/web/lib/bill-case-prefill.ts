@@ -225,13 +225,22 @@ export function pickLineUpdate(
  */
 export function scanTarget(
   p: { id: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
-  rows: Array<{ productId: string; packSize?: number; unitLabel?: string }>,
+  rows: Array<{
+    productId: string;
+    packSize?: number | string;
+    unitLabel?: string | null;
+    locked?: boolean;
+  }>,
 ) {
   const levels = (p as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
   const boxed = levels.includes("UNIT") && !levels.includes("BOX") ? null : caseCostPrefill(p);
   const pack = boxed?.packSize ?? 1;
   const existing = rows.findIndex(
-    (r) => r.productId === p.id && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
+    (r) =>
+      r.productId === p.id &&
+      !r.unitLabel &&
+      !r.locked &&
+      Math.max(1, Number(r.packSize) || 1) === pack,
   );
 
   const fresh = {

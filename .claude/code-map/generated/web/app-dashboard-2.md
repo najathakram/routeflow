@@ -41,6 +41,7 @@
 - `apps/web/app/(dashboard)/suppliers/page.tsx`: `SuppliersPage()`
 - `apps/web/app/(dashboard)/tobacco/page.tsx`: `TobaccoRedirect()`
 - `apps/web/app/(dashboard)/vendor-bills/[id]/page.tsx`: `VendorBillDetailPage()`
+- `apps/web/app/(dashboard)/vendor-bills/_components/BillScanBox.tsx`: `BillScanBox({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/BillsList.tsx`: `BILL_COLUMNS`, `interface BillsListProps`, `BillsList({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/CaseCostHint.tsx`: `caseCostHintProps(row, i, errorId?)`, `CaseCostHint({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/CasePackHint.tsx`: `interface CaseRow`, `ofOrder(rows)`, `orderItemsOf(id, orders)`, `useOrderItems(id?)`, `tappedPackLeaves(row, patch, blank)`, `qtyUnitWord(row, caseSold)`, `CasePackHint({…})`
@@ -52,7 +53,7 @@
 - `apps/web/app/(dashboard)/vendor-bills/_components/bill-errors.tsx`: `billProblems(supplierId, billDate, dueDate, lineItems)`, `stillWrong(flagged, problems)`, `dropLine(flagged, i)`, `LineErrors({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/bill-line.ts`: `interface LineItemRow`, `patchLine(row, updates)`, `emptyLineItem()`, `getDaysForBillTerms(terms)`, `BILL_TERMS_OPTIONS`
 - `apps/web/app/(dashboard)/vendor-bills/_components/bill-saved-toast.ts`: `useBillSaved()`
-- `apps/web/app/(dashboard)/vendor-bills/_components/bill-scan.ts`: `resolveBillScan(code)`
+- `apps/web/app/(dashboard)/vendor-bills/_components/bill-scan.ts`: `resolveBillScan(code, opts?)`, `withScanned(rows, product, toRow)`
 - `apps/web/app/(dashboard)/vendor-bills/_components/kept-bill.tsx`: `billDraftKey(tenant?, userId?)`, `interface KeptBill`, `BILL_DRAFT`, `keptDates(was, preset, today)`, `useBillDraft(on, standardSupplierId, {…}, open)`, `withOrders(orders, extra)`, `KeptBillNotice({…})`
 - `apps/web/app/(dashboard)/vendor-bills/bill-due.ts`: `isOverdue(bill, today)`, `billBalance(bill)`, `dueThisWeek(bill, today)`
 - `apps/web/app/(dashboard)/vendor-bills/page.tsx`: `ExpensesPage()`
