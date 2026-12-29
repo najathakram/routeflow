@@ -6,6 +6,7 @@ import {
   pickLineUpdate,
   scanTarget,
   swapPrefill,
+  toPieces,
 } from "./bill-case-prefill";
 
 const cola = { id: "p5", name: "Acme Cola", averageCost: "8.25", unitsPerBox: 5 };
@@ -208,4 +209,9 @@ describe("boxCostOnPieces (W-3581)", () => {
     const note = boxCostOnPieces(line, { averageCost, unitsPerBox: 12, pricePerUnit }, undefined);
     expect(note?.use ?? null).toEqual(use === null ? null : expect.closeTo(use, 6));
   });
+});
+
+it.each([null, "0", "-1"])("1 piece on a case line, saved cost now %s: empty (W-3581)", (cost) => {
+  const row = { unitCost: "12.0000", packSize: 6 };
+  expect(toPieces(row, { standardCost: cost, unitsPerBox: 6 }).unitCost).toBe("");
 });

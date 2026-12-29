@@ -73,18 +73,19 @@ export function toPieces(
 ) {
   const unitCost = row.unitCost ?? "";
   // An average that is really a case cost (the 2x rule) is no piece cost to multiply back.
-  const real = row.boxCost ?? (suspectBlank(product) ? 0 : onePiece(product));
-  const keep = row.costTyped || row.orderCost || unitCost === "" || !real;
+  const real = row.boxCost ?? onePiece(product);
+  const keep =
+    row.costTyped || row.orderCost || unitCost === "" || (!row.boxCost && suspectBlank(product));
   return {
     packSize: 1,
     packTapped: true,
-    unitCost: keep ? unitCost : real.toFixed(4),
+    unitCost: keep ? unitCost : real > 0 ? real.toFixed(4) : "",
     suspectCost: false,
     casesWas: {
       packSize: Math.trunc(Number(row.packSize) || 0),
       packTapped: row.packTapped,
       suspectCost: row.suspectCost,
-      piece: keep ? undefined : real,
+      piece: keep || !(real > 0) ? undefined : real,
     },
   };
 }

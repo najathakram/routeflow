@@ -1,4 +1,5 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import VendorBillDetailPage from "./[id]/page";
 import VendorBillsPage from "./page";
@@ -249,15 +250,21 @@ describe.each([
     expect(screen.getByDisplayValue("3.9167")).toBeVisible();
   });
 
-  it("on a touch device the press moves no cursor", async () => {
+  it.each([
+    ["with the cursor in the scan box keeps it there", true],
+    ["with no cursor places none", false],
+  ])("on a touch device a tap %s", async (_n, held) => {
+    const user = userEvent.setup();
     await open();
     await scan("UNIT");
     await act(() => new Promise<void>((done) => setTimeout(done, 80))); // the scan's own refocus
-    scanBox().blur();
+    act(() => (held ? scanBox().focus() : scanBox().blur()));
     mockTouch = true;
-    press("$3.92");
+    await user.click(screen.getByRole("button", { name: "For the box: use $3.92, Acme Cola" }));
     await act(() => new Promise<void>((done) => setTimeout(done, 80)));
-    expect(scanBox()).not.toHaveFocus();
+    expect(shown()).toEqual(["", "3.9167"]);
+    if (held) expect(scanBox()).toHaveFocus();
+    else expect(scanBox()).not.toHaveFocus();
     expect(boxes()[1]).not.toHaveFocus();
   });
 

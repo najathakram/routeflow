@@ -253,6 +253,7 @@ function BoxCostNote({ row, products, orderItems, linked, onUse, className }: Hi
         <button
           type="button"
           aria-label={product.name && `${button}, ${product.name}`}
+          onMouseDown={(e) => e.preventDefault()} // a tap keeps the cursor in the scan box
           onClick={() => {
             const casesWas = { packSize: pieces, ...row.casesWas, piece };
             onUse({ unitCost: use.toFixed(4), casesWas, boxCost: piece });
