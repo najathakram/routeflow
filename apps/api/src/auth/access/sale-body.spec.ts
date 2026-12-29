@@ -149,14 +149,22 @@ describe("mail, customers and lists", () => {
     [
       "InvoicesController.findAll",
       { limit: "20" },
-      { sortBy: "balanceDue", toCollect: "true", isOverdue: "true" },
+      { sortBy: "balanceDue", toCollect: "true", collector: "me", shipped: "true" },
     ],
+    // the Overdue tab and "Due soon": status and due date, which he sees; dropped, the tab would list every invoice
+    ["InvoicesController.findAll", { isOverdue: "true", page: "1" }, {}],
+    ["InvoicesController.findAll", { dueWithinDays: "7", page: "1" }, {}],
+    ["CustomersController.findAll", { sortBy: "pricingTier", sortDir: "asc" }, {}],
     [
       "CustomersController.findAll",
       { search: "ac", exactName: "Acme", sortBy: "businessName" },
       {},
     ],
-    ["CustomersController.findAll", { page: "2" }, { sortBy: "openBalance", hasBalance: "true" }],
+    [
+      "CustomersController.findAll",
+      { page: "2" },
+      { sortBy: "openBalance", regulated: "1", unassigned: "1", removed: "1" },
+    ],
     ["InvoicesController.getPdf", { refresh: "1", variant: "final" }, { aNewOne: "x" }],
   ])("%s: %j is kept, %j is left out and not refused", async (key, kept, leftOut) => {
     const query = { ...kept, ...leftOut };

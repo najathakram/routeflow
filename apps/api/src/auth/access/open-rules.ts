@@ -160,7 +160,9 @@ const draftEdit: Rule = (body, { draft }) => {
 const DRAFT_LINE = any("id productId description qty unitLabel unitPrice boxes pieces notes");
 
 const INVOICE_LIST: Record<string, Check> = {
-  ...any("page limit search status statuses customerId dateFrom dateTo dueFrom dueTo sortOrder"),
+  ...any(
+    "page limit search status statuses isOverdue dueWithinDays customerId dateFrom dateTo dueFrom dueTo sortOrder",
+  ),
   sortBy: oneOf(
     ..."invoiceNumber date issueDate dueDate createdAt customer total amount status".split(" "),
   ),
@@ -168,7 +170,9 @@ const INVOICE_LIST: Record<string, Check> = {
 const CUSTOMER_LIST: Record<string, Check> = {
   ...any("page limit search exactName status tag customerType sortDir"),
   sortBy: oneOf(
-    ..."businessName contactName displayName customerType createdAt updatedAt".split(" "),
+    ..."businessName contactName displayName customerType pricingTier createdAt updatedAt".split(
+      " ",
+    ),
   ),
 };
 

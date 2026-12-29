@@ -221,7 +221,8 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
         return [page.total, Number((await t.stored(mine.id)).total)];
       };
       expect(await add("Acme Tea", 7.99)).toEqual([116.9, 116.9]);
-      // a second one: saved at the business's rate, not at the rounded rate stored on the lines
+      // a second one: only the saved total. The edit page shows a cent more here (it bills the line at the rate stored on
+      // the lines, 0.082508), so page and saved total are not compared.
       expect((await add("Acme Case", 1000))[1]).toBe(1199.4);
     } finally {
       config.get = untaxed;
