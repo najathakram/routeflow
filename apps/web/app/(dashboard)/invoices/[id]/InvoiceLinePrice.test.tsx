@@ -52,6 +52,17 @@ describe("InvoiceLinePrice: the struck original follows showOriginalPrice", () =
     expect(c).toHaveTextContent("Upsell");
   });
 
+  it.each([
+    ["MANUAL", "Adjusted"],
+    ["SPECIAL", "Special price"],
+  ])("a %s line at its original price keeps its badge and strikes nothing", (priceType, badge) => {
+    const item = { priceType, originalPrice: "20.00", unitPrice: "20.00" };
+    const c = cell(item);
+    expect(struck(c)).toBeNull();
+    expect(c).toHaveTextContent(badge);
+    expect(cell(item, true)).not.toHaveTextContent(badge);
+  });
+
   it("a plain STANDARD line shows its price alone", () => {
     const c = cell({ priceType: "STANDARD", originalPrice: null, unitPrice: "3.00" });
     expect(struck(c)).toBeNull();

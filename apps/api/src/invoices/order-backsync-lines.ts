@@ -151,7 +151,10 @@ export function orderLineUnchanged(
   return want.every(([k, v]) => ignore.includes(k) || sameValue(existing[k], v));
 }
 
-/** W-3621: a new price brings its label from the invoice; nothing when it didn't move, or its invoice lines differ in it. */
+/**
+ * W-3621: a new price brings its label from the invoice; nothing when it didn't move, or its invoice lines differ in it.
+ * A line that had an original price keeps one, at its new price: without it an older, higher remembered price would return.
+ */
 export function movedPriceLabel(
   line: any,
   agg: OrderBacksyncAgg,
@@ -163,7 +166,21 @@ export function movedPriceLabel(
   const agree = invoices
     .flatMap((i) => i.items)
     .every((r) => !agg.itemIds.includes(r.id) || text(r) === text(label));
-  return agree && !sameValue(line.unitPrice, agg.unitPrice) ? label : {};
+  // billed in parts and corrected in two saves: the price came with the first, the line's money still holds both prices
+  const ownMoney = () =>
+    computeLineSubtotal({
+      ...line,
+      unitPrice: Number(line.unitPrice),
+      qty: Number(line.qty),
+      unitsPerBox: Number(line.unitsPerBox ?? 0),
+      freeUnits: Number(line.promoFreeUnits ?? 0),
+    });
+  const moved =
+    !sameValue(line.unitPrice, agg.unitPrice) ||
+    (agg.n > 1 && !sameValue(line.subtotal, ownMoney()));
+  if (!agree || !moved) return {};
+  const kept = line.originalPrice == null ? null : agg.unitPrice;
+  return { ...label, originalPrice: originalPrice ?? kept };
 }
 
 /**

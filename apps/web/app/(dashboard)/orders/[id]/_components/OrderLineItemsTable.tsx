@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Package } from "lucide-react";
 import { Badge, cn } from "@routeflow/ui/web";
-import { computeLineSubtotal, isAboveListLine } from "@routeflow/pricing";
+import { computeLineSubtotal, showOriginalPrice } from "@routeflow/pricing";
 import { lineBackorderPieces } from "@routeflow/types";
 import { BackorderTag } from "@/components/BackorderTag";
 import { invoiceLineQtyText, isUnitLine } from "@/lib/invoice-line-unit";
@@ -271,7 +271,7 @@ function TableBody({
                   {li.priceType === "SPECIAL" ? (
                     <>
                       {/* a tier above Retail is charged over its list: the Special pill stays, the lower list is not struck */}
-                      {!isAboveListLine(li) && (
+                      {showOriginalPrice(li, false) && (
                         <span className="strike text-xs">{formatMoney(li.originalPrice)}</span>
                       )}
                       <span className="money text-emerald-700">{formatMoney(li.unitPrice)}</span>
@@ -296,7 +296,9 @@ function TableBody({
                       li.priceType === "PROMO") &&
                     li.originalPrice != null ? (
                     <>
-                      <span className="strike text-xs">{formatMoney(li.originalPrice)}</span>
+                      {showOriginalPrice(li, false) && (
+                        <span className="strike text-xs">{formatMoney(li.originalPrice)}</span>
+                      )}
                       <span className="money text-amber-700">{formatMoney(li.unitPrice)}</span>
                       <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">
                         {li.priceType === "MANUAL"

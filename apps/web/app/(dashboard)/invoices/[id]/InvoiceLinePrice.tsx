@@ -1,5 +1,5 @@
 import * as React from "react";
-import { showOriginalPrice } from "@routeflow/pricing";
+import { isAboveListLine, showOriginalPrice } from "@routeflow/pricing";
 import { fmt } from "@/lib/formatting";
 
 type PriceItem = {
@@ -68,8 +68,9 @@ export function InvoiceLinePrice({
     );
   }
   const lowered = LOWERED[item.priceType ?? ""];
-  if (lowered && showOriginalPrice(item, hideOriginal)) {
-    const showStrike = !noStrike;
+  // at its original price the badge stays, only the strike goes (W-3621)
+  if (lowered && item.originalPrice != null && !hideOriginal && !isAboveListLine(item)) {
+    const showStrike = !noStrike && showOriginalPrice(item, hideOriginal);
     return (
       <div className="flex flex-col items-end gap-0.5">
         {showStrike && <span className="strike text-xs">{fmt(Number(item.originalPrice))}</span>}
