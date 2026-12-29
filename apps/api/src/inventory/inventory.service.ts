@@ -96,7 +96,7 @@ import { currentRequestRole } from "../tenant/impersonation-context";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, isReplayCorrection } from "./fold-ledger";
-import { foldStory } from "./ledger-story";
+import { foldStory, withBillDates } from "./ledger-story";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
 import { readStockPositions } from "./stock-position";
 import { assertPoHasNoPostedCharges, settleLandedCharge } from "./landed-cost-posting";
@@ -4855,10 +4855,11 @@ export class InventoryService {
     const isStandard = product.costingMethod === CostingMethod.STANDARD;
     // Row 635 (SA-902 MUST 3): the ONE fold, shared with the B562 D2 repair. W-3458: over the rows read as one story.
     const answers = isStandard ? [] : await packIntrosOf(client, product.id);
-    const { stock, avg, hasCostfulHistory, unplaceableAtStock } = foldStory(movements, answers, {
-      isStandard,
-      averageCost: product.averageCost,
-    });
+    const { stock, avg, hasCostfulHistory, unplaceableAtStock } = foldStory(
+      isStandard ? movements : await withBillDates(client, movements),
+      answers,
+      { isStandard, averageCost: product.averageCost },
+    );
 
     const stockDrift = new Prisma.Decimal(product.currentStock).sub(stock);
     const gapDetected = !stockDrift.isZero();

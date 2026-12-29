@@ -56,6 +56,7 @@ const RUNNER_SOURCES = [
   "src/inventory/unit-repair/unit-repair-runner.ts",
   "src/inventory/unit-repair/unit-repair.ts",
   "src/inventory/fold-ledger.ts",
+  "src/inventory/ledger-story.ts",
   "src/inventory/inventory.service.ts",
 ].map((f) => resolve(API, f));
 

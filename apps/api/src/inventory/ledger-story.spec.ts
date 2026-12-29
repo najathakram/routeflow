@@ -14,10 +14,12 @@ import {
   poReversalNote,
 } from "./bill-revert";
 import { nextAverageCost, reverseAverageCost } from "./costing";
+import { foldLedger, type FoldRow } from "./fold-ledger";
 import { COST_AS_TYPED_NOTE, foldStory, type StoryRow } from "./ledger-story";
 
 const dec = (n: Prisma.Decimal.Value) => new Prisma.Decimal(n);
 const r4 = (n: Prisma.Decimal.Value) => dec(n).toDecimalPlaces(4);
+const same = (x: Prisma.Decimal, y: Prisma.Decimal) => x.sub(y).abs().lte(0.0002);
 const DAY = 86_400_000;
 const START = Date.UTC(2026, 0, 1);
 
@@ -32,11 +34,19 @@ class Book {
   stock = dec(0);
   avg: Prisma.Decimal | null = null;
   standard = false;
+  /** No row says what one of its typed costs was for: read as before. */
+  unsure = false;
   private bills: Record<string, Bill> = {};
   private day = 0;
   private n = 0;
   private stamp = START;
-  constructor(private readonly po = false) {}
+  /** When each bill was made: a deleted bill's number is given out again. */
+  private made: Record<string, Date> = {};
+  /** `raw`: as before W-3458, `foldLedger` alone and a replay only when something later is on record. */
+  constructor(
+    private readonly po = false,
+    private readonly raw = false,
+  ) {}
 
   /** A new day: everything written next carries it. */
   private step() {
@@ -66,16 +76,22 @@ class Book {
     this.rows.push(made);
     return made;
   }
-  private replay() {
-    if (this.standard) return;
-    const rows = [...this.rows].sort(
-      (x, y) =>
-        +x.effectiveAt - +y.effectiveAt || +x.createdAt - +y.createdAt || (x.id < y.id ? -1 : 1),
-    );
-    const { stock, avg, unplaceableAtStock } = foldStory(rows, this.answers, {
-      isStandard: false,
-      averageCost: null,
-    });
+  /** `later`: something dated after the change is on record. `back`: only the reading asks for this replay. */
+  private replay(later = true, back = false) {
+    if (this.standard || !(later || (back && !this.raw))) return;
+    const rows = [...this.rows]
+      .sort(
+        (x, y) =>
+          +x.effectiveAt - +y.effectiveAt || +x.createdAt - +y.createdAt || (x.id < y.id ? -1 : 1),
+      )
+      .map((m) => ({ ...m, billMadeAt: this.made[m.reference ?? ""] }));
+    const opts = { isStandard: false, averageCost: null };
+    const old = foldLedger(rows, opts);
+    const { stock, avg, unplaceableAtStock, unsure } = this.raw
+      ? { ...old, unsure: false }
+      : foldStory(rows, this.answers, opts);
+    this.unsure = unsure;
+    if (unsure) expect(avg).toEqual(old.avg);
     expect(stock.toString()).toBe(this.stock.toString());
     if (unplaceableAtStock != null) throw new Error("refused");
     if (avg && !avg.eq(this.avg ?? -1)) {
@@ -83,7 +99,7 @@ class Book {
       this.put({ type: MovementType.COST_BASIS, unitCost: avg, reference: "RECOMPUTE:spec" });
     }
   }
-  private later = (day: number) => this.rows.some((m) => +m.effectiveAt > START + day * DAY);
+  private later = (from: Date) => this.rows.some((m) => m.effectiveAt > from);
   private note = (no: string) => (this.po ? null : billReceiptNote(no));
   private since = (m: Row) =>
     this.answers.reduce(
@@ -93,6 +109,7 @@ class Book {
 
   bill(no: string, qty: number, cost: number, more: Partial<Bill> = {}) {
     this.bills[no] = { lines: [[qty, cost]], day: this.day + 1, pack: 1, ...more };
+    this.made[no] = new Date(this.stamp++);
     return this.receive(no);
   }
   receive(no: string, { qty, cost, ...edit }: Edit = {}) {
@@ -105,8 +122,12 @@ class Book {
       const quantity = dec(n).mul(b.pack);
       const unitCost = r4(r4(each).div(b.pack));
       if (!this.standard) this.avg = nextAverageCost(this.stock, this.avg, quantity, unitCost);
-      this.put({ quantity, unitCost, reference: no, notes: this.note(no), reasonNote, day });
-      this.replay();
+      const notes = this.note(no);
+      const row = this.put({ quantity, unitCost, reference: no, notes, reasonNote, day });
+      const back = this.rows.some(
+        (m) => m.reference === no && Number(m.quantity) < 0 && m.createdAt > this.made[no],
+      );
+      this.replay(this.later(row.effectiveAt), back);
     }
     return this;
   }
@@ -150,7 +171,10 @@ class Book {
       if (back) this.bills[no].pack = parts[0].n;
     }
     this.avg = avg;
-    this.replay();
+    this.replay(
+      live.some((m) => this.later(m.effectiveAt)),
+      filed,
+    );
     return this;
   }
   void = (no: string) => this.undo(no, false, false);
@@ -302,6 +326,23 @@ describe("W-3458: the average is worked out from the product's own receipts", ()
   ];
   it.each(BASE)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
 
+  // Stories the readers of bdca34e21b found: a figure that merely equals another one proves nothing.
+  const lines = (...of: Line[]) => ({ lines: of });
+  // prettier-ignore
+  const READERS: Case[] = [
+    ["typed 10 where 10 was the average, then Boxes and a box, back and again today", "250@2", () => new Book().bill("A", 50, 10).type(10).answer(5, "box", "box").again("A", { day: 99 })],
+    ["the same with two bills, typed 11, own date", "500@2.2", () => two().type(11).answer(5, "box", "box").again("A")],
+    ["the same with two bills, typed 11, today", "500@2.2", () => two().type(11).answer(5, "box", "box").again("A", { day: 99 })],
+    ["two lines, 4 and 2, Pieces of 2 and a box, back and again", "100@1.5", () => new Book().bill("A", 0, 0, lines([50, 4], [50, 2])).answer(2, "piece", "box").again("A")],
+    ["two lines, 2 and 10, Boxes of 5 and a piece, back and again", "300@8.6667", () => new Book().bill("A", 0, 0, lines([10, 2], [50, 10])).answer(5, "box", "piece").again("A")],
+    ["the same, the other line first", "300@8.6667", () => new Book().bill("A", 0, 0, lines([50, 10], [10, 2])).answer(5, "box", "piece").again("A")],
+    ["put back and deleted, its number on a new bill of 250 at 2.50", "250@2.5", () => new Book().bill("A", 50, 10).answer(5, "box", "piece").back("A").bill("A", 250, 2.5)],
+    ["the same with a second bill", "500@7.25", () => boxed().back("A").bill("A", 250, 2.5)],
+    ["the same number on 50 boxes at 10", "250@2", () => new Book().bill("A", 50, 10).answer(5, "box", "piece").back("A").bill("A", 50, 10, { pack: 5 })],
+    ["the new bill of that number put back and received again itself", "500@7.25", () => boxed().back("A").bill("A", 250, 2.5).again("A")],
+  ];
+  it.each(READERS)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
+
   it("nearest reading: 10.50, 11, 50 and 55 count as 10.50, 11, 10 and 11", () => {
     const only = (cost: number) =>
       new Book().bill("A", 50, 10).answer(5, "box", "piece").again("A", { cost }).now;
@@ -389,6 +430,236 @@ describe("W-3458: the average is worked out from the product's own receipts", ()
     expect(b.receive("A", { qty: 30, cost: 50, pack: 5 }).now).toBe("500@11");
     expect(b.void("A").now).toBe("250@12");
   });
+});
+
+/**
+ * Random stories, told three times: in the live writers' rows read this way, in the same rows read as before (`raw`), and as
+ * the papers have it: every bill in today's pieces at the cost its person meant, folded by date. The persons include the
+ * ones no row can tell apart: a new price meant for a piece or for the box, a Set cost that is by chance the other unit's
+ * figure or puts a wrong answer right.
+ */
+function told(seed: number, trace?: string[], flip = false) {
+  const typed = <T>(lines: T[]) => (flip ? [...lines].reverse() : lines);
+  let n = seed;
+  const rnd = () => {
+    n = (n + 0x6d2b79f5) | 0;
+    let t = Math.imul(n ^ (n >>> 15), 1 | n);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+  const pick = <T>(from: readonly T[]) => from[Math.floor(rnd() * from.length)];
+  const size = pick([2, 3, 5, 12]);
+  const books = [new Book(), new Book(false, true)];
+  type Paper = { q: number; c: number; first: number }[];
+  const bills = new Map<
+    string,
+    { lines: Line[]; pack: number; paper: Paper; day: number; live: boolean }
+  >();
+  const sets: { c: number; t: number }[] = [];
+  const sales: { q: number; t: number }[] = [];
+  let t = 0;
+  const each = (name: string, f: (b: Book, again: boolean) => unknown) => {
+    t += 1;
+    trace?.push(`${name} -> ${books.map((b) => (f(b, b !== books[0]), b.now)).join(" | ")}`);
+    if (!trace) books.forEach((b) => f(b, b !== books[0]));
+  };
+  // The unit the first bills' costs were really for, and the one the answer said.
+  const reading = rnd() < 0.8 ? "box" : "piece";
+  const truly: "box" | "piece" = rnd() < 0.5 ? "box" : "piece";
+  const said = rnd() < 0.8 ? truly : truly === "box" ? "piece" : "box";
+  const packs = reading === "box" ? size : 1;
+  let [inPieces, inCost] = [packs, truly === "box" ? size : 1];
+  const right = () => {
+    const rows: (FoldRow & { at: number; rec: number })[] = [];
+    const row = (
+      type: MovementType,
+      quantity: number,
+      unitCost: number | null,
+      day: number,
+      rec: number,
+    ) =>
+      rows.push({
+        type,
+        quantity,
+        unitCost,
+        costValue: null,
+        reference: null,
+        at: day,
+        rec,
+      } as never);
+    for (const b of bills.values())
+      if (b.live)
+        for (const l of typed(b.paper)) {
+          // A typed cost holds for the goods that were there, also when their bill comes back with today's date.
+          const held = sets.some((s) => s.t > l.first && s.t < b.day);
+          row(MovementType.PURCHASE, l.q, l.c, held ? l.first : b.day, l.first);
+        }
+    sets.forEach((s) => row(MovementType.COST_BASIS, 0, s.c, s.t, s.t));
+    sales.forEach((s) => row(MovementType.SALE, -s.q, null, s.t, s.t));
+    rows.sort((x, y) => x.at - y.at || x.rec - y.rec);
+    // A typed cost holds for the goods that were there; goods booked later come on top.
+    const late = (s: (typeof rows)[0]) =>
+      rows.filter(
+        (m) => m.type === MovementType.PURCHASE && m.at < s.at && m.rec > s.rec && after(m) === s,
+      );
+    const after = (m: (typeof rows)[0]) =>
+      rows.filter((s) => s.type === MovementType.COST_BASIS && m.at < s.at && m.rec > s.rec).pop();
+    const order = rows.flatMap((m) =>
+      m.type === MovementType.COST_BASIS
+        ? [m, ...late(m)]
+        : m.type === MovementType.PURCHASE && after(m)
+          ? []
+          : [m],
+    );
+    return foldLedger(order, { isStandard: false, averageCost: null });
+  };
+  const price = () => pick([1, 2, 4, 5, 6, 10, 12, 20, 24]);
+  const buy = (no: string, day = t + 1) => {
+    const c = price();
+    // Two lines of one product, often apart by exactly the box size.
+    const lines: Line[] = [[10 * pick([1, 5, 9]), c]];
+    if (rnd() < 0.35)
+      lines.push([
+        10 * pick([1, 5]),
+        pick([c * size, c / size, price()].map((x) => Number(r4(x)))),
+      ]);
+    if (rnd() < 0.5) lines.reverse();
+    const pack = inPieces === 1 && inCost === 1 && t > 3 && rnd() < 0.5 ? size : 1;
+    const paper = lines.map(([q, x]) => ({
+      q: q * inPieces * pack,
+      c: x / (inCost * pack),
+      first: t + 1,
+    }));
+    bills.set(no, { lines, pack, paper, day, live: true });
+    each(`${no} ${JSON.stringify(lines)} x${pack} @${day}`, (b) =>
+      b.bill(no, 0, 0, { lines: typed(lines), pack, day }),
+    );
+  };
+  const avg = () => right().avg;
+  buy("A");
+  if (rnd() < 0.7) buy("B");
+  const setCost = () => {
+    const now = avg();
+    if (!now?.gt(0)) return;
+    const c = pick([now, now.mul(size), now.div(size), dec(price())]).toDecimalPlaces(pick([2, 4]));
+    if (!c.gt(0)) return;
+    each(`set ${c}`, (b) => b.type(Number(c)));
+    sets.push({ c: Number(c), t });
+  };
+  if (rnd() < 0.3) {
+    [inPieces, inCost] = [1, 1]; // still in the terms of that day
+    const before = [...bills.values()].map((b) => b.paper);
+    for (const b of bills.values()) b.paper = b.lines.map(([q, c]) => ({ q, c, first: 0 }));
+    setCost();
+    [...bills.values()].forEach((b, i) => (b.paper = before[i]));
+    for (const s of sets) s.c /= truly === "box" ? size : 1;
+  }
+  [inPieces, inCost] = [1, 1];
+  if (reading === "piece" && said === "piece") return null; // changes nothing
+  each(`${reading} of ${size}, for a ${said} (truly ${truly})`, (b) =>
+    b.answer(size, reading, said),
+  );
+  if (said !== truly) {
+    const c = avg()!.toDecimalPlaces(pick([2, 4]));
+    if (!c.gt(0)) return null;
+    each(`set right ${c}`, (b) => b.type(Number(c)));
+    if (!same(c, avg()!)) return null; // cents that aren't the average: a new price
+  }
+  const old = new Set(bills.keys());
+  for (let i = 0; i < 2 + Math.floor(rnd() * 4); i++) {
+    const live = [...bills].filter(([, b]) => b.live).map(([no]) => no);
+    const no = pick(live);
+    const kind = pick(["void", "again", "again", "again", "sell", "buy", "set", "reuse"]);
+    if (kind === "buy") buy(`N${i}`, rnd() < 0.5 ? t + 1 : 0.5 + Math.floor(rnd() * t));
+    else if (kind === "set") setCost();
+    else if (kind === "sell") {
+      const q = 10 * pick([1, 5, 20]);
+      each(`sell ${q}`, (b) => b.sell(q));
+      sales.push({ q, t });
+    } else if (no && kind === "void") {
+      each(`void ${no}`, (b) => b.void(no));
+      bills.get(no)!.live = false;
+    } else if (no && kind === "reuse") {
+      each(`back ${no}`, (b) => b.back(no));
+      bills.delete(no);
+      old.delete(no);
+      buy(no);
+    } else if (no) {
+      const b = bills.get(no)!;
+      const pack = old.has(no) ? packs : 1;
+      const day = rnd() < 0.4 ? 99 : b.day;
+      let lines = b.lines.map(([q, c]): Line => [q, c]);
+      if (rnd() < 0.4) {
+        const at = Math.floor(rnd() * lines.length);
+        const c = Number(
+          r4(pick([lines[at][1] * 1.1, lines[at][1] * 1.4, lines[at][1] * size, price()])),
+        );
+        // Meant for the box, or for a piece where the bill's cost was for a piece, or its line has no case size.
+        const either = old.has(no) && (truly === "piece" ? packs > 1 : packs === 1);
+        const unit = either ? pick([1, size]) : old.has(no) ? size : b.pack;
+        if (c !== lines[at][1]) {
+          const dated = day === 99 ? t + 2 : day;
+          // One new price makes the whole bill newer than a cost typed before that date.
+          const newer = sets.some((s) => s.t > b.paper[at].first && s.t < dated);
+          b.paper[at] = { ...b.paper[at], c: c / unit };
+          if (newer) b.paper = b.paper.map((l) => ({ ...l, first: t + 2 }));
+        }
+        lines[at][1] = c;
+      }
+      if (rnd() < 0.4 && lines.length > 1) {
+        lines = [...lines].reverse();
+        b.paper = [...b.paper].reverse();
+      }
+      b.lines = lines;
+      each(`again ${no} ${JSON.stringify(lines)} x${pack} day ${day}`, (book) =>
+        book.again(no, { lines: typed(lines), day }),
+      );
+      t += 1;
+      if (day === 99) b.day = t;
+    }
+  }
+  const { stock, avg: cost } = right();
+  return { mine: books[0], master: books[1], stock, cost };
+}
+
+it("random stories: never further from the papers than before W-3458, and where no row tells, read as before", () => {
+  const further: number[] = [];
+  const turned: number[] = [];
+  const count = { stories: 0, unsure: 0, wrong: 0, wrongBefore: 0, unsureAndFurther: 0 };
+  for (let seed = 1; seed <= Number(process.env.STORIES ?? 1500); seed++) {
+    const x = told(seed);
+    if (!x?.cost || !x.mine.avg || !x.master.avg || x.stock.lte(0)) continue;
+    expect(`${seed}: ${x.mine.stock}`).toBe(`${seed}: ${x.stock}`);
+    const apart = (a: Prisma.Decimal, b: Prisma.Decimal) =>
+      a.sub(b).abs().gt(b.mul(0.001).add(0.0005));
+    const off = (b: Book) => (apart(b.avg!, x.cost!) ? b.avg!.sub(x.cost!).abs() : dec(0));
+    const isFurther = off(x.mine).gt(off(x.master));
+    x.mine.recompute(); // sets `unsure`
+    count.stories += 1;
+    if (!off(x.master).isZero()) count.wrongBefore += 1;
+    if (x.mine.unsure) {
+      count.unsure += 1;
+      if (isFurther) count.unsureAndFurther += 1;
+      continue;
+    }
+    // Every bill's lines the other way round. Only where the papers agree: below zero, the last goods in set the cost.
+    const other = told(seed, undefined, true)!;
+    if (!apart(other.cost!, x.cost) && apart(other.mine.avg!, x.mine.avg)) turned.push(seed);
+    if (!off(x.mine).isZero()) {
+      count.wrong += 1;
+      if (process.env.WRONG) further.push(seed);
+    }
+    if (isFurther) further.push(seed);
+  }
+  if (process.env.STORIES) {
+    console.log(count, turned.length);
+    for (const seed of [...turned.slice(0, 6), ...further.slice(0, 6)]) {
+      const lines: string[] = [];
+      const x = told(seed, lines)!;
+      console.log([seed, ...lines, `right ${x.stock}@${x.cost}`].join("\n  "));
+    }
+  }
+  expect([further, turned]).toEqual([[], []]);
 });
 
 /** Every file that writes a COST_BASIS row, and whether the row is a figure somebody gave or a restatement of the average. */

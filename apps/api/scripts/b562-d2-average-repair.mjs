@@ -66,6 +66,7 @@ const RUNNER_SOURCES = [
   "src/inventory/b562-repair/d2-reconstruct.ts",
   "src/inventory/b562-repair/d2-interpose.ts",
   "src/inventory/fold-ledger.ts",
+  "src/inventory/ledger-story.ts",
   "src/inventory/inventory.service.ts",
   "src/orders/order-stock.ts",
 ].map((f) => resolve(API, f));

@@ -274,6 +274,7 @@ const draftBill = (qty: number) => ({
   supplierId: "sup-1",
   status: "DRAFT",
   billDate,
+  createdAt: billDate,
   receivedDate: null as Date | null,
   purchaseOrderId: null,
   items: [item(qty)],

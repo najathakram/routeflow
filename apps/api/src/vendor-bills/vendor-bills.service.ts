@@ -1892,13 +1892,18 @@ export class VendorBillsService {
         // product like recordPurchase (a dated COST_BASIS correction, SA-136 §4).
         // `throwOnGap: false` — a gap here must flag this ONE line, never
         // abort the whole bill (see the comment above the loop).
-        // W-3458: also when this bill was put back before: its goods count as they first did.
+        // W-3458: also when this bill was put back before (this one, not a deleted bill whose number it has): its goods
+        // count as they first did.
         const newer = await tx.stockMovement.count({
           where: {
             productId: item.productId,
             OR: [
               { effectiveAt: { gt: rowDate } },
-              { reference: bill.billNumber, notes: { startsWith: BILL_REVERTED_NOTE } },
+              {
+                reference: bill.billNumber,
+                notes: { startsWith: BILL_REVERTED_NOTE },
+                createdAt: { gte: bill.createdAt },
+              },
             ],
           },
         });

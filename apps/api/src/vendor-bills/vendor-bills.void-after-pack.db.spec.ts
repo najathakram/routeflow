@@ -460,6 +460,10 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       inTenant(w, () => inventory.setCostBasis(w.productId, { unitCost } as any, w.userId));
     const putBack = (w: World, id: string) =>
       inTenant(w, () => bills.revertToDraft(id, w.userId) as Promise<unknown>);
+    const deleted = async (w: World, bill: Bill) => {
+      await putBack(w, bill.id);
+      await inTenant(w, () => bills.delete(bill.id, w.userId));
+    };
     /** The draft line saved on the bill page. */
     const edit = (w: World, id: string, line: Record<string, number>) =>
       inTenant(w, async () => {
@@ -788,6 +792,48 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         await say(w, "piece", "box");
         await voidIt(w, first.id);
       }],
+      // A figure that merely equals another one, and a number that is given out again, prove nothing.
+      ["put back and deleted, its number on a new bill of 250 at 2.50", ["250@10", "500@6.25", "500@6.25"], async (w, show) => {
+        const [, second] = await boxed(w);
+        await deleted(w, second);
+        await show();
+        const next = await receivedBill(w, 250, 2.5);
+        expect(next.billNumber).toBe(second.billNumber);
+        await show();
+        await putBack(w, next.id);
+        await receiveAgain(w, next.id);
+      }],
+      ["the only bill put back and deleted, its number used again", ["250@2.5"], async (w) => {
+        const only = await receivedBill(w, 50, 10);
+        await say(w, "box", "piece");
+        await deleted(w, only);
+        expect((await receivedBill(w, 250, 2.5)).billNumber).toBe(only.billNumber);
+      }],
+      ["a voided bill keeps its number: the next one has its own", ["500@6.25"], async (w) => {
+        const [, second] = await boxed(w);
+        await voidIt(w, second.id);
+        await expect(inTenant(w, () => bills.delete(second.id, w.userId))).rejects.toThrow();
+        expect((await receivedBill(w, 250, 2.5)).billNumber).not.toBe(second.billNumber);
+      }],
+      ["Set cost at the average, then Boxes and A box, back and again today", ["250@2"], async (w) => {
+        const only = await receivedBill(w, 50, 10);
+        await setCost(w, 10);
+        await say(w, "box", "box");
+        await putBack(w, only.id);
+        await redate(only.id, null);
+        await receiveAgain(w, only.id);
+      }],
+      ...[[[10, 2], [50, 10]], [[50, 10], [10, 2]]].map((lines): [string, string[], Story] => [
+        `one bill with lines ${JSON.stringify(lines)}, back and again`, ["300@8.6667", "300@8.6667"], async (w, show) => {
+          const items = lines.map(([qty, unitCost]) => ({ productId: w.productId, description: "Widget", qty, unitCost }));
+          const dto = { supplierId: w.supplierId, billDate: BILL_DATE, items };
+          const made: any = await inTenant(w, () => bills.create(dto as never));
+          await receiveAgain(w, made.id);
+          await say(w, "box", "piece");
+          await show();
+          await putBack(w, made.id);
+          await receiveAgain(w, made.id);
+        }]),
     ];
     it.each(STORIES)("%s: %j", async (_name, expected, story) => {
       const w = await seedWorld("w3360");
