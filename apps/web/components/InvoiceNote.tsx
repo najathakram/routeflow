@@ -6,6 +6,7 @@ import { Button, cn } from "@routeflow/ui/web";
 import { useSaveInvoiceNote, type Invoice } from "@/lib/api/invoices";
 import {
   dropInvoiceNote,
+  dropLandedNote,
   heldInvoiceNote,
   keepTypedNote,
   noteSends,
@@ -66,6 +67,7 @@ export function InvoiceNote({
   const [text, setText] = React.useState(latest);
   // The saved note this person is looking at; the server refuses a save over any other.
   const [seen, setSeen] = React.useState(latest);
+  const server = React.useRef(latest); // the note the invoice has now, as far as this page knows
   const [theirs, setTheirs] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
   const changed = text.trim() !== seen.trim();
@@ -81,6 +83,7 @@ export function InvoiceNote({
       { id: invoiceId, note: text, expected: seen || null },
       {
         onSuccess: ({ staffNote }) => {
+          server.current = staffNote ?? "";
           setSeen(staffNote ?? "");
           setText(staffNote ?? "");
           setTheirs(null);
@@ -94,6 +97,7 @@ export function InvoiceNote({
           const conflict = body?.code === API_ERROR_CODES.INVOICE_NOTE_CHANGED;
           setFailed(!conflict);
           if (!conflict) return;
+          server.current = body?.note ?? "";
           setSeen(body?.note ?? "");
           setTheirs(body?.note ?? "");
         },
@@ -103,9 +107,13 @@ export function InvoiceNote({
 
   // A fresh read brought another text: shown, unless this person has typed something.
   React.useEffect(() => {
-    if (changed && text.trim() !== latest) return; // the same text: a save from before did land
+    server.current = latest;
+    dropLandedNote(invoiceId, latest);
+    const own = changed && text.trim() !== latest;
+    if (own && theirs === null) return;
     setSeen(latest);
-    setText(latest);
+    setTheirs(own ? latest : null);
+    if (!own) setText(latest);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the read alone triggers it
   }, [latest]);
 
@@ -116,16 +124,19 @@ export function InvoiceNote({
     setText(held.note);
     setSeen(held.saved);
     setWaiting(true);
-    void noteSends(invoiceId).then(() => {
+    void noteSends(invoiceId).then((landed) => {
       setWaiting(false);
-      if (heldInvoiceNote(invoiceId)?.note === latest) dropInvoiceNote(invoiceId); // its save did land
       const still = heldInvoiceNote(invoiceId);
-      const other = still && latest !== still.saved ? latest : "";
-      setSeen(other || (still ? still.saved : held.note));
+      if (!still) {
+        if (landed) server.current = held.note;
+        setText(server.current);
+        return setSeen(server.current);
+      }
+      const other = server.current !== still.saved ? server.current : "";
+      setSeen(other || still.saved);
       setTheirs(other || null);
-      setFailed(!!still && !other);
+      setFailed(!other);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the invoice opens
   }, [invoiceId]);
 
   return (
@@ -179,7 +190,8 @@ export function InvoiceNote({
             className="max-md:min-h-[44px]"
             aria-expanded={onClose && true}
             onClick={() => {
-              setText(seen);
+              setText(server.current);
+              setSeen(server.current);
               setTheirs(null);
               dropInvoiceNote(invoiceId);
               focusBox();
@@ -197,6 +209,8 @@ export function InvoiceNote({
 /** The note in the invoices list: two lines, then More; the same box opens in the row, never the invoice. */
 export function InvoiceNoteCell({ inv, card }: { inv: Invoice; card?: boolean }) {
   const [open, setOpen] = React.useState(false);
+  const latest = inv.staffNote ?? "";
+  React.useEffect(() => dropLandedNote(inv.id, latest), [inv.id, latest]);
   const used = React.useRef(false); // closing the box hands focus back to the button that opened it
   if (open)
     return (
@@ -205,7 +219,7 @@ export function InvoiceNoteCell({ inv, card }: { inv: Invoice; card?: boolean })
       </div>
     );
   const typed = heldInvoiceNote(inv.id)?.note; // before a tab, a sort or a search took the row away
-  const kept = typed === (inv.staffNote ?? "") ? undefined : typed;
+  const kept = typed?.trim() === latest ? undefined : typed;
   const long = /(.*\n){2}|.{80}/.test(inv.staffNote ?? "");
   const word = kept ? "Edit" : long ? "More" : inv.staffNote ? "Edit" : "Add note";
   return (

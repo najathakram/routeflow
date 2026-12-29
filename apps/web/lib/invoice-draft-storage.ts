@@ -12,7 +12,7 @@
  */
 
 import { mintSaleKey } from "@routeflow/types/sale-attempt";
-import { getImpersonation } from "./impersonation";
+import { SUPPORT_NOTES_KEY, getImpersonation } from "./impersonation";
 
 export const INVOICE_DRAFT_VERSION = 1;
 /** A stored draft older than this is dropped (and cleared) on read. */
@@ -359,6 +359,7 @@ export const HELD_NOTES_KEY = "rf.invoice-notes.v1";
 export function clearAllInvoiceDrafts(): void {
   try {
     sessionStorage.removeItem(HELD_NOTES_KEY);
+    sessionStorage.removeItem(SUPPORT_NOTES_KEY);
   } catch {
     /* storage unavailable: nothing was kept */
   }

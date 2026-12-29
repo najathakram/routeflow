@@ -1,14 +1,16 @@
 import { apiClient } from "@/lib/api-client";
-import { HELD_NOTES_KEY } from "@/lib/invoice-draft-storage";
+import { SUPPORT_NOTES_KEY } from "@/lib/impersonation";
+import { HELD_NOTES_KEY, impersonating } from "@/lib/invoice-draft-storage";
 
 /**
  * W-3530: a private note typed on New invoice, kept in this tab until the invoice's own page has saved it. The sale
  * itself never waits for the note and never fails because of it. Text typed in the note's own box is kept here too.
  */
 type HeldNote = { note: string; saved: string }; // `saved`: what this tab last saved there; a save replaces only that
+const tabKey = () => (impersonating() ? SUPPORT_NOTES_KEY : HELD_NOTES_KEY);
 function all(): Record<string, HeldNote | undefined> {
   try {
-    return JSON.parse(sessionStorage.getItem(HELD_NOTES_KEY) ?? "{}");
+    return JSON.parse(sessionStorage.getItem(tabKey()) ?? "{}");
   } catch {
     return {};
   }
@@ -16,7 +18,7 @@ function all(): Record<string, HeldNote | undefined> {
 
 function keep(invoiceId: string, held?: HeldNote): void {
   try {
-    sessionStorage.setItem(HELD_NOTES_KEY, JSON.stringify({ ...all(), [invoiceId]: held }));
+    sessionStorage.setItem(tabKey(), JSON.stringify({ ...all(), [invoiceId]: held }));
   } catch {
     /* storage unavailable: the save still goes out */
   }
@@ -58,3 +60,8 @@ export const keepTypedNote = (invoiceId: string, note: string, saved: string) =>
   keep(invoiceId, note.trim() === saved.trim() ? undefined : { note, saved });
 
 export const dropInvoiceNote = (invoiceId: string) => keep(invoiceId);
+
+/** The invoice has these words: a save whose answer was lost did land. */
+export function dropLandedNote(invoiceId: string, latest: string): void {
+  if (heldInvoiceNote(invoiceId)?.note.trim() === latest) dropInvoiceNote(invoiceId);
+}

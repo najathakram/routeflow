@@ -224,6 +224,7 @@ describe("clearAllInvoiceDrafts (logout)", () => {
 
   it("W-3530: a private note kept in this tab goes too, and nothing else of the tab", () => {
     window.sessionStorage.setItem(HELD_NOTES_KEY, "{}");
+    window.sessionStorage.setItem("rf.invoice-notes.support.v1", "{}");
     window.sessionStorage.setItem("rf.other", "keep");
     clearAllInvoiceDrafts();
     expect(Object.keys(window.sessionStorage)).toEqual(["rf.other"]);

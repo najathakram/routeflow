@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import type { Invoice } from "@/lib/api/invoices";
 import { heldInvoiceNote, holdInvoiceNote, noteSends } from "@/lib/held-invoice-note";
+import { clearImpersonation, setImpersonation } from "@/lib/impersonation";
 import { InvoiceNote, InvoiceNoteCell } from "./InvoiceNote";
 
 /** W-3530: the staff's private note: saved with the text the person saw, and never over someone else's unseen. */
@@ -17,6 +18,12 @@ const saves = (note: string | null) =>
   mockPatch.mockResolvedValueOnce({ data: { id: "inv-1", staffNote: note } });
 const refuses = (status: number, data: object) =>
   mockPatch.mockRejectedValueOnce({ response: { status, data } });
+
+let leave = () => {};
+const renderBox = () => {
+  leave = renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />).unmount;
+  return box();
+};
 
 beforeEach(() => {
   mockPatch.mockReset();
@@ -203,6 +210,65 @@ describe("InvoiceNote", () => {
     rerender(<InvoiceNote invoiceId="inv-1" note="Mine" />); // the read after that save
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(saveButton()).toBeNull();
+    expect(heldInvoiceNote("inv-1")).toBeNull(); // or it would come back over the next change
+  });
+
+  const cancel = () => userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+  it("Cancel shows the note as it is now, not as it was when the typing began", async () => {
+    const { rerender } = renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Collect cash" />);
+    await userEvent.type(box(), "!");
+    rerender(<InvoiceNote invoiceId="inv-1" note="Pat: paid" />);
+    await cancel();
+    expect(box()).toHaveValue("Pat: paid");
+    expect(saveButton()).toBeNull();
+  });
+
+  it("Cancel after a colleague removed the note doesn't bring it back", async () => {
+    const { unmount } = renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Collect cash" />);
+    await userEvent.type(box(), "!");
+    unmount();
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved yet");
+    await cancel();
+    expect(box()).toHaveValue("");
+  });
+
+  it("Cancel right after an own save shows the saved words, before they are read again", async () => {
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note="one" />);
+    await userEvent.type(box(), "!");
+    saves("one!");
+    await userEvent.click(saveButton()!);
+    await waitFor(() => expect(saveButton()).toBeNull());
+    await userEvent.type(box(), "?");
+    await cancel();
+    expect(box()).toHaveValue("one!");
+  });
+
+  it("a second change while the person decides shows too, and Keep theirs takes it", async () => {
+    const { rerender } = renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    patHasOne();
+    await userEvent.type(box(), "Mine");
+    await userEvent.click(saveButton()!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pat: call first");
+    rerender(<InvoiceNote invoiceId="inv-1" note="Pat: called" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Pat: called");
+    await userEvent.click(screen.getByRole("button", { name: "Keep theirs" }));
+    expect(box()).toHaveValue("Pat: called");
+  });
+
+  it("text typed in a support session is for that session only, and goes with it", async () => {
+    await userEvent.type(renderBox(), "Staff words");
+    leave();
+    setImpersonation("support-token", "acme");
+    expect(renderBox()).toHaveValue("");
+    await userEvent.type(box(), "Support words");
+    leave();
+    expect(renderBox()).toHaveValue("Support words");
+    leave();
+    clearImpersonation(); // Exit, an expired session and the next sign-in all end in this
+    expect(renderBox()).toHaveValue("Staff words");
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain("Support words");
   });
 
   it("a colleague's note written while the typed text waited shows first", async () => {
@@ -334,15 +400,24 @@ describe("InvoiceNoteCell", () => {
     expect(screen.getByRole("button", { name: /^Edit/ })).toHaveFocus();
   });
 
-  it("text typed in a row that went away (a tab, a sort, a search) shows again there, and in its box", async () => {
+  it("a save that landed without an answer leaves nothing behind once the list reads the note", async () => {
     const user = userEvent.setup();
     const { unmount } = renderWithProviders(<InvoiceNoteCell inv={inv(null)} />);
     await user.click(screen.getByRole("button", { name: /^Add note/ }));
     await user.type(box(), "Call Acme");
     unmount();
-    const { rerender } = renderWithProviders(<InvoiceNoteCell inv={inv("Call Acme")} />);
+    renderWithProviders(<InvoiceNoteCell inv={inv("Call Acme")} />);
     expect(screen.queryByText(/Not saved yet/)).toBeNull(); // that save did land
-    rerender(<InvoiceNoteCell inv={inv(null)} />);
+    expect(heldInvoiceNote("inv-1")).toBeNull();
+  });
+
+  it("the row shows unsaved text again, and its box has it", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(<InvoiceNoteCell inv={inv(null)} />);
+    await user.click(screen.getByRole("button", { name: /^Add note/ }));
+    await user.type(box(), "Call Acme");
+    unmount();
+    renderWithProviders(<InvoiceNoteCell inv={inv(null)} />);
     expect(screen.getByText("Not saved yet: Call Acme")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^Edit/ }));
     expect(box()).toHaveValue("Call Acme");
