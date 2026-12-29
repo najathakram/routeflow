@@ -196,6 +196,7 @@ describe("the first focus of the window", () => {
 
   it("is the scan box, so a scan before any click counts", async () => {
     await open();
+    expect(screen.getByLabelText("Scan barcode or enter SKU then Enter…")).toHaveFocus();
     expect(box()).toHaveFocus();
     scan(document.activeElement as HTMLInputElement, "BAG-01");
     await answer();

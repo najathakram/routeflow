@@ -51,7 +51,8 @@ export function BillScanBox({
           <input
             ref={scanInputRef}
             type="text"
-            placeholder="Scan barcode or enter SKU then Enter…"
+            aria-label="Scan barcode or enter SKU then Enter…"
+            placeholder="Scan barcode or SKU" // fits at 390 px
             value={scanInput}
             readOnly={busy}
             onChange={(e) => setScanInput(e.target.value)}
