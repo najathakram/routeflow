@@ -1034,6 +1034,8 @@ function resolveConfig(opts, env) {
     heartbeatMs: opts.heartbeatMs ?? parseMs(env.RF_HEAVY_SLOT_HEARTBEAT_MS, HEARTBEAT_MS),
     waitLogMs: opts.waitLogMs ?? WAIT_LOG_MS,
     maxCpuPct: opts.maxCpuPct ?? parseLoadPct(env.RF_HEAVY_SLOT_MAX_CPU_PCT),
+    queuedAt: opts.queuedAt, // a job that comes back to the line keeps its first place (W-3563)
+    leaveLine: opts.leaveLine, // called with the holders on every poll; what it throws ends the wait, ticket removed
     priority: parsePriority(opts.priority ?? env.RF_HEAVY_SLOT_PRIORITY),
     cappedMax: opts.cappedMax ?? parseCappedMax(env.RF_HEAVY_SLOT_CAPPED_MAX),
     maxMemPct: opts.maxMemPct ?? parseLoadPct(env.RF_HEAVY_SLOT_MAX_MEM_PCT),
@@ -1078,7 +1080,7 @@ function tokenHeld(cfg, token) {
  */
 async function acquire(cfg, state) {
   fs.mkdirSync(queueDir(cfg.dir), { recursive: true });
-  const queuedAt = cfg.now();
+  const queuedAt = cfg.queuedAt ?? cfg.now();
   const name = ticketName(queuedAt, process.pid, randomBytes(3).toString("hex"));
   const ticketFile = path.join(queueDir(cfg.dir), name);
   const base = {
@@ -1088,7 +1090,7 @@ async function acquire(cfg, state) {
     branch: cfg.branch,
     cwd: process.cwd(),
     queuedAt,
-    heartbeatAt: queuedAt,
+    heartbeatAt: cfg.now(),
     rule: GRANT_RULE,
     ...(cfg.kind === "install" ? { kind: "install" } : {}),
     ...(cfg.priority ? { priority: cfg.priority } : {}),
@@ -1192,6 +1194,7 @@ async function acquire(cfg, state) {
           busy = null;
         }
       }
+      cfg.leaveLine?.(snap.holders);
       // Install floor: first in line for an install, but the disk is under the floor -> keep the place and wait;
       // after INSTALL_FLOOR_WAIT_MS under it, give up (exit 3) before npm is ever spawned.
       let freeGbBefore;
@@ -1356,7 +1359,7 @@ const NOSLOT = Object.freeze({ token: null, held: false });
  * (null when no slot was taken: CI / off / re-entrant). Returns fn's result; a numeric result is
  * recorded as the job's exit code in history.
  *
- * opts: { label, branch?, env?, dir?, slots?, maxWaitMs?, pollMs?, heartbeatMs?, staleMs?, log?, hostname?, now? }
+ * opts: { label, branch?, env?, dir?, slots?, queuedAt?, leaveLine?, maxWaitMs?, pollMs?, heartbeatMs?, staleMs?, log?, hostname?, now? }
  */
 export async function withHeavySlot(opts, fn) {
   const env = opts.env ?? process.env;

@@ -768,3 +768,115 @@ test("the max wait is one total: a start long ago gives up even with the lock fr
   assert.equal(r.ok, false);
   assert.equal(r.code, GATE_TIMEOUT_EXIT_CODE);
 });
+
+// W-3563: the ratchet's real loop and the real line (own folders). A stranger queues in the turn that is lost.
+const ownSlotRun = (slots, locks, runChild, label) =>
+  runInOwnSlot({
+    env: { RF_LOCKS_DIR: locks },
+    log: () => {},
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms / 20)),
+    waitBeforeSlot: (o) =>
+      waitBeforeSlot({ ...o, free: PLENTY, floorInfo: FLOOR12, pollMs: 10, log: () => {} }),
+    withSlot: (o, fn) => withHeavySlot({ ...lineOpts(slots), ...o, branch: label }, fn),
+    runChild,
+  });
+const lineOpts = (dir) => ({
+  dir,
+  env: {},
+  branch: "t",
+  pollMs: 10,
+  maxCpuPct: 100,
+  maxMemPct: 100,
+  log: () => {},
+});
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok) => {
+  for (const end = Date.now() + 5_000; !ok(); await pause(5))
+    if (Date.now() > end) throw new Error(`never true: ${ok}`);
+};
+const queued = (dir) => (existsSync(join(dir, "queue")) ? readdirSync(join(dir, "queue")) : []);
+const holdTypecheckLock = (locks) => {
+  const lock = join(locks, "api-typecheck.lock");
+  mkdirSync(lock);
+  writeFileSync(
+    ownerPath(lock),
+    JSON.stringify({ pid: process.pid, at: Date.now(), bootAt: bootStamp() }),
+  );
+  return () => rmSync(lock, { recursive: true });
+};
+
+test("W-3563: a type check that lost the lock (77) goes back to the FRONT of the line", async () => {
+  const [slots, locks] = [tmp(), tmp()];
+  const ran = [];
+  let stranger;
+  let tries = 0;
+  try {
+    const code = await ownSlotRun(slots, locks, async () => {
+      ran.push(`check ${++tries}`);
+      if (tries > 1) return 0;
+      // While this turn is being lost, two ordinary jobs queue up; the first one holds the slot for a while.
+      stranger = ["job 1", "job 2"].map((label) =>
+        withHeavySlot({ ...lineOpts(slots), label }, async () => {
+          ran.push(label);
+          await pause(400);
+          return 0;
+        }),
+      );
+      await pause(50);
+      return LOCK_BUSY_EXIT_CODE;
+    });
+    await Promise.all(stranger);
+    assert.equal(code, 0);
+    assert.deepEqual(ran, ["check 1", "job 1", "check 2", "job 2"]);
+  } finally {
+    for (const d of [slots, locks]) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("W-3563: a queued type check leaves the line while another holds the lock, and blocks nobody", async () => {
+  const [slots, locks] = [tmp(), tmp()];
+  const ran = [];
+  let endFirst;
+  try {
+    const first = withHeavySlot({ ...lineOpts(slots), label: "job 1" }, () => {
+      ran.push("job 1");
+      return new Promise((r) => (endFirst = r));
+    });
+    await until(() => endFirst);
+    const check = ownSlotRun(slots, locks, async () => (ran.push("check"), 0));
+    await until(() => queued(slots).length === 1);
+    const unlock = holdTypecheckLock(locks); // e.g. a verify that already has its own slot
+    await until(() => queued(slots).length === 0); // no ticket: older copies in the line see nothing either
+    const second = withHeavySlot({ ...lineOpts(slots), label: "job 2" }, () => ran.push("job 2"));
+    endFirst(0);
+    await second;
+    unlock();
+    assert.equal(await check, 0);
+    await first;
+    assert.deepEqual(ran, ["job 1", "job 2", "check"]);
+  } finally {
+    endFirst?.(0);
+    for (const d of [slots, locks]) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("W-3563: with a slot free, a second type check is not started beside one that just got its slot", async () => {
+  const [slots, locks] = [tmp(), tmp()];
+  writeFileSync(join(slots, "slots"), "2");
+  let running = 0;
+  let most = 0;
+  const child = async () => {
+    most = Math.max(most, ++running); // no lock taken yet: the seconds a real child needs to start
+    await pause(200);
+    running--;
+    return 0;
+  };
+  try {
+    const a = ownSlotRun(slots, locks, child);
+    await until(() => running);
+    assert.deepEqual(await Promise.all([a, ownSlotRun(slots, locks, child)]), [0, 0]);
+    assert.equal(most, 1);
+  } finally {
+    for (const d of [slots, locks]) rmSync(d, { recursive: true, force: true });
+  }
+});

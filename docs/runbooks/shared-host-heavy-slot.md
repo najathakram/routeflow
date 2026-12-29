@@ -54,7 +54,14 @@ host. A hard kill therefore frees the slot after about 2 minutes.
 
 ```bash
 node scripts/heavy-slot.mjs run --label <x> -- <command> [args...]    # exits with the command's code
+node scripts/heavy-slot.mjs run --label <x> --max-min 3 -- <command>  # a short job: goes first, ended after 3 min
 ```
+
+**Short jobs go first.** `--max-min <n>` (above 0, at most 5) puts the job in the same front group as
+`RF_HEAVY_SLOT_PRIORITY=high`, and its holder ends it `n` minutes after it got the slot: exit 76, and a line
+that says to queue it again without `--max-min`. The limit counts running time only, never waiting. A long job
+is not starved: after 120 minutes in the line it counts as high too. Without a slot (CI, `RF_HEAVY_SLOT=off`,
+inside another hold, a `git push` or verify) there is no front place and no limit.
 
 **Never wrap `git push` or `npm run verify`.** Push with a bare `git push`. The pre-push verify takes a
 verify seat, then its own heavy slot for the turbo step, and releases both before git sends anything
@@ -66,9 +73,12 @@ hold with every seat taken is refused at once (exit 75) instead of waiting.
 
 **The API type check takes its own slot, too.** `npm run check-types -w apps/api` (or the ratchet
 script itself) first waits, holding nothing, until no other API type check holds its lock and the
-free-RAM floor is free, then takes its own slot, so the CLI runs it without one. If another check took
-the lock first, it gives the slot back and waits outside again, within the same
-`RF_API_TYPECHECK_MAX_WAIT_MIN` (default 180). A check inside a verify's slot waits there. Inside a slot, the API type-check gate's RAM wait is bounded by
+free-RAM floor is free, then takes its own slot, so the CLI runs it without one. While it is in the line and
+another check starts, it takes its ticket out and waits outside, so it blocks nobody. If another check still took
+the lock first, it gives the slot back (exit 77 in `history.jsonl`) and waits outside again. Either way it comes
+back at the place of its first start, not at the back (W-3563), within the same
+`RF_API_TYPECHECK_MAX_WAIT_MIN` (default 180). Its `waitSec` counts from that first start, so don't add up a
+77 line and the run after it. A check inside a verify's slot waits there. Inside a slot, the API type-check gate's RAM wait is bounded by
 `RF_API_TYPECHECK_RAM_WAIT_MIN` (default 10). Past that, the check fails loudly with exit 75 and the
 line `not enough free RAM for api check-types: X GB < floor Y GB`. On 12-02 a Mac slot sat 39 min
 on that wait (4.4 GB free, 6.4 GB floor) while 7 queued jobs, 2 of them pushes, starved.
