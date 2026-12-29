@@ -144,6 +144,21 @@ describe("refundSuccessToast: the title names what was saved (W-3198)", () => {
       description: "The return is closed at $0.00.",
     });
   });
+
+  it.each([
+    [0, "Applied to invoices INV-7, INV-8. They now owe $0.00."],
+    [5, "$40.00 applied to invoices INV-7, INV-8. $5.00 kept as credit."],
+  ])("one memo over several invoices names them all, %d.00 kept", (kept, description) => {
+    const creditApplied = {
+      invoiceNumber: "INV-7, INV-8",
+      applied: 40,
+      balanceDue: 0,
+      kept,
+      several: true,
+    };
+    const res = { creditNoteId: "cn-1", refundAmount: (40 + kept) as any, creditApplied };
+    expect(refundSuccessToast("CREDIT_NOTE", res).description).toBe(description);
+  });
 });
 
 describe("refundSuccessToast: where the store credit went (SA-1553 r1, SA-C's words)", () => {

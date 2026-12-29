@@ -68,6 +68,7 @@ describe("CreditNotesService.validateAndBuildCnItems: B947 the pooled take is in
         findMany: jest.fn().mockResolvedValue(invoices),
       },
       creditNote: {
+        findFirst: async () => null,
         aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
         // per-invoice legacy term (by invoiceId): nothing on X; the POOL read (by OR) finds the lump
         findMany: jest.fn(async (args: any) =>

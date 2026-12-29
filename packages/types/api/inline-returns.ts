@@ -357,7 +357,7 @@ export interface InlineReturnRecord {
   refundedAt?: string | null;
   /** W-3198: of a store-credit answer, the part paid out in cash. */
   cashPaid?: number;
-  /** W-3361: on an undo's answer: the memos of the sale's other returns it changed, and cash paid out for goods that aren't back that nobody could be billed for. */
+  /** W-3361: on an undo's answer: the memos of the sale's other returns it changed, and cash paid out from those returns that nobody could be billed for. */
   memosReplaced?: MemoReplaced[];
   cashLeft?: number;
   kind: "INLINE";

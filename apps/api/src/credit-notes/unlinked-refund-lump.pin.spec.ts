@@ -5,7 +5,7 @@ import { join } from "path";
  * SA-1053 (I-192) class pin: every reader of an order's or an invoice's credited amount counts the order's refund notes that were
  * minted before the order was invoiced, through ONE helper. `loadUnlinkedRefundReturns` is called in exactly four places: the
  * single-invoice reader (`loadLineCredits`), the order pool (`loadOrderPool`), the credit-note door's order-wide bound
- * (`validateAndBuildCnItems`) and `oneBillEach` (W-3198: a sale with one stays priced as before). A fifth credit reader
+ * (`validateAndBuildCnItems`) and `refundsAddUp` (W-3198: a sale with one stays priced as before). A fifth credit reader
  * must either call it (and move this count on purpose) or be named in the PR that adds it. The predicate for "no invoice" is written once, in the helper.
  */
 const SRC = join(__dirname, "..");

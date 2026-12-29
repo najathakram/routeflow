@@ -57,7 +57,7 @@ describe("SA-840 A-2 (F2): one fill order for the pricer and the pool", () => {
         invoice: { findMany: jest.fn().mockResolvedValue(byId) },
         creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
         returnItem: { findMany: jest.fn().mockResolvedValue([]) },
-        creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+        creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
         return: { findMany: jest.fn().mockResolvedValue([]) },
       };
       const pool = await loadOrderPool(db, "ord-1");

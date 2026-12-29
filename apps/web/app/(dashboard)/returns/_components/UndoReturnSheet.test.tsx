@@ -358,7 +358,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Undo return" }));
     expect(
       await screen.findByText(
-        "Credit memo CM-12 of $12.00 was replaced by CM-15 of $4.00. Credit memo CM-13 of $5.00 was taken back. Credit memo CM-16 of $6.00 was issued. $12.00 was paid out for goods that aren't back.",
+        "Credit memo CM-12 of $12.00 was replaced by CM-15 of $4.00. Credit memo CM-13 of $5.00 was taken back. Credit memo CM-16 of $6.00 was issued. $12.00 was paid out from this sale's other returns.",
       ),
     ).toBeInTheDocument();
   });
@@ -380,7 +380,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       "Credit memo CM-12 of $20.00 is replaced by one of $12.00.",
       "Credit memo CM-13 of $5.00 is taken back.",
       "A new credit memo of $6.00 is issued.",
-      "$8.00 was paid out for goods that aren't back.",
+      "$8.00 was paid out from this sale's other returns.",
     ])
       expect(sheet.getByText(line)).toBeInTheDocument();
     expect(sheet.queryByText(/CM-15|CM-16/)).not.toBeInTheDocument();
@@ -501,14 +501,14 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       expect(sheet.queryByRole("button", { name: "Undo return" })).not.toBeInTheDocument();
     });
 
-    it("paid out of another return only: for goods that aren't back, and this credit is taken back", async () => {
+    it("paid out of another return only: named so, and this credit is taken back", async () => {
       mockPreview = { ...mockPreview, cash: { ...cash, amount: 12, ofOthers: 12 } };
       openSheet();
       const sheet = within(await screen.findByRole("dialog"));
       expect(sheet.getByText("The $708.00 credit is taken back.")).toBeInTheDocument();
       expect(
         sheet.getByText(
-          /^\$12\.00 was paid out in cash for goods that aren't back\. Undo puts \$12\.00 on a new invoice\./,
+          /^\$12\.00 was paid out in cash from this sale's other returns\. Undo puts \$12\.00 on a new invoice\./,
         ),
       ).toBeInTheDocument();
     });
@@ -562,7 +562,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       const sheet = within(await screen.findByRole("dialog"));
       expect(
         sheet.getByText(
-          /^The \$708\.00 credit of this return was paid out in cash\. \$12\.00 was paid out in cash for goods that aren't back\. Undo puts \$720\.00 on a new invoice\./,
+          /^The \$708\.00 credit of this return was paid out in cash\. \$12\.00 was paid out in cash from this sale's other returns\. Undo puts \$720\.00 on a new invoice\./,
         ),
       ).toBeInTheDocument();
     });

@@ -27,6 +27,9 @@ import { refundableInvoiceOf, refundableLineShare } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import type { UndoReturnDto } from "./dto/undo-return.dto";
 import { recordRefund, recordRefundInTx } from "../refunds/refund-writer";
+import { voidRefusal } from "../invoices/invoice-send-guard";
+import { assertNoCashRefundOnInvoice } from "../invoices/invoice-cash-refund-guard";
+import { voidInvoiceAndAuditInTx } from "../invoices/invoice-void-tx";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -396,6 +399,41 @@ async function buildHarness() {
       }),
     );
   }
+  /** Voids invoice `n` as the void button does, guards included. */
+  const voidBill = (s: Seed, n: number) =>
+    inTenant(s, () =>
+      prisma.tenantTransaction(async (tx: any) => {
+        const id = s.invIds[n];
+        const paid = await tx.invoicePayment.aggregate({
+          where: { invoiceId: id, method: { not: "CREDIT_NOTE" }, status: "PAID" },
+          _sum: { amount: true },
+        });
+        const refused = voidRefusal(Number(paid._sum.amount ?? 0));
+        if (refused) throw new Error(refused);
+        await assertNoCashRefundOnInvoice(tx, id, s.orderId);
+        const deps = {
+          creditNotes,
+          commissionEngine: mod.get(CommissionEngineService),
+          ledger: mod.get(RegulatedLedgerService),
+          rederiveInvoicedQty: async () => undefined,
+        };
+        const by = { userId: s.userId, via: "STAFF" } as any;
+        await voidInvoiceAndAuditInTx(deps, tx, id, s.orderId, { actor: by, door: "invoice-void" });
+      }),
+    );
+  /** The sale's one bill is voided and made again, the same goods at the same price; `card` pays the new one. */
+  async function billedAgain(invoice: I, card = 999) {
+    const s = await seed([
+      { ...invoice, card: 0 },
+      { ...invoice, card },
+    ]);
+    for (const l of invoice.lines) {
+      const data = { qty: l.qty, subtotal: l.qty * l.price };
+      await prisma.orderItem.update({ where: { id: s.lines[l.order ?? l.p] }, data });
+    }
+    await voidBill(s, 0);
+    return s;
+  }
   const byCategory: I[] = [
     { lines: [{ p: "A", qty: 10, price: 5 }], discount: 10, taxRate: 0.0825 },
     { lines: [{ p: "B", qty: 5, price: 4 }], discount: 4, taxRate: 0.0825 },
@@ -431,6 +469,8 @@ async function buildHarness() {
     creditInline,
     undo,
     payOut,
+    voidBill,
+    billedAgain,
     byCategory,
     cleanup,
   };
@@ -480,49 +520,99 @@ describeDb(
       expect(sum(got)).toBe(65.82);
     });
 
-    describe("several invoices, voided ones too, or credit before the bill: as before (the next pull request cures them)", () => {
+    describe("several invoices, voided ones too", () => {
+      const AB: Step = [
+        ["A", 10],
+        ["B", 5],
+      ];
+
       it.each([
-        ["five returns", five, 60.22],
-        ["the last goods first", [...five].reverse(), 57.42],
-      ])("three invoices, %s: %s", async (_, steps, amount) => {
-        expect(sum(await inParts(await h.seed(h.byCategory), steps))).toBe(amount);
+        ["five steps", five, [17.32, 25.98, 6.93, 10.39, 5.2]],
+        ["one step", atOnce, [65.82]],
+        ["in reverse", [...five].reverse(), null],
+        [
+          "no line named",
+          five.map((s) => s.map(([k, q]) => [`~${k}`, q] as [string, number])),
+          null,
+        ],
+      ])("three invoices, %s: 65.82 billed, 65.82 back", async (_, steps, figures) => {
+        const got = await inParts(await h.seed(h.byCategory), steps);
+        if (figures) expect(got).toEqual(figures);
+        expect(sum(got)).toBe(65.82);
       });
 
-      it("43.30 and 17.32 of two invoices in one return: refused, and the window sends no new figure", async () => {
-        const s = await h.seed(h.byCategory.slice(0, 2));
-        const goods: Step = [
-          ["A", 10],
-          ["B", 5],
-        ];
-        const id = await h.received(s, goods);
-        const window = await h.windowOf(s, id);
-        expect(window).not.toHaveProperty("refundable");
-        expect(window).not.toHaveProperty("cashLeft");
-        await expect(h.refund(s, id, {})).rejects.toMatchObject({ status: 400 });
-      });
-
-      it.each(["VOID", "WRITTEN_OFF"] as const)(
-        "the other one is %s: five returns by card, 60.22",
-        async (status) => {
-          const s = await h.seed([{ ...one, card: 999 }, { lines: [B] }]);
-          const where = { id: s.invIds[1] };
-          await h.prisma.invoice.update({ where, data: { status } });
-          expect(sum(await inParts(s, five, "CARD"))).toBe(60.22);
+      it.each([undefined, "CASH", "CARD"] as const)(
+        "43.30 and 17.32 of two invoices in one return (%s): 60.62, on the page and saved",
+        async (tender) => {
+          const paid = tender ? 999 : 0;
+          const s = await h.seed(h.byCategory.slice(0, 2).map((i) => ({ ...i, paid })));
+          expect((await h.back(s, AB, tender)).amount).toBe(60.62);
         },
       );
 
-      it("voided and billed again, a typed memo of 4.00: 16.00, then 20.00", async () => {
-        const bill = { lines: [A], discount: 10, card: 999 };
-        const s = await h.seed([bill, bill]);
-        const line = { id: s.lines.A };
-        await h.prisma.orderItem.update({ where: line, data: { qty: 10, subtotal: 50 } });
-        const where = { id: s.invIds[0] };
-        await h.prisma.invoice.update({ where, data: { status: "VOID" } });
-        await h.memo(s, 1, 4);
-        expect(await inParts(s, [[["A", 4]], [["A", 6]]], "CARD")).toEqual([16, 20]);
+      it.each(["VOID", "WRITTEN_OFF"] as const)(
+        "the other one is %s: five returns by card, 65.82",
+        async (status) => {
+          const s = await h.seed([{ ...one, card: 999 }, { lines: [B] }]);
+          if (status === "VOID") await h.voidBill(s, 1);
+          else await h.prisma.invoice.update({ where: { id: s.invIds[1] }, data: { status } });
+          expect(sum(await inParts(s, five, "CARD"))).toBe(65.82);
+        },
+      );
+
+      it.each(["CARD", "CASH", undefined] as const)(
+        "voided and billed again, five returns (%s): 65.82",
+        async (tender) => {
+          const s = await h.billedAgain(one, tender === "CASH" ? 0 : 999);
+          if (tender === "CASH") {
+            const [, invoiceId] = s.invIds;
+            const pay = { tenantId: s.tenantId, invoiceId, amount: 65.82, method: "CASH" };
+            await h.prisma.invoicePayment.create({ data: { ...pay, status: "PAID" } as any });
+            await h.prisma.invoice.update({ where: { id: invoiceId }, data: { status: "PAID" } });
+          }
+          expect(await inParts(s, five, tender)).toEqual([17.32, 25.98, 6.93, 10.39, 5.2]);
+        },
+      );
+
+      it("a voided one among three: its goods give nothing, the others all of theirs", async () => {
+        const s = await h.seed(h.byCategory);
+        expect((await h.back(s, [["A", 4]])).amount).toBe(17.32);
+        await h.voidBill(s, 1);
+        await expect(h.back(s, [["B", 5]])).rejects.toBeDefined();
+        expect(await inParts(s, [[["A", 6]], [["C", 2]]])).toEqual([25.98, 5.2]);
       });
 
-      it("store credit before the bill: the 5 B are refused, and give 20.00 once the A are billed", async () => {
+      it.each([
+        [false, "CARD"],
+        [true, "CARD"],
+      ] as const)(
+        "voided and billed again, a typed memo of 4.00 (walk-in: %s)",
+        async (isWalkIn, tender) => {
+          const s = await h.billedAgain({ lines: [A], discount: 10 });
+          await h.memo(s, 1, 4);
+          await h.prisma.customer.update({ where: { id: s.customerId }, data: { isWalkIn } });
+          expect(await inParts(s, [[["A", 4]], [["A", 6]]], tender)).toEqual([16, 20]);
+        },
+      );
+
+      // what is cut can't be made up to a walk-in as credit, so the goods stay open, as on master
+      it.each([false, true])("a walk-in's typed memo of 5.00, billed twice: %s", async (twice) => {
+        const bill = { lines: [A], card: 999 };
+        const s = await (twice ? h.billedAgain(bill) : h.seed([bill]));
+        await h.memo(s, twice ? 1 : 0, 5);
+        const where = { where: { id: s.customerId } };
+        await h.prisma.customer.update({ ...where, data: { isWalkIn: true } });
+        expect((await h.back(s, [["A", 4]], "CARD")).amount).toBe(20);
+        const id = await h.received(s, [["A", 6]]);
+        const press = async () => h.refund(s, id, (await h.press(s, id, "CARD")).dto);
+        await expect(press()).rejects.toMatchObject({ status: 409 });
+        expect((await h.windowOf(s, id)).status).toBe("RECEIVED");
+        await h.prisma.customer.update({ ...where, data: { isWalkIn: false } });
+        await press();
+        expect(await h.given(id)).toBe(25);
+      });
+
+      it("credit before the bill: the 5 B are refused, and give 20.00 once the A are billed", async () => {
         const s = await h.seed([{ lines: [B] }, { lines: [A] }]);
         const orderOf = (id: string, orderId: string | null) =>
           h.prisma.invoice.update({ where: { id }, data: { orderId } });
@@ -536,6 +626,301 @@ describeDb(
         await orderOf(s.invIds[1], s.orderId);
         await press();
         expect(await h.given(id)).toBe(20);
+      });
+
+      it("an invoice of 6.50 beside another: 2 B then 3 B give 2.60 and 3.90", async () => {
+        const s = await h.seed([{ ...h.byCategory[1], discount: 14 }, h.byCategory[2]]);
+        expect(await inParts(s, [[["B", 2]], [["B", 3]]])).toEqual([2.6, 3.9]);
+      });
+
+      it.each(["CASH", "CARD", "CHECK"] as const)(
+        "three paid ones, in %s: 65.82",
+        async (tender) => {
+          const s = await h.seed(h.byCategory.map((i) => ({ ...i, paid: 999 })));
+          expect(sum(await inParts(s, five, tender))).toBe(65.82);
+        },
+      );
+
+      it("50.00 of 65.82 paid in cash, all back in one press: 50.00 in cash, 15.82 as credit", async () => {
+        const [a, b, c] = h.byCategory;
+        const s = await h.seed([
+          { ...a, paid: 43.3 },
+          { ...b, paid: 6.7, card: 10.62 },
+          { ...c, card: 5.2 },
+        ]);
+        expect(await h.back(s, atOnce[0], "CASH")).toMatchObject({ amount: 65.82, cash: 50 });
+        expect(await h.cashOut(s)).toBe(50);
+      });
+
+      // which invoice an earlier refund came from shows only in the order they were made, whatever paid them
+      it.each([
+        ["CARD", undefined],
+        [undefined, "CARD"],
+        [undefined, undefined],
+      ] as Array<[Tender | undefined, Tender | undefined]>)(
+        "one line on two invoices, 20%% off the second: six (%s), then one by one (%s)",
+        async (first, then) => {
+          const s = await h.seed([
+            { lines: [{ p: "A", qty: 4, price: 5 }], card: 999 },
+            { lines: [{ p: "A", qty: 5, price: 4 }], discount: 4, card: 999 },
+          ]);
+          const got = [(await h.back(s, [["A", 6]], first)).amount];
+          got.push(...(await inParts(s, [[["A", 1]], [["A", 1]], [["A", 1]]], then)));
+          expect(got).toEqual([26.4, 3.2, 3.2, 3.2]); // 36.00 billed
+        },
+      );
+
+      it("two prices on two discounted invoices, card and credit in turns: all of it comes back", async () => {
+        const taxRate = 0.0825;
+        const s = await h.seed([
+          { lines: [{ p: "A", qty: 3, price: 4 }], discount: 1.32, taxRate, card: 999 },
+          {
+            lines: [
+              { p: "A", qty: 6, price: 3 },
+              { p: "B", qty: 6, price: 0.99 },
+            ],
+            discount: 5.03,
+            taxRate,
+            card: 999,
+          },
+        ]);
+        const got = [
+          await h.back(s, [["A", 4]], "CARD"),
+          await h.back(s, [["B", 6]]),
+          await h.back(s, [["A", 1]]),
+          await h.back(s, [["A", 2]]),
+          await h.back(s, [["A", 2]]),
+        ];
+        expect(sum(got.map((g) => g.amount))).toBe(32.03); // billed
+      });
+
+      it.each([
+        [
+          "two rates of tax",
+          [
+            {
+              lines: [
+                { ...A, taxRate: 0.0825 },
+                { ...B, taxRate: 0.02 },
+              ],
+              discount: 9,
+            },
+            { lines: [C], discount: 1.2, taxRate: 0.0825 },
+          ],
+        ],
+        [
+          "a delivery fee",
+          [
+            { lines: [A, B], discount: 9, taxRate: 0.0825, fee: 7 },
+            { lines: [C], discount: 1.2, taxRate: 0.0825 },
+          ],
+        ],
+        [
+          "7% off",
+          [
+            { lines: [A, B], discount: 4.9, taxRate: 0.0825 },
+            { lines: [C], discount: 1.2, taxRate: 0.0825 },
+          ],
+        ],
+        ["a discount on one invoice only", [{ lines: [A], discount: 10 }, { lines: [B, C] }]],
+        [
+          "one line billed on two invoices",
+          [
+            { lines: [A, { ...B, qty: 2 }], discount: 8 },
+            { lines: [{ ...B, qty: 3 }, C], discount: 3 },
+          ],
+        ],
+        [
+          "one of them part paid",
+          [
+            { lines: [A, B], discount: 9, taxRate: 0.0825, paid: 20 },
+            { lines: [C], discount: 1.2, taxRate: 0.0825 },
+          ],
+        ],
+      ] as Array<[string, any]>)(
+        "%s: the steps add up to the one-step refund",
+        async (_, bills) => {
+          const [whole] = await inParts(await h.seed(bills), atOnce);
+          expect(sum(await inParts(await h.seed(bills), five))).toBe(whole);
+        },
+      );
+
+      it.each([
+        ["5 then 5", 10, 1, 2, [5, 5], [49, 10]],
+        ["4 then 6", 10, 1, 2, [4, 6], [39.2, 19.8]],
+        ["10 then 10, 8.00 later", 10, 5, 8, [10, 10], [95, 80]],
+      ])("one line billed at two prices, %s", async (_, price, discount, later, qtys, figures) => {
+        const qty = qtys[0] === 10 ? 10 : 5;
+        const s = await h.seed([
+          { lines: [{ p: "P", qty, price }], discount },
+          { lines: [{ p: "P", qty, price: later }] },
+        ]);
+        const steps = qtys.map((n) => [["P", n]] as Step);
+        expect(await inParts(s, steps)).toEqual(figures);
+      });
+
+      it("a memo without lines of 5.20: the last return closes with 0.00 left", async () => {
+        const s = await h.seed(h.byCategory);
+        await h.memo(s, 0, 5.2);
+        expect(await inParts(s, five)).toEqual([17.32, 25.98, 6.93, 10.39, 0]);
+      });
+
+      it("a memo by hand on one of the returned lines: only what is left of the sale", async () => {
+        const s = await h.seed(h.byCategory);
+        await h.memo(s, 0, 8, "A", 2);
+        const got = await inParts(s, [[["A", 8]], [["B", 5]], [["C", 2]]]);
+        expect(sum([8, ...got])).toBeLessThanOrEqual(65.82);
+        expect(got.slice(1)).toEqual([17.32, 5.2]);
+        await expect(h.memo(s, 0, 1, "A")).rejects.toBeDefined();
+      });
+
+      it.each([undefined, "CARD"] as const)(
+        "the customer's older memo takes nothing off (%s)",
+        async (tender) => {
+          const s = await h.seed([A, B].map((l) => ({ lines: [l], paid: tender ? 999 : 0 })));
+          await h.olderMemo(s, 20);
+          expect(await inParts(s, [AB], tender)).toEqual([70]);
+        },
+      );
+
+      it("the first invoice's A all back, 20% off the second: what was given counts there", async () => {
+        const s = await h.seed([{ lines: [A] }, { lines: [A, B] }]);
+        expect((await h.back(s, [["A", 12]])).amount).toBe(60);
+        const data = { discount: 14, total: 56 };
+        await h.prisma.invoice.update({ where: { id: s.invIds[1] }, data });
+        expect(await inParts(s, [[["A", 5]], [["A", 3]]])).toEqual([20, 10]); // 90.00 in all
+      });
+
+      it.each(["CARD", "CASH", undefined] as const)(
+        'by "Record return" in five (%s): 65.82',
+        async (tender) => {
+          const s = await h.seed(h.byCategory.map((i) => ({ ...i, paid: 999 })));
+          const got: number[] = [];
+          for (const step of five) {
+            const { total } = await h.quoteInline(s, step);
+            const { id } = await h.capture(s, step);
+            if (tender) await h.refundInline(s, id, tender, total);
+            else await h.creditInline(s, id);
+            expect(await h.given(id)).toBe(total);
+            got.push(total);
+          }
+          expect(sum(got)).toBe(65.82);
+          await expect(h.capture(s, [["A", 1]])).rejects.toBeDefined();
+        },
+      );
+
+      it("both screens in turns: 65.82", async () => {
+        const s = await h.seed(h.byCategory.map((i) => ({ ...i, card: 999 })));
+        const got: number[] = [];
+        for (const [i, step] of five.entries())
+          if (i % 2) got.push((await h.back(s, step, "CARD")).amount);
+          else {
+            const { total } = await h.quoteInline(s, step);
+            await h.refundInline(s, (await h.capture(s, step)).id, "CARD", total);
+            got.push(total);
+          }
+        expect(sum(got)).toBe(65.82);
+      });
+
+      it('"Record return" of goods of two invoices with 12.00 cash left: 12.00 in cash, the rest as credit', async () => {
+        const [a, b] = h.byCategory;
+        const s = await h.seed([
+          { ...a, paid: 12, card: 31.3 },
+          { ...b, card: 999 },
+        ]);
+        expect(await h.quoteInline(s, AB)).toMatchObject({ total: 60.62, cashLeft: 12 });
+        const { id } = await h.capture(s, AB);
+        expect(await h.creditInline(s, id, 12)).toMatchObject({ cashPaid: 12 });
+        expect([await h.given(id), await h.cashOut(s)]).toEqual([60.62, 12]);
+      });
+
+      it("one return of two undone and made again: the same amounts, the invoices owe what they did", async () => {
+        const s = await h.seed(h.byCategory);
+        const first = await h.back(s, AB);
+        const second = await h.back(s, [["C", 2]]);
+        await h.undo(s, first.id);
+        await expect(h.undo(s, first.id)).rejects.toBeDefined();
+        const paid = await h.prisma.invoicePayment.findMany({
+          where: { invoiceId: { in: s.invIds }, status: "PAID" },
+        });
+        expect(sum(paid.map((p) => Number(p.amount)))).toBe(5.2);
+        expect([first.amount, second.amount]).toEqual([60.62, 5.2]);
+        expect((await h.back(s, AB)).amount).toBe(60.62);
+      });
+
+      it("the same return pressed twice at once: one memo of 60.62", async () => {
+        const s = await h.seed(h.byCategory);
+        const id = await h.received(s, AB);
+        await Promise.allSettled([h.refund(s, id, {}), h.refund(s, id, {})]);
+        const notes = await h.prisma.creditNote.findMany({ where: { tenantId: s.tenantId } });
+        expect(notes.map((n) => Number(n.amount))).toEqual([60.62]);
+      });
+
+      it.each([undefined, "CASH"] as const)(
+        "two people at once, a return each over the same two invoices (%s): 60.62 in all",
+        async (tender) => {
+          const paid = tender ? 999 : 0;
+          const s = await h.seed(h.byCategory.map((i) => ({ ...i, paid })));
+          const steps: Step[] = [
+            [
+              ["A", 4],
+              ["B", 2],
+            ],
+            [
+              ["A", 6],
+              ["B", 3],
+            ],
+          ];
+          const ids = [await h.received(s, steps[0]), await h.received(s, steps[1])];
+          const press = async (id: string) => h.refund(s, id, (await h.press(s, id, tender)).dto);
+          await Promise.allSettled(ids.map(press));
+          for (const id of ids)
+            if ((await h.windowOf(s, id)).status === "RECEIVED") await press(id);
+          expect(sum([await h.given(ids[0]), await h.given(ids[1])])).toBe(60.62);
+        },
+      );
+
+      it("the customer's portal and a driver read the saved amount, and no staff figures before it", async () => {
+        const s = await h.seed(h.byCategory);
+        const id = await h.received(s, AB);
+        expect(await h.seenBy(s, id, "CUSTOMER")).not.toHaveProperty("refundable");
+        await h.refund(s, id, {});
+        for (const role of ["CUSTOMER", "DRIVER", "OPERATOR", "TENANT_ADMIN"])
+          expect(Number((await h.seenBy(s, id, role)).refundAmount)).toBe(60.62);
+      });
+
+      describe("one return over three unpaid or part paid invoices pays each its own share", () => {
+        const paidBy = async (s: Awaited<ReturnType<typeof h.seed>>) => {
+          const rows = await h.prisma.invoicePayment.findMany({
+            where: { invoiceId: { in: s.invIds }, method: "CREDIT_NOTE", status: "PAID" },
+          });
+          return s.invIds.map((id) =>
+            sum(rows.filter((p) => p.invoiceId === id).map((p) => Number(p.amount))),
+          );
+        };
+
+        it("unpaid: 43.30, 17.32 and 5.20 off, all three paid, and the answer names all three", async () => {
+          const s = await h.seed(h.byCategory);
+          const answer: any = await h.refund(s, await h.received(s, atOnce[0]), {});
+          expect(await paidBy(s)).toEqual([43.3, 17.32, 5.2]);
+          const all = { several: true, applied: 65.82, balanceDue: 0, kept: 0 };
+          expect(answer.creditApplied).toMatchObject(all);
+          expect(answer.creditApplied.invoiceNumber.split(", ")).toHaveLength(3);
+        });
+
+        it("the first one 40.00 paid: 3.30 off it, the rest is kept as credit", async () => {
+          const [a, b, c] = h.byCategory;
+          const s = await h.seed([{ ...a, paid: 40 }, b, c]);
+          const answer: any = await h.refund(s, await h.received(s, atOnce[0]), {});
+          expect(await paidBy(s)).toEqual([3.3, 17.32, 5.2]);
+          expect(answer.creditApplied).toMatchObject({ applied: 25.82, kept: 40 });
+        });
+
+        it("goods from two of them: the third is left alone", async () => {
+          const s = await h.seed(h.byCategory);
+          await h.refund(s, await h.received(s, AB), {});
+          expect(await paidBy(s)).toEqual([43.3, 17.32, 0]);
+        });
       });
     });
 

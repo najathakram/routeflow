@@ -13,7 +13,7 @@ export interface ReturnCashLeft {
   canBill: boolean;
   /** "Create Return" only: another return of the same sale keeps too much credit, so this undo is refused. */
   overCredited?: boolean;
-  /** "Record return" only: the part that was paid out of the sale's other returns, for goods that aren't back. */
+  /** "Record return" only: the part that was paid out of the sale's other returns. */
   ofOthers?: number;
   /** The invoice the goods were sold on, as the other place for the balance (previews only). */
   older?: OlderInvoiceChoice | null;

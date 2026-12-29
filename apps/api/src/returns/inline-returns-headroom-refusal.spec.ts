@@ -46,7 +46,7 @@ function singleInvoiceTx(over: { cn?: any[]; inline?: any[]; items?: Line[] } = 
     },
     invoice: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(1) },
     creditNoteItem: { findMany: jest.fn().mockResolvedValue(over.cn ?? []) },
-    creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+    creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
     return: { findMany: jest.fn().mockResolvedValue([]) },
     returnItem: { findMany: jest.fn().mockResolvedValue(over.inline ?? []) },
   };
@@ -90,6 +90,7 @@ function poolTx() {
     creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
     returnItem: { findMany: jest.fn().mockResolvedValue([]) },
     creditNote: {
+      findFirst: async () => null,
       findMany: jest.fn(async (args: any) =>
         args.where.invoiceId !== undefined ? [] : [{ id: "cn-lump" }],
       ),

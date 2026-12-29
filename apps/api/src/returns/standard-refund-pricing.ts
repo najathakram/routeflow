@@ -24,6 +24,7 @@ import {
   type PlanMode,
   type RefundItem,
   type RefundRefusal,
+  typedMemoOn,
 } from "../credit-notes/line-credit-headroom";
 
 /**
@@ -115,17 +116,10 @@ export async function withLastCents(
 
 /** W-3198: RouteFlow worked out all this sale gave back: no typed credit memo, no price set by hand. */
 async function noneByHand(db: any, orderId: string): Promise<boolean> {
-  const refunds: any[] = await db.return.findMany({
-    where: { orderId, creditNoteId: { not: null } },
-    select: { creditNoteId: true },
-  });
-  const own = refunds.map((r) => r.creditNoteId);
-  const memo = { invoice: { orderId }, status: { not: "VOID" }, id: { notIn: own } };
   const live = { status: { notIn: ["CANCELLED", "REJECTED"] } };
   const price = { sourceOrderId: orderId, priceSource: "MANUAL", return: live };
   return (
-    !(await db.creditNote.findFirst({ where: memo })) &&
-    !(await db.returnItem.findFirst({ where: price }))
+    !(await typedMemoOn(db, { orderId })) && !(await db.returnItem.findFirst({ where: price }))
   );
 }
 

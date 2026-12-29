@@ -64,6 +64,7 @@ function setup(opts: {
     creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
     returnItem: { findMany: jest.fn().mockResolvedValue([]) },
     creditNote: {
+      findFirst: async () => null,
       // the per-invoice legacy term (by one invoiceId) sees nothing; only the ORDER POOL read (by `OR`) finds the lump on Y
       findMany: jest.fn(async (args: any) =>
         args.where.invoiceId !== undefined || !opts.lumpOfA ? [] : [{ id: "cn-lump" }],

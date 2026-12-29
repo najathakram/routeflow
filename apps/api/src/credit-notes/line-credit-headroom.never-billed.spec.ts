@@ -14,6 +14,7 @@ function db({ legacy = [], external = [] }: { legacy?: unknown[]; external?: unk
   return {
     creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
     creditNote: {
+      findFirst: async () => null,
       findMany: jest.fn().mockResolvedValue(legacy.length > 0 ? [{ id: "cn-lump" }] : []),
     },
     invoice: {

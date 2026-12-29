@@ -72,6 +72,7 @@ describe("CreditNotesService.validateAndBuildCnItems: B960 own-line check vs the
         findMany: jest.fn().mockResolvedValue(invoices),
       },
       creditNote: {
+        findFirst: async () => null,
         // the per-invoice legacy term (by invoiceId = Y) finds the lump; so does the POOL read (by OR)
         findMany: jest.fn(async (args: any) =>
           args.select?.amount
@@ -178,6 +179,7 @@ describe("CreditNotesService.validateAndBuildCnItems: B960 own-line check vs the
         ]),
       },
       creditNote: {
+        findFirst: async () => null,
         findMany: jest.fn(async (args: any) =>
           args.select?.amount
             ? [{ amount: 55 }]

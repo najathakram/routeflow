@@ -63,7 +63,7 @@ import {
   loadLineCredits,
   loadOrderPool,
   loadOrderRefundRoom,
-  oneBillEach,
+  refundsAddUp,
   toHeadroomLine,
   type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
@@ -1016,7 +1016,7 @@ export class InlineReturnsQuoteService {
       const byRoute = mine.filter((m) => m.subtotal > 0.01 && m.priceSource !== "MANUAL");
       if (!orderId || !left || !byRoute.length) continue;
       const { lines, invoices, credited } = await loadOrderPool(db, orderId);
-      if (!invoices || !(await oneBillEach(db, [orderId]))) continue;
+      if (!invoices || !(await refundsAddUp(db, [orderId]))) continue;
       const asked = totalChunks(mine).total;
       let gives = roundMoney(asked - left.room) === 0.01 ? left.room : asked;
       const unit = new Map(lines.map((l) => [l.id, l.piecesPerQty ?? 1]));

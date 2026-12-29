@@ -86,4 +86,6 @@ export interface RefundCreditApplied {
   applied: number;
   balanceDue: number;
   kept: number;
+  /** W-3361: the return's goods were on several invoices: `invoiceNumber` lists them, `applied` and `balanceDue` are their sums */
+  several?: boolean;
 }

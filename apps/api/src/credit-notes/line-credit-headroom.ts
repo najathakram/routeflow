@@ -315,14 +315,14 @@ function withNet(
   credited: ReadonlyMap<string, LineCredit>,
   counted: Map<string, LineCredit>,
   returned: readonly ReturnedQty[],
-  own: StoredInvoice,
+  invoices: readonly StoredInvoice[],
 ): Map<string, LineCredit> {
-  if (!(Number(own.discount) > 0)) return counted;
-  const invoice = refundableInvoiceOf(own);
+  if (!invoices.some((inv) => Number(inv.discount) > 0)) return counted;
+  const stored = invoices.map((inv) => refundableInvoiceOf(inv));
   const asCharged: typeof atListPrice = (mine, before, productId, qty) => {
     const priced = priceProductSlice({
       lines: mine,
-      invoiceOf: () => invoice,
+      invoiceOf: (id) => stored.find((inv) => inv.lines.some((l) => l.id === id))!,
       credited: before,
       productId,
       axis: { pieces: false, returned: qty },
@@ -744,8 +744,8 @@ export async function loadLineCredits(
     credited = replayReturnedQty(lines, credited, external);
     replayed.push(...external);
   }
-  const own = (await oneBillEach(db, [orderId])) && invoice;
-  return own ? withNet(lines, base, credited, replayed, own) : credited;
+  const own = (await refundsAddUp(db, [orderId])) && invoice;
+  return own ? withNet(lines, base, credited, replayed, [own]) : credited;
 }
 
 /**
@@ -889,6 +889,9 @@ export async function loadOrderPool(
   );
   pinnedReturned.push(...external.filter((r) => r.orderItemId));
   if (external.length > 0) credited = replayReturnedQty(lines, credited, external);
+  const replayed = [...returnedOf(returns), ...external];
+  if (await refundsAddUp(db, [orderId]))
+    credited = withNet(lines, itemCredited, credited, replayed, invoices);
   // SA-1042 A-3: line groups are replayed FIRST and fill only their own line, so replaying just them on the item-credited base
   // gives exactly the pinned share of the full replay above.
   const pinned = new Map<string, LineCredit>();
@@ -1072,13 +1075,27 @@ export async function lockOrderPoolRows(
     await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${s.id} AND "tenantId" = ${tenantId} FOR UPDATE`;
 }
 
-/** W-3198 counts only here: each sale has one invoice, voided ones counted, and no refund from before it. Else as before (W-3361). */
-export async function oneBillEach(db: any, orderIds: Array<string | null | undefined>) {
+/**
+ * W-3198: the refunds of each sale add up to its bill. Not where a refund is from before the bill, nor on a walk-in's sale with a
+ * typed memo (from before W-913; what is cut there can't be made up as credit): those stay as before.
+ */
+export async function refundsAddUp(db: any, orderIds: Array<string | null | undefined>) {
   for (const orderId of orderIds) {
-    if (!orderId || (await db.invoice?.count?.({ where: { orderId } })) !== 1) return false;
-    if ((await loadUnlinkedRefundReturns(db, orderId)).returns.length > 0) return false;
+    if (!orderId || (await loadUnlinkedRefundReturns(db, orderId)).returns.length > 0) return false;
+    if (await typedMemoOn(db, { orderId, customer: { isWalkIn: true } })) return false;
   }
   return orderIds.length > 0;
+}
+
+/** A live credit memo on the sale's invoices that no return is behind. */
+export async function typedMemoOn(db: any, invoice: { orderId: string; customer?: object }) {
+  const refunds: any[] = await db.return.findMany({
+    where: { orderId: invoice.orderId, creditNoteId: { not: null } },
+    select: { creditNoteId: true },
+  });
+  const own = refunds.map((r) => r.creditNoteId);
+  const memo = { invoice, status: { not: "VOID" }, id: { notIn: own } };
+  return db.creditNote.findFirst({ where: memo });
 }
 
 /** B947: how many creditable invoices the order has (the pool only matters from 2): ONE cheap count before any pool read. */

@@ -87,7 +87,8 @@ function alsoChanged(said?: Pick<InlineUndoPreview, "memosReplaced" | "cashLeft"
         : `A new credit memo of ${fmt(to!.amount)} is issued.`;
     return `Credit memo ${from.number} of ${fmt(from.amount)} ${is} ${next ? `replaced by ${next}` : "taken back"}.`;
   });
-  if (said?.cashLeft) lines.push(`${fmt(said.cashLeft)} was paid out for goods that aren't back.`);
+  if (said?.cashLeft)
+    lines.push(`${fmt(said.cashLeft)} was paid out from this sale's other returns.`);
   return lines;
 }
 /** ", late since Dec 12, 2026" or ", due Jan 27, 2027"; nothing without a due day. */
@@ -311,7 +312,7 @@ export function UndoReturnSheet({
                   (stillCredit > 0
                     ? `${fmt(ownCash)} of this return's credit was ${paidOut}. `
                     : `The ${fmt(ownCash)} credit of this return was ${paidOut}. `)}
-                {ofOthers > 0 && `${fmt(ofOthers)} was ${paidOut} for goods that aren't back. `}
+                {ofOthers > 0 && `${fmt(ofOthers)} was ${paidOut} from this sale's other returns. `}
                 {ofOthers === 0
                   ? `Undo puts ${fmt(cash.amount)} back on the customer's balance${pick ? "" : ", on a new invoice"}.`
                   : `Undo ${pick ? `bills the ${fmt(cash.amount)}` : `puts ${fmt(cash.amount)} on a new invoice`}.`}

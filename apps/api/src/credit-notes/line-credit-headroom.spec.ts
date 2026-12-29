@@ -150,7 +150,10 @@ describe("loadLineCredits (item-bearing notes + the legacy itemless-refund term)
       creditNoteItem: {
         findMany: jest.fn().mockResolvedValue([{ invoiceItemId: "a", amount: 33.33, qty: 0.333 }]),
       },
-      creditNote: { findMany: jest.fn().mockResolvedValue([{ id: "cn-legacy" }]) },
+      creditNote: {
+        findMany: jest.fn().mockResolvedValue([{ id: "cn-legacy" }]),
+        findFirst: async () => null,
+      },
       return: { findMany: jest.fn().mockResolvedValue([{ items: [{ productId: "pb", qty: 1 }] }]) },
     };
     const out = await loadLineCredits(db, "inv", [A, B]);
@@ -170,7 +173,10 @@ describe("loadLineCredits (item-bearing notes + the legacy itemless-refund term)
   it("the legacy term keys on the CN LINK, not the return status: a PROCESSED return counts and no status filter is sent", async () => {
     const db = {
       creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
-      creditNote: { findMany: jest.fn().mockResolvedValue([{ id: "cn-old" }]) },
+      creditNote: {
+        findMany: jest.fn().mockResolvedValue([{ id: "cn-old" }]),
+        findFirst: async () => null,
+      },
       return: { findMany: jest.fn().mockResolvedValue([{ items: [{ productId: "pa", qty: 1 }] }]) },
     };
     const out = await loadLineCredits(db, "inv", [A, B]);
@@ -183,7 +189,10 @@ describe("loadLineCredits (item-bearing notes + the legacy itemless-refund term)
     const inline = { kind: "INLINE", items: [{ productId: "pa", qty: 1 }] };
     const db = {
       creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
-      creditNote: { findMany: jest.fn().mockResolvedValue([{ id: "cn-x" }]) },
+      creditNote: {
+        findMany: jest.fn().mockResolvedValue([{ id: "cn-x" }]),
+        findFirst: async () => null,
+      },
       return: {
         // a real database would honour `kind: { not: "INLINE" }`
         findMany: jest.fn(async (args: any) => (args.where.kind?.not === "INLINE" ? [] : [inline])),
@@ -195,7 +204,7 @@ describe("loadLineCredits (item-bearing notes + the legacy itemless-refund term)
   it("no itemless notes: no return lookup at all", async () => {
     const db = {
       creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
-      creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+      creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
       return: { findMany: jest.fn() },
     };
     expect((await loadLineCredits(db, "inv", [A])).size).toBe(0);
@@ -207,7 +216,7 @@ describe("loadLineCredits (item-bearing notes + the legacy itemless-refund term)
   it("excludeCreditNoteId leaves the reissued note out of BOTH terms", async () => {
     const db = {
       creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
-      creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+      creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
       return: { findMany: jest.fn() },
     };
     await loadLineCredits(db, "inv", [A], { excludeCreditNoteId: "cn-x" });
@@ -221,7 +230,7 @@ describe("loadLineCredits (item-bearing notes + the legacy itemless-refund term)
 describe("inline term (B948, SA-628a (c)): an inline return's ReturnItems count against the source line", () => {
   const db = (inline: unknown[]) => ({
     creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
-    creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+    creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
     return: { findMany: jest.fn() },
     returnItem: { findMany: jest.fn().mockResolvedValue(inline) },
   });
@@ -290,7 +299,7 @@ describe("SA-727 (M4): a STANDARD return resolved by an EXTERNAL_REFUND counts a
   ];
   const base = (over: Record<string, unknown> = {}) => ({
     creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
-    creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+    creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
     invoice: {
       findFirst: jest.fn().mockResolvedValue({ orderId: "o1" }),
       count: jest.fn().mockResolvedValue(1),
@@ -327,7 +336,7 @@ describe("SA-727 (M4): a STANDARD return resolved by an EXTERNAL_REFUND counts a
   it("the order pool counts it once, pooled by product", async () => {
     const d = {
       creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
-      creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+      creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
       invoice: {
         findMany: jest.fn().mockResolvedValue([
           { id: "i1", items: [{ id: "a", productId: "pa", subtotal: 100, qty: 1 }] },
@@ -343,7 +352,7 @@ describe("SA-727 (M4): a STANDARD return resolved by an EXTERNAL_REFUND counts a
   it("an INLINE return counts through the inline term whatever its resolution: the query has no refundMethod/creditNote filter, so an EXTERNAL_REFUND one is in", async () => {
     const d = {
       creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
-      creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+      creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
       return: { findMany: jest.fn().mockResolvedValue([]) },
       returnItem: {
         findMany: jest
@@ -385,7 +394,7 @@ describe("SA-727a: headroom CLAMPS at 0 - a legacy line both refunded and credit
       creditNoteItem: {
         findMany: jest.fn().mockResolvedValue([{ invoiceItemId: "a", amount: 60, qty: 0.6 }]),
       },
-      creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+      creditNote: { findMany: jest.fn().mockResolvedValue([]), findFirst: async () => null },
       returnItem: {
         findMany: jest
           .fn()

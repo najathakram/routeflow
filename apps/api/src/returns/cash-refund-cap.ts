@@ -14,7 +14,7 @@
 import { ConflictException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { oneBillEach } from "../credit-notes/line-credit-headroom";
+import { refundsAddUp } from "../credit-notes/line-credit-headroom";
 import { cashPayoutsOfSales } from "../refunds/refund-reader";
 import { EXTERNAL_REFUND_METHOD, type RefundTender } from "./inline-return-refund";
 
@@ -110,14 +110,14 @@ export async function assertCashRefundWithinCap(
   }
 }
 
-/** W-3198: what cash can give of a refund, sale by sale. Null: as before (`oneBillEach`). */
+/** W-3198: what cash can give of a refund, sale by sale. Null: as before (`refundsAddUp`). */
 export async function cashPartsOf(
   tx: any,
   tenantId: string,
   returnId: string,
   perOrder: ReadonlyMap<string, number>,
 ) {
-  if (!(await oneBillEach(tx, [...perOrder.keys()]))) return null;
+  if (!(await refundsAddUp(tx, [...perOrder.keys()]))) return null;
   const rooms = await cashRoomOf(tx, tenantId, returnId, [...perOrder.keys()]);
   const parts = [...perOrder].map(([id, n]) => [id, Math.min(n, rooms.get(id) ?? 0)] as const);
   return { parts, total: roundMoney(parts.reduce((t, [, n]) => t + n, 0)) };

@@ -39,6 +39,7 @@ function fakeTx(rows: {
       return: {
         findMany: jest.fn(async (args: any) => (calls.std.push(args), rows.std ?? [])),
       },
+      creditNote: { findMany: async () => [], findFirst: async () => null },
       customerRefund: {
         findMany: jest.fn(async (args: any) => (calls.payouts.push(args), rows.payouts ?? [])),
       },

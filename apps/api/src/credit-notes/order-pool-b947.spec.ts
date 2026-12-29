@@ -50,6 +50,7 @@ function fakeDb(f: Fake) {
       ),
     },
     creditNote: {
+      findFirst: async () => null,
       findMany: jest.fn().mockResolvedValue((f.itemless ?? []).map((n) => ({ id: n.id }))),
     },
     return: {
