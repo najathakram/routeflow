@@ -66,6 +66,8 @@ function stepOf(e: any, p: any, at: number): StockStep {
           at,
           counted: false,
           alreadyBack: [],
+          took: [],
+          onTruck: 0,
         },
       };
     case "undo":
@@ -125,6 +127,7 @@ function figuresOfModel(d: any) {
     ]),
     returnsWithoutLine: Object.entries(d.U),
     alreadyBack: live.map((r) => [String(r.id), !!r.counted, r.claims.filter(([, n]) => n)]),
+    took: live.map((r) => [r.took, r.onTruck]),
     found: found(d.F),
     usedFound: Object.entries<any>(d.cnt).map(([s, f]) => [s, found(f)]),
     lookMisses: d.u,
@@ -160,6 +163,10 @@ function figuresOf(stock: number, book: StockBook) {
       r.id,
       r.counted,
       r.alreadyBack.map((c) => [c.lineId, c.pieces]).filter(([, n]) => n),
+    ]),
+    took: book.returns.map((r) => [
+      r.took.map((t) => [t.lineId, t.pieces, ...(t.said ? [true] : [])]),
+      r.onTruck,
     ]),
     found: found(book.found),
     usedFound: book.sales.map((s) => [s.id, found(s.usedFound)]),
@@ -293,7 +300,10 @@ const bill = (book: StockBook, lineId: string, billed: number, delivered?: numbe
 });
 const back = (id: string, saleId: string, lineId: string, pieces: number): StockStep => ({
   kind: "return",
-  paper: { id, saleId, lineId, pieces, restock: true, at: ++at, counted: false, alreadyBack: [] },
+  paper: {
+    ...{ id, saleId, lineId, pieces, restock: true, at: ++at },
+    ...{ counted: false, alreadyBack: [], took: [], onTruck: 0 },
+  },
 });
 const stock = (parts: StockPart[]) => total(parts, (p) => p.stock);
 
@@ -648,6 +658,125 @@ describe("what the model doesn't play: several steps in a save, returns without 
       { ...rest, change: "stay" },
     ] as StockStep[];
     expect(play(sold(emptyBook(), "1", "A", 10), [save])).toBe(-10 - x);
+  });
+
+  const ten = () => sold(emptyBook(), "1", "A", 10);
+  const press = (step: StockStep, change?: "all" | "stay") => ({ ...step, change }) as StockStep;
+  const broken = () => returned("r", 3, { saleId: "1", lineId: "A", restock: false });
+  const three = () => returned("r", 3, { saleId: "1", lineId: "A" });
+  const offTo2 = () => {
+    const off = one(ten(), { ...cut("A", 8), answer: "back" } as StockStep).book;
+    return bill(off, "A", 2, 2);
+  };
+
+  // An undo takes back all that its return moved, "Change" included. Pieces out: the story with the
+  // return in it, then undone.
+  it.each<[string, StockBook, (StockStep[] | number)[], number, number]>([
+    ["3 found, those 3 with Change 0", ten(), [3, [press(three(), "stay")]], 7, 7],
+    [
+      "the same without a line",
+      ten(),
+      [3, [press(returned("r", 3, { saleId: "1" }), "stay")]],
+      7,
+      7,
+    ],
+    ["3 found, those 3 broken with Change 3", ten(), [3, [press(broken(), "all")]], 10, 7],
+    ["3 broken with Change 3, no count", ten(), [[press(broken(), "all")]], 13, 10],
+    ["with Change 0, a count fits", ten(), [3, [press(three(), "stay")], 0], 7, 7],
+    ["broken with Change 3, a count fits: gone", ten(), [3, [press(broken(), "all")], 0], 10, 10],
+    ["8 off, Back on the shelf, 5 of them returned", offTo2(), [[back("r", "1", "A", 5)]], 2, 2],
+  ])("%s, then undone", (_name, book, story, before, after) => {
+    expect(play(book, story)).toBe(0 - before);
+    expect(play(book, [...story, [undo("r")]])).toBe(0 - after);
+    // The same paper once more ends as the first time.
+    const last = story.findLast((x) => Array.isArray(x)) as StockStep[];
+    if (story.at(-1) === last) expect(play(book, [...story, [undo("r")], last])).toBe(0 - before);
+  });
+
+  it("a return undone at once leaves every line as it was, whatever was pressed", () => {
+    const roll = dice(5);
+    const figures = (b: StockBook) =>
+      b.lines.map((l) => [l.id, l.out, l.back, l.saidBack, l.kept].map((x) => x || 0));
+    const seen = { none: 0, stay: 0, all: 0, broken: 0 };
+    for (let chain = 0; chain < 3000; chain++) {
+      const ids = ["A", "B"].slice(0, 1 + roll(2));
+      let book = emptyBook();
+      for (const id of ids) book = sold(book, "1", id, 1 + roll(8));
+      const story: unknown[] = [book.lines.map((l) => l.billed)];
+      const paper = (id: string, change?: "all" | "stay") => {
+        const more = { saleId: "1", lineId: [...ids, null][roll(ids.length + 1)] };
+        return press(returned(id, 1 + roll(6), { ...more, restock: !!roll(3) }), change);
+      };
+      for (let n = roll(6); n > 0; n--) {
+        const l = book.lines[roll(ids.length)];
+        const by = roll(8) - l.billed;
+        const answer = [undefined, undefined, "kept", "back"][roll(4)];
+        const step = by > 0 ? raise(l.id, by) : ({ ...cut(l.id, 0 - by), answer } as StockStep);
+        const count = { difference: roll(9) - 4, at: ++at, look: null };
+        const next = [step, step, paper(`p${n}`), count][roll(4)];
+        story.push(next);
+        if (next === count) book = countLineStock(book, count);
+        else book = one(book, next as StockStep).book;
+        if (next === step && by < 0 && answer === "back")
+          book = bill(book, l.id, l.billed + by, l.delivered + by);
+        if (next === step && by > 0)
+          book = bill(book, l.id, l.billed + by, Math.max(l.delivered, l.billed + by));
+      }
+      const change = ([undefined, "stay", "all"] as const)[roll(3)];
+      const step = paper("r", change) as Extract<StockStep, { kind: "return" }>;
+      if (step.paper.pieces > returnablePieces(book, "1")) continue;
+      seen[change ?? "none"]++;
+      if (!step.paper.restock) seen.broken++;
+      const moved = one(book, step);
+      const undone = one(moved.book, undo("r"));
+      const both = round(stock(moved.parts) + stock(undone.parts));
+      same([both, figures(undone.book)], [0, figures(book)], [...story, step]);
+    }
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(400);
+  });
+
+  it.each([
+    ["r10", "r2"],
+    ["r2", "r10"],
+  ])("two returns undone in one save, %s the older: the newest first, 4 out", (older, newer) => {
+    const first = returned(older, 1, { saleId: "1", lineId: "A", restock: false });
+    const second = returned(newer, 1, { saleId: "1", lineId: "A" });
+    const story = [[first], [cut("A", 1)], [second], 0];
+    const both = (ids: string[]): StockStep => ({ kind: "undoReturns", ids });
+    for (const save of [
+      [undo(older), undo(newer)],
+      [undo(newer), undo(older)],
+      [both([older, newer])],
+      [both([newer, older])],
+    ])
+      expect(play(two(2, 2), [...story, save])).toBe(-4);
+    expect(play(two(2, 2), [...story, [undo(newer)], [undo(older)]])).toBe(-4);
+  });
+
+  it.each([
+    ["A", "B"],
+    ["B", "A"],
+  ])("both lines off, 1 kept on %s: it is the one still out", (kept, other) => {
+    const start = two(kept === "A" ? 2 : 1, kept === "A" ? 1 : 2);
+    const keeps = { ...cut(kept, 1), answer: "kept" } as StockStep;
+    const before = [[keeps], [returned("r", 2, { saleId: "1" })]];
+    for (const save of [
+      [cut(kept, 1), cut(other, 1)],
+      [cut(other, 1), cut(kept, 1)],
+    ])
+      expect(play(start, [...before, save])).toBe(-1);
+  });
+
+  it.each([
+    ["no count", []],
+    ["a count that fits", [0]],
+  ])("144 loaded, 100 left there, cut to 60, %s, the 44 returned and undone: 104", (_, count) => {
+    const van = bill(sold(emptyBook(), "1", "A", 144), "A", 100, 100);
+    for (const lineId of ["A", null]) {
+      const story = [[cut("A", 40)], ...count, [returned("r", 44, { saleId: "1", lineId })]];
+      expect(play(van, story)).toBe(-60);
+      expect(play(van, [...story, [undo("r")]])).toBe(-104);
+    }
   });
 
   it("the order of the steps in a save never changes stock, whatever the save holds", () => {

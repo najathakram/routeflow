@@ -175,8 +175,8 @@ export class LineStockCompare implements OnModuleInit, OnModuleDestroy {
       if (saleId !== order.id) return skip("returnOnAnotherSale");
       const lineId = item.sourceOrderItemId && idOf({ id: item.sourceOrderItemId });
       const back = rows.reduce((n, m) => n + Number(m.quantity), 0);
-      const told = { restock: true, counted: false, alreadyBack: [] };
-      returns.push({ id: r.id, saleId, lineId, pieces: back, at: +rows[0].createdAt, ...told });
+      const none = { restock: true, counted: false, alreadyBack: [], took: [], onTruck: 0 };
+      returns.push({ id: r.id, saleId, lineId, pieces: back, at: +rows[0].createdAt, ...none });
     }
     const empty = { back: 0, saidBack: 0, kept: 0, missed: 0, missedBefore: 0, ended: 0 };
     const { parts } = moveLineStock(

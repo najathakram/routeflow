@@ -344,8 +344,8 @@ class Design {
     const x = this.l[i],
       l = w.line(i),
       sale = w.s.findIndex((s) => s?.lines.includes(l));
-    return pos(x.N - this.R(w, sale, i) - l.q - x.K - pos(x.N - Math.max(l.q, l.d)));
-  } // the last part never left the truck
+    return pos(x.N - this.R(w, sale, i) - l.q - x.K);
+  }
   R(w, sale, id) {
     const x = this.l[id];
     return Math.min(
@@ -550,7 +550,7 @@ class Design {
             ? pos(x.N - this.R(w, e.sale, e.line) - q - x.K)
             : pos(sum(sale, (i) => this.over(w, i)) - this.U[e.sale]);
         let rest = p === "stay" ? e.n : pos(e.n - truck);
-        const r = (this.rets[e.id] = { ...e, at: ++this.clock, claims: [] });
+        const r = (this.rets[e.id] = { ...e, at: ++this.clock, claims: [], took: [] });
         if (e.line != null) x.R += e.n;
         else this.U[e.sale] += e.n;
         const claim = (f) => {
@@ -562,13 +562,16 @@ class Design {
               this.row(i, k);
               rest -= k;
               this.give(r, i, k);
+              if (f === "s") r.took.push([i, k, true]);
             }
           }
         };
         if (p !== "other") claim("b");
+        r.onTruck = Math.min(this.free(r), truck); // ruled later: undone, these are out again
         if (p === "stay" || (rest > out && p !== "other")) claim("s"); // more than is still out: the answer was wrong
         if (p === "stay" && rest) {
           this.row(own[0], rest);
+          r.took.push([own[0], rest]);
           rest = 0;
         } // in the stock figure already, for example since a count
         for (const i of own) {
@@ -590,6 +593,11 @@ class Design {
           this.S -= r.restock ? r.n : 0;
           this.retd[r.sale] -= r.n;
           r.off = true;
+          // ruled later: what the return took out of stock again comes back too
+          for (const [i, k, said] of r.restock || !r.counted ? r.took : []) {
+            if (said) this.l[i].s += k;
+            this.row(i, -k);
+          }
           // what is out beyond the bill now and wasn't before comes back, as if the cut had been made without this return
           const dead = r.counted && !r.restock; // broken, and somebody has counted since: the count saw the shelf
           const keep = (i) => {
@@ -604,7 +612,13 @@ class Design {
             const was = this.beyond(w, i);
             this.l[i].R -= k;
             keep(i);
-            const back = dead ? 0 : pos(this.beyond(w, i) - was);
+            const more = dead ? 0 : pos(this.beyond(w, i) - was),
+              stays =
+                i === r.line || (r.line == null && this.ids(w, r.sale).includes(i))
+                  ? Math.min(more, r.onTruck)
+                  : 0,
+              back = more - stays;
+            r.onTruck -= stays;
             this.row(i, -back);
             this.l[i].b += back;
           }
@@ -613,7 +627,12 @@ class Design {
               was = ls.map((i) => this.beyond(w, i));
             this.U[r.sale] -= r.n - sum(r.claims, ([, k]) => k);
             ls.forEach(keep);
-            const back = ls.map((i, j) => (dead ? 0 : pos(this.beyond(w, i) - was[j])));
+            const back = ls.map((i, j) => {
+              const more = dead ? 0 : pos(this.beyond(w, i) - was[j]),
+                stays = Math.min(more, r.onTruck);
+              r.onTruck -= stays;
+              return more - stays;
+            });
             ls.forEach((i, j) => {
               this.row(i, -back[j]);
               this.l[i].b += back[j];

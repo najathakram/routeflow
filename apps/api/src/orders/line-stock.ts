@@ -60,6 +60,13 @@ export interface StockReturn {
    * the same sale, a guess for one on another sale.
    */
   alreadyBack: { lineId: string; pieces: number }[];
+  /**
+   * What it took out of stock again besides its own row: by "Change", or (`said`) because "Back on
+   * the shelf" had put it there. Its undo brings that back. Kept in `ReturnItem.alreadyBack` too.
+   */
+  took: { lineId: string | null; pieces: number; said?: boolean }[];
+  /** How many of its pieces had been left on the truck: undone, they are out again. */
+  onTruck: number;
 }
 export interface StockBook {
   lines: StockLine[];
@@ -311,23 +318,35 @@ class LineStock {
         left -= n;
         this.move(l, n, true, "alreadyBack");
         if (n) r.alreadyBack.push({ lineId: l.id, pieces: n });
+        if (n && field === "saidBack") r.took.push({ lineId: l.id, pieces: n, said: true });
       }
     };
-    if (change === "all") return;
     const others = this.book.sales.filter((s) => s.id !== r.saleId).reverse();
-    claim("back", [...own, ...sale, ...others.flatMap((s) => this.linesOf(s.id))]);
+    if (change !== "all")
+      claim("back", [...own, ...sale, ...others.flatMap((s) => this.linesOf(s.id))]);
+    r.onTruck = Math.min(this.free(r), truck);
+    if (change === "all") return;
     // More than is still out: the answer was wrong. Only where the return points.
     if (change || left > out) claim("saidBack", own);
-    if (change) this.move(own[0], left, true, "changed");
+    if (!change || !left) return;
+    this.move(own[0], left, true, "changed");
+    r.took.push({ lineId: own[0]?.id ?? null, pieces: left });
   }
 
-  private undoReturns(ids: string[], change?: number) {
+  private undoReturns(given: string[], change?: number) {
+    const ids = [...given].sort((a, b) => this.nth(a) - this.nth(b));
     const done = this.parts.length;
     const last = this.book.returns.find((r) => r.id === ids.at(-1));
     const named = last?.alreadyBack.at(-1)?.lineId ?? last?.lineId;
     const l = this.lines.find((x) => (named ? x.id === named : x.saleId === last?.saleId));
     for (const r of ids.map((id) => known(this.book.returns, id)).reverse()) {
       this.bookReturn(r, -1);
+      // Broken, and a count has seen the shelf since: what it took is gone, like below.
+      for (const t of r.restock || !r.counted ? r.took : []) {
+        const from = this.lines.find((x) => x.id === t.lineId);
+        if (from && t.said) from.saidBack += t.pieces;
+        this.move(from, -t.pieces, true);
+      }
       for (const c of r.alreadyBack) this.comesBack(r, [known(this.lines, c.lineId)], c);
       const own = r.lineId == null ? this.linesOf(r.saleId) : [known(this.lines, r.lineId)];
       this.comesBack(r, own, { pieces: r.pieces });
@@ -348,10 +367,13 @@ class LineStock {
     for (const l of lines)
       l.held = Math.max(l.held, Math.min(l.kept, pos(this.outNow(l) - l.billed)));
     if (r.counted && !r.restock) return; // broken, and a count has seen the shelf since
-    const back = lines.map((l, i) => pos(this.beyondBill(l) - before[i]));
+    const more = lines.map((l, i) => pos(this.beyondBill(l) - before[i]));
     lines.forEach((l, i) => {
-      l.back += back[i];
-      this.move(l, -back[i], true);
+      const own = r.lineId == null ? l.saleId === r.saleId : l.id === r.lineId;
+      const stays = own ? Math.min(more[i], r.onTruck) : 0;
+      r.onTruck -= stays;
+      l.back += more[i] - stays;
+      this.move(l, stays - more[i], true);
     });
   }
 
@@ -387,6 +409,8 @@ class LineStock {
     return max - left;
   }
 
+  /** A return's place in the book, oldest first. */
+  nth = (id?: string) => this.book.returns.findIndex((r) => r.id === id);
   private linesOf = (saleId: string) => this.lines.filter((l) => l.saleId === saleId);
   /** Pieces of a return that count where it stands. */
   private free = (r: StockReturn) => r.pieces - sum(r.alreadyBack, (c) => c.pieces);
@@ -405,9 +429,7 @@ class LineStock {
     const unnamed = pos(this.unnamed(l.saleId) - sum(others, (x) => this.truck(x)));
     return pos(l.out - this.returned(l) - unnamed);
   }
-  /** Out beyond the bill, less what never left the truck. */
-  private beyondBill = (l: Line) =>
-    pos(this.outNow(l) - l.billed - l.held - pos(l.out - Math.max(l.billed, l.delivered)));
+  private beyondBill = (l: Line) => pos(this.outNow(l) - l.billed - l.held);
 
   private keep(l: Line, n: number, why?: StockWhy) {
     l.held += n;
@@ -447,7 +469,10 @@ export function moveLineStock(book: StockBook, save: StockStep[]) {
     const id = "lineId" in s ? s.lineId : paper?.lineId;
     const line = work.lines.findIndex((l) => l.id === id);
     const kept = s.kind === "cut" && work.lines[line]?.kept ? 1 : 0;
-    const keys = [KINDS.indexOf(s.kind), kept, line + 1, "change" in s && s.change, paper?.at];
+    // Undone newest first, as the last one in is the first one out.
+    const newest = s.kind === "undoReturns" ? Math.max(-1, ...s.ids.map(work.nth)) : null;
+    const turn = newest == null ? line + 1 : work.book.returns.length - newest;
+    const keys = [KINDS.indexOf(s.kind), kept, turn, "change" in s && s.change, paper?.at];
     return keys.map((k) => String(k ?? "").padStart(20)).join() + JSON.stringify(s);
   };
   const steps = copy(save, thousandths).sort((a, b) => (place(a) < place(b) ? -1 : 1));
