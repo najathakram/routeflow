@@ -55,22 +55,23 @@ export function BillScanBox({
     if (!codes || busy) return scans.setStatus(PRESS_ENTER);
     const asked = askRest(pieces, (code) => resolveBillScan(code, scans), scans.timeoutMs);
     const find = asked.then((product) => ({ product, miss: "" }));
+    const box = () => scanInputRef.current?.value ?? "";
+    const left = () => still() || (box().includes(typed) && !rest.asks(typed)); // no newer question has them
     let taken: string | undefined; // the text without the codes that count
     const take = (parts: Awaited<typeof asked>) => {
-      const text = scanInputRef.current?.value ?? "";
-      if (!still()) return text.includes(typed) ? codes : "";
-      const left = parts.filter((p) => !p.product);
-      if (left.length < parts.length) {
+      if (!still()) return codes;
+      const stay = parts.filter((p) => !p.product);
+      if (stay.length < parts.length) {
         rest.end();
-        taken = text.slice(0, -typed.length) + left.map((p) => p.text).join("");
+        taken = box().slice(0, -typed.length) + stay.map((p) => p.text).join("");
         parts.forEach((p) => p.product && add(p.product));
       }
-      const missed = left.filter((p) => p.code);
-      const why = missed.at(-1)?.why;
+      const missed = stay.filter((p) => p.code);
+      const why = missed.at(-1)?.why?.((taken ?? box()).trim());
       if (why) scans.setStatus((was) => [was, why].filter(Boolean).join(". "));
       return missed.map((p) => p.code).join(", ");
     };
-    await scans.place(codes, find, take, true);
+    await scans.place(codes, find, take, left);
     // At once: an Enter that comes now must not find the code in the box again. After `place`, which a Save may wait for.
     if (taken !== undefined) flushSync(() => setScanInput(taken!));
   }
@@ -91,7 +92,7 @@ export function BillScanBox({
             onChange={(e) => {
               rest.push(scanInput, e.target.value, e.timeStamp);
               setScanInput(e.target.value);
-              scans.setStatus("");
+              if (!e.target.value || scans.status !== PRESS_ENTER) scans.setStatus(""); // said once, not at every key
             }}
             onBlur={rest.now}
             onKeyDown={(e) => {

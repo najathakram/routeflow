@@ -48,6 +48,7 @@ let bill: typeof draft;
 let near: object[];
 /** The lookups that are out, oldest first. */
 let answers: Array<() => void>;
+let down: string; // a code whose lookup fails
 const mockPatch = jest.fn();
 type GetOpts = { params?: Record<string, string>; timeout?: number };
 const mockGet = jest.fn((url: string, opts?: GetOpts) => {
@@ -61,9 +62,12 @@ const mockGet = jest.fn((url: string, opts?: GetOpts) => {
   if (code)
     return new Promise((resolve, reject) =>
       answers.push(() =>
-        FOUND[code] ? resolve({ data: FOUND[code] }) : reject({ response: { status: 404 } }),
+        FOUND[code] && code !== down
+          ? resolve({ data: FOUND[code] })
+          : reject({ response: { status: code === down ? 500 : 404 } }),
       ),
     );
+  if ((opts?.params?.scanCode ?? "").length > 64) return Promise.reject(new Error("400")); // as the API
   if (opts?.params?.scanCode) return Promise.resolve({ data: { data: near } });
   return Promise.resolve({ data: [] });
 });
@@ -80,6 +84,7 @@ beforeEach(() => {
   bill = draft;
   near = [];
   answers = [];
+  down = "";
   mockPatch.mockReset().mockImplementation(() => Promise.resolve({ data: bill }));
 });
 
@@ -527,5 +532,52 @@ describe("a scanner that sends no end key", () => {
     await reply();
     expect(mockPatch).not.toHaveBeenCalled();
     expect(shown()).toBe("1  40 1 24 12.0000");
+  });
+
+  const line = () => document.querySelector("p[aria-live=polite]")!.textContent;
+  async function count(code: string) {
+    await keys(code);
+    await wait(300);
+    await reply();
+    await wait(1_000);
+  }
+
+  it("a failed lookup asks for Enter, which counts it once", async () => {
+    down = A;
+    await count(A);
+    expect(line()).toBe(`${A}: scan lookup failed. Press Enter to try again.`);
+    down = "";
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await reply();
+    expect(shown()).toBe("2  40");
+  });
+
+  it("two unknown codes: no Enter for both together", async () => {
+    await count(UNKNOWN);
+    await count("888000111222");
+    expect(line()).toBe(
+      "888000111222 is not on the bill. Keep only this code in the box, then press Enter.",
+    );
+  });
+
+  it("a good code behind five unknown ones counts", async () => {
+    for (const n of [1, 2, 3, 4, 5]) await count(UNKNOWN + n);
+    await count(A);
+    expect(shown()).toBe("2  40");
+  });
+
+  it.each([
+    ["at once", false],
+    ["and the first question never answers", true],
+  ])("two codes a second apart, then Save %s: both are saved, none is named", async (_n, hangs) => {
+    await keys(A);
+    await wait(1_000);
+    await keys(B);
+    leaveAndSave();
+    if (hangs) answers.shift();
+    await reply();
+    await wait(6_000);
+    expect(lines()).toEqual(["i1 p1 2 x 40", CRATE_1]);
+    expect(screen.queryByText(/Not on the bill|not added in time/)).toBeNull();
   });
 });

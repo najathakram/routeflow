@@ -76,23 +76,27 @@ const FOUND: Record<string, object> = {
 /** What the search gives for a code that is no product's own. */
 let near: Record<string, object[]>;
 let answers: Array<() => void>;
+let down: string; // a code whose lookup fails
 let noList: boolean;
 beforeEach(() => {
   jest.clearAllMocks();
   window.localStorage.clear();
   near = {};
   answers = [];
+  down = "DOWN";
   noList = false;
   mockCreateBill.mockImplementation((_bill, on) => on?.onSuccess?.({ id: "b1" }));
   mockGet.mockImplementation((url: string, opts?: { params?: { scanCode?: string } }) => {
     const code = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
-    if (!code && noList) return Promise.reject(new Error("no network"));
+    if (!code && (noList || opts!.params!.scanCode!.length > 64))
+      // the API takes 64
+      return Promise.reject(new Error("no network"));
     if (!code) return Promise.resolve({ data: { data: near[opts?.params?.scanCode ?? ""] ?? [] } });
     return new Promise((resolve, reject) =>
       answers.push(() =>
         FOUND[code]
           ? resolve({ data: FOUND[code] })
-          : reject({ response: { status: code === "DOWN" ? 500 : 404 } }),
+          : reject({ response: { status: code === down ? 500 : 404 } }),
       ),
     );
   });
@@ -641,11 +645,102 @@ describe("a scanner that sends no end key", () => {
   });
 
   it("no network: nothing counts and the code stays", async () => {
+    const working = mockGet.getMockImplementation()!;
     mockGet.mockRejectedValue(new Error("no network"));
     await count(A);
     expect(shown()).toEqual([NONE]);
     expect(box()).toHaveValue(A);
-    expect(line()).toBe("Scan lookup failed — try again");
+    expect(line()).toBe(`${A}: scan lookup failed. Press Enter to try again.`);
+    mockGet.mockImplementation(working);
+    key("Enter");
+    await reply();
+    expect(shown()).toEqual([COLA_1]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("no answer for a code behind another: no Enter for both together", async () => {
+    down = A + A;
+    await keys(A);
+    await wait(200);
+    await count(A);
+    expect(shown()).toEqual([NONE]);
+    expect(line()).toBe("Scan lookup failed. Keep only one code in the box, then press Enter.");
+  });
+
+  it.each([
+    ["is unknown", "888000111222", []],
+    ["may go on", "CRATE-1", [{ sku: "CRATE-10" }]],
+    ["has a near match", "NEAR-12", [BAG]],
+  ])("a code that %s behind an unknown one: no Enter for both together", async (_n, code, rows) => {
+    near = { [code]: rows };
+    await count("999000111222");
+    await wait(1_000);
+    await count(code);
+    expect(shown()).toEqual([NONE]);
+    expect(line()).toBe(
+      `${code} is not on the bill. Keep only this code in the box, then press Enter.`,
+    );
+  });
+
+  it("a good code behind five unknown ones counts", async () => {
+    const unknown = [1, 2, 3, 4, 5].map((n) => `999000111222${n}`);
+    for (const code of [...unknown, A]) {
+      await count(code);
+      await wait(1_000);
+    }
+    expect(shown()).toEqual([COLA_1]);
+    expect(box()).toHaveValue(unknown.join(""));
+  });
+
+  const named = () => screen.queryByText(/Not on the bill|without this item|not added in time/);
+
+  it("two codes a second apart, then Create at once: both are sent, none is named", async () => {
+    await keys(A);
+    await wait(1_000);
+    await keys(B);
+    fireEvent.blur(box());
+    create();
+    await reply();
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5", "crate 1 x 0.5"]);
+    expect(named()).toBeNull();
+  });
+
+  it("the same, and the first question never answers", async () => {
+    await keys(A);
+    await wait(1_000);
+    await keys(B);
+    fireEvent.blur(box());
+    create();
+    answers.shift();
+    await reply();
+    await wait(6_000);
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5", "crate 1 x 0.5"]);
+    expect(named()).toBeNull();
+  });
+
+  it("Enter while the question is out, the same code again, then Create: 2, none is named", async () => {
+    await keys(A);
+    await wait(300);
+    key("Enter");
+    await keys(A);
+    fireEvent.blur(box());
+    create();
+    await reply();
+    expect(sent()).toEqual(["cola 2 x 41.25 pack 5"]);
+    expect(named()).toBeNull();
+  });
+
+  it("typed by hand, the line is said once and goes with the text", async () => {
+    await keys("B", 400);
+    await wait(300);
+    for (const next of "AG-01 large") {
+      await wait(100);
+      put(box().value + next);
+      expect(line()).toBe(PRESS);
+      await wait(300);
+    }
+    put("");
+    expect(line()).toBe("");
   });
 
   it.each([400, 900])(

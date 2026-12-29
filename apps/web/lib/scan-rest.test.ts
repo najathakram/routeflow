@@ -78,6 +78,19 @@ describe("createScanRest", () => {
     expect(still()).toBe(false);
   });
 
+  it("knows what the newest question is about, and that a new key is not in it", () => {
+    keys(A);
+    expect(rest.asks(A)).toBe(false); // not asked yet
+    wait(300);
+    expect(rest.asks(A)).toBe(true);
+    put(`${text}1`);
+    expect(rest.asks(A)).toBe(false);
+    rest.now();
+    expect([rest.asks(A), rest.asks("BAG-01")]).toEqual([true, false]);
+    rest.end();
+    expect(rest.asks(A)).toBe(false);
+  });
+
   it("a hand edit ends the run", () => {
     keys(A);
     put(text.slice(0, -1));
@@ -120,6 +133,16 @@ describe("askRest", () => {
 
   it("each piece counts for itself, the others stay", async () => {
     expect(await taken("12", A, "BAG-01", "999000")).toEqual([[A, "BAG-01"], "12999000"]);
+  });
+
+  it("asks for the whole up to 64 characters", async () => {
+    const asked = async (length: number) => {
+      mockGet.mockClear();
+      await taken("9".repeat(length - A.length), A);
+      return mockGet.mock.calls.length;
+    };
+    expect(await asked(64)).toBe(3);
+    expect(await asked(65)).toBe(2);
   });
 
   it("the whole without an answer: no piece of it counts", async () => {

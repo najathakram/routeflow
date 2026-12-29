@@ -5,8 +5,8 @@ import type { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
 type Found = Awaited<ReturnType<typeof resolveBillScan>>;
-/** `title`: why it is not on the bill. `quiet`: asked without an end key, so it never takes a Save back (W-3592). */
-type Scan = { title: string; said?: boolean; quiet?: boolean };
+/** `title`: why it is not on the bill. `quiet`: no end key (W-3592), so no Save is taken back; false: not to be named. */
+type Scan = { title: string; said?: boolean; quiet?: () => boolean };
 
 /**
  * W-3302: the scan box's lookups of one bill form. Save or Create waits for them, 6 seconds at most, then runs once
@@ -31,7 +31,7 @@ export function useBillScans(holds: boolean) {
 
   /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
   function miss(scan: Scan, waits: boolean) {
-    if (scan.said || (scan.quiet && !waits)) return;
+    if (scan.said || (scan.quiet && !(waits && scan.quiet()))) return;
     scan.said = true;
     const back = waits && holds && !scan.quiet;
     if (back) setPressed(null);
@@ -54,7 +54,7 @@ export function useBillScans(holds: boolean) {
         return keep([]); // said to be left out, so a late answer adds nothing
       }
       gaveUp.current = true;
-      left.current.push(...scans.current);
+      left.current.push(...scans.current.filter((scan) => !scan.quiet || scan.quiet()));
       keep([...scans.current]); // wakes the effect above
     }, SCAN_LOOKUP_TIMEOUT_MS);
     return () => clearTimeout(end);
@@ -77,7 +77,7 @@ export function useBillScans(holds: boolean) {
     code: string,
     find: Promise<Omit<Found, "product"> & { product?: P }>,
     add: (product: P) => string | void,
-    quiet?: boolean,
+    quiet?: Scan["quiet"],
   ) {
     const scan: Scan = { title: `${code.trim()} was not added in time.`, quiet };
     const before = turn.current;

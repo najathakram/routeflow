@@ -4,8 +4,8 @@ import { apiClient } from "./api-client";
 const PIECE_GAP_MS = 100; // a longer pause between two keys starts a new piece
 const REST_MS = 300; // no key for this long: ask
 export const PRESS_ENTER = "Press Enter to add it.";
-/** Worth a question without Enter: 6 characters or more, a digit, no space. */
-export const codeLike = (text: string) => /^(?=.*\d)\S{6,}$/.test(text.trim());
+/** Worth a question without Enter: 6 characters or more (the API takes 64), a digit, no space. */
+export const codeLike = (text: string) => /^(?=.*\d)\S{6,64}$/.test(text.trim());
 
 /** Hands over the pieces typed at the end of a field once the keys rest. `still`: nothing was typed or taken since. */
 export function createScanRest(onRest: (pieces: string[], still: () => boolean) => void) {
@@ -32,7 +32,8 @@ export function createScanRest(onRest: (pieces: string[], still: () => boolean) 
     set([...(joins ? pieces.slice(0, -1) : pieces), open + after.slice(before.length)]);
     timer = setTimeout(now, REST_MS);
   }
-  return { now, push, end: () => set([]) };
+  const asks = (text: string) => asked === pieces && pieces.join("").includes(text); // now, by the newest question
+  return { now, push, asks, end: () => set([]) };
 }
 
 /** A longer saved code starts with this one, or it can't be told: then only Enter says that the code is whole. */
@@ -50,23 +51,31 @@ async function mayGoOn(code: string, timeout?: number): Promise<boolean> {
   }
 }
 
-type Piece<P> = { text: string; code?: string; why?: string; product?: P; matches?: P[] };
+type Found<P> = { product?: P; matches?: P[]; miss: string; failed?: boolean };
+type Piece<P> = Found<P> & { text: string; code?: string; why?: (box: string) => string };
 
 /**
- * What each piece is: `product` when it counts, else `why` its code does not. A code cut by a pause is one piece, also
- * when it does not count or has no answer (`matches` is set only when no product has the code).
+ * What each piece is: `product` when it counts, else `why` not, by what is in the box, as Enter takes all of it. A code
+ * cut by a pause is one piece, also when it has no answer (`matches` is set only when no product has the code).
  */
 export async function askRest<P>(
   pieces: string[],
-  find: (code: string) => Promise<{ product?: P; matches?: P[]; miss: string }>,
+  find: (code: string) => Promise<Found<P>>,
   timeout?: number,
 ) {
   const ask = async (text: string): Promise<Piece<P>> => {
     const code = text.trim();
-    if (!codeLike(code)) return { text };
+    if (!codeLike(code)) return { text, miss: "" };
     const [found, goesOn] = await Promise.all([find(code), mayGoOn(code, timeout)]);
-    const unknown = `${code} is not on the bill. Press Enter to look it up.`;
-    const why = found.product ? PRESS_ENTER : found.matches ? unknown : found.miss;
+    const why = (box: string) => {
+      if (found.failed && (box !== code || pieces.length > 1))
+        return "Scan lookup failed. Keep only one code in the box, then press Enter.";
+      if (found.failed) return `${code}: scan lookup failed. Press Enter to try again.`;
+      if (!found.product && !found.matches) return found.miss;
+      if (box !== code)
+        return `${code} is not on the bill. Keep only this code in the box, then press Enter.`;
+      return found.product ? PRESS_ENTER : `${code} is not on the bill. Press Enter to look it up.`;
+    };
     return { text, code, why, ...found, product: goesOn ? undefined : found.product };
   };
   const all = pieces.length > 1 ? [pieces.join("")] : [];
