@@ -552,6 +552,79 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       }).toEqual({ owed, tax: storedTax, average: roundUnitCost(unitCost ?? 50) });
     });
 
+    /** An old bill of 500.00 saved without its tax and received; then its paper (540.00) in a batch. */
+    async function again(old: Record<string, unknown>, read: Record<string, unknown> = {}) {
+      const w = await world(1, 50);
+      const tenantId = tenantIds.at(-1)!;
+      const { id } = await prisma.product.findFirstOrThrow({ where: { tenantId } });
+      const { notesOnly, otherSupplier, ...extra } = old;
+      if (otherSupplier) {
+        const other = await prisma.supplier.create({ data: { tenantId, name: "Acme Other" } });
+        extra.supplierId = other.id;
+      }
+      const bill = await w.bill([w.line(10, 50)], { notes: "Supplier invoice #A-1", ...extra });
+      await w.run(() => bills.receive(bill.id, { acknowledgeUnlinked: true } as any, w.userId));
+      if (notesOnly) {
+        await prisma.vendorBill.update({
+          where: { id: bill.id },
+          data: { supplierInvoiceNumber: null },
+        });
+      }
+      const { qty = 10, ...rest } = read;
+      const items = [widgets(id, Number(qty), 50)];
+      const { batchId } = await w.importOne({
+        ...{ ...paper, invoiceNumber: "A-1", items, tax: 40, total: 540 },
+        ...rest,
+      });
+      const { posted, adopted } = await w.run(() => batches.postBatch(batchId, w.userId));
+      const made = await prisma.vendorBill.count({ where: { tenantId } });
+      return {
+        posted,
+        adopted,
+        bills: made,
+        lots: await prisma.stockLot.count({ where: { tenantId } }),
+      };
+    }
+    const noSupplier = { supplierId: null, requireSupplier: false };
+
+    // `adopted` 0: the scan step already held the row as a duplicate, so Finish never sees it.
+    it.each<[string, Record<string, unknown>, Record<string, unknown>, number]>([
+      ["its number only in the notes", { notesOnly: true }, {}, 1],
+      ["its number only in the notes, no supplier", { notesOnly: true, ...noSupplier }, {}, 1],
+      ["its number stored, no supplier on either", noSupplier, { supplier: null }, 1],
+      ["its number stored, same supplier", {}, {}, 0],
+    ])("an old bill without its tax is found again: %s", async (_name, old, read, adopted) => {
+      expect(await again(old, read)).toEqual({ posted: 0, adopted, bills: 1, lots: 1 });
+    });
+
+    it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+      ["another supplier's bill", { notesOnly: true, otherSupplier: true }, {}],
+      ["another number", { notesOnly: true }, { invoiceNumber: "A-2" }],
+      ["the same number, another total", { notesOnly: true }, { tax: 48, total: 648, qty: 12 }],
+      [
+        "the same number, another total, no supplier",
+        noSupplier,
+        { supplier: null, tax: 48, total: 648, qty: 12 },
+      ],
+    ])("a second paper still makes its bill: %s", async (_name, old, read) => {
+      expect(await again(old, read)).toEqual({ posted: 1, adopted: 0, bills: 2, lots: 2 });
+    });
+
+    it("no number and no total read, posted from the scan screen meanwhile: a person is asked", async () => {
+      const w = await world(1, 50);
+      const tenantId = tenantIds.at(-1)!;
+      const { id } = await prisma.product.findFirstOrThrow({ where: { tenantId } });
+      const read = { ...paper, items: [widgets(id, 10, 50)], tax: 40, total: null };
+      const { batchId } = await w.importOne(read);
+      const { scanId } = await w.scanPaper(10, 50, read, randomUUID());
+      await w.bill([w.line(10, 50)], { scanId, taxAmount: 40 });
+      await expect(w.run(() => batches.postBatch(batchId, w.userId))).resolves.toMatchObject({
+        posted: 0,
+        duplicates: 1,
+      });
+      expect(await prisma.vendorBill.count({ where: { tenantId } })).toBe(1);
+    });
+
     it("three rows, the second a supplier credit: the others post, and a second press makes no bill twice", async () => {
       const w = await world(1, 50);
       const tenantId = tenantIds.at(-1)!;

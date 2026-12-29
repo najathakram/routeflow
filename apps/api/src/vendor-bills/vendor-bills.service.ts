@@ -727,20 +727,24 @@ export class VendorBillsService {
 
     const supplierInvoiceNumber = this.resolveSupplierInvoiceNumber(dto);
     const billDate = this.parseDate(dto.billDate);
+    // W-3478: batch bills used to be saved without their tax, so a batch row also looks for that total.
+    const totals = notDuplicateOf && billTaxAmount > 0 ? [totalOwed, preTaxOwed] : [totalOwed];
 
     // Re-scanning the same supplier invoice must not create a second bill (and
     // a second restock). Only checkable when the document is identifiable —
     // otherwise every plausible bill would be blocked.
     if (!dto.allowDuplicate && (supplierInvoiceNumber || (supplierId && billDate))) {
       let match: VendorBillDuplicateMatch | null = null;
-      for (const issueDate of lookAround ?? [billDate]) {
-        match ??= await this.duplicateMatch.findVendorBillDuplicate({
-          supplierId,
-          number: supplierInvoiceNumber,
-          total: totalOwed,
-          issueDate,
-          excludeId: notDuplicateOf,
-        });
+      for (const total of totals) {
+        for (const issueDate of lookAround ?? [billDate]) {
+          match ??= await this.duplicateMatch.findVendorBillDuplicate({
+            supplierId,
+            number: supplierInvoiceNumber,
+            total,
+            issueDate,
+            excludeId: notDuplicateOf,
+          });
+        }
       }
       // A number match is document identity; a fuzzy match (supplier + date +
       // total, no number) is only a hint for a human — two separate same-day
@@ -761,7 +765,9 @@ export class VendorBillsService {
     }
 
     if (!dto.allowDuplicate) {
-      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null, notDuplicateOf);
+      for (const total of totals) {
+        await this.assertNoPostedLineMatch(dto, total, supplierId ?? null, notDuplicateOf);
+      }
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to

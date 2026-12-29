@@ -6,6 +6,7 @@ import BatchImportPage from "./page";
 
 const mockResolve = jest.fn();
 let mockItems: Record<string, unknown>[] = [];
+let mockBatches: Record<string, unknown>[] = [{ id: "b1", status: "READY" }];
 
 jest.mock("@routeflow/ui/web", () => ({
   useToast: () => ({ toast: jest.fn() }),
@@ -14,7 +15,7 @@ jest.mock("@routeflow/ui/web", () => ({
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/components/BatchItemReviewModal", () => ({ BatchItemReviewModal: () => null }));
 jest.mock("@/lib/api/batch-import", () => ({
-  useBatches: () => ({ data: [{ id: "b1", status: "READY" }] }),
+  useBatches: () => ({ data: mockBatches }),
   useBatch: () => ({ data: { batch: { id: "b1", dupeCount: 1 }, items: mockItems } }),
   useCreateBatch: () => ({}),
   useScanFile: () => ({}),
@@ -70,4 +71,15 @@ it("says on a Clean row why its last post did not go through", () => {
   ];
   render(<BatchImportPage />);
   expect(screen.getByText(/Post it again to make a new one\./)).toBeInTheDocument();
+});
+
+it.each([
+  ["Clean rows left: offered again", 1, true],
+  ["nothing left to post: not opened", 0, false],
+])("a partly posted batch on another computer (W-3478), %s", (_name, cleanCount, offered) => {
+  localStorage.clear();
+  mockBatches = [{ id: "b1", status: "PARTIALLY_POSTED", cleanCount }];
+  mockItems = [{ ...row("A-1"), status: "CLEAN" }];
+  render(<BatchImportPage />);
+  expect(!!screen.queryByText(/Acme Foods/)).toBe(offered);
 });

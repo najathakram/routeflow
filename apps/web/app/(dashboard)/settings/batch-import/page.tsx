@@ -82,7 +82,9 @@ export default function BatchImportPage() {
     }
     if (!batches.data) return; // wait for the list to load before giving up
     triedRestoreRef.current = true;
-    const active = batches.data.find((b) => b.status === "PROCESSING" || b.status === "READY");
+    const active = batches.data.find(
+      (b) => b.status === "PROCESSING" || b.status === "READY" || b.cleanCount > 0,
+    );
     if (active) setBatchId(active.id);
   }, [batchId, batches.data, setBatchId]);
 
