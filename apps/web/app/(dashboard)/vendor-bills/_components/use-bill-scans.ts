@@ -60,8 +60,7 @@ export function useBillScans(holds: boolean) {
 
   /**
    * Puts what a code finds on the bill. Scanned in the field of an `empty` line (no product, or emptied by hand), the
-   * first product found takes that line, in the order of the scans; every other one counts on the bill. Gives nothing
-   * when the scan was ended or its form is gone.
+   * first product found takes that line, in the order of the scans; every other one counts on the bill.
    */
   async function place(code: string, find: Promise<Found>, from: From = {}) {
     const { line, empty, source } = from;
@@ -72,20 +71,21 @@ export function useBillScans(holds: boolean) {
     setAdded("");
     const answers = Promise.all([find, ...before.map((s) => s.done)]);
     const found = await Promise.race([scan.done, answers.then(([one]) => one)]);
-    if (!found || !scans.current.includes(scan)) return;
+    const open = scans.current.includes(scan);
+    if (!found || (found.product && !open)) return; // a miss is said also after Cancel
     keep(scans.current.filter((s) => s !== scan));
     scan.end();
-    const { product, miss: title } = found;
-    if (product) {
+    if (found.product) {
       if (scan.empty) taken(line);
-      if (product.id !== scan.not) box.current?.add(product, source, scan.empty ? line : undefined);
+      if (found.product.id !== scan.not)
+        box.current?.add(found.product, source, scan.empty ? line : undefined);
       return found;
     }
-    const held = holds && now.current !== null;
-    if (held) setPressed(null);
-    else if (now.current !== null) left.current.push({ code, title });
+    const waits = open && now.current !== null;
+    if (waits && holds) setPressed(null);
+    else if (waits) left.current.push({ code, title: found.miss });
     const description = "The bill isn't saved yet. Save again to save it without this item.";
-    toast({ title, variant: "error", ...(held && { description }) });
+    toast({ title: found.miss, variant: "error", ...(waits && holds && { description }) });
     return found;
   }
   const taken = (line?: number) =>
