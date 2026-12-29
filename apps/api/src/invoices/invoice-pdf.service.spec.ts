@@ -855,12 +855,13 @@ describe("InvoicePdfService: Total by product (W-2719)", () => {
       prisma.invoice.findUnique.mockResolvedValue(baseInvoiceFixture({ items: kits }));
       const service = await makeService(prisma, makeStorage(), null, null, {
         "invoice.productTotalsPlaces": '["invoicePdf"]',
-        "invoice.productLineNames": picked,
+        "invoice.productLines": picked,
       });
       await service.generateAndUpload("inv-1");
       return mockCapturedInvoice.productTotals?.map((r: any) => [r.name, r.headline]);
     };
-    expect(await names('["Acme Kit 30K"]')).toEqual([["Acme Kit 30K 5CT", "10 pcs"]]);
+    const line = { name: "Acme Kit 30K", products: kits.map((k) => k.product.name) };
+    expect(await names(JSON.stringify([line]))).toEqual([["Acme Kit 30K", "10 pcs"]]);
     expect(await names("[]")).toBeUndefined();
     expect(await names("{")).toBeUndefined();
   });

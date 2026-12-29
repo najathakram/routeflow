@@ -143,15 +143,16 @@ describe("receipt: Total by product (W-2719)", () => {
   });
 
   it("a picked product line: the till, the reprint and the email show the same row", async () => {
-    // two unlinked flavors with no dash: one row only once their beginning is picked
-    const picked = ["Acme Kit 30K"];
+    // two unlinked flavors: one row only once a person put them in a line
+    const products = ["Mango", "Lime"].map((f) => `Acme Kit 30K ${f} 5-CT`);
+    const picked = [{ name: "Acme Kit 30K", products }];
     const kits = ["Mango", "Lime"].map((f, i) => {
       const line = flavor(`k${i}`, `Acme Kit 30K ${f} 5-CT`, 3);
       return { ...line, product: { ...line.product!, parentProductId: null, parent: null } };
     });
     const stored: Record<string, string> = {
       "invoice.productTotalsPlaces": '["receipt"]',
-      "invoice.productLineNames": JSON.stringify(picked),
+      "invoice.productLines": JSON.stringify(picked),
     };
     const prisma = createMockPrisma();
     prisma.systemConfig.findFirst.mockImplementation(async (q: { where: { key: string } }) => ({
@@ -159,12 +160,12 @@ describe("receipt: Total by product (W-2719)", () => {
     }));
     prisma.order.findFirst.mockResolvedValue({ lineItems: kits });
     const { productTotals: rows } = await readReceiptProductTotals(prisma, "o");
-    expect(rows?.map((r) => [r.name, r.headline])).toEqual([["Acme Kit 30K 5CT", "6 pcs"]]);
+    expect(rows?.map((r) => [r.name, r.headline])).toEqual([["Acme Kit 30K", "6 pcs"]]);
     const mailed = renderOrderReceipt(
       orderFixture({ lineItems: kits }),
       [INVOICE],
       [],
-      { ...BRANDING, productTotals: true, productLineNames: picked },
+      { ...BRANDING, productTotals: true, productLines: picked },
       "UTC",
     );
     expect(mailed.model.productTotals).toEqual(rows);
@@ -188,7 +189,8 @@ describe("receipt: Total by product (W-2719)", () => {
         methods: [],
         createdAt: order.createdAt,
       },
-      profile: { productTotalsPlaces: ["receipt"], productLineNames: picked },
+      profile: null,
+      picked,
     });
     expect(reprint.productTotals).toEqual(rows);
   });

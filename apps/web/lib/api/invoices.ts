@@ -17,7 +17,7 @@ import type {
   ToCollectState,
 } from "@routeflow/types";
 import { API_ERROR_CODES } from "@routeflow/types";
-import type { ProductTotalsPlace } from "@routeflow/pricing";
+import type { ProductLine, ProductTotalsPlace } from "@routeflow/pricing";
 import type { InvoiceSendLock, InvoiceSendState } from "@/lib/invoice-send-state";
 import {
   isAlreadyBilledRunError,
@@ -1479,8 +1479,8 @@ export type InvoiceSettings = InvoiceSettingsDto;
 export type InvoiceSettingsUpdate = Partial<InvoiceSettings> & {
   productTotalsOn?: ProductTotalsPlace;
   productTotalsOff?: ProductTotalsPlace;
-  /** W-2719: product lines to add or take off, the rest of the stored list as it stands. */
-  productLinesOn?: string[];
+  /** W-2719: lines with the products to add, and names of products to take off. */
+  productLinesOn?: ProductLine[];
   productLinesOff?: string[];
 };
 

@@ -1,4 +1,3 @@
-import { applyDecorators } from "@nestjs/common";
 import {
   IsOptional,
   IsString,
@@ -9,11 +8,15 @@ import {
   Max,
   MaxLength,
   IsArray,
-  ArrayMaxSize,
-  Length,
+  IsNotEmpty,
+  ValidateNested,
 } from "class-validator";
-import { Transform } from "class-transformer";
-import { PRODUCT_TOTALS_PLACES, type ProductTotalsPlace } from "@routeflow/pricing";
+import { Type } from "class-transformer";
+import {
+  PRODUCT_TOTALS_PLACES,
+  type ProductLine,
+  type ProductTotalsPlace,
+} from "@routeflow/pricing";
 import { INVOICE_FOOTER_TEXT_MAX } from "../../invoices/invoice-layout";
 import { IsFooterTextWithinLimits } from "../../invoices/invoice-footer-text";
 import { IsPaymentTerm } from "../../invoices/payment-terms";
@@ -23,16 +26,16 @@ import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 // customer's) take a preset or a custom "Net N" through IsPaymentTerm (invoices/payment-terms.ts).
 export const VALID_TERMS = ["Due on Receipt", "Net 15", "Net 30", "Net 45", "Net 60"];
 
-/** W-2719: beginnings of names put on or taken off `invoice.productLineNames`; the texts are trimmed. */
-const IsProductLineNames = () =>
-  applyDecorators(
-    IsOptionalNotNull(),
-    Transform(({ value }) =>
-      Array.isArray(value) ? value.map((v) => (typeof v === "string" ? v.trim() : v)) : value,
-    ),
-    ArrayMaxSize(1000),
-    Length(1, 200, { each: true }),
-  );
+/** W-2719: a confirmed product line. The names are kept as they are, any length: a sum compares them whole. */
+class ProductLineDto implements ProductLine {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsArray()
+  @IsString({ each: true })
+  products!: string[];
+}
 
 export class UpdateInvoiceSettingsDto {
   @IsOptional()
@@ -131,10 +134,17 @@ export class UpdateInvoiceSettingsDto {
   @IsIn(PRODUCT_TOTALS_PLACES)
   productTotalsOff?: ProductTotalsPlace;
 
-  @IsProductLineNames()
-  productLinesOn?: string[];
+  /** W-2719: products to add, by line; the rest of the stored list stays. */
+  @IsOptionalNotNull()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ProductLineDto)
+  productLinesOn?: ProductLineDto[];
 
-  @IsProductLineNames()
+  /** W-2719: names of products to take off their line. */
+  @IsOptionalNotNull()
+  @IsArray()
+  @IsString({ each: true })
   productLinesOff?: string[];
 
   // WP-D1: tenant-wide deposit policy. Absent/0 = no tenant deposit default (a

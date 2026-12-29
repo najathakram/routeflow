@@ -81,7 +81,7 @@ describe("readInvoiceLayout (T2)", () => {
     expect(get).not.toHaveBeenCalled();
     expect(layout).toEqual({
       productTotalsPlaces: ["invoices", "orders", "counter"], // W-2719
-      productLineNames: [],
+      productLines: [],
       hideOriginalPrice: false,
       hideBarcodes: true,
       hidePerPiece: false,

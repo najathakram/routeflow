@@ -1,8 +1,8 @@
 import { Logger } from "@nestjs/common";
-import type { FamilyRow } from "@routeflow/pricing";
+import type { FamilyRow, ProductLine } from "@routeflow/pricing";
 import { LINE_NAME_PRODUCT_SELECT } from "../invoices/invoice-line-name";
 import {
-  PRODUCT_LINE_NAMES_KEY,
+  PRODUCT_LINES_KEY,
   PRODUCT_TOTALS_PLACES_KEY,
   parseInvoiceLayout,
 } from "../invoices/invoice-layout";
@@ -36,7 +36,7 @@ export const RECEIPT_TOTALS_LINE_SELECT = {
 /** W-2719: the receipt's rows from the order's lines; a cancelled line is not on the receipt. */
 export function receiptProductTotals(
   lines: ReadonlyArray<PaperLine & { status: string }>,
-  picked?: ReadonlyArray<string>,
+  picked?: ReadonlyArray<ProductLine>,
 ): FamilyRow[] {
   return paperProductTotals(
     lines.filter((l) => l.status !== "CANCELLED"),
@@ -55,20 +55,20 @@ export async function readReceiptProductTotals(
 ): Promise<{ productTotals?: FamilyRow[] }> {
   try {
     const [places, picked] = await Promise.all(
-      [PRODUCT_TOTALS_PLACES_KEY, PRODUCT_LINE_NAMES_KEY].map((key) =>
+      [PRODUCT_TOTALS_PLACES_KEY, PRODUCT_LINES_KEY].map((key) =>
         db.systemConfig.findFirst({ where: { key }, select: { value: true } }),
       ),
     );
     const layout = parseInvoiceLayout({
       [PRODUCT_TOTALS_PLACES_KEY]: places?.value,
-      [PRODUCT_LINE_NAMES_KEY]: picked?.value,
+      [PRODUCT_LINES_KEY]: picked?.value,
     });
     if (!layout.productTotalsPlaces.includes("receipt")) return {};
     const order = await db.order.findFirst({
       where: { id: orderId },
       select: { lineItems: { orderBy: ORDER_LINE_ORDER_BY, select: RECEIPT_TOTALS_LINE_SELECT } },
     });
-    const rows = receiptProductTotals(order?.lineItems ?? [], layout.productLineNames);
+    const rows = receiptProductTotals(order?.lineItems ?? [], layout.productLines);
     return rows.length ? { productTotals: rows } : {};
   } catch (err) {
     logger.warn(`Receipt of order ${orderId} prints without "Total by product": ${String(err)}`);

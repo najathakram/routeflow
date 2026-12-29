@@ -5,10 +5,11 @@ import { EditedTotals, PlaceTotals } from "./ProductTotals";
 // W-2719: whether a place shows "Total by product", and what an edit screen reads to fill it.
 
 let mockSettings: () => Promise<unknown>;
+let mockLines: () => Promise<unknown>;
 let mockProducts: Record<string, unknown> = {};
 const mockGet = jest.fn((url: string) =>
-  url === "/settings"
-    ? mockSettings().then((data) => ({ data }))
+  url.startsWith("/settings")
+    ? (url === "/settings" ? mockSettings() : mockLines()).then((data) => ({ data }))
     : Promise.resolve({ data: mockProducts[url.replace("/products/", "")] }),
 );
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: (url: string) => mockGet(url) } }));
@@ -28,6 +29,7 @@ beforeEach(() => {
   mockGet.mockClear();
   mockProducts = {};
   mockSettings = () => Promise.resolve({});
+  mockLines = () => Promise.resolve({ productLines: [] });
 });
 
 describe("PlaceTotals (W-2719)", () => {
@@ -42,6 +44,18 @@ describe("PlaceTotals (W-2719)", () => {
     await settle();
     await new Promise((r) => setTimeout(r, 20));
     expect(block()).toBeNull();
+    expect(mockGet).not.toHaveBeenCalledWith("/settings/invoice"); // the list is read only to show it
+  });
+
+  it("nothing while the confirmed lines load; families alone if they can't be read", async () => {
+    mockLines = () => new Promise(() => {});
+    const { unmount } = renderWithProviders(<PlaceTotals place="orders" lines={LINES} />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/settings/invoice"));
+    expect(block()).toBeNull();
+    unmount();
+    mockLines = () => Promise.reject(new Error("down"));
+    renderWithProviders(<PlaceTotals place="orders" lines={LINES} />);
+    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod5 pcs"));
   });
 
   it("nothing while the setting loads", () => {

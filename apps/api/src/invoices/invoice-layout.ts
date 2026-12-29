@@ -1,6 +1,7 @@
 import {
-  parseProductLineNames,
+  parseProductLines,
   parseProductTotalsPlaces,
+  type ProductLine,
   type ProductTotalsPlace,
 } from "@routeflow/pricing";
 
@@ -63,15 +64,15 @@ export type AccountBalanceMode = "owed" | "account";
  * (`parseProductTotalsPlaces`: never saved = the three screens; a saved [] = none).
  */
 export const PRODUCT_TOTALS_PLACES_KEY = "invoice.productTotalsPlaces";
-/** W-2719: the beginnings of names the business picked for it (`parseProductLineNames`: never saved = none). */
-export const PRODUCT_LINE_NAMES_KEY = "invoice.productLineNames";
+/** W-2719: the product lines a person confirmed for it (`parseProductLines`: never saved = none). */
+export const PRODUCT_LINES_KEY = "invoice.productLines";
 
 export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean } & {
   accountBalanceMode: AccountBalanceMode;
   /** W-1486: trimmed; "" = nothing printed. */
   footerText: string;
   productTotalsPlaces: ProductTotalsPlace[];
-  productLineNames: string[];
+  productLines: ProductLine[];
 };
 
 export function parseInvoiceLayout(
@@ -92,7 +93,7 @@ export function parseInvoiceLayout(
     showCategorySummary: on("showCategorySummary"),
     accountBalanceMode: raw[ACCOUNT_BALANCE_MODE_KEY] === "account" ? "account" : "owed",
     productTotalsPlaces: parseProductTotalsPlaces(raw[PRODUCT_TOTALS_PLACES_KEY]),
-    productLineNames: parseProductLineNames(raw[PRODUCT_LINE_NAMES_KEY]),
+    productLines: parseProductLines(raw[PRODUCT_LINES_KEY]),
   };
 }
 

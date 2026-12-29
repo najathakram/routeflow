@@ -56,18 +56,6 @@ export function parseProductTotalsPlaces(raw: string | null | undefined): Produc
   return [...DEFAULT_PRODUCT_TOTALS_PLACES];
 }
 
-/** The picked beginnings of names (a JSON list of texts). Never saved or unreadable = none. */
-export function parseProductLineNames(raw: string | null | undefined): string[] {
-  try {
-    const list: unknown = JSON.parse(raw ?? "");
-    if (!Array.isArray(list)) return [];
-    const names = list.map((n) => (typeof n === "string" ? n.trim() : ""));
-    return [...new Set(names.filter(Boolean))];
-  } catch {
-    return [];
-  }
-}
-
 /** A part never breaks ("25 pcs"); a long list of units may wrap between parts (screen and paper). */
 export const wrapBetween = (text: string): string =>
   text

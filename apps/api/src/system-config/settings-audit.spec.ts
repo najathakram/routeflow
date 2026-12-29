@@ -160,6 +160,22 @@ describe("settings-audit (W-1504 PR-5b, R11)", () => {
     }
   });
 
+  it("W-2719: a change to the product lines records what was added and taken off, not the whole list twice", async () => {
+    const of = (name: string, ...products: string[]) => ({ name, products });
+    const before = [of("Acme Kit", "Mint", "Lime"), of("Acme Pod", "Fig")];
+    const after = [of("Acme Kit", "Lime", "Kiwi"), of("Acme Pod", "Fig"), of("Acme Bar", "Mint")];
+    const { tx, create } = fakeTx();
+    await write(tx, "invoice.productLines", JSON.stringify(before), JSON.stringify(after));
+    await write(tx, "invoice.productLines", null, JSON.stringify(before));
+    const [change, first] = create.mock.calls.map((c) => c[0].data.meta);
+    expect(JSON.parse(change.before.value)).toEqual([of("Acme Kit", "Mint")]);
+    expect(JSON.parse(change.after.value)).toEqual([
+      of("Acme Kit", "Kiwi"),
+      of("Acme Bar", "Mint"),
+    ]);
+    expect([first.before, JSON.parse(first.after.value)]).toEqual([null, before]);
+  });
+
   it("R-597 F1: a margin category an admin names with a credential word saves (key is the registry row, the name is item)", async () => {
     for (const category of ["Game Tokens", "Secret Menu", "password reset kits"]) {
       const key = `margin.floor.category.${category}`;

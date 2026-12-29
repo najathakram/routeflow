@@ -7,9 +7,9 @@ jest.mock("@/lib/auth-context", () => ({
   useOptionalAuth: () => ({ user: { role: mockRole } }),
 }));
 let mockPlaces: string[] | undefined;
-let mockLines: string[] | undefined;
-const mockGet = jest.fn(async () => ({
-  data: { productTotalsPlaces: mockPlaces, productLineNames: mockLines },
+let mockLines: Array<{ name: string; products: string[] }> | undefined;
+const mockGet = jest.fn(async (url: string) => ({
+  data: url === "/settings" ? { productTotalsPlaces: mockPlaces } : { productLines: mockLines },
 }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: () => mockGet() } }));
 beforeEach(() => {
@@ -44,35 +44,25 @@ describe("Total by product on a sent invoice", () => {
     expect(block.className).toContain("print:hidden");
   });
 
-  it("two flavors with no parent are one row, by the name before the dash", async () => {
-    const mint = line("ACME POD 30K 5-CT - MINT", null, 10);
-    const mango = line("ACME POD 30K 5-CT - MANGO", null, 15);
-    [mint, mango].forEach((l) => (l.product.name = l.id));
-    const { unmount } = render(<CategorySummary invoice={{ items: [mint, mango] }} />);
-    const block = await screen.findByRole("region", { name: "Total by product" });
-    expect(within(block).getAllByRole("listitem")).toHaveLength(1);
-    expect(block).toHaveTextContent("ACME POD 30K 5-CT25 pcs");
-    unmount();
-    // a product that was not read is unknown, never one of the "Other lines"
-    const unread = { ...line("x", null, 1), product: null };
-    const { container } = render(<CategorySummary invoice={{ items: [mint, mango, unread] }} />);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(container.textContent).toBe("");
-  });
-
-  it("flavors with no dash are one row once their product line is picked", async () => {
-    const items = ["Mango", "Lime"].map((f, i) => line(`Acme Kit 30K ${f} 5-CT`, null, 10 + i));
+  it("loose products are one row once a person confirmed their line, and it says when one is missing", async () => {
+    const items = ["Mango", "Lime", "Kiwi"].map((f, i) =>
+      line(`Acme Kit 30K - ${f}`, null, 10 + i),
+    );
     items.forEach((l) => (l.product.name = l.id));
     const { container, unmount } = render(<CategorySummary invoice={{ items }} />);
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/settings/invoice"));
     await new Promise((r) => setTimeout(r, 20));
     expect(container.textContent).toBe("");
     unmount();
-    mockLines = ["Acme Kit 30K"];
+    mockLines = [
+      { name: "Acme Kit 30K", products: ["Acme Kit 30K - Mango", "acme kit 30k - lime"] },
+    ];
     render(<CategorySummary invoice={{ items }} />);
     const block = await screen.findByRole("region", { name: "Total by product" });
-    expect(within(block).getAllByRole("listitem")).toHaveLength(1);
-    expect(block).toHaveTextContent("Acme Kit 30K 5CT21 pcs");
+    const rows = within(block).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Acme Kit 30K (2 of 3 lines)21 pcs");
+    expect(rows[1]).toHaveTextContent("Acme Kit 30K - Kiwi12 pcs");
   });
 
   it("a row with no total says why under the list; a Qty row needs no reason", async () => {

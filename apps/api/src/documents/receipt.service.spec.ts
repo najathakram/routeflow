@@ -723,13 +723,18 @@ describe("ReceiptService: Total by product (W-2719)", () => {
       }),
       settings: {
         "invoice.productTotalsPlaces": '["receipt"]',
-        "invoice.productLineNames": '["Acme Kit 30K"]',
+        "invoice.productLines": JSON.stringify([
+          {
+            name: "Acme Kit 30K",
+            products: ["Mango", "Lime", "Grape"].map((f) => `Acme Kit 30K ${f} 5-CT`),
+          },
+        ]),
       },
     });
     await send();
-    expect(email.send.mock.calls[0][0].text).toContain("Total by product\nAcme Kit 30K 5CT: 6 pcs");
+    expect(email.send.mock.calls[0][0].text).toContain("Total by product\nAcme Kit 30K: 6 pcs");
     expect(prisma.systemConfig.findMany.mock.calls[0][0].where.key.in).toContain(
-      "invoice.productLineNames",
+      "invoice.productLines",
     );
   });
 

@@ -59,8 +59,6 @@ const flavor = (id: string, over: object) => ({ ...COLA, id, parentProductId: nu
 const linked = { parentProductId: "fam", parent: { name: "Acme Bar" }, unitsPerBox: 10 };
 const cans = { ...linked, packLabel: "Tray", baseUnitLabel: "Can" };
 const FLAVORS = {
-  MINT: flavor("p-mint", { name: "Acme Pod 30K - Mint" }),
-  LIME: flavor("p-lime", { name: "Acme Pod 30K - Lime" }),
   KIWI: flavor("p-kiwi", { name: "Kiwi", ...cans }),
   PLUM: flavor("p-plum", { name: "Plum", ...cans }),
   FIG: flavor("p-fig", { name: "Acme Kit 30K Fig" }),
@@ -187,9 +185,11 @@ beforeEach(() => {
   payloads = {};
   get.mockImplementation((url: string) => {
     if (url === "/settings")
-      return Promise.resolve({
-        data: { taxRate: 0, timezone: "America/New_York", productLineNames: ["Acme Kit 30K"] },
-      });
+      return Promise.resolve({ data: { taxRate: 0, timezone: "America/New_York" } });
+    if (url === "/settings/invoice") {
+      const products = ["Acme Kit 30K Fig", "Acme Kit 30K Pear"];
+      return Promise.resolve({ data: { productLines: [{ name: "Acme Kit 30K", products }] } });
+    }
     if (url === PARKED)
       return Promise.resolve({
         data: { data: [...rows], total: rows.length, page: 1, pageSize: 20 },
@@ -264,8 +264,6 @@ beforeEach(() => {
 const NAME: Record<string, string> = {
   COLA: "Cola",
   WATER: "Water",
-  MINT: "Acme Pod 30K - Mint",
-  LIME: "Acme Pod 30K - Lime",
   KIWI: "Acme Bar - Kiwi",
   PLUM: "Acme Bar - Plum",
   FIG: "Acme Kit 30K Fig",
@@ -656,9 +654,8 @@ describe("Total by product after Resume (W-3561)", () => {
   }
 
   it.each([
-    ["loose flavors", ["MINT", "LIME"], "Acme Pod 30K2 pcs"],
     ["linked flavors with their own words", ["KIWI", "PLUM"], "Acme Bar"],
-    ["flavors of a picked product line", ["FIG", "PEAR"], "Acme Kit 30K2 pcs"],
+    ["products of a confirmed line", ["FIG", "PEAR"], "Acme Kit 30K2 pcs"],
   ])("park and resume keep the rows: %s", async (_case, codes, row) => {
     productsAnswer(found);
     renderScreen();
@@ -674,8 +671,8 @@ describe("Total by product after Resume (W-3561)", () => {
   it("a failed read leaves the list off, and the sale is whole", async () => {
     productsAnswer(() => Promise.reject({ response: { status: 500 } }));
     renderScreen();
-    await scan("MINT");
-    await scan("LIME");
+    await scan("FIG");
+    await scan("PEAR");
     await parkAndResume();
     await waitFor(() => expect(idsRead().length).toBeGreaterThan(0));
     expect(block()).toBeNull();

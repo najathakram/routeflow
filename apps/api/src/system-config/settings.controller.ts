@@ -18,7 +18,7 @@ import {
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import {
-  parseProductLineNames,
+  changeProductLines,
   parseProductTotalsPlaces,
   PRODUCT_TOTALS_PLACES,
   taxPercentPrecisionError,
@@ -63,7 +63,7 @@ import {
   INVOICE_TEXT_KEYS,
   LINE_GROUPING_SEED_KEY,
   readInvoiceLayout,
-  PRODUCT_LINE_NAMES_KEY,
+  PRODUCT_LINES_KEY,
   PRODUCT_TOTALS_PLACES_KEY,
 } from "../invoices/invoice-layout";
 import { readLineGroupingSeed } from "../invoices/invoice-line-grouping";
@@ -178,7 +178,6 @@ export class SettingsController {
       // the invoices' own switch (Settings > Invoices): the live receipt and the reprint follow it like the emailed receipt
       hideOriginalPrice: layout.hideOriginalPrice,
       productTotalsPlaces: layout.productTotalsPlaces, // W-2719: every staff screen reads it here
-      productLineNames: layout.productLineNames,
       invoiceNotes,
       invoiceTerms,
       timezone,
@@ -870,7 +869,7 @@ export class SettingsController {
       showAccountBalance: layout.showAccountBalance,
       accountBalanceMode: layout.accountBalanceMode, // IF-4b
       productTotalsPlaces: layout.productTotalsPlaces, // W-2719
-      productLineNames: layout.productLineNames,
+      productLines: layout.productLines, // only here: every page loads GET /settings, and this list is long
       hideDueTerms: layout.hideDueTerms, // W-1486
       showPaymentInstructions: layout.showPaymentInstructions,
       footerText: layout.footerText,
@@ -922,11 +921,8 @@ export class SettingsController {
     }
     const { productLinesOn: add = [], productLinesOff: drop = [] } = dto;
     if (add.length || drop.length) {
-      const change = (before: string | null) => {
-        const kept = parseProductLineNames(before).filter((name) => !drop.includes(name));
-        return JSON.stringify([...new Set([...kept, ...add])]); // W-2719
-      };
-      await this.svc.set(PRODUCT_LINE_NAMES_KEY, change, "customer");
+      const change = (before: string | null) => changeProductLines(before, add, drop); // W-2719
+      await this.svc.set(PRODUCT_LINES_KEY, change, "customer");
     }
     if (dto.depositDefaultPercent !== undefined) {
       await this.svc.set(

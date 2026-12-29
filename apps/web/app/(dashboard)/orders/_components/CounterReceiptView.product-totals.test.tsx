@@ -53,7 +53,7 @@ describe("CounterReceiptView: Total by product (W-2719)", () => {
     );
   });
 
-  it("a reprint adds two flavors up by their names, and prints no list when a row has no total", () => {
+  it("a reprint adds up a confirmed line, and prints no list when a row has no total or the place is off", () => {
     const flavor = (name: string, qty: number) => ({
       id: name,
       productId: name,
@@ -62,7 +62,9 @@ describe("CounterReceiptView: Total by product (W-2719)", () => {
       unitPrice: 1,
     });
     const pods = [flavor("ACME POD 30K 5-CT - MINT", 10), flavor("ACME POD 30K 5-CT - MANGO", 15)];
-    const reprint = (lineItems: typeof pods) =>
+    const products = pods.map((p) => p.product.name);
+    const line = [{ name: "Acme Pod 30K", products }];
+    const reprint = (lineItems: typeof pods, picked: typeof line | null = line) =>
       receiptModelFromOrder({
         order: { orderNumber: "ORD-1", total: 25, lineItems },
         sale: {
@@ -73,12 +75,12 @@ describe("CounterReceiptView: Total by product (W-2719)", () => {
           methods: [],
           createdAt: "2026-10-07T15:00:00Z",
         },
-        profile: { productTotalsPlaces: ["receipt"] },
+        profile: null,
+        picked,
       });
     render(<CounterReceiptView model={reprint(pods)} />);
-    expect(screen.getByTestId("receipt-product-totals")).toHaveTextContent(
-      "ACME POD 30K 5-CT25 pcs",
-    );
+    expect(screen.getByTestId("receipt-product-totals")).toHaveTextContent("Acme Pod 30K25 pcs");
+    expect(reprint(pods, null).productTotals ?? []).toEqual([]);
     const bare = { ...flavor("ACME BAR", 3), unitsPerBox: 10 };
     expect(reprint([...pods, bare]).productTotals ?? []).toEqual([]);
   });

@@ -1,0 +1,194 @@
+import { summarizeByFamily, type CountableLine, type FamilyRow } from "./line-counts";
+import { productFamily, wrapBetween, type FamilyProduct } from "./product-totals";
+
+/** W-2719: a product line a person confirmed: its name, and the whole names of the products in it. */
+export interface ProductLine {
+  name: string;
+  products: string[];
+}
+
+/** The stored text. Never saved or unreadable = none. */
+export function parseProductLines(raw: string | null | undefined): ProductLine[] {
+  try {
+    const list: unknown = JSON.parse(raw ?? "");
+    if (!Array.isArray(list)) return [];
+    return list.filter(
+      (l): l is ProductLine =>
+        typeof l?.name === "string" &&
+        Array.isArray(l.products) &&
+        l.products.every((p: unknown) => typeof p === "string"),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** The stored text after a change. A product is in one line only; a line with no product left is gone. */
+export function changeProductLines(
+  raw: string | null,
+  add: ReadonlyArray<ProductLine>,
+  drop: ReadonlyArray<string>,
+): string {
+  const moved = new Set([...drop, ...add.flatMap((l) => l.products)].map(same));
+  const lines = new Map<string, string[]>();
+  for (const { name, products } of parseProductLines(raw))
+    lines.set(name, [...(lines.get(name) ?? []), ...products.filter((p) => !moved.has(same(p)))]);
+  for (const { name, products } of add)
+    lines.set(name, [...new Set([...(lines.get(name) ?? []), ...products])]);
+  return JSON.stringify(
+    [...lines].flatMap(([name, products]) => (products.length ? { name, products } : [])),
+  );
+}
+
+/** Only case and spaces may differ from the name a person said yes to. */
+const same = (name: string): string =>
+  name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+const lineByProduct = (picked: ReadonlyArray<ProductLine>): Map<string, string> =>
+  new Map(picked.flatMap((l) => l.products.map((p) => [same(p), l.name] as const)));
+
+/**
+ * W-2719: "Total by product". A product counts under its real family, else in the line a person confirmed it
+ * for (by its whole name), else on its own. No word of a name is read for a sum, only for "8 of 9 lines".
+ */
+export function summarizeByProduct<L extends CountableLine>(
+  lines: ReadonlyArray<L>,
+  read: (line: L) => FamilyProduct | null | undefined,
+  picked: ReadonlyArray<ProductLine>,
+): FamilyRow[] {
+  const lineOf = lineByProduct(picked);
+  const parents = new Set(lines.map((line) => read(line)?.parentProductId));
+  const starts = new Map<string, Set<string>>(); // a row -> what its names say without their flavors
+  const rows = summarizeByFamily(lines, (line) => {
+    const p = read(line);
+    if (p === null) return null;
+    const own = productFamily(p);
+    if (!p || own?.name == null) return undefined; // read without a name: not known, the list hides
+    if (p.parentProductId || parents.has(p.id)) return own;
+    const name = lineOf.get(same(p.name));
+    const row = name === undefined ? own : { key: `line:${same(name)}`, name };
+    const key = splitName(p.name)?.key;
+    if (key) starts.set(row.key, (starts.get(row.key) ?? new Set()).add(key));
+    return row;
+  });
+  const startsOf = (row: FamilyRow) => [...(starts.get(row.key) ?? [])];
+  return rows.map((row) => {
+    if (!row.key.startsWith("line:")) return row;
+    // a product the card would offer for this line: say that the total isn't all of them
+    const isMissing = (r: FamilyRow) =>
+      !r.key.startsWith("line:") && startsOf(r).some((s) => starts.get(row.key)?.has(s));
+    const all = rows.reduce((n, r) => (isMissing(r) ? n + r.lines : n), row.lines);
+    if (all === row.lines) return row;
+    return { ...row, name: `${row.name} ${wrapBetween(`(${row.lines} of ${all} lines)`)}` };
+  });
+}
+
+// The finder. A wrong guess here is an offer a person reads on the card, never a sum.
+
+const BARCODE =
+  /(?<![\p{L}\p{N}])(?:upc(?![\p{L}\p{N}])[\s:#]*(?:[^\p{L}\p{N}]*\d{6,}(?![\p{L}\p{N}]))?|\d{11,14}(?![\p{L}\p{N}]))/giu;
+/** The last dash (or bar) with a space after it: what follows is the flavor. */
+const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
+/** Packs at the very end ("15/Box (10/Case)") are no size to cut at. */
+const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
+const UNIT =
+  /^(?:ct|cnt|count|pk|pack|pc|piece|ml|mg|gm?|gram|kg|oz|lb|in|inch|ft|k|mm|cm|qt|gal|pt|puff|case|box)s?$/;
+/** Sizes, models and kinds of goods: each makes a line of its own. */
+const KEEPS_APART =
+  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
+const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
+
+/** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, and so is "Z-Pop". */
+const wordsOf = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .replace(/(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|ml|mg|gm?|oz|lb)s?(?![\p{L}\p{N}]))/gu, "$1")
+    .replace(/(\d(?:ct|pk|pc))s(?![\p{L}\p{N}])/gu, "$1")
+    .match(/\p{L}-\p{L}{2,}|[\p{L}\p{N}]+(?:[.,'’][\p{L}\p{N}]+)*[+"”]?/gu) ?? [];
+
+/** Where a name's flavor begins: at the last dash, else after the last number with a plain word behind it. */
+function flavorAt(name: string): number {
+  const dash = LAST_DASH.exec(name);
+  if (dash) return dash.index;
+  const parts = name.replace(LAST_PACK, "").split(" ");
+  const isPlain = (w: string) => !hasNumber(w) && !UNIT.test(w) && !KEEPS_APART.test(w);
+  let n = parts.length - 1;
+  while (n > 0 && !wordsOf(parts[n]).some(isPlain)) n--;
+  while (n > 0 && !hasNumber(parts[n - 1])) n--;
+  while (n > 0 && UNIT.test(parts[n].toLowerCase())) n++;
+  return parts.slice(0, n).join(" ").length;
+}
+
+/** "Acme Kit 30K Mint 5-CT" is the line "Acme Kit 30K 5CT" and the flavor "Mint 5-CT". Null = no idea. */
+function splitName(raw: string) {
+  const name = raw
+    .replace(BARCODE, " ")
+    .replace(/\s+/g, " ")
+    .replace(/[\s:-]+$/, "")
+    .trim();
+  const cut = flavorAt(name);
+  const start = name.slice(0, cut);
+  const words = wordsOf(start);
+  if (!words.some((w) => /^\p{L}{2}/u.test(w) && !UNIT.test(w))) return null;
+  const flavor = name.slice(cut).replace(/^\s*[-–—|\uFFFD]?\s+/, "");
+  const more = wordsOf(flavor).filter((w) => hasNumber(w) || KEEPS_APART.test(w));
+  return { key: [...words, ...more].join(" "), name, start, more, flavor };
+}
+
+/** Why a line comes without its tick; `odd`: the flavors that differ from most of the line. */
+export interface ProductLineDoubt {
+  why: "price" | "pack" | "size" | "two";
+  odd: string[];
+}
+
+/**
+ * The lines worth offering, the biggest first: two or more names that are the same without their flavor, at
+ * least one of them in no line yet. `products` are the new ones, `known` that a person confirmed the line before.
+ * `text` is what the card shows: the flavor, or the whole name when its beginning is typed another way.
+ */
+export function findProductLines<
+  P extends FamilyProduct & { pricePerUnit?: unknown; unitsPerBox?: unknown },
+>(catalog: ReadonlyArray<P>, picked: ReadonlyArray<ProductLine>) {
+  const lineOf = lineByProduct(picked);
+  const parents = new Set(catalog.map((p) => p.parentProductId));
+  const groups = new Map<
+    string,
+    { name: string; start: string; all: Array<{ p: P; text: string }> }
+  >();
+  for (const p of catalog) {
+    const split = p.parentProductId || parents.has(p.id) ? null : splitName(p.name);
+    if (!split) continue;
+    const { key, start, more, name } = split;
+    if (!groups.has(key))
+      groups.set(key, {
+        name: [start, ...more.map((w) => w.toUpperCase())].join(" "),
+        start,
+        all: [],
+      });
+    const group = groups.get(key)!;
+    group.all.push({ p, text: (same(start) === same(group.start) && split.flavor) || name });
+  }
+  return [...groups.values()]
+    .flatMap(({ name, all }) => {
+      const fresh = all.filter(({ p }) => !lineOf.has(same(p.name)));
+      if (all.length < 2 || !fresh.length) return [];
+      const known = all.map(({ p }) => lineOf.get(same(p.name))).find((n) => n !== undefined);
+      const oddBy = (of: (p: P) => unknown) => {
+        const counts = new Map<number, number>();
+        const value = (p: P) => Number(of(p) ?? 1);
+        for (const { p } of all) counts.set(value(p), (counts.get(value(p)) ?? 0) + 1);
+        const [usual] = [...counts].sort((a, b) => b[1] - a[1])[0];
+        return fresh.filter(({ p }) => value(p) !== usual).map((f) => f.text);
+      };
+      const doubts: ProductLineDoubt[] = [
+        { why: "price", odd: oddBy((p) => p.pricePerUnit) } as const,
+        { why: "pack", odd: oddBy((p) => p.unitsPerBox) } as const,
+      ].filter((d) => d.odd.length);
+      if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
+      if (!known && all.length < 3) doubts.push({ why: "two", odd: [] });
+      const products = fresh
+        .map(({ p, text }) => ({ name: p.name, text }))
+        .sort((a, b) => a.text.localeCompare(b.text));
+      return [{ name: known ?? name, known: !!known, products, doubts }];
+    })
+    .sort((a, b) => b.products.length - a.products.length);
+}

@@ -153,11 +153,11 @@ export class PackingSlipService {
       : null;
 
     // W-2719: the list is an extra; a failed settings read leaves it off and the slip still prints
-    let totals: { productTotals?: boolean; productLineNames?: string[] } = {};
+    let totals: Parameters<typeof buildSlipPages>[2];
     try {
       const layout = this.systemConfig && (await readInvoiceLayout(this.systemConfig));
       const productTotals = layout?.productTotalsPlaces.includes("packingSlip");
-      totals = { productTotals, productLineNames: layout?.productLineNames };
+      totals = { productTotals, productLines: layout?.productLines };
     } catch (err) {
       this.logger.warn(`Packing slip prints without "Total by product": ${String(err)}`);
     }

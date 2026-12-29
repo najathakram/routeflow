@@ -93,7 +93,7 @@ export function ProductTotalsCard() {
         {PRINTED.map(placeBox)}
       </fieldset>
       <ProductLinesPicker
-        picked={settings.data?.productLineNames ?? []}
+        picked={settings.data?.productLines ?? []}
         saving={saving}
         save={save}
         box={box}

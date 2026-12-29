@@ -306,13 +306,15 @@ describe("PackingSlipService: Total by product setting (W-2719)", () => {
     (svc as unknown as { systemConfig: unknown }).systemConfig = {
       getAll: jest.fn(async () => ({
         "invoice.productTotalsPlaces": '["packingSlip"]',
-        "invoice.productLineNames": '["Acme Kit 30K"]',
+        "invoice.productLines": JSON.stringify([
+          { name: "Acme Kit 30K", products: kits.map((k) => k.product.name) },
+        ]),
       })),
     };
     await svc.generate(["a"]);
     const [page] = (render.mock.calls[0] as any)[0].props.pages;
     expect(page.productTotals.map((r: any) => [r.name, r.headline])).toEqual([
-      ["Acme Kit 30K 5CT", "4 pcs"],
+      ["Acme Kit 30K", "4 pcs"],
     ]);
   });
 

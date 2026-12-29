@@ -98,27 +98,35 @@ describe("SettingsController: productTotalsPlaces", () => {
     await expect(validate({ productTotalsPlaces: ["receipt"] })).resolves.toBeTruthy();
   });
 
-  // The beginnings of names "Total by product" adds up by.
-  const LINES = "invoice.productLineNames";
+  // The product lines a person confirmed: a name, and the whole names of the products in it.
+  const LINES = "invoice.productLines";
+  const kit = (...flavors: string[]) => ({
+    name: "Acme Kit 30K",
+    products: flavors.map((f) => `Acme Kit 30K ${f}`),
+  });
 
-  it("no product line picked, or an unreadable list, is none on both reads", async () => {
-    for (const stored of [{}, { [LINES]: "{" }]) {
+  it("no line confirmed, or an unreadable list, is none; GET /settings never carries the list", async () => {
+    for (const stored of [{}, { [LINES]: "{" }, { [LINES]: JSON.stringify([kit("Mint")]) }]) {
       const { controller } = await build(stored as Record<string, string>);
-      expect((await controller.getSettings()).productLineNames).toEqual([]);
-      expect((await controller.getInvoiceSettings()).productLineNames).toEqual([]);
+      expect(JSON.stringify(await controller.getSettings())).not.toContain("productLines");
+      const { productLines } = await controller.getInvoiceSettings();
+      expect(productLines).toEqual((stored as any)[LINES]?.length > 1 ? [kit("Mint")] : []);
     }
   });
 
-  it("two saves that each add a line keep both, and a removed line is gone", async () => {
+  it("two saves keep each other's products, and a product moves to its new line", async () => {
     const { controller, svc } = await build({});
-    await controller.updateInvoiceSettings({ productLinesOn: ["Acme Kit 30K"] });
+    await controller.updateInvoiceSettings({ productLinesOn: [kit("Mint", "Lime")] });
     expect(svc.set).toHaveBeenCalledWith(LINES, expect.any(Function), "customer");
-    const both = await controller.updateInvoiceSettings({
-      productLinesOn: ["Acme Jar 2g", "Acme Kit 30K"],
+    const both = await controller.updateInvoiceSettings({ productLinesOn: [kit("Kiwi")] });
+    expect(both.productLines).toEqual([kit("Mint", "Lime", "Kiwi")]);
+    const other = { name: "Acme Fresh", products: ["Acme Kit 30K Mint"] };
+    const moved = await controller.updateInvoiceSettings({ productLinesOn: [other] });
+    expect(moved.productLines).toEqual([kit("Lime", "Kiwi"), other]);
+    const off = await controller.updateInvoiceSettings({
+      productLinesOff: ["Acme Kit 30K Mint", "Acme Kit 30K Kiwi", "Acme Tray"],
     });
-    expect(both.productLineNames).toEqual(["Acme Kit 30K", "Acme Jar 2g"]);
-    await controller.updateInvoiceSettings({ productLinesOff: ["Acme Kit 30K", "Acme Pod 5K"] });
-    expect((await controller.getSettings()).productLineNames).toEqual(["Acme Jar 2g"]);
+    expect(off.productLines).toEqual([kit("Lime")]);
     expect((await controller.getSettings()).productTotalsPlaces).toEqual(SCREENS);
   });
 
@@ -128,21 +136,25 @@ describe("SettingsController: productTotalsPlaces", () => {
     expect(svc.set).not.toHaveBeenCalled();
   });
 
-  it.each(["productLinesOn", "productLinesOff"])(
-    "%s takes trimmed texts of 1 to 200 characters, 1,000 at most",
-    async (field) => {
-      const send = (value: unknown) => validate({ [field]: value });
-      for (const bad of [[" "], ["a".repeat(201)], [3], "Acme Kit", null, [null]])
-        await expect(send(bad)).rejects.toThrow();
-      await expect(send(["Acme Kit", ""])).rejects.toThrow();
-      await expect(send(Array.from({ length: 1001 }, (_, i) => `a${i}`))).rejects.toThrow();
-      const live = new ValidationPipe({ whitelist: true, transform: true });
-      const body = { [field]: [` ${"a".repeat(200)} `] };
-      await expect(
-        live.transform(body, { type: "body", metatype: UpdateInvoiceSettingsDto }),
-      ).resolves.toEqual({ [field]: ["a".repeat(200)] });
-    },
-  );
+  it("refuses a wrong shape, and takes any product name as it is", async () => {
+    const bad = [null, "Acme", [3], ["Acme"], [null], [{}], [[]], [{ name: "Acme" }]];
+    const lines = [
+      { name: "", products: ["a"] },
+      { name: "A", products: [3] },
+    ].map((l) => [l]);
+    for (const productLinesOn of [...bad, ...lines])
+      await expect(validate({ productLinesOn })).rejects.toThrow();
+    for (const productLinesOff of [null, "Acme", [3], [null], [{}]])
+      await expect(validate({ productLinesOff })).rejects.toThrow();
+    const live = new ValidationPipe({ whitelist: true, transform: true });
+    const body = {
+      productLinesOn: [{ name: "Acme", products: [` Acme  ${"x".repeat(900)} `] }],
+      productLinesOff: [" Acme "],
+    };
+    await expect(
+      live.transform(body, { type: "body", metatype: UpdateInvoiceSettingsDto }),
+    ).resolves.toEqual(body);
+  });
 
   it("is changed by the people who change the invoice settings (FINANCE)", () => {
     expect(

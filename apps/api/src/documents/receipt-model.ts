@@ -12,6 +12,7 @@ import {
   roundMoney,
   storedTaxRatePercent,
   sumConfirmed,
+  type ProductLine,
 } from "@routeflow/pricing";
 import type { ReceiptLine, ReceiptModel } from "@routeflow/types";
 import {
@@ -143,7 +144,7 @@ export interface ReceiptBranding {
   hideOriginalPrice?: boolean;
   /** W-2719: the business picked the counter receipt for "Total by product" */
   productTotals?: boolean;
-  productLineNames?: ReadonlyArray<string>;
+  productLines?: ReadonlyArray<ProductLine>;
 }
 
 const DEAD_INVOICE_STATUSES: readonly string[] = [InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF];
@@ -354,7 +355,7 @@ export function buildReceiptModel(
   const soldAt = order.counterSale ? order.createdAt : (order.orderDate ?? order.createdAt);
 
   const productTotals = branding.productTotals
-    ? receiptProductTotals(order.lineItems, branding.productLineNames)
+    ? receiptProductTotals(order.lineItems, branding.productLines)
     : [];
 
   return {

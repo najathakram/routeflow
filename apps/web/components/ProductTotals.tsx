@@ -5,6 +5,7 @@ import {
   summarizeByProduct,
   wrapBetween,
   type CountableLine,
+  type ProductLine,
   type ProductTotalsPlace,
 } from "@routeflow/pricing";
 import { apiClient } from "@/lib/api-client";
@@ -28,7 +29,7 @@ export function ProductTotals({
   adding = false,
 }: {
   lines: ReadonlyArray<ProductTotalsLine>;
-  picked: ReadonlyArray<string>;
+  picked: ReadonlyArray<ProductLine>;
   as?: "h3" | "h4";
   /** A line is left out until its product is read: say so. */
   adding?: boolean;
@@ -76,25 +77,32 @@ export function ProductTotals({
 }
 
 /**
- * W-2719: the picked product lines if this business shows the block in a place, else null. Nothing while
- * the setting loads (no flash of a list it turned off); the default if it can't be read. Never for a customer.
+ * W-2719: the confirmed product lines if this business shows the block in a place, else null. Nothing while
+ * the settings load (no flash of a list it turned off); the default if they can't be read. Never for a customer.
  */
-export function useProductTotalsPlace(place: ProductTotalsPlace): string[] | null {
+export function useProductTotalsPlace(place: ProductTotalsPlace): ProductLine[] | null {
   // GET /settings is staff-only: a CUSTOMER never asks (and a refused read would show the default)
   const isCustomer = useOptionalAuth()?.user?.role === "CUSTOMER";
-  const { data, isError } = useQuery<{
-    productTotalsPlaces?: ProductTotalsPlace[];
-    productLineNames?: string[];
-  }>({
+  const { data, isError } = useQuery<{ productTotalsPlaces?: ProductTotalsPlace[] }>({
     enabled: !isCustomer,
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
     staleTime: 60_000,
     retry: false,
   });
-  if (isCustomer || (!data && !isError)) return null;
-  const on = (data?.productTotalsPlaces ?? DEFAULT_PRODUCT_TOTALS_PLACES).includes(place);
-  return on ? (data?.productLineNames ?? []) : null;
+  const on =
+    !isCustomer &&
+    (!!data || isError) &&
+    (data?.productTotalsPlaces ?? DEFAULT_PRODUCT_TOTALS_PLACES).includes(place);
+  // the lines are a long list, so GET /settings, which every page loads, doesn't carry them
+  const lines = useQuery<{ productLines?: ProductLine[] }>({
+    enabled: on,
+    queryKey: ["invoice-settings"],
+    queryFn: () => apiClient.get("/settings/invoice").then((r) => r.data),
+    staleTime: 60_000,
+    retry: false,
+  });
+  return on && (lines.data || lines.isError) ? (lines.data?.productLines ?? []) : null;
 }
 
 /** The block, only where the setting has this place on. */
