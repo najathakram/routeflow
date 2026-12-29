@@ -47,7 +47,7 @@ export interface InvoiceFindOneDeps {
 
 export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?: JwtPayload) {
   const inv = await deps.prisma.forTenant().invoice.findUnique({
-    ...(seesStaffNote(user) && { omit: { staffNote: false } }), // W-3530
+    omit: { staffNote: !seesStaffNote(user) }, // W-3530
     where: { id }, // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
     include: {
       customer: {

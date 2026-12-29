@@ -84,7 +84,7 @@ export async function listInvoices(
 
   const [data, total] = await Promise.all([
     deps.prisma.forTenant().invoice.findMany({
-      ...(seesStaffNote(user) && { omit: { staffNote: false } }), // W-3530
+      omit: { staffNote: !seesStaffNote(user) }, // W-3530
       where,
       include: {
         customer: {
