@@ -15,15 +15,15 @@ export type StoryRow = FoldRow &
 type Answer = { at: number; size: number; pack: number; cost: number; row?: StoryRow };
 /** The rows with `billMadeAt`, for bills that were taken back: no other row is ever matched. */
 export async function withBillDates(
-  db: Pick<Prisma.TransactionClient, "vendorBill">,
+  db: { vendorBill: { findMany(args: Prisma.VendorBillFindManyArgs): Promise<unknown[]> } },
   rows: readonly StoryRow[],
 ): Promise<readonly StoryRow[]> {
   const back = rows.filter((m) => billReversalTargetId(m.notes)).map((m) => m.reference ?? "");
   if (!back.length) return rows;
-  const bills = await db.vendorBill.findMany({
+  const bills = (await db.vendorBill.findMany({
     where: { billNumber: { in: [...new Set(back)] } },
     select: { billNumber: true, createdAt: true },
-  });
+  })) as { billNumber: string; createdAt: Date }[];
   const made = new Map(bills.map((b) => [b.billNumber, b.createdAt]));
   return rows.map((m) => ({ ...m, billMadeAt: made.get(m.reference ?? "") }));
 }
