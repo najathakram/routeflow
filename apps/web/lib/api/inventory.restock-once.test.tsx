@@ -1,7 +1,7 @@
 import * as React from "react";
 import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRecordPurchase } from "./inventory";
+import { useProductCount, useRecordPurchase } from "./inventory";
 
 /** W-3289: one Quick restock window sends one `Idempotency-Key` with every press, so a repeated entry counts once. */
 const post = jest.fn();
@@ -59,5 +59,47 @@ describe("W-3289 useRecordPurchase: one Idempotency-Key per open window", () => 
     const { result } = renderHook(() => useRecordPurchase(), { wrapper });
     await act(async () => void (await result.current.mutateAsync(body).catch(() => undefined)));
     expect(reread.mock.calls.map(([f]) => f?.queryKey)).toEqual([["inventory"], ["products"]]);
+  });
+});
+
+const remove = (quantity: number) => ({
+  mode: "ADJUST",
+  sign: "-",
+  parts: [{ unit: null, quantity }],
+  reason: "DAMAGED",
+});
+
+describe.each<[string, () => any, object, object]>([
+  ["useRecordPurchase", () => useRecordPurchase(), body, { ...body, quantity: 12 }],
+  ["useProductCount", () => useProductCount("p1"), remove(10), remove(12)],
+])("W-3412 %s: the window's key, and the button's for one entry", (_name, useHook, ten, twelve) => {
+  it("one key for every entry of a window; after again() only that entry has the new one; never in the body", async () => {
+    post.mockResolvedValue({ data: {} });
+    const first = renderHook(() => useHook(), { wrapper });
+    const press = (hook: typeof first, entry: object) =>
+      act(async () => void (await hook.result.current.mutateAsync(entry)));
+    for (const entry of [ten, twelve, ten]) await press(first, entry);
+    await press(
+      renderHook(() => useHook(), { wrapper }),
+      ten,
+    );
+    act(() => first.result.current.again(ten, "button-key"));
+    for (const entry of [{ ...ten }, twelve, ten]) await press(first, entry);
+
+    const windowKey = keyOf(0);
+    expect(windowKey).toEqual(expect.any(String));
+    expect([keyOf(1), keyOf(2)]).toEqual([windowKey, windowKey]);
+    expect(keyOf(3)).toEqual(expect.any(String));
+    expect(keyOf(3)).not.toBe(windowKey);
+    expect([4, 5, 6].map(keyOf)).toEqual(["button-key", windowKey, "button-key"]);
+    expect(post.mock.calls.map((c) => c[1])).toStrictEqual([
+      ten,
+      twelve,
+      ten,
+      ten,
+      ten,
+      twelve,
+      ten,
+    ]);
   });
 });

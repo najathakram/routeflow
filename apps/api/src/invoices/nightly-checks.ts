@@ -1,11 +1,13 @@
 /**
  * W-3300: the questions of the nightly check, one business at a time. Each answers record ids, never a name or an amount,
- * and nothing here writes. The finder judges an order against its invoices; the rest ask about totals, pieces and the stock
- * count. STOCK_DRIFT is `DRIFTED_PRODUCTS_SQL` for one business: nightly-checks.db.spec.ts holds the two to the same ids.
+ * and nothing here writes. The finder judges an order against its invoices; the rest ask about totals, pieces, the stock
+ * count and the money. The SQL questions are the ones of `DRIFTED_PRODUCTS_SQL` and scripts/data-integrity-report.mjs for
+ * one business: nightly-checks.db.spec.ts holds each pair to the same ids.
  */
 import { InvoiceStatus, ItemStatus, MovementType, OrderStatus, Prisma } from "@prisma/client";
-import { toPieces, type MismatchCode } from "@routeflow/pricing";
+import { OVERPAID_EPSILON, toPieces, type MismatchCode } from "@routeflow/pricing";
 import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
+import { REVERSED_SUFFIX } from "../customers/advance-balance-write";
 import { SYSTEM_MERGE_REVISION } from "../orders/order-revisions";
 import { needsLivePack, orderStockReference } from "../orders/order-stock";
 import type { RfPrismaClient } from "../prisma/prisma.service";
@@ -19,13 +21,44 @@ const EPS = 0.0005; // quantities are Decimal(10,3)
 
 type Db = Pick<RfPrismaClient, "order" | "stockMovement" | "$queryRaw">;
 
-/** The stock count is not the sum of its movements. */
-const stockDrift = (tenantId: string) => Prisma.sql`
-  SELECT p.id FROM "Product" p LEFT JOIN "StockMovement" m ON m."productId" = p.id
-   WHERE p."tenantId" = ${tenantId} GROUP BY p.id HAVING p."currentStock" <> COALESCE(SUM(m.quantity), 0)`;
+/** What was drawn from each credit memo or advance: live applications (a draft one has drawn too) and refunds paid out. */
+const drawn = (tenantId: string, key: Prisma.Sql) => Prisma.sql`(
+  SELECT d.k, SUM(d.amount) AS used FROM (
+    SELECT ${key} AS k, amount FROM "InvoicePayment" WHERE "tenantId" = ${tenantId} AND status <> 'VOID'
+    UNION ALL
+    SELECT ${key} AS k, amount FROM "CustomerRefund" WHERE "tenantId" = ${tenantId} AND status = 'PAID'
+  ) d WHERE d.k IS NOT NULL GROUP BY d.k)`;
+
+const SQL_QUESTIONS = {
+  STOCK_DRIFT: (t: string) => Prisma.sql`
+    SELECT p.id FROM "Product" p LEFT JOIN "StockMovement" m ON m."productId" = p.id
+     WHERE p."tenantId" = ${t} GROUP BY p.id HAVING p."currentStock" <> COALESCE(SUM(m.quantity), 0)`,
+  PAID_WITH_BALANCE: (t: string) => Prisma.sql`
+    SELECT i.id FROM "Invoice" i LEFT JOIN "InvoicePayment" p ON p."invoiceId" = i.id AND p.status = 'PAID'
+     WHERE i."tenantId" = ${t} AND i.status = 'PAID'
+     GROUP BY i.id HAVING COALESCE(SUM(p.amount), 0) < i.total - 0.01`,
+  // paid more than the total is SENT on purpose (statusFromPayments): nothing is owed
+  UNPAID_WITH_PAYMENTS: (t: string) => Prisma.sql`
+    SELECT i.id FROM "Invoice" i JOIN "InvoicePayment" p ON p."invoiceId" = i.id AND p.status = 'PAID'
+     WHERE i."tenantId" = ${t} AND i.status IN ('SENT', 'VIEWED', 'OVERDUE')
+     GROUP BY i.id HAVING SUM(p.amount) > 0.01 AND SUM(p.amount) <= i.total + ${OVERPAID_EPSILON}`,
+  CREDIT_USE: (t: string) => Prisma.sql`
+    SELECT c.id FROM "CreditNote" c LEFT JOIN ${drawn(t, Prisma.sql`"creditNoteId"`)} u ON u.k = c.id
+     WHERE c."tenantId" = ${t} AND abs(c."amountUsed" - COALESCE(u.used, 0)) > 0.01`,
+  // a reversed advance is emptied without a use: its own mark says so
+  ADVANCE_BALANCE: (t: string) => Prisma.sql`
+    SELECT a.id FROM "AdvancePayment" a LEFT JOIN ${drawn(t, Prisma.sql`"advancePaymentId"`)} u ON u.k = a.id
+     WHERE a."tenantId" = ${t} AND abs(a.balance - (a.amount - COALESCE(u.used, 0))) > 0.01
+       AND NOT (a.balance = 0 AND COALESCE(a.reference, '') LIKE ${`%${REVERSED_SUFFIX}`})`,
+} as const;
 
 export type NightlyCode =
-  MismatchCode | "TOTALS_DIFF" | "TAX_DIFF" | "PIECES_OUT" | "PIECES_OVER" | "STOCK_DRIFT";
+  | MismatchCode
+  | "TOTALS_DIFF"
+  | "TAX_DIFF"
+  | "PIECES_OUT"
+  | "PIECES_OVER"
+  | keyof typeof SQL_QUESTIONS;
 /** `order` is there when the finder named it: its status and its invoices' statuses, for the mail. */
 export type NightlyFinding = { code: NightlyCode; id: string; order?: OutOfStepOrder };
 
@@ -141,10 +174,10 @@ export async function nightlyFindings(db: Db, tenantId: string): Promise<Nightly
         order.reasons.map((code) => ({ code, id: order.orderId, order })),
       ),
     () => askOrders(db, tenantId),
-    async () => {
-      const rows = await db.$queryRaw<Array<{ id: string }>>(stockDrift(tenantId));
-      return rows.map(({ id }) => ({ code: "STOCK_DRIFT", id }));
-    },
+    ...Object.entries(SQL_QUESTIONS).map(([code, sql]) => async () => {
+      const rows = await db.$queryRaw<Array<{ id: string }>>(sql(tenantId));
+      return rows.map(({ id }) => ({ code: code as NightlyCode, id }));
+    }),
   ];
   const out: NightlyFinding[] = [];
   for (const ask of questions) {

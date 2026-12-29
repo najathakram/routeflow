@@ -25,7 +25,18 @@ export type ProductCountRequest = (
   effectiveDate?: string;
 };
 
-export interface ProductCountResult {
+/** Beside the first answer, when the same entry is sent again under its `Idempotency-Key` and changes nothing. */
+export interface StockRepeat {
+  replayed?: true;
+  /** The stock at this answer; `stockAfter` is the first one's. */
+  stockNow?: number;
+  savedAt?: string;
+  /** W-3351: the product's corrections and counts since then, in pieces, and the last one's time; absent = none. */
+  correctedSince?: number;
+  correctedAt?: string;
+}
+
+export interface ProductCountResult extends StockRepeat {
   productId: string;
   mode: "SET" | "ADJUST";
   /** The signed change in pieces actually written (0 when a SET matched the stock). */
@@ -34,10 +45,6 @@ export interface ProductCountResult {
   stockAfter: number;
   /** Null when nothing was written (a SET equal to the current stock). */
   movementId: string | null;
-  /** Set when this is the first answer to an entry already saved under the same `Idempotency-Key`. */
-  replayed?: true;
-  /** With `replayed`: the stock at this answer; `stockAfter` is the first one's. */
-  stockNow?: number;
 }
 
 /** OTHER needs a note of this length (SA-804(3)). */

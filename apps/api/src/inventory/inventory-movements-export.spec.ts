@@ -4,7 +4,10 @@ import { Reflector } from "@nestjs/core";
 import { UserRole } from "@prisma/client";
 import { ROLES_KEY } from "../auth/decorators/roles.decorator";
 import { CSV_BOM } from "../common/csv";
+import { buildGlobalValidationPipe } from "../common/global-validation-pipe";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { ExportMovementsDto } from "./dto/export-movements.dto";
+import { ListMovementsDto } from "./dto/list-movements.dto";
 import { InventoryController } from "./inventory.controller";
 import { InventoryService } from "./inventory.service";
 import {
@@ -231,6 +234,34 @@ describe("movements export.csv", () => {
       "typed-4",
     ]);
     expect(await listed("America/Chicago", { to: "2026-09-02" })).toEqual(["evening-2", "typed-2"]);
+  });
+
+  it("W-3464: one count's rows, older than 500 others, come whole in the list and in the export", async () => {
+    const movements = [
+      ...Array.from({ length: 500 }, (_, i) => mv({ id: `new-${i}` })),
+      ...[1, 2, 3].map((d) =>
+        mv({ id: `c${d}`, reference: "STOCK_COUNT-1", effectiveAt: t(`2026-08-0${d}T10:00:00Z`) }),
+      ),
+      mv({ id: "other-tenant", tenantId: TENANT_B, reference: "STOCK_COUNT-1" }),
+    ];
+    const { exporter, prisma } = build({ movements });
+    const query = { reference: "STOCK_COUNT-1" };
+    const list = await new InventoryService(prisma, {} as any).listMovements(query as any);
+    expect(list.data.map((m: any) => m.id)).toEqual(["c3", "c2", "c1"]);
+    expect(list.meta.total).toBe(3);
+    expect(ids((await run(exporter, query)).out)).toEqual(
+      list.data.map((m: any) => m.effectiveAt.toISOString()),
+    );
+  });
+
+  it("W-3464: the list and the export accept a reference as one text, and refuse a list of them", async () => {
+    const pipe = buildGlobalValidationPipe();
+    for (const metatype of [ListMovementsDto, ExportMovementsDto]) {
+      const read = (reference: unknown) =>
+        pipe.transform({ reference }, { type: "query", metatype });
+      await expect(read("STOCK_COUNT-1")).resolves.toMatchObject({ reference: "STOCK_COUNT-1" });
+      await expect(read(["a", "b"])).rejects.toBeInstanceOf(BadRequestException);
+    }
   });
 
   it("buildMovementsWhere: productId/type, from..to on effectiveAt with the end day whole, for a typed day and for a time", () => {

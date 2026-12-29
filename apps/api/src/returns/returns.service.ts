@@ -32,7 +32,7 @@ import {
 } from "../invoices/invoice-line-name";
 import { numberYear } from "../common/number-year";
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
-import { MovementType, Prisma } from "@prisma/client";
+import { MovementType, Prisma, type ReturnStatus } from "@prisma/client";
 import { lockProductsForStock } from "../common/product-locks";
 import { applyStockMovements } from "../inventory/stock-movements";
 import type { UnbilledReturnItem } from "@routeflow/types";
@@ -60,6 +60,9 @@ import {
 } from "../credit-notes/line-credit-headroom";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isLockUnavailableError } from "../common/db-locks";
+import { tenantTodayDay } from "../common/calendar-date";
+import { fmtPdfDate } from "../common/pdf-date";
+import { resolveZone } from "../common/tenant-time-zone";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import {
   INLINE_REFUND_AUDIT_ACTION,
@@ -939,31 +942,31 @@ export class ReturnsService {
     return { data: enriched, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
-  async approve(id: string) {
-    const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
+  /** W-3465: one step of a RETURN, written only while it still has the status the step starts from, as in `receive`. */
+  private async claimStep(id: string, from: ReturnStatus, to: ReturnStatus, refusal: string) {
+    const db = this.prisma.forTenant();
+    const ret = await db.return.findUnique({ where: { id } });
     if (!ret) throw new NotFoundException("Return not found");
     if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
-    if (ret.status !== "PENDING")
-      throw new BadRequestException("Only PENDING returns can be approved");
-    return this.prisma.forTenant().return.update({ where: { id }, data: { status: "APPROVED" } });
+    const claimed = await db.return.updateMany({
+      where: { id, status: from },
+      data: { status: to },
+    });
+    if (claimed.count === 0) throw new BadRequestException(refusal);
+    return db.return.findUnique({ where: { id } });
+  }
+
+  async approve(id: string) {
+    return this.claimStep(id, "PENDING", "APPROVED", "Only PENDING returns can be approved");
   }
 
   async reject(id: string) {
-    const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
-    if (!ret) throw new NotFoundException("Return not found");
-    if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
-    if (ret.status !== "PENDING")
-      throw new BadRequestException("Only PENDING returns can be rejected");
-    return this.prisma.forTenant().return.update({ where: { id }, data: { status: "REJECTED" } });
+    return this.claimStep(id, "PENDING", "REJECTED", "Only PENDING returns can be rejected");
   }
 
   async markInTransit(id: string) {
-    const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
-    if (!ret) throw new NotFoundException("Return not found");
-    if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
-    if (ret.status !== "APPROVED")
-      throw new BadRequestException("Only APPROVED returns can be marked in transit");
-    return this.prisma.forTenant().return.update({ where: { id }, data: { status: "IN_TRANSIT" } });
+    const refusal = "Only APPROVED returns can be marked in transit";
+    return this.claimStep(id, "APPROVED", "IN_TRANSIT", refusal);
   }
 
   /** B1531b: `GET /returns/returnable?orderId=`, the products with no live line and what may still come back of each. */
@@ -2275,6 +2278,19 @@ export class ReturnsService {
           code: API_ERROR_CODES.RETURN_HAS_CREDIT_USE_UNDO,
           message: "This return has a credit memo, so it can't be cancelled. Nothing was changed.",
         });
+      }
+
+      // W-3447: once the office has received the goods they are on its shelf, so a customer's press moves nothing and
+      // cancels nothing: it is kept once in the return's notes, and the office credits or cancels the return.
+      if (user.role === "CUSTOMER" && ["RECEIVED", "PROCESSED"].includes(fresh.status)) {
+        const asked = "The customer asked to cancel this return on ";
+        if (!fresh.notes?.includes(asked)) {
+          const { zone } = await resolveZone(tx, { tenantId: this.prisma.getTenantId() ?? "" });
+          const line = `${asked}${fmtPdfDate(tenantTodayDay(zone))}.`;
+          const notes = fresh.notes ? `${fresh.notes}\n${line}` : line;
+          await tx.return.update({ where: { id }, data: { notes } });
+        }
+        return { ...(await tx.return.findUnique({ where: { id } })), amendedPeriod: null };
       }
 
       // Concurrency guard: claim the →CANCELLED transition atomically so two

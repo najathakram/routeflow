@@ -36,6 +36,8 @@ import { describeDb } from "../../common/testing/db-spec";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
+import { STOCK_MARK } from "../../inventory/stock-mark";
+import { applyStockMovements } from "../../inventory/stock-movements";
 import { creditByLineOf } from "../invoice-edit-policy";
 import { readInvoiceRevisions } from "../invoice-revisions";
 import { recorderOf, SYSTEM_RECORDER } from "../payment-row-writer";
@@ -484,6 +486,40 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect((revised[0].meta as any).stock).toEqual([{ productId: s.pA.id, pieces: -2 }]);
     await expectParity(s);
   }, 90_000);
+
+  // The saves that write such rows come with the design's step 2b; here the stock step of the save writes them instead.
+  it.each([
+    ["only a pair that cancels out", 0, []],
+    ["a pair, and 2 pieces that really go out", -2, [-2]],
+  ])(
+    "W-3429: %s: preview, invoice.revised and stock say the same",
+    async (_name, real, said) => {
+      const s = await seed();
+      const reference = orderStockReference(s.order.id);
+      jest.spyOn(h.orders as any, "settleStockForEdit").mockImplementation(async (tx: any) => {
+        const row = (type: string, quantity: number, notes: string | null = null) => ({
+          productId: s.pA.id,
+          type,
+          quantity,
+          average: "keep",
+          reference,
+          notes,
+        });
+        await applyStockMovements(tx, s.tenantId, [
+          row("SALE", -3, `${STOCK_MARK}a count didn't find these 3`),
+          row("ADJUSTMENT", 3, `${STOCK_MARK}a count didn't find these 3`),
+          ...(real ? [row("SALE", real)] : []),
+        ] as never);
+      });
+      const items = await linesOf(s, { [s.pA.id]: { qty: 12 } });
+      const stock = said.map((pieces) => ({ productId: s.pA.id, pieces }));
+      expect((await previewOf(s, { items })).saleEdit?.byAnswer.CAME_BACK.stock).toEqual(stock); // wrong: 3 more out
+      await patch(s, { items, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+      expect(((await revisedRows(s))[0].meta as any).stock).toEqual(stock);
+      expect(await onHand(s.pA.id)).toBe(90 + real);
+    },
+    90_000,
+  );
 
   it("E5 not shipped, 10 to 8: one +2 row, on-hand start - 8, the invoice restated in place (still SENT)", async () => {
     const s = await seed({ shipped: false });

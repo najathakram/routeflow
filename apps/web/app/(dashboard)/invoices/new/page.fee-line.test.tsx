@@ -255,6 +255,9 @@ describe("W-2606: Add a charge on the sale form", () => {
     await user.click(screen.getByTitle("Remove item"));
     expect(screen.queryByLabelText("Charge name")).toBeNull();
     expect(screen.getByPlaceholderText(/description \/ product/i)).toBeInTheDocument();
+    act(() => button("Undo").click()); // W-3425: in place of the blank row
+    expect(screen.getByLabelText("Charge name")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/description \/ product/i)).toBeNull();
   });
 
   it("a typed line with no product is still refused", async () => {

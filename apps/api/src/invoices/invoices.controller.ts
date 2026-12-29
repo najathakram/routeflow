@@ -306,7 +306,8 @@ export class InvoicesController {
   @Post(":id/send-email")
   sendEmail(
     @Param("id") id: string,
-    @Body() body: { email?: string; variant?: string; ccRemove?: string[] },
+    @Body()
+    body: { email?: string; variant?: string; ccRemove?: string[]; expectedUpdatedAt?: string },
     @CurrentUser() user: JwtPayload,
   ) {
     const variant =
@@ -316,6 +317,7 @@ export class InvoicesController {
     return this.invoicesService.sendEmail(id, body?.email, variant, user?.sub ?? null, {
       copyActorId,
       principal: user,
+      expectedUpdatedAt: body?.expectedUpdatedAt,
       // IF-8b: staff pressed Send; the send dialog may have removed CC addresses for this one send
       staffCc: {
         remove: Array.isArray(body?.ccRemove)

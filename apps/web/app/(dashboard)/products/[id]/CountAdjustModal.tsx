@@ -8,6 +8,7 @@ import {
   type AdjustmentReason,
 } from "@routeflow/types";
 import { useProductCount } from "@/lib/api/inventory";
+import { AgainButton, change, savedAlready, useRepeat } from "@/components/SavedAlready";
 import { useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
 import {
   belowZeroWarning,
@@ -15,6 +16,7 @@ import {
   countUnitOptions,
   noteHint,
   previewLines,
+  resultingStock,
   reasonHint,
   rowProblem,
   stockWithWord,
@@ -117,11 +119,11 @@ export function CountAdjustModal({
   // The request whose answer was lost, until another one is sent.
   const [lost, setLost] = React.useState<string | null>(null);
   const errorRef = React.useRef<HTMLParagraphElement>(null);
-  // The answer that this adjustment was saved before. A Set has no key, so it never gets one.
-  const repeat = form.mode === "ADJUST" && count.data?.replayed ? count.data : null;
-  const stockNow = repeat?.stockNow ?? product.currentStock;
+  const body = buildCountRequest(form, options);
+  const { same, repeat } = useRepeat(count.data, count.variables, body); // a Set has no key: never
+  const stockNow = (form.mode === "ADJUST" ? count.data?.stockNow : null) ?? product.currentStock;
   const notice = repeat
-    ? `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(repeat.stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, close this window, open it again and enter it once more. Otherwise, just close it.`
+    ? `${savedAlready(repeat, [`adjustment of ${change.format(repeat.deltaPieces)}`, "changed"], (n) => stockWithWord(n, options))} If someone undid it by mistake or counted without it, or if this is a second one, make it again. Otherwise, close this window.`
     : serverError;
   // The body scrolls under the pinned footer on a short screen: bring a refusal into view.
   React.useEffect(() => {
@@ -138,7 +140,7 @@ export function CountAdjustModal({
 
   const problem = validateCount(form, options);
   // the stock may already hold that entry: previewing it again would count it twice
-  const unsure = lost !== null && lost === JSON.stringify(buildCountRequest(form, options));
+  const unsure = lost !== null && lost === JSON.stringify(body);
   const lines = unsure ? [] : previewLines(form, options, stockNow);
   const belowZero = unsure ? null : belowZeroWarning(form, options, stockNow);
   const typed = Object.values(form.quantities).some((t) => t.trim() !== "");
@@ -148,8 +150,11 @@ export function CountAdjustModal({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (problem || count.isPending) return;
+    save();
+  };
+  const save = (againKey?: string) => {
+    if (againKey) count.again(body, againKey);
     setServerError(null);
-    const body = buildCountRequest(form, options);
     const text = JSON.stringify(body);
     if (text !== lost) setLost(null);
     count.mutate(body, {
@@ -372,6 +377,12 @@ export function CountAdjustModal({
             className="rounded bg-red-50 px-3 py-2 text-sm text-red-700"
           >
             {notice}
+            {repeat && same && (
+              <AgainButton
+                label={`${form.sign === "-" ? "Remove" : "Add"} again: ${stockWithWord(Math.abs(resultingStock(form, options, 0) ?? 0), options)}`}
+                onPress={save}
+              />
+            )}
           </p>
         )}
       </form>

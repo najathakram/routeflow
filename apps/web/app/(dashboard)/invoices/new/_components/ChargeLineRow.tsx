@@ -29,7 +29,7 @@ export function ChargeLineRow({
   /** The line total as money text. */
   total: string;
   onChange: (patch: Partial<LineItemState>) => void;
-  onRemove: () => void;
+  onRemove: (e: React.MouseEvent) => void;
 }) {
   const issue = saleLineIssue(item);
   return (

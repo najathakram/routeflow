@@ -257,7 +257,7 @@ import {
 import { assertRaiseKeyCurrent, lockRaiseCredit } from "./invoice-raise-lock"; // W-2009
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
-import { assertNotFeeInvoice } from "./nsf-fee-invoice";
+import { assertNotFeeInvoice, feeLinePriceLocked } from "./nsf-fee-invoice";
 import {
   orderInvoiceDue,
   orderInvoiceText,
@@ -3120,8 +3120,7 @@ export class InvoicesService {
 
   private async deliverEmail(...args: SendEmailArgs) {
     const [id, overrideEmail, variant, actorId = null, opts] = args;
-    // The cheap pre-read: only what the fast guards and the recipient check need. The document itself is built from the
-    // snapshot below (SA-860), never from this row.
+    // The cheap pre-read, for the fast guards and the recipient only: the document is built from the snapshot below (SA-860).
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
       select: {
@@ -3151,13 +3150,8 @@ export class InvoicesService {
     }
 
     // SA-860: ONE snapshot (taken after the real send-time credits, in a rolled-back dry run on the issuing path) feeds the PDF, the payload and the fingerprint. It replaces the SA-404a pre-check (VOID => 400, no email) and SA-857's A/B bracket.
-    const { snapshot } = await readSendSnapshot(
-      this.prisma,
-      this.creditNotes,
-      id,
-      inv.orderId,
-      this.featureConfig,
-    );
+    const send = [inv.orderId, this.featureConfig, opts?.expectedUpdatedAt] as const;
+    const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, ...send);
     const { stage, fingerprint } = await fingerprintOfSnapshot(
       this.featureConfig,
       this.prisma.getTenantId(),
@@ -4038,12 +4032,10 @@ export class InvoicesService {
       unitAware.assertNoUnitAwareLines(invoice.items, "re-priced across invoices");
     }
     // #2392 (d) / SA-478: the NSF bounce-fee line is a system charge, never re-priced by hand.
-    const nsfIds = new Set(invoice.items.filter((li) => isNsfLine(li)).map((li) => li.id));
-    if (dto.items.some((i) => nsfIds.has(i.itemId))) {
-      throw new BadRequestException(
-        "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
-      );
-    }
+    const fee = invoice.items.find(
+      (li) => isNsfLine(li) && dto.items.some((i) => i.itemId === li.id),
+    );
+    if (fee) throw new BadRequestException(feeLinePriceLocked(fee));
 
     // F03/R3: category (excise) tax follows the customer's exemption exactly like
     // the regular sales tax — foldCategoryTax zeroes every line's snapshot at creation

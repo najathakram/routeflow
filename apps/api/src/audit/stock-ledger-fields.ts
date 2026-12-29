@@ -1,3 +1,5 @@
+import { isMarkedNote } from "../inventory/stock-mark";
+
 /**
  * W-1504 PR2: the one rule for how a stock movement reads as a trail entry. The History ledger line
  * (`audit-history-query.ts` `movementLine`) and the `stock.adjusted` audit row (`inventory/stock-audit.ts`) both take
@@ -14,6 +16,7 @@ export function stockLedgerFields(m: {
   stockAfter: Num;
   reason: string | null;
   reasonNote: string | null;
+  notes?: string | null;
 }): {
   before: { stock: number } | null;
   after: { stock: number } | null;
@@ -25,7 +28,9 @@ export function stockLedgerFields(m: {
   return {
     before: beforeQty == null ? null : { stock: beforeQty },
     after: afterQty == null ? null : { stock: afterQty },
-    // The reason and its note joined as the ledger line shows them.
-    reason: [m.reason, m.reasonNote?.trim()].filter((s) => !!s).join(": ") || null,
+    // The reason and its note joined as the ledger line shows them; a marked row has none, its note says why (W-3429).
+    reason:
+      [m.reason, m.reasonNote?.trim()].filter((s) => !!s).join(": ") ||
+      (isMarkedNote(m.notes) ? m.notes : null),
   };
 }

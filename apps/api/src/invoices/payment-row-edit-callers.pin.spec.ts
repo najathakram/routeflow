@@ -34,6 +34,13 @@ export const ROW_EDIT_CALLERS: readonly {
     klass:
       "the order cut: each PAID row the cut needs is lowered, what it gave up kept as its own sourced advance, same transaction",
   },
+  {
+    id: "returns/cash-on-older-invoice.ts#payFromOlderInvoiceInTx",
+    door: "lowerPaymentAmountInTx",
+    calls: 1,
+    klass:
+      "W-3361: the older invoice pays the one that bills paid-out credit: each PAID row that gives is lowered, the part kept as its own sourced advance, same transaction",
+  },
 ];
 
 const fnOf = (node: ts.Node): string => {

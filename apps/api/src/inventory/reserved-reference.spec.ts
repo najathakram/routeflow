@@ -126,11 +126,12 @@ describe("B640 reserved stock references", () => {
       expect(unguarded("  referenceNo?: string;\n")).toBe(0);
     });
 
-    it("no inventory DTO declares an unguarded `reference: string`", () => {
+    it("no inventory DTO that writes declares an unguarded `reference: string`", () => {
       const offenders = readdirSync(DTO_DIR)
         .filter((f) => /\.dto\.ts$/.test(f))
         .filter((f) => unguarded(readFileSync(join(DTO_DIR, f), "utf8")) > 0);
-      expect(offenders).toEqual([]);
+      // W-3464: a query filter, never stored; it must accept a reserved reference to find a count's rows.
+      expect(offenders).toEqual(["list-movements.dto.ts"]);
     });
 
     it("the two known reference fields are found by the scan", () => {

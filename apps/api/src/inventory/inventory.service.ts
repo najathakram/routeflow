@@ -33,7 +33,7 @@ import {
   parentInvalid,
   PRODUCT_PARENT_REASONS,
 } from "../products/product-parent";
-import type { ProductCountResult, PurchaseOrderReceipt } from "@routeflow/types";
+import type { ProductCountResult, PurchaseOrderReceipt, StockRepeat } from "@routeflow/types";
 import * as crypto from "crypto";
 import {
   AdjustmentReason,
@@ -90,6 +90,7 @@ import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
 import { writeStockAdjusted, writeStockCounted } from "./stock-audit";
+import { NOT_MARKED } from "./stock-mark";
 import { auditIdentity } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
@@ -438,6 +439,23 @@ export class InventoryService {
     };
   }
 
+  /** W-3351: what a repeat is told, read after the key lock (a first press that was still running is in it). */
+  private async repeat(tx: Prisma.TransactionClient, productId: string, firstId: string | null) {
+    const { currentStock } = await tx.product.findUniqueOrThrow({ where: { id: productId } });
+    const first = firstId && (await tx.stockMovement.findUnique({ where: { id: firstId } }));
+    const told = { replayed: true as const, stockNow: Number(currentStock) };
+    if (!first) return told;
+    const since = { createdAt: { gte: first.createdAt }, id: { not: first.id } };
+    const { _sum, _max } = await tx.stockMovement.aggregate({
+      where: { productId, type: MovementType.ADJUSTMENT, ...since, ...NOT_MARKED },
+      _sum: { quantity: true },
+      _max: { createdAt: true },
+    });
+    const correctedAt = _max.createdAt?.toISOString();
+    const corrected = correctedAt && { correctedAt, correctedSince: Number(_sum.quantity) };
+    return { ...told, savedAt: first.createdAt.toISOString(), ...corrected };
+  }
+
   async recordPurchase(dto: RecordPurchaseDto, performedById: string, idempotencyKey?: string) {
     assertStockReferenceFree(dto.reference); // B640
     const product = await this.prisma
@@ -491,7 +509,7 @@ export class InventoryService {
     // The whole tx re-runs on a 40P01 / 40001 / P2034 (nothing is captured across attempts); the
     // alert fires after the commit.
     const result = await retryStockTx("inventory.recordPurchase", () =>
-      this.stockTx(async (tx): Promise<SavedPurchase & { replayed?: true; stockNow?: number }> => {
+      this.stockTx(async (tx): Promise<SavedPurchase & StockRepeat> => {
         if (key && this.idempotency) {
           // SA-767 R6: the key lock is this tx's first lock, so its wait is bounded first
           await setStockLockTimeout(tx);
@@ -505,14 +523,7 @@ export class InventoryService {
             "stock.purchase",
             tx,
           );
-          if (hit) {
-            // Read after the key lock: a first press that was still running is in this figure.
-            const { currentStock } = await tx.product.findUniqueOrThrow({
-              where: { id: dto.productId },
-              select: { currentStock: true },
-            });
-            return { ...hit, replayed: true, stockNow: Number(currentStock) };
-          }
+          if (hit) return { ...hit, ...(await this.repeat(tx, dto.productId, hit.id)) };
         }
         // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped. After the key
         // read, so a repeat whose month was filed since still gets its first answer.
@@ -573,15 +584,10 @@ export class InventoryService {
 
         // A backdated purchase can change the average every later row implies. Later snapshots stay
         // as written (SA-136 §4); the replay appends one dated COST_BASIS correction if needed.
-        const newer = await tx.stockMovement.count({
-          where: { productId: dto.productId, effectiveAt: { gt: effectiveDate } },
+        await this.replayAfterBackdated(tx, dto.productId, effectiveDate, {
+          trigger: `PURCHASE:${movement.id}`,
+          performedById,
         });
-        if (newer > 0) {
-          await this.recomputeProductInTx(tx, dto.productId, {
-            trigger: `PURCHASE:${movement.id}`,
-            performedById,
-          });
-        }
 
         const saved = { ...movement, sizeChanged };
         if (key && this.idempotency) {
@@ -593,6 +599,25 @@ export class InventoryService {
 
     if (!result.replayed) this.fireStockAlerts([dto.productId]);
     return result;
+  }
+
+  /**
+   * An entry with a past date: the average is worked out again when a later row exists. A gap in the ledger refuses the
+   * entry, but not when only marked rows are later (W-3429): the person made none of them.
+   */
+  private async replayAfterBackdated(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    effectiveDate: Date,
+    opts: { trigger: string; performedById: string },
+  ): Promise<void> {
+    const later = { productId, effectiveAt: { gt: effectiveDate } };
+    if ((await tx.stockMovement.count({ where: later })) === 0) return;
+    const ordinary = await tx.stockMovement.count({ where: { ...later, ...NOT_MARKED } });
+    await this.recomputeProductInTx(tx, productId, {
+      ...opts,
+      ...(ordinary === 0 ? { throwOnGap: false } : {}),
+    });
   }
 
   /**
@@ -702,15 +727,10 @@ export class InventoryService {
         }
 
         // Backdated adjustment: the replay appends a dated correction if the average moved (§4)
-        const newer = await tx.stockMovement.count({
-          where: { productId: dto.productId, effectiveAt: { gt: effectiveDate } },
+        await this.replayAfterBackdated(tx, dto.productId, effectiveDate, {
+          trigger: `ADJUSTMENT:${movement.id}`,
+          performedById,
         });
-        if (newer > 0) {
-          await this.recomputeProductInTx(tx, dto.productId, {
-            trigger: `ADJUSTMENT:${movement.id}`,
-            performedById,
-          });
-        }
 
         if (key && this.idempotency) {
           // the same tx as the movement: the row and its key commit or roll back together (R1)
@@ -789,14 +809,7 @@ export class InventoryService {
             "stock.count",
             tx,
           );
-          if (hit) {
-            // Read after the key lock: a first press that was still running is in this figure.
-            const { currentStock } = await tx.product.findUniqueOrThrow({
-              where: { id: productId },
-              select: { currentStock: true },
-            });
-            return { ...hit, replayed: true, stockNow: Number(currentStock) };
-          }
+          if (hit) return { ...hit, ...(await this.repeat(tx, productId, hit.movementId)) };
         }
         const effectiveDate = earlyDate ?? (await dated(tx));
         // SA-828a (the SA-826 order): the tenant-units SHARED lock FIRST, then the ladder on the tx,
@@ -843,15 +856,10 @@ export class InventoryService {
 
         // Backdated count: replay the product's average from that date (same rule as recordAdjustment)
         if (line) {
-          const newer = await tx.stockMovement.count({
-            where: { productId, effectiveAt: { gt: effectiveDate } },
+          await this.replayAfterBackdated(tx, productId, effectiveDate, {
+            trigger: `PRODUCT_COUNT:${line.movementId}`,
+            performedById,
           });
-          if (newer > 0) {
-            await this.recomputeProductInTx(tx, productId, {
-              trigger: `PRODUCT_COUNT:${line.movementId}`,
-              performedById,
-            });
-          }
         }
 
         const saved = {

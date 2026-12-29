@@ -95,6 +95,8 @@ export interface ReceivableRow {
   /** The deposit is past its due day and not yet covered by confirmed payments. Only an OWED row's can be (a DRAFT was never sent). */
   depositOverdue: boolean;
   expectedPaymentMethod: string | null;
+  /** W-3459: the version these figures are of; today's body only, a past day never depends on it. */
+  updatedAt: Date | null;
 }
 
 interface SqlRow {
@@ -112,6 +114,7 @@ interface SqlRow {
   depositPercent: string | null;
   depositDueDate: Date | null;
   expectedPaymentMethod: string | null;
+  updatedAt?: Date;
 }
 
 const OWED_STATUSES: readonly string[] = OPEN_INVOICE_STATUSES;
@@ -133,7 +136,7 @@ export function receivablesSql(
       "i"."total"::text AS "total", (${confirmedPaidSql("i")})::text AS "confirmedPaid",
       "i"."dueDate" AS "dueDate", "i"."issueDate" AS "issueDate", "i"."sentAt" AS "sentAt",
       "i"."depositPercent"::text AS "depositPercent", "i"."depositDueDate" AS "depositDueDate",
-      "i"."expectedPaymentMethod"::text AS "expectedPaymentMethod"
+      "i"."expectedPaymentMethod"::text AS "expectedPaymentMethod", "i"."updatedAt" AS "updatedAt"
     FROM "Invoice" "i"
     LEFT JOIN "Order" "o" ON "o"."id" = "i"."orderId" AND "o"."tenantId" = ${tenantId}
       AND "i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus"
@@ -265,6 +268,7 @@ export function toReceivableRow(
     depositDueDate: r.depositDueDate ?? null,
     depositOverdue: kind === "OWED" && deposit.depositOverdue, // SA-1164 D3f: an unsent DRAFT's deposit is never late
     expectedPaymentMethod: r.expectedPaymentMethod ?? null,
+    updatedAt: r.updatedAt ?? null,
   };
   for (const [key, value] of Object.entries(row))
     if (value === undefined) throw new Error(`receivables: ${key} of ${r.id} is undefined`);

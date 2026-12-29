@@ -5,6 +5,35 @@ import type { CreditNoteErrorCode } from "./error-codes";
  * apps/api/src/credit-notes (credit-notes.controller.ts, credit-note-reissue.service.ts).
  */
 
+/** W-3361: what was paid out of a return's credit memo. Undoing the return bills it on a new invoice when `canBill`. */
+export interface ReturnCashLeft {
+  amount: number;
+  /** Every pay-out was in cash (not a check, card or transfer). */
+  inCash: boolean;
+  canBill: boolean;
+  /** Another return of the same sale keeps too much credit, so this undo is refused (RETURN_CREDIT_CONSUMED). */
+  overCredited?: boolean;
+  /** The invoice the goods were sold on, as the other place for the balance (previews only). */
+  older?: OlderInvoiceChoice | null;
+}
+
+/** W-3361: `owes` is what the older invoice owes after the undo. With `why` only the new invoice is offered. */
+export type OlderInvoiceChoice =
+  | {
+      invoiceId: string;
+      invoiceNumber: string;
+      owes: number;
+      dueDate: string | Date | null;
+      opensAgain: boolean;
+    }
+  | { invoiceNumber: string | null; why: "SEVERAL" | "CLOSED" | "TILL" | "SHORT" };
+
+/** The older invoice after the undo, or as a second undo finds it. */
+export interface OlderInvoiceNow {
+  invoiceNumber: string;
+  owes: number;
+}
+
 /** GET /credit-notes/:id/void-preview: what a void-with-reversal would un-apply, and any refusal. */
 export interface CreditNoteVoidPreview {
   /** Server text for logs only: the UI never renders it (#2418); it maps `refusalCode` to fixed copy. */
@@ -28,6 +57,8 @@ export interface CreditNoteVoidPreview {
     kind: "STANDARD" | "INLINE";
     status: string;
   } | null;
+  /** W-3361: null when nothing was paid out, or some use of the memo is unexplained (its undo is then refused). */
+  cash?: ReturnCashLeft | null;
 }
 
 /**
