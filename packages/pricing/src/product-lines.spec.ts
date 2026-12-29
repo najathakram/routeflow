@@ -520,15 +520,40 @@ describe("findProductLines", () => {
 describe("the stored list", () => {
   it("adds, moves and takes off by product, and keeps what others saved", () => {
     let raw = changeProductLines(null, [line("A", ["a1", "a2"]), line("B", ["b1"])], []);
-    raw = changeProductLines(raw, [line("A", ["a3", "b1"])], []);
+    raw = changeProductLines(raw, [line("A", ["a3", "b1"])], ["b1"]); // taken out of B by hand
     expect(parseProductLines(raw)).toEqual([line("A", ["a1", "a2", "a3", "b1"])]);
     raw = changeProductLines(raw, [], ["a3", "b1"]);
     expect(parseProductLines(raw)).toEqual([line("A", ["a1", "a2"])]);
-    // a name in other capitals is the same product: it moves, it is never in two lines
-    raw = changeProductLines(raw, [line("B", ["A2"])], []);
+    // a name in other capitals is the same product: it is never in two lines
+    raw = changeProductLines(raw, [line("B", ["A2"])], ["a2"]);
     expect(parseProductLines(raw)).toEqual([line("A", ["a1"]), line("B", ["A2"])]);
     expect(parseProductLines(changeProductLines(raw, [], ["a1", "a2"]))).toEqual([]);
   });
+
+  it("an offer never takes a product out of a line somebody saved", () => {
+    const raw = changeProductLines(null, [line("My name", ["a1", "a2"])], []);
+    const offer = (...products: string[]) =>
+      parseProductLines(changeProductLines(raw, [line("A", products)], []));
+    expect(offer("a1", " A2 ")).toEqual([line("My name", ["a1", "a2"])]); // no line without a product
+    expect(offer("a1", "a3")).toEqual([line("My name", ["a1", "a2"]), line("A", ["a3"])]);
+    const two = changeProductLines(null, [line("A", ["a1", "A1"]), line("B", ["a1", "b1"])], []);
+    expect(parseProductLines(two)).toEqual([line("A", ["a1"]), line("B", ["b1"])]);
+  });
+
+  it("a line with another name keeps its products and its place", () => {
+    const raw = JSON.stringify([line("A", ["a1", "a2"]), line("B", ["b1"])]);
+    const rename = (to: string, products: string[]) =>
+      parseProductLines(changeProductLines(raw, [line(to, products)], products));
+    expect(rename("My A", ["a1", "a2"])).toEqual([line("My A", ["a1", "a2"]), line("B", ["b1"])]);
+    expect(rename("a", ["a1", "a2"])).toEqual([line("a", ["a1", "a2"]), line("B", ["b1"])]);
+    // a product somebody added to the old line since stays there
+    expect(rename("My A", ["a1"])).toEqual([
+      line("A", ["a2"]),
+      line("B", ["b1"]),
+      line("My A", ["a1"]),
+    ]);
+  });
+
   it.each([
     ["Rook 300 2Batteries Not Included *", false],
     ["Rook 300 No Battery *", false],
@@ -552,8 +577,10 @@ describe("the stored list", () => {
       // a list saved before is put right with the next change
       const old = JSON.stringify([line("Acme Pod", [mint]), line(other, [lime])]);
       expect(parseProductLines(changeProductLines(old, [], []))).toHaveLength(1);
-      // the whole line under a new spelling: the new one counts
-      const all = parseProductLines(changeProductLines(once, [line(other, [mint, lime])], []));
+      // the whole line taken off and added under a new spelling: the new one counts
+      const all = parseProductLines(
+        changeProductLines(once, [line(other, [mint, lime])], [mint, lime]),
+      );
       expect(all).toEqual([line(other, [mint, lime])]);
     }
   });

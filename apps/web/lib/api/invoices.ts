@@ -1491,9 +1491,10 @@ export function useInvoiceSettings() {
   });
 }
 
-export function useUpdateInvoiceSettings() {
+export function useUpdateInvoiceSettings(meta?: { localErrorToast: (err: unknown) => boolean }) {
   const qc = useQueryClient();
   return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate>({
+    meta,
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
     onSuccess: (saved) => {
       qc.setQueryData(["invoice-settings"], saved); // the saved values show even if the re-read below fails

@@ -5,7 +5,7 @@ import { Button, Input } from "@routeflow/ui/web";
 import {
   changeProductLines,
   findProductLines,
-  isSameLineName,
+  lineNameKey,
   parseProductLines,
   type FamilyProduct,
   type ProductLine,
@@ -48,11 +48,14 @@ type Undo = { title: string; change: InvoiceSettingsUpdate };
  */
 export function ProductLinesPicker({
   picked,
+  readPicked,
   saving,
   save,
   box,
 }: {
   picked: ProductLine[];
+  /** Reads them again: another window may have saved lines since. */
+  readPicked: () => void;
   /** What the card is saving now. */
   saving?: InvoiceSettingsUpdate;
   save: (change: InvoiceSettingsUpdate, what: string, done?: () => void, undo?: Undo) => void;
@@ -70,17 +73,20 @@ export function ProductLinesPicker({
   const pressed = React.useRef<number>(undefined);
   /** What the last press added. */
   const [tapped, setTapped] = React.useState<ProductLine[]>([]);
+  const [refused, setRefused] = React.useState(""); // the line whose new name is taken
   const products = catalog.data?.data;
   const found = React.useMemo(
     () => findProductLines<FamilyProduct>(products ?? [], picked),
     [products, picked],
   );
+  const saved = new Set(picked.map((l) => lineNameKey(l.name)));
   const lines = found.map((line) => {
-    // a tick is for these products: with another one in it, the line is a new offer
-    const id = JSON.stringify([line.name, ...line.products.map((p) => p.name)]);
-    // a new product of a saved line goes there, whatever was typed before
-    const name = (!line.known && typed[id]?.trim()) || line.name;
-    return { ...line, id, why: line.doubts.map(reasonOf), on: ticks.includes(id), final: name };
+    // a tick is for these products and notes: with another one, the line is a new offer
+    const id = JSON.stringify([line.name, line.doubts, line.products.map((p) => p.name)]);
+    // a saved line has this name (two offers never share one): only then a person types one before Add
+    const twin = !line.known && saved.has(lineNameKey(line.name));
+    const final = (twin && typed[id]?.trim()) || line.name;
+    return { ...line, id, twin, final, why: line.doubts.map(reasonOf), on: ticks.includes(id) };
   });
   const chosen = lines.filter((line) => line.on);
   const unsure = lines.filter((line) => line.doubts.length);
@@ -90,20 +96,38 @@ export function ProductLinesPicker({
   const add = parseProductLines(changeProductLines(null, named, []));
   /** Names that put two lines in one total. New products of a saved line belong there. */
   const joined = add.filter(({ name }) => {
-    const rows = chosen.filter((l) => isSameLineName(l.final, name));
-    const isSaved = picked.some((l) => isSameLineName(l.name, name));
-    return rows.some((l) => !l.known) && (isSaved || rows.length > 1);
+    const rows = chosen.filter((l) => lineNameKey(l.final) === lineNameKey(name));
+    return rows.some((l) => !l.known) && (saved.has(lineNameKey(name)) || rows.length > 1);
   });
 
-  /** The part of it that is still there: Undo takes back that, and nothing added before. */
-  const there = new Set(picked.flatMap((line) => line.products));
+  const lineOf = new Map(picked.flatMap((l) => l.products.map((p) => [p, lineNameKey(l.name)])));
+  /** The part of it that stands in its lines now: Undo takes back that, and nothing saved elsewhere. */
   const undoable = tapped
-    .map((line) => line.products.filter((name) => there.has(name)))
+    .map(({ name, products: all }) => all.filter((p) => lineOf.get(p) === lineNameKey(name)))
     .filter((names) => names.length);
+  const stayed = tapped.filter(
+    ({ name, products: all }) =>
+      !chosen.length && all.some((p) => lineOf.has(p) && lineOf.get(p) !== lineNameKey(name)),
+  );
 
   const change = (names: InvoiceSettingsUpdate, row = -1, done?: () => void, undo?: Undo) => {
     pressed.current = row;
     save(names, "Product lines", done, undo);
+  };
+  /** All its products move, archived ones too: older invoices keep their total. */
+  const rename = (e: React.FormEvent<HTMLFormElement>, row: number) => {
+    e.preventDefault();
+    const { name: from, products } = picked[row];
+    const to = String(new FormData(e.currentTarget).get("to")).trim();
+    const isTaken = lineNameKey(to) !== lineNameKey(from) && saved.has(lineNameKey(to));
+    setRefused(isTaken ? from : "");
+    if (saving || !to || isTaken) return;
+    const as = (name: string) => ({
+      productLinesOn: [{ name, products }],
+      productLinesOff: products,
+    });
+    const undo = { title: `${from} is now ${to}`, change: as(from) };
+    change(as(to), row, () => setTapped([]), undo);
   };
   React.useEffect(() => {
     const row = pressed.current;
@@ -111,12 +135,12 @@ export function ProductLinesPicker({
     // the row or button that was pressed is gone: keep the keyboard here
     if (row === undefined || document.activeElement !== document.body) return;
     if (row < 0) return heading.current?.focus();
-    const boxes = [...(added.current?.querySelectorAll("input") ?? [])];
+    const boxes = [...(added.current?.querySelectorAll<HTMLElement>("[type=checkbox]") ?? [])];
     // the next box, where the finger was: the view must not jump
     (boxes[row] ?? boxes.at(-1) ?? heading.current)?.focus({ preventScroll: true });
   }, [picked]);
 
-  const offer = ({ id, name, known, products: inLine, why, on }: (typeof lines)[number]) => {
+  const offer = ({ id, name, known, twin, products: inLine, why, on }: (typeof lines)[number]) => {
     const count = countOf(inLine.length, known ? "new product" : "product");
     const note = [count, ...why].join(". ") + (why.length ? "." : "");
     const tick = (now: boolean) => setTicks(now ? [...ticks, id] : ticks.filter((t) => t !== id));
@@ -124,12 +148,13 @@ export function ProductLinesPicker({
       <div key={id}>
         {box(name, on, tick, note)}
         <Names of={inLine.map((p) => p.text)} />
-        {on && !known && (
+        {on && twin && (
           <div className="ml-7 pb-3">
             <Input
               label={`Name for ${name}`}
               placeholder={name}
               maxLength={200}
+              readOnly={!!saving} // the line is saved under the name of the press
               value={typed[id] ?? ""}
               onChange={(e) => setTyped({ ...typed, [id]: e.target.value })}
             />
@@ -139,6 +164,24 @@ export function ProductLinesPicker({
     );
   };
 
+  /** Above the lines and below them: ticked, the list can be 25 phone screens long. */
+  const addButton = (margin = "") => (
+    <Button
+      size="sm"
+      className={`${margin} aria-disabled:opacity-50`}
+      aria-disabled={!!saving || !chosen.length}
+      onClick={() => {
+        if (saving || !chosen.length) return;
+        change({ productLinesOn: add }, -1, () => {
+          setTapped(add);
+          setTicks([]);
+          setTyped({ ...typed, ...Object.fromEntries(chosen.map((l) => [l.id, ""])) });
+        });
+      }}
+    >
+      {`Add ${countOf(add.length, "product line")}`}
+    </Button>
+  );
   return (
     <section aria-labelledby="product-lines" className="mt-4 border-t border-surface-border pt-4">
       <h4 id="product-lines" ref={heading} tabIndex={-1} className="text-sm font-medium text-navy">
@@ -151,7 +194,12 @@ export function ProductLinesPicker({
         variant="secondary"
         size="sm"
         aria-disabled={catalog.isFetching}
-        onClick={() => (asked ? !catalog.isFetching && catalog.refetch() : setAsked(true))}
+        onClick={() => {
+          if (catalog.isFetching) return;
+          readPicked();
+          if (asked) catalog.refetch();
+          setAsked(true);
+        }}
       >
         Find product lines
       </Button>
@@ -176,9 +224,10 @@ export function ProductLinesPicker({
           >
             {isAllOn ? "Untick all" : "Tick all"}
           </Button>
+          {addButton()}
           <p id="tick-all-note" className="min-w-0 flex-1 basis-60 text-xs text-navy/70">
-            Read the names under each line first: each ticked line becomes one total. Lines with a
-            note are ticked by hand.
+            Read the names under each line first: each ticked line becomes one total. Lines under
+            Check these first are ticked by hand.
           </p>
         </div>
       )}
@@ -192,24 +241,10 @@ export function ProductLinesPicker({
       <p aria-live="polite" className="mt-3 break-words text-sm text-navy empty:mt-0">
         {joined.length > 0 &&
           `These lines have the same name and become one total: ${joined.map((l) => l.name).join(", ")}.`}
+        {stayed.length > 0 &&
+          `Already saved in another line, so they stay there: products of ${stayed.map((l) => l.name).join(", ")}.`}
       </p>
-      {lines.length > 0 && (
-        <Button
-          size="sm"
-          className="mt-3 aria-disabled:opacity-50"
-          aria-disabled={!!saving || !chosen.length}
-          onClick={() => {
-            if (saving || !chosen.length) return;
-            change({ productLinesOn: add }, -1, () => {
-              setTapped(add);
-              setTicks([]);
-              setTyped({});
-            });
-          }}
-        >
-          {`Add ${countOf(add.length, "product line")}`}
-        </Button>
-      )}
+      {lines.length > 0 && addButton("mt-3")}
       {undoable.length > 0 && (
         <Button
           variant="secondary"
@@ -227,14 +262,13 @@ export function ProductLinesPicker({
             {`${countOf(picked.length, "product line")} added`}
           </summary>
           <p className="text-xs text-navy/70">
-            Products grouped as variants count with their group instead. To rename a line: untick
-            it, find it again and type the new name.
+            Products grouped as variants count with their group instead.
           </p>
           {picked.map(({ name, products: inLine }, row) => (
             <div key={name}>
               {box(
                 name,
-                !saving?.productLinesOff?.includes(inLine[0]),
+                !!saving?.productLinesOn || !saving?.productLinesOff?.includes(inLine[0]),
                 () => {
                   change({ productLinesOff: inLine }, row, undefined, {
                     title: `${name} taken off`,
@@ -244,6 +278,25 @@ export function ProductLinesPicker({
                 countOf(inLine.length, "product"),
               )}
               <Names of={inLine} />
+              <details className="ml-7 pb-3" onToggle={readPicked}>
+                <summary className="cursor-pointer py-3 text-sm text-navy">
+                  Rename<span className="sr-only"> {name}</span>
+                </summary>
+                <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => rename(e, row)}>
+                  <Input
+                    label={`New name for ${name}`}
+                    name="to"
+                    defaultValue={name}
+                    required
+                    maxLength={200}
+                    readOnly={!!saving}
+                    error={refused === name ? "Another line has this name." : undefined}
+                  />
+                  <Button type="submit" size="sm" aria-disabled={!!saving}>
+                    Save name
+                  </Button>
+                </form>
+              </details>
             </div>
           ))}
         </details>

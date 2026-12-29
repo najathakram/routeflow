@@ -8,7 +8,8 @@ import {
   useUpdateInvoiceSettings,
   type InvoiceSettingsUpdate,
 } from "@/lib/api/invoices";
-import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { genericToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { ProductLinesPicker } from "./ProductLinesPicker";
 import { SettingsCardLoadState } from "./SettingsCardLoadState";
@@ -33,7 +34,7 @@ const PRINTED: ReadonlyArray<[ProductTotalsPlace, string]> = [
 export function ProductTotalsCard() {
   const { toast } = useToast();
   const settings = useInvoiceSettings();
-  const update = useUpdateInvoiceSettings();
+  const update = useUpdateInvoiceSettings({ localErrorToast: outcomeUnknown });
   const saving = update.isPending ? update.variables : undefined;
   const ticked = (place: ProductTotalsPlace) =>
     saving?.productTotalsOn === place ||
@@ -57,7 +58,15 @@ export function ProductTotalsCard() {
         });
       },
       onError: (err) =>
-        ownedErrorToast(toast, err, () => ({ variant: "error", title: `Couldn't save ${what}` })),
+        ownedErrorToast(toast, err, () => ({
+          variant: "error",
+          title: `Couldn't save ${what}`,
+          description: outcomeUnknown(err)
+            ? what === "Product lines" // a refresh would lose the ticks and names
+              ? "This may not have been saved. Your ticks and names are still here. Press Find product lines to see what was saved, then try again."
+              : genericToastCopy(err)
+            : undefined,
+        })),
     });
   };
 
@@ -105,6 +114,7 @@ export function ProductTotalsCard() {
       </fieldset>
       <ProductLinesPicker
         picked={settings.data?.productLines ?? []}
+        readPicked={settings.refetch}
         saving={saving}
         save={save}
         box={box}

@@ -114,14 +114,19 @@ describe("SettingsController: productTotalsPlaces", () => {
     }
   });
 
-  it("two saves keep each other's products, and a product moves to its new line", async () => {
+  it("two saves keep each other's products; one moves only when the save takes it off its line", async () => {
     const { controller, svc } = await build({});
     await controller.updateInvoiceSettings({ productLinesOn: [kit("Mint", "Lime")] });
     expect(svc.set).toHaveBeenCalledWith(LINES, expect.any(Function), "customer");
     const both = await controller.updateInvoiceSettings({ productLinesOn: [kit("Kiwi")] });
     expect(both.productLines).toEqual([kit("Mint", "Lime", "Kiwi")]);
     const other = { name: "Acme Fresh", products: ["Acme Kit 30K Mint"] };
-    const moved = await controller.updateInvoiceSettings({ productLinesOn: [other] });
+    const offered = await controller.updateInvoiceSettings({ productLinesOn: [other] });
+    expect(offered.productLines).toEqual([kit("Mint", "Lime", "Kiwi")]);
+    const moved = await controller.updateInvoiceSettings({
+      productLinesOn: [other],
+      productLinesOff: other.products,
+    });
     expect(moved.productLines).toEqual([kit("Lime", "Kiwi"), other]);
     const off = await controller.updateInvoiceSettings({
       productLinesOff: ["Acme Kit 30K Mint", "Acme Kit 30K Kiwi", "Acme Tray"],

@@ -25,22 +25,28 @@ export function parseProductLines(raw: string | null | undefined): ProductLine[]
 
 /**
  * The stored text after a change. A product is in one line only; a line with no product left is gone. Two lines
- * whose names are the same but for case and spaces are one line, as in the sum.
+ * whose names are the same but for case and spaces are one line, as in the sum. A saved product stays in its line
+ * unless `drop` has it: an older window must not undo a newer save.
  */
 export function changeProductLines(
   raw: string | null,
   add: ReadonlyArray<ProductLine>,
   drop: ReadonlyArray<string>,
 ): string {
-  const moved = new Set([...drop, ...add.flatMap((l) => l.products)].map(same));
+  const dropped = new Set(drop.map(same));
+  const taken = new Set<string>();
   const lines = new Map<string, ProductLine>();
   const put = ({ name, products }: ProductLine) => {
     const line = lines.get(same(name)) ?? { name, products: [] };
-    if (products.length)
-      lines.set(same(name), { ...line, products: [...new Set([...line.products, ...products])] });
+    const free = products.filter((p) => !taken.has(same(p)) && taken.add(same(p)));
+    if (free.length) lines.set(same(name), { ...line, products: [...line.products, ...free] });
   };
-  for (const { name, products } of parseProductLines(raw))
-    put({ name, products: products.filter((p) => !moved.has(same(p))) });
+  for (const { name, products } of parseProductLines(raw)) {
+    const left = products.filter((p) => !dropped.has(same(p)));
+    // renamed: the whole line goes to one name, and keeps its place in the list
+    const to = add.find((l) => !left.length && `${l.products}` === `${products}`);
+    put(to ? { name: to.name, products } : { name, products: left });
+  }
   add.forEach(put);
   return JSON.stringify([...lines.values()]);
 }
@@ -48,7 +54,7 @@ export function changeProductLines(
 /** Only case and spaces may differ from the name a person said yes to. */
 const same = (name: string): string =>
   name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
-export const isSameLineName = (a: string, b: string): boolean => same(a) === same(b);
+export const lineNameKey = same;
 /** Kept per list: the counter draws the totals again on each key press. */
 const lineMaps = new WeakMap<ReadonlyArray<ProductLine>, Map<string, string>>();
 function lineByProduct(picked: ReadonlyArray<ProductLine>): Map<string, string> {

@@ -1,7 +1,12 @@
 import * as React from "react";
 import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
-import { changeProductLines, parseProductLines, type ProductLine } from "@routeflow/pricing";
+import {
+  changeProductLines,
+  parseProductLines,
+  summarizeByProduct,
+  type ProductLine,
+} from "@routeflow/pricing";
 import { ProductTotalsCard } from "./ProductTotalsCard";
 
 // W-2719: RouteFlow finds the product lines, the business adds them in one tap, on the Total by product card.
@@ -27,6 +32,7 @@ const mockChange = (on: ProductLine[], off: string[]) =>
   parseProductLines(changeProductLines(JSON.stringify(mockLines), on, off));
 let mockProducts: unknown[] = [];
 let mockSaveFails = false;
+let mockError: unknown;
 let mockReadFails = false;
 let mockHold: Promise<void> | undefined;
 const mockPatch = jest.fn();
@@ -54,6 +60,7 @@ jest.mock("@/lib/api-client", () => ({
       mockPatch(url, body);
       await mockHold;
       if (mockSaveFails) throw new Error("down");
+      if (mockError) throw mockError;
       mockLines = mockChange(body.productLinesOn ?? [], body.productLinesOff ?? []);
       return { data: { productTotalsPlaces: ["invoices"], productLines: mockLines } };
     },
@@ -64,12 +71,16 @@ beforeEach(() => {
   mockLines = [];
   mockProducts = [...KITS, ...SCENTS, product("Acme Tray")];
   mockSaveFails = mockReadFails = false;
-  mockHold = undefined;
+  mockHold = mockError = undefined;
   [mockPatch, mockGet, mockToast].forEach((m) => m.mockClear());
 });
 
 const box = (name: string | RegExp) => screen.getByRole("checkbox", { name });
-const button = (name: string) => screen.getByRole("button", { name });
+/** Add stands above and below the lines: this is the one below. */
+const button = (name: string) =>
+  name.startsWith("Add ")
+    ? screen.getAllByRole("button", { name }).at(-1)!
+    : screen.getByRole("button", { name });
 /** The products of a line, as they stand under it. */
 const list = (text: string | RegExp) =>
   screen.getByText(
@@ -81,8 +92,9 @@ const undo = () => screen.queryByRole("button", { name: /^Undo/ });
 const catalogReads = () => mockGet.mock.calls.filter(([url]) => url === "/products");
 const start = () => renderWithProviders(<ProductTotalsCard />);
 const find = async () => {
-  start();
+  const card = start();
   await userEvent.click(await screen.findByRole("button", { name: "Find product lines" }));
+  return card;
 };
 /** Ticks every line without a note. */
 const tickAll = async () =>
@@ -93,6 +105,16 @@ const openAdded = async (text: string) => {
   expect(summary.tagName).toBe("SUMMARY");
   expect(summary.parentElement).not.toHaveAttribute("open");
   await userEvent.click(summary);
+};
+
+/** Gives a saved line another name, by keyboard; "added" is open. */
+const rename = async (from: string, to: string) => {
+  const field = screen.queryByRole("textbox", { name: `New name for ${from}` });
+  if (!field)
+    await userEvent.click(screen.getByText((_, el) => el?.textContent === `Rename ${from}`));
+  const name = screen.getByRole("textbox", { name: `New name for ${from}` });
+  await userEvent.clear(name);
+  await userEvent.type(name, `${to}{Enter}`);
 };
 
 describe("ProductLinesPicker (W-2719)", () => {
@@ -125,7 +147,7 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(button("Add 0 product lines")).toHaveAttribute("aria-disabled", "true");
     const all = button("Tick all");
     expect(all).toHaveAccessibleDescription(
-      "Read the names under each line first: each ticked line becomes one total. Lines with a note are ticked by hand.",
+      "Read the names under each line first: each ticked line becomes one total. Lines under Check these first are ticked by hand.",
     );
     expect(all.compareDocumentPosition(scent)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     all.focus();
@@ -224,33 +246,105 @@ describe("ProductLinesPicker (W-2719)", () => {
       ).not.toBeChecked();
   });
 
-  it("a line ticked by hand takes a name from the person; empty keeps the one RouteFlow suggests", async () => {
-    const of = (kind: string, ...flavors: string[]) => flavors.map((f) => product(`${kind} ${f}`));
-    const reduced = of("Nimbus 5000 Reduced Nicotine", "Mint", "Lime", "Kiwi");
-    const jars = of("Bean 40 - Jar", "Mint", "Lime", "Kiwi");
-    mockProducts = [...KITS, ...reduced, ...jars];
+  it("a ticked line shows its name as text; once added, Rename gives it another", async () => {
+    const reduced = ["Mint", "Lime", "Kiwi"].map((f) =>
+      product(`Nimbus 5000 Reduced Nicotine ${f}`),
+    );
+    mockProducts = [...KITS, ...reduced];
     await find();
-    await screen.findByRole("checkbox", { name: `${KIT} 3 products` });
-    expect(screen.queryByRole("textbox")).toBeNull(); // only for a ticked line
     await tickAll();
     await userEvent.click(box(/^Nimbus 5000 NICOTINE/));
-    await userEvent.click(box(/^Bean 40 JAR/));
-    const field = screen.getByRole("textbox", { name: "Name for Nimbus 5000 NICOTINE" });
-    expect(field).toHaveAttribute("placeholder", "Nimbus 5000 NICOTINE");
-    await userEvent.type(field, " Nimbus Reduced Nicotine ");
-    await userEvent.type(screen.getByRole("textbox", { name: "Name for Bean 40 JAR" }), "  ");
-    await userEvent.click(button("Add 3 product lines"));
-    const [, sent] = mockPatch.mock.calls[0];
-    const sentNames = sent.productLinesOn.map((l: ProductLine) => l.name).sort();
-    expect(sentNames).toEqual([KIT, "Bean 40 JAR", "Nimbus Reduced Nicotine"].sort());
+    expect(screen.queryByRole("textbox")).toBeNull(); // no other line has one of these names
+    await userEvent.click(button("Add 2 product lines"));
+    await openAdded("2 product lines added");
+    await rename("Nimbus 5000 NICOTINE", " Nimbus Reduced Nicotine ");
+    expect(
+      await screen.findByRole("checkbox", { name: /^Nimbus Reduced Nicotine 3 / }),
+    ).toBeChecked();
+    expect(mockLines.map((l) => l.name).sort()).toEqual([KIT, "Nimbus Reduced Nicotine"].sort());
+    expect(screen.queryByText(/^Already saved in another line/)).toBeNull();
+  });
 
-    // taken off, it is offered under the suggested name, without the tick or the text
-    await openAdded("3 product lines added");
-    await userEvent.click(box("Nimbus Reduced Nicotine 3 products"));
-    const again = await screen.findByRole("checkbox", { name: /^Nimbus 5000 NICOTINE/ });
-    expect(again).not.toBeChecked();
-    await userEvent.click(again);
-    expect(screen.getByRole("textbox")).toHaveValue("");
+  describe("Rename", () => {
+    const flavors = ["Kiwi", "Lime", "Mint"].map((f) => `Nimbus Old ${f}`);
+    /** An older invoice with 2 pcs of each. */
+    const invoice = () =>
+      summarizeByProduct(
+        flavors.map((name) => ({
+          qty: 2,
+          unit: "each",
+          unitsPerBox: 1,
+          product: product(name, "2.00", 1),
+        })),
+        (l) => l.product,
+        mockLines,
+      ).map((row) => `${row.name}: ${row.headline}`);
+    const OTHERS = [saved("Acme Jar", "Jar a"), saved("Acme Pod", "Pod a")];
+
+    it("takes every product along, archived ones too: older invoices keep their total", async () => {
+      mockLines = [OTHERS[0], saved("Nimbus Old", ...flavors), OTHERS[1]];
+      const old = mockLines;
+      mockProducts = flavors.slice(1).map((n) => product(n)); // the Kiwi is archived
+      expect(invoice()).toEqual(["Nimbus Old: 6 pcs"]);
+      start();
+      await openAdded("3 product lines added");
+      await rename("Nimbus Old", "Nimbus New");
+      await waitFor(() => expect(box("Nimbus New 3 products")).toHaveFocus());
+      expect(mockPatch.mock.calls).toEqual([
+        [
+          "/settings/invoice",
+          { productLinesOn: [saved("Nimbus New", ...flavors)], productLinesOff: flavors },
+        ],
+      ]);
+      expect(mockLines).toEqual([OTHERS[0], saved("Nimbus New", ...flavors), OTHERS[1]]); // same place
+      expect(invoice()).toEqual(["Nimbus New: 6 pcs"]);
+      const { action, title } = mockToast.mock.lastCall![0];
+      expect(title).toBe("Nimbus Old is now Nimbus New");
+      act(() => action.onClick());
+      expect(await screen.findByRole("checkbox", { name: "Nimbus Old 3 products" })).toBeVisible();
+      expect(mockLines).toEqual(old);
+    });
+
+    it("refuses the name of another line in words; its own in other capitals is fine", async () => {
+      mockLines = [saved("Nimbus Old", ...flavors), OTHERS[0]];
+      start();
+      await openAdded("2 product lines added");
+      await rename("Nimbus Old", " acme  JAR ");
+      const field = screen.getByRole("textbox", { name: "New name for Nimbus Old" });
+      expect(field).toHaveAccessibleDescription("Another line has this name.");
+      expect(field).toHaveFocus();
+      await rename("Nimbus Old", "");
+      await rename("Nimbus Old", "  ");
+      expect(mockPatch).not.toHaveBeenCalled();
+      await rename("Nimbus Old", "NIMBUS old");
+      expect(await screen.findByRole("checkbox", { name: "NIMBUS old 3 products" })).toBeChecked();
+      expect(mockLines).toEqual([saved("NIMBUS old", ...flavors), OTHERS[0]]);
+    });
+
+    it("knows a name that another window gave a line since", async () => {
+      mockLines = [saved("Nimbus Old", ...flavors)];
+      start();
+      await openAdded("1 product line added");
+      mockLines = [...mockLines, OTHERS[0]];
+      await userEvent.click(screen.getByText("Rename"));
+      await screen.findByText("2 product lines added");
+      await rename("Nimbus Old", "Acme Jar");
+      expect(screen.getByText("Another line has this name.")).toBeVisible();
+      expect(mockPatch).not.toHaveBeenCalled();
+    });
+
+    it("a rename that fails keeps the typed name", async () => {
+      mockLines = [saved("Nimbus Old", ...flavors)];
+      mockSaveFails = true;
+      start();
+      await openAdded("1 product line added");
+      await rename("Nimbus Old", "Nimbus New");
+      await waitFor(() =>
+        expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" })),
+      );
+      expect(screen.getByRole("textbox")).toHaveValue("Nimbus New");
+      expect(box("Nimbus Old 3 products")).toBeChecked();
+    });
   });
 
   it("new products of two lines a person gave one name: both are offered for it", async () => {
@@ -281,22 +375,19 @@ describe("ProductLinesPicker (W-2719)", () => {
     const sentence = () => screen.queryByText(new RegExp(`^${SENTENCE}`))?.textContent;
     const field = (name: string) => screen.getByRole("textbox", { name: `Name for ${name}` });
 
-    it.each(["Nimbus 5000", "nimbus 5000", "Nimbus  5000"])(
-      "typed as %s: says it before Add, and saves one line",
+    it.each(["", "nimbus 5000", "Nimbus  5000"])(
+      "a saved line has it, typed '%s': says it before Add, and saves one line",
       async (typed) => {
+        mockLines = [saved("Nimbus 5000", ...names(REDUCED))];
         mockProducts = [...NORMAL, ...REDUCED];
         await find();
-        await userEvent.click(await screen.findByRole("checkbox", { name: /5000 NICOTINE/ }));
         await tickAll();
-        expect(sentence()).toBeUndefined();
-        await userEvent.type(field("Nimbus 5000 NICOTINE"), typed);
+        if (typed) await userEvent.type(field("Nimbus 5000"), typed);
         expect(sentence()).toMatch(/: nimbus +5000\.$/i);
         await userEvent.click(button("Add 1 product line"));
-        expect(await screen.findByText("1 product line added")).toBeVisible();
-        expect(mockLines).toHaveLength(1);
-        expect(mockLines[0].products.sort()).toEqual(names([...NORMAL, ...REDUCED]));
+        await waitFor(() => expect(undo()).toHaveTextContent("Undo adding 1 product line"));
+        expect(mockLines).toEqual([saved("Nimbus 5000", ...names(REDUCED), ...names(NORMAL))]);
         expect(sentence()).toBeUndefined();
-        expect(undo()).toHaveTextContent("Undo adding 1 product line");
       },
     );
 
@@ -337,12 +428,90 @@ describe("ProductLinesPicker (W-2719)", () => {
       expect(button("Add 1 product line")).toBeVisible();
     });
 
-    it("a saved line says how to rename it", async () => {
-      mockLines = [saved("Nimbus Light", ...names(REDUCED))];
-      start();
-      await openAdded("1 product line added");
-      const how = "To rename a line: untick it, find it again and type the new name.";
-      expect(screen.getByText(new RegExp(how))).toBeVisible();
+    describe("two windows", () => {
+      /** A window of its own, after "Find product lines". */
+      const open = async () => {
+        const card = within(renderWithProviders(<ProductTotalsCard />).container);
+        const press = async (name: string) =>
+          userEvent.click((await card.findAllByRole("button", { name }))[0]);
+        await press("Find product lines");
+        await card.findByRole("checkbox", { name: /^Nimbus 5000 3 products/ });
+        const tick = async (name: RegExp) => userEvent.click(card.getByRole("checkbox", { name }));
+        const call = async (typed: string) => {
+          await userEvent.click(await card.findByText("1 product line added"));
+          await userEvent.click(card.getByText("Rename"));
+          const field = card.getByRole("textbox", { name: /^New name for/ });
+          await userEvent.clear(field);
+          await userEvent.type(field, `${typed}{Enter}`);
+          await waitFor(() => expect(mockLines[0].name).toBe(typed));
+        };
+        return { ...card, press, tick, call };
+      };
+
+      it("an offer that somebody saved under a name leaves that line alone, and says so", async () => {
+        mockProducts = NORMAL;
+        const [a, b] = [await open(), await open()];
+        await a.tick(/^Nimbus 5000/);
+        await a.press("Add 1 product line");
+        await a.call("My name");
+        const mine = [saved("My name", ...names(NORMAL))];
+        expect(mockLines).toEqual(mine);
+
+        await b.press("Tick all");
+        await b.press("Add 1 product line");
+        const why = "Already saved in another line, so they stay there: products of Nimbus 5000.";
+        expect(await b.findByText(why)).toBeVisible();
+        expect(mockLines).toEqual(mine);
+        expect(b.queryByRole("button", { name: /^Undo/ })).toBeNull(); // nothing of it is B's
+      });
+
+      it("Find reads the saved lines again: one name for two lines is said before Add", async () => {
+        mockProducts = [...NORMAL, ...REDUCED];
+        const [a, b] = [await open(), await open()];
+        await a.tick(/^Nimbus 5000 NICOTINE/);
+        await a.press("Add 1 product line");
+        await a.call("Nimbus 5000");
+
+        await b.press("Find product lines");
+        await b.findByText("1 product line added");
+        expect(b.queryByRole("checkbox", { name: /NICOTINE/ })).toBeNull();
+        await b.press("Tick all");
+        expect(b.getByText(`${SENTENCE}Nimbus 5000.`)).toBeVisible();
+      });
+    });
+
+    it("a tick ends when a new Find adds a note to its line", async () => {
+      mockProducts = NORMAL;
+      await find();
+      await tickAll();
+      expect(button("Add 1 product line")).toBeVisible();
+      mockProducts = [...NORMAL.slice(1), { ...NORMAL[0], pricePerUnit: "12.00" }];
+      await userEvent.click(button("Find product lines"));
+      const noted = await screen.findByRole("checkbox", { name: /Another price: Mint/ });
+      expect(noted).not.toBeChecked();
+    });
+
+    it("no typed name is lost with a save: not of a line left out, and none is typed meanwhile", async () => {
+      // both suggested names are taken, so both have a field
+      mockLines = [
+        saved("Nimbus 5000", ...names([...REDUCED, ...PLUM])),
+        saved(KIT, ...names(CUPS)),
+      ];
+      mockProducts = [...NORMAL, ...REDUCED, ...PLUM, ...KITS, ...CUPS];
+      await find();
+      await tickAll();
+      await userEvent.type(field(KIT), "My kits");
+      await userEvent.type(field("Nimbus 5000"), "Later");
+      await userEvent.click(box(/^Nimbus 5000 3 products/));
+      let answer!: () => void;
+      mockHold = new Promise((yes) => (answer = yes));
+      await userEvent.click(button("Add 1 product line"));
+      await waitFor(() => expect(field(KIT)).toHaveAttribute("readonly"));
+      await act(async () => answer());
+      await screen.findByText("3 product lines added");
+      await userEvent.click(box(/^Nimbus 5000 3 products/));
+      expect(field("Nimbus 5000")).toHaveValue("Later");
+      expect(field("Nimbus 5000")).not.toHaveAttribute("readonly");
     });
 
     it("clearing a saved line offers its products without the tick a new one of them had", async () => {
@@ -402,6 +571,54 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(button("Add 1 product line")).toBeEnabled();
     expect(screen.queryByText(/added$/)).toBeNull();
     expect(undo()).toBeNull();
+  });
+
+  it("Add stands beside Tick all too: the same button, by keyboard", async () => {
+    await find();
+    const adds = (name: string) => screen.getAllByRole("button", { name });
+    await screen.findByRole("button", { name: "Tick all" });
+    const [top, end] = adds("Add 0 product lines");
+    expect(button("Tick all").nextElementSibling).toBe(top);
+    expect(box(/Acme Kit 30K/).compareDocumentPosition(end)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const add of [top, end]) expect(add).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(top);
+    expect(mockPatch).not.toHaveBeenCalled();
+    await tickAll();
+    expect(adds("Add 1 product line")).toEqual([top, end]);
+    await userEvent.keyboard("{Tab}{Enter}");
+    expect(await screen.findByText("1 product line added")).toBeVisible();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(mockLines).toEqual([saved(KIT, ...names(KITS))]);
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Product lines" })).toHaveFocus(),
+    );
+  });
+
+  it.each([
+    ["an answer that doesn't tell", { response: { status: 500 } }, "Product lines"],
+    ["no answer", { request: {} }, "Product lines"],
+    ["a refusal", { response: { status: 400 } }, "Product lines"],
+    ["a place on the card, no answer", { request: {} }, "Total by product"],
+  ])("a failed save never tells to refresh the ticks away: %s", async (_case, err, what) => {
+    mockError = err;
+    const isKnown = "response" in err && err.response?.status === 400;
+    const { queryClient } = await find();
+    await tickAll();
+    await userEvent.click(what === "Product lines" ? button("Add 1 product line") : box("Orders"));
+    const lines =
+      "This may not have been saved. Your ticks and names are still here. Press Find product lines to see what was saved, then try again.";
+    const said = what === "Product lines" ? lines : expect.stringContaining("Refresh");
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: "error",
+        title: `Couldn't save ${what}`,
+        description: isKnown ? undefined : said,
+      }),
+    );
+    // the app-wide toast words only what this card doesn't
+    const { meta } = queryClient.getMutationCache().getAll().at(-1)!;
+    expect((meta?.localErrorToast as (e: unknown) => boolean)(err)).toBe(!isKnown);
+    expect(box(/Acme Kit 30K/)).toBeChecked();
   });
 
   it("nothing ticked saves nothing", async () => {
