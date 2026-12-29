@@ -333,5 +333,16 @@ export async function lockDeleteLines(tx: any, id: string) {
   const lessReturned = new Map<string, number>();
   for (const { productId, qty } of returned)
     lessReturned.set(productId, (lessReturned.get(productId) ?? 0) + Number(qty));
-  return { order: { id, status }, lines, opts: { lessCounted: refused, lessReturned } };
+  const opts = { lessCounted: refused, lessReturned };
+  return { order: { id, status }, lines, event: { notes: "DELETE" }, opts };
+}
+
+/** What a step back from PENDING to DRAFT gives back, less what a count already found (W-3410). Under the claim's row lock. */
+export async function demotedLines(tx: any, id: string) {
+  const lines = await tx.orderItem.findMany({
+    where: { orderId: id, status: { not: "CANCELLED" } },
+    select: STOCK_SETTLE_SELECT,
+  });
+  const order = { id, status: OrderStatus.PENDING };
+  return { order, lines, event: { notes: "DEMOTE" }, opts: { lessCounted: true } };
 }

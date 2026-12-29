@@ -161,7 +161,12 @@ import {
   assertDeleteKeepsOutsideMoney,
   cancelImpact,
 } from "./order-cancel-impact";
-import { cancelOrderInTx, lockDeleteLines, type CancelOrderTxOptions } from "./order-cancel-tx";
+import {
+  cancelOrderInTx,
+  demotedLines,
+  lockDeleteLines,
+  type CancelOrderTxOptions,
+} from "./order-cancel-tx";
 import { claimReopenInTx } from "./order-reopen-claim";
 import { judgeUnlessDraft, reopenTarget } from "./offline/reopen-target";
 import { assertNoCashRefundOnOrder } from "../invoices/invoice-cash-refund-guard";
@@ -213,7 +218,6 @@ import {
   restoreStockForReopen,
   settleStockForEdit,
   STOCK_SALE_LINE_SELECT,
-  STOCK_SETTLE_SELECT,
   type StockArgs,
   type StockLine,
   type StockLineUnits,
@@ -1731,15 +1735,8 @@ export class OrdersService implements OnApplicationBootstrap {
               );
             }
             await appendStatusNoteInTx(tx, id, statusUpdateData.statusNote); // B1624: under the claim's row lock
-            const activeItems = await tx.orderItem.findMany({
-              where: { orderId: id, status: { not: "CANCELLED" } },
-              select: STOCK_SETTLE_SELECT,
-            });
-            const demoted = { id, status: OrderStatus.PENDING };
-            const event = { notes: "DEMOTE" };
-            await this.settleStockForEdit(tx, demoted, activeItems, [], user, event, {
-              lessCounted: true,
-            });
+            const { order: was, lines, event, opts } = await demotedLines(tx, id);
+            await this.settleStockForEdit(tx, was, lines, [], user, event, opts);
             return tx.order.findUniqueOrThrow({ where: { id } });
           },
           { isolationLevel: "Serializable", timeout: 15_000 },
@@ -4500,9 +4497,8 @@ export class OrdersService implements OnApplicationBootstrap {
         locked.map((inv) => inv.id),
       );
       // B284: the cancel's stock unwind (SALE row, notes DELETE) — Order, then Products, then the releases.
-      const event = { notes: "DELETE" };
       if (held)
-        await this.settleStockForEdit(tx, held.order, held.lines, [], user, event, held.opts);
+        await this.settleStockForEdit(tx, held.order, held.lines, [], user, held.event, held.opts);
       await this.creditNotes.releaseOrderCreditsInTx(tx, id);
       await teardownOrderInvoicesInTx(tx, locked, {
         invoicesService: this.invoicesService,
