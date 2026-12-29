@@ -9,7 +9,7 @@ jest.mock("../../notifications/notifications.service", () => ({ NotificationsSer
 import { randomUUID } from "crypto";
 import { ConflictException } from "@nestjs/common";
 import { computeInvoiceTotals, saleTotals } from "@routeflow/pricing";
-import { heldAfterSale } from "../../../../../packages/types/sale-attempt";
+import { heldAfterSale } from "@routeflow/types/sale-attempt";
 import type { JwtPayload } from "../jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { recorderOf } from "../../invoices/payment-row-writer";

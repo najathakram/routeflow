@@ -197,6 +197,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/BarEditLink.tsx`: `BarEditLink({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/CreditBackButton.tsx`: `AdvanceIds({…})`, `CreditBackButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceNotes.tsx`: `InvoiceNotes({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/KeepAsCreditPayment.tsx`: `KeepAsCreditPayment({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/MirrorDelivery.tsx`: `MirrorDelivery(props)`
@@ -258,6 +259,7 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/ExistingOrderInvoiceFlow.tsx`: `ExistingOrderInvoiceFlow({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/InvoiceBasisChooser.tsx`: `type InvoiceBasis`, `useInvoiceStartBasis(setBasis)`, `useHandedOverOnly()`, `InvoiceBasisChooser({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/InvoiceLicenseGuard.tsx`: `useInvoiceLicenseGuard(customer, onRemoveLines?)`, `removeBlockedLines(items, categoryIds, categoryOf, fallback?)`
+- `apps/web/app/(dashboard)/invoices/new/_components/InvoiceNoteCards.tsx`: `InvoiceNoteCards({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/LevelCount.tsx`: `LevelCount({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/LineUnitControl.tsx`: `LineUnitControl({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/NewSaleBarMore.tsx`: `interface BarAction`, `NewSaleBarMore({…})`, `newSaleBarActions(isSale, s)`
@@ -266,7 +268,7 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleUnknownPanel.tsx`: `SaleUnknownPanel({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `isCharge(it)`, `saleLineIssue(it)`, `saleLineMessage(it, canAddCharge)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
 - `apps/web/app/(dashboard)/invoices/new/goods-lines.ts`: `goodsLines(items, ...known)`, `goodsCount(goods)`, `ProductTotals({…})`
-- `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
+- `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `tierPricesOf(p)`, `catalogPricing(product, o)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-create-answer.ts`: `sendDraft(id, expectedUpdatedAt?)`, `sendFailedToast(err)`, `OPENED`, `StartOver`, `useOpeningRouter()`, `useInvoiceCreateAnswer({…}, opener)`, `staleCopy(err, lostSave)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-customer.ts`: `interface DraftCustomerState`, `alignDraftCustomer(args)`, `useDraftCustomerAlign(deps)`, `alignFailed(toast, handled)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-restore.ts`: `interface RestoreCheck`, `isRetiredRow(data)`, `type UnitLadder`, `repriceLine(stored, product, o)`, `checkDraftReferences(snapshot, get, opts?)`
@@ -284,6 +286,7 @@
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `interface DraftKind`, `useInvoiceDraft(key, form, kind)`
 - `apps/web/app/(dashboard)/invoices/new/use-removed-lines.ts`: `useRemovedLines(items, setItems, focusLine, {…})`
+- `apps/web/app/(dashboard)/invoices/new/use-scan-lines.ts`: `useScanLines(o)`, `lineHeld(it)`, `failedPick(failed, it)`, `draftLines(items, waiting)`, `scanAgainWith(o)`
 - `apps/web/app/(dashboard)/invoices/new/use-scan-slip.tsx`: `useScanSlip(items)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
 - `apps/web/app/(dashboard)/invoices/page.tsx`: `InvoicesPage()`
@@ -661,4 +664,3 @@
 - `apps/web/app/(dashboard)/settings/_components/invoice-template-draft.ts`: `type TemplateValues`, `savedValues(sections, invoice, settings)`, `switchChecked(c, stored)`, `switchStored(c, checked)`, `editedFields(saved, edits)`, `interface PatchBodies`, `toPatchBodies(sections, saved, edits)`
 - `apps/web/app/(dashboard)/settings/_components/settings-groups.ts`: `type GroupMeta`, `GROUP_META`, `GROUP_TITLES`, `ROW_ICONS`, `entryCrumb(e)`, `CHIPS`
 - `apps/web/app/(dashboard)/settings/_components/settings-index.ts`: `type IndexEntry`, `buildIndex(o)`, `normalize(s)`, `searchIndex(q, entries)`, `GROUP_ROWS`, `listGroup(entries, key, o)`, `rowHref(e)`, `searchSettings(q, entries)`, `splitHighlight(label, q)`, `activeEntryIds(entries, loc)`
-- `apps/web/app/(dashboard)/settings/_components/settings-query-memory.ts`: `isSettingsHub(pathname)`, `recallSettingsQuery()`, `recallReturnedQuery()`, `rememberSettingsQuery(q)`

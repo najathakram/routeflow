@@ -72,6 +72,7 @@ import {
   lockTemplateThenFindReplay,
   replayCutoff,
 } from "./generate-replay";
+import { runHourFor } from "./standing-run";
 import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 /** A due template as the 06:00 cron loads it (its items and the customer's name for operator notices). */
@@ -699,9 +700,15 @@ export class OrderTemplatesService {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  @LeaderCron("0 6 * * *", "order-templates.generateDailyOrders")
-  async generateDailyOrders() {
-    const today = new Date();
+  /** Three runs a day; each business has exactly one, the first on its own calendar day (`runHourFor`). */
+  @LeaderCron("0 6,8,10 * * *", "order-templates.generateDailyOrders", { timeZone: "UTC" })
+  async runDailyOrders() {
+    await this.generateDailyOrders(new Date());
+  }
+
+  /** With a `tick`, only the businesses whose run it is; without one, every business. */
+  async generateDailyOrders(tick?: Date) {
+    const today = tick ?? new Date();
     // ISO weekday: 1=Mon, 7=Sun
     const dayOfWeek = isoWeekdayUtc(today);
 
@@ -803,6 +810,10 @@ export class OrderTemplatesService {
 
     for (const tenant of activeTenants) {
       await this.tenantCtx.run(tenant.id, async () => {
+        if (tick) {
+          const zone = await tenantTimeZone(this.prisma, { tenantId: tenant.id });
+          if (runHourFor(startOfUtcDay(tick), zone) !== tick.getUTCHours()) return;
+        }
         const templates = await this.prisma.forTenant().orderTemplate.findMany({
           // REG-B131: a removed (soft-deleted) customer's standing orders stop firing. Stateless on
           // purpose: restoreCustomer() clears deletedAt and the template resumes with no other write.
@@ -836,6 +847,8 @@ export class OrderTemplatesService {
             where: {
               templateId: template.id,
               createdAt: { gte: startOfUtcDay(today) },
+              // pressed the evening before, or moved to another day since: not this day's order
+              requestedDeliveryDate: startOfUtcDay(today),
             },
           });
           if (existing) {
@@ -1327,6 +1340,7 @@ export class OrderTemplatesService {
             template.id,
             restrictionTenantId,
             replaySince,
+            unattended ? targetDay : undefined,
           );
           if (prior) {
             replayed = true;

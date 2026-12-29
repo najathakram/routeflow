@@ -4,6 +4,7 @@ import { DONE_STATUSES } from "./schema.mjs";
 import { resolveLaneId } from "./config.mjs";
 import { itemIdsFromBranch, parseEta } from "./ids.mjs";
 import { DOMAINS, areaDomain } from "./areas.mjs";
+import { openChildren } from "./fold.mjs";
 import { freedItems } from "./next.mjs";
 import { isLegacyMonitorItem, isRegisterOwned } from "./sync.mjs";
 
@@ -307,6 +308,30 @@ export function reconcile({
       suggest: `rf status ${it.id} shipping`,
       item: it.id,
       pr: hit.p.number,
+    });
+  }
+
+  // merged-not-live: auto-status stops at shipping unless a merged PR says "Closes <id>" (W-3585).
+  // Timed from the item's own status: a merge is out of the polled window within two days.
+  for (const it of state.items.values()) {
+    const prs = it.links?.prs ?? [];
+    if (it.status !== "shipping" || !prs.length || prs.some((n) => openNumbers.has(String(n))))
+      continue;
+    const said = (it.history ?? []).filter((h) => h.status !== undefined).map((h) => toMs(h.ts));
+    const landed = prs.map((n) => toMs(mergedByNumber.get(String(n))?.mergedAt));
+    const since = Math.max(toMs(it.createdAt) ?? 0, ...said, ...landed);
+    const kids = openChildren(state.items, it.id);
+    // A child being worked on is a reason to wait; one nobody started is not.
+    const idle = (k) => ["idea", "planned", "spec"].includes(state.items.get(k).status);
+    if (now - since <= DAY || !kids.every(idle)) continue;
+    add({
+      kind: "merged-not-live",
+      severity: "warn",
+      message:
+        `merged, not said live: ${prs.map((n) => `#${n}`).join(", ")}, at shipping for ${ago(now - since)}` +
+        (kids.length ? `, open child: ${kids.join(", ")}` : ""),
+      suggest: `rf status ${it.id} live, or link its next PR`,
+      item: it.id,
     });
   }
 

@@ -34,6 +34,7 @@ import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { downloadCsv, csvDate } from "@/lib/export";
 import {
+  getInvoiceList,
   useInvoices,
   useInvoiceKpiSummary,
   useDeleteInvoice,
@@ -42,7 +43,6 @@ import {
 } from "@/lib/api/invoices";
 import { resolveInvoiceListBalance, resolveInvoiceListBalanceTone } from "./invoice-list-balance";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
-import { apiClient } from "@/lib/api-client";
 import { invoiceListStatusParams } from "@/lib/invoice-list-filter";
 import { useBookkeepingSummary } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
@@ -580,24 +580,22 @@ export default function InvoicesPage() {
     );
   };
 
-  const invoicesQuery = useInvoices(
-    {
-      ...invoiceListStatusParams(statusFilter),
-      statuses: composedStatuses,
-      search: debouncedSearch || undefined,
-      dateFrom: dateFrom || undefined,
-      dateTo: dateTo || undefined,
-      dueFrom: dueFrom || undefined,
-      dueTo: dueTo || undefined,
-      toCollect: toCollectOn || undefined,
-      customerId: customerFilter || undefined,
-      sortBy,
-      sortOrder,
-      page,
-      limit,
-    },
-    { enabled: pageSize.ready },
-  );
+  // The filters, search and sort: the list and its CSV ask for the same.
+  const listParams = {
+    ...invoiceListStatusParams(statusFilter),
+    statuses: composedStatuses,
+    search: debouncedSearch || undefined,
+    searchProducts: (!isCustomer && !!debouncedSearch) || undefined,
+    dateFrom: dateFrom || undefined,
+    dateTo: dateTo || undefined,
+    dueFrom: dueFrom || undefined,
+    dueTo: dueTo || undefined,
+    toCollect: toCollectOn || undefined,
+    customerId: customerFilter || undefined,
+    sortBy,
+    sortOrder,
+  };
+  const invoicesQuery = useInvoices({ ...listParams, page, limit }, { enabled: pageSize.ready });
   const { data, isError } = invoicesQuery;
   // W-2863: the columns the business shows (display only; a CUSTOMER sees everything).
   const columns = useBusinessColumns("invoices", INVOICE_COLUMNS);
@@ -644,23 +642,7 @@ export default function InvoicesPage() {
     setIsExporting(true);
     try {
       const EXPORT_LIMIT = 1000;
-      const res = await apiClient.get("/invoices", {
-        params: {
-          ...invoiceListStatusParams(statusFilter),
-          statuses: composedStatuses,
-          search: debouncedSearch || undefined,
-          dateFrom: dateFrom || undefined,
-          dateTo: dateTo || undefined,
-          dueFrom: dueFrom || undefined,
-          dueTo: dueTo || undefined,
-          toCollect: toCollectOn || undefined,
-          customerId: customerFilter || undefined,
-          sortBy,
-          sortOrder,
-          page: 1,
-          limit: EXPORT_LIMIT,
-        },
-      });
+      const res = await getInvoiceList({ ...listParams, page: 1, limit: EXPORT_LIMIT });
       const payload = res.data as { data: Invoice[]; meta?: { total?: number } };
       const rows = payload.data ?? [];
       downloadCsv(
@@ -875,7 +857,7 @@ export default function InvoicesPage() {
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-start">
         <input
           type="search"
-          placeholder="Search by invoice # or customer…"
+          placeholder={isCustomer ? "Search by invoice # or customer…" : "Number, name, product"}
           aria-label="Search invoices"
           value={search}
           onChange={(e) => setSearch(e.target.value)}

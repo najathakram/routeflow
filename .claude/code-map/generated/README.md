@@ -4,13 +4,13 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4576 files in 139 modules.
+4588 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
 - api `apps/api/src/app-links/`: 2 files, [app-links](api/app-links.md)
 - api `apps/api/src/audit/`: 16 files, [audit](api/audit.md)
-- api `apps/api/src/auth/`: 58 files, [auth](api/auth.md)
+- api `apps/api/src/auth/`: 60 files, [auth](api/auth.md)
 - api `apps/api/src/authorizations/`: 13 files, [authorizations](api/authorizations.md)
 - api `apps/api/src/billing/`: 184 files, [billing](api/billing.md)
 - api `apps/api/src/bookkeeping/`: 12 files, [bookkeeping](api/bookkeeping.md)
@@ -31,7 +31,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 48 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 75 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 232 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 235 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
@@ -40,7 +40,7 @@
 - api `apps/api/src/onboarding/`: 14 files, [onboarding](api/onboarding.md)
 - api `apps/api/src/ops-dashboard/`: 2 files, [ops-dashboard](api/ops-dashboard.md)
 - api `apps/api/src/order-corrections/`: 5 files, [order-corrections](api/order-corrections.md)
-- api `apps/api/src/order-templates/`: 15 files, [order-templates](api/order-templates.md)
+- api `apps/api/src/order-templates/`: 16 files, [order-templates](api/order-templates.md)
 - api `apps/api/src/orders/`: 269 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 9 files, [payment-requests](api/payment-requests.md)
 - api `apps/api/src/payment-review/`: 7 files, [payment-review](api/payment-review.md)
@@ -83,7 +83,7 @@
 - api `apps/api/src/vendor-bills/`: 29 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 14 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 717 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
+- web `apps/web/app/(dashboard)/`: 721 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 90 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -93,7 +93,7 @@
 - web `apps/web/app/handoff/`: 1 files, [app-handoff](web/app-handoff.md)
 - web `apps/web/app/site-page/`: 1 files, [app-site-page](web/app-site-page.md)
 - web `apps/web/app/verify-email/`: 1 files, [app-verify-email](web/app-verify-email.md)
-- web `apps/web/components/`: 136 files, [components](web/components.md)
+- web `apps/web/components/`: 137 files, [components](web/components.md)
 - web `apps/web/components/account-statement/`: 6 files, [components-account-statement](web/components-account-statement.md)
 - web `apps/web/components/audit/`: 2 files, [components-audit](web/components-audit.md)
 - web `apps/web/components/auth/`: 4 files, [components-auth](web/components-auth.md)
@@ -117,7 +117,7 @@
 - web `apps/web/components/scan/`: 1 files, [components-scan](web/components-scan.md)
 - web `apps/web/components/site-frame/`: 3 files, [components-site-frame](web/components-site-frame.md)
 - web `apps/web/hooks/`: 2 files, [hooks](web/hooks.md)
-- web `apps/web/lib/`: 362 files, [lib](web/lib.md)
+- web `apps/web/lib/`: 363 files, [lib](web/lib.md)
 - web `apps/web/lib/api/`: 124 files, [lib-api](web/lib-api.md)
 - web `apps/web/lib/hooks/`: 17 files, [lib-hooks](web/lib-hooks.md)
 - web `apps/web/lib/i18n/`: 2 files, [lib-i18n](web/lib-i18n.md)

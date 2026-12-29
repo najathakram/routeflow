@@ -15,6 +15,8 @@ import {
   type InvoiceUnitFields,
 } from "./invoice-line-unit-adapter";
 
+import { withChosenUnit } from "../[id]/edit/_components/NewLineUnit";
+
 /** VU-4a adapter: invoice line <-> the shared unit helpers. Box 24 @ 48.00; Case 12 pcs @ 24.00 (tier 1). */
 
 const tier1 = () => 1;
@@ -59,6 +61,24 @@ const line = (over: Partial<InvoiceUnitFields> = {}): InvoiceUnitFields => ({
   avgCost: 30,
   tierPrices: { pricePerUnit: "48" },
   ...over,
+});
+
+describe("W-3446: a Case line that did not change keeps what it holds", () => {
+  const box = { regularPrice: 60, isSpecialPrice: true, priceEdited: true };
+  const onCase = () => chooseUnit([line(box)], "k1", CASE, false, tier1)[0];
+
+  it("another line picks a unit: the typed price stays typed, the box price behind it too", () => {
+    const typed = withTypedPrice(onCase(), 25);
+    const other = line({ key: "k2", productId: "p2", description: "Beta" });
+    const [kept] = chooseUnit([typed, other], "k2", CASE, false, tier1);
+    expect(kept).toMatchObject({ unitPrice: 25, priceEdited: true, packDisplay: box });
+    expect(chooseUnit([kept], "k1", BOX, false, tier1)[0]).toMatchObject(box);
+  });
+
+  it("the invoice edit page, its own unit read again at the same price: back on the box shows the box price", () => {
+    const again = withChosenUnit(onCase() as never, CASE, true, 1);
+    expect(withChosenUnit(again, BOX, false, 1)).toMatchObject(box);
+  });
 });
 
 describe("chooseUnit", () => {

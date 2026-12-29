@@ -47,4 +47,9 @@ export class PickupCompleteDto extends RestrictionAckDto {
   @IsOptional()
   @IsBoolean()
   takeOffRun?: boolean;
+
+  /** W-3600: false = issue the invoice without emailing it. Left out (an older page or app) = emailed, as before. */
+  @IsOptional()
+  @IsBoolean()
+  emailInvoice?: boolean;
 }

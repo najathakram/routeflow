@@ -52,7 +52,7 @@ export const CLOSED_HANDLERS = [
     "stripe-connect/stripe-connect.controller.ts",
     { method: "disconnect" },
   ),
-  // data import (14)
+  // data import (12)
   h("import.importContacts", "POST", "/import/contacts", "import/import.controller.ts"),
   h("import.importInvoices", "POST", "/import/invoices", "import/import.controller.ts"),
   h("import.importPayments", "POST", "/import/payments", "import/import.controller.ts"),
@@ -83,18 +83,6 @@ export const CLOSED_HANDLERS = [
     "import.markSupplierOnlyCustomers",
     "POST",
     "/import/contacts/mark-supplier-only",
-    "import/import.controller.ts",
-  ),
-  h(
-    "import.diagnoseOrphanedContacts",
-    "GET",
-    "/import/contacts/orphans",
-    "import/import.controller.ts",
-  ),
-  h(
-    "import.adoptOrphanedContacts",
-    "POST",
-    "/import/contacts/adopt-orphans",
     "import/import.controller.ts",
   ),
   // migration (6)

@@ -144,6 +144,32 @@ describe("Save on Edit Items never reports your own save as a conflict (row 698)
     expect(screen.getByRole("button", { name: /^save changes$/i })).toBeInTheDocument();
   });
 
+  it("REAL concurrent change: the typed figure stays until Reload, theirs is shown then, and typing it again saves (W-3424)", async () => {
+    patch.mockRejectedValueOnce(stale409()).mockResolvedValueOnce({ data: order(7, 3) });
+    await openEdit();
+    fireEvent.change(qty(), { target: { value: "7" } });
+    server = order(12, 2);
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(conflictNotice()).not.toBeNull());
+    expect(qty().value).toBe("7");
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(conflictNotice()).toBeNull());
+    expect(qty().value).toBe("12"); // both changed it: theirs stands, and the page says to check it
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Someone else changed this order — re-check it" }),
+    );
+    fireEvent.change(qty(), { target: { value: "7" } });
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    expect(patch.mock.calls[1][1]).toMatchObject({
+      expectedRevisionNumber: 2,
+      items: [{ id: "li-1", qty: 7 }],
+    });
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Order updated" })),
+    );
+  });
+
   it("REAL concurrent change on a DIFFERENT field still conflicts (nothing this editor sent is on the server)", async () => {
     patch.mockRejectedValueOnce(stale409());
     await openEdit();

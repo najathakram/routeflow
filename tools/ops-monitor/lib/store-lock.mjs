@@ -8,10 +8,12 @@
 //     none can be its owner). Other git on the machine works in other repos (storeGitStarts).
 // Every decision is written, dated, to a note file that ops-health quotes.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const STALE_LOCK_MS = 10 * 60_000;
+// Under the specs lock, for an empty lock: git died before it wrote a byte of the new index.
+const EMPTY_LOCK_MS = 2 * 60_000;
 const CLOCK_SLACK_MS = 2000; // process start times and file times come from different clocks
 
 /** Pure: null when there is no lock, else { clear, line }. */
@@ -33,18 +35,22 @@ export function staleLockVerdict({ lockMtimeMs, now, gitStarts, maxAgeMs = STALE
  * Pure: start times of the git processes that could own the store's index.lock: those started by an
  * ops-monitor process (server, rf, ops-writer: every specs git runs from tools/ops-monitor). Any other
  * git on the machine (12-02: pushes queued for an hour in pre-push hooks) works in another repo and
- * must not hold a clear back. null (could not list) stays null.
+ * must not hold a clear back. null (could not list) stays null. `orphans` also counts a git whose
+ * parent is gone: a killed rf can leave its git running.
  */
-export function storeGitStarts(rows) {
+export function storeGitStarts(rows, { orphans = false } = {}) {
   if (!Array.isArray(rows)) return null;
   return rows
-    .filter((r) => /tools[\\/]ops-monitor[\\/]/.test(r?.parentCmd ?? ""))
+    .filter(
+      (r) =>
+        /tools[\\/]ops-monitor[\\/]/.test(r?.parentCmd ?? "") || (orphans && r && !r.parentCmd),
+    )
     .map((r) => r.startMs)
     .filter(Number.isFinite);
 }
 
 /** Start times (ms) of the running git processes the ops monitor started; null when unlistable. */
-export function gitProcessStarts() {
+export function gitProcessStarts(which) {
   const opts = { encoding: "utf8", timeout: 20_000, windowsHide: true };
   if (process.platform === "win32") {
     // One line per git.exe: start time (UTC, ISO), a tab, the parent's command line.
@@ -70,6 +76,7 @@ export function gitProcessStarts() {
           const [t, ...rest] = l.split("\t");
           return { startMs: Date.parse(t), parentCmd: rest.join("\t") };
         }),
+      which,
     );
   }
   const r = spawnSync("ps", ["-A", "-o", "pid=,ppid=,etimes=,comm=,args="], opts);
@@ -84,12 +91,25 @@ export function gitProcessStarts() {
   return storeGitStarts(
     procs
       .filter((p) => p.comm === "git" || p.comm.endsWith("/git"))
-      .map((p) => ({ startMs: now - p.secs * 1000, parentCmd: byPid.get(p.ppid)?.args ?? "" })),
+      .map((p) => ({
+        startMs: now - p.secs * 1000,
+        parentCmd: p.ppid === "1" ? "" : (byPid.get(p.ppid)?.args ?? ""), // 1 adopts orphans
+      })),
+    which,
   );
 }
 
-/** One check of <dir>/.git/index.lock; returns the line to report, or null when there is no lock. */
-export function clearStaleStoreLock({ dir, note, now = Date.now(), gitStarts = gitProcessStarts }) {
+/**
+ * One check of <dir>/.git/index.lock; returns the line to report, or null when there is no lock.
+ * `aside` (the caller holds the specs lock): only an empty lock, after 2 minutes, and it is renamed.
+ */
+export function clearStaleStoreLock({
+  dir,
+  note,
+  now = Date.now(),
+  gitStarts = gitProcessStarts,
+  aside = false,
+}) {
   const lock = join(dir, ".git", "index.lock");
   let first;
   try {
@@ -97,7 +117,14 @@ export function clearStaleStoreLock({ dir, note, now = Date.now(), gitStarts = g
   } catch {
     return null; // no lock: the normal case
   }
-  const v = staleLockVerdict({ lockMtimeMs: first.mtimeMs, now, gitStarts: gitStarts() });
+  // Before the process listing, which can take 20 s.
+  if (aside && (first.size > 0 || now - first.mtimeMs < EMPTY_LOCK_MS)) return null;
+  const v = staleLockVerdict({
+    lockMtimeMs: first.mtimeMs,
+    now,
+    gitStarts: gitStarts({ orphans: aside }),
+    maxAgeMs: aside ? EMPTY_LOCK_MS : STALE_LOCK_MS,
+  });
   let line = v.line;
   if (v.clear) {
     // Listing git processes can take ~20 s; a git that took the lock again meanwhile rewrote it
@@ -112,12 +139,14 @@ export function clearStaleStoreLock({ dir, note, now = Date.now(), gitStarts = g
       line = `store index.lock changed while checking; left`;
     } else {
       try {
-        rmSync(lock);
+        if (aside) renameSync(lock, `${lock}.stale-${now}`);
+        else rmSync(lock);
       } catch (e) {
         line = `store index.lock stale but could not be removed: ${e.code ?? e.message}`;
       }
     }
   }
+  if (!note) return line;
   try {
     mkdirSync(dirname(note), { recursive: true });
     writeFileSync(note, `${new Date(now).toISOString()} ${line}\n`);

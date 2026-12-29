@@ -128,9 +128,15 @@ async function start(basis: RegExp, ...codes: string[]) {
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   for (const code of codes) {
-    await add(user, code);
+    await user.type(bar(), code);
+    const refocus = jest.spyOn(bar(), "focus");
+    await user.keyboard("{Enter}");
     await screen.findByDisplayValue(catalog[code].name as string);
+    // the page puts the cursor back in the scan field a moment after the line is there; before that it takes it from a button
+    await waitFor(() => expect(refocus).toHaveBeenCalled());
+    refocus.mockRestore();
   }
+  await nap(60); // the page puts the cursor back in the scan field 30 ms after an add
   return user;
 }
 /** Click into Alpha's price, or another box, and type. */
@@ -149,6 +155,7 @@ async function sent(user: User) {
 }
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSale.mockReset(); // an answer a failed case left behind
   localStorage.clear();
   mockUnits = false;
   mockSaving = false;

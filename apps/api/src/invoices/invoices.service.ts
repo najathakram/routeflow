@@ -60,6 +60,7 @@ import * as du from "./invoice-display-unit"; // SA-827 display units
 import { relinkExactPairs } from "./invoice-line-relink";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { recomputeOrderFromInvoices } from "./order-backsync";
+import { saveWithOrder } from "./save-with-order";
 import {
   loadEditCatalog,
   orderSyncLines,
@@ -2742,7 +2743,9 @@ export class InvoicesService {
       );
       await primeIssuedDisplay(this.prisma, edit, inv, items, this.entitlements); // A1-M1
 
-      const { updated } = await this.prisma.tenantTransaction(async (tx: any) => {
+      const syncOrder = async (tx: any) =>
+        inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub);
+      const { updated } = await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
         // Serialize concurrent saves of this invoice: rows are read AFTER the lock, so a second save
         // sees the first's rows and totals instead of writing over them (no P2025, total = its lines).
         // Lock order (SA-137/203): the ORDER row first, then the invoice (loadLockedInvoiceForEdit, B1043).
@@ -2889,7 +2892,7 @@ export class InvoicesService {
       });
       // Backward sync: keep the linked order in step with the edited invoice.
       // SA-233/235: ALWAYS the full coverage recompute (no payload-shape gate); identical rows are skipped inside it.
-      if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId, undefined, actor?.sub);
+      // W-3424: `saveWithOrder` ran it (`syncOrder`), behind both exits of the save above and in its transaction.
       return updated;
     }
 

@@ -1269,3 +1269,20 @@ test(
     );
   },
 );
+
+// 12-29 09:35Z: an rf killed mid-commit left an empty index.lock; every later write failed on it.
+test("W-3585: an append sets an old empty index.lock aside and lands; a fresh one still refuses it", async () => {
+  const dir = join(tmp, "clone-killed");
+  git(tmp, "clone", "--quiet", remote, dir);
+  git(dir, "config", "user.name", "Machine k");
+  git(dir, "config", "user.email", "k@example.com");
+  const lock = join(dir, ".git", "index.lock");
+  const write = (text) =>
+    appendEvents([ev("m-k", "note", null, { text })], { dir, home: join(tmp, "home-killed") });
+  writeFileSync(lock, "");
+  await assert.rejects(write("too early"), /index\.lock/);
+  const old = new Date(Date.now() - 3 * 60_000);
+  utimesSync(lock, old, old);
+  assert.equal((await write("lands")).pushed, true);
+  assert.equal(git(dir, "status", "--porcelain").trim(), "", "all committed");
+});

@@ -32,3 +32,16 @@ describe("PickupCompleteDto.registerKey (SA-750r3)", () => {
     }
   });
 });
+
+describe("PickupCompleteDto.emailInvoice (W-3600)", () => {
+  it("takes true, false or nothing, and refuses anything else (400 at the edge, before the hand-over)", async () => {
+    for (const body of [{ emailInvoice: true }, { emailInvoice: false }, {}]) {
+      const r = await check(body);
+      expect(r.fields).toEqual([]);
+      expect(r.dto.emailInvoice).toBe(body.emailInvoice);
+    }
+    for (const emailInvoice of ["yes", "false", 0]) {
+      expect((await check({ emailInvoice })).fields).toEqual(["emailInvoice"]);
+    }
+  });
+});

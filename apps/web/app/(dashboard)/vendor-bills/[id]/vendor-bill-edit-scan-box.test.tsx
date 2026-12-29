@@ -224,6 +224,58 @@ describe("counts what is scanned", () => {
   });
 });
 
+it("answers in the wrong order: the lines are in the order of the scans, and it says what came last", async () => {
+  await edit();
+  scan("CASE");
+  scan("COLA");
+  answers.reverse();
+  await answer(1);
+  expect(shown()).toBe("1  40");
+  await answer();
+  expect(shown()).toBe("2  40 1 24 12.0000");
+  expect(screen.getByText("Added Acme Cola")).toBeVisible();
+});
+
+it("a code that ends with Tab counts, and the cursor stays", async () => {
+  await edit();
+  fireEvent.change(box(), { target: { value: "CASE" } });
+  expect(fireEvent.keyDown(box(), { key: "Tab" })).toBe(false);
+  await answer();
+  expect(await saved()).toEqual([COLA_1, CRATE_1]);
+});
+
+/** Every expected value here is what the field did before W-3302 (cab4455d88). */
+it.each([
+  ["the missing 3 of 01245", "01245", 3, "3", "012345"],
+  ["the missing 5 at the end", "01234", 5, "5", "012345"],
+  ["more words after a number", "Pallet 2", 8, " of 4", "Pallet 2 of 4"],
+  ["more words after a word", "Freight", 7, " in", "Freight in"],
+])(
+  "a line's own field keeps the text typed on after Enter: %s",
+  async (_n, text, at, more, whole) => {
+    await edit();
+    fireEvent.click(button(/add item/i));
+    const input = screen.getByPlaceholderText<HTMLInputElement>(/^Search products/);
+    const type = (keys: string) => {
+      for (const key of keys) {
+        const [from, to] = [input.selectionStart ?? 0, input.selectionEnd ?? 0];
+        const { value } = input;
+        fireEvent.change(input, {
+          target: { value: value.slice(0, from) + key + value.slice(to) },
+        });
+        input.setSelectionRange(from + 1, from + 1);
+      }
+    };
+    fireEvent.focus(input);
+    type(text);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await answer();
+    input.setSelectionRange(at, at); // a click into the text
+    type(more);
+    expect(input).toHaveValue(whole);
+  },
+);
+
 describe("Save with a lookup out", () => {
   it.each([1, 2])("%i out: waits for the last one, then sends once", async (n) => {
     await edit();
@@ -267,9 +319,28 @@ describe("Save with a lookup out", () => {
     } finally {
       jest.useRealTimers();
     }
-    expect(screen.getByText("Scan lookup failed — try again")).toBeInTheDocument();
+    expect(screen.getByText("DEAD: Scan lookup failed — try again")).toBeInTheDocument();
     expect(screen.getByText(/The bill isn't saved yet/)).toBeInTheDocument();
     expect(mockPatch).not.toHaveBeenCalled();
+    expect(await saved()).toEqual([COLA_1]);
+  });
+
+  it("a second lookup for the same code does not make Save wait longer than 6 seconds", async () => {
+    await edit();
+    scan("CASE");
+    scan("NO-SUCH");
+    jest.useFakeTimers();
+    try {
+      answers.pop()!();
+      pressSave();
+      await act(() => jest.advanceTimersByTimeAsync(6_000));
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(screen.getByText("CASE was not added in time.")).toBeInTheDocument();
+    expect(screen.getAllByText(/The bill isn't saved yet/).length).toBeGreaterThan(0);
+    await answer(); // too late: it was said to be left out
     expect(await saved()).toEqual([COLA_1]);
   });
 

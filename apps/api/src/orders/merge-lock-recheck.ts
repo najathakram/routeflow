@@ -21,7 +21,9 @@
  */
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, ItemStatus, OrderStatus, Prisma } from "@prisma/client";
+import { tenantTodayDay } from "../common/calendar-date";
 import { lockRowsNoWait } from "../common/db-locks";
+import { resolveZone } from "../common/tenant-time-zone";
 import { mergeInProgress } from "./merge-contention";
 import { ORDER_HAS_NO_LIVE_DELIVERED_LINE } from "./delivered-line-lock";
 import { sameFulfilPathAsWinner, unshipped } from "./merge-candidates";
@@ -148,10 +150,14 @@ export async function readMergeGroup(
   // force: a loser with MORE THAN ONE DRAFT invoice, or a batch draft, is skipped (the merge removes only one plain mirror)
   const eligible = kind === "force" ? await withoutMultiDraftOrders(db, found) : found;
   const multiDraftSkipped = kind === "force" ? found.filter((o) => !eligible.includes(o)) : [];
+  // W-3576 (owner Q57): RouteFlow itself keeps a later day's order apart; a person's consolidate (`force`) joins all.
+  const dated =
+    kind === "auto" && eligible.length > 1 && eligible.some((o) => o.requestedDeliveryDate);
   // a SHIP order never folds into a ROUTE one; a post-create sweep folds only the new order's path
   const group = sameFulfilPathAsWinner(
     unshipped(eligible),
     kind === "auto" ? focusOrderId : undefined,
+    dated ? await businessToday(db, eligible[0].tenantId) : undefined,
   );
   // W-762 / SA-918: any discounted participant (the winner included) blocks the merge. `force` refuses (409); `auto`
   // skips by returning an empty group, which every auto caller already reads as "nothing to fold".
@@ -198,6 +204,10 @@ export async function readKeptSeparate(
     rows.push({ orderId: o.id, orderNumber: o.orderNumber ?? null, reason: "MULTI_DRAFT" });
   }
   return rows;
+}
+
+async function businessToday(db: any, tenantId: string | null): Promise<string> {
+  return tenantTodayDay((await resolveZone(db, { tenantId: tenantId ?? "" })).zone);
 }
 
 async function withoutMultiDraftOrders(db: any, found: MergeOrder[]): Promise<MergeOrder[]> {
