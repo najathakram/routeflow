@@ -105,11 +105,7 @@ describe("OrderTemplatesService.generateDailyOrders — UTC day window (B955)", 
       where: {
         templateId: "t1",
         createdAt: { gte: new Date("2026-01-15T00:00:00.000Z") },
-        // W-3534: after 06:00 UTC only an order dated this day counts
-        OR: [
-          { createdAt: { lt: new Date("2026-01-15T06:00:00.000Z") } },
-          { requestedDeliveryDate: { gte: new Date("2026-01-15T00:00:00.000Z") } },
-        ],
+        requestedDeliveryDate: new Date("2026-01-15T00:00:00.000Z"), // W-3534: only an order dated this day
       },
     });
   });

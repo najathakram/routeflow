@@ -53,14 +53,8 @@ describe("OrderTemplatesService generation replay (B1054)", () => {
     items: [{ productId: "p1", qty: 3, notes: null }],
   };
   const DAY_START = new Date("2026-01-15T00:00:00.000Z");
-  // W-3534: after 06:00 UTC only an order dated this day counts as this day's
-  const MADE_FOR_DAY = {
-    createdAt: { gte: DAY_START },
-    OR: [
-      { createdAt: { lt: new Date("2026-01-15T06:00:00.000Z") } },
-      { requestedDeliveryDate: { gte: DAY_START } },
-    ],
-  };
+  // W-3534: only an order dated this day counts as this day's
+  const MADE_FOR_DAY = { createdAt: { gte: DAY_START }, requestedDeliveryDate: DAY_START };
 
   beforeEach(async () => {
     jest.clearAllMocks();

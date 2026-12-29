@@ -39,15 +39,16 @@ type Row = {
   createdAt: Date;
   requestedDeliveryDate: Date | null;
 };
-const inRange = (value: Date | null, range?: { gte?: Date; lt?: Date }): boolean =>
+const inRange = (value: Date | null, range?: Date | { gte?: Date; lt?: Date }): boolean =>
   !range ||
-  (value !== null && (!range.gte || value >= range.gte) && (!range.lt || value < range.lt));
+  (range instanceof Date
+    ? value?.getTime() === range.getTime()
+    : value !== null && (!range.gte || value >= range.gte) && (!range.lt || value < range.lt));
 const matches = (row: Row, where: any): boolean =>
   (!where.templateId || row.templateId === where.templateId) &&
   (!where.status || row.status !== where.status.not) &&
   inRange(row.createdAt, where.createdAt) &&
-  inRange(row.requestedDeliveryDate, where.requestedDeliveryDate) &&
-  (!where.OR || where.OR.some((part: any) => matches(row, part)));
+  inRange(row.requestedDeliveryDate, where.requestedDeliveryDate);
 
 describe("OrderTemplatesService: standing orders on the business's own day (W-3534)", () => {
   let service: OrderTemplatesService;
@@ -199,17 +200,27 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     expect((await runDay(zone, day)).reduce((a, b) => a + b, 0)).toBe(1);
   });
 
-  it("Los Angeles, pressed at 11 PM on Thursday: neither check counts it, Friday's order is made", async () => {
-    pressed("2027-01-01T07:00:00Z", "2026-12-31");
-    expect(await runAt(LA, "2027-01-01T08:00:00Z")).toBe(1);
-    // the unlocked check, then the one under the template's row lock
-    const answers = prisma.order.findFirst.mock.results.map((r) => r.value as Promise<unknown>);
-    expect(await Promise.all(answers)).toEqual([null, null]);
+  // An order from this template that exists before the run: what it is, who, made at, dated, the run, orders the run makes.
+  it.each([
+    // the evening before: that day's order, so the morning's is still made (owner, Dec 29)
+    ["pressed at 11 PM", LA, "2027-01-01T07:00Z", "2026-12-31", "08", 1],
+    ["pressed at 5 PM", LA, "2027-01-01T01:00Z", "2026-12-31", "08", 1],
+    ["pressed at 8 PM", "America/New_York", "2027-01-01T01:00Z", "2026-12-31", "06", 1],
+    // a cart that joined it gave it another day
+    ["pressed at 10:30 PM, moved to Monday", LA, "2027-01-01T06:30Z", "2027-01-04", "08", 1],
+    ["pressed at 12:30 AM, moved to Monday", PHOENIX, "2027-01-01T07:30Z", "2027-01-04", "08", 1],
+    ["pressed at 5 PM, moved to Friday", LA, "2027-01-01T01:00Z", "2027-01-01", "08", 0],
+    ["pressed on Tuesday, moved to Friday", LA, "2026-12-30T01:00Z", "2027-01-01", "08", 1],
+  ])("Friday Jan 1, %s (%s)", async (_what, zone, createdAt, dated, hour, made) => {
+    pressed(createdAt, dated);
+    expect(await runAt(zone, `2027-01-01T${hour}:00:00Z`)).toBe(made);
+    // when Friday's order is made, both checks passed: the unlocked one and the one under the template's row lock
+    expect(prisma.order.findFirst).toHaveBeenCalledTimes(made ? 2 : 1);
   });
 
-  it("Los Angeles, pressed at 5 PM on Thursday (01:00 UTC): the run leaves Friday out, as today", async () => {
-    pressed("2027-01-01T01:00:00Z", "2026-12-31");
-    expect(await runAt(LA, "2027-01-01T08:00:00Z")).toBe(0);
+  it("the same run twice makes one order", async () => {
+    expect(await runAt(LA, "2027-01-01T08:00:00Z")).toBe(1);
+    expect(await runAt(LA, "2027-01-01T08:00:30Z")).toBe(0);
   });
 
   it("Los Angeles, the old version made Friday's order at 06:00 UTC: not made again at 08:00", async () => {
@@ -231,11 +242,11 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     expect(prisma.order.findFirst).toHaveBeenCalledTimes(2);
   });
 
-  it("the cron's text and STANDING_RUN_HOURS name the same hours, under the unchanged job name", () => {
+  it("the cron's text and STANDING_RUN_HOURS name the same hours, in UTC, under the unchanged job name", () => {
     const source = readFileSync(join(__dirname, "order-templates.service.ts"), "utf8");
     expect(STANDING_RUN_HOURS).toEqual([6, 8, 10]);
     expect(source).toContain(
-      `@LeaderCron("0 ${STANDING_RUN_HOURS.join(",")} * * *", "order-templates.generateDailyOrders")\n  async runDailyOrders()`,
+      `@LeaderCron("0 ${STANDING_RUN_HOURS.join(",")} * * *", "order-templates.generateDailyOrders", { timeZone: "UTC" })\n  async runDailyOrders()`,
     );
   });
 });

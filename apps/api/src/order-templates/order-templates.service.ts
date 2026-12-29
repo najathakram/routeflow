@@ -72,7 +72,7 @@ import {
   lockTemplateThenFindReplay,
   replayCutoff,
 } from "./generate-replay";
-import { madeForDay, runHourFor } from "./standing-run";
+import { runHourFor } from "./standing-run";
 
 /** A due template as the 06:00 cron loads it (its items and the customer's name for operator notices). */
 interface DueTemplate {
@@ -700,7 +700,7 @@ export class OrderTemplatesService {
   }
 
   /** Three runs a day; each business has exactly one, the first on its own calendar day (`runHourFor`). */
-  @LeaderCron("0 6,8,10 * * *", "order-templates.generateDailyOrders")
+  @LeaderCron("0 6,8,10 * * *", "order-templates.generateDailyOrders", { timeZone: "UTC" })
   async runDailyOrders() {
     await this.generateDailyOrders(new Date());
   }
@@ -843,7 +843,12 @@ export class OrderTemplatesService {
           // this template. Cron-only rule: an order the operator cancelled is not placed again at 06:00.
           // Manual "Generate now" is different on purpose (findReplayOrder ignores cancelled orders).
           const existing = await this.prisma.forTenant().order.findFirst({
-            where: { templateId: template.id, ...madeForDay(startOfUtcDay(today)) },
+            where: {
+              templateId: template.id,
+              createdAt: { gte: startOfUtcDay(today) },
+              // pressed the evening before, or moved to another day since: not this day's order
+              requestedDeliveryDate: startOfUtcDay(today),
+            },
           });
           if (existing) {
             totalSkipped++;
@@ -1334,7 +1339,7 @@ export class OrderTemplatesService {
             template.id,
             restrictionTenantId,
             replaySince,
-            unattended ? madeForDay(targetDay) : undefined,
+            unattended ? targetDay : undefined,
           );
           if (prior) {
             replayed = true;
