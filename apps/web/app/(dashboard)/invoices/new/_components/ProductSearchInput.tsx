@@ -70,6 +70,7 @@ export function ProductSearchInput({
   onBarcodeNotFound?: (barcode: string) => void;
 }) {
   const [query, setQuery] = React.useState(value);
+  React.useEffect(() => setQuery(value), [value]); // the page can put the line back
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
   const [open, setOpen] = React.useState(false);
   const [expandedParentId, setExpandedParentId] = React.useState<string | null>(null);
@@ -205,6 +206,7 @@ export function ProductSearchInput({
             // product not found by barcode
           }
           // Not found — open create-product modal with scanned code as SKU
+          setOpen(false);
           if (onBarcodeNotFound) {
             onBarcodeNotFound(code);
           }

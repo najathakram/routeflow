@@ -624,18 +624,6 @@ describe("the ruling's red tests (w3272-decision.md)", () => {
     expect(await saved(user)).toEqual([["p-a", at, 2]]);
   });
 
-  // #6064: 1 x 4.00. The chair read text, 2 x 0.00 on the first version; green on it here
-  it("second own scan half in when the first answers: 3 x 4.00", async () => {
-    const user = await open();
-    const release = held();
-    await user.click(field());
-    await user.keyboard(`${A}{Enter}`);
-    await user.keyboard(A.slice(0, 6));
-    await release(ALPHA);
-    await user.keyboard(`${A.slice(6)}{Enter}`);
-    expect(await saved(user)).toEqual([["p-a", 4, 3]]);
-  });
-
   // first version: 4 x 5.00
   it.each(["wedge", "camera"])("field emptied, then own code (%s): 3 x 4.00", async (how) => {
     const user = await typedLine();
@@ -644,6 +632,19 @@ describe("the ruling's red tests (w3272-decision.md)", () => {
     else await camera(A, field());
     expect(await saved(user)).toEqual([["p-a", 4, 3]]);
   });
+
+  // ruled by the chair's addition: only an emptied field drops what the line was
+  it.each(["wedge", "camera"])(
+    "letters typed over the name, then own code (%s): 4 x 5.00",
+    async (how) => {
+      const user = await typedLine();
+      await user.type(field(), "xy");
+      await settle(); // or the wedge reads the typed letters as the front of the code
+      if (how === "wedge") await wedge(user, A, field());
+      else await camera(A, field());
+      expect(await saved(user)).toEqual([["p-a", 5, 4]]);
+    },
+  );
 
   // first version: 3 x 0.00, no product
   it("a letter typed and deleted: 3 x 5.00", async () => {
@@ -795,6 +796,18 @@ describe("the ruling's red tests (w3272-decision.md)", () => {
 });
 
 describe("guards: stays as #6064", () => {
+  // #6064: 1 x 4.00
+  it("second own scan half in when the first answers: 3 x 4.00", async () => {
+    const user = await open();
+    const release = held();
+    await user.click(field());
+    await user.keyboard(`${A}{Enter}`);
+    await user.keyboard(A.slice(0, 6));
+    await release(ALPHA);
+    await user.keyboard(`${A.slice(6)}{Enter}`);
+    expect(await saved(user)).toEqual([["p-a", 4, 3]]);
+  });
+
   it('"Beta" typed and not picked on New invoice stops the sale', async () => {
     const user = await open(A, "Alpha", SALE);
     await user.clear(field());

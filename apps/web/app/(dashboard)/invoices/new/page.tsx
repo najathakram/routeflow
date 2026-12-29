@@ -144,7 +144,7 @@ import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import { useInvoiceCreateAnswer } from "./invoice-create-answer";
-import { scanAgainWith, useScanLines } from "./use-scan-lines";
+import { draftLines, failedPick, lineHeld, scanAgainWith, useScanLines } from "./use-scan-lines";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
@@ -600,7 +600,7 @@ export default function NewInvoicePage() {
   const { startOf, stockNote } = useInvoiceLineStart(items, customer?.id);
   const priced = { priceMap, tierFor, layerLineFor, startOf, picked: pickedProducts, waiting };
   const scans = { customer, blockPick: pricingGate.blockPick, setItems, ...priced };
-  const { reprice, latest, heldLines } = useScanLines(scans);
+  const { latest, putBack, typeIn } = useScanLines(scans);
   /** The row's pending-unit state: qty locked, the tap count, loading / failed + Retry. */
   const pendingUnitOf = (it: LineItemState) => {
     const status = statusFor(toUnitLine(it));
@@ -692,7 +692,7 @@ export default function NewInvoicePage() {
             notesCleared,
             termsCleared,
             adjustment,
-            lines: items,
+            lines: draftLines(items, waiting.current),
           }
         : null,
     [
@@ -986,6 +986,7 @@ export default function NewInvoicePage() {
    * (or 1 unit) — same ergonomics as the order scan flow.
    */
   function placeProduct(
+    seen: LineItemState[], // the lines as the scan saw them, as before W-3308
     product: any,
     scanLevel?: SellLevel,
     opts?: { startOnDefaultUnit?: boolean },
@@ -1000,8 +1001,7 @@ export default function NewInvoicePage() {
       layerLine: layerLineFor(product),
     });
     const { listPrice, effectivePrice } = fresh;
-    // a restored line of this product stays as it was
-    const restored = waits && items.some((i) => i.productId === product.id);
+    const restored = waits && items.some((i) => i.productId === product.id); // it stays as it was
     if (!restored || pickedProducts.current.has(product.id))
       pickedProducts.current.set(product.id, product);
 
@@ -1040,7 +1040,7 @@ export default function NewInvoicePage() {
     // the default start resolves to folds into its twin later. Units off: today's match by product.
     const matches = (it: LineItemState) =>
       unitsOn ? matchesPackLine(it, product.id) : it.productId === product.id;
-    const existing = items.find(matches);
+    const existing = seen.find(matches);
     if (
       existing &&
       unitsOn &&
@@ -1081,9 +1081,8 @@ export default function NewInvoicePage() {
     scheduleScannerRefocus(scanInputRef, 30);
   }
 
-  // W-745: refused by what was known at the scan; an answer that comes late is priced as the page is now
-  const addProductFromCatalog = latest("add", () => pricingGate.failed, placeProduct);
-  const failedPick = (args: unknown[]) => !!args[1] && pricingGate.failed; // typing is not a pick
+  const addNow = latest("add", () => pricingGate.failed, placeProduct); // W-745; late = priced now
+  const addProductFromCatalog = addNow.bind(null, items);
 
   // ── Top-of-table scan/search input ───────────────────────────────────────────
 
@@ -1137,8 +1136,7 @@ export default function NewInvoicePage() {
   const boxOff = saleLocked || pricingGate.blockPick || basis === "standalone";
   const more = { rows: rowRefs, who: customer?.id, off: boxOff, toScan: () => toScan(true) };
   const [boxScan, placeItems] = useScanInNumberField(items, setItems, addByCode, more);
-  const again = { who: customer?.id, reprice, unitsOn, toast, placeItems };
-  const scanAgain = scanAgainWith({ ...again, add: addProductFromCatalog });
+  const scanAgain = scanAgainWith({ unitsOn, toast, placeItems, add: addProductFromCatalog });
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
@@ -2056,10 +2054,6 @@ export default function NewInvoicePage() {
                         className={cn(
                           "group relative min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
                         )}
-                        onFocus={(e) => {
-                          if (!e.currentTarget.contains(e.relatedTarget))
-                            heldLines.forget(item.key);
-                        }}
                       >
                         {noProducts ? (
                           <input
@@ -2080,6 +2074,7 @@ export default function NewInvoicePage() {
                               setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
                               setCreateProductTargetIdx(idx);
                               setCreateProductOpen(true);
+                              updateItem(item.key, { was: undefined }); // typed, not scanned: it stays
                             }}
                             onBarcodeNotFound={(barcode) => {
                               const idx = items.findIndex((it) => it.key === item.key);
@@ -2090,7 +2085,7 @@ export default function NewInvoicePage() {
                             }}
                             onChange={latest(
                               item.key,
-                              failedPick,
+                              failedPick(pricingGate.failed, item),
                               (
                                 desc: string,
                                 pid: string,
@@ -2103,10 +2098,12 @@ export default function NewInvoicePage() {
                               ) => {
                                 // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
                                 // server's own baseline) — list for a tier customer would be refused.
-                                if (pid && product) pickedProducts.current.set(pid, product);
-                                const held = heldLines.seen(item, customer?.id, pid, !!scanLevel);
-                                if (held)
-                                  return scanAgain(item.key, held, product, scanLevel!, !!shared);
+                                if (!pid) return typeIn(item.key, desc);
+                                if (!rowRefs.current.has(item.key)) return; // removed meanwhile
+                                if (product) pickedProducts.current.set(pid, product);
+                                const held = lineHeld(item);
+                                if (scanLevel && held.productId === pid)
+                                  return scanAgain(held, product, scanLevel, !!shared);
                                 const waits = !!pid && pricingGate.blockPick;
                                 waiting.current[waits ? "add" : "delete"](item.key);
                                 const layerLine =
@@ -2174,6 +2171,7 @@ export default function NewInvoicePage() {
                                   pieceUnitPrice: undefined,
                                   sellBy: undefined,
                                   priceEdited: false,
+                                  was: waits ? item : undefined,
                                   startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
                                   pendingTaps: unitsOn && !!pid ? 1 : undefined,
                                   ...startOf(
@@ -2641,7 +2639,9 @@ export default function NewInvoicePage() {
       <InlineCreateProductModal
         isOpen={createProductOpen}
         onClose={() => {
-          if (createProductTargetIdx === null) toScan(); // W-3272: the cursor is not left nowhere
+          if (createProductTargetIdx === null)
+            toScan(); // W-3272: the cursor is not left nowhere
+          else if (createProductInitialSku) putBack(items[createProductTargetIdx]?.key);
           setCreateProductOpen(false);
           setCreateProductTargetIdx(null);
         }}
@@ -2651,6 +2651,7 @@ export default function NewInvoicePage() {
             // Real box size so a just-created boxed product gets the Boxes+Pcs
             // editor — mirrors the ProductSearchInput onChange handler above.
             const upb = boxedUnitsPerBox(product.unitsPerBox);
+            waiting.current.delete(items[createProductTargetIdx]?.key);
             setItems((prev) =>
               prev.map((item, i) =>
                 i === createProductTargetIdx
@@ -2659,6 +2660,7 @@ export default function NewInvoicePage() {
                       description: displayProductName(product),
                       productId: product.id,
                       charge: undefined,
+                      was: undefined,
                       unitPrice: parseFloat(product.pricePerUnit) || 0,
                       unitsPerBox: upb,
                       boxes: upb ? 1 : undefined,

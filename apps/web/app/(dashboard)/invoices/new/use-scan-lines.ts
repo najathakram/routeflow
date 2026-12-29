@@ -5,6 +5,7 @@ import { isShapedLine, UNITS_LOADING_SCAN_MESSAGE } from "@/lib/default-unit-lin
 import { mergeIntoPackLine } from "./invoice-line-unit-adapter";
 import { bumpInvoiceLine } from "../invoice-scan-level";
 import { catalogPricing } from "./invoice-catalog-price";
+import { createEmptyItem } from "./line-item";
 import type { LineItemState } from "./_components/use-sale-submit";
 
 /** W-3308: the latest render's handler per key, so a lookup answered late runs against the page as it is now. */
@@ -74,48 +75,68 @@ export function useScanLines(o: {
     const waited = new Set(waiting.current);
     waiting.current!.clear();
     setItems((prev) => {
-      const next = prev.map((it) => reprice(it, waited.has(it.key)));
+      const next = prev.map((it) => {
+        const waits = waited.has(it.key);
+        // a typed-over line is priced through what it was
+        return it.productId || !it.was
+          ? reprice(it, waits)
+          : { ...it, was: reprice(it.was, waits) };
+      });
       return next.some((it, i) => it !== prev[i]) ? next : prev;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
   }, [customer?.id, blockPick]);
-  return { reprice, latest: useLatest(), heldLines: useHeldLines() };
+  const change = (key: string, fn: (it: LineItemState) => LineItemState) =>
+    setItems((prev) => prev.map((it) => (it.key === key ? fn(it) : it)));
+  return {
+    latest: useLatest(),
+    putBack: (key = "") => change(key, lineHeld),
+    typeIn: (key: string, text: string) => change(key, (it) => typeOver(it, text)),
+  };
 }
 
-type Held = { line: LineItemState; who?: string };
+/** What typing leaves of a line: a product goes at once, with its price; a line without one keeps everything. */
+const cleared = (it: LineItemState): LineItemState => {
+  const { key, qty, discount, taxable } = it;
+  return it.productId ? { ...createEmptyItem(), key, qty: qty || 1, discount, taxable } : it;
+};
 
-/**
- * W-3272: a wedge scanner types into the line's own field, which clears the line before the scan is known. This keeps
- * what the line held, so a scan of that product adds one more to it.
- */
-function useHeldLines() {
-  const held = React.useRef(new Map<string, Held>());
-  return {
-    forget: (key: string) => void held.current.delete(key),
-    /** Call on every change of a line's field; the line it held, when this is a scan of that product. */
-    seen(item: LineItemState, who: string | undefined, pid: string, scanned: boolean) {
-      if (!pid) {
-        if (item.productId) held.current.set(item.key, { line: item, who });
-        return;
-      }
-      const was = item.productId ? { line: item, who } : held.current.get(item.key);
-      if (scanned && was?.line.productId === pid) return was;
-      held.current.delete(item.key);
-    },
-  };
+/** W-3272: the line before the typing in its field, unless anything else on it changed since; else the line itself. */
+export function lineHeld(it: LineItemState): LineItemState {
+  if (it.productId || !it.was) return it;
+  const typed = cleared(it.was);
+  const fields = ["unitPrice", "priceEdited", "qty", "discount", "taxable"] as const;
+  return fields.every((k) => it[k] === typed[k]) ? it.was : it;
+}
+
+/** No prices: a pick is refused. Typing is no pick, and one more of the line's product passes. */
+export const failedPick = (failed: boolean, it: LineItemState) => (args: unknown[]) =>
+  failed && !!args[1] && !(args[6] && lineHeld(it).productId === args[1]);
+
+/** A key typed in a line's product field. The old name in full again is the old line again. */
+function typeOver(it: LineItemState, description: string): LineItemState {
+  const held = lineHeld(it);
+  if (held !== it && held.description === description) return held;
+  const was = !description ? undefined : it.productId ? { ...it, was: undefined } : it.was;
+  return { ...cleared(it), description, was };
+}
+
+/** W-3308: the kept draft leaves out a product picked while the prices load; its row stays as it was before. */
+export function draftLines(items: LineItemState[], waiting: Set<string>): LineItemState[] {
+  return items.flatMap((it) => {
+    if (!it.productId || !waiting.has(it.key)) return [it];
+    return it.was ? draftLines([it.was], waiting) : [];
+  });
 }
 
 /** The line as it was plus one of what was scanned; a unit line is left for the scan field's own add. */
 export function scanAgainWith(o: {
-  who?: string;
-  reprice: (line: LineItemState) => LineItemState;
   unitsOn: boolean;
   toast: (t: { title: string; variant: "info" }) => void;
   placeItems: (change: (lines: LineItemState[]) => LineItemState[]) => void;
   add: (product: any, level: SellLevel, opts: { startOnDefaultUnit: boolean }) => void;
 }) {
-  return (key: string, held: Held, product: any, level: SellLevel, dflt: boolean) => {
-    const was = held.who === o.who ? held.line : o.reprice(held.line);
+  return (was: LineItemState, product: any, level: SellLevel, dflt: boolean) => {
     const shape = { startOnDefaultUnit: was.startOnDefaultUnit, shaped: isShapedLine(was) };
     const refused = o.unitsOn && pendingScanDecision(shape, { mapsToDefault: dflt }) === "refuse";
     if (refused) o.toast({ title: UNITS_LOADING_SCAN_MESSAGE, variant: "info" });
@@ -125,8 +146,8 @@ export function scanAgainWith(o: {
     };
     o.placeItems((prev) =>
       prev.map((it) => {
-        const base = it.productId ? it : was;
-        return it.key === key && base.productId === product.id ? oneMore(base) : it;
+        const base = lineHeld(it);
+        return it.key === was.key && base.productId === product.id ? oneMore(base) : it;
       }),
     );
     // a unit line: the scan goes where the scan field would put it
