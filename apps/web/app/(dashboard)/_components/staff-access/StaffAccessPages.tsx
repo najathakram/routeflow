@@ -24,18 +24,27 @@ const LEADS_TO: Record<string, string> = {
   "/customers/new": "/customers?action=new",
 };
 
-export function StaffAccessPages({ children }: { children: React.ReactNode }) {
+/** Hands the page through, always from the same place: a page that is open to him is never rebuilt. */
+export function StaffAccessPages({
+  limited,
+  children,
+}: {
+  limited: boolean;
+  children: React.ReactNode;
+}) {
   const pathname = usePathname();
   const router = useRouter();
-  const next = LEADS_TO[pathname];
+  const next = limited ? LEADS_TO[pathname] : undefined;
   React.useEffect(() => {
     if (next) router.replace(next);
   }, [next, router]);
 
+  const draftId = limited ? EDIT.exec(pathname)?.[1] : undefined;
+  const draft = useInvoice(draftId ?? "");
   if (next) return null;
-  const draftId = EDIT.exec(pathname)?.[1];
-  if (draftId) return <OwnDraftOnly id={draftId}>{children}</OwnDraftOnly>;
-  return OPEN.test(pathname) ? <>{children}</> : <ClosedPage />;
+  const closed = limited && !draftId && !OPEN.test(pathname);
+  const instead = draftId ? insteadOfDraft(draft) : closed ? <ClosedPage /> : null;
+  return <>{instead ?? children}</>;
 }
 
 function ClosedPage() {
@@ -54,9 +63,17 @@ function ClosedPage() {
   );
 }
 
-/** Only a draft this person saved opens for changes: the server says which (`editableByMe`) and checks again on save. */
-function OwnDraftOnly({ id, children }: { id: string; children: React.ReactNode }) {
-  const { data: invoice, isLoading, error, isFetching, refetch } = useInvoice(id);
+/**
+ * Only a draft this person saved opens for changes: the server says which (`editableByMe`) and checks again on save.
+ * Null: the page itself.
+ */
+function insteadOfDraft({
+  data,
+  isLoading,
+  error,
+  isFetching,
+  refetch,
+}: ReturnType<typeof useInvoice>) {
   if (isLoading)
     return (
       <div className="flex items-center justify-center p-12">
@@ -65,7 +82,7 @@ function OwnDraftOnly({ id, children }: { id: string; children: React.ReactNode 
     );
   // 403 and 404 are answers (not his, or gone); anything else is a read that failed
   const status = (error as { response?: { status?: number } } | null)?.response?.status;
-  if (!invoice && error && status !== 403 && status !== 404)
+  if (!data && error && status !== 403 && status !== 404)
     return (
       <div role="alert" className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">{STAFF_ACCESS_COPY.draftFailed}</p>
@@ -79,5 +96,9 @@ function OwnDraftOnly({ id, children }: { id: string; children: React.ReactNode 
         </Button>
       </div>
     );
-  return invoice?.status === "DRAFT" && invoice.editableByMe ? <>{children}</> : <ClosedPage />;
+  if (data?.status !== "DRAFT") return <ClosedPage />;
+  // an answer from before his access changed doesn't say whose draft it is: the page stays until the next one does
+  return data.editableByMe || (data.editableByMe === undefined && isFetching) ? null : (
+    <ClosedPage />
+  );
 }
