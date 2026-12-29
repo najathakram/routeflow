@@ -172,6 +172,16 @@ describeDb("the private invoice note, real Postgres (W-3530)", () => {
     ).toBe(0);
   });
 
+  it("a platform admin working directly is support in the history, never the business's own staff", async () => {
+    const s = await seed("support");
+    const admin = s.actor("SUPER_ADMIN");
+    await run(s.tenantId, () =>
+      saveInvoiceStaffNote(db(), s.inv.id, { note: NOTE, expected: null }, admin),
+    );
+    const [row] = await noteRows(s);
+    expect([row.userId, row.impersonatedBy]).toEqual([null, admin.sub]);
+  });
+
   it("another business's invoice is not found and not written", async () => {
     const mine = await seed("mine");
     const theirs = await seed("theirs");

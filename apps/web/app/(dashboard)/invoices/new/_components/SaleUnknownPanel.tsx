@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button, Modal } from "@routeflow/ui/web";
+import { holdInvoiceNote } from "@/lib/held-invoice-note";
 import {
   SALE_RECOVERY_COPY as COPY,
   saleRecovery,
@@ -20,11 +21,14 @@ import { useStaffAccess } from "@/lib/staff-access";
 export function SaleUnknownPanel({
   unknown,
   busy,
+  note,
   onTryAgain,
   onStartNew,
 }: {
   unknown: UnknownSale;
   busy: boolean;
+  /** W-3530: the private note typed on the form; the opened invoice saves it. */
+  note: string;
   onTryAgain: () => void;
   onStartNew: () => void;
 }) {
@@ -53,6 +57,11 @@ export function SaleUnknownPanel({
     >
       {unknown.missing ? null : <p className="font-semibold">{COPY.title}</p>}
       <p>{his(saleRecoveryBody(shown))}</p>
+      {note.trim() && recovery.kind !== "invoice" && (
+        <p className="max-h-40 overflow-y-auto whitespace-pre-line break-words">
+          {`Your private note isn't saved. Copy it if you leave this page:\n${note}`}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <Button className="min-h-[44px]" onClick={onTryAgain} disabled={busy}>
           {COPY.tryAgain}
@@ -60,6 +69,7 @@ export function SaleUnknownPanel({
         {recovery.kind === "invoice" ? (
           <Link
             href={`/invoices/${recovery.id}`}
+            onClick={() => holdInvoiceNote(recovery.id, note)}
             className="inline-flex min-h-[44px] items-center text-brand-700 underline"
           >
             {COPY.openInvoice}

@@ -1,6 +1,7 @@
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { writeAuditEvent } from "../audit/audit-event";
+import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { seesHandOverStamp } from "../orders/handover-stamp";
@@ -64,7 +65,7 @@ export async function saveInvoiceStaffNote(
       tenantId: tenantId as string,
       action: "invoice.note-changed",
       entity: { type: "invoice", id },
-      actor: { userId: user.sub, impersonatedBy: user.impersonatedBy ?? null, via: "STAFF" },
+      actor: auditActorOf(user),
       before: { privateNote: expected !== null },
       after: { privateNote: note !== null },
       refs: [],

@@ -35,6 +35,8 @@ export interface RecordCardProps {
   amountTone?: "default" | "danger";
   /** The customer or supplier. */
   subtitle?: React.ReactNode;
+  /** Under the subtitle, for example a note; its own buttons go above the stretched link (`relative z-10`). */
+  extra?: React.ReactNode;
   /** Status badges and chips. */
   badges?: React.ReactNode;
   /** The meta row, for example the date. */
@@ -62,6 +64,7 @@ export function RecordCard({
   amountLabel,
   amountTone = "default",
   subtitle,
+  extra,
   badges,
   meta,
   actions,
@@ -145,6 +148,7 @@ export function RecordCard({
             {subtitle}
           </p>
         )}
+        {extra}
         {badges != null && <div className="flex flex-wrap items-center gap-1.5">{badges}</div>}
         {(meta != null || actions != null) && (
           <div className="flex items-end justify-between gap-2">
