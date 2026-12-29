@@ -582,7 +582,6 @@ export default function InvoicesPage() {
       ...invoiceListStatusParams(statusFilter),
       statuses: composedStatuses,
       search: debouncedSearch || undefined,
-      searchProducts: !!debouncedSearch || undefined,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
       dueFrom: dueFrom || undefined,
@@ -640,7 +639,6 @@ export default function InvoicesPage() {
           ...invoiceListStatusParams(statusFilter),
           statuses: composedStatuses,
           search: debouncedSearch || undefined,
-          searchProducts: !!debouncedSearch || undefined,
           dateFrom: dateFrom || undefined,
           dateTo: dateTo || undefined,
           dueFrom: dueFrom || undefined,
@@ -846,9 +844,7 @@ export default function InvoicesPage() {
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-start">
         <input
           type="search"
-          placeholder={
-            isCustomer ? "Search by invoice # or customer…" : "Invoice #, customer, or product"
-          }
+          placeholder="Search by invoice # or customer…"
           aria-label="Search invoices"
           value={search}
           onChange={(e) => setSearch(e.target.value)}

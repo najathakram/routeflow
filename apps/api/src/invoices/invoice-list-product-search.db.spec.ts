@@ -57,6 +57,19 @@ describeDb("W-3532: find the invoice that had a product - real Postgres", () => 
     await make("INV-E", [{ description: "Acme Pod - Mint" }], { customerId: secondCustomerId });
     await make("INV-F", [{ description: "Acme Pod - Mint" }], { status: "PAID" });
     await make("INV-G", [{ description: "Acme Foreign", tenantId: otherTenantId }]);
+    // An older line of a flavor holds the flavor's own name; the page shows "Acme Vape - Plum".
+    const flavor = async (number: string, name: string, parentName: string, parentOf: string) => {
+      const base = { unit: "each", pricePerUnit: 10 };
+      const parent = await prisma.product.create({
+        data: { ...base, tenantId: parentOf, name: parentName },
+      });
+      const product = await prisma.product.create({
+        data: { ...base, tenantId, name, variantName: name, parentProductId: parent.id },
+      });
+      await make(number, [{ description: name, productId: product.id }]);
+    };
+    await flavor("INV-H", "Plum", "Acme Vape", tenantId);
+    await flavor("INV-J", "Fig", "Acme Jar", otherTenantId);
   });
 
   const find = async (query: Record<string, unknown>) => {
@@ -74,6 +87,8 @@ describeDb("W-3532: find the invoice that had a product - real Postgres", () => 
     ["a number stays an invoice number", "1042", ["INV-1042"]],
     ["a word from the product's name, one from the line", "widget CAN", ["INV-D"]],
     ["a line of another business", "foreign", []],
+    ["an older flavor line, by its product's name", "plum vape", ["INV-H"]],
+    ["the product's name in another business", "fig jar", []],
   ])("%s", async (_name, search, expected) => {
     expect(await find({ search, searchProducts: true })).toEqual(expected);
   });

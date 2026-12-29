@@ -46,7 +46,6 @@ export interface HistoryQueryParams {
   isOverdue?: boolean;
   dueWithinDays?: number;
   search?: string;
-  searchProducts?: boolean;
 }
 
 /** The `useInvoices` params for one history view. Every filter runs on the server. */
@@ -78,7 +77,7 @@ export function historyQueryParams(state: HistoryQueryState): HistoryQueryParams
       break;
   }
   const search = state.search.trim();
-  if (search) Object.assign(params, { search, searchProducts: true });
+  if (search) params.search = search;
   return params;
 }
 

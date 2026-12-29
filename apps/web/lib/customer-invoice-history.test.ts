@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   DUE_SOON_DAYS,
   HISTORY_CSV_HEADERS,
@@ -71,22 +69,6 @@ describe("historyQueryParams (T10-T12)", () => {
     expect(historyQueryParams({ ...base, search: "  INV-12 " }).search).toBe("INV-12");
     expect("search" in historyQueryParams({ ...base, search: "   " })).toBe(false);
   });
-
-  it("W-3532: a search also looks for product words, in the list and the CSV alike", () => {
-    const state = { ...base, search: "mint pod" };
-    expect(historyQueryParams(state).searchProducts).toBe(true);
-    expect(historyExportParams(state).searchProducts).toBe(true);
-    expect("searchProducts" in historyQueryParams(base)).toBe(false);
-  });
-
-  it.each([
-    "components/CommandPalette.tsx",
-    "app/(dashboard)/returns/_components/FindSaleByNumber.tsx",
-    "app/(dashboard)/returns/_components/RecordInlineReturnDialog.tsx",
-    "app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx",
-  ])("W-3532: %s looks for one invoice, so it never asks for product matches", (file) => {
-    expect(readFileSync(join(__dirname, "..", file), "utf8")).not.toContain("searchProducts");
-  });
 });
 
 describe("invoiceRowFigures (T14)", () => {
@@ -140,7 +122,6 @@ describe("historyExportParams", () => {
       sortOrder: "asc",
       isOverdue: true,
       search: "INV-9",
-      searchProducts: true,
     });
   });
 });

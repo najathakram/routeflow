@@ -25,7 +25,8 @@ describe("invoice list: product words in the search (W-3532)", () => {
     const where = await whereFor({ search: " mint  pod ", ...on }, staff);
     const word = (contains: string) => {
       const has = { contains, mode: "insensitive" };
-      return { OR: [{ description: has }, { product: { name: has } }] };
+      const parent = { tenantId: "t1", name: has };
+      return { OR: [{ description: has }, { product: { name: has } }, { product: { parent } }] };
     };
     expect(where.OR).toHaveLength(4);
     expect(where.OR[3]).toEqual({

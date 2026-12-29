@@ -272,7 +272,7 @@ export function CustomerInvoiceHistory({
               type="search"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Invoice #, tracking # or product"
+              placeholder="Invoice #, tracking # or name"
               aria-label="Search invoices"
               className="ml-1 w-44 rounded-lg border border-surface-border bg-white px-3 py-1 text-xs text-navy placeholder:text-navy/50"
             />

@@ -128,8 +128,13 @@ export function applyInvoiceSearchAndDateFilters(
     ];
     if (productsOf && /\p{L}/u.test(search)) {
       const words = search.trim().split(/\s+/).slice(0, MAX_PRODUCT_WORDS);
+      // The parent's name too: an older line of a flavor holds only "Mint", and the page shows "Acme Pod - Mint".
       const AND = words.map((w) => ({
-        OR: [{ description: has(w) }, { product: { name: has(w) } }],
+        OR: [
+          { description: has(w) },
+          { product: { name: has(w) } },
+          { product: { parent: { tenantId: productsOf, name: has(w) } } },
+        ],
       }));
       where.OR.push({ items: { some: { tenantId: productsOf, AND } } });
     }
