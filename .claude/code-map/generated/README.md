@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4571 files in 139 modules.
+4575 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -29,7 +29,7 @@
 - api `apps/api/src/email/`: 22 files, [email](api/email.md)
 - api `apps/api/src/estimates/`: 12 files, [estimates](api/estimates.md)
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
-- api `apps/api/src/import/`: 47 files, [import](api/import.md)
+- api `apps/api/src/import/`: 48 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 75 files, [inventory](api/inventory.md)
 - api `apps/api/src/invoices/`: 232 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
@@ -41,7 +41,7 @@
 - api `apps/api/src/ops-dashboard/`: 2 files, [ops-dashboard](api/ops-dashboard.md)
 - api `apps/api/src/order-corrections/`: 5 files, [order-corrections](api/order-corrections.md)
 - api `apps/api/src/order-templates/`: 15 files, [order-templates](api/order-templates.md)
-- api `apps/api/src/orders/`: 268 files, [orders](api/orders.md)
+- api `apps/api/src/orders/`: 269 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 9 files, [payment-requests](api/payment-requests.md)
 - api `apps/api/src/payment-review/`: 7 files, [payment-review](api/payment-review.md)
 - api `apps/api/src/platform-admin/`: 58 files, [platform-admin](api/platform-admin.md)
@@ -93,7 +93,7 @@
 - web `apps/web/app/handoff/`: 1 files, [app-handoff](web/app-handoff.md)
 - web `apps/web/app/site-page/`: 1 files, [app-site-page](web/app-site-page.md)
 - web `apps/web/app/verify-email/`: 1 files, [app-verify-email](web/app-verify-email.md)
-- web `apps/web/components/`: 135 files, [components](web/components.md)
+- web `apps/web/components/`: 136 files, [components](web/components.md)
 - web `apps/web/components/account-statement/`: 6 files, [components-account-statement](web/components-account-statement.md)
 - web `apps/web/components/audit/`: 2 files, [components-audit](web/components-audit.md)
 - web `apps/web/components/auth/`: 4 files, [components-auth](web/components-auth.md)
@@ -102,7 +102,7 @@
 - web `apps/web/components/credits/`: 1 files, [components-credits](web/components-credits.md)
 - web `apps/web/components/customers/`: 1 files, [components-customers](web/components-customers.md)
 - web `apps/web/components/family/`: 5 files, [components-family](web/components-family.md)
-- web `apps/web/components/import/`: 1 files, [components-import](web/components-import.md)
+- web `apps/web/components/import/`: 2 files, [components-import](web/components-import.md)
 - web `apps/web/components/insights/`: 6 files, [components-insights](web/components-insights.md)
 - web `apps/web/components/inventory/`: 4 files, [components-inventory](web/components-inventory.md)
 - web `apps/web/components/invoices/`: 7 files, [components-invoices](web/components-invoices.md)
