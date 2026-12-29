@@ -142,6 +142,28 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
     ]);
   });
 
+  it.each(["Kit Ice 5-CT", "Battery 5-CT", "Ice Kit 5-CT"])(
+    "a dash row that hides a kind takes no picked name in, its size last: %s",
+    (kind) => {
+      const lamps = ["Acme Lamp 30K 5-CT Mint", "Acme Lamp 30K 5-CT Lime"];
+      const kits = [`Acme Lamp 30K - ${kind}`, `Acme Lamp 30K - Red ${kind}`];
+      const one = "Acme Lamp 30K 5-CT: 2";
+      expect(rows(["Acme Lamp 30K 5-CT"], ...lamps, kits[0])).toEqual([one, ...alone(kits[0])]);
+      expect(rows(["Acme Lamp 30K 5-CT"], kits[0], ...lamps)).toEqual([...alone(kits[0]), one]);
+      const today = "Acme Lamp 30K 5CT: 2";
+      expect(rows([], ...lamps, ...kits)).toEqual([...alone(...lamps), today]);
+      expect(rows(["Acme Lamp 30K 5-CT"], ...lamps, ...kits)).toEqual([...alone(...lamps), today]);
+    },
+  );
+
+  it("a unit behind the dash is hidden too, when the number stands before it", () => {
+    const oil = ["Acme Motor Oil 5 - qt Red 2-CT", "Acme Motor Oil 5 2-CT Mint"];
+    expect(rows(["Acme Motor Oil 5 2-CT"], ...oil, "Acme Motor Oil 5 2-CT Lime")).toEqual([
+      ...alone(oil[0]),
+      "Acme Motor Oil 5 2-CT: 2",
+    ]);
+  });
+
   it("counts a name under the longest beginning it starts with", () => {
     const picked = ["Acme Jar 30ct 2g", "Acme Jar 30ct 2g Twin Roll"];
     const two = ["Acme Jar 30ct 2g: 3", "Acme Jar 30ct 2g Twin Roll: 3"];

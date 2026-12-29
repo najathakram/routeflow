@@ -25,6 +25,9 @@ const LOOSE_UNIT =
 /** "Strawberry Z-Pop": a plain word, then one letter joined to a longer word. S, M, L and X are sizes or models. */
 const JOINED_LETTER = /(?<![\p{L}\p{N}]|\p{N}\s*)(\p{L}{2,})\s+(?![smlx]-)(\p{L})-(?=\p{L}{2})/giu;
 
+/** `hides`: the flavor holds a kind, or a unit for the number before it, that the key leaves out. */
+type Stem = LineFamily & { hides?: boolean };
+
 const BARE_NUMBER = /^-?[\p{N}.,]+$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g, " ").trim();
@@ -65,7 +68,7 @@ const plainWords = (words: string[]): string[] =>
  * What a name says before its flavor, plus any size ("1 qt") or version the flavor holds. Only with a dash,
  * and only when two plain words and a size or model number come before it: in doubt, no group.
  */
-function nameStem(name: string): LineFamily | null {
+function nameStem(name: string): Stem | null {
   const clean = tidy(name);
   const dash = LAST_DASH.exec(clean);
   if (!dash) return null;
@@ -73,14 +76,20 @@ function nameStem(name: string): LineFamily | null {
   const stem = wordsOf(text);
   if (plainWords(stem).length < 2) return null;
   if (!stem.some((w) => hasNumber(w) && !COUNT_OR_PRICE.test(w))) return null;
-  const more = flavorWords(clean.slice(dash.index + dash[0].length)).filter(
+  const flavor = flavorWords(clean.slice(dash.index + dash[0].length));
+  const more = flavor.filter(
     (w, i, all) => hasNumber(w) || VERSION.test(w) || BARE_NUMBER.test(all[i - 1] ?? ""),
   );
   return {
     key: [...stem, ...more].join(" "),
     name: [text, ...more.map((w) => w.toUpperCase())].join(" "),
+    hides: flavor.some((w, i) => KIND.test(w) || (!i && isSizeAfter(stem.at(-1)!, w))),
   };
 }
+
+/** A mark or unit right behind a bare number ("6" and then an inch mark, "5" and then "qt"). */
+const isSizeAfter = (number: string, w: string): boolean =>
+  BARE_NUMBER.test(number) && (UNIT.test(w) || LOOSE_UNIT.test(w) || !/^[\p{L}\p{N}]/u.test(w));
 
 /**
  * The longest picked beginning a name starts with, word for word. Sizes, versions and kinds stay in the key,
@@ -93,12 +102,9 @@ function pickedStem(name: string, picked: ReadonlySet<string>): LineFamily | nul
     const start = wordsOf(text);
     const key = start.join(" ");
     if (!picked.has(key) || !`${all.join(" ")} `.startsWith(`${key} `)) continue;
-    const isUnit = (w: string) => UNIT.test(w) || LOOSE_UNIT.test(w);
     const more = flavorWords(name.slice(index)).filter((w, i, rest) => {
       if (hasNumber(w) || VERSION.test(w) || KIND.test(w)) return true;
-      return i
-        ? BARE_NUMBER.test(rest[i - 1])
-        : BARE_NUMBER.test(start.at(-1)!) && (isUnit(w) || !/^\p{L}/u.test(w));
+      return i ? BARE_NUMBER.test(rest[i - 1]) : isSizeAfter(start.at(-1)!, w);
     });
     return {
       key: [key, ...more].join(" "),
@@ -130,7 +136,7 @@ export function summarizeByProduct<L extends CountableLine>(
       .flatMap((w) => (plainWords(w).length ? w.join(" ") : [])),
   );
   const names = new Map<string, string>(); // by product id, those in no real family
-  const stems = new Map<string, LineFamily>(); // by product id
+  const stems = new Map<string, Stem>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
   const real = new Map<string, LineFamily | null>(); // a real family by the same key; null = two of them
   const parents = new Set(lines.map((line) => productOf(line)?.parentProductId));
@@ -160,13 +166,15 @@ export function summarizeByProduct<L extends CountableLine>(
   // a dash groups two or more names first; the picked beginnings are for the names it leaves alone
   const isGroup = (key: string) => (groups.get(key)?.size ?? 0) > 1;
   const alone: Array<[string, LineFamily]> = [];
-  const mixed = new Set<string>(); // groups by a dash with a size or kind the dash hid: no pick joins them
+  const mixed = new Set<string>(); // groups by a dash that hide a size or kind: no pick joins them
   for (const [id, name] of names) {
-    const { key } = stems.get(id)!;
+    const { key, hides } = stems.get(id)!;
     const stem = pickedStem(name, beginnings);
-    if (!stem || real.get(key)) continue;
-    if (!isGroup(key)) alone.push([id, stem]);
-    else if (stem.key !== key && groups.get(key)!.has(id)) mixed.add(key);
+    if (real.get(key)) continue;
+    if (isGroup(key)) {
+      if (hides || (stem && stem.key !== key && groups.get(key)!.has(id))) mixed.add(key);
+    } else if (stem) alone.push([id, stem]);
+    else if (hides) groups.get(key)!.delete(id); // no pick may join it either
   }
   for (const [id, stem] of alone) {
     if (mixed.has(stem.key)) continue;
