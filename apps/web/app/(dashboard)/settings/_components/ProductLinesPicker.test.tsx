@@ -153,13 +153,13 @@ describe("ProductLinesPicker (W-2719)", () => {
 
   it("the title says Zero Nicotine, and a title that can't gives no tick", async () => {
     const flavors = ["Mint", "Lime", "Kiwi"];
-    mockProducts = ["Zero Nicotine", "Tobacco Free Nicotine"].flatMap((kind) =>
+    mockProducts = ["Zero Nicotine", "Reduced Nicotine"].flatMap((kind) =>
       flavors.map((f) => product(`Nimbus 5000 ${kind} ${f}`)),
     );
     await find();
     const zero = { name: "Nimbus 5000 ZERO NICOTINE 3 products" };
     expect(await screen.findByRole("checkbox", zero)).toBeChecked();
-    const why = "The line's name leaves out a word like zero or free.";
+    const why = "Check that the line's name leaves out no word like reduced or free.";
     expect(box(`Nimbus 5000 NICOTINE 3 products. ${why}`)).not.toBeChecked();
   });
 

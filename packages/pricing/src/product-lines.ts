@@ -108,6 +108,8 @@ const KEEPS_APART =
   /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
 /** Words that turn the meaning of the next word, or of the last one: "Zero Nicotine", "Nicotine-Free". */
 const TURNS = /^(?:zero|non?|none|not|without|low|less|free|0(?:\.0+)?(?:%|mg)?)$/;
+/** The kept words that are a claim in a line's name: any word beside one may turn it ("Reduced Nicotine"). */
+const CLAIMS = /^(?:nixodine|nicotine|kit|pod|battery|device|refill|cartridge|charger)s?$/;
 const PACK_COUNT = /^\d+(?:ct|cnt|count|pk|pack|pc|piece|case|box)$/;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 
@@ -154,13 +156,18 @@ function splitName(raw: string) {
     .split(" ")
     .flatMap((w) => (hasNumber(w) || UNIT.test(w) ? w : wordsOf(w)));
   const isKept = (w = "") => !hasNumber(w) && (UNIT.test(w) || KEEPS_APART.test(w));
+  const turnsNext = (w = "") => TURNS.test(w) && w !== "free";
+  const turnsLast = (w = "") => /^(?:free|less)$/.test(w);
   const isTurn = (w: string, i: number) =>
-    TURNS.test(w) &&
-    ((w !== "free" && isKept(all[i + 1])) || (/free|less/.test(w) && isKept(all[i - 1])));
+    (turnsNext(w) && isKept(all[i + 1])) || (turnsLast(w) && isKept(all[i - 1]));
   // the words first, right behind the beginning: "Nimbus 5000 0 Nicotine Mint 5ct" is cut after the 0
   const isWord = (w: string, i: number) => isTurn(w, i) || isKept(w);
   const more = [...all.filter(isWord), ...all.filter((w, i) => hasNumber(w) && !isWord(w, i))];
-  const isTurned = all.some((w, i) => TURNS.test(w) && !hasNumber(w) && !isTurn(w, i));
+  const isTurned = all.some((w, i) =>
+    CLAIMS.test(w)
+      ? !turnsNext(all[i - 1] ?? words.at(-1)) && !turnsLast(all[i + 1])
+      : TURNS.test(w) && !hasNumber(w) && !isTurn(w, i),
+  );
   return { key: textOf([start, ...more].join(" ")), name, start, more, flavor, isTurned };
 }
 

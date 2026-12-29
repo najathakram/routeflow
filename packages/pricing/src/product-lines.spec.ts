@@ -331,7 +331,7 @@ describe("findProductLines", () => {
     const at = (...flavors: string[]) => flavors.map((f) => `Nimbus 5000 - ${f}`);
     const normal = at("Mint Nicotine", "Lime Nicotine", "Kiwi Nicotine");
     const odd = "Nicotine and Tobacco Free Plum";
-    expect(offers(priced([...normal, ...at(odd)]))[0]).toContain(`NICOTINE [turn: ${odd}]`);
+    expect(offers(priced([...normal, ...at(odd)]))[0]).toContain("NICOTINE [turn: ]");
     expect(offers(priced([...normal, ...at(odd)]), [line("Mine", normal)])).toEqual([
       `Mine [turn: ${odd}] known ${odd}`,
     ]);
@@ -339,12 +339,43 @@ describe("findProductLines", () => {
     expect(offers(priced(at(...all)))[0]).toContain("Nimbus 5000 NICOTINE [turn: ]");
   });
 
+  it.each([
+    "Reduced Nicotine *",
+    "REDUCED NICOTINE *",
+    "Never Nicotine *",
+    "Sin Nicotine *",
+    "Minus Nicotine *",
+    "Lower Nicotine *",
+    "Sin Nicotine * Zero Battery",
+    "* Battery Excluded",
+    "* Charger Sold Separately",
+    "* Nicotine",
+    "* Kit",
+  ])("a claim in the title gives no tick when nobody knows the word beside it: %s", (flavor) => {
+    for (const start of ["Nimbus 5000 - ", "Nimbus 5000 "]) {
+      const all = ["Mint", "Lime", "Kiwi"].map((f) => start + flavor.replace("*", f));
+      expect(offers(priced(all))[0]).toContain("turn: ]");
+      const odd = `${start}Reduced Nicotine Plum`;
+      const normal = ["Mint", "Lime", "Kiwi"].map((f) => `${start}${f} Nicotine`);
+      expect(ticked([...normal, odd])).toEqual([]);
+      expect(ticked([...normal, odd], [line("Mine", normal)])).toEqual([]);
+    }
+  });
+
+  it.each(["Zero Nicotine *", "* Nicotine Free", "* 0mg Nicotine", "* Without Battery"])(
+    "a claim keeps its tick with a word it knows beside it: %s",
+    (flavor) => {
+      const all = ["Mint", "Lime", "Kiwi"].map((f) => `Nimbus 5000 - ${flavor.replace("*", f)}`);
+      expect(ticked(all)).toHaveLength(1);
+    },
+  );
+
   it("a ticked title has its words in the order of every product, and each word that turns one", () => {
     let seed = 7;
     const pick = (from: string[]) => from[(seed = (seed * 48271) % 2147483647) % from.length];
     const turns = ["zero", "no", "non", "low", "less", "without", "free"];
     let tried = 0;
-    for (let set = 0; set < 2000; set++) {
+    for (let set = 0; set < 8000; set++) {
       const words = [1, 2, 3, 4].map(() =>
         pick([...turns, "nicotine", "kit", "ice", "5ct", "case"]),
       );
@@ -361,7 +392,7 @@ describe("findProductLines", () => {
         tried++;
       }
     }
-    expect(tried).toBeGreaterThan(300);
+    expect(tried).toBeGreaterThan(500);
   });
 
   it.each([
