@@ -950,6 +950,7 @@ export class InlineReturnsService {
       where: { id: { in: [...takes.keys()] } },
       select: { id: true, invoiceId: true },
     });
+    let onLine: InlineReturnHeadroomRefusal | null = null;
     const invoiceIds = [...new Set(srcRows.map((l) => l.invoiceId))].sort();
     if (invoiceIds.length === 0) return null; // the source line was deleted: provenance only, nothing to cap
     const tenantId = this.prisma.getTenantId();
@@ -1003,7 +1004,7 @@ export class InlineReturnsService {
           amount: take.amount,
         });
         if (refusal) {
-          return {
+          onLine ??= {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
               "This return would credit more than the invoice line is worth: part of it was already credited " +
@@ -1047,7 +1048,8 @@ export class InlineReturnsService {
       const pool = await loadOrderPool(tx, orderId);
       for (const [productId, take] of perProduct) {
         const refusal = pooledTakeRefusal(pool, productId, { amount: take.amount, qty: take.qty });
-        if (refusal)
+        // W-3361: the line's own figure doesn't count a return's memo, so the smaller one is said
+        if (refusal && !(onLine && onLine.remaining <= refusal.remainingAmount))
           return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
@@ -1062,6 +1064,7 @@ export class InlineReturnsService {
           };
       }
     }
+    if (onLine) return onLine;
     // SA-1091 (row 631): the order-wide bound, per SOURCE order. The line and pool reads above are net and per line; a lump credit
     // note (no lines) or a recorded refund is invisible to them. The gross of what this return takes from an order's invoices, plus
     // everything that order has already given back, may not pass what it billed (refused, never clipped). Same rows, same locks

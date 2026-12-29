@@ -784,12 +784,91 @@ describeDb(
           ];
           expect((await h.back(s, some)).amount).toBe(45.9);
           await h.memo(s, 2, 2, line, line ? 1 : undefined);
-          await expect(h.memo(s, 2, 4, line)).rejects.toMatchObject({ status: 400 }); // INV 3 is 5.20
+          await expect(h.memo(s, 2, 4, line)).rejects.toThrow("(5.2). Already credited: 2.");
           await h.back(s, [["B", 5]]);
           const { room } = (await loadOrderRefundRoom(h.prisma, { orderId: s.orderId }))!;
           expect(room).toBeCloseTo(0.6, 5); // 65.82 less 45.90, 2.00 and 17.32
         },
       );
+
+      it.each([
+        [undefined, 10, 0],
+        [undefined, 4, 6],
+        ["CARD", 10, 0],
+        ["CARD", 4, 6],
+      ] as const)(
+        "the credit memo form's list, refunded by %s: %d of 10 A back, up to %d left",
+        async (tender, qty, left) => {
+          const s = await h.seed([A, B].map((l) => ({ lines: [l], paid: tender ? 999 : 0 })));
+          await h.back(s, [["A", qty]], tender);
+          const { invoiceLines } = await h.quoteInline(s, [["B", 1]], { sourceOrderId: s.orderId });
+          expect(invoiceLines.map((l: any) => l.leftToCredit)).toEqual([left, 5]);
+        },
+      );
+
+      describe("one product at two prices, 22.50 on the first invoice and 25.00 on the second", () => {
+        const two = (paid = 0) =>
+          [2.25, 2.5].map((price) => ({ lines: [{ p: "A", qty: 10, price }], paid }));
+
+        it.each(
+          ([undefined, "CASH", "CARD"] as const).flatMap((tender) => [
+            { tender, qtys: [5, 5, 5, 5] },
+            { tender, qtys: [12, 8] },
+            { tender, qtys: [3, 14, 3] },
+          ]),
+        )("$qtys back ($tender): 47.50", async ({ tender, qtys }) => {
+          const s = await h.seed(two(tender && 999));
+          const got = await inParts(
+            s,
+            qtys.map((n): Step => [["A", n]]),
+            tender,
+          );
+          expect(sum(got)).toBe(47.5);
+          if (qtys.length === 4) expect(got).toEqual([11.25, 11.25, 12.5, 12.5]);
+        });
+
+        it.each([false, true])('both screens, "Record return" first: %s: 47.50', async (first) => {
+          const s = await h.seed(two());
+          const create = async () => (await h.back(s, [["A", 10]])).amount;
+          const record = async () => {
+            const { id } = await h.capture(s, [["A", 10]]);
+            await h.creditInline(s, id);
+            return h.given(id);
+          };
+          const got = first ? [await record(), await create()] : [await create(), await record()];
+          expect(sum(got)).toBe(47.5);
+        });
+      });
+
+      it.each(
+        [0, 1].flatMap((off) =>
+          ([undefined, "CASH", "CARD"] as const).map((tender) => ({ off, tender })),
+        ),
+      )(
+        "6 back, 8 back, the 6 undone, 12 back; 10.00 off invoice $off ($tender): 90.00",
+        async ({ off, tender }) => {
+          const discounts = [0, 0];
+          discounts[off] = 10;
+          const s = await h.seed(
+            discounts.map((discount) => ({ lines: [A], discount, paid: tender ? 999 : 0 })),
+          );
+          const first = await h.back(s, [["A", 6]]);
+          const second = await h.back(s, [["A", 8]], tender);
+          await h.undo(s, first.id);
+          const last = await h.back(s, [["A", 12]], tender);
+          expect(sum([second.amount, last.amount])).toBe(90);
+        },
+      );
+
+      it("4 A back and a memo by hand for 6: the form says 0.00 is left, not 20.00", async () => {
+        const s = await h.seed([A, B].map((l) => ({ lines: [l] })));
+        await h.back(s, [["A", 4]]);
+        await h.memo(s, 0, 30, "A", 6);
+        const { headroomRefusal } = await h.quoteInline(s, [["A", 6]], {
+          sourceOrderId: s.orderId,
+        });
+        expect(headroomRefusal).toMatchObject({ requested: 30, remaining: 0 });
+      });
 
       it.each([undefined, "CARD"] as const)(
         "the customer's older memo takes nothing off (%s)",

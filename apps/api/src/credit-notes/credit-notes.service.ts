@@ -233,10 +233,11 @@ export class CreditNotesService {
     const pooled =
       several && (await db.return.aggregate({ where: ofReturns, _sum: { refundAmount: true } }));
     const byReturns = pooled ? Number(pooled._sum.refundAmount ?? 0) : 0;
-    if (over && totalExisting - byReturns + dto.amount > invoiceTotal + 0.001) {
+    const already = roundMoney(totalExisting - byReturns);
+    if (over && already + dto.amount > invoiceTotal + 0.001) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
-        `Credit memo amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${totalExisting}.`,
+        `Credit memo amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${already}.`,
       );
     }
 

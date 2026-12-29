@@ -22,5 +22,5 @@ export function refundCreditAppliedLine(
   const to = `${several ? "invoices" : "invoice"} ${invoiceNumber}`;
   if (kept > 0)
     return `${money(applied)} applied to ${to}. ${money(kept)} ${CREDIT_WORDS.kept.toLowerCase()}.`;
-  return `Applied to ${to}. ${several ? "They now owe" : "It now owes"} ${money(balanceDue)}.`;
+  return `Applied to ${to}. ${several ? "Together they owe" : "It now owes"} ${money(balanceDue)}.`;
 }

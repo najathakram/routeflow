@@ -2147,7 +2147,10 @@ export class ReturnsService {
                   locked.items ?? [],
                   locked.order,
                   tx,
-                ).catch((err) => (err.getStatus?.() < 500 ? null : Promise.reject(err)));
+                ).catch((err) => {
+                  if (err.getStatus?.() < 500) return null;
+                  throw err;
+                });
                 if (asCredit?.items && asCredit.amount === refundAmount)
                   Object.assign(basis, { items: asCredit.items, split: asCredit.split });
               }

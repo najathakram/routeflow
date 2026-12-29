@@ -146,7 +146,7 @@ describe("refundSuccessToast: the title names what was saved (W-3198)", () => {
   });
 
   it.each([
-    [0, "Applied to invoices INV-7, INV-8. They now owe $0.00."],
+    [0, "Applied to invoices INV-7, INV-8. Together they owe $0.00."],
     [5, "$40.00 applied to invoices INV-7, INV-8. $5.00 kept as credit."],
   ])("one memo over several invoices names them all, %d.00 kept", (kept, description) => {
     const creditApplied = {

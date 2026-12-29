@@ -59,6 +59,7 @@ import {
 } from "./never-billed-gap";
 import { NO_RESTOCK_REASONS } from "./returns.service";
 import {
+  countCreditableInvoices,
   lineTakeRefusal,
   loadLineCredits,
   loadOrderPool,
@@ -66,6 +67,7 @@ import {
   refundsAddUp,
   toHeadroomLine,
   type HeadroomLine,
+  type LineCredit,
 } from "../credit-notes/line-credit-headroom";
 import { cashPartsOf, refundAmountsBySale } from "./cash-refund-cap";
 import { withLastCents } from "./standard-refund-pricing";
@@ -256,12 +258,20 @@ export class InlineReturnsQuoteService {
   ) {
     const all = [priced, ...Object.values(priced.productBreakdown)].flatMap((b) => b.chunks);
     const itemIds = [...new Set(all.map((c) => c.sourceInvoiceItemId).filter(Boolean))];
-    const src: Array<{ id: string; invoiceId: string; invoice: { invoiceNumber: string } }> =
+    const src: Array<{
+      id: string;
+      invoiceId: string;
+      invoice: { invoiceNumber: string; orderId: string | null };
+    }> =
       itemIds.length === 0
         ? []
         : await db.invoiceItem.findMany({
             where: { id: { in: itemIds } },
-            select: { id: true, invoiceId: true, invoice: { select: { invoiceNumber: true } } },
+            select: {
+              id: true,
+              invoiceId: true,
+              invoice: { select: { invoiceNumber: true, orderId: true } },
+            },
           });
     const left = new Map<string, number>();
     // PR-3c A2: when an invoice is named, the SAME read below also covers that order's non-void invoices, fully credited lines
@@ -274,6 +284,11 @@ export class InlineReturnsQuoteService {
         })
       : [];
     const linesOf = new Map<string, HeadroomLine[]>();
+    // W-3361: with 2+ creditable invoices only the order's pool counts what its returns gave back
+    const pooled = new Map<string, LineCredit>();
+    for (const orderId of new Set([dto.sourceOrderId, ...src.map((r) => r.invoice.orderId)]))
+      if (orderId && (await countCreditableInvoices(db, orderId)) > 1)
+        for (const [id, c] of (await loadOrderPool(db, orderId)).credited) pooled.set(id, c);
     for (const invoiceId of new Set([
       ...src.map((r) => r.invoiceId),
       ...orderInvoices.map((i) => i.id),
@@ -296,7 +311,7 @@ export class InlineReturnsQuoteService {
         })
       ).map(toHeadroomLine);
       linesOf.set(invoiceId, lines);
-      const credited = await loadLineCredits(db, invoiceId, lines);
+      const credited = new Map([...(await loadLineCredits(db, invoiceId, lines)), ...pooled]);
       for (const line of lines) {
         // The capture's own helper, read for BOTH halves: qty room, and (a line that has money) the money room it also binds on.
         // A line whose money is used up takes nothing, whatever qty it has left (SA 02:12Z, L-425). No price math here.
