@@ -133,6 +133,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
             tenantDay={tenantDay}
             total={mayRecordPayments ? invoice.total : undefined}
             balanceDue={mayRecordPayments ? invoice.balanceDue : undefined}
+            isOverdue={invoice.isOverdue}
           />
           {sendLine && <p className="mt-1 text-xs text-navy/70">{sendLine}</p>}
         </div>

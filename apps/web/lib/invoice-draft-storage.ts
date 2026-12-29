@@ -11,7 +11,7 @@
  *   the page re-checks a restored product / customer against the server before it keeps them.
  */
 
-import { mintSaleKey } from "@routeflow/types/sale-attempt";
+import { mintSaleKey, type UnknownSale } from "@routeflow/types/sale-attempt";
 import { getImpersonation } from "./impersonation";
 
 export const INVOICE_DRAFT_VERSION = 1;
@@ -418,4 +418,36 @@ export function readInvoiceDraft(
   }
   clearInvoiceDraft(key);
   return null;
+}
+
+/** W-3531: a New sale whose outcome is unknown: what was sent, under which key, and the form as it stood. */
+export interface HeldSale {
+  saleKey: string;
+  unknown: UnknownSale;
+  saleDto: object;
+  send: boolean;
+  form: InvoiceDraftSnapshot;
+}
+
+/** Kept per tab, as the till's held attempt (counter-sale.ts): leaving the page must not make the sale twice. */
+export function keepHeldSale(key: string | null, sale: HeldSale | null): void {
+  if (!key || impersonating()) return;
+  try {
+    if (!sale) return window.sessionStorage.removeItem(key);
+    const lines = sale.form.lines.map((l) => ({ ...l, avgCost: undefined })); // a cost is never stored
+    const json = JSON.stringify({ ...sale, form: { ...sale.form, lines } });
+    window.sessionStorage.setItem(key, json);
+  } catch {
+    /* storage unavailable: the open page still holds it */
+  }
+}
+
+export function readHeldSale(key: string | null): HeldSale | null {
+  if (!key || impersonating()) return null;
+  try {
+    const v = JSON.parse(window.sessionStorage.getItem(key) ?? "null");
+    return v?.saleKey && Array.isArray(v.form?.lines) ? v : null;
+  } catch {
+    return null;
+  }
 }

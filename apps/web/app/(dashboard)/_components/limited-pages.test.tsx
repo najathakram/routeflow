@@ -23,7 +23,7 @@ let mockPath = "/invoices";
 let mockRole = "OPERATOR";
 let mockSearch = new URLSearchParams();
 const mockPush = jest.fn();
-const mockUser = () => ({ id: "u1", role: mockRole });
+const mockUser = () => ({ id: "u1", role: mockRole, tenantSlug: "acme" });
 jest.mock("next/navigation", () => {
   const router = { push: (u: string) => mockPush(u), replace: jest.fn(), back: jest.fn() };
   return {
@@ -116,6 +116,8 @@ const button = (name: string | RegExp) => screen.queryByRole("button", { name })
 beforeEach(() => {
   Element.prototype.scrollIntoView = jest.fn();
   jest.clearAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
   mockSend.mockReset();
   mockAsked.length = 0;
   mockParams.length = 0;
@@ -224,6 +226,12 @@ describe("records: a page of facts", () => {
     expect(document.body.textContent).not.toMatch(/balance due|\bpaid\b|\$0\.00/i);
     await settled();
     expect(closedReads()).toEqual([]);
+  });
+  it("past its due day: the page says overdue, and no amount", async () => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, dueDate: "2026-12-02", isOverdue: true };
+    record(`/invoices/${ID}`);
+    expect(await screen.findByText(/^overdue/i)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/balance due|\bpaid\b|\$0\.00/i);
   });
   it("no email on file: no Send button, and who can add one", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, customer };
@@ -372,6 +380,107 @@ describe("New invoice", () => {
     for (const key of ["orderDate", "deliveredOn"]) expect(first).not.toHaveProperty(key);
     expect(mockKeys[0]).toEqual(expect.any(String));
     expect(mockKeys[1]).toBe(mockKeys[0]);
+  });
+  it.each([
+    ["his recent invoices", I, "invoices"],
+    ["for everyone else the recent orders", ALL, "orders"],
+  ])("no answer came: he looks at %s and comes back to the same sale", async (_n, access, list) => {
+    mockSend.mockRejectedValue(new Error("Network Error"));
+    let left!: ReturnType<typeof show>;
+    let reread!: jest.SpyInstance;
+    const first = await sell((view) => {
+      left = view;
+      reread = jest.spyOn(view.queryClient, "invalidateQueries");
+    }, access);
+    const link = { name: `Check recent ${list}` };
+    expect(await screen.findByRole("link", link)).toHaveAttribute("href", `/${list}`);
+    expect(screen.getByTestId("sale-unknown")).toHaveTextContent(`or check recent ${list}.`);
+    expect(reread).toHaveBeenCalledWith({ queryKey: [list] }); // it may be on it by now
+    await userEvent.click(screen.getByRole("button", { name: "Start a new sale" }));
+    const box = within(await screen.findByRole("dialog"));
+    expect(box.getByRole("link", link)).toHaveAttribute("href", `/${list}`);
+    expect(box.getByText(new RegExp(`^Check recent ${list} first`))).toBeInTheDocument();
+    left.unmount();
+
+    window.history.replaceState({}, "", "/invoices/new");
+    const back = show(<NewInvoicePage />, access);
+    expect(await screen.findByDisplayValue("Widget")).toBeDisabled();
+    expect(screen.getAllByText("Acme Co")).not.toHaveLength(0);
+    await new Promise((r) => setTimeout(r, 700)); // a draft of it would be offered as a new sale
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("rf.invoice-draft"))).toEqual([]);
+    mockSend.mockResolvedValue({ data: { id: ID } });
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith(`/invoices/${ID}`));
+    const sales = mockSend.mock.calls.filter(([, url]) => url === "/orders/sell");
+    expect(sales.at(-1)![2]).toEqual(first);
+    expect(mockKeys).toEqual([expect.any(String), mockKeys[0]]);
+    back.unmount();
+    show(<NewInvoicePage />, access);
+    await settled();
+    expect(screen.queryByTestId("sale-unknown")).toBeNull();
+  });
+  it("he starts a new sale after coming back: unlocked, and it stays unlocked", async () => {
+    mockSend.mockRejectedValue(new Error("Network Error"));
+    let left!: ReturnType<typeof show>;
+    await sell((view) => void (left = view));
+    await screen.findByTestId("sale-unknown");
+    left.unmount();
+    const back = show(<NewInvoicePage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Start a new sale" }));
+    const box = within(await screen.findByRole("dialog"));
+    await userEvent.click(box.getByRole("button", { name: "Start a new sale" }));
+    expect(screen.getByDisplayValue("Widget")).toBeEnabled();
+    back.unmount();
+    show(<NewInvoicePage />);
+    await settled();
+    expect(screen.queryByTestId("sale-unknown")).toBeNull();
+  });
+  it("an order he can't open: the way to look is his invoices", async () => {
+    mockSend.mockRejectedValue(
+      Object.assign(new Error("x"), { response: { status: 500, data: { orderId: "o1" } } }),
+    );
+    await sell();
+    const link = await screen.findByRole("link", { name: "Check recent invoices" });
+    expect(link).toHaveAttribute("href", "/invoices");
+    expect(screen.getByTestId("sale-unknown")).toHaveTextContent("or check recent invoices.");
+  });
+  const day = () => screen.getByText("Delivery date").parentElement!.querySelector("input")!;
+  it("the day is today: neither day can be set, and the page says who can", async () => {
+    mockToday = "2026-12-29";
+    show(<NewInvoicePage />);
+    await screen.findByRole("heading", { name: "New invoice" });
+    expect(day()).toBeDisabled();
+    expect(day()).toHaveValue("2026-12-29");
+    expect(screen.getAllByText("Only an admin can set another day.")).toHaveLength(2);
+  });
+  it("deliver later: any later day; a past one goes back to today, on the page and in the sale", async () => {
+    mockToday = "2026-12-29";
+    const body = await sell(() => {
+      fireEvent.click(screen.getByRole("button", { name: /deliver later/i }));
+      expect(day()).toBeEnabled();
+      expect(day()).toHaveValue("2026-12-30");
+      for (const typed of ["2026-12-03", "2026-12-29", "2026-12-31"]) {
+        fireEvent.change(day(), { target: { value: typed } });
+        expect(day()).toBeEnabled(); // still typing
+      }
+      expect(screen.getByText(/delivers on|for delivery on/)).toBeInTheDocument();
+      fireEvent.change(day(), { target: { value: "2026-12-03" } });
+      expect(screen.queryByText(/delivered on|Delivered —/)).toBeNull();
+      fireEvent.blur(day());
+      expect(day()).toHaveValue("2026-12-29");
+      expect(day()).toBeDisabled();
+    });
+    expect(body).toMatchObject({ deliveredNow: true });
+    expect(body).not.toHaveProperty("deliveredOn");
+  });
+  it("ordinary staff set any day (control)", async () => {
+    mockToday = "2026-12-29";
+    const body = await sell(() => {
+      fireEvent.change(day(), { target: { value: "2026-12-03" } });
+      expect(day()).toBeEnabled();
+      expect(screen.queryByText("Only an admin can set another day.")).toBeNull();
+    }, ALL);
+    expect(body).toMatchObject({ deliveredNow: true, deliveredOn: "2026-12-03" });
   });
   it("nothing on it: asks for a product, and names no way he doesn't have", async () => {
     window.history.replaceState({}, "", `/invoices/new?customerId=${CUST}`);

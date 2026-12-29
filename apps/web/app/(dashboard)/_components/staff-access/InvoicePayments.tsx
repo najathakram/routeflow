@@ -5,6 +5,7 @@ import { CreditCard } from "lucide-react";
 import { Card, useToast } from "@routeflow/ui/web";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { roundMoney } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "@routeflow/types";
 import {
   useInvoice,
   useRecordInvoicePayment,
@@ -13,6 +14,7 @@ import {
   type Invoice,
   type InvoicePayment,
 } from "@/lib/api/invoices";
+import { isPermissionDenied } from "@/lib/api/my-permissions";
 import { useAuth } from "@/lib/auth-context";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
@@ -28,7 +30,7 @@ import {
 } from "@/lib/payment-submit-key";
 import { WriteButton } from "@/lib/read-only-gate";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
-import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
+import { ACCESS_CHANGED_TOAST, STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { RecordPaymentModal } from "../../invoices/[id]/_components/RecordPaymentModal";
 import {
@@ -114,11 +116,18 @@ export function useInvoicePaymentForm(invoice: Invoice) {
     } catch (err) {
       if (duplicate.warn(err, user?.role, () => void save(form, file, keepRest, true))) return;
       if (submitKey.hasUnknown()) return; // the form's status panel says it may be recorded
+      if (isPermissionDenied(err, API_ERROR_CODES.ACCESS_NOT_INCLUDED))
+        return void toast(ACCESS_CHANGED_TOAST); // this button was his a moment ago
       const status = (err as { response?: { status?: number } }).response?.status;
       if (status === 409) void refetch(); // what is owed moved: read it again, and keep what was typed
       ownedErrorToast(toast, err, () => ({
         title: "Failed to record payment",
-        description: paymentKeyRefusalCopy(err) ?? dayClosedCopy(err) ?? genericToastCopy(err),
+        description:
+          paymentKeyRefusalCopy(err) ??
+          dayClosedCopy(err) ??
+          (status === 400 && !keepRest && paid > owed
+            ? STAFF_ACCESS_COPY.moreThanOwed(fmt(owed))
+            : genericToastCopy(err)),
         variant: "error",
       }));
     } finally {

@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, ForbiddenException } from "@nestjs/common";
 import { Prisma, UserRole } from "@prisma/client";
 import { duplicatePaymentRefBody } from "../../../../../packages/types/payment-ref-copy";
 import { isDefinitiveSaleRefusal } from "../../../../../packages/types/sale-attempt";
@@ -156,7 +156,7 @@ function keysOf(value: unknown, seen = new Set<string>()): Set<string> {
 }
 const NEVER = [
   "aColumnOfTomorrow", "accountBlock", "openBalance", "unusedCredits", "creditLimit", "creditHoldReason", "taxId",
-  "creditApplied", "advanceApplied", "pendingAmount", "overpaidBy", "toCollect", "paidAtSale", "isOverdue",
+  "creditApplied", "advanceApplied", "pendingAmount", "overpaidBy", "toCollect", "paidAtSale",
   "depositPercent", "depositAmount", "depositOverdue", "defaultDepositPercent", "depositDefaultPercent",
   "creditedLineIds", "dispute", "followUpState", "revisionCount", "internalNotes", "creditNote",
   "creditNoteNumber", "bankCharges", "recordedById", "imageKey", "averageCost", "standardCost", "overrideReason",
@@ -251,6 +251,15 @@ describe("the open answers of a ready-made access, scanned at any depth", () => 
       excess: 30,
     });
   });
+
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])(
+    "%s: overdue or not, the word alone",
+    async (a) => {
+      const one = await as([a], "InvoicesController.findOne", invoice);
+      const list = await as([a], "InvoicesController.findAll", { data: [invoice] });
+      expect([one.isOverdue, list.data[0].isOverdue]).toEqual([true, true]);
+    },
+  );
 
   it("the page still gets what it shows", async () => {
     const one = await as([INVOICES_ONLY], "InvoicesController.findOne", invoice);
@@ -381,6 +390,17 @@ describe("errors", () => {
     expect((await failed("InvoicesController.update", block)).getResponse().message).toBe(
       '"Acme Cola", "Acme Tea" are restricted for this customer. Ask your admin to add them to the invoice.',
     );
+  });
+
+  it("a refusal with no code gets the access one, so his page switches; everyone else's stays", async () => {
+    const date = new ForbiddenException("Only staff can set an order date");
+    const err = await failed("OrdersController.sell", date);
+    expect(err.getStatus()).toBe(403);
+    expect(err.getResponse()).toMatchObject({ code: "ACCESS_FIELD_NOT_INCLUDED" });
+    expect(err.getResponse().message).not.toContain("Only staff");
+    expect(await failed("OrdersController.sell", date, [])).toBe(date);
+    const coded = new ForbiddenException({ code: "READ_ONLY", message: "Read only." });
+    expect((await failed("OrdersController.sell", coded)).getResponse().code).toBe("READ_ONLY");
   });
 
   it("any other error keeps its status, code and sentence and loses the rest", async () => {

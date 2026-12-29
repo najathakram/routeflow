@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES, type MyPermissions, type StaffAccess } from "@routeflow/types";
 import { useAuth } from "./auth-context";
@@ -20,7 +21,7 @@ export const STAFF_ACCESS_COPY = {
     INVOICES_ONLY: {
       label: "Invoices only",
       detail:
-        "Makes and sends invoices, looks up products, adds customers. Sees whether an invoice is paid, but no amounts paid or owed.",
+        "Makes and sends invoices, looks up products, adds customers. Sees whether an invoice is paid. Amounts paid or owed are only on the printed invoice.",
     },
     INVOICES_AND_PAYMENTS: {
       label: "Invoices and payments",
@@ -33,6 +34,7 @@ export const STAFF_ACCESS_COPY = {
   closedPage: "This isn't part of your access.",
   askAdmin: "Ask your admin if you need it.",
   changed: "Your admin changed your access.",
+  fixedDay: "Only an admin can set another day.",
   goToInvoices: "Go to invoices",
   couldNotLoad: (what: string) => `This ${what} couldn't load.`,
   notFound: (what: string) => `${what[0].toUpperCase()}${what.slice(1)} not found.`,
@@ -44,8 +46,15 @@ export const STAFF_ACCESS_COPY = {
   noCharge: (line: string) =>
     `“${line}” is a charge. Ask your admin to add it, or remove this line.`,
   wrongAmount: "Wrong amount? Ask your admin to correct it.",
+  moreThanOwed: (owed: string) => `This is more than the ${owed} owed.`,
   kept: (paid: string, rest: string) =>
     `Payment of ${paid} recorded. ${rest} is kept as credit for this customer.`,
+} as const;
+
+export const ACCESS_CHANGED_TOAST = {
+  id: "access-changed",
+  title: STAFF_ACCESS_COPY.changed,
+  variant: "info",
 } as const;
 
 interface StaffAccessState {
@@ -86,6 +95,7 @@ export function StaffAccessProvider({
   const value = React.useMemo(() => staffAccessOf({ access }), [access]);
   // An open tab learns of a change from the first refusal it meets.
   usePermissionDeniedWatcher(API_ERROR_CODES.ACCESS_NOT_INCLUDED);
+  usePermissionDeniedWatcher(API_ERROR_CODES.ACCESS_FIELD_NOT_INCLUDED);
   // The wait is over for this person at the first answer, the first failure or the time limit, and never comes back: a
   // later read must not take down a page with typed text. Until an answer says otherwise the server refuses.
   const over = React.useRef<string | undefined>(undefined);
@@ -98,16 +108,20 @@ export function StaffAccessProvider({
     return () => clearTimeout(timer);
   }, [waiting, user?.id]);
   // Said when two answers for the same person differ; after a failed first read there is nothing to compare with.
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
+  const qc = useQueryClient();
   const known = React.useRef<{ id?: string; access: StaffAccess }>(undefined);
   React.useEffect(() => {
     if (!isOperator || !perms.data) return;
     const now = { id: user?.id, access: perms.data.access ?? "EVERYTHING" };
     const before = known.current;
     known.current = now;
-    if (before?.id === now.id && before?.access !== now.access)
-      toast({ title: STAFF_ACCESS_COPY.changed, variant: "info" });
-  }, [isOperator, perms.data, user?.id, toast]);
+    if (before?.id !== now.id || before?.access === now.access) return;
+    dismiss(ACCESS_CHANGED_TOAST.id);
+    toast(ACCESS_CHANGED_TOAST);
+    // An open invoice carries the amounts of the access it was read with; a read on its way is not sent twice.
+    void qc.invalidateQueries({ queryKey: ["invoices"] }, { cancelRefetch: false });
+  }, [isOperator, perms.data, user?.id, toast, dismiss, qc]);
   if (waiting) return <>{pending}</>;
   return <StaffAccessContext.Provider value={value}>{children}</StaffAccessContext.Provider>;
 }

@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { addDaysIso } from "@/lib/invoice-terms";
-import { useStaffAccess } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 
 /** New invoice's "Going out today?" block (moved out of page.tsx, W-2585). */
 export function DeliveryQuestion({
@@ -24,10 +24,12 @@ export function DeliveryQuestion({
   setDeliveredOn: React.Dispatch<React.SetStateAction<string>>;
   pickedRef: React.MutableRefObject<boolean>;
 }) {
+  // W-3531: with a ready-made access "delivered" is today; any later day is his, an earlier one the admin's.
   const { limited } = useStaffAccess();
+  const notHis = limited && !deliveredNow && !!saleToday && deliveredOn <= saleToday;
   const day = deliveredOn ? fmtCalendarDate(deliveredOn) : "";
   const outcome =
-    !deliveredOn || !saleToday
+    !deliveredOn || !saleToday || notHis
       ? ""
       : deliveredOn > saleToday
         ? invoiceFirst
@@ -90,7 +92,8 @@ export function DeliveryQuestion({
           <input
             type="date"
             value={deliveredOn}
-            min={limited ? saleToday : undefined} // W-3531: an earlier day is the admin's
+            min={limited ? saleToday : undefined}
+            disabled={limited && deliveredNow}
             onChange={(e) => {
               const value = e.target.value;
               if (!value) return;
@@ -100,10 +103,19 @@ export function DeliveryQuestion({
               // just reflect this, they don't independently gate it.
               pickedRef.current = true;
               setDeliveredOn(value);
-              if (saleToday) setDeliveredNow(value <= saleToday);
+              // His field is fixed once it says today, so that waits until he has finished typing.
+              if (saleToday && !limited) setDeliveredNow(value <= saleToday);
             }}
-            className="h-9 w-32 rounded-lg border border-surface-border bg-white px-2 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+            onBlur={() => {
+              if (!notHis) return;
+              setDeliveredOn(saleToday);
+              setDeliveredNow(true);
+            }}
+            className="h-9 w-32 rounded-lg border border-surface-border bg-white px-2 text-sm text-navy disabled:bg-surface-raised focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
+          {limited && (deliveredNow || notHis) && (
+            <p className="mt-1 text-xs text-navy/70">{STAFF_ACCESS_COPY.fixedDay}</p>
+          )}
         </div>
       </div>
     </div>

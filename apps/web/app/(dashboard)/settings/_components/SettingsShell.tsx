@@ -3,6 +3,7 @@
 import * as React from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { useStaffAccess } from "@/lib/staff-access";
 import { RailBoundary } from "./RailBoundary";
 import { SettingsRail } from "./SettingsRail";
 import { useDesktopRail } from "./use-desktop-rail";
@@ -23,7 +24,8 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const pathname = usePathname();
   const desktop = useDesktopRail();
-  const staff = !!user && user.role !== "CUSTOMER" && user.role !== "DRIVER";
+  const { limited } = useStaffAccess(); // W-3531: only My account is open, as on a phone
+  const staff = !!user && !limited && user.role !== "CUSTOMER" && user.role !== "DRIVER";
   // Row 468: the two-column layout and the rail's track are CSS (xl:), so they exist from the first paint
   // and the screen never shifts when the rail mounts; only the rail's CONTENTS wait for the client to know
   // it is xl (useDesktopRail reads false on the server and the first paint).

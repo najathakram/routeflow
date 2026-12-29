@@ -31,7 +31,7 @@ import {
   focusSkipTargetNextFrame,
   useFocusNewLine,
 } from "./use-focus-new-line";
-import { useCreateSale, type CreateSaleDto } from "@/lib/api/orders";
+import { useCreateSale } from "@/lib/api/orders";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { useCustomerPrices, type Customer, type CustomerPrice } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
@@ -157,7 +157,7 @@ import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
 import { checkDraftReferences, soldFromToday, useSoldFromToday } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
-import { useStaffAccess } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { AdjustmentRow } from "./_components/AdjustmentRow";
 import {
   DRAFT_CANCELLED_COPY,
@@ -212,11 +212,6 @@ export default function NewInvoicePage() {
   // Row 485: set while the outcome of a sale is UNKNOWN; the cart is locked behind it.
   const [saleUnknown, setSaleUnknown] = React.useState<UnknownSale | null>(null);
   const saleLocked = saleUnknown !== null;
-  const lastSaleRef = React.useRef<{
-    saleDto: CreateSaleDto & { paymentTermsLabel?: string };
-    saleLines: LineItemState[];
-    send: boolean;
-  } | null>(null);
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [pickedBasis, setBasis] = React.useState<InvoiceBasis | null>(null);
@@ -701,6 +696,7 @@ export default function NewInvoicePage() {
               businessName: customer.businessName,
               pricingTier: customer.pricingTier,
               defaultPaymentTerms: customer.defaultPaymentTerms,
+              isTaxExempt: customer.isTaxExempt, // for a held sale; a draft drops it
             },
             reference,
             subject,
@@ -744,7 +740,7 @@ export default function NewInvoicePage() {
       items,
     ],
   );
-  const draft = useInvoiceDraft(draftKey, draftForm);
+  const draft = useInvoiceDraft(draftKey, saleLocked ? null : draftForm);
   const createInvoice = useCreateInvoice(draft.submitKey);
   const [draftBusy, setDraftBusy] = React.useState(false);
   const [draftNotice, setDraftNotice] = React.useState<string | null>(null);
@@ -753,6 +749,41 @@ export default function NewInvoicePage() {
   const draftBusyRef = React.useRef(false);
   const draftFormRef = React.useRef(draftForm);
   draftFormRef.current = draftForm;
+  function fillForm(kept: NonNullable<typeof draft.offer>["snapshot"]) {
+    const s = limited ? soldFromToday(kept, saleToday ?? "") : kept;
+    // The seeding effects above must not overwrite what the user had chosen.
+    didPrefillRef.current = true;
+    didSeedTermsRef.current = true;
+    seededCustomerIdRef.current = s.customer?.id ?? null;
+    // Terms that are just the customer's (or tenant's) default stay re-seedable; only a different pick is manual.
+    if (s.terms) {
+      termsSourceRef.current =
+        s.terms === s.customer?.defaultPaymentTerms
+          ? "customer"
+          : s.terms === invoiceSettings?.defaultTerms
+            ? "tenant"
+            : "manual";
+    }
+    dueDateEditedRef.current = s.dueDateEdited;
+    setBasis(s.basis);
+    setCustomer((s.customer as Customer | null) ?? null);
+    setReference(s.reference);
+    setSubject(s.subject);
+    setTerms(s.terms);
+    const restoredIssue = s.issueDate || saleToday || "";
+    setIssueDate(restoredIssue);
+    setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
+    setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
+    setNotes(s.notes, !!s.submitKey && s.notesCleared);
+    setDeliveredNow(s.deliveredNow);
+    if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
+    setDeliveredOn(s.deliveredOn || saleToday || "");
+    restoreDeposit(s, s.customer?.id);
+    setAdjustment(s.adjustment);
+    const lines = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
+    setItems(lines.length ? lines : [createEmptyItem()]);
+    setErrors({});
+  }
   async function restoreDraft() {
     if (!draft.offer || draftBusyRef.current) return;
     draftBusyRef.current = true;
@@ -768,40 +799,8 @@ export default function NewInvoicePage() {
         return;
       }
       setDraftNotice(null);
-      const s = limited ? soldFromToday(r.snapshot, saleToday ?? "") : r.snapshot;
-      // The seeding effects above must not overwrite what the user had chosen.
-      didPrefillRef.current = true;
-      didSeedTermsRef.current = true;
-      seededCustomerIdRef.current = s.customer?.id ?? null;
-      // Terms that are just the customer's (or tenant's) default stay re-seedable; only a different pick is manual.
-      if (s.terms) {
-        termsSourceRef.current =
-          s.terms === s.customer?.defaultPaymentTerms
-            ? "customer"
-            : s.terms === invoiceSettings?.defaultTerms
-              ? "tenant"
-              : "manual";
-      }
-      dueDateEditedRef.current = s.dueDateEdited;
-      setBasis(s.basis);
-      setCustomer((s.customer as Customer | null) ?? null);
-      setReference(s.reference);
-      setSubject(s.subject);
-      setTerms(s.terms);
-      const restoredIssue = s.issueDate || saleToday || "";
-      setIssueDate(restoredIssue);
-      setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
-      setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
-      setNotes(s.notes, !!s.submitKey && s.notesCleared);
-      setDeliveredNow(s.deliveredNow);
-      if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
-      setDeliveredOn(s.deliveredOn || saleToday || "");
-      restoreDeposit(s, s.customer?.id);
-      setAdjustment(s.adjustment);
+      fillForm(r.snapshot);
       seenProducts.current = r.products;
-      const lines = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
-      setItems(lines.length ? lines : [createEmptyItem()]);
-      setErrors({});
       setDraftNotice(
         draftNoticeCopy(
           r.droppedLines,
@@ -879,7 +878,7 @@ export default function NewInvoicePage() {
   // W-3531: an answer without the customer's own terms: the server works the due date out, unless one was picked here.
   const termsUnknown =
     limited && customer?.defaultPaymentTerms === undefined && termsSourceRef.current !== "manual";
-  const { saleBodyOf, handleSubmitSale, postSale } = useSaleSubmit({
+  const { saleBodyOf, handleSubmitSale, tryAgain, startNew } = useSaleSubmit({
     items,
     customer,
     saleLocked,
@@ -898,7 +897,9 @@ export default function NewInvoicePage() {
     deliveredOn,
     setErrors,
     setSaleUnknown,
-    lastSaleRef,
+    heldKey: draftKey,
+    formRef: draftFormRef,
+    fillForm,
     saleKey,
     createSale,
     rw,
@@ -1696,15 +1697,8 @@ export default function NewInvoicePage() {
         <SaleUnknownPanel
           unknown={saleUnknown}
           busy={createSale.isPending}
-          onTryAgain={() => {
-            const last = lastSaleRef.current;
-            if (last) postSale(last.saleDto, last.saleLines, last.send);
-          }}
-          onStartNew={() => {
-            saleKey.startNew();
-            lastSaleRef.current = null;
-            setSaleUnknown(null);
-          }}
+          onTryAgain={tryAgain}
+          onStartNew={startNew}
         />
       ) : null}
       {/* Row 485: a sale with an unknown outcome locks every control behind the panel above. */}
@@ -1832,6 +1826,9 @@ export default function NewInvoicePage() {
                     )}
                     {errors.issueDate && (
                       <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>
+                    )}
+                    {limited && (
+                      <p className="mt-1 text-xs text-navy/70">{STAFF_ACCESS_COPY.fixedDay}</p>
                     )}
                   </div>
                   <div>

@@ -49,8 +49,7 @@ export type { InvoicePdfVariant };
  *  `invoices.service.ts` (email-attachment build) so a caller can read back the SAME
  *  file `getOrGenerate` just rendered instead of rendering a second copy. */
 export function invoicePdfStorageKey(invoiceId: string, access?: AccessLimit): string {
-  const own = access ? (access === "INVOICES_ONLY" ? "-staff" : "-staff-pay") : ""; // W-3531: one file per access
-  return `invoice-pdfs/${invoiceId}${own}.pdf`;
+  return `invoice-pdfs/${invoiceId}${access ? "-staff" : ""}.pdf`; // W-3531: a print of its own
 }
 
 @Injectable()
@@ -102,15 +101,13 @@ export class InvoicePdfService {
   ): Promise<string> {
     // SA-860: the email path hands in its ONE snapshot (taken after the send-time credits) so the PDF is rendered from the
     // same object as the email and the fingerprint; every other caller reads its own.
-    const found =
+    const inv =
       model ??
       (await this.prisma.forTenant().invoice.findUnique({
         where: { id: invoiceId },
         include: SEND_SNAPSHOT_INCLUDE,
       }));
-    if (!found) throw new NotFoundException("Invoice not found");
-    const unpaidView = access === "INVOICES_ONLY"; // W-3531: nothing paid and nothing owed is read or printed
-    const inv = unpaidView ? { ...found, payments: [], paidAt: null } : found;
+    if (!inv) throw new NotFoundException("Invoice not found");
 
     // F3: the invoice raised at shipment is FINAL (resolveInvoiceVariant), not the pre-delivery proforma.
     const variant =
@@ -287,8 +284,7 @@ export class InvoicePdfService {
     const { hideOriginalPrice } = layout;
     // Owner ruling 2026-11-04: the Per piece column's switch, read once per render. Absent = shown; only "true" hides.
     const { hidePerPiece, hideSectionSubtotals, showCategorySummary } = layout; // W-1485: the section subtotal rows
-    const hideAmountPaid = unpaidView || layout.hideAmountPaid; // R6a: the Paid / Balance Due lines
-    const hideBalanceDue = unpaidView || layout.hideBalanceDue;
+    const { hideAmountPaid, hideBalanceDue } = layout; // R6a: the Paid / Balance Due lines
     // W-1486: the How to pay rows print only when the switch is on AND the invoice still asks for payment (howToPayApplies).
     const howToPay =
       layout.showPaymentInstructions && howToPayApplies(inv)

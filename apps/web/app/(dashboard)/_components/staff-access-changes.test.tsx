@@ -239,6 +239,28 @@ describe("an open tab learns of a change", () => {
     expect(screen.queryByText(STAFF_ACCESS_COPY.changed)).toBeNull(); // nothing to compare with
   });
 
+  it.each(["ACCESS_NOT_INCLUDED", "ACCESS_FIELD_NOT_INCLUDED"])(
+    "a refusal with %s asks for the rights again",
+    async (code) => {
+      answers([EVERYTHING, LIMITED], () => refusal(403, code));
+      open("/customers");
+      expect(await screen.findByText("his page")).toBeInTheDocument();
+    },
+  );
+
+  it("payments are added: the open invoice is read again, for its amounts", async () => {
+    const amounts = { groups: [], access: "INVOICES_AND_PAYMENTS" };
+    answers([LIMITED, amounts], () => ({ id: ID }));
+    const { queryClient } = open("/customers");
+    const invoiceReads = () => get.mock.calls.filter(([u]) => u === `/invoices/${ID}`).length;
+    expect(await screen.findByText("his page")).toBeInTheDocument();
+    await settle();
+    expect(invoiceReads()).toBe(1);
+    await act(() => queryClient.invalidateQueries({ queryKey: MY_PERMISSIONS_KEY }));
+    await settle();
+    expect(invoiceReads()).toBe(2);
+  });
+
   it("the admin gives it back: a closed page asks once more and opens", async () => {
     answers([LIMITED, EVERYTHING]);
     open();

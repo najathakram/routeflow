@@ -1,7 +1,9 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
-import { STAFF_ACCESS_COPY, StaffAccessValue } from "@/lib/staff-access";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
+import { handleMutationError } from "@/lib/mutation-error-toast";
+import { STAFF_ACCESS_COPY, StaffAccessProvider, StaffAccessValue } from "@/lib/staff-access";
 import { LimitedInvoice } from "./staff-access/LimitedInvoice";
 
 /** W-3531 C3: a person with "Invoices and payments" records a payment on an invoice, also one larger than is owed. */
@@ -155,6 +157,49 @@ it("what is owed moved meanwhile (409): reads the invoice again and keeps what w
   await waitFor(() => expect(invoiceReads()).toBeGreaterThan(before));
   expect(await dialog.findByText("This is more than the $80.00 owed.")).toBeInTheDocument();
   expect(field).toHaveValue(130);
+});
+
+it("typed 130 and pressed Record payment: says what is wrong, once", async () => {
+  mockPost.mockRejectedValue(refused(400, "RAW SERVER TEXT"));
+  show();
+  const { user, dialog } = await type("130");
+  await user.click(dialog.getByRole("button", { name: "Record payment" }));
+  expect(await screen.findByText("Failed to record payment")).toBeInTheDocument();
+  expect(screen.getAllByText("This is more than the $100.00 owed.")).toHaveLength(2); // the form's and the message's
+});
+
+it.each([
+  ["130", KEEP],
+  ["40", "Record payment"],
+])("payments were taken off his access while he typed %s: one message", async (amount, press) => {
+  let access = "INVOICES_AND_PAYMENTS";
+  mockGet.mockImplementation((url: string) =>
+    Promise.resolve({
+      data: url === "/users/me/permissions" ? { groups: [], access } : { ...answer },
+    }),
+  );
+  const err = refused(403, "RAW SERVER TEXT");
+  Object.assign(err.response.data, { code: "ACCESS_NOT_INCLUDED" });
+  mockPost.mockRejectedValue(err);
+  const everywhere = jest.fn(); // the app-wide message (app/providers.tsx)
+  const queryClient = new QueryClient({
+    mutationCache: new MutationCache({
+      onError: (e, _v, _c, m) => handleMutationError(e, m, everywhere, { push: jest.fn() }),
+    }),
+  });
+  renderWithProviders(
+    <StaffAccessProvider pending={null}>
+      <LimitedInvoice id={ID} />
+    </StaffAccessProvider>,
+    { queryClient },
+  );
+  const { user, dialog } = await type(amount);
+  access = "INVOICES_ONLY";
+  await user.click(dialog.getByRole("button", { name: press }));
+  expect(await screen.findByText(STAFF_ACCESS_COPY.paymentsByAdmin)).toBeInTheDocument();
+  expect(document.querySelectorAll('li[data-state="open"]')).toHaveLength(1);
+  expect(screen.getByText(STAFF_ACCESS_COPY.changed)).toBeInTheDocument();
+  expect(everywhere).not.toHaveBeenCalled();
 });
 
 it("no answer to 130: no second payment, and the status check finds the first one", async () => {

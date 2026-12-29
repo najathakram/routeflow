@@ -1,7 +1,7 @@
 /**
  * W-3531, the whole road on real Postgres over HTTP (the real AppModule; only the Bull queues, the email transport and
  * the PDF are stubs): the admin adds a person with "Invoices and payments"; that person signs in, sells, emails the
- * invoice and takes the payment, with the bodies the web app sends. Run through `npm run local:test:db`.
+ * invoice and takes the payment, with bodies like the web app's. Run through `npm run local:test:db`.
  */
 import { randomUUID } from "crypto";
 import * as bcrypt from "bcrypt";
@@ -123,6 +123,7 @@ describeDb("W-3531: from the admin's choice to the payment", () => {
         businessName: "Acme Retail",
         contactName: "Pat",
         email: "ap@example.invalid",
+        creditLimit: 5000,
       },
     });
     const product = await prisma.product.create({
@@ -200,6 +201,17 @@ describeDb("W-3531: from the admin's choice to the payment", () => {
     expect(settled.body).toMatchObject({ status: "PAID", paidAmount: 100, balanceDue: 0 });
     const credits = await prisma.advancePayment.findMany({ where: { tenantId } });
     expect(credits.map((c: any) => Number(c.balance))).toEqual([30]);
+
+    // The customer owes nothing here, has 30 to use and a limit of 5,000: none of the three reaches him.
+    const card = await call("get", `/customers/${customer.id}`, his);
+    const list = await call("get", "/customers", his);
+    expect([card.body.businessName, list.body.data[0].businessName]).toEqual(
+      Array(2).fill("Acme Retail"),
+    );
+    const everyAnswer = JSON.stringify([lost, sold, shown, sent, paid, settled, card, list]);
+    expect(everyAnswer).not.toMatch(
+      /creditLimit|5000|openBalance|unusedCredits|accountBalance|accountBlock|creditHold/,
+    );
 
     for (const url of ["/analytics", "/users", "/vendor-bills"])
       // eslint-disable-next-line no-await-in-loop

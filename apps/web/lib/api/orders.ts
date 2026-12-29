@@ -4,7 +4,6 @@ import { apiClient } from "../api-client";
 import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-requests";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { savedWithoutInvoice } from "@routeflow/types";
-import { keptDraftInvoiceId, keptOrderId } from "../kept-draft-invoice";
 import { isDefinitiveSaleRefusal, isSaleVoided } from "@routeflow/types/sale-attempt";
 import type {
   ActiveOrderSummary,
@@ -497,9 +496,9 @@ export function useCreateSale() {
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["invoices"] });
     },
-    // Row 466: the sale and its invoice exist even when the send step failed.
+    // Row 466: the sale and its invoice exist even when the send step failed; with no answer they may.
     onError: (err) => {
-      if (keptDraftInvoiceId(err) || keptOrderId(err)) {
+      if (!isDefinitiveSaleRefusal(err)) {
         qc.invalidateQueries({ queryKey: ["orders"] });
         qc.invalidateQueries({ queryKey: ["invoices"] });
       }

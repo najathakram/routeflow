@@ -1,4 +1,4 @@
-import type * as React from "react";
+import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import { useRouter } from "next/navigation";
 import type { CreateSaleDto } from "@/lib/api/orders";
@@ -7,6 +7,7 @@ import type { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-r
 import type { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import { isSaleVoided, type UnknownSale } from "@routeflow/types/sale-attempt";
 import { roundMoney } from "@routeflow/pricing";
+import { keepHeldSale, readHeldSale, type InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
 import { buildSaleDto } from "@/lib/sale-dto";
 import { codedToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { saleLineStaffPriced } from "@/lib/sale-line-pricing";
@@ -100,11 +101,10 @@ interface SaleSubmitDeps {
   deliveredOn: string;
   setErrors: (errors: Record<string, string>) => void;
   setSaleUnknown: (unknown: UnknownSale | null) => void;
-  lastSaleRef: React.MutableRefObject<{
-    saleDto: SaleRequest;
-    saleLines: LineItemState[];
-    send: boolean;
-  } | null>;
+  /** Where this person's unknown sale is kept, the form as it stands, and the way to fill it again. */
+  heldKey: string | null;
+  formRef: React.MutableRefObject<object | null>;
+  fillForm: (form: InvoiceDraftSnapshot) => void;
   saleKey: ReturnType<typeof useSaleAttemptKey>;
   createSale: {
     mutate: (
@@ -143,7 +143,9 @@ export function useSaleSubmit({
   deliveredOn,
   setErrors,
   setSaleUnknown,
-  lastSaleRef,
+  heldKey,
+  formRef,
+  fillForm,
   saleKey,
   createSale,
   rw,
@@ -157,6 +159,34 @@ export function useSaleSubmit({
   // W-2616: a sale's invoice is edited as it stands, so the toast has no Undo (W-2604 brings a true one).
   const invoiceLed = useInvoiceLedSwitch() === true;
   const { limited } = useStaffAccess(); // W-3531: moving it back to a draft is the admin's
+  const lastSaleRef = React.useRef<{
+    saleDto: SaleRequest;
+    saleLines: LineItemState[];
+    send: boolean;
+  } | null>(null);
+  // Back on the page after leaving an unknown sale: the same lock, cart and key.
+  React.useEffect(() => {
+    const held = readHeldSale(heldKey);
+    if (!held) return;
+    saleKey.resume(held.saleKey, held.unknown);
+    lastSaleRef.current = {
+      saleDto: held.saleDto as SaleRequest,
+      saleLines: held.form.lines as LineItemState[],
+      send: held.send,
+    };
+    fillForm(held.form);
+    setSaleUnknown(held.unknown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per person, on opening
+  }, [heldKey]);
+  function tryAgain() {
+    const last = lastSaleRef.current;
+    if (last) postSale(last.saleDto, last.saleLines, last.send);
+  }
+  function startNew() {
+    saleKey.startNew();
+    setSaleUnknown(null);
+    keepHeldSale(heldKey, null);
+  }
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
   function saleBodyOf(lines: LineItemState[], send: boolean, asDraft?: boolean) {
     // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
@@ -257,6 +287,7 @@ export function useSaleSubmit({
         onSuccess: (inv) => {
           saleKey.settle({ ok: true });
           setSaleUnknown(null);
+          keepHeldSale(heldKey, null);
           draft.clear(); // the sale exists now (ROW 447)
           // Read from the posted body: Try again resends it, whatever the form says by then.
           toast(
@@ -276,9 +307,14 @@ export function useSaleSubmit({
           saleKey.settle({ ok: false, error: err });
           const unknown = saleKey.unknown();
           setSaleUnknown(unknown);
+          const form = formRef.current as InvoiceDraftSnapshot;
+          keepHeldSale(
+            heldKey,
+            unknown && { saleKey: idempotencyKey, unknown, saleDto: body, send, form },
+          );
           if (unknown) {
             // SA ruling (train S2): the outcome is unknown, so the sale may be committed. Drop the local draft:
-            // the in-memory locked cart keeps "Try again" with the held key, while a restore on a fresh page
+            // the locked cart (kept for this tab) keeps "Try again" with the held key, while a restored draft
             // would mint a new key and could duplicate a committed sale.
             draft.clear();
             return; // locked: the panel offers Try again / Open / Start a new sale
@@ -286,8 +322,7 @@ export function useSaleSubmit({
           if (isSaleVoided(err)) {
             answer.ask({
               title: "Your earlier sale was voided, cancelled or written off",
-              description:
-                "Nothing new was saved, and everything you entered is still here. Check recent orders in another tab first. Saving again makes a new sale.",
+              description: `Nothing new was saved, and everything you entered is still here. Check recent ${limited ? "invoices" : "orders"} in another tab first. Saving again makes a new sale.`,
               variant: "warning",
               duration: LONG_TOAST_MS,
             });
@@ -308,5 +343,5 @@ export function useSaleSubmit({
     );
   }
 
-  return { saleBodyOf, handleSubmitSale, postSale };
+  return { saleBodyOf, handleSubmitSale, tryAgain, startNew };
 }
