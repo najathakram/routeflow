@@ -88,6 +88,7 @@ describeDb("W-3532: find the invoice that had a product - real Postgres", () => 
     ["a word from the product's name, one from the line", "widget CAN", ["INV-D"]],
     ["a line of another business", "foreign", []],
     ["an older flavor line, by its product's name", "plum vape", ["INV-H"]],
+    ["a flavor as the page writes its name", "acme vape - plum", ["INV-H"]],
     ["the product's name in another business", "fig jar", []],
   ])("%s", async (_name, search, expected) => {
     expect(await find({ search, searchProducts: true })).toEqual(expected);
