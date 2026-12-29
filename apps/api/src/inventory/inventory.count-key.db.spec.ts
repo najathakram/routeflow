@@ -8,6 +8,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { InventoryService } from "./inventory.service";
+import { STOCK_MARK } from "./stock-mark";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -334,6 +335,14 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     expect(await booked(w)).toMatchObject({ movements: 3, stock: 90 });
   }, 60_000);
 
+  it("A-9b: as the page sent them before, Adjust, Set count 100, the same Adjust, three keys: 3 rows, 90", async () => {
+    const w = await seedWorld("a9b");
+    await count(w, {}, randomUUID());
+    await setTo(w, 100);
+    await count(w, {}, randomUUID());
+    expect(await booked(w)).toMatchObject({ movements: 3, stock: 90 });
+  }, 60_000);
+
   it("W-3412: Remove 10, a refused 12, Remove 10 again, one key: 90, never 80", async () => {
     const w = await seedWorld("refused");
     const key = randomUUID();
@@ -401,6 +410,16 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
 
   it.each<[string, (w: World) => Promise<unknown>, (w: World) => Promise<unknown>]>([
     ["10 sold only", nothing, sell10],
+    [
+      "a row that keeps stock in step with a sale (W-3429)",
+      nothing,
+      async (w) => {
+        await count(w, { sign: "+" });
+        const last = { productId: w.productId, quantity: 10 };
+        const data = { notes: `${STOCK_MARK}INV-1` };
+        expect(await prisma.stockMovement.updateMany({ where: last, data })).toEqual({ count: 1 });
+      },
+    ],
     [
       "an adjustment of another product",
       nothing,

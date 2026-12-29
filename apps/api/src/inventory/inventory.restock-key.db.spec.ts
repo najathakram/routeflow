@@ -200,6 +200,20 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     });
   }, 60_000);
 
+  it("R-3c: 2 boxes of 12, the box then becomes 24, the same press again: still one restock of 24 pieces", async () => {
+    const w = await seedWorld("r3c", { unitsPerBox: 12 });
+    const key = randomUUID();
+    const boxes = { quantity: undefined, boxes: 2, unitCost: 60 };
+    const first = await restock(w, boxes, key);
+    await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: 24 } });
+    expect(asJson(await restock(w, boxes, key))).toMatchObject({
+      id: asJson(first).id,
+      replayed: true,
+      stockNow: 124,
+    });
+    expect(await booked(w)).toMatchObject({ movements: 1, lots: [24], stock: 124 });
+  }, 60_000);
+
   it("R-4: a failed lot write saves nothing and no key; the same key then saves, once", async () => {
     const w = await seedWorld("r4");
     const key = randomUUID();

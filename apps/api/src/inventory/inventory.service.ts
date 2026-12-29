@@ -447,7 +447,7 @@ export class InventoryService {
     if (!first) return told;
     const since = { createdAt: { gte: first.createdAt }, id: { not: first.id } };
     const { _sum, _max } = await tx.stockMovement.aggregate({
-      where: { productId, type: MovementType.ADJUSTMENT, ...since },
+      where: { productId, type: MovementType.ADJUSTMENT, ...since, ...NOT_MARKED },
       _sum: { quantity: true },
       _max: { createdAt: true },
     });
