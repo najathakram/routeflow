@@ -224,6 +224,7 @@ export async function takeCashOffInTx(
     amount,
     from: ret.creditNoteId,
     to: own.id,
+    billed: true,
     refs: [...refs, { type: "Invoice", id: bill.id }],
     reason,
   });
@@ -247,6 +248,7 @@ export async function movePaidOutInTx(
     amount: cash.amount,
     from,
     to,
+    billed: false,
     refs: [{ type: "Return", id }],
     reason: "Its credit memo was replaced",
   });

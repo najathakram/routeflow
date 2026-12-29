@@ -81,7 +81,10 @@ function alsoChanged(said?: Pick<InlineUndoPreview, "memosReplaced" | "cashLeft"
   const is = done ? "was" : "is";
   const lines = (said?.memosReplaced ?? []).map(({ from, to }) => {
     const next = to && (done ? `${to.number} of ${fmt(to.amount)}` : `one of ${fmt(to.amount)}`);
-    if (!from) return `Credit memo ${next} ${is} issued.`;
+    if (!from)
+      return done
+        ? `Credit memo ${next} was issued.`
+        : `A new credit memo of ${fmt(to!.amount)} is issued.`;
     return `Credit memo ${from.number} of ${fmt(from.amount)} ${is} ${next ? `replaced by ${next}` : "taken back"}.`;
   });
   if (said?.cashLeft) lines.push(`${fmt(said.cashLeft)} was paid out for goods that aren't back.`);
@@ -152,7 +155,10 @@ export function UndoReturnSheet({
   const theCash = cash?.inCash ? "cash" : "paid-out credit";
   const stillCredit = roundMoney(credit - ownCash);
   const hasCredit = standard ? credit > 0 : !!ret?.creditNote;
-  const newMemos = (up.data?.memosReplaced ?? []).flatMap(({ to }) => (to ? [fmt(to.amount)] : []));
+  // Only cash of the sale's other returns gives them a new memo beside the bill; without it a memo just gets smaller.
+  const newMemos = (ofOthers > 0 ? (up.data?.memosReplaced ?? []) : []).flatMap(({ to }) =>
+    to ? [fmt(to.amount)] : [],
+  );
   const gives = `gives ${newMemos.length > 1 ? "new credit memos" : "a new credit memo"} of ${newMemos.join(" and ")}`;
   const stock = standard
     ? (up.data?.stock ?? []).map((s) => {

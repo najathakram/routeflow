@@ -848,6 +848,20 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
         60_000,
       );
 
+      it("a refund given as 5.00 in cash and the rest as credit: the 5.00 still counts as cash of its sale", async () => {
+        const s = await shop();
+        const o = await sale(s, [{ delivered: 40, billed: 36 }]);
+        await paid(s, o.invoiceId, 72);
+        const ten = await back(s, o.orderId, [[o.products[0], 10]], "REFUND");
+        await inTenant(s, () => inline.storeCreditInstead(ten, userOf(s), 5));
+        const thirty = await back(s, o.orderId, [[o.products[0], 30]]);
+        await pressed(s, thirty);
+        const { id, ...memo } = await memoOf(ten);
+        expect(memo).toEqual({ amount: 12, used: 5 });
+        const [row] = await prisma.customerRefund.findMany({ where: { tenantId: s.tenantId } });
+        expect(row).toMatchObject({ creditNoteId: id, orderId: o.orderId });
+      }, 60_000);
+
       it("the memo had paid the invoice too: 5.00 stays paid out, and only 7.00 is left for the invoice", async () => {
         const { s, o, ten, thirty } = await tenAndThirty(5, 61);
         const said = await previewed(s, thirty);

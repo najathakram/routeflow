@@ -349,6 +349,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
         memosReplaced: [
           { from: { number: "CM-12", amount: 12 }, to: { number: "CM-15", amount: 4 } },
           { from: { number: "CM-13", amount: 5 }, to: null },
+          { from: null, to: { number: "CM-16", amount: 6 } },
         ],
         cashLeft: 12,
       },
@@ -357,7 +358,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Undo return" }));
     expect(
       await screen.findByText(
-        "Credit memo CM-12 of $12.00 was replaced by CM-15 of $4.00. Credit memo CM-13 of $5.00 was taken back. $12.00 was paid out for goods that aren't back.",
+        "Credit memo CM-12 of $12.00 was replaced by CM-15 of $4.00. Credit memo CM-13 of $5.00 was taken back. Credit memo CM-16 of $6.00 was issued. $12.00 was paid out for goods that aren't back.",
       ),
     ).toBeInTheDocument();
   });
@@ -368,6 +369,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       memosReplaced: [
         { from: { number: "CM-12", amount: 20 }, to: { number: "CM-15", amount: 12 } },
         { from: { number: "CM-13", amount: 5 }, to: null },
+        { from: null, to: { number: "CM-16", amount: 6 } }, // a return that had no memo gets one
       ],
       cashLeft: 8,
     };
@@ -377,10 +379,11 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       "INV-10 will owe $60.00 again.",
       "Credit memo CM-12 of $20.00 is replaced by one of $12.00.",
       "Credit memo CM-13 of $5.00 is taken back.",
+      "A new credit memo of $6.00 is issued.",
       "$8.00 was paid out for goods that aren't back.",
     ])
       expect(sheet.getByText(line)).toBeInTheDocument();
-    expect(sheet.queryByText(/CM-15/)).not.toBeInTheDocument();
+    expect(sheet.queryByText(/CM-15|CM-16/)).not.toBeInTheDocument();
   });
 
   it("m4: no memo on the return: the success toast is just 'Undone.'", async () => {
@@ -537,6 +540,20 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
         await screen.findByText(
           /Undo bills the \$12\.00 and gives a new credit memo of \$4\.00\.$/,
         ),
+      ).toBeInTheDocument();
+    });
+
+    it("only this return's own cash is billed: the other memo just shrinks, and the sentence stays as it was", async () => {
+      const memosReplaced = [
+        { from: { number: "CM-12", amount: 20 }, to: { number: "CM-15", amount: 12 } },
+      ];
+      mockPreview = { ...mockPreview, memosReplaced, cash: { ...cash, ofOthers: 0 } };
+      openSheet();
+      const sheet = within(await screen.findByRole("dialog"));
+      expect(sheet.getByText(BACK)).toBeInTheDocument();
+      expect(sheet.queryByText(/gives a new credit memo/)).not.toBeInTheDocument();
+      expect(
+        sheet.getByText("Credit memo CM-12 of $20.00 is replaced by one of $12.00."),
       ).toBeInTheDocument();
     });
 
