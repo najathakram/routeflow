@@ -194,6 +194,7 @@ function boxedUnitsPerBox(value: unknown): number | undefined {
 const PRODUCTS_ON_FEE_COPY =
   "Products go on an invoice, so we moved your lines to New invoice. Line discounts, deposit changes and tax choices didn't carry over. Check the total.";
 const FEE_DRAFT_KEPT_COPY = "Your fee is still saved as a draft invoice.";
+type PickArgs = Parameters<React.ComponentProps<typeof ProductSearchInput>["onChange"]>;
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -2087,19 +2088,19 @@ export default function NewInvoicePage() {
                               setCreateProductTargetIdx(idx);
                               setCreateProductOpen(true);
                             }}
-                            onChange={latest(
+                            onChange={latest<PickArgs, boolean | void>(
                               item.key,
                               failedPick(pricingGate.failed, item),
                               (
-                                desc: string,
-                                pid: string,
-                                price: string,
-                                avgCost?: number,
-                                unitsPerBox?: number,
-                                product?: Record<string, unknown>,
-                                scanLevel?: SellLevel,
-                                shared?: boolean,
-                                scannedAt?: number,
+                                desc,
+                                pid,
+                                price,
+                                avgCost,
+                                unitsPerBox,
+                                product,
+                                scanLevel,
+                                shared,
+                                scannedAt,
                               ) => {
                                 // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
                                 // server's own baseline) — list for a tier customer would be refused.
