@@ -253,10 +253,9 @@ describe("Create with a lookup out", () => {
     async function giveUp(...later: string[]) {
       await open();
       await pick("Acme Cola");
-      scan(box(), "BAG-01");
       jest.useFakeTimers();
       try {
-        later.forEach((code) => scan(box(), code));
+        ["BAG-01", ...later].forEach((code) => scan(box(), code));
         await act(() => jest.advanceTimersByTimeAsync(0));
         answers.splice(1).forEach((a) => a());
         create();

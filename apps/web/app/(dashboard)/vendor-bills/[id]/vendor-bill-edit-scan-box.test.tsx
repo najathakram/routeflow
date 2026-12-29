@@ -232,7 +232,7 @@ it("answers in the wrong order: the lines are in the order of the scans, and it 
   await answer(1);
   expect(shown()).toBe("1  40");
   await answer();
-  expect(shown()).toBe("2  40 1 24 12");
+  expect(shown()).toBe("2  40 1 24 12.0000");
   expect(screen.getByText("Added Acme Cola")).toBeVisible();
 });
 
