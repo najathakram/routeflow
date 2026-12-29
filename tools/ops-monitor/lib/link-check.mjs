@@ -38,20 +38,22 @@ export function linkMatches(item, prTitle) {
 }
 
 const workIds = (text) => String(text ?? "").match(/\bW-\d{1,5}\b/g) ?? [];
-const IDS = "((?:(?:W-|B|rows? )\\d{1,5}(?:,? and |, ?|(?![\\w-])))+)";
-const CLOSES_RE = new RegExp(
-  `^[ \\t*-]*(?:closes|fixes):?[ \\t]+${IDS}[.*\\s]*(?:<!--.*)?$`,
-  "gim",
-);
+const ID = "(?:W-|B|rows? )\\d{1,5}(?![\\w-])";
+const IDS = `(${ID}(?:(?:,? and |, ?)${ID})*)`;
+const CLOSES_RE = new RegExp(`^[ \\t*-]*(?:closes|fixes):?[ \\t]+${IDS}[.*\\s]*$`, "gim");
+// HTML comments and code blocks, to their end or the body's.
+const HIDDEN_RE = /<!--[^]*?(?:-->|(?![^]))|^[ \t]*(`{3,}|~{3,})[^]*?(?:^[ \t]*\1|(?![^]))/gm;
 const NAMES_RE = new RegExp(`^[ \\t*-]*(?:items?|part of|closes|fixes):?[ \\t*]+${IDS}`, "gim");
 const BOOKKEEPING_RE = /^(?:docs|chore)(?:\([^)]*\))?: .*\bbookkeeping\b/i;
 
 // Items a PR's body says it finishes, alone on its line: the only words that let auto-status write
 // `live`. "Closes W-1 P4b-2 (...)" was one slice of many (#5558).
 export const closedBy = (body) =>
-  [...String(body ?? "").matchAll(CLOSES_RE)].flatMap((m) =>
-    m[1].match(/W-\d+|\d+|B\d+/gi).map((id) => id.toUpperCase()),
-  );
+  [
+    ...String(body ?? "")
+      .replace(HIDDEN_RE, "")
+      .matchAll(CLOSES_RE),
+  ].flatMap((m) => m[1].match(/W-\d+|\d+|B\d+/gi).map((id) => id.toUpperCase()));
 
 /**
  * The board items an open PR is for: ids in its title or branch, and body ids on a line that starts

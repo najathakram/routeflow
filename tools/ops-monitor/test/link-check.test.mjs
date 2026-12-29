@@ -86,7 +86,12 @@ test("closedBy: only Closes or Fixes, alone on its line", () => {
     ["What\r\n\r\n- **Fixes W-1, W-2 and W-3.**\r\nMore", ["W-1", "W-2", "W-3"]],
     ["fixes: b77\ncloses row 525", ["B77", "525"]],
     ["Closes W-1 <!-- alone on its line -->", ["W-1"]],
-    ["Closes W- <!-- alone on its line, only if this PR finishes the item -->", []],
+    ["Part of W-9 <!-- if this PR finishes the item, change to: Closes W-9 -->", []],
+    ["<!-- how to:\nCloses W-9\n-->\nCloses W-1", ["W-1"]],
+    ["```md\nCloses W-9\n```\nCloses W-1", ["W-1"]],
+    ["~~~\nCloses W-9", []], // never closed: the rest of the body is code
+    ["Fixes W-9,\nbut only on the phone", []],
+    ["Fixes W-9 and\nhalf of W-8", []],
     ["This does not fix W-9", []],
     ["Not fixed: W-9", []],
     ["until the store fix W-9 lands", []],
