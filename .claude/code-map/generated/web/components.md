@@ -103,6 +103,7 @@
 - `apps/web/components/RoutePlanningControls.tsx`: `type RoutePlanningOriginKind`, `interface RoutePlanningAddress`, `EMPTY_PLANNING_ADDRESS`, `interface RoutePlanningOriginSummary`, `interface TripEndDraft`, `EMPTY_END_DRAFT`, `interface RoutePlanningValue`, `interface RoutePlanningDriverOption`, `interface RoutePlanningControlsProps`, `RoutePlanningControls({…})`
 - `apps/web/components/RouteVariantsPanel.tsx`: `interface RouteVariantsPanelProps`, `RouteVariantsPanel({…})`
 - `apps/web/components/RunSettlementForm.tsx`: `type RunSettlementMode`, `parseCount(raw)`, `RunSettlementForm({…})`
+- `apps/web/components/SavedAlready.tsx`: `change`, `useRepeat(data, sent, entry)`, `savedAlready(answer, […], stock)`, `AgainButton({…})`
 - `apps/web/components/SavedTryNotice.tsx`: `SavedTryNotice({…})`, `ScanSavedTry({…})`, `SecondBillLine({…})`
 - `apps/web/components/ScanCreateModeSelector.tsx`: `ScanCreateModeSelector({…})`
 - `apps/web/components/ScanInvoiceModal.tsx`: `interface ReviewItem`, `interface InvoiceGroup`, `ScanInvoiceModal({…})`
