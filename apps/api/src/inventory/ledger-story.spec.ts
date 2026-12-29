@@ -15,7 +15,7 @@ import {
 } from "./bill-revert";
 import { nextAverageCost, reverseAverageCost } from "./costing";
 import { foldLedger, type FoldRow } from "./fold-ledger";
-import { COST_AS_TYPED_NOTE, foldStory, type StoryRow } from "./ledger-story";
+import { COST_AS_TYPED_NOTE, foldStory, withBillDates, type StoryRow } from "./ledger-story";
 
 const dec = (n: Prisma.Decimal.Value) => new Prisma.Decimal(n);
 const r4 = (n: Prisma.Decimal.Value) => dec(n).toDecimalPlaces(4);
@@ -40,8 +40,9 @@ class Book {
   private day = 0;
   private n = 0;
   private stamp = START;
-  /** When each bill was made: a deleted bill's number is given out again. */
-  private made: Record<string, Date> = {};
+  /** When each bill of a number was made: a deleted bill's number is given out again. `unlogged`: no deletion is on record. */
+  private made: Record<string, Date[]> = {};
+  unlogged = false;
   /** `raw`: as before W-3458, `foldLedger` alone and a replay only when something later is on record. */
   constructor(
     private readonly po = false,
@@ -84,7 +85,10 @@ class Book {
         (x, y) =>
           +x.effectiveAt - +y.effectiveAt || +x.createdAt - +y.createdAt || (x.id < y.id ? -1 : 1),
       )
-      .map((m) => ({ ...m, billMadeAt: this.made[m.reference ?? ""] }));
+      .map((m) => ({
+        ...m,
+        billsFrom: this.made[m.reference ?? ""]?.slice(this.unlogged ? -1 : 0),
+      }));
     const opts = { isStandard: false, averageCost: null };
     const { stock, avg, unplaceableAtStock, check } = this.raw
       ? { ...foldLedger(rows, opts), check: [] }
@@ -107,7 +111,7 @@ class Book {
 
   bill(no: string, qty: number, cost: number, more: Partial<Bill> = {}) {
     this.bills[no] = { lines: [[qty, cost]], day: this.day + 1, pack: 1, ...more };
-    this.made[no] = new Date(this.stamp++);
+    (this.made[no] ??= []).push(new Date(this.stamp++));
     return this.receive(no);
   }
   receive(no: string, { qty, cost, ...edit }: Edit = {}) {
@@ -123,7 +127,7 @@ class Book {
       const notes = this.note(no);
       const row = this.put({ quantity, unitCost, reference: no, notes, reasonNote, day });
       const back = this.rows.some(
-        (m) => m.reference === no && Number(m.quantity) < 0 && m.createdAt > this.made[no],
+        (m) => m.reference === no && Number(m.quantity) < 0 && m.createdAt > this.made[no].at(-1)!,
       );
       this.replay(this.later(row.effectiveAt), back);
     }
@@ -386,6 +390,8 @@ describe("W-3458: the average is worked out from the product's own receipts", ()
   const box = (b: Book) => b.answer(2, "box", "box");
   const bills = () => new Book().bill("A", 10, 4).bill("B", 10, 8).count(10);
   const today = { day: 99 };
+  const wrong = () => new Book().bill("A", 10, 80);
+  const reused = (b = new Book()) => b.bill("A", 10, 4).count(10).back("A").bill("A", 10, 30);
   // prettier-ignore
   const COUNTED: Case[] = [
     ["two lines, 4 and 8, 10 counted up, Boxes of 2 and a box, voided", "20@3", () => box(both()).void("A")],
@@ -407,6 +413,31 @@ describe("W-3458: the average is worked out from the product's own receipts", ()
     ["two bills, count, first voided, count, second voided", "20@7", () => bills().void("A").count(10).void("B")],
     // The first bill B is deleted and its number given out again. That day the page said 7.00.
     ["count on a day a deleted bill was in stock, its number used again", "30@10.3333", () => new Book().bill("A", 10, 4).bill("B", 10, 10).answer(2, "box", "piece").again("B", today).count(10).back("B").bill("B", 10, 24, { pack: 2 }).void("A")],
+    // Each deletion is on record, so a new bill with the number of a deleted one is never read as that one put right.
+    ["4, count, deleted, its number to 10 at 30", "20@17", () => reused()],
+    ["the same, that one deleted too", "10@4", () => reused().back("A")],
+    ["4, count, deleted, its number to 10 at 30, deleted, to 10 at 10", "20@7", () => reused().back("A").bill("A", 10, 10)],
+    ["the same, with a count between", "30@10.3333", () => reused().count(10).back("A").bill("A", 10, 10)],
+    ["the same, the last one voided", "20@10.5", () => reused().count(10).back("A").bill("A", 10, 10).void("A")],
+    ["80 put right to 8, count, deleted, its number to 10 at 10", "20@9", () => wrong().again("A", { cost: 8 }).count(10).back("A").bill("A", 10, 10)],
+    ["80, count, put right to 8 with today's date, deleted, its number to 10 at 10", "20@9", () => wrong().count(10).again("A", { cost: 8, ...today }).back("A").bill("A", 10, 10)],
+    // A bill put right counts as it last was, also on the day of the count, whatever its date is now.
+    ["80 typed for 8, count, put right on its own date, voided", "10@8", () => wrong().count(10).again("A", { cost: 8 }).void("A")],
+    ["the same, counted while the bill is in draft", "10@8", () => wrong().back("A").count(10).receive("A", { cost: 8 }).void("A")],
+    ["the same, then 10 at 10 arrive", "20@9", () => wrong().count(10).again("A", { cost: 8 }).void("A").bill("B", 10, 10)],
+    ["the same with Boxes of 2 and a box", "20@4", () => box(wrong().count(10)).again("A", { cost: 8 }).void("A")],
+    ["two lines, 4 and 80, the second put right to 8", "10@6", () => counted([10, 4], [10, 80]).again("A", lines([10, 4], [10, 8])).void("A")],
+    ["two lines, 4 and 8, the first put right to 30 pieces", "10@5", () => both().again("A", lines([30, 4], [10, 8])).void("A")],
+    ["put right twice, then today's date, voided", "10@8", () => wrong().count(10).again("A", { cost: 9 }).again("A", { cost: 8 }).again("A", today).void("A")],
+    ["80 typed for 8, count, put right with today's date", "20@8", () => wrong().count(10).again("A", { cost: 8, ...today })],
+    ["the same, voided", "10@8", () => wrong().count(10).again("A", { cost: 8, ...today }).void("A")],
+    ["80 and 4, count, 80 put right to 8 with today's date", "30@6", () => counted([10, 80], [10, 4]).again("A", { ...lines([10, 8], [10, 4]), ...today })],
+    ["4 and 8, count, the first put right to 30 pieces with today's date", "50@5", () => both().again("A", { ...lines([30, 4], [10, 8]), ...today })],
+    ["4 and 8, count, the 8 line taken off with today's date", "20@4", () => both().again("A", { ...lines([10, 4]), ...today })],
+    ["4, count, a line at 8 added with today's date", "30@6", () => counted([10, 4]).again("A", { ...lines([10, 4], [10, 8]), ...today })],
+    ["8, count, changed to 80, own date, voided", "10@80", () => counted([10, 8]).again("A", { cost: 80 }).void("A")],
+    ["the same with today's date", "10@80", () => counted([10, 8]).again("A", { cost: 80, ...today }).void("A")],
+    ["80, count, put right to 9, then to 8 with today's date", "20@8", () => wrong().count(10).again("A", { cost: 9 }).again("A", { cost: 8, ...today })],
     // Right before too.
     ["two bills, only the first voided, with boxes", "40@4", () => box(bills()).void("A")],
     ["the same, no box size", "20@8", () => bills().void("A")],
@@ -419,6 +450,41 @@ describe("W-3458: the average is worked out from the product's own receipts", ()
     const b = story();
     expect(b.now).toBe(right);
     expect(b.recompute().now).toBe(right);
+  });
+
+  it("bills are looked up only for goods taken back, deletions only for a number whose bill is gone or newer", async () => {
+    const asked: string[] = [];
+    const reads = async (b: Book, ...bills: number[]) => {
+      asked.length = 0;
+      const on = (day: number) => new Date(START + day * DAY);
+      const table = (rows: unknown[]) => ({
+        findMany: (q: unknown) => {
+          asked.push(JSON.stringify(q));
+          return Promise.resolve(rows);
+        },
+      });
+      const db = {
+        vendorBill: table(bills.map((day) => ({ billNumber: "A", createdAt: on(day) }))),
+        auditLog: table([
+          { createdAt: on(5), meta: { refs: [{ label: "A" }] } },
+          { createdAt: on(6), meta: { refs: [] } }, // all financial data cleared
+        ]),
+      };
+      const from = (await withBillDates(db, b.rows)).at(-1)!.billsFrom;
+      return [asked.length, from?.map((d) => (+d - START) / DAY)];
+    };
+    const one = () => new Book().bill("A", 10, 4);
+    expect(await reads(one(), 0)).toEqual([0, undefined]);
+    expect(await reads(one().back("A"), 0)).toEqual([1, [0]]);
+    expect(await reads(one().back("A"))).toEqual([2, [5, 6]]);
+    expect(await reads(one().back("A"), 9)).toEqual([2, [9, 5, 6]]);
+    expect(asked[1]).toContain('"path":["refs","0","label"],"equals":"A"');
+  });
+
+  it("a deletion that isn't on record: the bill of today apart, the older ones read as one", () => {
+    const b = new Book();
+    b.unlogged = true;
+    expect(reused(b).back("A").bill("A", 10, 10).recompute().now).toBe("20@20");
   });
 
   it.each(READERS)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
@@ -528,14 +594,12 @@ function told(seed: number, trace?: string[], flip = false) {
   const books = [new Book(), new Book(false, true)];
   /** `out`: from when to when the goods were off stock, their bill back in draft. */
   type Paper = { q: number; c: number; first: number; out: [number, number][] }[];
-  const bills = new Map<
-    string,
-    { lines: Line[]; pack: number; paper: Paper; day: number; live: boolean }
-  >();
+  type Paid = { lines: Line[]; pack: number; paper: Paper; day: number; live: boolean };
+  const bills = new Map<string, Paid>();
   const sets: { c: number; t: number }[] = [];
   const sales: { q: number; t: number }[] = [];
-  /** Pieces counted up without a cost, and the average of their day. */
-  const counts: { q: number; c: number; t: number }[] = [];
+  /** Pieces counted up without a cost, and the bills in stock that day, each as it was last put right since. */
+  const counts: { q: number; t: number; of: { b: Paid; was: Paid }[] }[] = [];
   let t = 0;
   const each = (name: string, f: (b: Book, again: boolean) => unknown) => {
     t += 1;
@@ -548,7 +612,10 @@ function told(seed: number, trace?: string[], flip = false) {
   const said = rnd() < 0.8 ? truly : truly === "box" ? "piece" : "box";
   const packs = reading === "box" ? size : 1;
   let [inPieces, inCost] = [packs, truly === "box" ? size : 1];
-  const right = () => {
+  const right = (
+    of: Iterable<Paid> = bills.values(),
+    until = Infinity,
+  ): ReturnType<typeof foldLedger> => {
     // `top`: when a cost was last typed that is dated after these goods and isn't for them: they come on top of it.
     const rows: (FoldRow & { at: number; rec: number; top?: number })[] = [];
     const row = (
@@ -569,7 +636,7 @@ function told(seed: number, trace?: string[], flip = false) {
         rec,
         top,
       } as never);
-    for (const b of bills.values())
+    for (const b of of)
       if (b.live)
         for (const l of typed(b.paper)) {
           // A typed cost holds for the goods that were there, also when their bill comes back with a later date.
@@ -579,9 +646,10 @@ function told(seed: number, trace?: string[], flip = false) {
           const held = sets.filter((s) => there(s) && s.t < (top ?? b.day)).pop();
           row(MovementType.PURCHASE, l.q, held?.c ?? l.c, b.day, l.first, top);
         }
-    sets.forEach((s) => row(MovementType.COST_BASIS, 0, s.c, s.t, s.t));
-    sales.forEach((s) => row(MovementType.SALE, -s.q, null, s.t, s.t));
-    counts.forEach((c) => row(MovementType.ADJUSTMENT, c.q, null, c.t, c.t));
+    const before = (x: { t: number }) => x.t < until;
+    sets.filter(before).forEach((s) => row(MovementType.COST_BASIS, 0, s.c, s.t, s.t));
+    sales.filter(before).forEach((s) => row(MovementType.SALE, -s.q, null, s.t, s.t));
+    counts.filter(before).forEach((c) => row(MovementType.ADJUSTMENT, c.q, null, c.t, c.t));
     rows.sort((x, y) => x.at - y.at || x.rec - y.rec);
     // A typed cost holds for the goods that were there; goods booked later come on top.
     const order = rows.flatMap((m) =>
@@ -595,8 +663,14 @@ function told(seed: number, trace?: string[], flip = false) {
     const first = order.findIndex((m) => m.unitCost != null);
     const early = first < 0 ? order : order.slice(0, first);
     for (const m of early) {
-      const c = counts.find((x) => m.type === MovementType.ADJUSTMENT && x.t === m.at)?.c;
-      if (c) Object.assign(m, { unitCost: c, avgCostAfter: dec(c) });
+      const c = counts.find((x) => m.type === MovementType.ADJUSTMENT && x.t === m.at);
+      const day =
+        c &&
+        right(
+          c.of.map((o) => o.was),
+          c.t,
+        ).avg;
+      if (day) Object.assign(m, { unitCost: day, avgCostAfter: day });
     }
     return foldLedger(order, { isStandard: false, averageCost: null });
   };
@@ -630,7 +704,12 @@ function told(seed: number, trace?: string[], flip = false) {
     if (!now.avg?.gt(0) || now.stock.lte(0)) return;
     const q = 10 * pick([1, 3]);
     each(`count ${q}`, (b) => b.count(q));
-    counts.push({ q: q * inPieces, c: Number(now.avg), t });
+    const there = [...bills.values()].filter((b) => b.live);
+    counts.push({
+      q: q * inPieces,
+      t,
+      of: there.map((b) => ({ b, was: { ...b, paper: [...b.paper] } })),
+    });
   };
   buy("A");
   if (rnd() < 0.7) buy("B");
@@ -716,6 +795,8 @@ function told(seed: number, trace?: string[], flip = false) {
       );
       b.paper = b.paper.map((l) => ({ ...l, out: [...l.out, [from, t]] }));
       if (day === 99) b.day = t;
+      for (const c of counts)
+        for (const o of c.of) if (o.b === b) o.was = { ...b, day: o.was.day, paper: [...b.paper] };
     }
   }
   const { stock, avg: cost } = right();

@@ -34,7 +34,7 @@ const SOURCES = [
   "inventory/costing",
 ];
 for (const f of SOURCES) assertFreshBuild(at(`dist/${f}.js`), [at(`src/${f}.ts`)]);
-const { foldStory } = require("../dist/inventory/ledger-story.js");
+const { foldStory, withBillDates } = require("../dist/inventory/ledger-story.js");
 const { roundMoney } = require("@routeflow/pricing");
 
 const NAME = "report-w3458-average-cost-changes";
@@ -48,16 +48,19 @@ const PRODUCTS = `SELECT p.id, p.name, p."tenantId", p."currentStock" AS stock, 
    AND EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."productId" = p.id)
  ORDER BY p.id LIMIT ${PAGE}`;
 const ROWS = `SELECT m."productId", m.id, m.type::text AS type, m.quantity, m."unitCost", m."costValue", m.reference,
-       m."avgCostAfter", m.notes, m."reasonNote", m."createdAt" AT TIME ZONE 'UTC' AS "createdAt",
-       b."createdAt" AT TIME ZONE 'UTC' AS "billMadeAt"
+       m."avgCostAfter", m.notes, m."reasonNote", m."createdAt" AT TIME ZONE 'UTC' AS "createdAt"
   FROM "StockMovement" m
-  JOIN "Product" p ON p.id = m."productId"
-  LEFT JOIN "VendorBill" b ON b."tenantId" = p."tenantId" AND b."billNumber" = m.reference
  WHERE m."productId" = ANY($1) ORDER BY m."effectiveAt", m."createdAt", m.id`;
 const ANSWERS = `SELECT "entityId", id, "createdAt" AT TIME ZONE 'UTC' AS at, meta->'reading' AS reading, meta->'to' AS "to",
        meta->'costAnswer' AS "costAnswer"
   FROM "AuditLog" WHERE "entityType" = 'Product' AND action = 'product.pack_introduced' AND "entityId" = ANY($1)
  ORDER BY "createdAt"`;
+
+const BILLS = `SELECT "tenantId", "billNumber", "createdAt" AT TIME ZONE 'UTC' AS "createdAt"
+  FROM "VendorBill" WHERE "tenantId" = ANY($1)`;
+const DELETED = `SELECT "tenantId", action, meta, "createdAt" AT TIME ZONE 'UTC' AS "createdAt"
+  FROM "AuditLog" WHERE "tenantId" = ANY($1) AND "entityType" IN ('VendorBill', 'tenant')
+   AND action IN ('supplier-bill.deleted', 'tenant.financial-data-cleared')`;
 
 /** `foldStory`'s `check`, in words. */
 const mark = (check) => {
@@ -108,8 +111,23 @@ async function main() {
     const missing = named.filter((n) => !found.some((t) => t.id === n || t.slug === n));
     if (missing.length)
       throw new Error(`no such business: ${missing.join(", ")}. Nothing was read.`);
+    const tenants = [found.map((t) => t.id)];
+    const bills = Map.groupBy((await client.query(BILLS, tenants)).rows, (b) => b.tenantId);
+    const deleted = Map.groupBy((await client.query(DELETED, tenants)).rows, (d) => d.tenantId);
+    // What `withBillDates` asks the database for, answered from the two lists above.
+    const db = (tenant) => {
+      const from = (list, asked) => ({
+        findMany: async ({ where }) => (list.get(tenant) ?? []).filter((x) => asked(where, x)),
+      });
+      const isAsked = ({ action, meta }, d) =>
+        action === d.action && (!meta || meta.equals === d.meta.refs[0].label);
+      return {
+        vendorBill: from(bills, (where, b) => where.billNumber.in.includes(b.billNumber)),
+        auditLog: from(deleted, (where, d) => where.OR.some((one) => isAsked(one, d))),
+      };
+    };
     for (let cursor = ""; ;) {
-      const { rows: products } = await client.query(PRODUCTS, [cursor, found.map((t) => t.id)]);
+      const { rows: products } = await client.query(PRODUCTS, [cursor, ...tenants]);
       if (products.length === 0) break;
       cursor = products.at(-1).id;
       const ids = [products.map((p) => p.id)];
@@ -118,7 +136,8 @@ async function main() {
       for (const p of products) {
         read += 1;
         const opts = { isStandard: false, averageCost: p.avg };
-        const next = foldStory(rows.get(p.id) ?? [], answers.get(p.id) ?? [], opts);
+        const story = await withBillDates(db(p.tenantId), rows.get(p.id) ?? []);
+        const next = foldStory(story, answers.get(p.id) ?? [], opts);
         if (!next.stock.eq(p.stock)) {
           gaps += 1;
           continue;

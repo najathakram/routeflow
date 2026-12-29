@@ -1,4 +1,5 @@
 import { MovementType, Prisma } from "@prisma/client";
+import type { AuditRef } from "@routeflow/types";
 import type { PackIntroRow } from "../products/pack-intro-undo";
 import { BILL_VOID_SHORTFALL_NOTE, billReversalTargetId, poReversalOf } from "./bill-revert";
 import { costDecimal } from "./costing";
@@ -9,27 +10,51 @@ export const COST_AS_TYPED_NOTE = "Cost as typed on the bill";
 
 export type StoryRow = FoldRow &
   Pick<Prisma.StockMovementGetPayload<object>, "id" | "notes" | "reasonNote" | "createdAt"> & {
-    /** When the bill that holds this row's number now was made: a deleted bill's number is given out again. */
-    billMadeAt?: Date | null;
+    /** When this number became another bill's: a deleted bill's number is given out again. */
+    billsFrom?: readonly Date[];
   };
 type Answer = { at: number; size: number; pack: number; cost: number; row?: StoryRow };
-/** The rows with `billMadeAt`, for bills that were taken back: no other row is ever matched. */
+type Find<A> = { findMany(args: A): Promise<unknown[]> };
+/** The rows with `billsFrom`, for bills that were taken back: no other row is ever matched. */
 export async function withBillDates(
-  db: { vendorBill: { findMany(args: Prisma.VendorBillFindManyArgs): Promise<unknown[]> } },
+  db: {
+    vendorBill: Find<Prisma.VendorBillFindManyArgs>;
+    auditLog: Find<Prisma.AuditLogFindManyArgs>;
+  },
   rows: readonly StoryRow[],
 ): Promise<readonly StoryRow[]> {
   const back = rows.filter((m) => billReversalTargetId(m.notes)).map((m) => m.reference ?? "");
   if (!back.length) return rows;
+  const from = new Map(back.map((no) => [no, [] as Date[]]));
   const bills = (await db.vendorBill.findMany({
-    where: { billNumber: { in: [...new Set(back)] } },
+    where: { billNumber: { in: [...from.keys()] } },
     select: { billNumber: true, createdAt: true },
   })) as { billNumber: string; createdAt: Date }[];
-  const made = new Map(bills.map((b) => [b.billNumber, b.createdAt]));
-  return rows.map((m) => ({ ...m, billMadeAt: made.get(m.reference ?? "") }));
+  for (const b of bills) from.get(b.billNumber)!.push(b.createdAt);
+  // Rows without a bill, or older than it, are a deleted bill's, or several: each deletion is on record.
+  const lost = [...from].filter(([no, [made]]) =>
+    rows.some((m) => m.reference === no && !(m.createdAt >= made)),
+  );
+  const refs = (no: string) => ({ path: ["refs", "0", "label"], equals: no });
+  const gone = lost.length
+    ? await db.auditLog.findMany({
+        where: {
+          entityType: { in: ["VendorBill", "tenant"] },
+          OR: [
+            { action: "tenant.financial-data-cleared" }, // every bill
+            ...lost.map(([no]) => ({ action: "supplier-bill.deleted", meta: refs(no) })),
+          ],
+        },
+        select: { createdAt: true, meta: true },
+      })
+    : [];
+  for (const { createdAt, meta } of gone as { createdAt: Date; meta: { refs: AuditRef[] } }[])
+    for (const [no, dates] of from) if ((meta.refs[0]?.label ?? no) === no) dates.push(createdAt);
+  return rows.map((m) => ({ ...m, billsFrom: from.get(m.reference ?? "") }));
 }
 
-/** `away`: from when to when these goods were off stock: until they first came, and while their bill was back in draft. */
-type Told = StoryRow & { quantity: Prisma.Decimal; away: number[][]; gone: number };
+/** `away`: when these goods were off stock: until they came, and while their bill was in draft. `next`: as it came back. */
+type Told = StoryRow & { quantity: Prisma.Decimal; away: number[][]; gone: number; next?: Told[] };
 /** `was`: what a piece counted as, in its own day's terms, `factor` times what its row says. */
 type Receipt = {
   pieces: Prisma.Decimal;
@@ -119,7 +144,7 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
     const since = (t: number, k: "pack" | "cost") =>
       given.reduce((f, a) => (a.at > t ? f * a[k] : f), 1);
     const receipts = new Map<string, Receipt>();
-    const back: { of: Receipt; quantity: Prisma.Decimal; away: number[][]; at: number }[] = [];
+    const back: { of: Receipt; t: Told; quantity: Prisma.Decimal; at: number }[] = [];
     // How often the row's bill was taken back before it, and the lines of its product that came with it.
     const stay = (m: StoryRow) =>
       known.filter((x) => x.reference === m.reference && at(x) < at(m) && takenBack(x)).length;
@@ -134,19 +159,20 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
         for (const t of undone.told) {
           t.gone = at(m);
           stock = stock.sub(t.quantity);
-          back.push({ of: undone, quantity: t.quantity, away: t.away, at: at(m) });
+          back.push({ of: undone, t, quantity: t.quantity, at: at(m) });
         }
         continue;
       }
       const cost = since(at(m), "cost");
       const quantity = dec(m.quantity).mul(since(at(m), "pack"));
       const scaled = (n: FoldRow["unitCost"]) => (n == null ? null : dec(n).div(cost));
-      const row = { ...m, quantity, away: [[0, at(m)]], gone: 0, unitCost: scaled(m.unitCost) };
+      const unitCost = scaled(m.unitCost);
+      const row: Told = { ...m, quantity, away: [[0, at(m)]], gone: 0, unitCost };
       const told: Told[] = [];
       if (isReceipt(m)) {
         // Goods that come back are the goods that left, and their cost counts in the terms it was first answered in.
-        const isNow = (t: number) => t >= +(m.billMadeAt ?? 0); // or a deleted bill with this number
-        const came = back.filter((g) => sameBill(g.of.row, m) && isNow(g.at) === isNow(at(m)));
+        const nth = (t: number) => m.billsFrom?.filter((d) => +d <= t).length; // which bill of this number
+        const came = back.filter((g) => sameBill(g.of.row, m) && nth(g.at) === nth(at(m)));
         came.sort((x, y) => stay(y.of.row) - stay(x.of.row)); // what left last comes back first
         const went = [...new Set(came.map((g) => g.of))];
         const olds = went
@@ -187,8 +213,11 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
           const taken = Prisma.Decimal.min(row.quantity, g.quantity);
           g.quantity = g.quantity.sub(taken);
           row.quantity = row.quantity.sub(taken);
-          if (taken.gt(0)) told.push({ ...row, quantity: taken, away: [...g.away, [g.at, at(m)]] });
+          if (taken.eq(0)) continue;
+          told.push({ ...row, quantity: taken, away: [...g.t.away, [g.at, at(m)]] });
         }
+        for (const g of came) g.t.next ??= [];
+        came[0]?.t.next!.push(...told, ...(row.quantity.gt(0) ? [row] : []));
         receipts.set(m.id, { was, factor, changed, piece, pieces: quantity, row: m, told });
       } else if (m.type === ADJUSTMENT && Number(m.unitCost ?? 1) === 0 && quantity.gt(0)) {
         // W-2014: a $0 row that left the average as the row before it had it knew no cost.
@@ -206,17 +235,20 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
     const first = out.findIndex((m) => !m.gone && (m.type === COST_BASIS || isCosted(m)));
     const inAndOut = (m: Told) => [m, { ...m, quantity: m.quantity.neg() }];
     const kept = out.flatMap((m, i) => (!m.gone ? [m] : first < 0 || i < first ? inAndOut(m) : []));
-    // Pieces that came without a cost while nothing else gives one keep the average of their day.
+    // Pieces that came without a cost while nothing else gives one keep the average of their day, with a bill that came
+    // back since as it was last corrected.
+    const last = (x: Told): Told[] => x.next?.flatMap(last) ?? [x];
     const early = !back.length ? [] : first < 0 ? out : out.slice(0, first);
     const counted = new Map<Told, Told>();
     early.forEach((m, i) => {
       if (m.gone || m.unitCost != null || m.quantity.lte(0)) return;
       let known = false; // that day, a cost that still stood came before
       const then = early.slice(0, i).flatMap((x) => {
-        if (at(x) >= at(m)) return [];
-        if (x.gone && x.gone < at(m)) return inAndOut(x);
+        if (at(x) >= at(m) || x.next?.some((y) => at(y) < at(m))) return [];
+        const now = last(x).map((y) => ({ ...x, quantity: y.quantity, unitCost: y.unitCost }));
+        if (x.gone && x.gone < at(m)) return now.flatMap(inAndOut);
         known ||= isCosted(x);
-        return [known ? x : (counted.get(x) ?? x)];
+        return known ? now : [counted.get(x) ?? x];
       });
       const avg = average(then);
       if (avg) counted.set(m, { ...m, type: ADJUSTMENT, unitCost: avg, avgCostAfter: avg });

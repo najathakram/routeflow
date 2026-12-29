@@ -23,6 +23,7 @@ import { applyPackIntroduction } from "../products/pack-intro-apply";
 import { packIntrosOf } from "../products/pack-intro-undo";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { StorageService } from "../storage/storage.service";
+import { SettingsController } from "../system-config/settings.controller";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { VendorBillsService } from "./vendor-bills.service";
@@ -513,6 +514,24 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       const dto = { productId: w.productId, quantity, reason: "OTHER", notes: "Shelf count" };
       return inTenant(w, () => inventory.recordAdjustment(dto as any, w.userId));
     };
+    const listDelete = async (w: World, bill: Bill) => {
+      await putBack(w, bill.id);
+      await inTenant(w, () => bills.bulkDelete([bill.id], w.userId));
+    };
+    const clearAll = async (w: World, bill: Bill) => {
+      await putBack(w, bill.id);
+      const door = new SettingsController({} as never, prisma, {} as never, {} as never);
+      await inTenant(w, () => door.clearFinancialData({ confirmTenantId: w.tenantId }));
+    };
+    /** 10 at 4, 10 counted up, the bill gone through `door`: its number goes to 10 at 30, dated today. */
+    const reused = async (w: World, door = deleted) => {
+      const first = await tens(w, 4);
+      await count(w, 10);
+      await door(w, first);
+      const next = await receivedBill(w, 10, 30, null);
+      expect(next.billNumber).toBe(first.billNumber);
+      return next;
+    };
     const box2 = (w: World) => answer(w, 2, "box", null, undefined, "box");
 
     // prettier-ignore
@@ -910,6 +929,25 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       ["two bills, both voided, Boxes", "20@3", async (w) => { const a = await tens(w, 4); const b = await tens(w, 8); await count(w, 10); await box2(w); await voidIt(w, a.id); await voidIt(w, b.id); }],
       ["counted up 10 and down 4, voided", "6@6", async (w) => { const a = await tens(w, 4, 8); await count(w, 10); await count(w, -4); await voidIt(w, a.id); }],
       ["100 back as 20, Set cost 17.50, back and again", "20@17.5", async (w) => { const a = await receivedBill(w, 100, 4.5); await putBack(w, a.id); await edit(w, a.id, { qty: 20 }); await redate(a.id, null); await receiveAgain(w, a.id); await setCost(w, 17.5); await putBack(w, a.id); await receiveAgain(w, a.id); }],
+      // A bill put right counts as it last was, also on the day of the count, whatever its date is now.
+      ["80 typed for 8, put right on its own date, voided", "10@8", async (w) => { const a = await tens(w, 80); await count(w, 10); await putBack(w, a.id); await edit(w, a.id, { unitCost: 8 }); await receiveAgain(w, a.id); await voidIt(w, a.id); }],
+      ["the same, counted while the bill is in draft", "10@8", async (w) => { const a = await tens(w, 80); await putBack(w, a.id); await count(w, 10); await edit(w, a.id, { unitCost: 8 }); await receiveAgain(w, a.id); await voidIt(w, a.id); }],
+      ["the same with Boxes", "20@4", async (w) => { const a = await tens(w, 80); await count(w, 10); await box2(w); await putBack(w, a.id); await edit(w, a.id, { unitCost: 8 }); await receiveAgain(w, a.id); await voidIt(w, a.id); }],
+      ["put right to 30 pieces at 4, with 10 at 8 on another bill, both voided", "10@5", async (w) => { const a = await tens(w, 4); const b = await tens(w, 8); await count(w, 10); await putBack(w, a.id); await edit(w, a.id, { qty: 30 }); await receiveAgain(w, a.id); await voidIt(w, a.id); await voidIt(w, b.id); }],
+      ["80 typed for 8, put right with the date of today", "20@8", async (w) => { const a = await tens(w, 80); await count(w, 10); await putBack(w, a.id); await edit(w, a.id, { unitCost: 8 }); await redate(a.id, null); await receiveAgain(w, a.id); }],
+      ["the same with the date of today, voided", "10@8", async (w) => { const a = await tens(w, 80); await count(w, 10); await putBack(w, a.id); await edit(w, a.id, { unitCost: 8 }); await redate(a.id, null); await receiveAgain(w, a.id); await voidIt(w, a.id); }],
+      // Each deletion is on record, so a new bill with the number of a deleted one is never read as that one put right.
+      ["its bill deleted, the number to 10 at 30", "20@17", (w) => reused(w)],
+      ["the same, that one deleted too", "10@4", async (w) => { await deleted(w, await reused(w)); await replay(w); }],
+      ["the same, and the number to 10 at 10", "20@7", async (w) => { await deleted(w, await reused(w)); await receivedBill(w, 10, 10, null); }],
+      ["the same, both deleted from the list", "20@7", async (w) => { await listDelete(w, await reused(w, listDelete)); await receivedBill(w, 10, 10, null); }],
+      ["the same, with a count between", "30@10.3333", async (w) => { const b = await reused(w); await count(w, 10); await deleted(w, b); await receivedBill(w, 10, 10, null); }],
+      ["no record of the deletions: the older ones as one", "20@20", async (w) => { await deleted(w, await reused(w)); await receivedBill(w, 10, 10, null); await prisma.auditLog.deleteMany({ where: { tenantId: w.tenantId, action: "supplier-bill.deleted" } }); await replay(w); }],
+      // The same with everything cleared instead: that is on record as one row. Live gives these four too.
+      ["all financial data cleared", "10@4", async (w) => { const a = await tens(w, 4); await count(w, 10); await clearAll(w, a); await replay(w); }],
+      ["cleared, the number to 10 at 30", "20@17", (w) => reused(w, clearAll)],
+      ["cleared, the number to 10 at 30, that one deleted", "10@4", async (w) => { await deleted(w, await reused(w, clearAll)); await replay(w); }],
+      ["cleared, the number to 10 at 30, deleted, to 10 at 10", "20@7", async (w) => { await deleted(w, await reused(w, clearAll)); await receivedBill(w, 10, 10, null); }],
       // Right before too.
       ["two bills, only the first voided, Boxes", "40@4", async (w) => { const a = await tens(w, 4); await tens(w, 8); await count(w, 10); await box2(w); await voidIt(w, a.id); }],
       ["two bills, only the first voided", "20@8", async (w) => { const a = await tens(w, 4); await tens(w, 8); await count(w, 10); await voidIt(w, a.id); }],
