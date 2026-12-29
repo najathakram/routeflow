@@ -95,7 +95,7 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
     [
       "sizes in two words",
       ["Large Blue", "- Red Large", "Extra Large Blue", "Red XX-Large", "Blue XX-Large"],
-      ["LARGE: 2", "Extra Large Blue: 1", "XX LARGE: 2"],
+      ["LARGE: 2", "Extra Large Blue: 1", "XXLARGE: 2"],
     ],
     ["a minus", ["Red -2.00", "- Blue (–2.00)", "Red 2.00"], ["-2.00: 2", "Red 2.00: 1"]],
     [
@@ -117,7 +117,9 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
     const names = gloves.map((f) => `Acme Glove ${f}`);
     const shown = ["Acme Glove Large: 2", ...alone(...names.slice(2))];
     expect(rows(["Acme Glove Large"], ...names)).toEqual(shown);
-    expect(rows(["Acme Glove Large", "Acme Glove"], ...names)).toEqual(shown);
+    // one extra size is one row, however it is typed
+    const both = ["Acme Glove Large: 2", "Acme Glove XLARGE: 2"];
+    expect(rows(["Acme Glove Large", "Acme Glove"], ...names)).toEqual(both);
   });
 
   it("reads a kind word behind a dash too, in any order of the lines", () => {
