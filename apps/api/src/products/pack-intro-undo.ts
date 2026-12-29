@@ -13,6 +13,8 @@ import { scaleLotShape } from "./pack-intro";
 export interface BoxIntro {
   at: Date;
   to: number;
+  /** W-3360: `PackIntroRow.costFactor`. */
+  costFactor: number;
 }
 
 type IntroTx = {
@@ -25,6 +27,8 @@ export interface PackIntroRow {
   at: Date;
   reading: unknown;
   to: unknown;
+  /** W-3360: how many times smaller the answer made the cost (1 = it stayed). */
+  costFactor: number;
 }
 
 /**
@@ -40,8 +44,19 @@ export async function packIntrosOf(tx: IntroTx, productId: string): Promise<Pack
     },
     orderBy: { createdAt: "asc" },
     select: { id: true, createdAt: true, meta: true },
-  })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
-  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
+  })) as {
+    id: string;
+    createdAt: Date;
+    meta: { reading?: unknown; to?: unknown; costAnswer?: unknown } | null;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    at: r.createdAt,
+    reading: r.meta?.reading,
+    to: r.meta?.to,
+    // the cost followed its own answer when one was given, else the stock's (`packCostPin`)
+    costFactor: (r.meta?.costAnswer ?? r.meta?.reading) === "box" ? Number(r.meta?.to) : 1,
+  }));
 }
 
 /** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */
@@ -53,7 +68,7 @@ export function boxIntrosIn(rows: readonly PackIntroRow[]): BoxIntro[] {
       if (typeof to !== "number" || !Number.isInteger(to) || to <= 1) {
         throw new Error(`Pack introduction ${r.id} has no readable pack size`);
       }
-      return { at: r.at, to };
+      return { at: r.at, to, costFactor: r.costFactor };
     });
 }
 
@@ -189,14 +204,18 @@ export interface TodaysPart {
   unitCost: Prisma.Decimal | null;
 }
 
-/** A row's quantity and cost in today's terms: quantity x factor, cost / factor unrounded, so its whole value comes out. */
+/** W-3360: how many times smaller these answers made the cost: not at all when it was typed for a piece. */
+export const costFactor = (intros: readonly BoxIntro[]): number =>
+  intros.reduce((f, i) => f * i.costFactor, 1);
+
+/** A row's quantity and cost in today's terms, the cost unrounded, so its whole value comes out. */
 export const inTodaysPieces = (
   qty: Prisma.Decimal.Value,
   unitCost: Prisma.Decimal.Value | null,
-  factor: number,
+  intros: readonly BoxIntro[],
 ): TodaysPart => ({
-  qty: new Prisma.Decimal(qty).mul(factor),
-  unitCost: unitCost == null ? null : new Prisma.Decimal(unitCost).div(factor),
+  qty: new Prisma.Decimal(qty).mul(packFactor(intros)),
+  unitCost: unitCost == null ? null : new Prisma.Decimal(unitCost).div(costFactor(intros)),
 });
 
 /** The average after taking these parts out of the locked stock. A null answer keeps the previous average. */

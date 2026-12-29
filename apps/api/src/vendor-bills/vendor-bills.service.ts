@@ -50,6 +50,7 @@ import { costDecimal, reverseAverageCost } from "../inventory/costing";
 import {
   boxIntrosOf,
   convertedLotShape,
+  costFactor,
   inTodaysPieces,
   introsAfter,
   lotShapeWhere,
@@ -2205,7 +2206,7 @@ export class VendorBillsService {
           // ONE ADJUSTMENT per product dated now (no purchase was ever counted for it, so purchases
           // stay as filed; now is open or documentStockDate refuses, so no closed ending moves).
           const parts = dated.map(({ original: r }) =>
-            inTodaysPieces(r.quantity, r.unitCost, factorOf(r)),
+            inTodaysPieces(r.quantity, r.unitCost, introsAfter(intros, r.createdAt as Date)),
           );
           if (shortfall.gt(0) && shortfallWhen) {
             const totalQty = productLines.reduce((t, l) => t.add(l.qty), new Prisma.Decimal(0));
@@ -2218,7 +2219,7 @@ export class VendorBillsService {
               productId,
               type: MovementType.ADJUSTMENT,
               quantity: shortfall.mul(shortfallFactor).negated(),
-              unitCost: costDecimal(lineCost.div(shortfallFactor)),
+              unitCost: costDecimal(lineCost.div(costFactor(intros))),
               average: rows.length === 0 ? average : "keep",
               supplierId: bill.supplierId ?? null,
               reference: bill.billNumber,
@@ -2226,7 +2227,7 @@ export class VendorBillsService {
               performedById: performedById ?? null,
               effectiveAt: shortfallWhen.effectiveAt,
             });
-            parts.push(inTodaysPieces(shortfall, lineCost, shortfallFactor));
+            parts.push(inTodaysPieces(shortfall, lineCost, intros));
           }
           if (afterPack && shortfallWhen) {
             rows.push(
