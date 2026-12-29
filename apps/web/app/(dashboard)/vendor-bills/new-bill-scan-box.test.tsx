@@ -817,6 +817,16 @@ describe("a scanner that sends no end key", () => {
     expect(lookups()).toHaveLength(4);
   });
 
+  it("an unknown code answered late does not name the good one behind it", async () => {
+    lag = (code) => (code === B ? 200 : 1_500);
+    await steady(["999000111222", B]);
+    await wait(3_000);
+    expect(shown()).toEqual([CRATE_1]);
+    expect(box()).toHaveValue("999000111222");
+    expect(screen.getAllByText(`Not on the bill: ${"999000111222"}`).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Not on the bill: .*733/)).toBeNull();
+  });
+
   it("a scan that comes while an older answer is due is not cut", async () => {
     lag = () => 640; // the answer is there in the middle of the next scan
     await steady([A, B]);

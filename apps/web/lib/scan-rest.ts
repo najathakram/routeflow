@@ -52,7 +52,7 @@ export function createScanRest(onRest: (run: Piece[]) => void) {
   async function calm() {
     while (timer) await new Promise((next) => setTimeout(next, 50));
   }
-  /** The codes that were asked about and stay. */
+  /** The codes that had their turn and stay. */
   const left = () => pieces.filter((p) => p.why);
   const why = () => left().at(-1)?.why?.(text().trim());
   return { now, push, end: () => end(), text, has, take, calm, left, why };
@@ -105,7 +105,5 @@ export async function askRest<P>(
   };
   const all = run.length > 1 ? [run] : [];
   const [one, ...parts] = await Promise.all([...all, ...run.map((p) => [p])].map(ask));
-  const answers = parts.length && (!one.code || one.matches) ? parts : [one];
-  answers.forEach((a) => a.of.forEach((p) => (p.why = a.why)));
-  return answers;
+  return parts.length && (!one.code || one.matches) ? parts : [one];
 }

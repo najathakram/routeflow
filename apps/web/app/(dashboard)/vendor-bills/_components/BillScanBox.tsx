@@ -55,6 +55,8 @@ export function BillScanBox({
     const asked = askRest(run, (code) => resolveBillScan(code, scans), scans.timeoutMs);
     const find = asked.then((product) => ({ product, miss: "" }));
     const take = (answers: Awaited<typeof asked>) => {
+      // Not before their turn: an older scan's message would name one that counts a moment later.
+      answers.forEach((a) => a.of.forEach((p) => (p.why = a.why)));
       const stay = answers.filter((a) => !a.product || !rest.take(a.of));
       answers.forEach((a) => a.product && !stay.includes(a) && add(a.product));
       const why = rest.why();
