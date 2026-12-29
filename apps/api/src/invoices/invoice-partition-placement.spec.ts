@@ -40,6 +40,24 @@ describe("placeUnbilledLines", () => {
     expect(r.needsReview).toBe(false);
   });
 
+  // W-2900: these lines used to be left off and flagged, so nobody billed them.
+  it.each([
+    [
+      "the second holds no order line",
+      [draft("d1", [["a", null]]), draft("d2")],
+      { d2: ["b", "c"] },
+    ],
+    ["neither holds an order line", [draft("d1"), draft("d2")], { d1: ["a", "b", "c"] }],
+  ])(
+    "two drafts, one group, %s: the unbilled lines go on the first without one",
+    async (_n, drafts, want) => {
+      const groups = [{ trackedCategoryId: null, lineIds: ["a", "b", "c"] }];
+      const r = await run(drafts, ["a", "b", "c"], groups);
+      expect(asObj(r.placed)).toEqual(want);
+      expect(r.needsReview).toBe(false);
+    },
+  );
+
   describe("A-4: one draft left, several groups", () => {
     const groups = [
       { trackedCategoryId: null, lineIds: ["std", "std2"] },
