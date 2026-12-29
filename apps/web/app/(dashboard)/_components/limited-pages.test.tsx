@@ -172,6 +172,14 @@ describe("lists: the existing page, without the closed parts", () => {
     expect(screen.queryByRole("columnheader", { name: "Note" })).toBeNull();
     expect(document.body.textContent).not.toContain("Slow payer");
   });
+  it.each([I, P])("invoices: what was sold, names and counts (W-3656), %j", async (access) => {
+    const sold = [{ name: "Acme Bolt", headline: "3 pcs" }];
+    mockAnswers["/invoices"] = { ...page, data: [{ ...invoice, sold }] };
+    show(<InvoicesPage />, access);
+    expect(await screen.findByRole("columnheader", { name: "What was sold" })).toBeInTheDocument();
+    expect(await screen.findAllByText("Acme Bolt")).toHaveLength(2); // the table and the phone card
+    expect(mockParams.at(-1)).toMatchObject({ withSold: true });
+  });
   it("invoices: the Overdue tab asks for the overdue ones", async () => {
     mockSearch = new URLSearchParams("status=OVERDUE");
     show(<InvoicesPage />);

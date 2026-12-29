@@ -2619,10 +2619,9 @@ export class InvoicesService {
 
   async findAll(query: ListInvoicesDto, user?: JwtPayload, opts?: { excludeIds?: string[] }) {
     // SA-065: the list page lives in invoice-list.ts (size ratchet), like the KPI tiles below.
-    const deps = {
-      prisma: this.prisma,
-      resolveTenantInvoiceDefaults: () => this.resolveTenantInvoiceDefaults(),
-    };
+    const { prisma, systemConfig } = this;
+    const resolveTenantInvoiceDefaults = () => this.resolveTenantInvoiceDefaults();
+    const deps = { prisma, systemConfig, resolveTenantInvoiceDefaults };
     return listInvoices(deps, query, user, opts);
   }
 

@@ -161,7 +161,7 @@ const DRAFT_LINE = any("id productId description qty unitLabel unitPrice boxes p
 
 const INVOICE_LIST: Record<string, Check> = {
   ...any(
-    "page limit search searchProducts status statuses isOverdue dueWithinDays customerId dateFrom dateTo dueFrom dueTo sortOrder",
+    "page limit search searchProducts withSold status statuses isOverdue dueWithinDays customerId dateFrom dateTo dueFrom dueTo sortOrder",
   ),
   sortBy: oneOf(
     ..."invoiceNumber date issueDate dueDate createdAt customer total amount status".split(" "),

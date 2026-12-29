@@ -68,29 +68,35 @@ function lineByProduct(picked: ReadonlyArray<ProductLine>): Map<string, string> 
 /**
  * W-2719: "Total by product". A product counts under its real family, else in the line a person confirmed it
  * for (by its whole name), else on its own. No word of a name is read for a sum, only for "8 of 9 lines".
+ * `singles` (W-3656, a list of invoices): every product answers, and a row of one line has the product's full name.
  */
 export function summarizeByProduct<L extends CountableLine>(
   lines: ReadonlyArray<L>,
   read: (line: L) => FamilyProduct | null | undefined,
   picked: ReadonlyArray<ProductLine>,
+  { singles = false }: { singles?: boolean } = {},
 ): FamilyRow[] {
   const lineOf = lineByProduct(picked);
   const parents = new Set(lines.map((line) => read(line)?.parentProductId));
   const starts = new Map<string, Set<string>>(); // a row -> what its names say without their flavors
-  const rows = summarizeByFamily(lines, (line) => {
+  const fullNames = new Map<string, string>(); // a row -> the full name of its last product
+  const familyOf = (line: L) => {
     const p = read(line);
     if (p === null) return null;
     const own = productFamily(p);
     if (!p || own?.name == null) return undefined; // read without a name: not known, the list hides
-    if (p.parentProductId || parents.has(p.id)) return own;
-    const name = lineOf.get(same(p.name));
+    const inFamily = p.parentProductId || parents.has(p.id);
+    const name = inFamily ? undefined : lineOf.get(same(p.name));
     const row = name === undefined ? own : { key: `line:${same(name)}`, name };
-    const key = splitName(p.name)?.key;
+    fullNames.set(row.key, p.fullName ?? p.name);
+    const key = inFamily ? undefined : splitName(p.name)?.key;
     if (key) starts.set(row.key, (starts.get(row.key) ?? new Set()).add(key));
     return row;
-  });
+  };
+  const rows = summarizeByFamily(lines, familyOf, singles);
   const startsOf = (row: FamilyRow) => [...(starts.get(row.key) ?? [])];
   return rows.map((row) => {
+    if (singles && row.lines === 1) return { ...row, name: fullNames.get(row.key) ?? row.name };
     if (!row.key.startsWith("line:")) return row;
     // a product the card would offer for this line: say that the total isn't all of them
     const isMissing = (r: FamilyRow) =>

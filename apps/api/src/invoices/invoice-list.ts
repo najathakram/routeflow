@@ -1,10 +1,12 @@
 import { UserRole } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
+import type { SystemConfigService } from "../system-config/system-config.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { overdueCutoff } from "../common/calendar-date";
 import { customerInvoiceList } from "../common/staff-only-fields";
 import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { computeDepositFields } from "./deposit-fields";
+import { soldByInvoice } from "./invoice-list-sold";
 import { listAuditFacts } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { emailedByInvoice } from "./invoice-send-state";
@@ -31,6 +33,7 @@ import {
  */
 export interface InvoiceListDeps {
   prisma: PrismaService;
+  systemConfig: SystemConfigService;
   resolveTenantInvoiceDefaults: () => Promise<{ timezone: string | null }>;
 }
 
@@ -126,7 +129,10 @@ export async function listInvoices(
   );
   // W-3600: staff only, one read for the page; a customer's list never asks.
   const ids = isBuyer ? [] : data.map((inv) => inv.id);
-  const emailed = await emailedByInvoice(deps.prisma, tenantId, ids);
+  const [emailed, sold] = await Promise.all([
+    emailedByInvoice(deps.prisma, tenantId, ids),
+    query.withSold && tenantId ? soldByInvoice(deps, tenantId, ids, query.search) : null, // W-3656
+  ]);
   const overdueBy = overdueCutoff(new Date(), tz);
   const todayIso = overdueBy.toISOString().slice(0, 10); // the tenant's day, like isOverdue (and the deposit check)
   const computedData = data.map((inv) => {
@@ -161,6 +167,7 @@ export async function listInvoices(
         ? {
             movedFrom: movedFrom.get(inv.id) ?? null,
             emailed: emailed.get(inv.id) ?? false,
+            ...(sold && { sold: sold.get(inv.id) }),
           }
         : {}),
       ...(isBuyer ? {} : { ...disputeFlagOf(inv), followUpState: undefined }),

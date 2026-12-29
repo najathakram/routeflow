@@ -32,6 +32,19 @@ describe("useInvoices: an API that doesn't know the product search", () => {
     ]);
   });
 
+  it("W-3656: an API without `withSold` still lists, and still searches products", async () => {
+    const page = { data: [{ id: "i1" }], meta: { total: 1 } };
+    get.mockRejectedValueOnce(refused(400)).mockResolvedValueOnce({ data: page });
+    const result = read({ search: "mint", searchProducts: true, withSold: true });
+    await waitFor(() => expect(result.current.data).toEqual(page));
+    expect(
+      get.mock.calls.map(([, { params }]) => [params.withSold, params.searchProducts]),
+    ).toEqual([
+      [true, true],
+      [undefined, true],
+    ]);
+  });
+
   it.each([
     ["a 400 without the flag", 400, { search: "mint" }],
     ["another error with the flag", 500, { search: "mint", searchProducts: true }],

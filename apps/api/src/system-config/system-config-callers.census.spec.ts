@@ -77,6 +77,11 @@ const TABLE: Record<string, Row> = {
     "InvoicesService.findOne (W-1898: moved verbatim) via InvoicesController and the buyer routes",
     "REQUEST",
   ),
+  "invoices/invoice-list-sold.ts": R(
+    1, // W-3656: readInvoiceLayout, the confirmed product lines behind "What was sold"
+    "InvoicesService.findAll via InvoicesController",
+    "REQUEST",
+  ),
   "invoices/invoices.service.ts": R(
     2,
     "InvoicesController; the recurring-invoice cron runs generateInvoiceFromTemplate inside tenantCtx.run",

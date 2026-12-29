@@ -7,10 +7,11 @@ import InvoicesPage from "./page";
 /** W-2863: the business's choice of columns on the invoices list. A buyer (CUSTOMER) is never asked. */
 
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
   usePathname: () => "/invoices",
   useSearchParams: () => new URLSearchParams(""),
 }));
+const mockPush = jest.fn();
 let mockRole = "TENANT_ADMIN";
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
@@ -26,9 +27,15 @@ jest.mock("@/lib/api-client", () => ({
   },
 }));
 const mockEmpty = { rows: false, late: false, status: "SENT" };
+const FIVE = ["Acme Pod 30K 5-CT", "Acme Bolt", "Acme Nut", "Acme Tea", "Other lines"].map(
+  (name, i) => ({ name, headline: `${i + 3} pcs` }),
+);
+let mockSold: typeof FIVE | undefined = FIVE;
+const mockAsked = jest.fn();
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
-  useInvoices: () => {
+  useInvoices: (params: object, options: { enabled: boolean }) => {
+    if (options.enabled) mockAsked(params);
     const rows = mockEmpty.rows
       ? []
       : [
@@ -45,6 +52,7 @@ jest.mock("@/lib/api/invoices", () => ({
             dueDate: "2099-02-05T00:00:00.000Z",
             customer: { businessName: "Acme Foods" },
             staffNote: "Call Acme first",
+            sold: mockSold,
           },
         ];
     return {
@@ -69,6 +77,9 @@ jest.mock("@/components/list-kit/useListPageSize", () => ({
 let stored: string[] = [];
 beforeEach(() => {
   mockRole = "TENANT_ADMIN";
+  mockSold = FIVE;
+  mockAsked.mockReset();
+  mockPush.mockReset();
   mockEmpty.rows = false;
   mockEmpty.late = false;
   mockEmpty.status = "SENT";
@@ -93,7 +104,8 @@ const headers = () =>
 const card = (c: HTMLElement) => c.querySelector("ul.md\\:hidden li") as HTMLElement;
 const row = () => within(table()).getAllByRole("row")[1]!;
 const ready = () => screen.findByRole("button", { name: "Columns" });
-const HEADED = INVOICE_COLUMNS.filter((c) => c.id !== "source" && c.id !== "toCollect");
+// The note shares the cell of "What was sold", under its header (W-3656).
+const HEADED = INVOICE_COLUMNS.filter((c) => !["source", "toCollect", "note"].includes(c.id));
 
 describe("invoices list: the business's columns", () => {
   it("every table header has its entry in the column list", async () => {
@@ -111,7 +123,7 @@ describe("invoices list: the business's columns", () => {
       expect(where).toHaveTextContent("INV1001");
       expect(where).toHaveTextContent("Acme Foods");
       expect(where).not.toHaveTextContent(
-        /\$|2026|2099|Sent|To collect|Manual|Balance|Due|Call Acme|note/i,
+        /\$|2026|2099|Sent|To collect|Manual|Balance|Due|Call Acme|note|Pod|lines/i,
       );
     }
   });
@@ -152,6 +164,64 @@ describe("invoices list: the business's columns", () => {
     );
   });
 
+  it("W-3656: what was sold: two products, then the rest in the row, never the invoice", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(mockAsked.mock.calls.map(([p]) => p.withSold)).not.toContain(undefined); // one kind of read
+    for (const where of [row(), card(container)]) {
+      const products = () =>
+        within(where)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent);
+      const two = ["Acme Pod 30K 5-CT · 3\u00a0pcs", "Acme Bolt · 4\u00a0pcs"];
+      const button = () => within(where).getByRole("button", { name: /what was sold on INV1001$/ });
+      expect(products()).toEqual(two);
+      for (let press = 0; press < 2; press++) {
+        expect(button()).toHaveTextContent("+3 more");
+        expect(button()).toHaveAttribute("aria-expanded", "false");
+        await user.click(button());
+        expect(products()).toHaveLength(5);
+        expect(button()).toHaveAttribute("aria-expanded", "true");
+        await user.click(button());
+        expect(products()).toEqual(two);
+      }
+    }
+    expect(within(card(container)).getByRole("button", { name: /what was sold/ })).toHaveClass(
+      "min-h-[44px]",
+      "relative",
+      "z-10",
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [["sold"], "Note", "Call Acme first", "Acme Pod"],
+    [["note"], "What was sold", "Acme Pod", "Call Acme first"],
+  ])("W-3656: with %j hidden the cell is headed %s", async (hidden, header, shown, gone) => {
+    stored = hidden;
+    renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(headers()).toContain(header);
+    expect(row()).toHaveTextContent(shown);
+    expect(row()).not.toHaveTextContent(gone);
+    expect(mockAsked.mock.calls.map(([p]) => !!p.withSold)).toEqual(
+      mockAsked.mock.calls.map(() => hidden[0] !== "sold"), // off = never asked for
+    );
+  });
+
+  it("W-3656: a product that couldn't be read says where to look; nothing sold says nothing", async () => {
+    mockSold = undefined;
+    const { unmount } = renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(row()).toHaveTextContent("Open to see the lines");
+    unmount();
+    mockSold = [];
+    renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(row()).not.toHaveTextContent(/Open to see|more/);
+  });
+
   it("the empty row spans the columns that show", async () => {
     mockEmpty.rows = true;
     stored = ["date", "total"];
@@ -186,7 +256,9 @@ describe("invoices list: the business's columns", () => {
     mockRole = "CUSTOMER";
     stored = INVOICE_COLUMNS.map((c) => c.id);
     renderWithProviders(<InvoicesPage />);
-    expect(headers()).toEqual(HEADED.map((c) => c.label).filter((l) => l !== "Note"));
+    expect(headers()).toEqual(HEADED.map((c) => c.label).filter((l) => l !== "What was sold"));
+    expect(row()).not.toHaveTextContent("Acme Pod"); // W-3656: the same
+    expect(mockAsked.mock.calls.every(([p]) => !p.withSold)).toBe(true);
     expect(row()).not.toHaveTextContent("Call Acme first"); // W-3530: staff only, whatever the answer holds
     expect(row()).toHaveTextContent("$40.00");
     expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();

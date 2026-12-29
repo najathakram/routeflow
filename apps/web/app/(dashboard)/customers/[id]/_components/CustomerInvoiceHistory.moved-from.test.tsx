@@ -8,6 +8,9 @@ jest.mock("@/lib/api/invoices", () => ({
   useInvoices: (...a: unknown[]) => useInvoices(...a),
   useDownloadInvoicePdf: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => false, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn() } }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
