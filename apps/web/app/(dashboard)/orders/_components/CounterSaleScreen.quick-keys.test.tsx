@@ -66,6 +66,7 @@ const COLA = {
   unit: "each",
   unitsPerBox: null,
   isActive: true,
+  parentProductId: null,
 };
 const WATER = {
   id: "p-water",
@@ -75,6 +76,7 @@ const WATER = {
   unit: "case",
   unitsPerBox: 12,
   isActive: true,
+  parentProductId: null,
 };
 const keyFor = (p: typeof COLA | typeof WATER, extra: object = {}) => ({
   productId: p.id,

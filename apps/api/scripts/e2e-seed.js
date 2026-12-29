@@ -812,6 +812,7 @@ async function ensureCommerceFixtures(tenantId) {
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
   await ensureDispatchRunFixture(tenantId, customers, products);
   await ensureFlavorInvoiceFixture(tenantId, customers[0].id);
+  await ensureFlavorInvoiceFixture(tenantId, customers[0].id, UNCLEAR_INVOICE_NUMBER);
   await ensureVehicleRunFixtureIfLocal(tenantId);
 
   console.log(
@@ -867,13 +868,19 @@ async function ensureVariantFixture(
 // W-2719: a dedicated family with two flavors on one sent invoice, for "Total by product". Its own records, so no other
 // fixture moves. Pack of 10: 12 + 8 = 20 pcs ("1 box · 10 pcs"). Found by number, so a re-run creates nothing.
 const FLAVOR_INVOICE_NUMBER = "E2E-FIX-INV-FLAVORS";
+// The same two lines, the second saved with no box/piece split, as old invoices have it: "2 lines", no total.
+const UNCLEAR_INVOICE_NUMBER = "E2E-FIX-INV-UNCLEAR";
 const FLAVOR_FAMILY = {
   sku: "E2E-FIX-FLAVOR",
   name: "Acme Pod",
   unit: "each",
   pricePerUnit: cents(1000),
 };
-async function ensureFlavorInvoiceFixture(tenantId, customerId) {
+async function ensureFlavorInvoiceFixture(
+  tenantId,
+  customerId,
+  invoiceNumber = FLAVOR_INVOICE_NUMBER,
+) {
   const lines = [];
   for (const [position, [name, qty]] of [
     ["Lime", 12],
@@ -894,17 +901,18 @@ async function ensureFlavorInvoiceFixture(tenantId, customerId) {
       productId: product.id,
       description: `${FLAVOR_FAMILY.name} - ${name}`,
       ...split,
+      ...(position && invoiceNumber === UNCLEAR_INVOICE_NUMBER && { boxes: null, pieces: null }),
       unitPrice: cents(1000),
       subtotal: computeLineSubtotal({ unitPrice: 10, ...split }).toFixed(2),
     });
   }
   const total = roundMoney(lines.reduce((sum, l) => sum + Number(l.subtotal), 0)).toFixed(2);
   await prisma.invoice.upsert({
-    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: FLAVOR_INVOICE_NUMBER } },
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber } },
     create: {
       tenantId,
       customerId,
-      invoiceNumber: FLAVOR_INVOICE_NUMBER,
+      invoiceNumber,
       status: "SENT",
       sentAt: new Date(),
       subtotal: total,

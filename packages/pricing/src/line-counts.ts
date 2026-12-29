@@ -140,6 +140,10 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
   };
 }
 
+/** No box/piece split and no unit name. */
+const isBareLine = (li: CountableLine): boolean =>
+  li.boxes == null && li.pieces == null && !(li.unitLabel ?? "").trim();
+
 /**
  * A line with no split and no unit name of a product sold in packs (as sold, or now): its qty may count
  * boxes (Edit order before W-2776) or pieces, so no total may claim either. The unit "box" settles it
@@ -147,10 +151,9 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
  */
 function isUnclearLine(li: CountableLine): boolean {
   if (!(num(li.qty) > 0)) return false;
-  const bare = li.boxes == null && li.pieces == null && !(li.unitLabel ?? "").trim();
   const packed = num(li.unitsPerBox) > 1;
   const boxed = packed || num(li.product?.unitsPerBox) > 1;
-  return bare && boxed && !(packed && wordOf(li.unit ?? li.product?.unit) === BOX);
+  return isBareLine(li) && boxed && !(packed && wordOf(li.unit ?? li.product?.unit) === BOX);
 }
 
 /** W-2776: the ORDER's reading of an unclear line, the same as its own row's: the qty counts boxes. */
@@ -238,6 +241,8 @@ export interface FamilyRow extends LineFamily {
   headline: string;
   /** The boxes and loose pieces under a total; null when they say nothing more. */
   detail: string | null;
+  /** A line here doesn't say boxes or pieces, so the headline is "Qty 8" or "3 lines", never a total. */
+  unclear?: true;
 }
 
 /** The STORED qty and the word it counts in, only when it is surely a piece count; else null. */
@@ -262,36 +267,43 @@ function surePieces(li: CountableLine): { word: string; count: number } | null {
  * W-2719: one row per product family, in first-seen order; lines with no product go in one last row,
  * "Other lines", so the rows add up to the line count. `familyOf`: null = no product, undefined = a
  * product whose family isn't known, which empties the answer (a short total is worse than none).
- * Empty too unless some family has two or more counted lines.
+ * Empty too unless some family has two or more counted lines. An unclear line marks its own row only.
  */
 export function summarizeByFamily<L extends CountableLine>(
   lines: ReadonlyArray<L>,
   familyOf: (line: L) => LineFamily | null | undefined,
 ): FamilyRow[] {
-  const groups = new Map<string, { name: string; lines: L[] }>();
+  const groups = new Map<string, { name: string; lines: L[]; unclear?: true }>();
   const loose: L[] = [];
   for (const li of lines) {
     // a many-piece unit a business named "Unit" or "Each" would count as that many single pieces
     const named = (li.unitLabel ?? "").trim();
     const size = li.unitsPerBox ?? li.unitFactor;
-    if (named && wordOf(named) === PIECE && (size == null || num(size) !== 1)) return [];
-    if (!summarizeLineCounts([li]).byUnit.length) {
-      // a system line or an emptied row; a quantity nothing counted would make the total short
-      if (num(li.qty) > 0 && !String(li.systemKind ?? "").trim()) return [];
-      continue;
-    }
-    if (isUnclearLine(li)) return []; // a missing total beats a wrong one
+    const manyPieces = named && wordOf(named) === PIECE && (size == null || num(size) !== 1);
+    const counted = summarizeLineCounts([li]).byUnit.length > 0;
+    // a system line or an emptied row
+    if (!counted && (!(num(li.qty) > 0) || String(li.systemKind ?? "").trim())) continue;
     const fam = familyOf(li);
     if (fam === undefined) return [];
     if (fam === null) loose.push(li);
     else {
-      const g = groups.get(fam.key);
-      if (g) g.lines.push(li);
-      else groups.set(fam.key, { name: fam.name, lines: [li] });
+      const g = groups.get(fam.key) ?? { name: fam.name, lines: [] };
+      g.lines.push(li);
+      // a quantity nothing counted would make the total short
+      if (manyPieces || !counted || isUnclearLine(li)) g.unclear = true;
+      groups.set(fam.key, g);
     }
   }
   if (![...groups.values()].some((g) => g.lines.length > 1)) return [];
   const rows = [...groups].map(([key, g]): FamilyRow => {
+    if (g.unclear) {
+      // all sold in packs of 1: the Qty column has one meaning, so its sum is whole
+      const packOf1 = g.lines.every((l) => isBareLine(l) && num(l.unitsPerBox) === 1);
+      const headline = packOf1
+        ? `Qty ${shown(g.lines.reduce((s, l) => s + num(l.qty), 0))}`
+        : formatLineWord(g.lines.length);
+      return { key, name: g.name, lines: g.lines.length, headline, detail: null, unclear: true };
+    }
     const counts = summarizeLineCounts(g.lines);
     const words = formatUnitCounts(counts);
     const each = g.lines.map(surePieces);
@@ -308,7 +320,7 @@ export function summarizeByFamily<L extends CountableLine>(
     return { key, name: g.name, lines: counts.lines, headline, detail };
   });
   if (loose.length) {
-    const { lines: count } = summarizeLineCounts(loose);
+    const count = loose.length;
     rows.push({
       key: "",
       name: "Other lines",

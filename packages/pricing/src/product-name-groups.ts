@@ -11,29 +11,47 @@ const BARCODE = /\bupc\b\W*(?:\d{6,}\b)?|\b\d{11,14}\b/gi;
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
 /** Says how many or how much money, never which product. */
 const COUNT_OR_PRICE = /^\$|^\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?$/;
-const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in|ft|k)s?$/;
-/** Words that make another model of a product, wherever the name has them ("X", "Pro", "China"). */
-const VERSION = /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo|nixodine)$/u;
+const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t|k)s?$/;
+/** Words that make another model or size of a product, wherever the name has them ("X", "Pro", "China", "Large"). */
+const VERSION =
+  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|x+[sl]|sm(?:all)?|med(?:ium)?|lg|large)$/u;
 
 /** What kind of goods. Read only behind a picked beginning: before a dash it is part of the start anyway. */
 const KIND = /^(?:kit|pod|battery|batterie|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/;
 /** A unit `wordsOf` leaves apart from its number ("5 qt"). */
 const LOOSE_UNIT =
-  /^(?:mm|cm|qt|quart|gal|gallon|(?:milli)?(?:liter|litre)|pt|pint|yd|yard|inch|inche|feet|foot|meter|metre|ounce|pound|kilo|(?:kilo|milli)?gram|mil|watt|volt)s?$/;
+  /^(?:mm|cm|qt|quart|gal|gallon|(?:milli)?(?:liter|litre)|pt|pint|yd|yard|meter|metre|ounce|pound|kilo|(?:kilo|milli)?gram|mil|watt|volt)s?$/;
 
-const BARE_NUMBER = /^[\p{N}.,]+$/u;
+/** "Strawberry Z-Pop": a plain word, then one letter joined to a longer word. S, M, L and X are sizes or models. */
+const JOINED_LETTER = /(?<![\p{L}\p{N}]|\p{N}\s*)(\p{L}{2,})\s+(?![smlx]-)(\p{L})-(?=\p{L}{2})/giu;
+
+const BARE_NUMBER = /^-?[\p{N}.,]+$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g, " ").trim();
 
-/** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, ".5" is "0.5", 6" is not 6', "X+" is not "X". */
+/** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, ".5" is "0.5", 6" is not 6', "X+" is not "X", -2 is not 2. */
 const wordsOf = (text: string): string[] =>
   text
     .toLowerCase()
+    .replace(/(?<![\p{L}\p{N}])[−–—](?=\.?\d)/gu, "-")
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, "$10.")
-    .replace(/(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb)s?\b)/g, "$1")
+    .replace(
+      /(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t)s?\b)/g,
+      "$1",
+    )
+    .replace(/-(?=\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?\b)/g, " ") // a dash, not a minus
     .replace(/(\d(?:ct|pk|pc|gm|lb))s\b/g, "$1")
-    .match(/\$?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu) ??
-  [];
+    .match(
+      /(?:\$|(?<![\p{L}\p{N}])-(?=\d))?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu,
+    ) ?? [];
+
+/** The words of a flavor: "Strawberry Z-Pop" has no letter of its own. */
+const flavorWords = (flavor: string): string[] =>
+  wordsOf(
+    flavor.replace(JOINED_LETTER, (all, word, letter) =>
+      VERSION.test(word.toLowerCase()) ? all : `${word} ${letter}`,
+    ),
+  );
 
 const plainWords = (words: string[]): string[] =>
   words.filter((w) => /^\p{L}/u.test(w) && !hasNumber(w) && !UNIT.test(w));
@@ -50,7 +68,7 @@ function nameStem(name: string): LineFamily | null {
   const stem = wordsOf(text);
   if (plainWords(stem).length < 2) return null;
   if (!stem.some((w) => hasNumber(w) && !COUNT_OR_PRICE.test(w))) return null;
-  const more = wordsOf(clean.slice(dash.index + dash[0].length)).filter(
+  const more = flavorWords(clean.slice(dash.index + dash[0].length)).filter(
     (w, i, all) => hasNumber(w) || VERSION.test(w) || BARE_NUMBER.test(all[i - 1] ?? ""),
   );
   return {
@@ -71,7 +89,7 @@ function pickedStem(name: string, picked: ReadonlySet<string>): LineFamily | nul
     const key = start.join(" ");
     if (!picked.has(key) || !`${all.join(" ")} `.startsWith(`${key} `)) continue;
     const isUnit = (w: string) => UNIT.test(w) || LOOSE_UNIT.test(w);
-    const more = all.slice(start.length).filter((w, i, rest) => {
+    const more = flavorWords(name.slice(index)).filter((w, i, rest) => {
       if (hasNumber(w) || VERSION.test(w) || KIND.test(w)) return true;
       return i
         ? BARE_NUMBER.test(rest[i - 1])

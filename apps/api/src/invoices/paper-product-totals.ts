@@ -11,7 +11,8 @@ export type PaperLine = Omit<CountableLine, "product"> & {
 /**
  * W-2719: "Total by product" for a paper (invoice PDF, packing slip, receipt): the screens' own count,
  * with the family's name passed through the same-business guard. A foreign parent's line counts as the
- * product itself; a parent that was never read leaves the whole list off.
+ * product itself; a parent that was never read leaves the whole list off, and so does a row with no
+ * total: a customer should not have to work out "7 lines".
  */
 export function paperProductTotals(
   lines: ReadonlyArray<PaperLine>,
@@ -28,5 +29,6 @@ export function paperProductTotals(
       parent: p.parent === undefined ? undefined : name ? { name } : null,
     };
   };
-  return summarizeByProduct(lines, productOf, picked);
+  const rows = summarizeByProduct(lines, productOf, picked);
+  return rows.some((r) => r.unclear) ? [] : rows;
 }
