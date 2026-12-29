@@ -31,6 +31,17 @@ describe("paperProductTotals (W-2719)", () => {
     ]);
   });
 
+  it("leaves the list off when one row has no total (the screens show it)", () => {
+    const pods = [
+      { ...flavor("a", "Grape"), qty: 20, boxes: 2, pieces: 0, unitsPerBox: 10 },
+      { ...flavor("b", "Lime"), qty: 5, boxes: 0, pieces: 5, unitsPerBox: 10 },
+    ];
+    const bar = { id: "c", name: "Acme Bar", parentProductId: null, unit: "each" };
+    const bare = { productId: "c", product: bar, qty: 3, boxes: null, pieces: null };
+    expect(paperProductTotals([...pods, { ...bare, unitsPerBox: null }])).toHaveLength(2);
+    expect(paperProductTotals([...pods, { ...bare, unitsPerBox: 10 }])).toEqual([]);
+  });
+
   it("never prints another business's product name: the product keeps its own", () => {
     const foreign = { tenantId: "t2" };
     const rows = paperProductTotals([
