@@ -49,6 +49,7 @@ import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { IdWithAck } from "@/lib/api/restriction-warning";
+import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { moveFailureCopy } from "@/lib/invoice-customer-move-failure-copy";
 import { unvoidFailureCopy } from "@/lib/unvoid-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
@@ -312,6 +313,7 @@ export function ChangeCustomerDialog({
       {
         onSuccess: (moved) => {
           if (oneStep) {
+            const mail = invoice.sendState;
             // Stays open on the result, with Move back and Done, no timer (apple-ux #4).
             setPhase({
               kind: "moved",
@@ -322,7 +324,7 @@ export function ChangeCustomerDialog({
               backId: invoice.customer?.id,
               backName: oldName,
               oneStep: true,
-              sentOn: invoice.sentAt ? fmtDate(invoice.sentAt) : undefined,
+              sentOn: emailedOf(mail) && mail?.lastSentAt ? fmtDate(mail.lastSentAt) : undefined,
             });
             onMoved?.();
             return;

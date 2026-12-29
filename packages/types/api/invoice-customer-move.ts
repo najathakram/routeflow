@@ -578,21 +578,21 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
 /**
  * W-1909 PR-3 (owner 2026-12-10, "One step, admins only"): an admin moves a SENT, unpaid invoice to another customer in
  * one step. It goes back to draft under the new customer; the old customer keeps the copy already sent. `sentOn` is the
- * date text the screen formats from `sentAt`.
+ * date text of its last email; absent = never emailed, so nothing is said about a copy (W-3650).
  */
 export const invoiceCustomerMoveSentMoved = (
   newName: string,
   oldName: string,
   sentOn?: string,
 ): string =>
-  `Moved to ${newName} and returned to draft. ${oldName} already has the copy sent${sentOn ? ` on ${sentOn}` : ""}. Send this one to ${newName}.`;
+  `Moved to ${newName} and returned to draft. ${sentOn ? `${oldName} already has the copy sent on ${sentOn}. ` : ""}Send this one to ${newName}.`;
 export const invoiceCustomerMoveSentBackLabel = (oldName: string): string =>
   `Move back to ${oldName}`;
 export const invoiceCustomerMoveSentUndone = (oldName: string): string =>
-  `Back to ${oldName}, as a draft. Send it again if ${oldName} should have it.`;
+  `Back to ${oldName}, as a draft. Send it if ${oldName} should have it.`;
 /** Before the click, on the one-step path only (lead ruling e). */
 export const INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE =
-  "This invoice goes back to draft under the new customer. Review it, then send it again.";
+  "This invoice goes back to draft under the new customer. Review it, then issue it again.";
 /** For staff who are not admins, after the sent sentence (apple-ux P11). Dialog copy only. */
 export const INVOICE_CUSTOMER_MOVE_ADMIN_HINT = "An admin can move it in one step.";
 /** The reason field of the one-step move: required (apple-ux P10). */

@@ -1031,6 +1031,10 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     const moves = await prisma.stockMovement.count({ where: { tenantId: s.tenantId } });
     const c = all(s, "USE_ORDER");
     const p = await preview(s, c);
+    const emailed = { tenantId: s.tenantId, entityType: "invoice", entityId: s.invoiceId };
+    const row = await prisma.auditLog.create({ data: { ...emailed, action: "invoice.emailed" } });
+    expect((await preview(s, c)).previouslySent).toBe(true);
+    await prisma.auditLog.delete({ where: { id: row.id } });
     settle.mockClear(); // the preview's rolled-back dry run settles too
     sendInvoice.mockClear();
     const res = await as(s, () =>
@@ -1045,7 +1049,7 @@ describeDb("Update from order (B1659 PR-C1)", () => {
         null,
       ),
     );
-    expect(res.previouslySent).toBe(true);
+    expect(res.previouslySent).toBe(false); // W-3650: issued, never emailed
     const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } });
     expect(inv.status).toBe("DRAFT");
     expect(sendInvoice).not.toHaveBeenCalled();

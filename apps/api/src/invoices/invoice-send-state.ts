@@ -300,6 +300,12 @@ const DELIVERED = {
   kind: { in: ["INVOICE_SENT", "INVOICE_REMINDER"] satisfies EmailKind[] },
 };
 
+/** W-3651: of those, the ones with no `invoice.emailed` row: a reminder, and a hand-over's other invoices (no `refToken`). */
+export const DELIVERED_WITHOUT_ROW = {
+  ...DELIVERED,
+  OR: [{ kind: "INVOICE_REMINDER" satisfies EmailKind }, { refToken: null }],
+};
+
 /** W-3600, the one rule: an email row (History or delivery), or a sent date from before emails were recorded (nobody can say, so it keeps "Sent"). */
 export const wasEmailed = (hasEmailRow: boolean, sentAt: Date | null): boolean =>
   hasEmailRow || (sentAt != null && sentAt < TRACKING_SINCE);
