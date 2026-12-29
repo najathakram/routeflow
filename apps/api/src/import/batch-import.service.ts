@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,6 +10,7 @@ import { ImportFileStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
+import { billLinesTotal } from "../vendor-bills/bill-lines-total";
 import {
   DuplicateMatchService,
   formatSupplierInvoiceNote,
@@ -508,11 +510,22 @@ export class BatchImportService {
    * `posted` counts bills this run actually created; `adopted` counts items
    * resolved onto a bill that already existed, and `duplicates` counts items
    * handed back for a human decision. The three are reported separately so the
-   * client never claims to have posted a bill it did not write.
+   * client never claims to have posted a bill it did not write. `refused` items
+   * stay CLEAN with the reason on them (W-3478).
    */
   async postBatch(id: string, performedById?: string) {
     const tenantId = requireTenantContext(this.prisma);
     await this.getBatchOrThrow(id, tenantId);
+    const counts = await this.postCleanRows(id, tenantId, performedById).catch(async (err) => {
+      // What went through before the stop counts too; the first fault is the one to report.
+      await this.recomputeBatch(id).catch(() => undefined);
+      throw err;
+    });
+    const batch = await this.recomputeBatch(id);
+    return { ...counts, batchStatus: batch.status };
+  }
+
+  private async postCleanRows(id: string, tenantId: string, performedById?: string) {
     const clean = await this.prisma.forTenant().importQueueItem.findMany({
       where: { batchId: id, tenantId, status: "CLEAN" },
     });
@@ -521,6 +534,16 @@ export class BatchImportService {
     let adopted = 0;
     let duplicates = 0;
     let backToReview = 0;
+    let refused = 0;
+    /** A refusal (400 to 499) is this row's own: said on it, and the rest goes on. A fault stops the run. */
+    const refuse = async (itemId: string, err: unknown) => {
+      if (!(err instanceof HttpException) || err.getStatus() >= 500) throw err;
+      const { count } = await this.prisma.forTenant().importQueueItem.updateMany({
+        where: { id: itemId, tenantId, status: "CLEAN" },
+        data: { errorMessage: isBillGone(err) ? BILL_GONE_MESSAGE : err.message },
+      });
+      refused += count;
+    };
     const zone = await tenantTimeZone(this.prisma);
     for (const item of clean) {
       const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
@@ -548,6 +571,12 @@ export class BatchImportService {
         // by the pack. The line's OWN packSize only, never the live product's.
         ...packSizeOf(l.packSize),
       }));
+      // Tax is owed on top of the lines, unless they hold it already: it counts only when it brings
+      // them nearer to the printed total (0 = none read).
+      const tax = roundMoney(Number(payload.tax) || 0);
+      const printed = Number(item.total);
+      const overLines = roundMoney(printed - billLinesTotal(billItems));
+      const taxOnTop = tax > 0 && billItems.length > 0 && (!printed || 2 * overLines > tax);
       // Use the invoice's OWN date for costing/AP aging. Without one the bill takes the business's
       // day, and its stock still moves at this moment (W-3087).
       const extractedDate = invoiceDateOf(payload.invoiceDate);
@@ -575,6 +604,8 @@ export class BatchImportService {
                   supplierId: item.supplierMatchId ?? undefined,
                   supplierInvoiceNumber: item.invoiceNumber ?? undefined,
                   totalOwed: item.total != null ? Number(item.total) : undefined,
+                  taxAmount: taxOnTop ? tax : undefined,
+                  subtotal: roundMoney(Math.max(0, Number(payload.subtotal) || 0)) || undefined,
                   billDate,
                   items: billItems,
                   notes,
@@ -598,7 +629,10 @@ export class BatchImportService {
         // instead of creating a second bill (and a second restock); one
         // duplicate must never abort the rest of the batch either.
         existing = duplicateVendorBillConflict(err);
-        if (!existing) throw err;
+        if (!existing) {
+          await refuse(item.id, err);
+          continue;
+        }
         // Adopt ONLY on an identity-grade match. A weaker match is a guess, and
         // acting on a guess either posts this item's reviewed lines onto a
         // stranger's bill or drops them silently — so hand it back instead.
@@ -644,15 +678,11 @@ export class BatchImportService {
             return receive();
           });
         } catch (err) {
-          if (isBillGone(err)) {
-            // The row stays Clean, so the next post makes a new bill.
-            await this.prisma.forTenant().importQueueItem.update({
-              where: { id: item.id },
-              data: { errorMessage: BILL_GONE_MESSAGE },
-            });
+          if (!isAlreadyReceived(err)) {
+            // The row stays Clean: the next post goes on with its bill, or makes a new one.
+            await refuse(item.id, err);
             continue;
           }
-          if (!isAlreadyReceived(err)) throw err;
         }
       }
 
@@ -669,8 +699,7 @@ export class BatchImportService {
       else posted++;
     }
 
-    const batch = await this.recomputeBatch(id);
-    return { posted, adopted, duplicates, backToReview, batchStatus: batch.status };
+    return { posted, adopted, duplicates, backToReview, refused };
   }
 
   // ── internals ──────────────────────────────────────────────────────────────

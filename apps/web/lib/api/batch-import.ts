@@ -158,13 +158,16 @@ export function usePostBatch() {
       duplicates: number;
       /** CLEAN items that still held an unconfirmed product guess and went back to review. */
       backToReview: number;
+      /** Items that couldn't be posted: they stay CLEAN with the reason on the row. */
+      refused: number;
       batchStatus: string;
     },
     Error,
     { id: string }
   >({
     mutationFn: ({ id }) => apiClient.post(`/import/batch/${id}/post`).then((r) => r.data),
-    onSuccess: (_d, { id }) => {
+    // After a stop too: the rows before it were posted.
+    onSettled: (_d, _e, { id }) => {
       qc.invalidateQueries({ queryKey: [...KEY, id] });
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
     },
@@ -177,6 +180,7 @@ export function postBatchToast(r: {
   adopted: number;
   duplicates: number;
   backToReview: number;
+  refused: number;
 }) {
   // A retry that adopts an unfinished bill receives it, so stock moves there too.
   const parts = [
@@ -184,12 +188,12 @@ export function postBatchToast(r: {
     r.backToReview > 0 ? `${r.backToReview} sent back to review (product not confirmed)` : "",
     r.adopted > 0 ? `${r.adopted} linked to existing bills` : "",
     r.duplicates > 0 ? `${r.duplicates} held as duplicates` : "",
+    r.refused > 0 ? `${r.refused} couldn't be posted` : "",
   ].filter(Boolean);
   return {
     title: r.posted > 0 ? `Posted ${r.posted} bill${r.posted === 1 ? "" : "s"}` : "No bills posted",
     description: parts.join(" \u00b7 "),
-    // Nothing went through and something was held back: not a success.
-    variant: (r.posted === 0 && r.adopted === 0 && r.backToReview > 0 ? "warning" : "success") as
-      "warning" | "success",
+    // Nothing went through: not a success.
+    variant: (r.posted === 0 && r.adopted === 0 ? "warning" : "success") as "warning" | "success",
   };
 }

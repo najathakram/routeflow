@@ -3,7 +3,12 @@
  * again after a failure, with and without an invoice number. The real `create`, its key and the real
  * duplicate matcher run over an in-memory bill table; only `receive` is stood in for.
  */
-import { ConflictException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { BatchImportService } from "./batch-import.service";
@@ -363,6 +368,42 @@ describe.each([
       expect(w.stock.sort()).toEqual(["bill2", "bill3"]);
     },
   );
+});
+
+describe("W-3478 a stopped or refused run", () => {
+  const refusal = () => new BadRequestException("Refused for a reason");
+
+  it("a server fault still stops the run, with the counts brought up to date", async () => {
+    const w = world(null, true);
+    w.receive.mockRejectedValueOnce(new ServiceUnavailableException("db busy"));
+    await expect(w.post()).rejects.toThrow("db busy");
+    expect(w.rows.map((r) => r.status)).toEqual(["CLEAN", "CLEAN"]);
+    expect(w.prisma.importQueueItem.groupBy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refused receive keeps its bill, and the next press goes on with it", async () => {
+    const w = world(null, true);
+    w.receive.mockRejectedValueOnce(refusal());
+    await expect(w.post()).resolves.toMatchObject({ posted: 1, refused: 1 });
+    expect(w.row).toMatchObject({
+      status: "CLEAN",
+      vendorBillId: "bill1",
+      errorMessage: "Refused for a reason",
+    });
+    await expect(w.post()).resolves.toMatchObject({ posted: 0, adopted: 1, refused: 0 });
+    expect(w.row).toMatchObject({ status: "POSTED", errorMessage: null, vendorBillId: "bill1" });
+    expect(w.stock.sort()).toEqual(["bill1", "bill2"]);
+  });
+
+  it("a row another post finished meanwhile gets no reason and no count", async () => {
+    const w = world(null);
+    w.create.mockImplementationOnce(async () => {
+      await w.post();
+      throw refusal();
+    });
+    await expect(w.post()).resolves.toMatchObject({ posted: 0, refused: 0 });
+    expect(w.row).toMatchObject({ status: "POSTED", errorMessage: null });
+  });
 });
 
 it("W-3087 an undated expense's bill: an old bill only its day reaches does not refuse it", async () => {

@@ -25,12 +25,13 @@ const NOT_ENTRY_POINTS: Record<string, Record<string, string>> = {
     classifyAndPersist: "private; reached only from scanAndRecord after its check",
     annotateItem: "pure view annotation, no I/O",
     recomputeBatch: "private; reached only after a public method's loader has checked the tenant",
+    postCleanRows: "private; reached only from postBatch after its check",
     getBatchOrThrow: "private loader; takes the tenantId its caller already checked",
     getItemOrThrow: "private loader; takes the tenantId its caller already checked",
   },
   VariantResolutionService: {},
 };
-const NOT_ENTRY_POINT_COUNT = 6;
+const NOT_ENTRY_POINT_COUNT = 7;
 
 /** Own property names of a class (not Object.prototype) that hold functions, walking the chain. */
 function prototypeChainFunctions(ctor: { prototype: object }): string[] {

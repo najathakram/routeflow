@@ -515,6 +515,83 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
     }, 30000);
   });
 
+  describe("W-3478: what a batch bill owes, and one bad bill among good ones", () => {
+    const widgets = (productId: string, qty: number, unitCost: number) => ({
+      extractedName: "Widget",
+      matchedProductId: productId,
+      confidence: "high",
+      qty,
+      unitCost,
+    });
+    const paper = { invoiceNumber: null, invoiceDate: "2026-01-10" };
+
+    it.each<[string, number | null, number | null, number | null, number, number | null]>([
+      ["tax on top of the lines", 50, 40, 540, 540, 40],
+      ["no lines read", null, 40, 540, 540, null],
+      ["tax inside the line prices, or read as a line", 54, 40, 540, 540, null],
+      ["a discount the scan didn't read (a tie)", 52, 40, 540, 520, null],
+      ["lines off by cents", 50.002, 40, 540, 540.02, 40],
+      ["no total read", 50, 40, null, 540, 40],
+      ["freight the scan didn't read", 50, 40, 565, 540, 40],
+      ["no tax", 50, null, 500, 500, null],
+    ])("%s", async (_name, unitCost, tax, total, owed, storedTax) => {
+      const w = await world(1, 50);
+      const tenantId = tenantIds.at(-1)!;
+      const { id } = await prisma.product.findFirstOrThrow({ where: { tenantId } });
+      const items = unitCost == null ? [] : [widgets(id, 10, unitCost)];
+      const { batchId } = await w.importOne({ ...paper, items, subtotal: 500, tax, total });
+      await expect(w.run(() => batches.postBatch(batchId, w.userId))).resolves.toMatchObject({
+        posted: 1,
+      });
+      const bill = await prisma.vendorBill.findFirstOrThrow({ where: { tenantId } });
+      const product = await prisma.product.findUniqueOrThrow({ where: { id } });
+      expect({
+        owed: Number(bill.totalOwed),
+        tax: bill.taxAmount && Number(bill.taxAmount),
+        average: Number(product.averageCost),
+      }).toEqual({ owed, tax: storedTax, average: roundUnitCost(unitCost ?? 50) });
+    });
+
+    it("three rows, the second a supplier credit: the others post, and a second press makes no bill twice", async () => {
+      const w = await world(1, 50);
+      const tenantId = tenantIds.at(-1)!;
+      const { id } = await prisma.product.findFirstOrThrow({ where: { tenantId } });
+      const { batchId } = await w.importOne({ ...paper, items: [widgets(id, 1, 50)], total: 50 });
+      for (const cost of [-50, 60]) {
+        (global as any).__scanRead = { ...paper, items: [widgets(id, 1, cost)], total: cost };
+        // eslint-disable-next-line no-await-in-loop
+        await w.run(() =>
+          batches.scanAndRecord(batchId, [
+            { buffer: Buffer.from(randomUUID()), mimeType: "image/jpeg" },
+          ]),
+        );
+      }
+      const press = () => w.run(() => batches.postBatch(batchId, w.userId));
+      const rows = () =>
+        prisma.importQueueItem.findMany({ where: { batchId }, orderBy: { createdAt: "asc" } });
+
+      await expect(press()).resolves.toMatchObject({ posted: 2, refused: 1 });
+      expect((await rows()).map((r) => r.status)).toEqual(["POSTED", "CLEAN", "POSTED"]);
+      expect((await rows())[1].errorMessage).toMatch(/cannot be negative/);
+
+      const payload: any = (await rows())[1].extractedPayload;
+      payload.items[0].unitCost = 70;
+      await prisma.importQueueItem.update({
+        where: { id: (await rows())[1].id },
+        data: { extractedPayload: payload, total: 70 },
+      });
+      await expect(press()).resolves.toMatchObject({
+        posted: 1,
+        refused: 0,
+        batchStatus: "POSTED",
+      });
+      expect((await rows())[1]).toMatchObject({ status: "POSTED", errorMessage: null });
+      const owed = await prisma.vendorBill.findMany({ where: { tenantId } });
+      expect(owed.map((b) => Number(b.totalOwed)).sort()).toEqual([50, 60, 70]);
+      expect(await prisma.stockLot.count({ where: { tenantId } })).toBe(3);
+    }, 30_000);
+  });
+
   describe.each([
     ["Chicago 8 PM", "America/Chicago", "2026-12-25T02:00:00.000Z", "2026-12-24"],
     ["Sydney 9 AM", "Australia/Sydney", "2026-12-24T22:00:00.000Z", "2026-12-25"],
@@ -837,11 +914,15 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       expect((await lotsOf(a.tenantId))[0].purchaseDate).toEqual(bill.billDate);
     }, 30_000);
 
-    it("November filed: the same 409 as master at this instant, and the bill stays a draft", async () => {
+    it("November filed: refused as on master, said on the row (W-3478), and the bill stays a draft", async () => {
       const a = await filed(11);
-      await expect(post(a, await undatedBatch(a, [null]))).rejects.toMatchObject(
-        code("STOCK_DATE_IN_FILED_PERIOD"),
-      );
+      const batchId = await undatedBatch(a, [null]);
+      await expect(post(a, batchId)).resolves.toMatchObject({ posted: 0, refused: 1 });
+      const row = await prisma.importQueueItem.findFirstOrThrow({ where: { batchId } });
+      expect(row).toMatchObject({
+        status: "CLEAN",
+        errorMessage: expect.stringMatching(/already filed/),
+      });
       const bill = await prisma.vendorBill.findFirstOrThrow({ where: { tenantId: a.tenantId } });
       expect([bill.status, bill.billDate]).toEqual(["DRAFT", new Date("2026-11-30T22:00:00.000Z")]);
       expect(await lotsOf(a.tenantId)).toEqual([]);
