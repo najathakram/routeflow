@@ -209,6 +209,23 @@ describe("findProductLines (W-2719)", () => {
     ]);
   });
 
+  it("offers inches and feet, or a lamp and its kit, with their own rows", () => {
+    const flavors = ["Zinc", "Brass", "Black"];
+    const chains = ['"', "'"].flatMap((mark) =>
+      flavors.map((f) => `Acme Steel Chain 6 ${mark} ${f}`),
+    );
+    expect(find(chains)).toEqual([{ names: ["Acme Steel Chain 6"], products: 6, sure: true }]);
+    expect(rows(["Acme Steel Chain 6"], ...chains)).toEqual([
+      'Acme Steel Chain 6 ": 3',
+      "Acme Steel Chain 6 ': 3",
+    ]);
+    const lamps = ["Lime", "Mint", "Grape", "- Kit Blue Ice"].map((f) => `Acme Lamp 30K ${f}`);
+    expect(find(lamps)).toEqual([{ names: ["Acme Lamp 30K"], products: 3, sure: true }]);
+    // a dashed name counted under a pick is no beginning of its own
+    const ice = ["Lime", "Mango - Ice", "Mango Grape"].map((f) => `Acme Kit 30K ${f}`);
+    expect(find(ice, ["Acme Kit 30K"])).toEqual([]);
+  });
+
   it.each<[string, Array<string | Sold>]>([
     ["two names", kits.slice(0, 2)],
     ["one name typed three ways", [kits[0], "ACME KIT 30K MANGO 5CT", "Acme Kit 30k Mango 5 ct"]],
@@ -271,9 +288,9 @@ describe("the picked beginnings as they are stored (W-2719)", () => {
       "ACME JAR 2G",
     ];
     expect(nestProductLines(stored)).toEqual([
-      ["Acme Jar 2g", "ACME JAR 2G", "Acme Jar 2g Twin"],
-      ["Acme Jar 2gs"],
-      ["Acme Pod 5K"],
+      { names: ["Acme Jar 2g", "ACME JAR 2G"], inside: ["Acme Jar 2g Twin"] },
+      { names: ["Acme Jar 2gs"], inside: [] },
+      { names: ["Acme Pod 5K"], inside: [] },
     ]);
   });
 });

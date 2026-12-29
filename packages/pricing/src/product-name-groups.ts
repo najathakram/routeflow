@@ -180,7 +180,7 @@ function cutAt(name: string): string {
 /**
  * W-2719: the beginnings worth picking in a whole catalog, the biggest first: three or more names that start
  * the same way, or one that belongs to a group already there. `names`: the beginning and every longer one
- * inside it, picked and removed together. `sure`: one price in each row, and a number in the beginning.
+ * inside it, picked together so the two never mix. `sure`: one price in each row, and a number in the beginning.
  */
 export function findProductLines<
   P extends FamilyProduct & { isActive?: boolean; pricePerUnit?: unknown },
@@ -192,7 +192,10 @@ export function findProductLines<
   const heads = new Map<string, string>(); // the beginnings of the groups there already
   for (const p of unlinked) {
     const stem = isGrouped(p) && nameStem(p.name);
-    if (stem) heads.set(keyOf(stem.start), stem.start);
+    // not when a pick groups it: "Acme Kit 30K Mango" of "Acme Kit 30K Mango - Ice" is no beginning
+    const row = now(p)!.key;
+    if (stem && (row === `name:${stem.key}` || !row.startsWith("name:")))
+      heads.set(keyOf(stem.start), stem.start);
   }
 
   const rows = new Map<string, Array<{ p: P; key: string; start?: string }>>();
@@ -245,13 +248,14 @@ export function findProductLines<
     .sort((a, b) => b.products.length - a.products.length);
 }
 
-/** The picked beginnings as the lines they make: each with the longer ones inside it, by name. */
-export function nestProductLines(names: ReadonlyArray<string>): string[][] {
-  const lines: string[][] = [];
-  for (const name of [...names].sort((a, b) => keyOf(a).length - keyOf(b).length)) {
-    const outer = lines.find(([first]) => `${keyOf(name)} `.startsWith(`${keyOf(first)} `));
-    if (outer) outer.push(name);
-    else lines.push([name]);
+/** The picked beginnings as lines, by name: `names` spells one beginning, `inside` are the longer ones in it. */
+export function nestProductLines(picked: ReadonlyArray<string>) {
+  const lines: Array<{ names: string[]; inside: string[] }> = [];
+  for (const name of [...picked].sort((a, b) => keyOf(a).length - keyOf(b).length)) {
+    const key = keyOf(name);
+    const outer = lines.find((line) => `${key} `.startsWith(`${keyOf(line.names[0])} `));
+    if (!outer) lines.push({ names: [name], inside: [] });
+    else (keyOf(outer.names[0]) === key ? outer.names : outer.inside).push(name);
   }
-  return lines.sort((a, b) => a[0].localeCompare(b[0]));
+  return lines.sort((a, b) => a.names[0].localeCompare(b.names[0]));
 }

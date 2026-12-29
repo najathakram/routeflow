@@ -26,7 +26,10 @@ export function ProductLinesPicker({
   const catalog = useCatalogWhenOpen(asked, { isActive: true });
   const [ticks, setTicks] = React.useState<Record<string, boolean>>({});
   const heading = React.useRef<HTMLHeadingElement>(null);
-  const pressed = React.useRef(false);
+  const added = React.useRef<HTMLFieldSetElement>(null);
+  /** The row that was cleared under "Added", or -1 for a button. */
+  const pressed = React.useRef<number>(undefined);
+  const [tapped, setTapped] = React.useState<string[]>([]);
   const products = catalog.data?.data;
   const found = React.useMemo(
     () => findProductLines<FamilyProduct>(products ?? [], picked),
@@ -36,20 +39,29 @@ export function ProductLinesPicker({
   const chosen = lines.filter((line) => line.on);
   const unsure = lines.filter((line) => !line.sure);
 
-  const change = (names: InvoiceSettingsUpdate) => {
-    pressed.current = true;
+  /** What the last tap added and is still there: Undo takes back that, and nothing picked before. */
+  const undoable = tapped.filter((name) => picked.includes(name));
+
+  const change = (names: InvoiceSettingsUpdate, row = -1) => {
+    pressed.current = row;
     save(names, "Product lines saved", "Couldn't save the product lines");
   };
   React.useEffect(() => {
+    const row = pressed.current;
+    pressed.current = undefined;
     // the row or button that was pressed is gone: keep the keyboard here
-    if (pressed.current && document.activeElement === document.body) heading.current?.focus();
+    if (row === undefined || document.activeElement !== document.body) return;
+    if (row < 0) return heading.current?.focus();
+    const boxes = [...(added.current?.querySelectorAll("input") ?? [])];
+    // the next box, where the finger was: the view must not jump
+    (boxes[row] ?? boxes.at(-1) ?? heading.current)?.focus({ preventScroll: true });
   }, [picked]);
 
   const offer = ({ names: [name], products: inLine, on }: (typeof lines)[number]) => (
     <div key={name}>
       {box(name, on, (tick) => setTicks({ ...ticks, [name]: tick }), `${inLine.length} products`)}
       <details className="ml-7 text-xs text-navy/70">
-        <summary className="cursor-pointer py-1">
+        <summary className="cursor-pointer py-3.5">
           Show products<span className="sr-only"> of {name}</span>
         </summary>
         {inLine.map((p) => (
@@ -84,6 +96,17 @@ export function ProductLinesPicker({
             ? "Couldn't read your products."
             : products && !lines.length && "No new product lines found."}
       </p>
+      {undoable.length > 0 && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="mt-2 aria-disabled:opacity-50"
+          aria-disabled={!!saving}
+          onClick={() => !saving && change({ productLinesOff: undoable })}
+        >
+          Undo<span className="sr-only"> adding product lines</span>
+        </Button>
+      )}
       {lines.filter((line) => line.sure).map(offer)}
       {unsure.length > 0 && (
         <fieldset aria-describedby="product-lines-check" className="mt-3">
@@ -99,22 +122,27 @@ export function ProductLinesPicker({
           size="sm"
           className="mt-3 aria-disabled:opacity-50"
           aria-disabled={!!saving || !chosen.length}
-          onClick={() =>
-            chosen.length &&
-            change({ productLinesOn: [...new Set(chosen.flatMap((line) => line.names))] })
-          }
+          onClick={() => {
+            if (saving || !chosen.length) return;
+            const names = [...new Set(chosen.flatMap((line) => line.names))];
+            setTapped(names.filter((name) => !picked.includes(name)));
+            change({ productLinesOn: names });
+          }}
         >
           {`Add ${chosen.length} product ${chosen.length === 1 ? "line" : "lines"}`}
         </Button>
       )}
       {picked.length > 0 && (
-        <fieldset className="mt-3">
+        <fieldset ref={added} className="mt-3">
           <legend className="text-sm font-medium text-navy">Added</legend>
-          {nestProductLines(picked).map(([name, ...inside]) =>
+          {nestProductLines(picked).map(({ names, inside }, row) =>
             box(
-              name,
-              !saving?.productLinesOff?.includes(name),
-              () => change({ productLinesOff: [name, ...inside] }),
+              names[0],
+              !saving?.productLinesOff?.includes(names[0]),
+              () => {
+                setTicks({ ...ticks, [names[0]]: false }); // found again, it isn't offered ticked
+                change({ productLinesOff: names }, row);
+              },
               inside.join(", "),
             ),
           )}
