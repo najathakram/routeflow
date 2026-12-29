@@ -6,7 +6,9 @@ import {
 } from "./line-counts";
 import { productFamily, type FamilyProduct } from "./product-totals";
 
-const BARCODE = /\bupc\b\W*(?:\d{6,}\b)?|\b\d{11,14}\b/gi;
+// never \b in this file: to it, an accented letter is no letter
+const BARCODE =
+  /(?<![\p{L}\p{N}])(?:upc(?![\p{L}\p{N}])[\s:#]*(?:[^\p{L}\p{N}]*\d{6,}(?![\p{L}\p{N}]))?|\d{11,14}(?![\p{L}\p{N}]))/giu;
 /** The last dash (or bar) with a space after it: what follows is the flavor. */
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
 /** Says how many or how much money, never which product. */
@@ -16,7 +18,7 @@ const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in(?:ch(?:es)?)?|
 const VERSION =
   /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|extra|x+(?:[sl]|small|large)?|sml?|small|med(?:ium)?|lr?g|large)$/u;
 
-/** What kind of goods. Read only behind a picked beginning: before a dash it is part of the start anyway. */
+/** What kind of goods. Kept in a picked name's row; a dash row that leaves one out takes no picked name in. */
 const KIND = /^(?:kit|pod|battery|batterie|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/;
 /** A unit `wordsOf` leaves apart from its number ("5 qt"). */
 const LOOSE_UNIT =
@@ -28,9 +30,13 @@ const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
 /** "Strawberry Z-Pop": a plain word, then one letter joined to a longer word. S, M, L and X are sizes or models. */
 const JOINED_LETTER = /(?<![\p{L}\p{N}]|\p{N}\s*)(\p{L}{2,})\s+(?![smlx]-)(\p{L})-(?=\p{L}{2})/giu;
 
+/** `hides`: the flavor holds a kind, or a unit for the number before it, that the key leaves out. */
+type Stem = LineFamily & { hides?: boolean };
+
 const BARE_NUMBER = /^-?[\p{N}.,]+$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
-const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g, " ").trim();
+const tidy = (name: string): string =>
+  name.normalize("NFC").replace(BARCODE, " ").replace(/\s+/g, " ").trim();
 
 const keyOf = (text: string): string => wordsOf(tidy(text)).join(" ");
 /** A name's group; `start` is its text before the flavor. */
@@ -41,18 +47,19 @@ const wordsOf = (text: string): string[] =>
   text
     .toLowerCase()
     .replace(/[−–—]/g, "-")
+    .replace(/(?<=\p{L})['’‘´`](?=\p{L})/gu, "") // the S of "S'mores" is no size
     // "X-Large" and "Extra Large" are one word: a model X named apart from its size is not
     .replace(
-      /(?<![\p{L}\p{N}])(?:(\d*x+)-|extra[\s-]+)(?=(?:[sl]|small|large)\b)/gu,
+      /(?<![\p{L}\p{N}])(?:(\d*x+)-|extra[\s-]+)(?=(?:[sl]|small|large)(?![\p{L}\p{N}'’´`]))/gu,
       (_, x) => x ?? "x",
     )
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, "$10.")
     .replace(
-      /(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t)s?\b)/g,
+      /(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t)s?(?![\p{L}\p{N}]))/gu,
       "$1",
     )
-    .replace(/-(?=\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?\b)/g, " ") // a dash, not a minus
-    .replace(/(\d(?:ct|pk|pc|gm|lb))s\b/g, "$1")
+    .replace(/-(?=\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?(?![\p{L}\p{N}]))/gu, " ") // a dash, not a minus
+    .replace(/(\d(?:ct|pk|pc|gm|lb))s(?![\p{L}\p{N}])/gu, "$1")
     .match(
       /(?:\$|(?<![\p{L}\p{N}])-(?=\d)|(?<=\p{L})-(?=\d+\.\d))?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu,
     ) ?? [];
@@ -80,15 +87,21 @@ function nameStem(name: string): Stem | null {
   const stem = wordsOf(text);
   if (plainWords(stem).length < 2) return null;
   if (!stem.some((w) => hasNumber(w) && !COUNT_OR_PRICE.test(w))) return null;
-  const more = flavorWords(clean.slice(dash.index + dash[0].length)).filter(
+  const flavor = flavorWords(clean.slice(dash.index + dash[0].length));
+  const more = flavor.filter(
     (w, i, all) => hasNumber(w) || VERSION.test(w) || BARE_NUMBER.test(all[i - 1] ?? ""),
   );
   return {
     start: text,
     key: [...stem, ...more].join(" "),
     name: [text, ...more.map((w) => w.toUpperCase())].join(" "),
+    hides: flavor.some((w, i) => KIND.test(w) || (!i && isSizeAfter(stem.at(-1)!, w))),
   };
 }
+
+/** A mark or unit right behind a bare number ("6" and then an inch mark, "5" and then "qt"). */
+const isSizeAfter = (number: string, w: string): boolean =>
+  BARE_NUMBER.test(number) && (UNIT.test(w) || LOOSE_UNIT.test(w) || !/^[\p{L}\p{N}]/u.test(w));
 
 /**
  * The longest picked beginning a name starts with, word for word. Sizes, versions and kinds stay in the key,
@@ -104,9 +117,7 @@ function pickedStem(raw: string, picked: Pick<Set<string>, "has">): Stem | null 
     if (!picked.has(key) || !`${all.join(" ")} `.startsWith(`${key} `)) continue;
     const more = flavorWords(name.slice(index)).filter((w, i, rest) => {
       if (hasNumber(w) || VERSION.test(w) || KIND.test(w)) return true;
-      return i
-        ? BARE_NUMBER.test(rest[i - 1])
-        : BARE_NUMBER.test(start.at(-1)!) && (isUnit(w) || !/^\p{L}/u.test(w));
+      return i ? BARE_NUMBER.test(rest[i - 1]) : isSizeAfter(start.at(-1)!, w);
     });
     return {
       start: text,
@@ -144,7 +155,7 @@ function familyByName<L>(
   };
   const beginnings = new Set(picked.map(keyOf).filter((key) => plainWords(key.split(" ")).length));
   const names = new Map<string, string>(); // by product id, those in no real family
-  const stems = new Map<string, LineFamily>(); // by product id
+  const stems = new Map<string, Stem>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
   const real = new Map<string, LineFamily | null>(); // a real family by the same key; null = two of them
   const parents = new Set(lines.map((line) => productOf(line)?.parentProductId));
@@ -174,13 +185,15 @@ function familyByName<L>(
   // a dash groups two or more names first; the picked beginnings are for the names it leaves alone
   const isGroup = (key: string) => (groups.get(key)?.size ?? 0) > 1;
   const alone: Array<[string, LineFamily]> = [];
-  const mixed = new Set<string>(); // groups by a dash with a size or kind the dash hid: no pick joins them
+  const mixed = new Set<string>(); // groups by a dash that hide a size or kind: no pick joins them
   for (const [id, name] of names) {
-    const { key } = stems.get(id)!;
+    const { key, hides } = stems.get(id)!;
     const stem = pickedStem(name, beginnings);
-    if (!stem || real.get(key)) continue;
-    if (!isGroup(key)) alone.push([id, stem]);
-    else if (stem.key !== key && groups.get(key)!.has(id)) mixed.add(key);
+    if (real.get(key)) continue;
+    if (isGroup(key)) {
+      if (hides || (stem && stem.key !== key && groups.get(key)!.has(id))) mixed.add(key);
+    } else if (stem) alone.push([id, stem]);
+    else if (hides) groups.get(key)!.delete(id); // no pick may join it either
   }
   for (const [id, stem] of alone) {
     if (mixed.has(stem.key)) continue;
