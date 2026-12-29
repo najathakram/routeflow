@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
@@ -117,6 +117,16 @@ describe("W-1870 PR-10 fix 4: focus never drops to the body", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /add line item/i })).toHaveFocus(),
     );
+  });
+
+  it("W-3421: after the last line is removed, a box the person has moved to keeps the cursor", async () => {
+    const user = await openOtherCharge();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    const customer = screen.getByPlaceholderText(/search customers/i);
+    fireEvent.click(screen.getAllByTitle("Remove item")[1]);
+    act(() => customer.focus()); // before the next frame
+    await act(async () => void (await new Promise((done) => setTimeout(done, 60))));
+    expect(customer).toHaveFocus();
   });
 
   it("the product results list opens above the sticky action bar (z-50 over the bar's z-40)", async () => {

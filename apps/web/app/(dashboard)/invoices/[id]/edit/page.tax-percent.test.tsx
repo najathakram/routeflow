@@ -100,7 +100,7 @@ describe("invoice edit — the line Tax % field takes a percent (W-1752)", () =>
   it("the NSF line stays disabled at 0 (guard)", () => {
     mockInvoice = draft([widget({ description: "NSF fee", systemKind: "NSF_FEE" })]);
     renderWithProviders(<EditInvoicePage />);
-    expect(screen.getByLabelText("Tax rate (NSF fee: never taxed)")).toBeDisabled();
+    expect(screen.getByLabelText("Tax rate (this line is never taxed)")).toBeDisabled();
   });
 
   it("0.0825 shows the under-1% hint and still saves", async () => {

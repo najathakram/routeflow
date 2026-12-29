@@ -26,7 +26,6 @@ import { ChargeLineRow } from "./_components/ChargeLineRow";
 import { useQtySignNote } from "./qty-sign-note";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import {
-  focusAddLineNextFrame,
   focusPageHeadingNextFrame,
   focusRowInputNextFrame,
   focusSkipTargetNextFrame,
@@ -154,6 +153,7 @@ import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
+import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
@@ -309,6 +309,7 @@ export default function NewInvoicePage() {
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const previewBlobRef = React.useRef<Blob | null>(null);
   const [previewLoading, setPreviewLoading] = React.useState(false);
+  const [downloadLoading, setDownloadLoading] = React.useState(false);
 
   React.useEffect(() => {
     const named = { newSale: "New invoice", standalone: "Fee or correction" } as const;
@@ -316,7 +317,7 @@ export default function NewInvoicePage() {
   }, [setTitle, basis]);
 
   const [customer, setCustomer] = React.useState<Customer | null>(null);
-  const { alignDraft, draftCustomer } = useDraftCustomerAlign({
+  const { alignDraft, draftCustomer, moving } = useDraftCustomerAlign({
     pickedId: customer?.id,
     token: draftToken,
     api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
@@ -577,6 +578,7 @@ export default function NewInvoicePage() {
     () => undefined, // SA-1068 M25: a manual invoice carries its price as typed
   );
   const resolvingRef = React.useRef(false);
+  const [waiting, setWaiting] = React.useState(false); // a save was pressed and is not sent yet
   // S19b MUST-1: a level pick is priced from the customer layer when its row is there (else the ladder, as master).
   const layerLevelLine = (it: LineItemState, unitLabel: string, tierPrice?: number) => {
     if (!it.productId) return undefined;
@@ -639,6 +641,7 @@ export default function NewInvoicePage() {
     if (!items.some((i) => isPendingDefaultUnit(toUnitLine(i)))) return void run(items);
     if (resolvingRef.current) return;
     resolvingRef.current = true;
+    setWaiting(true);
     const before = items;
     void resolveBeforeSubmit(unitViews(before))
       .then(({ lines, blocked, folds }) => {
@@ -659,6 +662,7 @@ export default function NewInvoicePage() {
       })
       .finally(() => {
         resolvingRef.current = false;
+        setWaiting(false);
       });
   }
   /**
@@ -954,14 +958,15 @@ export default function NewInvoicePage() {
     setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
   }
 
-  function removeItem(key: string) {
-    // PR-10: focus goes to the next line's product, else Add line item (never the body).
-    const next = items[items.findIndex((it) => it.key === key) + 1];
-    if (next) focusNewLine(next.key);
-    else focusAddLineNextFrame();
-    // only a charge row can remove the last line: the blank row takes its place
-    setItems((prev) => (prev.length > 1 ? prev.filter((i) => i.key !== key) : [createEmptyItem()]));
-  }
+  const removeItem = useRemovedLines(items, setItems, focusNewLine, {
+    pricedFor: `${customer?.id} ${basis} ${pricingGate.blockPick}`,
+    paused:
+      [createSale, createInvoice, updateInvoice].some((save) => save.isPending) ||
+      [rw.open, licenseGuard.dialog, waiting, moving, saleLocked, sending].some(Boolean) ||
+      [previewLoading, downloadLoading, previewUrl].some(Boolean),
+    toScan,
+    scanField: () => scanInputRef.current,
+  });
 
   function pickCustomer(c: Customer | null) {
     setCustomer(c);
@@ -1413,7 +1418,6 @@ export default function NewInvoicePage() {
    * preview iframe. Useful when the operator wants a printable copy
    * before finalising / emailing.
    */
-  const [downloadLoading, setDownloadLoading] = React.useState(false);
   async function handleDownload(lines: LineItemState[] = items) {
     answer.close();
     if (priceBlocked) return;
@@ -2052,7 +2056,7 @@ export default function NewInvoicePage() {
                       showAvgCost={showAvgCost}
                       total={fmt(shownLineTotal(item))}
                       onChange={(patch) => updateItem(item.key, patch)}
-                      onRemove={() => removeItem(item.key)}
+                      onRemove={(e) => removeItem(item.key, e)}
                     />
                   ) : (
                     <div
@@ -2465,7 +2469,7 @@ export default function NewInvoicePage() {
 
                       {/* Remove */}
                       <button
-                        onClick={() => removeItem(item.key)}
+                        onClick={(e) => removeItem(item.key, e)}
                         disabled={items.length === 1}
                         className="flex items-center justify-center rounded p-1 text-navy/60 hover:text-danger transition-colors md:h-9 disabled:opacity-30 disabled:cursor-not-allowed max-md:col-start-4 max-md:row-start-1 max-md:h-11 max-md:w-11 max-md:justify-self-end"
                         title="Remove item"

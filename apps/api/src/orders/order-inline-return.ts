@@ -9,7 +9,6 @@ import { stockTxBounded } from "../common/stock-tx";
 import { uniqueViolationOn } from "../common/prisma-unique";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { InlineReturnLinesDto } from "../returns/dto/capture-inline-return.dto";
-import { INLINE_RETURN_KEY_TAKEN } from "../returns/inline-returns.service";
 import type { InlineReturnsService } from "../returns/inline-returns.service";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -151,7 +150,7 @@ export async function reserveInlineReturnNumber(
   } catch (e) {
     const code = e instanceof ConflictException ? (e.getResponse() as any)?.code : undefined;
     const twin =
-      code === INLINE_RETURN_KEY_TAKEN && idempotencyKey && host
+      code === API_ERROR_CODES.INLINE_RETURN_KEY_TAKEN && idempotencyKey && host
         ? await host.findReplayCandidateByKey(idempotencyKey, customerId)
         : null;
     if (!twin || twin.customerId !== customerId) throw e;
@@ -323,7 +322,7 @@ export async function runEditTx<T>(
     // on the unique index (nothing written); the client gets a 409, not a raw 500.
     if (uniqueViolationOn(e, "Return_tenantId_returnKey_key", { exact: true })) {
       throw new ConflictException({
-        code: INLINE_RETURN_KEY_TAKEN,
+        code: API_ERROR_CODES.INLINE_RETURN_KEY_TAKEN,
         message: "This return was already captured",
       });
     }

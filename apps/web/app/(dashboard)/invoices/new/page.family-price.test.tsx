@@ -466,7 +466,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await tap(user, "Make the other 2 $12.00");
     clock += 700;
     await user.click(screen.getAllByRole("button", { name: /^remove (line|cola|item)/i })[0]);
-    await tap(user, /^Undo/);
+    await tap(user, /^Undo:/);
     expect(values()).toEqual(["12.50", "12.50"]);
   });
 

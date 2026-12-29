@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { BILL_REVERTED_NOTE, BILL_VOID_SHORTFALL_NOTE, PO_REVERSAL_NOTE } from "./bill-revert";
+import { isMarkedNote, NOT_MARKED } from "./stock-mark";
 
 /**
  * Row 645 (SA-814m): has any of a purchase order's received goods been USED since the receipt?
@@ -16,7 +17,8 @@ import { BILL_REVERTED_NOTE, BILL_VOID_SHORTFALL_NOTE, PO_REVERSAL_NOTE } from "
  *
  * Not counted: the compensating rows of another PO re-apply or a vendor-bill un-receive (negative
  * PURCHASE/ADJUSTMENT that carry the reversal note) — those undo a receipt, they do not consume
- * goods. This is the ONE helper; the PO re-apply guard calls it and nothing re-derives the rule.
+ * goods. Nor rows with the stock mark, whatever their type (W-3429). This is the ONE helper; the PO re-apply guard
+ * calls it and nothing re-derives the rule.
  */
 export interface LiveReceipt {
   productId: string;
@@ -35,6 +37,7 @@ function usedSinceWhere(productId: string, r: LiveReceipt): Prisma.StockMovement
     quantity: { lt: 0 },
     // after the receipt on EITHER clock: a backdated sale still ran after the goods arrived
     OR: [{ effectiveAt: { gt: r.effectiveAt } }, { createdAt: { gt: r.createdAt } }],
+    AND: [NOT_MARKED],
     NOT: {
       type: { in: [MovementType.PURCHASE, MovementType.ADJUSTMENT] },
       OR: [
@@ -98,7 +101,7 @@ export async function qtyUsedSinceReceipt(
         (m.notes.startsWith(PO_REVERSAL_NOTE) ||
           m.notes.startsWith(BILL_REVERTED_NOTE) ||
           m.notes.startsWith(BILL_VOID_SHORTFALL_NOTE));
-      if (pairRow) continue;
+      if (pairRow || isMarkedNote(m.notes)) continue;
       total = total.add(q.abs());
     }
     out.set(productId, total);
