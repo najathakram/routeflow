@@ -1,9 +1,7 @@
 import { Logger } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
-import {
-  OperatorPermissionsService,
-  type PermissionPrincipal,
-} from "./operator-permissions.service";
+import { operatorDeniedGroups } from "./operator-denied-groups";
+import type { PermissionPrincipal } from "./operator-permissions.service";
 import { mayEditPrice } from "./price-edit-answer";
 import { STAFF_CAPABILITY_RULES } from "./staff-capabilities";
 
@@ -29,11 +27,8 @@ export async function priceEditAllowedFor(
   site: string,
 ): Promise<boolean> {
   if (!user) return false;
-  // An operator: what the web is told, so the screen and the server cannot differ.
-  const allowed =
-    user.role === "OPERATOR"
-      ? (await new OperatorPermissionsService(prisma).mine(user)).priceEditAllowed
-      : mayEditPrice(user.role, []);
+  const denied = await operatorDeniedGroups(prisma, user, "EDIT_LINE_PRICE");
+  const allowed = mayEditPrice(user.role, denied);
   if (!allowed && user.role === "OPERATOR") {
     logger.warn(
       `denied groups=${STAFF_CAPABILITY_RULES.EDIT_LINE_PRICE.group} handler=${site} tenant=${user.tenantId ?? "-"}`,
