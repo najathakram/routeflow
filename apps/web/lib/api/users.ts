@@ -17,6 +17,7 @@ export interface AppUser {
   pendingEmail?: string | null;
   /** W-3531: the ready-made access, on the admin's list only. */
   access?: StaffAccess;
+  mayChangePrices?: boolean; // W-3599: the switch on it; absent from an older API
 }
 
 interface PaginatedResponse<T> {
@@ -54,7 +55,7 @@ export function useCreateOperator() {
   return useMutation<
     { user: AppUser; tempPassword: string },
     Error,
-    { name: string; email: string; username: string; access?: StaffAccess }
+    { name: string } & Pick<AppUser, "email" | "username" | "access" | "mayChangePrices">
   >({
     mutationFn: ({ name: _name, ...dto }) =>
       apiClient.post("/users/operator", dto).then((r) => r.data),

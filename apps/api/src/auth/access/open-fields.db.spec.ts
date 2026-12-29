@@ -53,11 +53,9 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
         username: name,
         email: `${name}@example.invalid`,
         role: role as never,
+        grantedCapabilities: prices && tag === "me" ? ["EDIT_LINE_PRICE"] : [],
       };
-      const grantedCapabilities = prices && tag === "me" ? ["EDIT_LINE_PRICE"] : [];
-      const { id: sub } = await prisma.user.create({
-        data: { ...data, deniedCapabilities, grantedCapabilities },
-      });
+      const { id: sub } = await prisma.user.create({ data: { ...data, deniedCapabilities } });
       return {
         sub,
         username: name,
@@ -364,7 +362,6 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
   }, 120_000);
 
   const NO_PRICE = "PRICE_EDIT_NOT_PERMITTED";
-  /** A sale of the $20 product at a typed price. */
   const at = (t: Awaited<ReturnType<typeof world>>, unitPrice: number, qty = 5, over = {}) =>
     t.sale(qty, { items: [{ productId: t.product.id, qty, unitPrice, ...over }] });
 
@@ -386,15 +383,8 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     const t = await world(INVOICES_ONLY, true);
     expect(await code(t.sell(at(t, 0), t.colleague))).toBe(NO_PRICE);
     expect(Number((await t.stored((await t.sell(at(t, 0))).id)).total)).toBe(0);
-    const none = await h.prisma.product.create({
-      data: {
-        name: "Acme New",
-        unit: "ea",
-        pricePerUnit: 0,
-        currentStock: 9,
-        tenantId: t.tenantId,
-      },
-    });
+    const data = { name: "Acme New", unit: "ea", pricePerUnit: 0, currentStock: 9 };
+    const none = await h.prisma.product.create({ data: { ...data, tenantId: t.tenantId } });
     const typed = t.sale(2, { items: [{ productId: none.id, qty: 2, unitPrice: 12 }] });
     expect(await code(t.sell(typed, t.colleague))).toBe(NO_PRICE);
     expect(Number((await t.sell(typed)).total)).toBe(24);

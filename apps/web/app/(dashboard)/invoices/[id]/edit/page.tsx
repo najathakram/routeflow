@@ -103,7 +103,8 @@ import { sellableFlat } from "@/lib/product-search-groups";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
-import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, usePriceFixed, useStaffAccess } from "@/lib/staff-access";
+import { FreeLineNote } from "@/app/(dashboard)/_components/staff-access/FreeLineNote";
 import { ChangeCustomerCard } from "@/components/invoices/ChangeCustomerDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import {
@@ -626,9 +627,11 @@ export default function EditInvoicePage() {
   const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
   const saleEdit = !!invoice && isSentSale(invoice);
-  const priceEditAllowed = usePriceEditAllowed();
   // W-3531: a ready-made access changes products, quantities, notes, terms and due date; the order stays unread.
   const { limited } = useStaffAccess();
+  const priceFixed = usePriceFixed();
+  const mayPrice = usePriceEditAllowed();
+  const priceEditAllowed = mayPrice && !limited; // W-3599: his switch opens no charge
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
   const pendingDraft = !!invoice && mirrorState(invoice).mirror;
   // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
@@ -1042,7 +1045,7 @@ export default function EditInvoicePage() {
         item: it,
       }),
     ),
-    hold: priceBlocked || tierPricingPending || !priceEditAllowed || (mirror && !mirrorEdit),
+    hold: priceBlocked || tierPricingPending || !mayPrice || (mirror && !mirrorEdit),
     customerId: invoice?.customerId,
     write: {
       typed: typePrice,
@@ -2033,7 +2036,7 @@ export default function EditInvoicePage() {
                             aria-describedby={
                               byPiece(item) && item.unitPrice > 0 ? `${item.key}-each` : undefined
                             }
-                            disabled={(orderLines && isNsfLine(item)) || limited}
+                            disabled={(orderLines && isNsfLine(item)) || priceFixed(item)}
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) => fam.typed(item.key, v ?? 0)}
@@ -2048,6 +2051,7 @@ export default function EditInvoicePage() {
                               {unitWords().base.short.one}
                             </p>
                           )}
+                          <FreeLineNote item={item} waiting={!!item.startOnDefaultUnit} />
                           {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
                           {!item.unitLabel && !limited && (
                             <EditPriceAids

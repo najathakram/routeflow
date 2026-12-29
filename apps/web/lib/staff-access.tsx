@@ -29,8 +29,15 @@ export const STAFF_ACCESS_COPY = {
         "The same, and records payments on an invoice. Sees what was paid and is owed on each invoice.",
     },
   } satisfies Record<StaffAccess, { label: string; detail: string }>,
-  limitedNote:
-    "Sees all invoices and all customers with their phone and address. Can't correct a finished invoice or a payment. Not included: customer balances, customer credit balances, refunds, costs, reports, price changes, settings and other people. Works in the browser.",
+  limitedNote: (prices?: boolean) =>
+    `Sees all invoices and all customers with their phone and address. Can't correct a finished invoice or a payment. Not included: customer balances, customer credit balances, refunds, costs, reports, ${prices ? "discounts, extra charges" : "price changes"}, settings and other people. Works in the browser.`,
+  prices: {
+    label: "Can change any invoice",
+    detail:
+      "On a new invoice and on their own draft. Saved prices of products and customers stay as they are. Costs stay hidden.",
+  },
+  freeLine: "This line is free.",
+  noPriceYet: "No price yet, so this line is free. Ask your admin to set one.",
   closedPage: "This isn't part of your access.",
   askAdmin: "Ask your admin if you need it.",
   changed: "Your admin changed your access.",
@@ -61,20 +68,36 @@ interface StaffAccessState {
   /** One of the two invoicing accesses: only invoices, customers and products are open. */
   limited: boolean;
   mayRecordPayments: boolean;
+  /** W-3599: the admin's switch on that access. Absent = the price is fixed. */
+  pricesOpen?: boolean;
 }
 
 const EVERYTHING: StaffAccessState = { limited: false, mayRecordPayments: false };
 const StaffAccessContext = React.createContext<StaffAccessState>(EVERYTHING);
 
 export const staffAccessOf = (
-  perms: Pick<MyPermissions, "access"> | undefined,
-): StaffAccessState => ({
-  limited: perms?.access === "INVOICES_ONLY" || perms?.access === "INVOICES_AND_PAYMENTS",
-  mayRecordPayments: perms?.access === "INVOICES_AND_PAYMENTS",
-});
+  perms: Pick<MyPermissions, "access" | "priceEditAllowed"> | undefined,
+): StaffAccessState => {
+  const limited = perms?.access === "INVOICES_ONLY" || perms?.access === "INVOICES_AND_PAYMENTS";
+  return {
+    limited,
+    mayRecordPayments: perms?.access === "INVOICES_AND_PAYMENTS",
+    pricesOpen: limited && perms?.priceEditAllowed === true,
+  };
+};
+
+/** What an admin gives; `mayChangePrices` undefined = the API has no such switch, so none is drawn. */
+export type GivenAccess = { access: StaffAccess; mayChangePrices?: boolean };
 
 /** Outside the provider (the till window, a component on its own) nothing is limited: the server still refuses. */
 export const useStaffAccess = (): StaffAccessState => React.useContext(StaffAccessContext);
+
+/** W-3599: only a product's price opens to a limited person; a typed one stays open, so it can be put back. */
+export function usePriceFixed() {
+  const { limited, pricesOpen } = useStaffAccess();
+  return (line: { productId?: string | null; priceEdited?: boolean }) =>
+    limited && !(line.productId && (pricesOpen || line.priceEdited));
+}
 
 /** The longest a page waits for the first answer. */
 const LONGEST_WAIT_MS = 5_000;
@@ -91,11 +114,12 @@ export function StaffAccessProvider({
   const { user } = useAuth();
   const isOperator = user?.role === "OPERATOR";
   const perms = useMyPermissions(user?.id, { enabled: isOperator });
-  const access = isOperator ? perms.data?.access : undefined;
-  const value = React.useMemo(() => staffAccessOf({ access }), [access]);
+  const mine = isOperator ? perms.data : undefined;
+  const value = React.useMemo(() => staffAccessOf(mine), [mine]);
   // An open tab learns of a change from the first refusal it meets.
   usePermissionDeniedWatcher(API_ERROR_CODES.ACCESS_NOT_INCLUDED);
   usePermissionDeniedWatcher(API_ERROR_CODES.ACCESS_FIELD_NOT_INCLUDED);
+  usePermissionDeniedWatcher(API_ERROR_CODES.PRICE_EDIT_NOT_PERMITTED);
   // The wait is over for this person at the first answer, the first failure or the time limit, and never comes back: a
   // later read must not take down a page with typed text. Until an answer says otherwise the server refuses.
   const over = React.useRef<string | undefined>(undefined);
@@ -110,18 +134,21 @@ export function StaffAccessProvider({
   // Said when two answers for the same person differ; after a failed first read there is nothing to compare with.
   const { toast, dismiss } = useToast();
   const qc = useQueryClient();
-  const known = React.useRef<{ id?: string; access: StaffAccess }>(undefined);
+  const known = React.useRef<{ id?: string; access: StaffAccess; prices?: boolean }>(undefined);
   React.useEffect(() => {
     if (!isOperator || !perms.data) return;
-    const now = { id: user?.id, access: perms.data.access ?? "EVERYTHING" };
+    const access = perms.data.access ?? "EVERYTHING";
+    const now = { id: user?.id, access, prices: value.pricesOpen };
     const before = known.current;
     known.current = now;
-    if (before?.id !== now.id || before?.access === now.access) return;
+    if (before?.id !== now.id || (before?.access === access && before.prices === now.prices))
+      return;
     dismiss(ACCESS_CHANGED_TOAST.id);
     toast(ACCESS_CHANGED_TOAST);
+    if (before?.access === now.access) return;
     // An open invoice carries the amounts of the access it was read with; a read on its way is not sent twice.
     void qc.invalidateQueries({ queryKey: ["invoices"] }, { cancelRefetch: false });
-  }, [isOperator, perms.data, user?.id, toast, dismiss, qc]);
+  }, [isOperator, perms.data, value, user?.id, toast, dismiss, qc]);
   if (waiting) return <>{pending}</>;
   return <StaffAccessContext.Provider value={value}>{children}</StaffAccessContext.Provider>;
 }

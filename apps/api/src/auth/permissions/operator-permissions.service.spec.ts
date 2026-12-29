@@ -221,12 +221,8 @@ describe("OperatorPermissionsService.mine (the /me payload)", () => {
         deniedCapabilities: [v],
       });
       const op = { sub: "op1", tenantId: "t1", role: UserRole.OPERATOR };
-      expect(await service.effective(op)).toEqual({
-        groups: [],
-        version: 5,
-        access,
-        priceEditAllowed: false,
-      });
+      const held = { groups: [], version: 5, access, priceEditAllowed: false };
+      expect(await service.effective(op)).toEqual(held);
       expect(await service.mine(op)).toMatchObject({ groups: [], version: 5, access });
     },
   );

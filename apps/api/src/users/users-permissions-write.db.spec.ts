@@ -213,12 +213,8 @@ describeDb("W-1496 T0-web: operator permissions writer (real Postgres)", () => {
     expect(await save({ mayChangePrices: true })).toEqual([true, ON, 2]);
     const rows = await auditRows(t.tenantId, op.id);
     expect(rows).toHaveLength(2);
-    expect(rows.map((r) => r.meta)).toContainEqual(
-      expect.objectContaining({
-        before: { grantedCapabilities: [] },
-        after: { grantedCapabilities: [ON] },
-      }),
-    );
+    const change = { before: { grantedCapabilities: [] }, after: { grantedCapabilities: [ON] } };
+    expect(rows.map((r) => r.meta)).toContainEqual(expect.objectContaining(change));
     expect(await save({ mayChangePrices: true })).toEqual([true, ON, 2]); // the same again
     expect(await save({})).toEqual([true, ON, 2]); // an old web client
     expect(await save({ access: "INVOICES_AND_PAYMENTS" })).toEqual([true, ON, 3]);

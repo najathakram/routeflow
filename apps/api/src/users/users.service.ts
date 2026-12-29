@@ -9,7 +9,7 @@ import {
 } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
-import { accessOf, withAccess, withPrices } from "../auth/access/invoices-only";
+import { accessOf, hasPrices, withAccess, withPrices } from "../auth/access/invoices-only";
 import { operatorEntryStamp } from "../auth/permissions/operator-default-denied";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { emailIs } from "../common/any-case";
@@ -316,7 +316,12 @@ export class UsersService {
           canActAsDriver: true,
           createdAt: true,
           ...(includePermissions
-            ? { deniedPermissionGroups: true, permissionsVersion: true, deniedCapabilities: true }
+            ? {
+                deniedPermissionGroups: true,
+                permissionsVersion: true,
+                deniedCapabilities: true,
+                grantedCapabilities: true,
+              }
             : {}),
         },
         skip,
@@ -328,13 +333,14 @@ export class UsersService {
 
     const pending = await this.pendingEmails(data.map((u) => u.id));
     return {
-      data: data.map(({ deniedCapabilities, ...u }) => ({
+      data: data.map(({ deniedCapabilities, grantedCapabilities, ...u }) => ({
         ...u,
         pendingEmail: pending.get(u.id) ?? null,
         // W-3531: the ready-made access by name; it limits an operator only
         ...(includePermissions && {
           access:
             (u.role === UserRole.OPERATOR && accessOf({ deniedCapabilities })) || "EVERYTHING",
+          mayChangePrices: hasPrices({ grantedCapabilities }), // W-3599: the switch on it
         }),
       })),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
