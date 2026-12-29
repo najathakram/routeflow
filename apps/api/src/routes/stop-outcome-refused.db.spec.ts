@@ -230,6 +230,7 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     await prisma.creditNoteItem.deleteMany({ where: { tenantId } });
     await prisma.creditNote.deleteMany({ where: { tenantId } });
     await prisma.stockMovement.deleteMany({ where: { tenantId } });
+    await prisma.regulatedSalesLedger.deleteMany({ where: { tenantId } });
     await prisma.invoiceItem.deleteMany({ where: { tenantId } });
     await prisma.invoice.deleteMany({ where: { tenantId } });
     await prisma.orderItem.deleteMany({ where: { tenantId } });
@@ -816,21 +817,6 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       });
     };
 
-    /** The line's category asks for an invoice of its own; the order still has the one draft. */
-    const ownGroup = async (s: Seeded, line: string) => {
-      const { id } = await prisma.trackedCategory.create({
-        data: {
-          tenantId: s.tenantId,
-          name: `tracked ${s.tenantId}`,
-          invoiceTreatment: "SEPARATE_INVOICE",
-        },
-      });
-      const data = { trackedCategoryId: id };
-      const { productId } = await prisma.orderItem.update({ where: { id: line }, data });
-      await prisma.product.update({ where: { id: productId! }, data });
-      await prisma.invoiceItem.updateMany({ where: { orderItemId: line }, data });
-    };
-
     it.each([3, 10])(
       "%s pieces typed on the invoice stay billed; the next visit bills all 10 once",
       async (qty) => {
@@ -929,59 +915,142 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       if (status === "DRAFT")
         await tenantCtx.run(s.tenantId, () => invoicesService.deleteInvoice(made.id));
     };
+    const undoNow = async (s: Seeded) => {
+      await undoTheStop(s);
+      const data = { status: "IN_PROGRESS" as const };
+      await prisma.routeRunStop.update({ where: { id: s.runStop.id }, data });
+    };
+    type Road = "order edit" | "part invoice" | "first visit, undone";
+    /** Adds the 30.00 line beside the goods and returns its id: only the order edit puts it on the goods' draft. */
+    const otherGroup = async (s: Seeded, road: Road) => {
+      const { tenantId } = s;
+      const { id: orderId, lineIds } = s.orders.A;
+      const name = `Acme Tracked ${tenantId}`;
+      const { id: trackedCategoryId } = await prisma.trackedCategory.create({
+        data: { tenantId, name, invoiceTreatment: "SEPARATE_INVOICE" },
+      });
+      const { id: productId } = await prisma.product.create({
+        data: { tenantId, name, unit: "each", pricePerUnit: 30, trackedCategoryId },
+      });
+      if (road === "order edit") {
+        const items = [{ productId, qty: 1, unitPrice: 30 }];
+        await staffEdit(s, orderId, { replaceAll: false, items }, led);
+        return (await prisma.orderItem.findFirstOrThrow({ where: { orderId, productId } })).id;
+      }
+      // not invoiced yet: the seed's invoice goes, the line stands on the order
+      await prisma.invoiceItem.deleteMany({ where: { invoice: { orderId } } });
+      await prisma.invoice.deleteMany({ where: { orderId } });
+      await prisma.orderItem.updateMany({ where: { orderId }, data: { invoicedQty: 0 } });
+      const line = { tenantId, orderId, productId, trackedCategoryId, qty: 1 };
+      const { id } = await prisma.orderItem.create({
+        data: { ...line, unitPrice: 30, subtotal: 30 },
+      });
+      await prisma.order.update({ where: { id: orderId }, data: { subtotal: 130, total: 130 } });
+      if (road === "part invoice") {
+        const part = { items: [{ orderItemId: lineIds[0], qty: SOLD }] };
+        await tenantCtx.run(tenantId, () =>
+          invoicesService.createPartialFromOrder(orderId, part as never),
+        );
+      } else {
+        await visit(s, [deliver(lineIds[0], SOLD), refuse(id)]);
+        await undoNow(s);
+      }
+      expect(await liveInvoiceTotal(orderId)).toBe(100);
+      return id;
+    };
     type Step = (s: Seeded, invoiceId: string) => Promise<unknown>;
-    it.each<[string, Step[], "again" | "undo", number[], number, number]>([
-      ["Deliver again", [], "again", [SOLD, 1], 130, 0],
-      ["Undo", [], "undo", [SOLD, 1], 130, 0],
-      ["Undo, only the goods come", [], "undo", [SOLD, 0], 100, 0],
-      ["Undo, only the other group comes", [], "undo", [0, 1], 30, 0],
-      ["a typed charge, Deliver again", [charge], "again", [SOLD, 1], 145, 0],
-      ["a typed charge, sent, Deliver again", [charge, send], "again", [SOLD, 1], 15, 0],
+    interface Case {
+      road?: Road;
+      carrier?: boolean;
+      /** What the first visit brings, goods then the other group; nothing when left out. */
+      first?: number[];
+      steps?: Step[];
+      way: "again" | "undo";
+      came?: number[];
+      bill: number;
+      /** "Part of what was delivered isn't on an invoice": one row a visit. */
+      sign?: boolean;
+    }
+    it.each<[string, Case]>([
+      ["Deliver again", { way: "again", bill: 130 }],
+      ["Undo", { way: "undo", bill: 130 }],
+      ["Undo, only the goods come", { way: "undo", came: [SOLD, 0], bill: 100 }],
+      ["Undo, only the other group comes", { way: "undo", came: [0, 1], bill: 30 }],
+      ["a typed charge, Deliver again", { steps: [charge], way: "again", bill: 145 }],
+      ["a typed charge, sent, Deliver again", { steps: [charge, send], way: "again", bill: 15 }],
       [
         "a void invoice too, Deliver again",
-        [(s, id) => another(s, id, "VOID")],
-        "again",
-        [SOLD, 1],
-        0,
-        1,
+        { steps: [(s, id) => another(s, id, "VOID")], way: "again", bill: 0, sign: true },
       ],
       [
         "a deleted draft too, Deliver again",
-        [(s, id) => another(s, id, "DRAFT")],
-        "again",
-        [SOLD, 1],
-        0,
-        1,
+        { steps: [(s, id) => another(s, id, "DRAFT")], way: "again", bill: 0, sign: true },
       ],
-    ])(
-      "two invoice groups on the only draft, all refused: %s",
-      async (name, steps, way, came, bill, flags) => {
-        const lines = [
-          { qty: SOLD, price: 10 },
-          { qty: 1, price: 30 },
-        ];
+      // a run never picks a carrier order up; one a driver made at the stop can stand there
+      ["a carrier order billed at shipment, Undo", { carrier: true, way: "undo", bill: 130 }],
+      ["only the other group refused, Undo", { first: [SOLD, 0], way: "undo", bill: 130 }],
+      // as before W-2900: nothing stored shows that this draft billed the goods too
+      ["only the goods refused, Undo", { first: [0, 1], way: "undo", bill: 30, sign: true }],
+      // the only invoice never billed the other group: the regulated sale stays off it, with the sign
+      [
+        "a part invoice of the goods, Deliver again",
+        { road: "part invoice", way: "again", bill: 100, sign: true },
+      ],
+      [
+        "a part invoice of the goods, Undo",
+        { road: "part invoice", way: "undo", bill: 100, sign: true },
+      ],
+      [
+        "a first visit undone, Deliver again",
+        { road: "first visit, undone", way: "again", bill: 100, sign: true },
+      ],
+      [
+        "a first visit undone, Undo",
+        { road: "first visit, undone", way: "undo", bill: 100, sign: true },
+      ],
+    ])("two invoice groups, one draft, a refused visit: %s", async (name, c) => {
+      const service = invoicesService as any;
+      const { ledger, featureConfig } = service;
+      service.ledger = new RegulatedLedgerService(prisma);
+      try {
         const s = await seedStop(tag(`g${name.replace(/\W/g, "").toLowerCase()}`), [
-          { key: "A", lines },
+          { key: "A", lines: [{ qty: SOLD, price: 10 }] },
         ]);
         const { id: orderId, lineIds } = s.orders.A;
-        await ownGroup(s, lineIds[1]);
+        const goods = lineIds[0];
+        const other = await otherGroup(s, c.road ?? "order edit");
         const { id } = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
-        await visit(s, lineIds.map(refuse));
-        await notes(s, orderId, 0);
-        for (const step of steps) await step(s, id);
-        if (way === "undo") {
-          await undoTheStop(s);
-          await prisma.routeRunStop.update({
-            where: { id: s.runStop.id },
-            data: { status: "IN_PROGRESS" },
-          });
-          await visit(s, [deliver(lineIds[0], came[0]), deliver(lineIds[1], came[1])]);
-        } else await deliverAgainAndCloseInFull(s, lineIds[0], [deliver(lineIds[1], came[1])]);
-        expect(await liveInvoiceTotal(orderId)).toBe(bill);
+        if (c.carrier) {
+          const data = { fulfillPath: "SHIP" as const, shippedAt: new Date() };
+          await prisma.order.update({ where: { id: orderId }, data });
+          service.featureConfig = {
+            getEffectiveMode: async (t: string, key: string) =>
+              key === "fulfilment_model" ? "ship" : featureConfig.getEffectiveMode(t, key),
+          };
+        }
+        const [a, b] = c.first ?? [0, 0];
+        await visit(s, [deliver(goods, a), deliver(other, b)]);
+        await notes(s, orderId, a * 10 + b * 30);
+        for (const step of c.steps ?? []) await step(s, id);
+        const came = c.came ?? [SOLD, 1];
+        if (c.way === "undo") {
+          await undoNow(s);
+          await visit(s, [deliver(goods, came[0]), deliver(other, came[1])]);
+        } else await deliverAgainAndCloseInFull(s, goods, [deliver(other, came[1])]);
+        expect(await liveInvoiceTotal(orderId)).toBe(c.bill);
         const review = { entityId: orderId, action: "ORDER_INVOICES_NEED_REVIEW" };
-        expect(await prisma.auditLog.count({ where: review })).toBe(flags);
-      },
-    );
+        expect((await prisma.auditLog.count({ where: review })) > 0).toBe(!!c.sign);
+        // the regulated sale is on record exactly when an invoice bills it
+        const sold = await prisma.regulatedSalesLedger.aggregate({
+          where: { orderId },
+          _sum: { qty: true },
+        });
+        const billed = await prisma.invoiceItem.count({ where: { orderItemId: other } });
+        expect(Number(sold._sum.qty ?? 0)).toBe(billed);
+      } finally {
+        Object.assign(service, { ledger, featureConfig });
+      }
+    });
 
     it("goods on two drafts, all refused: nothing billed, then the next visit bills 130.00 once", async () => {
       const lines = [
