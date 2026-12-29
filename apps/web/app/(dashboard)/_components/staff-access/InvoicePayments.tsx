@@ -3,7 +3,7 @@
 import * as React from "react";
 import { CreditCard } from "lucide-react";
 import { Card, useToast } from "@routeflow/ui/web";
-import { isOpenInvoiceStatus } from "@routeflow/types";
+import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { roundMoney } from "@routeflow/pricing";
 import { checkFieldsOf } from "@/components/PaymentMethodPicker";
 import {
@@ -124,16 +124,11 @@ export function useInvoicePaymentForm(invoice: Invoice) {
     } catch (err) {
       if (duplicate.warn(err, user?.role, () => void save(form, file, keepRest, true))) return;
       if (submitKey.hasUnknown()) return; // the form's status panel says it may be recorded
-      const res = (err as { response?: { status?: number; data?: { message?: unknown } } })
-        .response;
-      if (res?.status === 409) void refetch(); // what is owed moved: read it again, and keep what was typed
-      const said = res?.status === 400 ? res.data?.message : null; // "more than is owed", in the server's words
+      const status = (err as { response?: { status?: number } }).response?.status;
+      if (status === 409) void refetch(); // what is owed moved: read it again, and keep what was typed
       ownedErrorToast(toast, err, () => ({
         title: "Failed to record payment",
-        description:
-          paymentKeyRefusalCopy(err) ??
-          dayClosedCopy(err) ??
-          (typeof said === "string" ? said : genericToastCopy(err)),
+        description: paymentKeyRefusalCopy(err) ?? dayClosedCopy(err) ?? genericToastCopy(err),
         variant: "error",
       }));
     } finally {

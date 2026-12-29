@@ -32,23 +32,29 @@ const LEADS_TO: Record<string, string> = {
   "/customers/new": "/customers?action=new",
 };
 
-export function StaffAccessPages({ children }: { children: React.ReactNode }) {
+/** Hands the page through, always from the same place: a page that is open to him is never rebuilt. */
+export function StaffAccessPages({
+  limited,
+  children,
+}: {
+  limited: boolean;
+  children: React.ReactNode;
+}) {
   const pathname = usePathname();
   const router = useRouter();
-  const next = LEADS_TO[pathname];
+  const next = limited ? LEADS_TO[pathname] : undefined;
   React.useEffect(() => {
     if (next) router.replace(next);
   }, [next, router]);
 
+  const draftId = limited ? EDIT.exec(pathname)?.[1] : undefined;
+  const draft = useInvoice(draftId ?? "");
   if (next) return null;
-  const draftId = EDIT.exec(pathname)?.[1];
-  if (draftId) return <OwnDraftOnly id={draftId}>{children}</OwnDraftOnly>;
-  const [, section, id] = RECORD.exec(pathname) ?? [];
-  if (id) {
-    const Page = RECORD_PAGE[section.toLowerCase() as keyof typeof RECORD_PAGE];
-    return <Page key={id} id={id} />;
-  }
-  return OPEN.test(pathname) ? <>{children}</> : <ClosedPage />;
+  const [, section, id] = (limited && RECORD.exec(pathname)) || [];
+  const Page = section && RECORD_PAGE[section.toLowerCase() as keyof typeof RECORD_PAGE];
+  const closed = limited && !draftId && !OPEN.test(pathname);
+  const instead = draftId ? insteadOfDraft(draft) : closed ? <ClosedPage /> : null;
+  return <>{Page ? <Page key={id} id={id!} /> : (instead ?? children)}</>;
 }
 
 function ClosedPage() {
@@ -68,10 +74,14 @@ function ClosedPage() {
   );
 }
 
-/** Only a draft this person saved opens for changes: the server says which (`editableByMe`) and checks again on save. */
-function OwnDraftOnly({ id, children }: { id: string; children: React.ReactNode }) {
-  const query = useInvoice(id);
-  const invoice = query.data;
-  if (!invoice) return <RecordState query={query} what="invoice" back="/invoices" />;
-  return invoice.status === "DRAFT" && invoice.editableByMe ? <>{children}</> : <ClosedPage />;
+/**
+ * Only a draft this person saved opens for changes: the server says which (`editableByMe`) and checks again on save.
+ * Null: the page itself.
+ */
+function insteadOfDraft(query: ReturnType<typeof useInvoice>) {
+  const { data, isFetching } = query;
+  if (!data) return <RecordState query={query} what="invoice" back="/invoices" />;
+  // an answer from before his access changed doesn't say whose draft it is: the page stays until the next one does
+  const his = data.editableByMe || (data.editableByMe === undefined && isFetching);
+  return data.status === "DRAFT" && his ? null : <ClosedPage />;
 }
