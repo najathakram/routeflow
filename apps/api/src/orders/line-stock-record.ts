@@ -1,3 +1,5 @@
+import type { StockLineUnits } from "@routeflow/pricing";
+
 /** W-3345: `pieces` that left the shelf for a line (below 0: came back). `fresh`: none of its goods were out before. */
 export interface LineMove {
   id: string;
@@ -31,3 +33,28 @@ export async function recordLineMoves(db: any, moves: LineMove[]): Promise<void>
       WHERE i.id = v.id AND (i."outPieces" IS NOT NULL OR (${fresh} AND i."deliveredQty" = 0))`;
   }
 }
+
+type SavedLine = StockLineUnits & {
+  id?: string;
+  productId: string | null;
+  qty: unknown;
+  deliveredQty?: unknown;
+  status?: string;
+  outPieces?: unknown;
+};
+/** One save as the stock settle saw it, for the comparison with the new rule (line-stock-compare.ts). */
+export interface StockSave {
+  tenantId?: string | null;
+  order: { id: string; status: string };
+  held: SavedLine[];
+  final: SavedLine[];
+  /** Pieces that left the shelf per product, by today's rule. */
+  moved: ReadonlyMap<string, number>;
+  event: string;
+  recreated: boolean;
+  /** A delivered count restated in the same save: an answer the rule isn't told. */
+  answered: boolean;
+  reopened: boolean;
+}
+/** Set by the comparison once the API is up; it only queues, so a save never waits for it. */
+export const stockSaves: { note?: (save: StockSave) => void } = {};

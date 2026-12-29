@@ -13,7 +13,7 @@ import {
   resetMarkers,
   writeSaleMarkers,
 } from "./backorder-marker-writes";
-import { packToday, recordLineMoves, type LineMove } from "./line-stock-record";
+import { packToday, recordLineMoves, stockSaves, type LineMove } from "./line-stock-record";
 
 /**
  * Stock bookkeeping for order writes — lifted verbatim out of `OrdersService` (B585 prefactor:
@@ -665,6 +665,17 @@ export async function settleStockForEdit(
         ? await recreatedLineMoves(db, args)
         : await stableLineMoves(terms, finalLines, args.packOf, opts?.markerMode === "set"),
     );
+    stockSaves.note?.({
+      tenantId: deps.tenantId,
+      order: { id: order.id, status: order.status },
+      held: args.heldItems,
+      final: finalActiveItems ?? [],
+      moved: deltas,
+      event: event.notes,
+      recreated: opts?.lineIdentity === "recreated",
+      answered: !!opts?.correctedDelivered?.size,
+      reopened: opts?.markerMode === "set",
+    });
   };
   if (touched.length === 0) {
     await carryOnly();
