@@ -278,6 +278,44 @@ describe("summarizeByProduct (W-2719): the list is whole or not there", () => {
     expect(rows(...two, { id: "x", name: "Lime", parentProductId: "fam" })).toEqual([]);
   });
 
+  it("a product read without its name never throws and never groups, and its parent still counts it", () => {
+    const nameless = { ...product("x"), name: undefined as unknown as string };
+    expect(rows(...two, nameless)).toEqual([]);
+    expect(rows({} as FamilyProduct, ...two)).toEqual([]);
+    const linked = { ...nameless, parentProductId: "fam", parent: { name: "Acme Tea" } };
+    expect(rows(linked, product("Lime", { id: "fam", name: "Acme Tea" }))).toEqual([
+      ["Acme Tea", "3 pcs"],
+    ]);
+  });
+
+  it("a product whose name was cleared keeps its own blank row, and never groups", () => {
+    const blank = (id: string) => ({ ...product(id), name: "" });
+    const pod = { id: "fam", name: "Acme Pod" };
+    expect(rows(product("Mint", pod), product("Lime", pod), blank("x"), blank("y"))).toEqual([
+      ["Acme Pod", "3 pcs"],
+      ["", "3 pcs"],
+      ["", "4 pcs"],
+    ]);
+  });
+
+  it.each([
+    ["a barcode", "012345678905", "998877665544"],
+    ["a barcode and a cleared name", "012345678905", ""],
+    ["marks", "***", "---"],
+    ["a barcode and a count", "UPC 012345678905 5CT", "UPC 998877665544 5CT"],
+  ])("a family named only by %s takes in no other product", (_case, family, name) => {
+    const pod = { id: "fam", name: family };
+    const other = { ...product("x"), name };
+    expect(rows(product("Mint", pod), product("Lime", pod), other)).toEqual([
+      [family, "3 pcs"],
+      [name, "3 pcs"],
+    ]);
+  });
+
+  it("products named only by a barcode never group", () => {
+    expect(rows("012345678905", "998877665544")).toEqual([]);
+  });
+
   it("a line with no product is in Other lines, and the rows add up to the line count", () => {
     const sold = lines(...two, null, "Acme Tray");
     const out = summarizeByProduct(sold, (l) => l.p);
