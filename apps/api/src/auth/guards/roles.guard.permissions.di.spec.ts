@@ -66,7 +66,8 @@ describe("RolesGuard resolves OperatorPermissionsService through the module grap
     findFirst.mockResolvedValue({ deniedPermissionGroups: ["ORDERS"], permissionsVersion: 3 });
     const app = await boot();
     await request(app.getHttpServer()).get("/probe/orders").expect(200, { ok: true });
-    expect(findFirst).toHaveBeenCalledTimes(1);
+    // The groups, then (none held) whether the person has a ready-made access (W-3531).
+    expect(findFirst).toHaveBeenCalledTimes(2);
     expect(findFirst.mock.calls[0][0].where).toMatchObject({
       id: "op1",
       tenantId: "t1",

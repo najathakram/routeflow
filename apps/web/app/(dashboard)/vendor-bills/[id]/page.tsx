@@ -53,9 +53,9 @@ import {
 } from "@/lib/api/vendor-bills";
 import { BillScanBox } from "../_components/BillScanBox";
 import { withScanned } from "../_components/bill-scan";
+import { useBillScans } from "../_components/use-bill-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
-import { SCAN_LOOKUP_TIMEOUT_MS } from "@/lib/barcode-resolve";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { alreadySaved, paymentFailureToast } from "@/lib/api/supplier-payments";
@@ -953,21 +953,15 @@ export default function VendorBillDetailPage() {
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
-  const saveNow = React.useRef<(allowDuplicate: boolean) => void>(() => {});
-  // W-3341: Save waits for the scans that are still being looked up. `pressed` is its `allowDuplicate`, null when no
-  // Save waits.
-  const [scansOut, setScansOut] = React.useState(0);
-  const [pressed, setPressed] = React.useState<boolean | null>(null);
-  React.useEffect(() => {
-    if (pressed === null || scansOut > 0) return;
-    setPressed(null);
-    saveNow.current(pressed); // this render's save, so with the lines just scanned
-  }, [pressed, scansOut]);
-  const setEditing = React.useCallback((on: boolean) => {
-    setScansOut(0);
-    setPressed(null);
-    setIsEditing(on);
-  }, []);
+  const scans = useBillScans(true); // W-3341: Save waits for the scans that are still being looked up
+  const { restart } = scans;
+  const setEditing = React.useCallback(
+    (on: boolean) => {
+      restart();
+      setIsEditing(on);
+    },
+    [restart],
+  );
 
   React.useEffect(() => {
     if (bill) setTitle(bill.billNumber);
@@ -1262,7 +1256,7 @@ export default function VendorBillDetailPage() {
   };
 
   const handleSaveEdit = (allowDuplicate = false) => {
-    if (scansOut > 0) return setPressed(allowDuplicate);
+    if (scans.waits(allowDuplicate)) return;
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
     if (editItems.some(costMissing)) {
       setCostRequired(true);
@@ -1320,7 +1314,7 @@ export default function VendorBillDetailPage() {
     );
   };
 
-  saveNow.current = handleSaveEdit;
+  scans.run.current = handleSaveEdit;
 
   // mutateAsync, not per-call callbacks: those never run once the page is left.
   const handleRecordPayment = async (data: PaymentFormState) => {
@@ -1435,7 +1429,7 @@ export default function VendorBillDetailPage() {
                 size="sm"
                 leftIcon={<Save className="h-4 w-4" />}
                 onClick={() => handleSaveEdit()}
-                loading={updateBill.isPending || pressed !== null}
+                loading={updateBill.isPending || scans.waiting}
               >
                 Save changes
               </Button>
@@ -1732,6 +1726,7 @@ export default function VendorBillDetailPage() {
                 </p>
                 <div className="mb-3 space-y-2">
                   <BillScanBox
+                    scans={scans}
                     onAdd={(product) =>
                       setEditItems((prev) =>
                         withScanned(prev, product, ({ packSize, ...fresh }) => ({
@@ -1741,11 +1736,7 @@ export default function VendorBillDetailPage() {
                         })),
                       )
                     }
-                    onWaiting={setScansOut}
-                    onMiss={() => setPressed(null)}
-                    saveWaits={pressed !== null}
                     busy={updateBill.isPending}
-                    timeoutMs={SCAN_LOOKUP_TIMEOUT_MS}
                   />
                 </div>
                 <EditLineItems

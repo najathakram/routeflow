@@ -85,6 +85,12 @@ describe("reportLowStockDigest (ops 545)", () => {
     await run();
     expect(db.user.findMany).toHaveBeenCalledWith({
       where: {
+        NOT: {
+          role: "OPERATOR",
+          deniedCapabilities: {
+            hasSome: ["ALL_EXCEPT_INVOICING", "ALL_EXCEPT_INVOICING_AND_PAYMENTS"],
+          },
+        },
         tenantId: TENANT,
         role: { in: ["TENANT_ADMIN", "OPERATOR"] },
         status: "ACTIVE",

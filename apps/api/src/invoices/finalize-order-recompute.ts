@@ -61,15 +61,15 @@ const recomputeRetryState = (e: unknown): string | null => {
 /**
  * SA-093 (#1185 review round 5, item B): `recomputeOrderFromInvoices` opens its own
  * `tenantTransaction`, under an order-keyed advisory lock, whenever it's called without a
- * caller-supplied `tx` (every real caller today). Extracted here (not inline in
+ * caller-supplied `tx` (an invoice's items save and Update from order supply one). Extracted here (not inline in
  * invoices.service.ts, a size-ratchet-tracked file) since the lock/transaction/error-mapping
  * boilerplate is generic over the recompute callback.
  *
  * Deadlock analysis (both traps checked before this was written, per the review's own
  * requirement to stop and report rather than guess):
  *  (i) every real caller of `recomputeOrderFromInvoices` without a tx calls it strictly AFTER
- *      its own preceding write already committed (verified at each of invoices.service.ts's 3
- *      call sites: none holds an open transaction on this order's rows at the point it calls
+ *      its own preceding write already committed (verified at each of invoices.service.ts's
+ *      call sites without one: none holds an open transaction on this order's rows at the point it calls
  *      this) — so the NEW transaction this opens can never wait on a caller's still-open one
  *      while the caller waits on it.
  *  (ii) no path takes this order-keyed lock and then a customer-keyed "order-merge" lock (or
