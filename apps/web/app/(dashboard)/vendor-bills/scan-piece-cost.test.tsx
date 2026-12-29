@@ -1,10 +1,9 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import VendorBillDetailPage from "./[id]/page";
 import VendorBillsPage from "./page";
 
-/** W-3581: a scanned piece that holds a box's cost gets a note and a button; no cost changes by itself. */
+/** W-3581: a scanned piece that may hold a box's cost gets a question; no cost changes. */
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "bill-1" }),
   useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
@@ -13,7 +12,9 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 
-const NOTE = "Is $47.00 for 1 piece or for a box of 12?";
+const note = (cost: string, pieces = "1 piece", box = 12) =>
+  `Check the bill: is ${cost} for ${pieces} or for a box of ${box}? This line needs the cost for ${pieces}.`;
+const NOTE = note("$47.00");
 const ASK = "Type the cost per case from the bill.";
 // 12 a box at 48.00; the stored cost, 47.00, is a whole box's.
 const COLA = {
@@ -51,16 +52,10 @@ const ORDER = {
   status: "SENT",
   items: [{ productId: "p12", qtyOrdered: 48, unitCost: 3.9 }],
 };
-const ORDER_2 = {
-  ...ORDER,
-  id: "po2",
-  poNumber: "PO-2",
-  items: [{ productId: "p12", qtyOrdered: 48, unitCost: 3.5 }],
-};
 let mockProduct: object;
 let mockDraft: object;
 let mockOrder: object;
-const mockOrders = { data: [ORDER, ORDER_2] };
+const mockOrders = { data: [ORDER] };
 const mockSend = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -92,18 +87,12 @@ jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => mockOrder,
 }));
 beforeEach(() => {
-  mockTouch = false;
   mockProduct = COLA;
   mockDraft = draft;
   mockOrder = { data: undefined };
   mockSend.mockReset().mockResolvedValue({ data: draft });
 });
 
-let mockTouch = false;
-jest.mock("@/lib/touch-first", () => ({
-  ...jest.requireActual("@/lib/touch-first"),
-  isTouchFirst: () => mockTouch,
-}));
 const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 0)));
 async function openNew() {
   renderWithProviders(<VendorBillsPage />);
@@ -135,24 +124,10 @@ async function sent(save: RegExp) {
   return bills()[0][1].items.at(-1);
 }
 
-const use = () => screen.queryByRole("button", { name: /^For the box: use/ });
-const press = (label: string) =>
-  fireEvent.click(screen.getByRole("button", { name: `For the box: use ${label}, Acme Cola` }));
-const tap = async (name: RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
-async function pickBag() {
-  fireEvent.focus(screen.getAllByDisplayValue("Acme Cola").at(-1)!);
-  const bag = await screen.findByRole("option", { name: /Acme Bag/ });
-  fireEvent.mouseDown(bag);
-  fireEvent.click(bag);
-  await settle();
-}
-const scanBox = () => screen.getByPlaceholderText(/Scan barcode/);
+const ask = () => screen.queryByText(/or for a box of/);
 const fee = draft.items[0];
 const cola = { ...fee, id: "i2", productId: "p12", description: "Acme Cola", unitCost: 47 };
 const onOrder = { purchaseOrder: { id: "po1", poNumber: "PO-1" } };
-const link = (id: string) =>
-  type(screen.getByRole("option", { name: "PO-1" }).closest("select")!, id);
-
 describe.each([
   ["New bill", openNew, /^create bill$/i],
   ["a saved draft", openDraft, /save changes/i],
@@ -167,121 +142,44 @@ describe.each([
     expect(line.packSize).toBeUndefined();
   });
 
-  it("the button sets the piece cost, Pcs/case changes it, and the note goes", async () => {
+  it("a cost typed on the scanned line stays, and the question goes", async () => {
     await open();
     await scan("UNIT");
-    press("$3.92");
-    expect(shown()).toEqual(["", "3.9167"]);
-    expect(use()).toBeNull();
-    for (const [pack, cost] of [
-      ["12", "47.0000"],
-      ["24", "94.0000"],
-      ["5", "19.5833"],
-      ["", "3.9167"],
-    ]) {
-      type(boxes()[0], pack);
-      expect(shown()).toEqual([pack, cost]);
-      expect(use()).toBeNull();
-    }
-    await scan("UNIT"); // one more of the same
-    const line = await sent(save);
-    expect(line).toMatchObject({ qty: 2, unitCost: 3.9167 });
-    expect(line.packSize).toBeUndefined();
-  });
-
-  it("pressed at 1 piece after 12, then 1 case: 47.00 for 12", async () => {
-    await open();
-    await scan("UNIT");
-    type(boxes()[0], "12");
-    await tap(/^1 piece(,|$)/);
-    press("$3.92");
-    expect(shown()).toEqual(["1", "3.9167"]);
-    await tap(/^1 case(,|$)/);
-    expect(await sent(save)).toMatchObject({ unitCost: 47, packSize: 12 });
-  });
-
-  it("pressed at 24, then 1 piece, 1 case and 1 piece again", async () => {
-    await open();
-    await scan("UNIT");
-    type(boxes()[0], "24");
-    press("$94.00");
-    await tap(/^1 piece(,|$)/);
-    expect(shown()).toEqual(["1", "3.9167"]);
-    await tap(/^1 case(,|$)/);
-    expect(shown()).toEqual(["24", "94.0000"]);
-    await tap(/^1 piece(,|$)/);
-    expect((await sent(save)).unitCost).toBe(3.9167);
-  });
-
-  it("a cost typed after the press stays, whatever Pcs/case says", async () => {
-    await open();
-    await scan("UNIT");
-    press("$3.92");
     type(boxes()[1], "4.1");
     type(boxes()[0], "24");
     expect(shown()).toEqual(["24", "4.1"]);
-    await tap(/^1 piece(,|$)/);
-    expect(shown()).toEqual(["1", "4.1"]);
-    expect(use()).toBeNull();
+    expect(ask()).toBeNull();
   });
 
-  it.each([
-    ["at once", ""],
-    ["after Pcs/case 24", "24"],
-  ])("another product picked after the press, %s: its own case and cost", async (_n, pack) => {
+  it("Use cases of 12: 47.00 for 12 is sent and the question goes", async () => {
     await open();
     await scan("UNIT");
-    press("$3.92");
-    if (pack) type(boxes()[0], pack);
-    await pickBag();
-    expect(shown()).toEqual(["6", "12.0000"]);
-    type(boxes()[0], "5"); // as on master: a filled cost no one pressed stays
-    expect(shown()).toEqual(["5", "12.0000"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Use cases of 12" }));
+    expect(ask()).toBeNull();
+    expect(await sent(save)).toMatchObject({ unitCost: 47, packSize: 12 });
   });
 
-  it("after the press the next scan counts, and the cost stays", async () => {
-    await open();
-    await scan("UNIT");
-    scanBox().blur();
-    press("$3.92");
-    await waitFor(() => expect(scanBox()).toHaveFocus());
-    await scan("BOX");
-    expect(shown()).toEqual(["12", ""]);
-    expect(screen.getByDisplayValue("3.9167")).toBeVisible();
-  });
-
-  it.each([
-    ["with the cursor in the scan box keeps it there", true],
-    ["with no cursor places none", false],
-  ])("on a touch device a tap %s", async (_n, held) => {
-    const user = userEvent.setup();
-    await open();
-    await scan("UNIT");
-    await act(() => new Promise<void>((done) => setTimeout(done, 80))); // the scan's own refocus
-    act(() => (held ? scanBox().focus() : scanBox().blur()));
-    mockTouch = true;
-    await user.click(screen.getByRole("button", { name: "For the box: use $3.92, Acme Cola" }));
-    await act(() => new Promise<void>((done) => setTimeout(done, 80)));
-    expect(shown()).toEqual(["", "3.9167"]);
-    if (held) expect(scanBox()).toHaveFocus();
-    else expect(scanBox()).not.toHaveFocus();
-    expect(boxes()[1]).not.toHaveFocus();
-  });
-
-  it("Pcs/case 12 is right and says nothing; 24 offers 94.00; cleared offers one piece", async () => {
+  it("Pcs/case 12 says nothing; 1 and 24 ask; 47.00 is kept and sent", async () => {
     await open();
     await scan("UNIT");
     type(boxes()[0], "12");
     expect(shown()).toEqual(["12", "47.0000"]);
-    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(ask()).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /^1 piece(,|$)/ }));
     expect(shown()).toEqual(["1", "47.0000"]);
-    expect(use()).toHaveTextContent("For the box: use $3.92");
+    expect(screen.getByText(NOTE)).toBeVisible();
     type(boxes()[0], "24");
     expect(shown()).toEqual(["24", "47.0000"]);
-    expect(screen.getByText("Is $47.00 for 24 pieces or for a box of 12?")).toBeVisible();
-    press("$94.00");
-    expect(await sent(save)).toMatchObject({ qty: 1, unitCost: 94, packSize: 24 });
+    expect(screen.getByText(note("$47.00", "24 pieces"))).toBeVisible();
+    expect(await sent(save)).toMatchObject({ qty: 1, unitCost: 47, packSize: 24 });
+  });
+
+  it("an average only part wrong is asked about, and kept", async () => {
+    mockProduct = { ...COLA, standardCost: "12.53" };
+    await open();
+    await scan("UNIT");
+    expect(shown()[1]).toBe("12.5300");
+    expect(screen.getByText(note("$12.53"))).toBeVisible();
   });
 
   it("a typed cost, the same 47.00 too, gets no note", async () => {
@@ -296,13 +194,12 @@ describe.each([
     await scan("BOX");
     expect(shown()).toEqual(["12", ""]);
     expect(screen.getByText(ASK)).toBeVisible();
-    expect(use()).toBeNull();
+    expect(ask()).toBeNull();
   });
 
   it.each([
     ["no cost to see", { standardCost: undefined }, ""],
     ["a good cost", { standardCost: "3.9" }, "3.9000"],
-    ["an average only part wrong", { standardCost: "12.53" }, "12.5300"],
     ["no box price", { pricePerUnit: null }, "47.0000"],
     ["no pack size", { unitsPerBox: null }, "47.0000"],
   ])("%s: filled as before, no note", async (_n, more, cost) => {
@@ -310,7 +207,7 @@ describe.each([
     await open();
     await scan("UNIT");
     expect(shown()[1]).toBe(cost);
-    expect(screen.queryByText(/or for a box of/)).toBeNull();
+    expect(ask()).toBeNull();
   });
 
   it("beside a -10.00 line the piece stays 47.00", async () => {
@@ -319,68 +216,29 @@ describe.each([
     fireEvent.click(screen.getByRole("button", { name: /add (line )?item/i }));
     type(boxes()[1], "-10");
     expect(screen.getByText(open === openNew ? "Total: $37.00" : "Total: $77.00")).toBeVisible();
-    expect(use()).toHaveTextContent("For the box: use $3.92");
+    expect(screen.getByText(NOTE)).toBeVisible();
   });
-});
-
-it("New bill: the order picked after the scan changes the offer, never the cost", async () => {
-  await openNew();
-  await scan("UNIT");
-  link("po1");
-  expect(shown()).toEqual(["", "47.0000"]);
-  expect(use()).toHaveTextContent("For the box: use $3.90");
-  type(boxes()[0], "24");
-  expect(use()).toHaveTextContent("For the box: use $93.60");
-  link("");
-  expect(use()).toHaveTextContent("For the box: use $94.00");
-  link("po1");
-  press("$93.60");
-  expect(await sent(/^create bill$/i)).toMatchObject({ unitCost: 93.6, packSize: 24 });
-});
-
-it("New bill: an order linked, changed or taken off after the press leaves the pressed cost", async () => {
-  await openNew();
-  await scan("UNIT");
-  press("$3.92");
-  for (const id of ["po1", "po2", ""]) {
-    link(id);
-    expect(shown()).toEqual(["", "3.9167"]);
-  }
-  type(boxes()[0], "24");
-  expect(shown()).toEqual(["24", "94.0000"]);
-});
-
-it("New bill: pressed with an order, Pcs/case follows the order's piece cost", async () => {
-  await openNew();
-  await scan("UNIT");
-  link("po1");
-  press("$3.90");
-  type(boxes()[0], "24");
-  expect(shown()).toEqual(["24", "93.6000"]);
-  link("");
-  expect(shown()).toEqual(["24", "93.6000"]);
 });
 
 it("a price entered per piece: asks, claims nothing", async () => {
   mockProduct = { ...COLA, standardCost: "3.9", pricePerUnit: "5" };
   await openNew();
   await scan("UNIT");
-  expect(screen.getByText("Is $3.90 for 1 piece or for a box of 12?")).toBeVisible();
+  expect(screen.getByText(note("$3.90"))).toBeVisible();
   expect(shown()).toEqual(["", "3.9000"]);
 });
 
 it.each([
-  ["can be read", { data: ORDER }, "For the box: use $3.90"],
-  ["is refused", { data: undefined, isError: true }, null],
-  ["is still loading", { data: undefined }, null],
-])("a saved draft whose order %s", async (_name, order, label) => {
+  ["can be read", { data: ORDER }],
+  ["is refused", { data: undefined, isError: true }],
+  ["is still loading", { data: undefined }],
+])("a saved draft whose order %s", async (_name, order) => {
   mockDraft = { ...draft, ...onOrder };
   mockOrder = order;
   await openDraft();
   await scan("UNIT");
   expect(shown()).toEqual(["", "47.0000"]);
   expect(screen.getByText(NOTE)).toBeVisible();
-  expect(use()?.textContent ?? null).toBe(label);
 });
 
 it.each([

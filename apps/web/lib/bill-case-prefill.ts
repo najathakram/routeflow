@@ -34,7 +34,7 @@ const suspectBlank = (p: Parameters<typeof caseCostPrefill>[0]) =>
  */
 export function linePrefillFor(
   p: { id: string; name: string } & Parameters<typeof caseCostPrefill>[0],
-  row: { touched?: boolean; productId?: string; boxCost?: number },
+  row: { touched?: boolean },
 ): {
   productId: string;
   description: string;
@@ -43,7 +43,7 @@ export function linePrefillFor(
   suspectCost?: boolean;
 } {
   const patch = { productId: p.id, description: p.name };
-  if (row.touched && !(row.boxCost && row.productId !== p.id)) return patch;
+  if (row.touched) return patch;
   const boxed = caseCostPrefill(p);
   const piece = pieceCost(p);
   return {
@@ -67,25 +67,22 @@ export function toPieces(
     orderCost?: boolean;
     packTapped?: boolean;
     suspectCost?: boolean;
-    boxCost?: number;
   },
   product: Parameters<typeof caseCostPrefill>[0],
 ) {
   const unitCost = row.unitCost ?? "";
   // An average that is really a case cost (the 2x rule) is no piece cost to multiply back.
-  const real = row.boxCost ?? onePiece(product);
-  const keep =
-    row.costTyped || row.orderCost || unitCost === "" || (!row.boxCost && suspectBlank(product));
+  const keep = row.costTyped || row.orderCost || unitCost === "" || suspectBlank(product);
   return {
     packSize: 1,
     packTapped: true,
-    unitCost: keep ? unitCost : real > 0 ? real.toFixed(4) : "",
+    unitCost: keep ? unitCost : pieceCost(product),
     suspectCost: false,
     casesWas: {
       packSize: Math.trunc(Number(row.packSize) || 0),
       packTapped: row.packTapped,
       suspectCost: row.suspectCost,
-      piece: keep || !(real > 0) ? undefined : real,
+      piece: keep ? undefined : onePiece(product),
     },
   };
 }
@@ -186,9 +183,11 @@ export const packToSend = (pack: number, row: { packSize: string }) =>
  */
 export function pickLineUpdate(
   p: { id: string; name: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
-  row: Parameters<typeof linePrefillFor>[1] & {
+  row: {
+    touched?: boolean;
     unitLabel?: string;
     unit?: string;
+    productId?: string;
     unitCost?: string;
     packSize?: number;
   },
@@ -210,7 +209,7 @@ export function pickLineUpdate(
       ...(row.packSize != null ? { packSize: row.packSize } : {}),
     };
   }
-  const patch = linePrefillFor(p, { ...row, touched: row.touched && !row.unitLabel });
+  const patch = linePrefillFor(p, { touched: row.touched && !row.unitLabel });
   const { packSize, ...rest } = patch;
   return {
     ...rest,
@@ -254,28 +253,16 @@ export function scanTarget(
   return { existing, fresh };
 }
 
-/**
- * W-3581: a filled piece cost that may be a whole box's. `piece` is then the cost of one, `use` of the line's pieces: the
- * box's share, or the linked order's if lower or over a cent more; none if the order (null: unreadable) is unclear.
- */
-export function boxCostOnPieces(
-  row: Parameters<typeof toPieces>[0] & { productId: string; unitLabel?: string | null },
+/** W-3581: a filled cost above what one piece sells for may be a whole box's. The line asks; no cost changes. */
+export function boxCostQuestion(
+  row: Parameters<typeof toPieces>[0] & { unitLabel?: string | null },
   p: Parameters<typeof caseCostPrefill>[0],
-  order: ReadonlyArray<{ productId: string; unitCost?: number | string }> | null | undefined,
 ) {
   const box = Math.trunc(Number(p.unitsPerBox));
   const pieces = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
-  if (row.costTyped || row.orderCost || row.unitLabel || pieces === box) return null;
-  if (row.boxCost || !suspectBlank(p) || row.unitCost !== pieceCost(p)) return null;
-  if (Number(row.unitCost) * 2 < Number(p.pricePerUnit)) return null;
-  const offer = (piece: number) => ({ box, pieces, piece, use: costPerSellingUnit(piece, pieces) });
-  const share = offer(onePiece(p) / box);
-  if (order === undefined) return share;
-  const lines = (order ?? []).filter((o) => o.productId === row.productId);
-  const each = lines.length === 1 ? Number(lines[0].unitCost) : 0;
-  if (!(each > 0) || isCaseCostSuspect(each * box, Number(p.pricePerUnit)))
-    return { ...share, use: undefined }; // unclear, or itself a box's cost
-  const agreed = offer(each);
-  if (Math.abs(agreed.use - Number(row.unitCost)) <= 0.01) return null; // the order took the filled cost
-  return agreed.use >= share.use && agreed.use - share.use <= 0.01 ? share : agreed;
+  if (!(box > 1) || pieces === box) return null;
+  if (row.costTyped || row.orderCost || row.unitLabel || row.unitCost !== pieceCost(p)) return null;
+  // To 4 places, as the cost is filled: a right cost equal to the price is not asked about.
+  const sells = Number((Number(p.pricePerUnit ?? 0) / box).toFixed(4));
+  return sells > 0 && Number(row.unitCost) > sells ? { box, pieces } : null;
 }

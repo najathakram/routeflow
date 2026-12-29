@@ -49,7 +49,6 @@ export function BillScanBox({
         <div className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
           <span className="text-xs font-medium text-brand-600 shrink-0">Scan item:</span>
           <input
-            id="vb-scan"
             ref={scanInputRef}
             type="text"
             aria-label="Scan barcode or enter SKU then Enter…"

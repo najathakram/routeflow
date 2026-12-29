@@ -740,8 +740,7 @@ function EditLineItems({
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
                 if (from) return update(i, swapPrefill(product, from, row));
-                const filled = !row.touched || !!row.boxCost;
-                update(i, { ...linePrefillFor(product, row), filled });
+                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
               }}
             />
             {!row.productId && (
@@ -837,10 +836,9 @@ function EditLineItems({
             row={row}
             rows={items}
             orderItems={orderItems}
-            linked={!!orderId}
             products={lineProducts}
             inputId={`vb-edit-pack-${i}`}
-            onUse={(p) => update(i, { ...p, packSize: String(p.packSize ?? row.packSize) })}
+            onUse={(patch) => update(i, { ...patch, packSize: String(patch.packSize) })}
             className="sm:col-span-5"
           />
         </div>

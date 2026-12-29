@@ -43,7 +43,6 @@ export interface ProductComboboxValue {
   suspectCost?: boolean;
   /** The operator typed the cost or Pcs/case. */
   touched?: boolean;
-  boxCost?: number; // set by the box cost note: another product fills its own
 }
 
 /**

@@ -1,10 +1,8 @@
 import { flushSync } from "react-dom";
 import { DEFAULT_PACK_LABEL, billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
 import { usePurchaseOrder } from "@/lib/api/inventory";
-import { boxCostOnPieces, toPieces } from "@/lib/bill-case-prefill";
+import { boxCostQuestion, toPieces } from "@/lib/bill-case-prefill";
 import { fmt } from "@/lib/formatting";
-import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { isTouchFirst } from "@/lib/touch-first";
 
 /** What the case line reads and writes on a bill line. */
 export interface CaseRow {
@@ -24,16 +22,14 @@ export interface CaseRow {
   /** The case line as it stood before "n pieces", for the way back. */
   /** `piece`: the unrounded cost of one, set when the tap converted a filled cost. */
   casesWas?: { packSize: number; packTapped?: boolean; suspectCost?: boolean; piece?: number };
-  boxCost?: number; // the piece cost the box cost note's button set, until one is typed (W-3581)
 }
 
-type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost" | "boxCost"> & {
-  packSize?: number;
+type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost"> & {
+  packSize: number;
   unitCost?: string;
 };
 
-type OrderLine = { productId: string; qtyOrdered: number | string; unitCost?: number | string };
-type OrderItems = ReadonlyArray<OrderLine>;
+type OrderItems = ReadonlyArray<{ productId: string; qtyOrdered: number | string }>;
 
 /** Rows filled from a purchase order carry its price. */
 export const ofOrder = <T,>(rows: T[]) => rows.map((r) => ({ ...r, orderCost: true }));
@@ -65,12 +61,11 @@ export function useOrderItems(id?: string): OrderItems | null | undefined {
  * fills is RouteFlow's; one carried over to another product is left alone.
  */
 export const tappedPackLeaves = <Blank,>(
-  row: Omit<CaseRow, "qty" | "unitCost">,
-  patch: { productId?: string; unitCost?: string; packSize?: number | string; costTyped?: boolean },
+  row: Pick<CaseRow, "productId" | "packTapped" | "costTyped" | "orderCost" | "casesWas">,
+  patch: { productId?: string; unitCost?: string; packSize?: number | string },
   blank: Blank,
 ) => {
   if (patch.productId === undefined) {
-    if (patch.costTyped) return { boxCost: undefined };
     // A cost the tap converted is priced from its piece cost for any Pcs/case, typed or tapped (blank is 1).
     const piece = row.casesWas?.piece;
     if (!("packSize" in patch) || "unitCost" in patch || row.costTyped || !piece) return {};
@@ -84,8 +79,7 @@ export const tappedPackLeaves = <Blank,>(
       : swapped
         ? { costTyped: true, orderCost: false }
         : {}),
-    ...(swapped ? { casesWas: undefined, boxCost: undefined } : {}),
-    ...(swapped && row.boxCost ? { touched: false } : {}), // the next product fills its own cost
+    ...(swapped ? { casesWas: undefined } : {}),
     // A pick that fills Pcs/case is not the tap: "n pieces" comes with it.
     ...("packSize" in patch ? { packTapped: false } : {}),
     ...(swapped && row.packTapped ? { packSize: blank, packTapped: false } : {}),
@@ -129,7 +123,6 @@ function PackLine({
   /** Every line of the bill: lines of one product share what the order allows. */
   rows: ReadonlyArray<CaseRow>;
   orderItems?: OrderItems | null;
-  linked?: boolean; // to an order, also when reading it failed
   /** The lines' products, from the form's one `useProductsByIds` read. */
   products: ReadonlyArray<{
     id: string;
@@ -237,36 +230,16 @@ function PackLine({
 
 type HintProps = Parameters<typeof PackLine>[0];
 
-/** A filled piece cost that may be a whole box's: asks, and a press sets the piece cost Pcs/case follows (W-3581). */
-function BoxCostNote({ row, products, orderItems, linked, onUse, className }: HintProps) {
+/** A filled cost that may be a whole box's: asks, changes nothing (W-3581). */
+function BoxCostNote({ row, products, className }: HintProps) {
   const product = products.find((p) => p.id === row.productId);
-  const note = product && boxCostOnPieces(row, product, linked ? (orderItems ?? null) : orderItems);
+  const note = product && boxCostQuestion(row, product);
   if (!note) return null;
-  const { box, pieces, use, piece } = note;
-  const button = use && `For the box: use ${fmt(use)}`;
+  const pieces = count(note.pieces, "piece");
   return (
-    <div className={`flex flex-wrap items-center gap-2 text-xs text-navy/70 ${className ?? ""}`}>
-      <p role="status" className="min-w-0 break-words">
-        {`Is ${fmt(+row.unitCost)} for ${count(pieces, "piece")} or for a box of ${box}?`}
-      </p>
-      {use && (
-        <button
-          type="button"
-          aria-label={product.name && `${button}, ${product.name}`}
-          onMouseDown={(e) => e.preventDefault()} // a tap keeps the cursor in the scan box
-          onClick={() => {
-            const casesWas = { packSize: pieces, ...row.casesWas, piece };
-            onUse({ unitCost: use.toFixed(4), casesWas, boxCost: piece });
-            // The next scan counts. On a phone the keyboard would open.
-            const current = document.getElementById("vb-scan") as HTMLInputElement | null;
-            if (!isTouchFirst()) scheduleScannerRefocus({ current }, 0, { preventScroll: true });
-          }}
-          className="min-h-9 rounded border border-brand-500 bg-white px-3 py-1.5 font-medium text-brand-600 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
-        >
-          {button}
-        </button>
-      )}
-    </div>
+    <p role="status" className={`min-w-0 break-words text-xs text-navy/70 ${className ?? ""}`}>
+      {`Check the bill: is ${fmt(+row.unitCost)} for ${pieces} or for a box of ${note.box}? This line needs the cost for ${pieces}.`}
+    </p>
   );
 }
 

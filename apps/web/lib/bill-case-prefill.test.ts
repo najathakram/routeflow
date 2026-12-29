@@ -1,6 +1,6 @@
 import { readFileSync } from "fs";
 import {
-  boxCostOnPieces,
+  boxCostQuestion,
   caseCostPrefill,
   linePrefillFor,
   pickLineUpdate,
@@ -160,54 +160,35 @@ describe("swapPrefill (W-3265: an exact code takes over from the name pick)", ()
   });
 });
 
-describe("boxCostOnPieces (W-3581)", () => {
-  // 12 a box at 48.00; the saved cost, 47.00, is a whole box's.
-  const p = { averageCost: "47", unitsPerBox: 12, pricePerUnit: "48" };
-  const row = (packSize?: number | string) => ({ productId: "p12", unitCost: "47.0000", packSize });
-  const order = (...costs: Array<number | string | undefined>) =>
-    costs.map((unitCost) => ({ productId: "p12", unitCost }));
+describe("boxCostQuestion (W-3581)", () => {
+  // 12 a box at 48.00: a piece sells for 4.00.
+  const ask = (cost: string, more: object = {}, product: object = {}) =>
+    boxCostQuestion(
+      { unitCost: Number(cost).toFixed(4), ...more },
+      { averageCost: cost, unitsPerBox: 12, pricePerUnit: "48", ...product },
+    );
 
-  it.each([
-    ["one piece", undefined, undefined, 3.9167],
-    ["24", 24, undefined, 94],
-    ["an order at 3.90", 1, order("3.9"), 3.9],
-    ["an order at 3.90, 24", 24, order(3.9), 93.6],
-    ["an order at 3.91, under the share", 1, order(3.91), 3.91],
-    ["an order at 3.92, within its cent", 1, order(3.92), 3.9167],
-    ["an order at 3.9167, 24", 24, order(3.9167), 94],
-    ["an order that lists it twice", 1, order(3.9, 3.9), undefined],
-    ["an order without it", 1, [], undefined],
-    ["an order without its cost", 1, order(undefined), undefined],
-    ["an order at 0", 1, order(0), undefined],
-    ["an order at the box cost", 24, order(47), undefined],
-    ["an order that can't be read", 1, null, undefined],
-  ])("%s", (_name, pack, linked, use) => {
-    const note = boxCostOnPieces(row(pack), p, linked);
-    expect(note).toMatchObject({ box: 12, pieces: pack ?? 1 });
-    expect(note?.use && Number(note.use.toFixed(4))).toBe(use);
+  it.each(["47", "4.01", "8.01", "12.53", "20", "23.99"])("asks about %s", (cost) => {
+    expect(ask(cost)).toEqual({ box: 12, pieces: 1 });
   });
-
-  it.each([
-    ["the box itself", row("12"), undefined],
-    ["an order that took 47.00 for 24", row(24), order(1.9583)],
-    ["a typed cost", { ...row(), costTyped: true }, undefined],
-    ["an order's line", { ...row(), orderCost: true }, undefined],
-    ["a line with its own unit", { ...row(), unitLabel: "lot" }, undefined],
-    ["another figure", { ...row(), unitCost: "40.0000" }, undefined],
-    ["a cost the button set", { ...row(), boxCost: 4.7 }, undefined],
-  ])("nothing for %s", (_name, line, linked) => {
-    expect(boxCostOnPieces(line, p, linked)).toBeNull();
+  it("asks at 24 pieces, at a 5.00 price and about a box of 2", () => {
+    expect(ask("47", { packSize: 24 })).toEqual({ box: 12, pieces: 24 });
+    expect(ask("3.9", {}, { pricePerUnit: "5" })).toEqual({ box: 12, pieces: 1 });
+    expect(ask("47", {}, { unitsPerBox: 2 })).toEqual({ box: 2, pieces: 1 });
   });
-
   it.each([
-    ["12.53 beside a 48.00 box", "12.53", "48", null],
-    ["just under half the box price", "23.99", "48", null],
-    ["half the box price", "24", "48", 2],
-    ["a price entered per piece", "3.9", "5", 0.325],
-  ])("%s", (_name, averageCost, pricePerUnit, use) => {
-    const line = { ...row(), unitCost: Number(averageCost).toFixed(4) };
-    const note = boxCostOnPieces(line, { averageCost, unitsPerBox: 12, pricePerUnit }, undefined);
-    expect(note?.use ?? null).toEqual(use === null ? null : expect.closeTo(use, 6));
+    ["the box itself", "47", { packSize: "12" }, {}],
+    ["what a piece sells for", "4", {}, {}],
+    ["a good cost", "3.9", {}, {}],
+    ["a right cost equal to the price, to 4 places", "3.9167", {}, { pricePerUnit: "47" }],
+    ["no price", "47", {}, { pricePerUnit: null }],
+    ["no pack size", "47", {}, { unitsPerBox: null }],
+    ["a typed cost", "47", { costTyped: true }, {}],
+    ["an order's line", "47", { orderCost: true }, {}],
+    ["a line with its own unit", "47", { unitLabel: "lot" }, {}],
+    ["another figure", "47", { unitCost: "40.0000" }, {}],
+  ])("quiet: %s", (_name, cost, row, product) => {
+    expect(ask(cost, row, product)).toBeNull();
   });
 });
 
