@@ -58,7 +58,8 @@ export function ProductTotals({
       </ul>
       {rows.some((r) => r.unclear && r.headline === formatLineWord(r.lines)) && (
         <p className="py-1 text-xs text-navy/70">
-          Where a product shows lines, its quantities can&apos;t be added up safely.
+          Where a product shows lines, its quantities can&apos;t be added up safely. Count them from
+          the lines above.
         </p>
       )}
       {adding && (

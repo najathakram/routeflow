@@ -14,7 +14,7 @@ const COUNT_OR_PRICE = /^\$|^\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?$/;
 const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t|k)s?$/;
 /** Words that make another model or size of a product, wherever the name has them ("X", "Pro", "China", "Large"). */
 const VERSION =
-  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|x+[sl]|sm(?:all)?|med(?:ium)?|lg|large)$/u;
+  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|extra|x+(?:[sl]|small|large)?|sml?|small|med(?:ium)?|lr?g|large)$/u;
 
 /** "Strawberry Z-Pop": a plain word, then one letter joined to a longer word. S, M, L and X are sizes or models. */
 const JOINED_LETTER = /(?<![\p{L}\p{N}]|\p{N}\s*)(\p{L}{2,})\s+(?![smlx]-)(\p{L})-(?=\p{L}{2})/giu;
@@ -27,7 +27,7 @@ const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g
 const wordsOf = (text: string): string[] =>
   text
     .toLowerCase()
-    .replace(/(?<![\p{L}\p{N}])[−–—](?=\.?\d)/gu, "-")
+    .replace(/[−–—]/g, "-")
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, "$10.")
     .replace(
       /(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t)s?\b)/g,
@@ -36,7 +36,7 @@ const wordsOf = (text: string): string[] =>
     .replace(/-(?=\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?\b)/g, " ") // a dash, not a minus
     .replace(/(\d(?:ct|pk|pc|gm|lb))s\b/g, "$1")
     .match(
-      /(?:\$|(?<![\p{L}\p{N}])-(?=\d))?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu,
+      /(?:\$|(?<![\p{L}\p{N}])-(?=\d)|(?<=\p{L})-(?=\d+\.\d))?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu,
     ) ?? [];
 
 const plainWords = (words: string[]): string[] =>

@@ -58,7 +58,8 @@ describe("Total by product on a sent invoice", () => {
   });
 
   it("a row with no total says why under the list; a Qty row needs no reason", async () => {
-    const WHY = "Where a product shows lines, its quantities can't be added up safely.";
+    const WHY =
+      "Where a product shows lines, its quantities can't be added up safely. Count them from the lines above.";
     const sold = (id: string, qty: number, unitsPerBox: number) => {
       const l = line(id, id, qty);
       return { ...l, unitsPerBox, product: { ...l.product, unitsPerBox: 5 } };
