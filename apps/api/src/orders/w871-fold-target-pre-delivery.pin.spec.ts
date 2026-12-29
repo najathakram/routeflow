@@ -58,11 +58,18 @@ describe("W-871 pin: the merge folds only target pre-delivery orders", () => {
     expect(text).toMatch(new RegExp(`updateOrderItems\\(\\s*${name}\\.id,`));
   });
 
-  it("findActiveOrder's search reads DRAFT and PENDING orders only", async () => {
-    const findFirst = jest.fn().mockResolvedValue(null);
-    await findActiveOrderImpl({ forTenant: () => ({ order: { findFirst } }) } as any, "cust-1");
-    expect(findFirst.mock.calls[0][0].where.status).toEqual({
-      in: [OrderStatus.DRAFT, OrderStatus.PENDING],
-    });
-  });
+  it.each([undefined, "2027-01-04"])(
+    "findActiveOrder's search reads DRAFT and PENDING orders only (day: %s)",
+    async (day) => {
+      const findFirst = jest.fn().mockResolvedValue(null);
+      const findMany = jest.fn().mockResolvedValue([]);
+      const db = { order: { findFirst, findMany } };
+      const prisma = { getTenantId: () => null, forTenant: () => db }; // no tenant: UTC
+      await findActiveOrderImpl(prisma as any, "cust-1", { day });
+      const asked = [...findFirst.mock.calls, ...findMany.mock.calls];
+      expect(asked.length).toBeGreaterThan(0);
+      for (const [{ where }] of asked)
+        expect(where.status).toEqual({ in: [OrderStatus.DRAFT, OrderStatus.PENDING] });
+    },
+  );
 });

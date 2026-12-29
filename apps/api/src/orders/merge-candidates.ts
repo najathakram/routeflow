@@ -193,7 +193,8 @@ export async function findActiveOrderImpl(
       waiting.find((o) => dayOf(o, today) === day) ??
       (opts.orOtherDay ? waiting.find((o) => !o.routeRun) : undefined)
     )?.id;
-    if (!id) return null;
+    // a day gone by can't become its own order: without a match the newest one is the target, as without a day
+    if (!id && calendarDateFromIso(wanted) >= today) return null;
   }
   return prisma.forTenant().order.findFirst({
     where: { ...where, ...(id ? { id } : {}) },
@@ -217,8 +218,11 @@ export async function assertNoBackdatedMerge(
   orders: { findActiveOrder(customerId: string, opts: MergeSearchOpts): Promise<unknown> },
   customerId: string,
   mergeAs: MergeAs,
+  day?: string,
 ): Promise<void> {
-  if (await orders.findActiveOrder(customerId, { forMerge: true, mergeAs })) {
+  // the search staff's window asks: refused only where that question was there to answer (W-3578)
+  const search = { forMerge: true, mergeAs, day, orOtherDay: true };
+  if (await orders.findActiveOrder(customerId, search)) {
     throw new BadRequestException(
       "This customer has an open order. Enter a backdated order as a separate order.",
     );

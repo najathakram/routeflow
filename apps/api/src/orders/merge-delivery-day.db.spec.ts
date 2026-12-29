@@ -118,10 +118,10 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
       ),
     );
   /** Staff's new order: 3 pieces for `day`; without a choice the server asks (409). */
-  const staff = (day?: string, mergeChoice?: "merge", key?: string) =>
+  const staff = (day?: string, mergeChoice?: "merge" | "separate", key?: string, more = {}) =>
     as<any>(() =>
       staffDoor.create(
-        { customerId, items: items(), requestedDeliveryDate: day, mergeChoice },
+        { customerId, items: items(), requestedDeliveryDate: day, mergeChoice, ...more },
         operator,
         key,
       ),
@@ -391,6 +391,19 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     });
   });
 
+  it.each([
+    ["the buyer's cart", () => cart(MONDAY)],
+    ["staff's Merge", () => staff(MONDAY, "merge")],
+  ])(
+    "Tuesday, Monday's order rides on today's route: %s still for Monday joins it",
+    async (_name, press) => {
+      await onRoute(await fridayWaits(MONDAY), "2027-01-05");
+      at("2027-01-05T18:00:00.000Z");
+      await press();
+      expect((await book()).map(([day, qty]) => [day, qty])).toEqual([[MONDAY, AUTO + CART]]);
+    },
+  );
+
   describe("staff's new order", () => {
     const joined = (day: string) => [[day, AUTO + CART]];
     const days = async () => (await book()).map(([day, qty]) => [day, qty]);
@@ -457,6 +470,31 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
         [FRIDAY, AUTO + CART],
         [MONDAY, CART],
       ]);
+    });
+
+    it.each([
+      ["plain", {}, 0, 30],
+      ["with a discount", { discountAmount: 5 }, 0, 25],
+      ["the waiting order has a discount", {}, 5, 30],
+    ])("on Friday's route, a backdated order for Monday, %s: saved apart", async (...row) => {
+      const [, more, discountAmount, total] = row;
+      const id = await fridayWaits();
+      await raw.order.update({ where: { id }, data: { discountAmount } });
+      await onRoute(id, FRIDAY);
+      await staff(MONDAY, undefined, undefined, { orderDate: "2026-12-31", ...more });
+      expect(await book()).toEqual([
+        [FRIDAY, AUTO, 60],
+        [MONDAY, CART, total],
+      ]);
+    });
+
+    it("not on a route, a backdated order for Monday: asked first, then saved apart (guard)", async () => {
+      await fridayWaits();
+      const more = { orderDate: "2026-12-31" };
+      const asked = await refusal(staff(MONDAY, undefined, undefined, more));
+      expect(asked.code).toBe("MERGE_CHOICE_REQUIRED");
+      await staff(MONDAY, "separate", undefined, more);
+      expect(await book()).toEqual(APART);
     });
   });
 });
