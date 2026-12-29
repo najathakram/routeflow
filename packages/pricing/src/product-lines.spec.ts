@@ -151,8 +151,8 @@ describe("findProductLines", () => {
     expect(
       offers(priced(gummy("Mint Large", "Lime Large", "Kiwi Large", "Mint XL", "Lime XL"))),
     ).toEqual([
-      "Acme Gummy 500MG LARGE [tick] Kiwi Large · Lime Large · Mint Large",
-      "Acme Gummy 500MG XL [two: ] Lime XL · Mint XL",
+      "Acme Gummy 500MG LARGE [turn: ] Kiwi Large · Lime Large · Mint Large",
+      "Acme Gummy 500MG XL [turn: ; two: ] Lime XL · Mint XL",
     ]);
   });
 
@@ -164,8 +164,8 @@ describe("findProductLines", () => {
     expect(
       offers(priced(gummy("Mint Larges", "Lime Larges", "Mint Mediums", "Lime Mediums"))),
     ).toEqual([
-      "Acme Gummy 500MG LARGES [two: ] Lime Larges · Mint Larges",
-      "Acme Gummy 500MG MEDIUMS [two: ] Lime Mediums · Mint Mediums",
+      "Acme Gummy 500MG LARGES [turn: ; two: ] Lime Larges · Mint Larges",
+      "Acme Gummy 500MG MEDIUMS [turn: ; two: ] Lime Mediums · Mint Mediums",
     ]);
   });
 
@@ -295,7 +295,7 @@ describe("findProductLines", () => {
     const names = ["Mint Ice", "Lime Ice", "Kiwi Ice", "Zero Nicotine Mint", "Zero Nicotine Lime"];
     expect(offers(priced(names.map((f) => `Nimbus 5000 - ${f}`)))).toEqual([
       "Nimbus 5000 [tick] Kiwi Ice · Lime Ice · Mint Ice",
-      "Nimbus 5000 ZERO NICOTINE [two: ] Zero Nicotine Lime · Zero Nicotine Mint",
+      "Nimbus 5000 ZERO NICOTINE [turn: ; two: ] Zero Nicotine Lime · Zero Nicotine Mint",
     ]);
     // without a dash the flavor may be a measure, so a person looks first
     expect(offers(priced(names.map((f) => `Nimbus 5000 ${f}`)))[0]).toBe(
@@ -327,72 +327,54 @@ describe("findProductLines", () => {
     }
   });
 
-  it("gives no tick when the title leaves out a word that turns another", () => {
-    const at = (...flavors: string[]) => flavors.map((f) => `Nimbus 5000 - ${f}`);
-    const normal = at("Mint Nicotine", "Lime Nicotine", "Kiwi Nicotine");
-    const odd = "Nicotine and Tobacco Free Plum";
-    expect(offers(priced([...normal, ...at(odd)]))[0]).toContain("NICOTINE [turn: ]");
-    expect(offers(priced([...normal, ...at(odd)]), [line("Mine", normal)])).toEqual([
-      `Mine [turn: ${odd}] known ${odd}`,
-    ]);
-    const all = ["Mint", "Lime", "Kiwi"].map((f) => `Tobacco Free Nicotine ${f}`);
-    expect(offers(priced(at(...all)))[0]).toContain("Nimbus 5000 NICOTINE [turn: ]");
-  });
-
   it.each([
-    "Reduced Nicotine *",
-    "REDUCED NICOTINE *",
-    "Never Nicotine *",
-    "Sin Nicotine *",
-    "Minus Nicotine *",
-    "Lower Nicotine *",
-    "Sin Nicotine * Zero Battery",
-    "* Battery Excluded",
-    "* Charger Sold Separately",
-    "* Nicotine",
-    "* Kit",
-  ])("a claim in the title gives no tick when nobody knows the word beside it: %s", (flavor) => {
+    ["Zero Nicotine *", "ZERO NICOTINE"],
+    ["ZERO NICOTINE *", "ZERO NICOTINE"],
+    ["* Nicotine Free", "NICOTINE FREE"],
+    ["* Nicotine Free Base", "NICOTINE FREE"],
+    ["* Nicotine", "NICOTINE"],
+    ["* 0-Nicotine", "0-NICOTINE"],
+    ["Never Zero Nicotine *", "ZERO NICOTINE"],
+    ["Reduced Nicotine *", "NICOTINE"],
+    ["Nicotine and Tobacco Free *", "NICOTINE"],
+    ["* Without Battery", "WITHOUT BATTERY"],
+    ["* Battery Excluded", "BATTERY"],
+    ["* Batteries Excluded", "BATTERIES"],
+    ["* Charger Sold Separately", "CHARGER"],
+    ["* Kit", "KIT"],
+    ["* Jar Excluded", "JAR"],
+    ["* Box Damaged", "BOX"],
+    ["* Large", "LARGE"],
+  ])("a word of the flavor in the title gives no tick: %s", (flavor, title) => {
     for (const start of ["Nimbus 5000 - ", "Nimbus 5000 "]) {
-      const all = ["Mint", "Lime", "Kiwi"].map((f) => start + flavor.replace("*", f));
-      expect(offers(priced(all))[0]).toContain("turn: ]");
-      const odd = `${start}Reduced Nicotine Plum`;
-      const normal = ["Mint", "Lime", "Kiwi"].map((f) => `${start}${f} Nicotine`);
-      expect(ticked([...normal, odd])).toEqual([]);
-      expect(ticked([...normal, odd], [line("Mine", normal)])).toEqual([]);
+      const all = ["Mint", "Lime", "Kiwi", "Plum"].map((f) => start + flavor.replace("*", f));
+      const [found] = findProductLines(priced(all), []);
+      expect(found.name).toBe(`Nimbus 5000 ${title}`);
+      expect(found.doubts).toContainEqual({ why: "turn", odd: [] });
+      const [plum] = findProductLines(priced(all), [line("Mine", all.slice(0, 3))]);
+      expect(plum.doubts).toContainEqual({ why: "turn", odd: [flavor.replace("*", "Plum")] });
     }
   });
 
-  it.each(["Zero Nicotine *", "* Nicotine Free", "* 0mg Nicotine", "* Without Battery"])(
-    "a claim keeps its tick with a word it knows beside it: %s",
-    (flavor) => {
-      const all = ["Mint", "Lime", "Kiwi"].map((f) => `Nimbus 5000 - ${flavor.replace("*", f)}`);
-      expect(ticked(all)).toHaveLength(1);
-    },
-  );
-
-  it("a ticked title has its words in the order of every product, and each word that turns one", () => {
+  it("a title has its words in the order of every product, a ticked one none from a flavor", () => {
     let seed = 7;
     const pick = (from: string[]) => from[(seed = (seed * 48271) % 2147483647) % from.length];
-    const turns = ["zero", "no", "non", "low", "less", "without", "free"];
-    let tried = 0;
-    for (let set = 0; set < 8000; set++) {
-      const words = [1, 2, 3, 4].map(() =>
-        pick([...turns, "nicotine", "kit", "ice", "5ct", "case"]),
-      );
+    const from = ["zero", "no", "low", "less", "free", "nicotine", "kit", "ice", "5ct", "case"];
+    let ticks = 0;
+    for (let set = 0; set < 2000; set++) {
+      const words = [1, 2, 3, 4].map(() => pick(from));
       const names = ["Mint", "Lime", "Kiwi"].map((f) => `Nimbus 5000 - ${f} ${words.join(" ")}`);
-      const isWord = (w: string) => !/\d/.test(w);
-      for (const l of findProductLines(priced(names), []).filter((f) => !f.doubts.length)) {
-        const title = l.name.toLowerCase().split(" ").filter(isWord);
-        const read = words.filter((w) => isWord(w) && title.includes(w));
-        expect([names[0], ["nimbus", ...read]]).toEqual([names[0], title]);
-        expect([names[0], words.filter((w) => turns.includes(w) && !title.includes(w))]).toEqual([
-          names[0],
-          [],
-        ]);
-        tried++;
-      }
+      const [found] = findProductLines(priced(names), []);
+      const title = found.name.toLowerCase().split(" ").slice(2);
+      const said = title.filter((w) => w !== "5ct");
+      let at = 0;
+      const isInOrder = said.every((w) => (at = words.indexOf(w, at) + 1) > 0);
+      expect([names[0], isInOrder]).toEqual([names[0], true]);
+      if (found.doubts.length) continue;
+      expect([names[0], said]).toEqual([names[0], []]);
+      ticks++;
     }
-    expect(tried).toBeGreaterThan(500);
+    expect(ticks).toBeGreaterThan(100);
   });
 
   it.each([
@@ -404,7 +386,10 @@ describe("findProductLines", () => {
     const before = flavors.map((f) => put(`Acme Wave 2 Case - ${f}`));
     const found = findProductLines([...priced(after, 100), ...priced(before, 190)], []);
     expect(found.map((l) => l.name)).toEqual([put("Acme Wave 2") + " CASE"]);
-    expect(found[0].doubts).toEqual([{ why: "price", odd: before }]);
+    expect(found[0].doubts).toEqual([
+      { why: "price", odd: before },
+      { why: "turn", odd: [] }, // CASE comes out of "Mint Case"
+    ]);
     expect(found[0].products).toHaveLength(6);
   });
 

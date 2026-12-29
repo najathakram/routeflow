@@ -105,11 +105,9 @@ const NUMBER_AND_UNIT = new RegExp(`(\\d)[\\s-]*(${UNITS})(?:e?s)?(?![\\p{L}\\p{
 const NUMBER_AND_WORD = /(?<![\p{L}\p{N}])\d[\d.,/]*(?:[\s(]+|-)(\p{L}+)/gu;
 /** Sizes, models and kinds of goods: each makes a line of its own. */
 const KEEPS_APART =
-  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
+  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|batteries|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
 /** Words that turn the meaning of the next word, or of the last one: "Zero Nicotine", "Nicotine-Free". */
 const TURNS = /^(?:zero|non?|none|not|without|low|less|free|0(?:\.0+)?(?:%|mg)?)$/;
-/** The kept words that are a claim in a line's name: any word beside one may turn it ("Reduced Nicotine"). */
-const CLAIMS = /^(?:nixodine|nicotine|kit|pod|battery|device|refill|cartridge|charger)s?$/;
 const PACK_COUNT = /^\d+(?:ct|cnt|count|pk|pack|pc|piece|case|box)$/;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 
@@ -156,19 +154,13 @@ function splitName(raw: string) {
     .split(" ")
     .flatMap((w) => (hasNumber(w) || UNIT.test(w) ? w : wordsOf(w)));
   const isKept = (w = "") => !hasNumber(w) && (UNIT.test(w) || KEEPS_APART.test(w));
-  const turnsNext = (w = "") => TURNS.test(w) && w !== "free";
-  const turnsLast = (w = "") => /^(?:free|less)$/.test(w);
   const isTurn = (w: string, i: number) =>
-    (turnsNext(w) && isKept(all[i + 1])) || (turnsLast(w) && isKept(all[i - 1]));
+    TURNS.test(w) &&
+    ((w !== "free" && isKept(all[i + 1])) || (/free|less/.test(w) && isKept(all[i - 1])));
   // the words first, right behind the beginning: "Nimbus 5000 0 Nicotine Mint 5ct" is cut after the 0
   const isWord = (w: string, i: number) => isTurn(w, i) || isKept(w);
   const more = [...all.filter(isWord), ...all.filter((w, i) => hasNumber(w) && !isWord(w, i))];
-  const isTurned = all.some((w, i) =>
-    CLAIMS.test(w)
-      ? !turnsNext(all[i - 1] ?? words.at(-1)) && !turnsLast(all[i + 1])
-      : TURNS.test(w) && !hasNumber(w) && !isTurn(w, i),
-  );
-  return { key: textOf([start, ...more].join(" ")), name, start, more, flavor, isTurned };
+  return { key: textOf([start, ...more].join(" ")), name, start, more, flavor };
 }
 
 const wordsAfterNumbers = (name: string): string =>
@@ -224,7 +216,10 @@ export function findProductLines<
         return fresh.filter(({ p }) => of(p) !== usual).map((f) => f.text);
       };
       const words = oddBy((p) => wordsAfterNumbers(p.name));
-      const turned = fresh.filter((m) => m.isTurned).map((m) => m.text);
+      // a word of a flavor in the title may mean the opposite there ("Reduced Nicotine", "Jar Excluded")
+      const saysWord = ({ more }: Member) =>
+        wordsOf(more.join(" ").replace(/\/\p{L}+/gu, "")).some((w) => !hasNumber(w)); // "15/Box" is a count
+      const claimed = fresh.filter(saysWord).map((m) => m.text);
       const isMost = (odd: string[]) => odd.length * 2 >= all.length; // naming most of the line says nothing
       const doubts: ProductLineDoubt[] = [
         { why: "price", odd: oddBy((p) => Number(p.pricePerUnit ?? 1)) } as const,
@@ -232,7 +227,7 @@ export function findProductLines<
         { why: "word", odd: isMost(words) ? [] : words } as const,
       ].filter((d) => d.odd.length);
       if (isMost(words)) doubts.push({ why: "words", odd: [] });
-      if (turned.length) doubts.push({ why: "turn", odd: isMost(turned) ? [] : turned });
+      if (claimed.length) doubts.push({ why: "turn", odd: isMost(claimed) ? [] : claimed });
       if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
       else if (
         !known &&

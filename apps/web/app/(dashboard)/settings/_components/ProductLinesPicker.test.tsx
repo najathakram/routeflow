@@ -151,16 +151,17 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(list("Apple · Berry · Kiwi")).toBeVisible();
   });
 
-  it("the title says Zero Nicotine, and a title that can't gives no tick", async () => {
+  it("a word of the flavor in the title gives no tick: a person reads the name first", async () => {
     const flavors = ["Mint", "Lime", "Kiwi"];
-    mockProducts = ["Zero Nicotine", "Reduced Nicotine"].flatMap((kind) =>
+    mockProducts = ["Zero Nicotine", "Reduced Nicotine", "Jar Excluded"].flatMap((kind) =>
       flavors.map((f) => product(`Nimbus 5000 ${kind} ${f}`)),
     );
     await find();
-    const zero = { name: "Nimbus 5000 ZERO NICOTINE 3 products" };
-    expect(await screen.findByRole("checkbox", zero)).toBeChecked();
-    const why = "Check that the line's name leaves out no word like reduced or free.";
-    expect(box(`Nimbus 5000 NICOTINE 3 products. ${why}`)).not.toBeChecked();
+    const why = "Check the line's name: a word like reduced or free may be missing.";
+    for (const title of ["ZERO NICOTINE", "NICOTINE", "JAR"])
+      expect(
+        await screen.findByRole("checkbox", { name: `Nimbus 5000 ${title} 3 products. ${why}` }),
+      ).not.toBeChecked();
   });
 
   it("no tick without a size, or with only two products", async () => {
