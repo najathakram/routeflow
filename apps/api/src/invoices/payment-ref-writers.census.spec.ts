@@ -104,6 +104,17 @@ const WRITERS: Record<
       { kind: "CAPACITY", why: "min(the rise, remainingCapacity), under the invoice lock." },
     ],
   },
+  "returns/cash-on-older-invoice.ts": {
+    creates: 1,
+    kind: "SYSTEM_METHOD",
+    why: "W-3361: the older invoice pays the one that bills paid-out credit; ADVANCE with a server AP- reference, as the staff apply writes.",
+    capacity: [
+      {
+        kind: "CAPACITY",
+        why: "the shares add up to the invoice written in the same transaction.",
+      },
+    ],
+  },
   "customers/customers.service.ts": {
     creates: 1,
     kind: "SYSTEM_METHOD",
@@ -360,6 +371,10 @@ const ADVANCE_WRITERS: Record<string, { creates: number; why: string }> = {
   "invoices/excess-to-credit.ts": {
     creates: 1,
     why: "W-1900: an order cut's excess of a PAID row, kept as one sourced advance (moveInvoiceExcessToCreditInTx, through the one create door; the row keeps its own reference).",
+  },
+  "returns/cash-on-older-invoice.ts": {
+    creates: 1,
+    why: "W-3361: a part of the older invoice's PAID row, kept as one sourced advance and used at once; the undo's claim of the return stops a second run.",
   },
   "legacy-import/post/opening-poster.ts": {
     creates: 1,
