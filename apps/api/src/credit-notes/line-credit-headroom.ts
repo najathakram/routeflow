@@ -730,8 +730,10 @@ export async function loadLineCredits(
     if (fresh.length > 0 && (await isSoleInvoice())) returns.push(...fresh);
   }
   const base = credited;
-  const replayed = returnedOf(returns);
-  if (returns.length > 0) credited = replayReturnedQty(lines, credited, replayed);
+  // W-3361: a memo on this invoice can be for goods of the order's other invoices too: with 2+ only the pool counts it
+  const pooled = returns.length > 0 && orderId && (await countCreditableInvoices(db, orderId)) > 1;
+  const replayed = pooled ? [] : returnedOf(returns);
+  if (replayed.length > 0) credited = replayReturnedQty(lines, credited, replayed);
 
   // SA-727 (M4): external refunds of STANDARD returns, attributed to this invoice only when it is its order's SOLE
   // creditable invoice (with 2+ the order pool carries them: a return is not tied to one of several invoices).

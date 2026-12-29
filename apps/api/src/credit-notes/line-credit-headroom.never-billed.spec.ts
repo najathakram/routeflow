@@ -52,7 +52,9 @@ describe("B1458 the headroom replay counts a refunded return's billed part only 
     const d = db({ legacy: [{ items: [MIXED_TRUCK_RETURN] }], external: [] });
     await loadLineCredits(d, "inv", [LINE]);
     for (const [args] of d.return.findMany.mock.calls) {
-      const items = (args as any).select?.items?.select;
+      const { select } = args as any;
+      if (!select.items && select.creditNoteId) continue; // ids only (`typedMemoOn`), nothing is replayed from it
+      const items = select.items?.select;
       expect(items).toMatchObject({ qty: true, neverBilledQty: true });
     }
   });

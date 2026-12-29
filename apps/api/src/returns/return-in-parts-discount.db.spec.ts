@@ -334,7 +334,7 @@ async function buildHarness() {
     return Math.round(amounts.reduce((t, a) => t + Number(a) * 100, 0)) / 100;
   }
   /** "Record return": the goods taken back for a refund, not refunded yet. */
-  const capture = (s: Seed, step: Step, more = {}) =>
+  const capture = (s: Seed, step: Step, more = {}, resolution = "REFUND") =>
     inTenant(s, () =>
       inline.capture(
         {
@@ -348,7 +348,7 @@ async function buildHarness() {
             ...more,
           })),
           returnKey: randomUUID(),
-          resolution: "REFUND",
+          resolution,
         } as any,
         { ...actor(s), ...("creditUnitPrice" in more && { role: "TENANT_ADMIN" }) },
       ),
@@ -820,6 +820,25 @@ describeDb(
             got.push(total);
           }
         expect(sum(got)).toBe(65.82);
+      });
+
+      it("one memo over two invoices, then the rest by \"Record return\": the memo's own invoice isn't used up", async () => {
+        const s = await h.seed(h.byCategory);
+        const some: Step = [
+          ["A", 7],
+          ["B", 3],
+        ];
+        const first = await h.back(s, some);
+        const got = [first.amount];
+        for (const step of [[["B", 2]], [["A", 3]], [["C", 2]]] as Step[]) {
+          const { total } = await h.quoteInline(s, step);
+          const { id } = await h.capture(s, step, {}, "STORE_CREDIT");
+          expect(await h.given(id)).toBe(total);
+          got.push(total);
+        }
+        expect(sum(got)).toBe(65.82);
+        const more = h.capture(s, [["B", 1]], {}, "STORE_CREDIT");
+        await expect(more).rejects.toBeDefined();
       });
 
       it('"Record return" of goods of two invoices with 12.00 cash left: 12.00 in cash, the rest as credit', async () => {
