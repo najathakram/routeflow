@@ -127,7 +127,7 @@ import { CounterCameraStrip, useCameraScanEngine } from "./CounterCameraStrip";
 import { scrollPageToTop } from "@/lib/scroll-top";
 import { useCounterLiveCart } from "./useCounterLiveCart";
 import { liveCartKey } from "@/lib/counter-live-cart-keys";
-import { PlaceTotals } from "@/components/ProductTotals";
+import { CounterTotals } from "@/components/ProductTotals";
 import { addScannedProduct, stepLine, type SaleLine, type StepUnit } from "./counter-sale-scan";
 import { COUNTER_LICENSE_NOTE, CounterLineRow } from "./CounterLineRow";
 import type { CounterPriceEdit } from "./CounterLinePriceEdit";
@@ -2160,7 +2160,7 @@ export function CounterSaleScreen() {
             ) : null}
           </div>
 
-          <PlaceTotals place="counter" lines={lines} />
+          <CounterTotals lines={lines} />
 
           <CounterReturnsMount
             customerId={namedCustomer ? customer.id : null}

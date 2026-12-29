@@ -89,6 +89,40 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
     expect(rows([picked], ...sizes.map((size) => `${brand} ${size}`))).toEqual(shown);
   });
 
+  it.each<[string, string[], string[]]>([
+    [
+      "sizes in words and letters",
+      ["Blue Small", "Blue Large", "- Black large", "Blue XL", "Blue XXL", "Blue L-Long"],
+      ["Blue Small: 1", "LARGE: 2", "Blue XL: 1", "Blue XXL: 1", "Blue L-Long: 1"],
+    ],
+    [
+      "sizes in two words",
+      ["Large Blue", "- Red Large", "Extra Large Blue", "Red XX-Large", "Blue XX-Large"],
+      ["LARGE: 2", "Extra Large Blue: 1", "XX LARGE: 2"],
+    ],
+    ["a minus", ["Red -2.00", "- Blue (–2.00)", "Red 2.00"], ["-2.00: 2", "Red 2.00: 1"]],
+    [
+      "a minus against a word, typed long or short",
+      ["Red SPH-2.00", "- Blue SPH–2.00", "Red SPH 2.00"],
+      ["-2.00: 2", "Red SPH 2.00: 1"],
+    ],
+    ["an X joined to a word", ["X-Mango", "- X-Lime", "Mango"], ["X: 2", "Mango: 1"]],
+    ["Indonesia", ["Mango", "Lime", "Indonesia Mango"], [": 2", "Indonesia Mango: 1"]],
+    ["a joined letter that is no model", ["Strawberry Z-Pop", "- Blue Z-Pop", "Lime"], [": 3"]],
+  ])("holds the rules of the names with a dash: %s", (_case, flavors, shown) => {
+    expect(rows(["Acme Glove 8mil"], ...flavors.map((f) => `Acme Glove 8mil ${f}`))).toEqual(
+      shown.map((row) => `Acme Glove 8mil ${row}`.replace(" :", ":")),
+    );
+  });
+
+  it("Extra Large never counts under a picked Large", () => {
+    const gloves = ["Large Blue", "Large Red", "Extra Large Blue", "X-Large Red"];
+    const names = gloves.map((f) => `Acme Glove ${f}`);
+    const shown = ["Acme Glove Large: 2", ...alone(...names.slice(2))];
+    expect(rows(["Acme Glove Large"], ...names)).toEqual(shown);
+    expect(rows(["Acme Glove Large", "Acme Glove"], ...names)).toEqual(shown);
+  });
+
   it("reads a kind word behind a dash too, in any order of the lines", () => {
     const sold = ["- Kit Mango", "Mango", "Kit Lime"].map((f) => `Acme Bar 20K ${f}`);
     const shown = ["Acme Bar 20K KIT: 2", "Acme Bar 20K Mango: 1"];

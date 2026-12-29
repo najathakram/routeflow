@@ -75,6 +75,25 @@ describe("Total by product on a sent invoice", () => {
     expect(block).toHaveTextContent("Acme Kit 30K 5CT21 pcs");
   });
 
+  it("a row with no total says why under the list; a Qty row needs no reason", async () => {
+    const WHY =
+      "Where a product shows lines, its quantities can't be added up safely. Count them from the lines above.";
+    const sold = (id: string, qty: number, unitsPerBox: number) => {
+      const l = line(id, id, qty);
+      return { ...l, unitsPerBox, product: { ...l.product, unitsPerBox: 5 } };
+    };
+    const { unmount } = render(
+      <CategorySummary invoice={{ items: [sold("a", 3, 10), sold("b", 5, 10)] }} />,
+    );
+    const block = await screen.findByRole("region", { name: "Total by product" });
+    expect(block).toHaveTextContent("Acme Pod2 lines");
+    expect(block).toHaveTextContent(WHY);
+    unmount();
+    render(<CategorySummary invoice={{ items: [sold("a", 3, 1), sold("b", 5, 1)] }} />);
+    expect(await screen.findByText("Qty 8")).toBeInTheDocument();
+    expect(screen.queryByText(WHY)).not.toBeInTheDocument();
+  });
+
   it("shows nothing when the business has the invoices place off", async () => {
     mockPlaces = ["orders"];
     const items = [line("a", "Mango", 12), line("b", "Mint", 8)];

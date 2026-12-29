@@ -1,12 +1,14 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   DEFAULT_PRODUCT_TOTALS_PLACES,
+  formatLineWord,
   summarizeByProduct,
   wrapBetween,
   type CountableLine,
   type ProductTotalsPlace,
 } from "@routeflow/pricing";
 import { apiClient } from "@/lib/api-client";
+import { useLineProducts } from "@/lib/api/products";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
 
@@ -58,6 +60,12 @@ export function ProductTotals({
           </li>
         ))}
       </ul>
+      {rows.some((r) => r.unclear && r.headline === formatLineWord(r.lines)) && (
+        <p className="py-1 text-xs text-navy/70">
+          Where a product shows lines, its quantities can&apos;t be added up safely. Count them from
+          the lines above.
+        </p>
+      )}
       {adding && (
         <p role="status" className="py-1 text-xs text-navy/70">
           Adding the new product…
@@ -96,6 +104,22 @@ export function PlaceTotals({
 }: { place: ProductTotalsPlace } & Omit<Parameters<typeof ProductTotals>[0], "picked">) {
   const picked = useProductTotalsPlace(place);
   return picked && <ProductTotals {...block} picked={picked} />;
+}
+
+/**
+ * The counter's block. W-3561: the lines of a resumed parked sale hold no product (a parked sale has a size
+ * limit), so those are read, all in one request. Until then, or if that fails, no list.
+ */
+export function CounterTotals({ lines }: { lines: ReadonlyArray<ProductTotalsLine> }) {
+  const picked = useProductTotalsPlace("counter");
+  const bare = lines.filter((l) => picked && !l.product).map((l) => l.productId ?? "");
+  const read = new Map(useLineProducts(bare).data.map((p) => [p.id, p]));
+  const whole = lines.map((l) => {
+    const p = l.product ? undefined : read.get(l.productId);
+    const words = { packLabel: p?.packLabel, baseLabel: p?.baseUnitLabel };
+    return p ? { ...l, ...words, product: totalsProduct(p) } : l;
+  });
+  return picked && <ProductTotals lines={whole} picked={picked} />;
 }
 
 /** The line figures the two edit screens hold. */
