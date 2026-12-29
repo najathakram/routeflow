@@ -7,6 +7,7 @@ import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { countNoun } from "@/lib/plural";
 import { useProducts } from "@/lib/api/products";
 import { apiClient } from "@/lib/api-client";
+import { useStaffAccess } from "@/lib/staff-access";
 import { displayProductName } from "@/lib/product-display";
 import {
   attachParent,
@@ -47,8 +48,8 @@ function PickerStock({ p }: { p: any }) {
 export function ProductSearchInput({
   value,
   onChange,
-  onCreateProduct,
-  onBarcodeNotFound,
+  onCreateProduct: createProduct,
+  onBarcodeNotFound: createFromBarcode,
 }: {
   value: string;
   onChange: (
@@ -66,6 +67,9 @@ export function ProductSearchInput({
   onCreateProduct?: (searchTerm: string) => void;
   onBarcodeNotFound?: (barcode: string) => void;
 }) {
+  const { limited } = useStaffAccess(); // W-3531: new products are the admin's
+  const onCreateProduct = limited ? undefined : createProduct;
+  const onBarcodeNotFound = limited ? undefined : createFromBarcode;
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
   const [open, setOpen] = React.useState(false);

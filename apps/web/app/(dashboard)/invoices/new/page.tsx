@@ -155,8 +155,10 @@ import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
 import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
-import { checkDraftReferences } from "./invoice-draft-restore";
+import { checkDraftReferences, soldFromToday } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
+import { useStaffAccess } from "@/lib/staff-access";
+import { AdjustmentRow } from "./_components/AdjustmentRow";
 import {
   DRAFT_CANCELLED_COPY,
   InvoiceDraftBanner,
@@ -217,7 +219,9 @@ export default function NewInvoicePage() {
   } | null>(null);
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
-  const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const [pickedBasis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const { limited } = useStaffAccess();
+  const basis = limited ? "newSale" : pickedBasis; // W-3531: a ready-made access has the New sale only
   const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const answer = useInvoiceCreateAnswer(toaster, router);
@@ -763,7 +767,7 @@ export default function NewInvoicePage() {
         return;
       }
       setDraftNotice(null);
-      const s = r.snapshot;
+      const s = limited ? soldFromToday(r.snapshot, saleToday ?? "") : r.snapshot;
       // The seeding effects above must not overwrite what the user had chosen.
       didPrefillRef.current = true;
       didSeedTermsRef.current = true;
@@ -870,6 +874,9 @@ export default function NewInvoicePage() {
     if (days !== null && d) setDueDate(addDaysIso(d, days));
   }
 
+  // W-3531: an answer without the customer's own terms: the server works the due date out, unless one was picked here.
+  const termsUnknown =
+    limited && customer?.defaultPaymentTerms === undefined && termsSourceRef.current !== "manual";
   const { saleBodyOf, handleSubmitSale, postSale } = useSaleSubmit({
     items,
     customer,
@@ -879,7 +886,7 @@ export default function NewInvoicePage() {
     dueDate,
     dueDateEditedRef,
     saleToday,
-    terms,
+    terms: termsUnknown ? "" : terms,
     termsWire,
     notesWire,
     adjustment,
@@ -1229,6 +1236,7 @@ export default function NewInvoicePage() {
     } catch {
       // fall through to create-product modal
     }
+    if (limited) return void toast({ title: "No product has that code", variant: "error" });
     // 3) Nothing matched — open create-product pre-filled with this code as SKU
     setCreateProductInitialName("");
     setCreateProductInitialSku(code);
@@ -1710,17 +1718,19 @@ export default function NewInvoicePage() {
         {draftBanner}
         {sellAgain}
         {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
-        <button
-          onClick={() => setBasis(null)}
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          {!(saleStart && isSale)
-            ? "Change"
-            : invoiceFirst
-              ? "Fee or correction"
-              : "Bill an order / Fee or correction"}
-        </button>
+        {!limited && (
+          <button
+            onClick={() => setBasis(null)}
+            className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            {!(saleStart && isSale)
+              ? "Change"
+              : invoiceFirst
+                ? "Fee or correction"
+                : "Bill an order / Fee or correction"}
+          </button>
+        )}
 
         <h1 tabIndex={-1} data-page-heading className="text-2xl font-bold text-navy outline-none">
           {isSale ? "New invoice" : "Fee or correction"}
@@ -1799,6 +1809,7 @@ export default function NewInvoicePage() {
                       // onChange path stays handleIssueDateChange, which re-anchors the due date.
                       <CounterDateChip
                         noun="sale"
+                        disabled={limited}
                         shape="field"
                         policy="OFFICE"
                         today={saleToday}
@@ -2011,20 +2022,22 @@ export default function NewInvoicePage() {
                 {/* Avg cost toggle */}
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-medium text-navy/70">Line items</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowAvgCost((v) => !v)}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
-                      showAvgCost
-                        ? "bg-brand-500/10 text-brand-500"
-                        : "text-navy/70 hover:text-navy",
-                    )}
-                    title="Show cost and margin on every line (not included in invoice)"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    {showAvgCost ? "Hide cost" : "Show cost"}
-                  </button>
+                  {!limited && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAvgCost((v) => !v)}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
+                        showAvgCost
+                          ? "bg-brand-500/10 text-brand-500"
+                          : "text-navy/70 hover:text-navy",
+                      )}
+                      title="Show cost and margin on every line (not included in invoice)"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {showAvgCost ? "Hide cost" : "Show cost"}
+                    </button>
+                  )}
                 </div>
                 {/* Table header */}
                 <div
@@ -2368,7 +2381,7 @@ export default function NewInvoicePage() {
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) => fam.typed(item.key, v ?? 0)}
-                            readOnly={!!pendingUnitOf(item)}
+                            readOnly={!!pendingUnitOf(item) || limited}
                             aria-disabled={!!pendingUnitOf(item) || undefined}
                             aria-label="Unit price"
                             className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
@@ -2389,7 +2402,7 @@ export default function NewInvoicePage() {
                             onBackToTier={fam.back}
                             avgCost={showAvgCost ? { value: item.avgCost } : undefined}
                           />
-                          {saleLineStaffPriced(item) && (
+                          {!limited && saleLineStaffPriced(item) && (
                             <PriceReason
                               key={item.key}
                               value={item.overrideReason}
@@ -2557,21 +2570,7 @@ export default function NewInvoicePage() {
                     </div>
                   )}
                   {/* Adjustment row (may be negative) */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-navy/70">Adjustment</span>
-                    <span className="relative flex items-center">
-                      <span aria-hidden className="absolute left-2 text-navy/70">
-                        $
-                      </span>
-                      <MoneyInput
-                        allowNegative
-                        placeholder="0.00"
-                        value={adjustment}
-                        onChange={(v) => setAdjustment(v ?? 0)}
-                        className="w-28 rounded border border-surface-border bg-white py-1 pl-5 pr-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                      />
-                    </span>
-                  </div>
+                  {!limited && <AdjustmentRow value={adjustment} onChange={setAdjustment} />}
                   <div className="flex justify-between gap-3 border-t border-surface-border pt-2 text-sm text-navy">
                     <span>Total quantity</span>
                     <span>{totalQty}</span>

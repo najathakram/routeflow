@@ -102,6 +102,7 @@ import { PRODUCT_COLUMNS } from "./_components/product-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useDeniedGroupsState, usePermissionsReadFailed } from "@/lib/api/my-permissions";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
+import { useStaffAccess } from "@/lib/staff-access";
 import { RestrictMenu } from "@/components/restrictions/RestrictMenu";
 import { SelectAllMatching } from "@/components/restrictions/SelectAllMatching";
 import { OFF_PAGE_HINT, OFF_PAGE_HINT_ID } from "@/lib/rule-chooser";
@@ -687,13 +688,15 @@ function makeTableColumns(
             <span className="font-mono tabular-nums font-medium text-navy">
               ${parseFloat(String(p.pricePerUnit)).toFixed(2)}
             </span>
-            <button
-              onClick={() => onEditPrice(p)}
-              className="opacity-0 group-hover:opacity-100 transition-opacity text-navy/70 hover:text-brand-500"
-              title="Edit price"
-            >
-              <Pencil className="h-3 w-3" />
-            </button>
+            {onEditPrice && (
+              <button
+                onClick={() => onEditPrice(p)}
+                className="opacity-0 group-hover:opacity-100 transition-opacity text-navy/70 hover:text-brand-500"
+                title="Edit price"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+            )}
           </div>
         );
       },
@@ -821,6 +824,7 @@ export default function ProductsPage() {
   const searchParams = useSearchParams();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
+  const { limited } = useStaffAccess(); // W-3531: a ready-made access looks products up and changes nothing
   // POST /import is admin-only on the api (same gate as the Customers import).
   const canImport = isAccountAdmin(useAuth().user);
 
@@ -835,12 +839,12 @@ export default function ProductsPage() {
   // place would re-open the modal on the next keystroke after the user closed it.
   React.useEffect(() => {
     if (searchParams.get("action") !== "new") return;
-    setShowCreate(true);
+    if (!limited) setShowCreate(true);
     const params = new URLSearchParams(window.location.search);
     params.delete("action");
     const qs = params.toString();
     router.replace(qs ? `/products?${qs}` : "/products", { scroll: false });
-  }, [searchParams, router]);
+  }, [searchParams, router, limited]);
 
   const [search, setSearch, debouncedSearch] = useUrlSearch();
   const [categoryFilter, setCategoryFilter] = React.useState("");
@@ -1371,7 +1375,7 @@ export default function ProductsPage() {
         filteredIds,
         toggleAll,
         selectMode,
-        handleEditPrice,
+        limited ? undefined : handleEditPrice,
         editingPriceId,
         editPriceValue,
         setEditPriceValue,
@@ -1431,55 +1435,57 @@ export default function ProductsPage() {
             : "Manage your product catalog"
         }
         action={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              variant="secondary"
-              leftIcon={
-                selectMode ? <XIcon className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />
-              }
-              onClick={() => {
-                setSelectMode((m) => !m);
-                setSelected(new Set());
-              }}
-            >
-              {selectMode ? "Cancel" : "Select"}
-            </Button>
-            <Button
-              variant={quickEditMode ? "primary" : "secondary"}
-              leftIcon={<Pencil className="h-4 w-4" />}
-              onClick={() => {
-                setQuickEditMode((q) => !q);
-                showView("table"); // this visit only; not saved as the person's pick
-              }}
-              title="Quickly add SKU, barcode, and category inline. Supports barcode scanners."
-            >
-              {quickEditMode ? "Exit Quick Edit" : "Quick Edit"}
-            </Button>
-            {canImport && (
-              <Link href="/settings/import" className={buttonVariants({ variant: "secondary" })}>
-                <Upload className="mr-2 h-4 w-4" />
-                Import
-              </Link>
-            )}
-            <ProductsExportButton
-              total={totalItems}
-              loading={isLoading}
-              filters={{
-                search: debouncedSearch,
-                category: categoryFilter,
-                ...stockFilterParams(stockFilter),
-                ...portalVisibleFilterParam(hiddenOnly),
-                section: sectionFilter,
-              }}
-            />
-            <NewFamilyButton />
-            <WriteButton
-              leftIcon={<Plus className="h-4 w-4" />}
-              onClick={() => setShowCreate(true)}
-            >
-              New product
-            </WriteButton>
-          </div>
+          !limited && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                variant="secondary"
+                leftIcon={
+                  selectMode ? <XIcon className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />
+                }
+                onClick={() => {
+                  setSelectMode((m) => !m);
+                  setSelected(new Set());
+                }}
+              >
+                {selectMode ? "Cancel" : "Select"}
+              </Button>
+              <Button
+                variant={quickEditMode ? "primary" : "secondary"}
+                leftIcon={<Pencil className="h-4 w-4" />}
+                onClick={() => {
+                  setQuickEditMode((q) => !q);
+                  showView("table"); // this visit only; not saved as the person's pick
+                }}
+                title="Quickly add SKU, barcode, and category inline. Supports barcode scanners."
+              >
+                {quickEditMode ? "Exit Quick Edit" : "Quick Edit"}
+              </Button>
+              {canImport && (
+                <Link href="/settings/import" className={buttonVariants({ variant: "secondary" })}>
+                  <Upload className="mr-2 h-4 w-4" />
+                  Import
+                </Link>
+              )}
+              <ProductsExportButton
+                total={totalItems}
+                loading={isLoading}
+                filters={{
+                  search: debouncedSearch,
+                  category: categoryFilter,
+                  ...stockFilterParams(stockFilter),
+                  ...portalVisibleFilterParam(hiddenOnly),
+                  section: sectionFilter,
+                }}
+              />
+              <NewFamilyButton />
+              <WriteButton
+                leftIcon={<Plus className="h-4 w-4" />}
+                onClick={() => setShowCreate(true)}
+              >
+                New product
+              </WriteButton>
+            </div>
+          )
         }
       />
       <ReadOnlyHint className="px-1 text-xs text-slate-600" />
@@ -1852,9 +1858,11 @@ export default function ProductsPage() {
               title="No products yet"
               description="Add your first product to build your catalog and start taking orders."
               action={
-                <WriteButton size="sm" onClick={() => setShowCreate(true)}>
-                  New product
-                </WriteButton>
+                !limited && (
+                  <WriteButton size="sm" onClick={() => setShowCreate(true)}>
+                    New product
+                  </WriteButton>
+                )
               }
             />
           )}
@@ -1872,10 +1880,14 @@ export default function ProductsPage() {
                 toggleOne(p.id);
               }}
               onClick={() => router.push(`/products/${p.id}`)}
-              onAddVariant={(parentId) => {
-                setNewVariantParentId(parentId);
-                setShowCreate(true);
-              }}
+              onAddVariant={
+                limited
+                  ? undefined
+                  : (parentId) => {
+                      setNewVariantParentId(parentId);
+                      setShowCreate(true);
+                    }
+              }
               sectionNameById={sectionNameById}
               show={show}
             />

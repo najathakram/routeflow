@@ -10,6 +10,7 @@ import {
 import type { ProductUnitLevel } from "@routeflow/types";
 import { buildUnitOptions } from "@/lib/unit-options";
 import type { InvoiceDraftLine, InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
+import { addDaysIso, getDaysForTerms } from "@/lib/invoice-terms";
 import { catalogPricing } from "./invoice-catalog-price";
 
 /**
@@ -31,6 +32,18 @@ export interface RestoreCheck {
   unitsDropped: number;
   /** Catalog lines whose price could not be re-checked (a read failed): kept as stored, not counted as updated. */
   pricesUnchecked: number;
+}
+
+/** W-3531: a ready-made access sells from today on and without an adjustment, whatever its draft was saved with. */
+export function soldFromToday(s: InvoiceDraftSnapshot, today: string): InvoiceDraftSnapshot {
+  const days = getDaysForTerms(s.terms);
+  return {
+    ...s,
+    issueDate: today,
+    dueDate: s.dueDateEdited || days === null ? s.dueDate : addDaysIso(today, days),
+    deliveredOn: s.deliveredOn < today ? "" : s.deliveredOn,
+    adjustment: 0,
+  };
 }
 
 type Get = (url: string) => Promise<{ data?: unknown }>;
