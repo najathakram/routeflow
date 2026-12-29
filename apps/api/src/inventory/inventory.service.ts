@@ -33,7 +33,7 @@ import {
   parentInvalid,
   PRODUCT_PARENT_REASONS,
 } from "../products/product-parent";
-import type { ProductCountResult, PurchaseOrderReceipt } from "@routeflow/types";
+import type { ProductCountResult, PurchaseOrderReceipt, StockRepeat } from "@routeflow/types";
 import * as crypto from "crypto";
 import {
   AdjustmentReason,
@@ -439,6 +439,23 @@ export class InventoryService {
     };
   }
 
+  /** W-3351: what a repeat is told, read after the key lock (a first press that was still running is in it). */
+  private async repeat(tx: Prisma.TransactionClient, productId: string, firstId: string | null) {
+    const { currentStock } = await tx.product.findUniqueOrThrow({ where: { id: productId } });
+    const first = firstId && (await tx.stockMovement.findUnique({ where: { id: firstId } }));
+    const told = { replayed: true as const, stockNow: Number(currentStock) };
+    if (!first) return told;
+    const since = { createdAt: { gte: first.createdAt }, id: { not: first.id } };
+    const { _sum, _max } = await tx.stockMovement.aggregate({
+      where: { productId, type: MovementType.ADJUSTMENT, ...since, ...NOT_MARKED },
+      _sum: { quantity: true },
+      _max: { createdAt: true },
+    });
+    const correctedAt = _max.createdAt?.toISOString();
+    const corrected = correctedAt && { correctedAt, correctedSince: Number(_sum.quantity) };
+    return { ...told, savedAt: first.createdAt.toISOString(), ...corrected };
+  }
+
   async recordPurchase(dto: RecordPurchaseDto, performedById: string, idempotencyKey?: string) {
     assertStockReferenceFree(dto.reference); // B640
     const product = await this.prisma
@@ -492,7 +509,7 @@ export class InventoryService {
     // The whole tx re-runs on a 40P01 / 40001 / P2034 (nothing is captured across attempts); the
     // alert fires after the commit.
     const result = await retryStockTx("inventory.recordPurchase", () =>
-      this.stockTx(async (tx): Promise<SavedPurchase & { replayed?: true; stockNow?: number }> => {
+      this.stockTx(async (tx): Promise<SavedPurchase & StockRepeat> => {
         if (key && this.idempotency) {
           // SA-767 R6: the key lock is this tx's first lock, so its wait is bounded first
           await setStockLockTimeout(tx);
@@ -506,14 +523,7 @@ export class InventoryService {
             "stock.purchase",
             tx,
           );
-          if (hit) {
-            // Read after the key lock: a first press that was still running is in this figure.
-            const { currentStock } = await tx.product.findUniqueOrThrow({
-              where: { id: dto.productId },
-              select: { currentStock: true },
-            });
-            return { ...hit, replayed: true, stockNow: Number(currentStock) };
-          }
+          if (hit) return { ...hit, ...(await this.repeat(tx, dto.productId, hit.id)) };
         }
         // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped. After the key
         // read, so a repeat whose month was filed since still gets its first answer.
@@ -799,14 +809,7 @@ export class InventoryService {
             "stock.count",
             tx,
           );
-          if (hit) {
-            // Read after the key lock: a first press that was still running is in this figure.
-            const { currentStock } = await tx.product.findUniqueOrThrow({
-              where: { id: productId },
-              select: { currentStock: true },
-            });
-            return { ...hit, replayed: true, stockNow: Number(currentStock) };
-          }
+          if (hit) return { ...hit, ...(await this.repeat(tx, productId, hit.movementId)) };
         }
         const effectiveDate = earlyDate ?? (await dated(tx));
         // SA-828a (the SA-826 order): the tenant-units SHARED lock FIRST, then the ladder on the tx,
