@@ -178,7 +178,10 @@ export function summarizeByProduct<L extends CountableLine>(
     if (isGroup(key)) {
       if (hides || (stem && stem.key !== key && groups.get(key)!.has(id))) mixed.add(key);
     } else if (stem) alone.push([id, stem]);
-    else if (hides) groups.get(key)!.delete(id); // no pick may join it either
+    else if (hides) {
+      stems.delete(id); // it stays alone: no pick may join it either
+      groups.delete(key);
+    }
   }
   for (const [id, stem] of alone) {
     if (mixed.has(stem.key)) continue;
