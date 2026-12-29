@@ -70,7 +70,10 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
 
   const variant = deriveInvoiceVariant(invoice);
   const isDraft = invoice.status === "DRAFT";
-  const finished = !isDraft && invoice.status !== "VOID" && invoice.status !== "WRITTEN_OFF";
+  // a finished invoice, or a draft that isn't his
+  const asksAdmin = isDraft
+    ? !invoice.editableByMe
+    : invoice.status !== "VOID" && invoice.status !== "WRITTEN_OFF";
   const email = invoice.customer?.email;
   const noEmail = !email || isInternalEmail(email);
   const maySend =
@@ -81,7 +84,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
   const sendLine = invoiceSendStateLine(invoice.sendState);
 
   const send = (ccRemove?: string[]) => {
-    if (noEmail || sendEmail.isPending) return; // the line beside the button says there is no address
+    if (sendEmail.isPending) return;
     sendEmail.mutate(
       { shown: invoice, email, variant, ccRemove },
       {
@@ -136,7 +139,10 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
           className="flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-11"
         >
           {sale.button}
-          {maySend && (
+          {maySend && noEmail && (
+            <p className="text-sm text-navy/70">{STAFF_ACCESS_COPY.noEmail}</p>
+          )}
+          {maySend && !noEmail && (
             <EmailInvoiceAction
               sendState={invoice.sendState}
               sendLocked={invoice.sendLocked}
@@ -144,8 +150,6 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
               loading={sendEmail.isPending}
               onSend={send}
               to={email}
-              primary={!noEmail}
-              noEmail={noEmail}
             />
           )}
           {isDraft && invoice.editableByMe && (
@@ -234,7 +238,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
             {!mayRecordPayments && (
               <p className="mt-2 text-navy/70">{STAFF_ACCESS_COPY.paymentsByAdmin}</p>
             )}
-            {finished && <p className="mt-2 text-navy/70">{STAFF_ACCESS_COPY.needChange}</p>}
+            {asksAdmin && <p className="mt-2 text-navy/70">{STAFF_ACCESS_COPY.needChange}</p>}
           </div>
         </div>
         <Facts

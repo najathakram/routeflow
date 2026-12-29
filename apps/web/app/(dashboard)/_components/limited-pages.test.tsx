@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { STAFF_ACCESS_COPY, StaffAccessValue } from "@/lib/staff-access";
 import { StaffAccessPages } from "./staff-access/StaffAccessPages";
 import InvoicesPage from "../invoices/page";
@@ -21,15 +21,15 @@ const CUST = "22222222-2222-4222-8222-222222222222";
 const PROD = "33333333-3333-4333-8333-333333333333";
 let mockPath = "/invoices";
 let mockRole = "OPERATOR";
+let mockSearch = new URLSearchParams();
 const mockPush = jest.fn();
 const mockUser = () => ({ id: "u1", role: mockRole });
 jest.mock("next/navigation", () => {
   const router = { push: (u: string) => mockPush(u), replace: jest.fn(), back: jest.fn() };
-  const params = new URLSearchParams();
   return {
     useRouter: () => router,
     usePathname: () => mockPath,
-    useSearchParams: () => params,
+    useSearchParams: () => mockSearch,
     useParams: () => ({ id: "11111111-1111-4111-8111-111111111111" }),
   };
 });
@@ -38,14 +38,21 @@ jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: mockUser() }),
   useOptionalAuth: () => ({ user: mockUser() }),
 }));
+let mockToday: string | undefined;
+jest.mock("@/lib/tenant-timezone", () => {
+  const real = jest.requireActual("@/lib/tenant-timezone");
+  return { ...real, useTenantToday: (on?: boolean) => mockToday ?? real.useTenantToday(on) };
+});
 const mockSend = jest.fn();
 const mockAnswers: Record<string, unknown> = {};
 const mockAsked: string[] = [];
+const mockParams: unknown[] = [];
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
   apiClient: {
-    get: (url: string) => {
+    get: (url: string, config?: { params?: unknown }) => {
       mockAsked.push(url.split("?")[0]);
+      if (url === "/invoices") mockParams.push(config?.params);
       const data = mockAnswers[url.split("?")[0]] ?? {};
       return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data });
     },
@@ -106,6 +113,9 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = jest.fn();
   jest.clearAllMocks();
   mockAsked.length = 0;
+  mockParams.length = 0;
+  mockToday = undefined;
+  mockSearch = new URLSearchParams();
   mockRole = "OPERATOR";
   for (const k of Object.keys(mockAnswers)) delete mockAnswers[k];
   Object.assign(mockAnswers, {
@@ -138,6 +148,12 @@ describe("lists: the existing page, without the closed parts", () => {
     expect(document.body.textContent).not.toContain("$0.00");
     expect(closedReads()).toEqual([]);
   });
+  it("invoices: the Overdue tab asks for the overdue ones", async () => {
+    mockSearch = new URLSearchParams("status=OVERDUE");
+    show(<InvoicesPage />);
+    expect(await screen.findByRole("button", { name: "Overdue" })).toBeInTheDocument();
+    await waitFor(() => expect(mockParams.at(-1)).toMatchObject({ isOverdue: true }));
+  });
   it("customers: Add customer is there; export, removed, regulated and restore are not", async () => {
     show(<CustomersPage />);
     expect(await screen.findAllByText("Acme Co")).not.toHaveLength(0);
@@ -147,9 +163,16 @@ describe("lists: the existing page, without the closed parts", () => {
       expect(button(gone)).toBeNull();
     expect(closedReads()).toEqual([]);
   });
-  it("products: look only", async () => {
+  it("products: look only, and no column for a price he isn't served", async () => {
+    mockAnswers["/products"] = {
+      ...page,
+      data: [{ id: PROD, name: "Widget", unit: "ea", pricePerUnit: "50.00", isActive: true }],
+    };
     show(<ProductsPage />);
-    await settled();
+    await userEvent.click(await screen.findByRole("button", { name: "Table view" }));
+    expect(await screen.findAllByText("Widget")).not.toHaveLength(0);
+    expect(screen.getByRole("columnheader", { name: /price/i })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /^(T[2-5]|MSRP)/ })).toBeNull();
     for (const gone of [/new product/i, /add product/i, /import/i, /export/i, /edit price/i])
       expect(button(gone)).toBeNull();
     expect(closedReads()).toEqual([]);
@@ -195,6 +218,21 @@ describe("records: a page of facts", () => {
     expect(document.body.textContent).not.toMatch(/balance due|\bpaid\b|\$0\.00/i);
     await settled();
     expect(closedReads()).toEqual([]);
+  });
+  it("no email on file: no Send button, and who can add one", async () => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, customer };
+    record(`/invoices/${ID}`);
+    expect(
+      await screen.findByText("No email on file. Ask your admin to add one."),
+    ).toBeInTheDocument();
+    expect(button(/send|email/i)).toBeNull();
+    expect(screen.queryByText(/add an email address/i)).toBeNull();
+  });
+  it("a draft that isn't his: no Edit, and who can change it", async () => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "DRAFT", editableByMe: false };
+    record(`/invoices/${ID}`);
+    expect(await screen.findByText(STAFF_ACCESS_COPY.needChange)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   });
   it("with payments access Paid and Balance due are the served figures", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, paidAmount: 30, balanceDue: 70 };
@@ -253,7 +291,7 @@ describe("New invoice", () => {
     });
   });
   /** Opens the page on the customer, adds one scanned product, saves, and gives back the body. */
-  const sell = async () => {
+  const sell = async (before: (view: ReturnType<typeof show>) => void = () => {}, access = I) => {
     mockAnswers["/products/barcode/012345678905"] = {
       id: PROD,
       name: "Widget",
@@ -261,12 +299,15 @@ describe("New invoice", () => {
     };
     window.history.replaceState({}, "", `/invoices/new?customerId=${CUST}`);
     const user = userEvent.setup();
-    show(<NewInvoicePage />);
+    const view = show(<NewInvoicePage />, access);
+    if (!access.limited)
+      await user.click(await screen.findByRole("button", { name: /^New invoice/ })); // the chooser
     expect(await screen.findByRole("heading", { name: "New invoice" })).toBeInTheDocument();
     await screen.findAllByText("Acme Co");
     const search = screen.getAllByPlaceholderText(/search.*product|scan/i)[0];
     await user.type(search, "012345678905{Enter}");
     await screen.findByDisplayValue("Widget");
+    before(view);
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     await waitFor(() => expect(mockSend).toHaveBeenCalled());
     return mockSend.mock.calls.find(([, url]) => url === "/orders/sell")?.[2];
@@ -294,6 +335,41 @@ describe("New invoice", () => {
       expect(body).not.toHaveProperty(key);
     expect(closedReads()).toEqual([]);
   });
+  const again = (view: ReturnType<typeof show>, access = I) =>
+    view.rerender(
+      <StaffAccessValue value={access}>
+        <NewInvoicePage />
+      </StaffAccessValue>,
+    );
+  it.each([
+    ["shown again, the day follows", (view: ReturnType<typeof show>) => again(view)],
+    ["not shown again since", () => {}],
+  ])("left open past midnight, %s: the sale is dated by the server, now", async (_name, turn) => {
+    mockToday = "2026-12-29";
+    const body = await sell((view) => {
+      mockToday = "2026-12-30";
+      turn(view);
+    });
+    expect(body).toMatchObject({ deliveredNow: true });
+    for (const key of ["orderDate", "deliveredOn"]) expect(body).not.toHaveProperty(key);
+  });
+  it.each([
+    ["the limit arrives meanwhile: neither is sent", true],
+    ["ordinary staff: both are (control)", false],
+  ])("an adjustment and a past sale date in the form, %s", async (_name, limited) => {
+    mockToday = "2026-12-29";
+    const body = await sell((view) => {
+      fireEvent.change(within(screen.getByText("Adjustment").parentElement!).getByRole("textbox"), {
+        target: { value: "-5" },
+      });
+      mockToday = "2026-12-30"; // the form keeps the day it was opened on
+      again(view, limited ? I : ALL);
+    }, ALL);
+    if (!limited) expect(body).toMatchObject({ discountAmount: 5, orderDate: "2026-12-29" });
+    else
+      for (const key of ["discountAmount", "shippingFee", "orderDate", "deliveredOn"])
+        expect(body).not.toHaveProperty(key);
+  });
   it("a customer whose terms are served: the term goes along (control)", async () => {
     mockAnswers[`/customers/${CUST}`] = { ...customer, defaultPaymentTerms: "Net 15" };
     expect(await sell()).toMatchObject({ paymentTermsLabel: "Net 15" });
@@ -301,18 +377,55 @@ describe("New invoice", () => {
 });
 
 describe("Edit", () => {
+  const own = {
+    ...invoice,
+    status: "DRAFT",
+    editableByMe: true,
+    pendingMirror: true,
+    editAction: "EDIT_ORDER",
+    linesEditableBeforeDelivery: true,
+    orderId: "o1",
+    order: { orderNumber: "1042", status: "DRAFT" },
+    orderRevisionNumber: 4,
+  };
+  /** Types a code in one line's product field, saves, and gives back the lines sent. */
+  const scan = async (item: object, line: () => HTMLElement, add = false) => {
+    mockAnswers["/products/barcode/012345678905"] = item;
+    const user = userEvent.setup();
+    show(<EditInvoicePage />);
+    await screen.findByLabelText("Qty");
+    if (add) await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await waitFor(() => expect(line()).toBeEnabled());
+    const field = line();
+    await user.clear(field);
+    await user.type(field, "012345678905{Enter}");
+    await screen.findByDisplayValue((item as { name: string }).name);
+    await user.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalled());
+    return mockSend.mock.calls[0][2].items;
+  };
+  const OTHER = "44444444-4444-4444-8444-444444444444";
+  it("another product on a taxed line: a new line at the price offered, and no tax rate of his", async () => {
+    mockAnswers[`/invoices/${ID}`] = { ...own, items: [{ ...line, taxRate: "0.0825" }] };
+    const items = await scan({ id: OTHER, name: "Gadget", pricePerUnit: "7.00" }, () =>
+      screen.getByDisplayValue("Widget"),
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ productId: OTHER, qty: 2, unitPrice: 7 });
+    expect(items[0].id).toBeUndefined();
+    expect(items[0]).not.toHaveProperty("taxRate");
+  });
+  it("a product priced $0.00 can be added: its price goes along", async () => {
+    mockAnswers[`/invoices/${ID}`] = own;
+    const empty = () => screen.getAllByPlaceholderText(/product|scan/i).at(-1)!;
+    const free = { id: OTHER, name: "Free sample", pricePerUnit: "0.00" };
+    const items = await scan(free, empty, true);
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ productId: OTHER, qty: 1, unitPrice: 0 });
+    expect(items[1]).not.toHaveProperty("taxRate");
+  });
   it("own draft: a quantity saves, no order is read, and a field the answer left out is not sent", async () => {
-    mockAnswers[`/invoices/${ID}`] = {
-      ...invoice,
-      status: "DRAFT",
-      editableByMe: true,
-      pendingMirror: true,
-      editAction: "EDIT_ORDER",
-      linesEditableBeforeDelivery: true,
-      orderId: "o1",
-      order: { orderNumber: "1042", status: "DRAFT" },
-      orderRevisionNumber: 4,
-    };
+    mockAnswers[`/invoices/${ID}`] = own;
     const user = userEvent.setup();
     show(<EditInvoicePage />);
     const qty = await screen.findByLabelText("Qty");

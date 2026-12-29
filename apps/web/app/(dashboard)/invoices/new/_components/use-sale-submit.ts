@@ -162,7 +162,9 @@ export function useSaleSubmit({
     // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
     // server uses it as deliveredAt, so an untouched date must stay unsent to keep
     // deliveredAt at the full current timestamp rather than midnight UTC.
-    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
+    const backdatedTo = !limited && issueDate && issueDate !== saleToday ? issueDate : undefined;
+    // W-3531: handed over now needs no day, and the business's day may have turned since this page last looked
+    const deliveredToday = limited && deliveredNow && deliveredOn <= (saleToday ?? "");
     return buildSaleDto({
       customerId: customer?.id ?? "",
       items: soldLinesOf(lines).map((it) => {
@@ -193,7 +195,7 @@ export function useSaleSubmit({
       subject,
       // W-2627: a draft has no delivery and no delivery day (the server refuses one today or before).
       deliveredNow: asDraft ? false : deliveredNow,
-      deliveredOn: asDraft ? undefined : deliveredOn || undefined,
+      deliveredOn: asDraft || deliveredToday ? undefined : deliveredOn || undefined,
       asDraft,
       notes: notesWire(),
       orderDate: backdatedTo,
