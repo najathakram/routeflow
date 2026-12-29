@@ -160,7 +160,7 @@ describe("shell Counter entries and the operator's till permission", () => {
 
   it("an operator with ORDERS: Counter is in the sidebar and drawer, and g t opens it", async () => {
     renderShell();
-    fireEvent.click(screen.getByLabelText("Open navigation menu"));
+    fireEvent.click(await screen.findByLabelText("Open navigation menu"));
     for (const id of ["sidebar-aside", "sidebar-drawer-aside"]) {
       const link = await within(screen.getByTestId(id)).findByText("Counter");
       expect(link.closest("a")).toHaveAttribute("href", "/orders/counter-sale");
