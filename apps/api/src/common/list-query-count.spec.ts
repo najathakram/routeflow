@@ -193,7 +193,8 @@ const READS = [
     name: "InvoicesService.findAll",
     primary: "invoice",
     row: invoiceRow,
-    pinned: 4,
+    // W-3600: +1, the page's one read of email delivery records (the "Sent" word).
+    pinned: 5,
     build: (prisma: unknown) => {
       const svc = Object.create(InvoicesService.prototype) as InvoicesService;
       Object.assign(svc, { prisma });
