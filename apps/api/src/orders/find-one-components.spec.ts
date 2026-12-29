@@ -23,7 +23,13 @@ const operator = {
 function serviceReturning(order: object) {
   const findUnique = jest.fn().mockResolvedValue(order);
   const service = Object.assign(Object.create(OrdersService.prototype), {
-    prisma: { forTenant: () => ({ order: { findUnique }, invoice: { findMany: async () => [] } }) },
+    prisma: {
+      forTenant: () => ({
+        order: { findUnique },
+        invoice: { findMany: async () => [] },
+        orderRevision: { findFirst: async () => null },
+      }),
+    },
   }) as OrdersService;
   return { service, findUnique };
 }

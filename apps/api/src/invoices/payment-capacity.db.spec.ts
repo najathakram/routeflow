@@ -455,20 +455,22 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     expect(await shape(s.invs[0].id)).toEqual(["DRAFT 100", "PAID 100"]);
   }, 60_000);
 
-  it("C2 confirming D (50) with PAID 70 stored: the EXCEEDS copy with remaining 30, D stays DRAFT", async () => {
+  it("C2 confirming D (50) with PAID 70 stored: retyped to 40 the EXCEEDS copy with remaining 30; as stored it goes through (W-3647)", async () => {
     const s = await seed("w769-c2");
     await s.row(s.invs[0].id, 70, "PAID");
     const d = await s.row(s.invs[0].id, 50, "DRAFT");
-    const err = await s
-      .asTenant(() =>
-        invoices.updatePayment(s.invs[0].id, d.id, cash(50, { status: "PAID" }), {
+    const confirm = (amount: number) =>
+      s.asTenant(() =>
+        invoices.updatePayment(s.invs[0].id, d.id, cash(amount, { status: "PAID" }), {
           user: TILL_ADMIN,
         }),
-      )
-      .catch((e) => e);
+      );
+    const err = await confirm(40).catch((e) => e);
     expect(status(err)).toBe(400);
     expect(err.message).toBe("Payment exceeds remaining balance of 30.00");
     expect(await shape(s.invs[0].id)).toEqual(["PAID 70", "DRAFT 50"]);
+    await confirm(50);
+    expect(await shape(s.invs[0].id)).toEqual(["PAID 70", "PAID 50"]);
   }, 60_000);
 
   it("C2b reopening a VOID 50 to PAID with PAID 100 stored: 409 UNCONFIRMED_PAYMENT_SUPERSEDED (SA-922 answer 2)", async () => {

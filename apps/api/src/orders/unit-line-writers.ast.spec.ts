@@ -476,7 +476,7 @@ const FREE_WRITER_FILES = [
 /** Pre-existing free-function line writers under orders/ that predate this scan (shrink-only; classify one to remove it). */
 const KNOWN_UNSCANNED_FREE_WRITERS = [
   "orders/line-composition.ts::syncLineCompositions",
-  "orders/line-discounts.ts::settle",
+  "orders/line-discounts.ts::refit",
   "orders/merge-lock-recheck.ts::deleteLoserGuarded",
   "orders/merge-unlisted-lines.ts::createUnlistedLoserLine",
   "orders/order-edit-composition.ts::restoreCarriedComposition",
@@ -1206,7 +1206,7 @@ const REVISIONS: Record<string, RevisionRow> = {
     RECOMPUTE,
     "cancels orphan lines; reports `touched` so the caller bumps",
   ),
-  "orders/line-discounts.ts::settle": covered(
+  "orders/line-discounts.ts::refit": covered(
     UPDATE_ITEMS,
     "W-3647: line amounts settled in the edit's tx; approveChangeRequestAtStop calls it too and bumps the same way",
   ),

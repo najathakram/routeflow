@@ -53,6 +53,15 @@ const REGISTRY: Record<string, Entry> = {
     ],
     reason: "per-line substitute / unit rewrite of the edit",
   },
+  "orders/line-discounts.ts::refit": {
+    kind: "via-guarded",
+    callee: "refit",
+    callers: [
+      "orders/orders.service.ts::updateOrderItems",
+      "orders/orders.service.ts::approveChangeRequestAtStop",
+    ],
+    reason: "W-3647: the line amount its discount leaves, after the edit's own line writes",
+  },
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
     kind: "via-guarded",
     callee: "settleSplitFreeUnits",

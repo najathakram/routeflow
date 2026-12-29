@@ -3280,7 +3280,7 @@ export class OrdersService implements OnApplicationBootstrap {
           await settleSplitFreeUnits(tx, orderId, heldItems, settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
-        const { activeItems, fullDiscounts } = await ld.settle(tx, orderId, order, heldItems, said);
+        const { activeItems, fullDiscounts } = await ld.refit(tx, orderId, order, heldItems, said);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // edited set and fold Σ into the total (kept out of the `tax` column, which
@@ -4283,7 +4283,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await settleSplitFreeUnits(tx, order.id, heldItems, buyerPromos);
         await this.syncCompositions(tx, order.id);
         // ── Totals recompute — identical to updateOrderItems :2163-2168 ──────
-        const { activeItems, fullDiscounts } = await ld.settle(tx, order.id, live, heldItems, said);
+        const { activeItems, fullDiscounts } = await ld.refit(tx, order.id, live, heldItems, said);
         const subtotal = roundMoney(activeItems.reduce((s, l) => s + Number(l.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // post-change set and fold Σ into the total (kept out of the `tax` column).

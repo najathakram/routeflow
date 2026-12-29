@@ -1934,8 +1934,9 @@ export default function EditInvoicePage() {
                         )}
                       {(limited || orderLines) &&
                         !item.id &&
-                        heldLineDiscount(invoice.items?.find((l) => l.id === item.key) ?? {}) >
-                          0 && <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>}
+                        invoice.items?.some(
+                          (l) => l.id === item.key && hydrateLine(l, orderLines).discount > 0,
+                        ) && <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
                           key={item.productId}

@@ -45,7 +45,7 @@ export function orderLineDiscount(line: HeldOrderLine): number {
   const held = heldLineDiscount(line);
   if (!held) return 0;
   const all = line.invoiceItems ?? [];
-  const live = all.filter((r) => r.invoice?.status !== "VOID");
+  const live = all.filter((r) => r.invoice?.status !== "VOID"); // scan-ok: draft-payment-not-void (invoices, not payments)
   const rows = live.length ? live : all;
   const qty = rows.reduce((n, r) => n + Number(r.qty), 0);
   const prices = new Set(rows.map((r) => Number(r.unitPrice)));
@@ -134,7 +134,7 @@ export async function markFull<T extends { id: string }>(
  * way to the order's own discount, so no edit is refused over them. `said` takes the sentence for the person;
  * `fullDiscounts` goes on the save's History row.
  */
-export async function settle(
+export async function refit(
   tx: any,
   orderId: string,
   order: { discountAmount?: unknown },
@@ -173,7 +173,7 @@ export async function settle(
     if (full <= now || (l.subtotal && !back)) continue; // it did not give way
     fullDiscounts[l.id] = { full, ...figuresOf(l) };
     const words =
-      `The $${full.toFixed(2)} discount on “${l.name ?? l.product?.name}” is $${now.toFixed(2)} for now, ` +
+      `The $${roundMoney(full).toFixed(2)} discount on “${l.name ?? l.product?.name}” is $${roundMoney(now).toFixed(2)} for now, ` +
       "so nothing goes below $0.00. The rest comes back when the amount goes up.";
     if (now !== heldLineDiscount(h) && !said.includes(words)) said.push(words);
   }

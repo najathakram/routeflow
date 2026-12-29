@@ -874,6 +874,7 @@ async function judgeCreditFloor(
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
+      const bare = (l: OrderLine) => ({ ...l, product: null }); // W-3647: the unit is judged by the line's own pack
       freed[s.id] = {
         units: freeUnitsOf(nowRows) - freeUnitsOf(wasRows),
         price: Number(nowRows[0]?.unitPrice ?? 0),
@@ -884,7 +885,7 @@ async function judgeCreditFloor(
           Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal - discountOf(nowRows)),
         ),
         productChanged: !!s.orderItemId && now.productId !== was.productId,
-        unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
+        unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(bare(wasRows[0]), bare(nowRows[0])),
       };
     }
     const cuts = cutsOf(items, changes);

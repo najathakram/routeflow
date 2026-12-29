@@ -621,8 +621,7 @@ export function editLineSubtotal(it: {
   storedLine?: HeldSplitLine;
   lineDiscount?: number;
 }): number {
-  // W-3647: the line keeps its discount, down to 0.00; a substitute has none
-  const off = it.substituteProductId ? 0 : (it.lineDiscount ?? 0);
+  const off = it.substituteProductId ? 0 : (it.lineDiscount ?? 0); // W-3647: a substitute has none
   const less = (full: number) => Math.max(0, roundMoney(full - off));
   // SA-388: a LOCKED line previews its stored money, never a qty-0 recompute (order total).
   if (it.countLocked) {

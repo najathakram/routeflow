@@ -27,7 +27,7 @@ export function billedShare(
   const given =
     bill.priorDiscount ??
     (li.invoiceItems ?? [])
-      .filter((r: any) => r.invoice?.status !== "VOID" && r.invoiceId !== bill.invoiceId)
+      .filter((r: any) => r.invoice?.status !== "VOID" && r.invoiceId !== bill.invoiceId) // scan-ok: draft-payment-not-void (invoices, not payments)
       .reduce((n: number, r: any) => n + heldLineDiscount({ ...r, product: li.product }), 0);
   const left = roundMoney((Math.max(0, discount - given) * bill.qty) / rest);
   return Math.max(0, roundMoney(shareOf(roundMoney(stored + discount)) - left));
