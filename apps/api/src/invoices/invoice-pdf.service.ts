@@ -36,6 +36,7 @@ import {
   withItemDisplayUnits,
   withPerBaseUnit,
 } from "./invoice-display-unit";
+import type { AccessLimit } from "../auth/access/invoices-only";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { orderQrUrl } from "./invoice-qr";
 import { withoutOverrideStamp } from "../common/restriction-override-columns";
@@ -47,8 +48,9 @@ export type { InvoicePdfVariant };
 /** Storage key an invoice's rendered PDF is uploaded under — shared with
  *  `invoices.service.ts` (email-attachment build) so a caller can read back the SAME
  *  file `getOrGenerate` just rendered instead of rendering a second copy. */
-export function invoicePdfStorageKey(invoiceId: string): string {
-  return `invoice-pdfs/${invoiceId}.pdf`;
+export function invoicePdfStorageKey(invoiceId: string, access?: AccessLimit): string {
+  const own = access ? (access === "INVOICES_ONLY" ? "-staff" : "-staff-pay") : ""; // W-3531: one file per access
+  return `invoice-pdfs/${invoiceId}${own}.pdf`;
 }
 
 @Injectable()
@@ -73,6 +75,8 @@ export class InvoicePdfService {
       model?: SendSnapshot | null;
       /** SA-1197 C4: the send's one account read, handed in so the PDF and the email print the same object. */
       account?: InvoiceAccountBalance;
+      /** W-3531: the caller's ready-made access: a print of its own, and the customer's file stays as it is. */
+      access?: AccessLimit;
     },
   ): Promise<string> {
     // Always render fresh: the DRAFT/FINAL badge + watermark and the
@@ -80,7 +84,13 @@ export class InvoicePdfService {
     // invoice's live stage, so returning a cached copy would show a stale
     // timestamp (and possibly the wrong stage). `opts.force` is kept for API
     // compatibility; generation is now unconditional.
-    return this.generateAndUpload(invoiceId, opts?.variant, opts?.model, opts?.account);
+    return this.generateAndUpload(
+      invoiceId,
+      opts?.variant,
+      opts?.model,
+      opts?.account,
+      opts?.access,
+    );
   }
 
   async generateAndUpload(
@@ -88,16 +98,19 @@ export class InvoicePdfService {
     variantArg?: InvoicePdfVariant,
     model?: SendSnapshot | null,
     account?: InvoiceAccountBalance,
+    access?: AccessLimit,
   ): Promise<string> {
     // SA-860: the email path hands in its ONE snapshot (taken after the send-time credits) so the PDF is rendered from the
     // same object as the email and the fingerprint; every other caller reads its own.
-    const inv =
+    const found =
       model ??
       (await this.prisma.forTenant().invoice.findUnique({
         where: { id: invoiceId },
         include: SEND_SNAPSHOT_INCLUDE,
       }));
-    if (!inv) throw new NotFoundException("Invoice not found");
+    if (!found) throw new NotFoundException("Invoice not found");
+    const unpaidView = access === "INVOICES_ONLY"; // W-3531: nothing paid and nothing owed is read or printed
+    const inv = unpaidView ? { ...found, payments: [], paidAt: null } : found;
 
     // F3: the invoice raised at shipment is FINAL (resolveInvoiceVariant), not the pre-delivery proforma.
     const variant =
@@ -186,7 +199,7 @@ export class InvoicePdfService {
     // One clock per render: the account line's own read and the Generated stamp print the same minute.
     const renderedAt = new Date();
     const accountRows = accountBlockRows(
-      account ??
+      (access ? { show: false } : account) ??
         (await readInvoiceAccountBalance(this.prisma, inv, layout, renderedAt, tenantZone)),
       { hideBalanceDue: layout.hideBalanceDue },
     );
@@ -273,13 +286,9 @@ export class InvoicePdfService {
     // the PDF payload so a customer-facing document respects it too.
     const { hideOriginalPrice } = layout;
     // Owner ruling 2026-11-04: the Per piece column's switch, read once per render. Absent = shown; only "true" hides.
-    const {
-      hidePerPiece,
-      hideAmountPaid,
-      hideBalanceDue,
-      hideSectionSubtotals,
-      showCategorySummary,
-    } = layout; // R6a: the Paid / Balance Due lines; W-1485: the section subtotal rows
+    const { hidePerPiece, hideSectionSubtotals, showCategorySummary } = layout; // W-1485: the section subtotal rows
+    const hideAmountPaid = unpaidView || layout.hideAmountPaid; // R6a: the Paid / Balance Due lines
+    const hideBalanceDue = unpaidView || layout.hideBalanceDue;
     // W-1486: the How to pay rows print only when the switch is on AND the invoice still asks for payment (howToPayApplies).
     const howToPay =
       layout.showPaymentInstructions && howToPayApplies(inv)
@@ -344,13 +353,13 @@ export class InvoicePdfService {
       throw new Error(`PDF render failed: ${err}`);
     }
 
-    const key = invoicePdfStorageKey(invoiceId);
+    const key = invoicePdfStorageKey(invoiceId, access);
     await this.storage.upload(key, pdfBuffer, "application/pdf");
 
     // The key is deterministic per invoice, so write the pointer only when it changes
     // (first render, or after an invalidation nulled it). Row 502: the write never moves
     // updatedAt (the H4 edit token), so a render can't make an open edit form go stale.
-    if (inv.pdfUrl !== key) {
+    if (!access && inv.pdfUrl !== key) {
       if (invTenantId) await writeInvoicePdfPointer(this.prisma, invTenantId, invoiceId, key);
       // A tenant-less invoice cannot take the tenant-scoped write: say so, never a silent cache miss.
       else this.logger.warn(`Invoice ${invoiceId} has no tenantId: PDF pointer not written`);

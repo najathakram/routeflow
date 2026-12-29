@@ -292,8 +292,10 @@ const CODE_COPY: Record<string, string> = {
   // SA-778: a billing action refused in a support session. Fixed sentence, same as the server's.
   [API_ERROR_CODES.IMPERSONATION_NOT_ALLOWED]:
     "This action isn't available in a support session. Ask the account admin to do it.",
-  // W-3531: same sentence as the server's.
+  // W-3531: same sentences as the server's.
   [API_ERROR_CODES.ACCESS_NOT_INCLUDED]: "This isn't part of your access. Ask your account admin.",
+  [API_ERROR_CODES.ACCESS_FIELD_NOT_INCLUDED]:
+    "Your access doesn't include this change. Ask your account admin to make it.",
   EMAIL_NOT_CONFIGURED:
     "Email isn't set up for this workspace yet. Connect it under Settings → Email, then try again.",
   EMAIL_SEND_FAILED:

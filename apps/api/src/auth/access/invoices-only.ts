@@ -10,13 +10,35 @@ import type { StaffAccess } from "@routeflow/types";
 export const INVOICES_ONLY = "ALL_EXCEPT_INVOICING";
 export const INVOICES_AND_PAYMENTS = "ALL_EXCEPT_INVOICING_AND_PAYMENTS";
 
-/** The ready-made access an operator's row carries, or null (no limit; also a row read without the column). */
+export type AccessLimit = Exclude<StaffAccess, "EVERYTHING">;
+
+const isAccess = (value: string) => value.startsWith("ALL_EXCEPT_");
+
+/**
+ * The ready-made access an operator's row carries, or null (no limit; also a row read without the column). Any other
+ * `ALL_EXCEPT_` value, mistyped or from a later version, or both stored: the stricter one.
+ */
 export function accessOf(row: {
   deniedCapabilities?: readonly string[] | null;
-}): Exclude<StaffAccess, "EVERYTHING"> | null {
-  if (row.deniedCapabilities?.includes(INVOICES_ONLY)) return "INVOICES_ONLY"; // both stored: the stricter wins
-  return row.deniedCapabilities?.includes(INVOICES_AND_PAYMENTS) ? "INVOICES_AND_PAYMENTS" : null;
+}): AccessLimit | null {
+  const held = row.deniedCapabilities?.filter(isAccess) ?? [];
+  if (!held.length) return null;
+  return held.every((v) => v === INVOICES_AND_PAYMENTS) ? "INVOICES_AND_PAYMENTS" : "INVOICES_ONLY";
 }
+
+/** The column's values with the access set to `access`: never two of them, every other entry kept. */
+export function withAccess(held: readonly string[], access: StaffAccess): string[] {
+  const kept = held.filter((v) => !isAccess(v));
+  if (access === "EVERYTHING") return kept;
+  return [...kept, access === "INVOICES_ONLY" ? INVOICES_ONLY : INVOICES_AND_PAYMENTS];
+}
+
+/** An API literal (the shared package ships raw TypeScript, so a runtime import would crash `node dist/main.js`). */
+export const STAFF_ACCESSES = [
+  "EVERYTHING",
+  "INVOICES_ONLY",
+  "INVOICES_AND_PAYMENTS",
+] as const satisfies readonly StaffAccess[];
 
 /** Spread into every "all staff" query (staff-recipients.pin.spec.ts): someone with either access gets no staff notice. */
 export const NOT_LIMITED_STAFF = {
@@ -36,6 +58,7 @@ export const OPEN_HANDLERS: Readonly<Record<string, { payments?: true }>> = {
   "AuthController.logout": {},
   "AuthController.refresh": {},
   "AuthController.changePassword": {},
+  "AuthController.setPassword": {},
   "AuthController.listSessions": {},
   "AuthController.revokeSession": {},
   "UsersController.getMe": {},
@@ -58,6 +81,7 @@ export const OPEN_HANDLERS: Readonly<Record<string, { payments?: true }>> = {
   // invoices
   "InvoicesController.findAll": {},
   "InvoicesController.findOne": {},
+  "InvoicesController.update": {}, // his own saved draft only (own-draft.ts)
   "InvoicesController.getPdf": {},
   "InvoicesController.send": {},
   "InvoicesController.sendEmail": {},
@@ -67,6 +91,8 @@ export const OPEN_HANDLERS: Readonly<Record<string, { payments?: true }>> = {
   "OrdersController.getStockAvailability": {},
   // payments
   "InvoicesController.recordPayment": { payments: true },
+  "InvoicesController.recordStandalonePayment": { payments: true }, // one invoice, paid in full and more
+  "InvoicesController.uploadPaymentImage": { payments: true }, // on a payment he recorded
   "PaymentAllocationController.methods": { payments: true },
   "PaymentKeyStatusController.resolve": { payments: true },
   // products

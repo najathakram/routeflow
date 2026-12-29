@@ -107,6 +107,7 @@ module.exports = {
   PLAN_GATE_FLAG_KEYS: { METER_CUSTOMERS: "meter.customers" },
   API_ERROR_CODES: {
     ACCESS_NOT_INCLUDED: "ACCESS_NOT_INCLUDED",
+    ACCESS_FIELD_NOT_INCLUDED: "ACCESS_FIELD_NOT_INCLUDED",
     ADDON_GATE: "ADDON_GATE",
     MAILBOX_CONNECT_SECRET_MISMATCH: "mailbox_connect_secret_mismatch",
     MAILBOX_CONFIRM_IDENTITY_MISMATCH: "mailbox_confirm_identity_mismatch",

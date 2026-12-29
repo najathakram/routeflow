@@ -3,7 +3,7 @@
  * `npm run local:test:db`.
  */
 import { randomUUID } from "crypto";
-import { Controller, Get, type INestApplication } from "@nestjs/common";
+import { Controller, Get, Query, type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { UserRole } from "@prisma/client";
 import request from "supertest";
@@ -31,9 +31,13 @@ class VendorBillsController {
 }
 @Controller("open")
 class CustomersController extends VendorBillsController {
-  @Get()
-  override findAll() {
+  @Get("one")
+  findOne() {
     return super.findAll();
+  }
+  @Get()
+  override async findAll(@Query() query?: any) {
+    return { data: [], meta: { page: query.page, limit: query.sortBy ?? "no sort" } } as never;
   }
 }
 
@@ -84,10 +88,28 @@ describeDb("W-3531: one email in two businesses, the access given in the first o
     const [first, second] = people as [(typeof people)[0], (typeof people)[0]];
     const refused = await get("/closed", first).expect(403);
     expect(refused.body.code).toBe("ACCESS_NOT_INCLUDED");
-    expect((await get("/open", first).expect(200)).body).toEqual([first]);
+    // the handler still runs inside its business after the reads (the answer carries the listed fields only)
+    expect((await get("/open/one", first).expect(200)).body).toEqual([{ id: first.id }]);
     expect((await get("/closed", second).expect(200)).body).toEqual([second]);
     // the first login's id under the other business is nobody
     await get("/closed", { ...first, tenantId: second.tenantId }).expect(403);
+  });
+
+  it("a saved sort on a field he may not see is left out before the handler reads it (Express builds the query anew)", async () => {
+    const [first, second] = people as [(typeof people)[0], (typeof people)[0]];
+    const sortOf = async (person: typeof first) =>
+      (await get("/open?page=2&sortBy=openBalance", person).expect(200)).body.meta;
+    expect(await sortOf(first)).toEqual({ page: "2", limit: "no sort" });
+    expect(await sortOf(second)).toEqual({ page: "2", limit: "openBalance" });
+  });
+
+  it("a mistyped value limits like Invoices only: 403, not 200", async () => {
+    const [first] = people as [(typeof people)[0]];
+    const set = (deniedCapabilities: string[]) =>
+      prisma.user.update({ where: { id: first.id }, data: { deniedCapabilities } });
+    await set(["ALL_EXCEPT_INVOICE"]);
+    await get("/closed", first).expect(403);
+    await set([INVOICES_ONLY]);
   });
 
   it("a removed login keeps its limit", async () => {

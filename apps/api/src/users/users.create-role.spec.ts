@@ -25,6 +25,13 @@ describe("CreateOperatorDto.role (B862)", () => {
     expect(await errorsFor({ ...base, role: "DRIVER" })).toHaveLength(0);
   });
 
+  it("W-3531: takes one of the ready-made accesses, or none", async () => {
+    for (const access of ["EVERYTHING", "INVOICES_ONLY", "INVOICES_AND_PAYMENTS"])
+      expect(await errorsFor({ ...base, access })).toHaveLength(0);
+    for (const access of ["ALL_EXCEPT_INVOICING", "", ["INVOICES_ONLY"]])
+      expect(await errorsFor({ ...base, access })).toHaveLength(1);
+  });
+
   it("refuses TENANT_ADMIN, CUSTOMER and anything else (no privilege escalation through create)", async () => {
     for (const role of ["TENANT_ADMIN", "CUSTOMER", "SUPER_ADMIN", "x"]) {
       expect((await errorsFor({ ...base, role })).length).toBeGreaterThan(0);
@@ -73,5 +80,14 @@ describe("UsersService.createOperator role (B862 / SA-1171 K2: always OPERATOR; 
       UserRole.OPERATOR,
       UserRole.OPERATOR,
     ]);
+  });
+
+  it("W-3531: the access is stored in the same create, so the first request is limited; without one nothing is", async () => {
+    await service.createOperator({ ...base, access: "INVOICES_ONLY" });
+    await service.createOperator({ ...base, access: "EVERYTHING" });
+    await service.createOperator(base);
+    expect(
+      prisma.user.create.mock.calls.map((c: any) => c[0].data.deniedCapabilities ?? []),
+    ).toEqual([["ALL_EXCEPT_INVOICING"], [], []]);
   });
 });

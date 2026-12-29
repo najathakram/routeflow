@@ -12,6 +12,7 @@ import { accessOf, allHandlers } from "../permissions/permission-discovery";
 import { PERMISSION_MAP } from "../permissions/permission-map.pinned";
 import { AccessInterceptor } from "./access.interceptor";
 import { INVOICES_AND_PAYMENTS, INVOICES_ONLY, OPEN_HANDLERS } from "./invoices-only";
+import { OPEN_RULES } from "./open-rules";
 
 /**
  * W-3531: walks every controller handler of the real app through its real RolesGuard and the AccessInterceptor. A new
@@ -45,10 +46,17 @@ function controllersOf(root: unknown): Map<string, Cls> {
 const controllers = controllersOf(AppModule);
 const handlers = allHandlers(path.resolve(__dirname, "../.."));
 const OPERATOR = { sub: "u1", tenantId: "t1", role: UserRole.OPERATOR };
+/** Open, but the walk's empty request is not one they take (sale-body.spec.ts and open-fields.db.spec.ts send real ones). */
+const ASKS_MORE = ["update", "recordStandalonePayment", "uploadPaymentImage"].map(
+  (m) => `InvoicesController.${m}`,
+);
 const ALL_GROUPS = Object.values(OperatorPermissionGroup);
 
 function walker(row: object, mode: "shadow" | "live", user: object = OPERATOR) {
-  const prisma = { user: { findFirst: jest.fn().mockResolvedValue(row) } } as never;
+  const prisma = {
+    user: { findFirst: jest.fn().mockResolvedValue(row) },
+    forTenant: () => ({ invoicePayment: { findFirst: async () => null } }),
+  } as never;
   const permissions = new OperatorPermissionsService(prisma);
   jest.spyOn(permissions, "mode").mockReturnValue(mode);
   const guard = new RolesGuard(new Reflector(), permissions);
@@ -101,14 +109,15 @@ describe("W-3531: every handler of the app, as a person with a ready-made access
     expect(Object.keys(OPEN_HANDLERS).filter((k) => !(k in PERMISSION_MAP))).toEqual([]);
   });
 
-  it("payments add three handlers; what needs a rule of its own stays closed", () => {
+  it("payments add five handlers; every rule sits on a listed handler", () => {
     expect(Object.keys(OPEN_HANDLERS).filter((k) => OPEN_HANDLERS[k]!.payments)).toEqual([
       "InvoicesController.recordPayment",
+      "InvoicesController.recordStandalonePayment",
+      "InvoicesController.uploadPaymentImage",
       "PaymentAllocationController.methods",
       "PaymentKeyStatusController.resolve",
     ]);
-    for (const m of ["recordStandalonePayment", "uploadPaymentImage", "update"])
-      expect(OPEN_HANDLERS).not.toHaveProperty([`InvoicesController.${m}`]);
+    expect(Object.keys(OPEN_RULES).filter((k) => !(k in OPEN_HANDLERS))).toEqual([]);
   });
 
   it.each([
@@ -125,14 +134,24 @@ describe("W-3531: every handler of the app, as a person with a ready-made access
       // canActAsDriver: the driver pages are closed too
       const walk = walker(limited(...stored), mode, { ...OPERATOR, canActAsDriver: true });
       const got = await walkAll(walk);
+      const answer = (key: string) =>
+        ASKS_MORE.includes(key) ? "ACCESS_FIELD_NOT_INCLUDED" : "ran";
       const wrong = (want: boolean) =>
-        handlers.filter(({ key }) => open(key) === want && (got[key] === "ran") !== want);
+        handlers.filter(({ key }) => open(key) === want && (got[key] === answer(key)) !== want);
       expect(wrong(false).length).toBe(0);
       expect(wrong(true)).toEqual([]);
       // and by the interceptor alone, whatever guards a handler has
       const alone = await walkAll(walk, false);
       for (const { key } of handlers)
-        expect([key, alone[key]]).toEqual([key, open(key) ? "ran" : "ACCESS_NOT_INCLUDED"]);
+        expect([key, alone[key]]).toEqual([key, open(key) ? answer(key) : "ACCESS_NOT_INCLUDED"]);
+    },
+  );
+
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])(
+    "%s: someone who signs in with Google only may set a first password of their own",
+    async (stored) => {
+      const cls = controllers.get("AuthController")!;
+      expect(await walker(limited(stored), "live")(cls, "setPassword")).toBe("ran");
     },
   );
 
