@@ -283,6 +283,7 @@
 - `apps/web/app/(dashboard)/invoices/new/use-family-price.tsx`: `useFamilyPrice({…})`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `interface DraftKind`, `useInvoiceDraft(key, form, kind)`
+- `apps/web/app/(dashboard)/invoices/new/use-removed-lines.ts`: `useRemovedLines(items, setItems, focusLine, {…})`
 - `apps/web/app/(dashboard)/invoices/new/use-scan-slip.tsx`: `useScanSlip(items)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
 - `apps/web/app/(dashboard)/invoices/page.tsx`: `InvoicesPage()`
@@ -661,4 +662,3 @@
 - `apps/web/app/(dashboard)/settings/_components/settings-groups.ts`: `type GroupMeta`, `GROUP_META`, `GROUP_TITLES`, `ROW_ICONS`, `entryCrumb(e)`, `CHIPS`
 - `apps/web/app/(dashboard)/settings/_components/settings-index.ts`: `type IndexEntry`, `buildIndex(o)`, `normalize(s)`, `searchIndex(q, entries)`, `GROUP_ROWS`, `listGroup(entries, key, o)`, `rowHref(e)`, `searchSettings(q, entries)`, `splitHighlight(label, q)`, `activeEntryIds(entries, loc)`
 - `apps/web/app/(dashboard)/settings/_components/settings-query-memory.ts`: `isSettingsHub(pathname)`, `recallSettingsQuery()`, `recallReturnedQuery()`, `rememberSettingsQuery(q)`
-- `apps/web/app/(dashboard)/settings/_components/settings-values.ts`: `timeZoneValue(s?)`, `invoicingValue(invoice?, numbering?)`, `oversellValue(inv?)`, `routeValue(r?)`, `stripeValue(s?)`, `counterValue(on?)`, `peopleValue(n?)`, `interface BusinessStatus`, `businessStatus(sub, role, now)`, `interface AttentionItem`, `attentionItems(o)`
