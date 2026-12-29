@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Injectable, OnModuleInit, OnModuleDestroy, Optional } from "@nestjs/common";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -194,6 +195,9 @@ export type RfPrismaClient = PrismaClient<RfClientOptions>;
 /** A helper that only needs the tables: it accepts a plain transaction client or the app client (SA-1084). */
 export type TxOrClient = Prisma.TransactionClient | RfPrismaClient;
 
+/** W-3345: what runs once the `tenantTransaction` it was queued in is committed. One that is undone drops it. */
+export const afterCommit = new AsyncLocalStorage<Array<() => void>>();
+
 @Injectable()
 export class PrismaService
   extends PrismaClient<RfClientOptions>
@@ -258,7 +262,8 @@ export class PrismaService
     options?: Parameters<PrismaClient["$transaction"]>[1],
   ): Promise<T> {
     const tenantId = this.getTenantId();
-    return this.$transaction(async (rawTx: any) => {
+    const queued: Array<() => void> = [];
+    const run = async (rawTx: any) => {
       // Layer 3: set PostgreSQL session variable for RLS policies
       if (tenantId) {
         await rawTx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
@@ -268,7 +273,11 @@ export class PrismaService
       // SA-1105 (dark): a tenantless transaction is still the raw client, but its tenant-owned writes are observed.
       if (!tenantId) return fn(this._observeTx(rawTx, this.tenantCtx?.kind() ?? "NONE"));
       return fn(this._wrapTxWithTenant(rawTx, tenantId));
-    }, options as any);
+    };
+    const done = await afterCommit.run(queued, () => this.$transaction(run, options as any));
+    // The save is in: nothing queued can fail it or hold it up.
+    void Promise.allSettled(queued.map(async (next) => next()));
+    return done;
   }
 
   /**

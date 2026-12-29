@@ -1,3 +1,4 @@
+import { afterCommit } from "../prisma/prisma.service";
 import type { StockLineUnits } from "@routeflow/pricing";
 
 /** W-3345: `pieces` that left the shelf for a line (below 0: came back). `fresh`: none of its goods were out before. */
@@ -61,6 +62,7 @@ type SavedLine = StockLineUnits & {
   deliveredQty?: unknown;
   status?: string;
   outPieces?: unknown;
+  packAtSale?: number | null;
 };
 /** One save as the stock settle saw it, for the comparison with the new rule (line-stock-compare.ts). */
 export interface StockSave {
@@ -74,7 +76,14 @@ export interface StockSave {
   recreated: boolean;
   /** A delivered count restated in the same save: an answer the rule isn't told. */
   answered: boolean;
+  kept?: ReadonlySet<unknown>;
   reopened: boolean;
 }
-/** Set by the comparison once the API is up; it only queues, so a save never waits for it. */
+/** By the save's queue: its lines of which a person answered that the customer keeps the goods. */
+export const goodsKept = new WeakMap<object, ReadonlySet<unknown>>();
+export function markGoodsKept(lineIds: Iterable<unknown>): void {
+  const save = afterCommit.getStore();
+  if (save) goodsKept.set(save, new Set(lineIds));
+}
+/** Set by the comparison once the API is up; it only queues for after the commit, so a save never waits for it. */
 export const stockSaves: { note?: (save: StockSave) => void } = {};

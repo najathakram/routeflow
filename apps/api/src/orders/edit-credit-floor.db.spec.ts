@@ -32,7 +32,8 @@ import { MovementType } from "@prisma/client";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "../invoices/invoices.service";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
-import { PrismaService } from "../prisma/prisma.service";
+import { afterCommit, PrismaService } from "../prisma/prisma.service";
+import { stockSaves } from "./line-stock-record";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { EmailService } from "../email/email.service";
@@ -459,7 +460,14 @@ describeDb(
       const s = await seed();
 
       // Red (today, not run): the cut goes through: 200, total 130, CN1 citing a deleted invoice line.
-      const got = await outcome(setA(s, 3));
+      const settled: string[] = [];
+      stockSaves.note = (one) => {
+        settled.push("settled");
+        afterCommit.getStore()!.push(() => void settled.push(one.order.id));
+      };
+      const got = await outcome(setA(s, 3)).finally(() => (stockSaves.note = undefined));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(settled).toEqual(["settled"]); // W-3345: refused after the settle, so never looked at
 
       expect(got).toMatchObject({
         status: 409,

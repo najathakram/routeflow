@@ -36,6 +36,7 @@ import { describeDb } from "../../common/testing/db-spec";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
+import * as lineStockRecord from "../../orders/line-stock-record";
 import { STOCK_MARK } from "../../inventory/stock-mark";
 import { applyStockMovements } from "../../inventory/stock-movements";
 import { creditByLineOf } from "../invoice-edit-policy";
@@ -956,12 +957,14 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
   }, 90_000);
 
   it("E6 shipped line removed from the invoice, kept: 0 rows, the sale line stays live at 0 with delivered 10", async () => {
+    const kept = jest.spyOn(lineStockRecord, "markGoodsKept");
     const s = await seed({ withB: true });
     await patch(s, {
       items: await linesOf(s, { [s.pA.id]: "REMOVE" }),
       shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }],
       expectedUpdatedAt: await tokenOf(s.invoice.id),
     });
+    expect(kept.mock.calls.flatMap(([ids]) => [...ids])).toContain(s.lineA.id); // W-3345
     expect(await newRows(s)).toEqual([]);
     const a = await lineOf(s.lineA.id);
     expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 0, d: 10 });

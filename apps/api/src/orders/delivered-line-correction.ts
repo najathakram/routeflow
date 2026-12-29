@@ -89,6 +89,7 @@ import {
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
 import { editReplacesLines } from "./order-edit-payload";
+import { markGoodsKept } from "./line-stock-record";
 import { bookedPieces, STOCK_LINE_UNIT_SELECT, type StockLineUnits } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import {
@@ -695,6 +696,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       recreatedCounts = recreated ? placed?.billed : undefined;
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
+      markGoodsKept(
+        (i.dto.items ?? []).filter((e) => e.billOnly).map((e) => e.id ?? e.orderItemId),
+      );
       const corrected = await applyLineCorrections(tx, i, modes, held);
       // W-3234: a count raised without the correction's mark beside a line billed short keeps the count it can be put back to
       if (rebuilds && lockedStatus === "DELIVERED") await markRaisedBesideShort(tx, i, modes, held);
