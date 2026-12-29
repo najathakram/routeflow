@@ -252,14 +252,10 @@ export class OrdersController {
               })
             : undefined;
           // W-3578 (owner Q57): on a Merge the typed day counts. One gone by or unreadable is left out, as before: no new refusal.
-          const setTypedDay = async (orderId: string) => {
-            const typed = day && calendarStampFromInput(day)?.toISOString();
-            if (!typed) return;
-            const today = tenantTodayDay(await tenantTimeZone(this.ordersService.prisma));
-            if (typed.slice(0, 10) < today) return;
-            const header = { requestedDeliveryDate: typed };
-            await this.ordersService.applyBuyerMergeHeader(orderId, header, user);
-          };
+          // Read here, before any goods move, and written in the goods' own save: both land or neither does.
+          const typed = day ? calendarStampFromInput(day) : undefined;
+          const today = typed && tenantTodayDay(await tenantTimeZone(this.ordersService.prisma));
+          const typedDay = typed && typed.toISOString().slice(0, 10) >= today! ? typed : undefined;
           let merged:
             | { kind: "merged"; orderId: string; replayed: boolean }
             | { kind: "stale" }
@@ -329,7 +325,6 @@ export class OrdersController {
                       dto.customerId!,
                       replayed.verified ? dto.appliedCreditNotes : undefined,
                     );
-                    if (replayed.verified) await setTypedDay(replayedOrderId); // the first press may have stopped before it
                     return { kind: "merged" as const, orderId: replayedOrderId, replayed: true };
                   }
                 }
@@ -403,11 +398,11 @@ export class OrdersController {
                 // the request body or the order's own state.
                 await this.ordersService.updateOrderItems(current.id, foldDto, user, {
                   isCreateMerge: true,
+                  requestedDeliveryDate: typedDay,
                   ...(idempotencyKey
                     ? { idempotency: { key: idempotencyKey, responseHash: requestHash! } }
                     : {}),
                 });
-                await setTypedDay(current.id);
                 // Recorded only after the fold actually landed: a merge that threw
                 // is retryable, and a retry must re-run rather than replay a write
                 // that never happened.

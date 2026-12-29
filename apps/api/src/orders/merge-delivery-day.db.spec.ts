@@ -401,17 +401,27 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
       expect(await days()).toEqual(joined(MONDAY));
     });
 
-    it("writing the day fails once: the same key sets it and adds nothing", async () => {
-      await fridayWaits();
-      const write = jest
-        .spyOn(orders, "applyBuyerMergeHeader")
-        .mockRejectedValueOnce(new Error("connection lost"));
-      await refusal(staff(MONDAY, "merge", `k-${run}-2`));
-      expect(await days()).toEqual(joined(FRIDAY));
-      await staff(MONDAY, "merge", `k-${run}-2`);
-      write.mockRestore();
-      expect(await days()).toEqual(joined(MONDAY));
-    });
+    it.each([
+      ["with a retry key", `k-${run}-2`],
+      ["without a key", undefined],
+    ])(
+      "the day can't be written, pressed again %s: the goods are there once",
+      async (_name, key) => {
+        await fridayWaits();
+        const table = `ALTER TABLE "Order"`;
+        const refuses = `CHECK ("tenantId" <> '${tenantId}' OR "requestedDeliveryDate" <> '${MONDAY}')`;
+        await raw.$executeRawUnsafe(`${table} ADD CONSTRAINT w3578_day ${refuses} NOT VALID`);
+        try {
+          expect(await refusal(staff(MONDAY, "merge", key))).not.toBeNull();
+          expect(await book()).toEqual([[FRIDAY, AUTO, 60]]); // nothing was added
+        } finally {
+          await raw.$executeRawUnsafe(`${table} DROP CONSTRAINT w3578_day`);
+        }
+        await staff(MONDAY, "merge", key);
+        expect(await days()).toEqual(joined(MONDAY));
+        expect(await stock()).toBe(100 - AUTO - CART);
+      },
+    );
 
     it.each([
       ["a day gone by", "2026-12-31"],

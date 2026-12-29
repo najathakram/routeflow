@@ -3395,8 +3395,8 @@ export class OrdersService implements OnApplicationBootstrap {
             tax,
             total,
             ...(isStaffFeeEdit ? { shippingFee } : {}),
-            // Recompute the denormalized regulated flag from the edited line set.
-            hasRegulated: activeItems.some((li) => li.trackedCategoryId != null),
+            hasRegulated: activeItems.some((li) => li.trackedCategoryId != null), // from the edited line set
+            requestedDeliveryDate: opts?.requestedDeliveryDate, // W-3578: undefined leaves it
             ...(shouldRevert ? { status: "PENDING" } : {}),
             ...(dto.orderNotes !== undefined
               ? { notes: (order.notes ?? "") + (revertNote ?? "") + "\n" + dto.orderNotes }
