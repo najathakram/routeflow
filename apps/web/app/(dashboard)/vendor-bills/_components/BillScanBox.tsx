@@ -59,7 +59,8 @@ export function BillScanBox({
       answers.forEach((a) => a.product && !stay.includes(a) && add(a.product));
       const why = rest.why();
       if (why) scans.setStatus((was) => (stay.length < answers.length ? `${was}. ${why}` : why));
-      return stay.flatMap((a) => (a.code && a.of.some(rest.has) ? a.code : [])).join(", ");
+      const named = stay.some((a) => a.code && a.of.some(rest.has)) ? rest.left() : [];
+      return named.map((p) => p.text.trim()).join(", ");
     };
     const quiet = { calm: rest.calm, left: () => run.some(rest.has) };
     await scans.place(codes.join(", "), find, take, quiet);

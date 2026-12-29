@@ -717,6 +717,7 @@ describe("a scanner that sends no end key", () => {
     expect(line()).toBe(
       `${code} is not on the bill. Keep only this code in the box, then press Enter.`,
     );
+    expect(screen.getAllByText(`Not on the bill: 999000111222, ${code}`).length).toBeGreaterThan(0);
   });
 
   it("a good code behind five unknown ones counts", async () => {

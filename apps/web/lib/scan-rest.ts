@@ -52,12 +52,10 @@ export function createScanRest(onRest: (run: Piece[]) => void) {
   async function calm() {
     while (timer) await new Promise((next) => setTimeout(next, 50));
   }
-  const why = () =>
-    pieces
-      .filter((p) => p.why)
-      .at(-1)
-      ?.why?.(text().trim());
-  return { now, push, end: () => end(), text, has, take, calm, why };
+  /** The codes that were asked about and stay. */
+  const left = () => pieces.filter((p) => p.why);
+  const why = () => left().at(-1)?.why?.(text().trim());
+  return { now, push, end: () => end(), text, has, take, calm, left, why };
 }
 /** A longer saved code starts with this one, or it can't be told: then only Enter says that the code is whole. */
 async function mayGoOn(code: string, timeout?: number): Promise<boolean> {
@@ -108,6 +106,6 @@ export async function askRest<P>(
   const all = run.length > 1 ? [run] : [];
   const [one, ...parts] = await Promise.all([...all, ...run.map((p) => [p])].map(ask));
   const answers = parts.length && (!one.code || one.matches) ? parts : [one];
-  answers.forEach((a) => (a.of.at(-1)!.why = a.why));
+  answers.forEach((a) => a.of.forEach((p) => (p.why = a.why)));
   return answers;
 }
