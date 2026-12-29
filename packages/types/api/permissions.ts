@@ -136,6 +136,14 @@ export type PermissionsMode = "shadow" | "live";
 
 export type MyPermissionsRole = "SUPER_ADMIN" | "TENANT_ADMIN" | "OPERATOR" | "DRIVER" | "CUSTOMER";
 
+/** W-3531: the ready-made accesses of one employee. */
+export const STAFF_ACCESS_VALUES = [
+  "EVERYTHING",
+  "INVOICES_ONLY",
+  "INVOICES_AND_PAYMENTS",
+] as const;
+export type StaffAccess = (typeof STAFF_ACCESS_VALUES)[number];
+
 /** Payload of `GET /users/me/permissions`. */
 export interface MyPermissions {
   role: MyPermissionsRole;
@@ -151,6 +159,8 @@ export interface MyPermissions {
    * role and the deny list. The web reads this, never a role, to enable or disable "Add custom item".
    */
   priceEditAllowed: boolean;
+  /** W-3531: set only for an operator with a ready-made access, who holds no groups; absent = everything. */
+  access?: StaffAccess;
 }
 
 /** Body of `PUT /users/:id/permissions`. `drawn` is the groups the client showed; `granted` is the ones ON among them. */

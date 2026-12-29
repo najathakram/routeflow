@@ -88,6 +88,7 @@ function fake(c: Case = {}) {
     mode: () => "live",
     hasAny: async (_u: unknown, groups: string[]) =>
       groups.some((g) => (c.held ?? ["ORDERS"]).includes(g)),
+    effective: async () => ({ groups: [], version: 1 }),
   };
   const controller = new InvoiceIssueSaleController(orders as never, permissions as never);
   return { controller, prisma, featureConfig, findOne, invoice };

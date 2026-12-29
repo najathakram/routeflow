@@ -29,6 +29,13 @@ To learn more about Next.js, take a look at the following resources:
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
+## Releases
+
+- Railway rebuilds this service only when a merge to `master` changes a file under `apps/web/**` or `packages/**` (`watchPatterns` in [`railway.toml`](railway.toml)).
+- An empty commit, or a merge that changes only `docs/`, doesn't rebuild it.
+- A version is live only when `/api/health` answers with its `sha`. A green deploy status isn't proof.
+- A merge can be missed (seen on 2026-12-29). The next merge that touches these paths brings it live too.
+
 ## Deploy on Vercel
 
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.

@@ -18,6 +18,7 @@ import { escapeHtml } from "../common/html-escape";
 import { sellerAcceptsBuyerWrite, sellerUnavailableException } from "./seller-status-gate";
 import { sellerDisplayName } from "../common/seller-display-name";
 import { applyLinkChange, approvePending, changeLinkIf, disconnectBySeller } from "./link-state";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 @Injectable()
 export class BuyerService {
@@ -534,7 +535,12 @@ export class BuyerService {
   ) {
     // Get all operator users for this tenant to notify them
     const operators = await this.prisma.user.findMany({
-      where: { tenantId, role: { in: ["OPERATOR", "TENANT_ADMIN"] }, status: "ACTIVE" },
+      where: {
+        tenantId,
+        ...NOT_LIMITED_STAFF,
+        role: { in: ["OPERATOR", "TENANT_ADMIN"] },
+        status: "ACTIVE",
+      },
       select: { email: true },
     });
 
