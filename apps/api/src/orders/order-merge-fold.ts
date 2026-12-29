@@ -8,6 +8,7 @@ import { withAfterCommit } from "../common/after-commit";
 import { compositionStampOf } from "./order-composition";
 import { customerIsTaxExempt, orderTotalsOf } from "./order-totals";
 import { discountModeOf } from "../common/discount-tax-mode";
+import { mergedNote } from "./line-discounts";
 import { appendMergeRevisionInTx, mergeNotesOf } from "./order-revisions";
 import * as authorship from "./line-author-channel";
 import { roundMoney } from "@routeflow/pricing";
@@ -319,7 +320,8 @@ export async function mergeAllPendingForCustomerImpl(
               hasRegulated: activeItems.some((li: any) => li.trackedCategoryId != null),
             },
           });
-          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes); // row 372 MF2
+          const full = mergedNote(winner.lineItems, mergeWrites, activeItems); // W-3647
+          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes, full); // row 372 MF2
         });
 
         self.logger.log(
@@ -561,7 +563,8 @@ export async function forceConsolidateCustomerImpl(
               ...routeUpdate,
             },
           });
-          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes); // row 372 MF2
+          const full = mergedNote(winner.lineItems, mergeWrites, activeItems); // W-3647
+          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes, full); // row 372 MF2
           // If the winner carries a pending mirror draft, re-sync it to the merged lines.
           const by = { orderId: winner.id, tenantId: self.prisma.getTenantId() };
           const held = await noteLineWrites(tx, by, before, joined); // W-2846

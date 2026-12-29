@@ -110,8 +110,9 @@ type MergeLineUpdateData = Pick<
 } & Partial<OverrideStamp>;
 
 export type MergeLineWrite =
-  | { kind: "update"; lineId: string; data: MergeLineUpdateData }
-  | { kind: "create"; data: MergeLineWriteData };
+  // `full`: the discounts its parts bring, for the note (`mergedNote`)
+  | { kind: "update"; lineId: string; data: MergeLineUpdateData; full?: number }
+  | { kind: "create"; lineId?: undefined; data: MergeLineWriteData; full?: number };
 
 export interface MergeWarning {
   /** SA-124: `packMismatch` is a genuine disagreement (packsSeen has 2+ entries); `livePackFallback`
@@ -258,6 +259,7 @@ export function buildMergeLineWrites(
         const c = group.contributions[0];
         writes.push({
           kind: "create",
+          full: orderLineDiscount(c) || undefined,
           data: {
             productId,
             appendRank: rankOf(c),
@@ -321,6 +323,7 @@ export function buildMergeLineWrites(
           : losersInGroup.find((c) => hasOverrideStamp(c));
         writes.push({
           kind: "update",
+          full: kept || undefined,
           lineId: group.winnerInGroup!.id!,
           data: {
             qty: merged.qty,
@@ -346,6 +349,7 @@ export function buildMergeLineWrites(
       } else {
         writes.push({
           kind: "create",
+          full: kept || undefined,
           data: {
             productId,
             appendRank: Math.min(...losersInGroup.map(rankOf)),

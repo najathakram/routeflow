@@ -3306,18 +3306,14 @@ export class OrdersService implements OnApplicationBootstrap {
 
         // Returns Inside Order Creation PR-1c (design.md §4/§6.4, M7): a DRIVER edit that
         // drops this order's gross below the credit already issued/held against its own
-        // inline returns is refused — a driver could otherwise erase (by editing the sale
-        // down) the very goods the driver-cap check measured against. Read AFTER the
-        // `Order FOR UPDATE` above (:3587 in the pre-PR-1c line numbering) so it sees every
-        // inline return committed before this edit's lock was granted. Staff (OPERATOR/
+        // inline returns is refused — a driver could otherwise erase the very goods the driver-cap
+        // check measured against. Read AFTER the `Order FOR UPDATE` above. Staff (OPERATOR/
         // TENANT_ADMIN) edits are NOT capped here — they can also approve/reduce a held
         // return, so they're trusted with the same edit CUSTOMER/system flows already allow.
         if (user?.role === UserRole.DRIVER) {
           const inlineReturnCredit = await sumInlineReturnCredit(tx, orderId);
-          if (
-            inlineReturnCredit > 0.001 &&
-            ld.gross(total, tax, activeItems) < inlineReturnCredit - 0.001
-          ) {
+          const before = ld.gross(total, tax, activeItems);
+          if (inlineReturnCredit > 0.001 && before < inlineReturnCredit - 0.001) {
             throw new BadRequestException({
               statusCode: 400,
               code: API_ERROR_CODES.ORDER_BELOW_RETURN_CREDIT,

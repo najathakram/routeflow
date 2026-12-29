@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "util";
 import { Prisma } from "@prisma/client";
 import {
   computeLineSubtotal,
@@ -89,13 +90,22 @@ export const gross = (total: number, tax: number, lines: ReadonlyArray<any>): nu
 export const noticeOf = (said: readonly string[]) =>
   said.length ? { notice: said.join(" ") } : {};
 
+/** The note a save leaves by line id: the full discount of a line, and the line it belongs to. */
+export type FullDiscounts = Record<string, { full: number } & Record<string, unknown>>;
+const figuresOf = (l: any) => ({
+  productId: l.productId ?? null,
+  qty: Number(l.qty),
+  unitPrice: Number(l.unitPrice),
+  subtotal: Number(l.subtotal),
+});
+
 /** What the order's own discount takes beyond the goods of its lines. */
 const shortOf = (order: { discountAmount?: unknown }, lines: ReadonlyArray<any>) =>
   roundMoney(lines.reduce((n, l) => n - Number(l.subtotal), Number(order.discountAmount ?? 0)));
 
 /**
  * A discount gives way when its line, or the goods beside the order's own discount, are worth less. The save's History row
- * notes the full one by line id (`settle`); here it goes back on the held lines, so the next rewrite starts from it.
+ * notes the full one; here it goes back on each held line that still stands as noted, so the next rewrite starts from it.
  */
 export async function markFull<T extends { id: string }>(
   tx: any,
@@ -104,15 +114,15 @@ export async function markFull<T extends { id: string }>(
 ): Promise<T[]> {
   const live: any[] = held.filter((l: any) => l.status !== "CANCELLED");
   const short = shortOf(order, live) >= 0;
-  if (!live.some((l) => (short || !Number(l.subtotal)) && heldLineDiscount(l))) return held;
+  if (!live.some((l) => short || Number(l.subtotal) === 0)) return held;
   const last = await tx.orderRevision.findFirst({
     where: { orderId: order.id, snapshot: { path: ["fullDiscounts"], not: Prisma.AnyNull } },
     orderBy: { revisionNumber: "desc" },
     select: { snapshot: true },
   });
   for (const l of live) {
-    const full = Number(last?.snapshot.fullDiscounts[l.id] ?? 0);
-    if (full > orderLineDiscount(l)) l.fullDiscount = full;
+    const { full, ...as } = last?.snapshot.fullDiscounts[l.id] ?? {};
+    if (full && isDeepStrictEqual(as, figuresOf(l))) l.fullDiscount = full;
   }
   return held;
 }
@@ -128,7 +138,7 @@ export async function settle(
   order: { discountAmount?: unknown },
   held: ReadonlyArray<any>,
   said: string[],
-): Promise<{ activeItems: any[]; fullDiscounts?: Record<string, number> }> {
+): Promise<{ activeItems: any[]; fullDiscounts?: FullDiscounts }> {
   const free = held.filter((h) => h.status !== "CANCELLED" && orderLineDiscount(h));
   const activeItems: any[] = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
@@ -150,7 +160,7 @@ export async function settle(
     return [{ l, h, was, own }];
   });
   let short = shortOf(order, activeItems);
-  const fullDiscounts: Record<string, number> = {};
+  const fullDiscounts: FullDiscounts = {};
   for (const { l, h, was, own } of pairs) {
     const back = Math.max(0, Math.min(short, own - Number(l.subtotal)));
     short -= back;
@@ -159,11 +169,27 @@ export async function settle(
       await tx.orderItem.update({ where: { id: l.id }, data: { subtotal: l.subtotal } });
     const [full, now] = [orderLineDiscount(h), roundMoney(own - l.subtotal)];
     if (full <= now || (l.subtotal && !back)) continue; // it did not give way
-    fullDiscounts[l.id] = full;
+    fullDiscounts[l.id] = { full, ...figuresOf(l) };
     const words =
       `The $${full.toFixed(2)} discount on “${l.name ?? l.product?.name}” is $${now.toFixed(2)} for now, ` +
       "so nothing goes below $0.00. The rest comes back when the amount goes up.";
     if (now !== heldLineDiscount(h) && !said.includes(words)) said.push(words);
   }
   return { activeItems, fullDiscounts };
+}
+
+/** The same note for merged orders: a folded line's full discount is its parts' (`full` on its write). */
+export function mergedNote(
+  held: ReadonlyArray<any>,
+  writes: ReadonlyArray<{ lineId?: string; full?: number; data: object }>,
+  lines: ReadonlyArray<any>,
+): FullDiscounts | undefined {
+  const notes = lines.flatMap((l) => {
+    const made = (w: any) => !w.lineId && isDeepStrictEqual(figuresOf(w.data), figuresOf(l));
+    const mine = held.find((h) => h.id === l.id);
+    const w = writes.find(mine ? (x) => x.lineId === l.id : made);
+    const full = w ? (w.full ?? 0) : mine ? orderLineDiscount(mine) : 0;
+    return full > heldLineDiscount(l) ? [[l.id, { full, ...figuresOf(l) }]] : [];
+  });
+  return notes.length ? Object.fromEntries(notes) : undefined;
 }
