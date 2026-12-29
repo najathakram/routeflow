@@ -1,5 +1,5 @@
 // W3 (dead-weight): READ-ONLY report of API routes that had ZERO calls over the last N days, among the
-// 111 routes the audit found with no in-repo caller (apps/api/scripts/data/no-caller-routes.json).
+// 109 routes the audit found with no in-repo caller (apps/api/scripts/data/no-caller-routes.json).
 //
 // WHAT THE COUNTS ARE: the route hit counter (apps/api/src/route-hits) counts AUTHENTICATED/ALLOWED calls,
 // per route TEMPLATE, per UTC day, tenant-agnostic. Calls refused by a guard (401/403) or throttled never
@@ -314,13 +314,13 @@ async function selfTest() {
       },
     ],
     [
-      "the checked-in route list has 111 unique METHOD /api/v1 routes with a confidence",
+      "the checked-in route list has 109 unique METHOD /api/v1 routes with a confidence",
       () => {
         const list = loadNoCallerRoutes();
         const unique = new Set(list.map((r) => r.route));
         return (
-          list.length === 111 &&
-          unique.size === 111 &&
+          list.length === 109 &&
+          unique.size === 109 &&
           list.every(
             (r) =>
               /^(GET|POST|PUT|PATCH|DELETE) \/api\/v1\//.test(r.route) &&

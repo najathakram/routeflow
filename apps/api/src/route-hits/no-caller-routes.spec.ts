@@ -58,9 +58,9 @@ function declaredRoutes(): Set<string> {
 describe("no-caller route list (W3)", () => {
   const declared = declaredRoutes();
 
-  it("has 111 unique routes in the `METHOD /api/v1/...` form the counter emits", () => {
-    expect(LIST).toHaveLength(111);
-    expect(new Set(LIST.map((r) => r.route)).size).toBe(111);
+  it("has 109 unique routes in the `METHOD /api/v1/...` form the counter emits", () => {
+    expect(LIST).toHaveLength(109);
+    expect(new Set(LIST.map((r) => r.route)).size).toBe(109);
     for (const r of LIST) expect(r.route).toMatch(/^(GET|POST|PUT|PATCH|DELETE) \/api\/v1\//);
   });
 

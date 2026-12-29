@@ -74,7 +74,7 @@
   "apps/api/src/import/connectors/source-connectors.ts": 2,
   "apps/api/src/import/duplicate-match.service.ts": 1,
   "apps/api/src/import/external-ref.service.ts": 1,
-  "apps/api/src/import/import.controller.ts": 8,
+  "apps/api/src/import/import.controller.ts": 6,
   "apps/api/src/import/import.service.ts": 1,
   "apps/api/src/import/inventory-import.ts": 4,
   "apps/api/src/import/migration.service.ts": 6,
