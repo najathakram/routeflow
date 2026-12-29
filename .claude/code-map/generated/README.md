@@ -4,13 +4,13 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4576 files in 139 modules.
+4581 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
 - api `apps/api/src/app-links/`: 2 files, [app-links](api/app-links.md)
 - api `apps/api/src/audit/`: 16 files, [audit](api/audit.md)
-- api `apps/api/src/auth/`: 58 files, [auth](api/auth.md)
+- api `apps/api/src/auth/`: 60 files, [auth](api/auth.md)
 - api `apps/api/src/authorizations/`: 13 files, [authorizations](api/authorizations.md)
 - api `apps/api/src/billing/`: 184 files, [billing](api/billing.md)
 - api `apps/api/src/bookkeeping/`: 12 files, [bookkeeping](api/bookkeeping.md)
@@ -31,7 +31,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 48 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 75 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 232 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 235 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
