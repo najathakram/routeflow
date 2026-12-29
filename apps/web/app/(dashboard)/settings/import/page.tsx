@@ -36,12 +36,14 @@ import {
   type IncompleteProduct,
 } from "@/lib/api/import-resolution";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
+import { useStockFileCheck } from "@/components/import/StockFileCheck";
 import {
   PRODUCT_IMPORT_COLUMNS,
   CUSTOMER_IMPORT_COLUMNS,
   PRODUCT_IMPORT_TEMPLATE_HEADERS,
   CUSTOMER_IMPORT_TEMPLATE_HEADERS,
   LEGACY_IMPORT_KEY_COLUMNS,
+  type InventoryImportRow,
 } from "@routeflow/types";
 import { validateDocumentPrefix } from "@/lib/document-prefix";
 
@@ -57,6 +59,8 @@ interface ImportResult {
   errors: string[];
   suppliersCreated?: number;
   suppliersUpdated?: number;
+  /** The stock file only: what was done with each row. */
+  rows?: InventoryImportRow[];
 }
 
 interface ImportSection {
@@ -280,6 +284,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
   const [loading, setLoading] = React.useState(false);
   const [showErrors, setShowErrors] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const check = useStockFileCheck(section.id === "inventory" ? file : null, result?.rows);
+  const seeList = check.list && !result && !check.unsure;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -288,6 +294,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
       setResult(null);
       setShowErrors(false);
     }
+    // the same name chosen again is a change only when the field is empty
+    e.target.value = "";
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -305,6 +313,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
     try {
       const formData = new FormData();
       formData.append("file", file);
+      if (check.page) formData.append("page", check.page);
       const res = await apiClient.post(section.endpoint, formData, {
         headers: { "Content-Type": "multipart/form-data" },
         timeout: 300_000, // 5 min for large files
@@ -321,6 +330,11 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
       if (duplicates > 0) {
         summary += `, ${duplicates} duplicate${duplicates !== 1 ? "s" : ""} skipped`;
       }
+      const kept = ((d.rows ?? []) as InventoryImportRow[]).filter(
+        (r) => r.status === "unchanged" && r.fromPieces !== r.toPieces,
+      ).length;
+      if (kept > 0)
+        summary += `, ${kept} ${kept === 1 ? "product kept its" : "products kept their"} newer stock`;
       if (d.suppliersCreated || d.suppliersUpdated) {
         const parts: string[] = [];
         if (d.suppliersCreated)
@@ -340,6 +354,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         description: err?.response?.data?.message ?? "Check your file format and try again.",
         variant: "error",
       });
+      if (section.id === "inventory") setResult(null);
+      check.again();
     } finally {
       setLoading(false);
     }
@@ -353,7 +369,9 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         onDragOver={(e) => e.preventDefault()}
         onClick={() => inputRef.current?.click()}
         className={cn(
-          "flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 cursor-pointer transition-colors min-h-[100px]",
+          "flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 cursor-pointer transition-colors min-h-[100px]",
+          // the stock list comes in below Import; a zone that gives way would move Import from under the finger
+          !(file && section.id === "inventory") && "flex-1",
           file
             ? "border-brand-300 bg-brand-50"
             : "border-surface-border hover:border-brand-300 hover:bg-brand-50/30",
@@ -370,8 +388,9 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         {file ? (
           <div className="text-center">
             <p className="text-sm font-medium text-brand-600">{file.name}</p>
-            <p className="text-xs text-navy/70">
-              {(file.size / 1024).toFixed(1)} KB · Click to change
+            <p className={cn("text-xs", seeList ? "font-medium text-navy" : "text-navy/70")}>
+              {(file.size / 1024).toFixed(1)} KB ·{" "}
+              {seeList ? "Look at the list below" : "Click to change"}
             </p>
           </div>
         ) : (
@@ -386,8 +405,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
 
       {/* Import button */}
       <button
-        onClick={handleImport}
-        disabled={!file || loading}
+        onClick={() => (check.unsure ? check.again() : handleImport())}
+        disabled={!file || loading || check.checking}
         className="w-full rounded-lg bg-brand-500 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-40 transition-colors"
       >
         {loading ? (
@@ -395,10 +414,18 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
             Importing…
           </span>
+        ) : check.checking ? (
+          "Checking the file…"
+        ) : check.unsure ? (
+          "Check the file again"
+        ) : check.replaces ? (
+          `Import and replace ${check.replaces} newer ${check.replaces === 1 ? "count" : "counts"}`
         ) : (
           `Import ${section.label}`
         )}
       </button>
+
+      {check.list}
 
       {/* Errors */}
       {result && result.errors.length > 0 && (
