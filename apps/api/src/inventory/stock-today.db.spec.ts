@@ -2074,14 +2074,17 @@ const WORKS: Story[] = [
     outB: 0,
   },
   {
-    name: "refused 10 with an invoice, 4 taken back on the next order's return, the refused order deleted",
+    name: "a sent sale of 10 set back and refused, 4 returned on the next order, the refused order deleted",
     run: async (s) => {
-      await s.newInvoice(10, { delivered: false });
+      await s.deliveredSent(10);
       const first = s.orderId;
+      await s.reopen();
+      await s.status("PENDING", { reason: "Goes out again" });
       await s.onTruck();
       await s.visit(0);
       await s.newOrder(0, { items: [{ productId: s.b, qty: 1 }] });
       await s.returnSheet(4);
+      expect(await s.out()).toBe(6);
       s.orderId = first;
       await s.deleteOrder();
     },
