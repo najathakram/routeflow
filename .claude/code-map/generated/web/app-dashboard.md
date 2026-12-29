@@ -192,6 +192,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceReturns.tsx`: `useSaleReturns(orderId?)`, `alreadyReturned(returns, fresh)`, `InvoiceReturns({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceTotalsSummary.tsx`: `interface InvoiceTotalsSummaryProps`, `InvoiceTotalsSummary({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/IssueDraftSale.tsx`: `useIssueDraftSale(invoice, {…})`
+- `apps/web/app/(dashboard)/invoices/[id]/IssueInvoiceAction.tsx`: `canIssueDraft(invoice, sale)`, `IssueInvoiceAction(props)`, `useFocusAfterIssue(status)`
 - `apps/web/app/(dashboard)/invoices/[id]/MarkBouncedModal.tsx`: `MarkBouncedModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/RemoveCreditButton.tsx`: `RemoveCreditButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx`: `StatusRibbon({…})`
@@ -301,7 +302,7 @@
 - `apps/web/app/(dashboard)/invoices/recurring/_components/RecurringInvoiceForm.tsx`: `interface RecurringInvoiceFormProps`, `RecurringInvoiceForm({…})`
 - `apps/web/app/(dashboard)/invoices/recurring/new/page.tsx`: `NewRecurringInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/recurring/page.tsx`: `RecurringInvoicesPage()`
-- `apps/web/app/(dashboard)/invoices/use-unknown-code.ts`: `useUnknownCode(input, putBack)`
+- `apps/web/app/(dashboard)/invoices/use-unknown-code.ts`: `useUnknownCode(input, putBack, picked?)`
 - `apps/web/app/(dashboard)/layout.tsx`: `DashboardLayout({…})`
 - `apps/web/app/(dashboard)/orders/[id]/AppliedCreditsPanel.tsx`: `appliedOnOrderRows(order)`, `AppliedCreditsPanel({…})`
 - `apps/web/app/(dashboard)/orders/[id]/CancelOrderButton.tsx`: `WITH_CARRIER_COPY`, `CancelOrderButton({…})`
@@ -664,5 +665,3 @@
 - `apps/web/app/(dashboard)/settings/_components/SettingsRail.tsx`: `SettingsRail({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsShell.tsx`: `SettingsShell({…})`
 - `apps/web/app/(dashboard)/settings/_components/SidebarEditor.tsx`: `SidebarEditor()`
-- `apps/web/app/(dashboard)/settings/_components/StaffAccessChoice.tsx`: `StaffAccessChoice({…})`, `StaffAccessBadge({…})`
-- `apps/web/app/(dashboard)/settings/_components/StaffOrderEmailCard.tsx`: `StaffOrderEmailCard()`
