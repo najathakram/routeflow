@@ -39,6 +39,10 @@ export const STAFF_ACCESS_COPY = {
   paymentsByAdmin: "Payments are recorded by your admin.",
   needChange: "Need a change? Ask your admin.",
   noEmail: "No email on file. Ask your admin to add one.",
+  discountGone: "The discount on this line was removed.",
+  pickProduct: (line: number) => `Line ${line}: pick a product from the list, or remove it.`,
+  noCharge: (line: string) =>
+    `“${line}” is a charge. Ask your admin to add it, or remove this line.`,
   wrongAmount: "Wrong amount? Ask your admin to correct it.",
   kept: (paid: string, rest: string) =>
     `Payment of ${paid} recorded. ${rest} is kept as credit for this customer.`,

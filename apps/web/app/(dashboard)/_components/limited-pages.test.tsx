@@ -373,6 +373,33 @@ describe("New invoice", () => {
     expect(mockKeys[0]).toEqual(expect.any(String));
     expect(mockKeys[1]).toBe(mockKeys[0]);
   });
+  it("nothing on it: asks for a product, and names no way he doesn't have", async () => {
+    window.history.replaceState({}, "", `/invoices/new?customerId=${CUST}`);
+    show(<NewInvoicePage />);
+    await screen.findAllByText("Acme Co");
+    await userEvent.click(screen.getByRole("button", { name: /issue invoice/i }));
+    expect(await screen.findAllByText("Add at least one product.")).not.toHaveLength(0);
+    expect(screen.queryByText(/Fee or correction/)).toBeNull();
+  });
+  it("a charge from before the limit: says which one and what to do, and nothing is sent", async () => {
+    window.history.replaceState({}, "", `/invoices/new?customerId=${CUST}`);
+    mockRole = "TENANT_ADMIN"; // may set prices, so the charge button is there
+    const view = show(<NewInvoicePage />, ALL);
+    await userEvent.click(await screen.findByRole("button", { name: /^New invoice/ }));
+    await screen.findAllByText("Acme Co");
+    await userEvent.click(screen.getByRole("button", { name: /add a charge/i }));
+    await userEvent.type(screen.getByLabelText("Charge name"), "Gift wrap");
+    fireEvent.change(screen.getByLabelText("Price"), { target: { value: "5" } });
+    mockRole = "OPERATOR";
+    again(view);
+    await userEvent.click(screen.getByRole("button", { name: /issue invoice/i }));
+    expect(
+      await screen.findAllByText(
+        "“Gift wrap” is a charge. Ask your admin to add it, or remove this line.",
+      ),
+    ).not.toHaveLength(0);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
   it.each([
     ["the limit arrives meanwhile: neither is sent", true],
     ["ordinary staff: both are (control)", false],
@@ -438,6 +465,29 @@ describe("Edit", () => {
     expect(items[0].id).toBeUndefined();
     expect(items[0].discount).toBeUndefined();
     expect(items[0]).not.toHaveProperty("taxRate");
+  });
+  it("the discount that goes with the old product is said on the line", async () => {
+    mockAnswers[`/invoices/${ID}`] = { ...own, items: [{ ...line, discount: "5.00" }] };
+    await scan({ id: OTHER, name: "Gadget", pricePerUnit: "7.00" }, () =>
+      screen.getByDisplayValue("Widget"),
+    );
+    expect(screen.getByText("The discount on this line was removed.")).toBeInTheDocument();
+  });
+  it("a line typed without picking a product: says which one and what to do, and nothing is sent", async () => {
+    mockAnswers[`/invoices/${ID}`] = own;
+    const user = userEvent.setup();
+    show(<EditInvoicePage />);
+    await screen.findByLabelText("Qty");
+    expect(screen.queryByText("The discount on this line was removed.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    const field = () => screen.getAllByPlaceholderText(/product|scan/i).at(-1)!;
+    await waitFor(() => expect(field()).toBeEnabled());
+    await user.type(field(), "Gift wrap");
+    await user.click(screen.getByRole("button", { name: /save/i }));
+    expect(
+      await screen.findByText("Line 2: pick a product from the list, or remove it."),
+    ).toBeInTheDocument();
+    expect(mockSend).not.toHaveBeenCalled();
   });
   it("a product priced $0.00 can be added: its price goes along", async () => {
     mockAnswers[`/invoices/${ID}`] = own;

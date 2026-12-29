@@ -14,7 +14,7 @@ import { priceRightsRefusalCopy } from "@/lib/price-rights-copy";
 import { useInvoiceCreateAnswer } from "../invoice-create-answer";
 import { saleUndoAction } from "../sale-undo";
 import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
-import { useStaffAccess } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import {
   saleUnitPriceField,
   unitPayload,
@@ -218,8 +218,11 @@ export function useSaleSubmit({
     if (!customer) errs.customer = "Please select a customer.";
     // charges alone are a fee: an order needs a product
     if (!saleLines.some((it) => it.productId))
-      errs.items =
-        "Add at least one product. (For a fee or charge with no products, go back and choose “Fee or correction”.)";
+      errs.items = limited
+        ? "Add at least one product."
+        : "Add at least one product. (For a fee or charge with no products, go back and choose “Fee or correction”.)";
+    const charge = limited && saleLines.find(isCharge); // typed before the limit arrived
+    if (charge) errs.items = STAFF_ACCESS_COPY.noCharge(charge.description.trim());
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       toast({ title: errs.customer ?? errs.items, variant: "error" });

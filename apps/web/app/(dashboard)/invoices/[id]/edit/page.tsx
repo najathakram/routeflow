@@ -102,7 +102,7 @@ import { sellableFlat } from "@/lib/product-search-groups";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
-import { useStaffAccess } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { ChangeCustomerCard } from "@/components/invoices/ChangeCustomerDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import {
@@ -956,8 +956,9 @@ export default function EditInvoicePage() {
         break;
       }
       if (!it.description.trim()) {
-        errs.items =
-          saleEdit || mirrorEdit
+        errs.items = limited
+          ? STAFF_ACCESS_COPY.pickProduct(items.indexOf(it) + 1)
+          : saleEdit || mirrorEdit
             ? "Pick a product from the list for every line."
             : "All line items must have a description.";
         break;
@@ -1909,6 +1910,11 @@ export default function EditInvoicePage() {
                                 }
                               />
                             ),
+                        )}
+                      {limited &&
+                        !item.id &&
+                        Number(invoice.items?.find((l) => l.id === item.key)?.discount) > 0 && (
+                          <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>
                         )}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
