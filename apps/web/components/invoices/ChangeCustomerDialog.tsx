@@ -185,7 +185,7 @@ export function ChangeCustomerDialog({
     | "orderId"
     | "customer"
     | "payments"
-    | "sentAt"
+    | "sendState"
     | "voidSaleOffered"
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
@@ -809,7 +809,7 @@ export function ChangeCustomerAction({
     | "orderId"
     | "customer"
     | "payments"
-    | "sentAt"
+    | "sendState"
     | "invoiceNumber"
     | "routed"
   >;
