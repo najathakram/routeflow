@@ -1085,10 +1085,16 @@ async function buildStockTodayWorld() {
         });
         return as(() => inventory.assignToVariants(dto, admin.sub));
       },
-      /** Stock levels import: one row of A. */
-      async importStock(pieces: number) {
+      /** Stock levels import: one row of A. `saved` = "Use the time this file was saved" is pressed. */
+      async importStock(pieces: number, saved?: Date) {
         const file = Buffer.from(`SKU,Closing Stock\nA-${slug},${pieces}\n`);
-        const done: any = await as(() => importer.importInventory(file, admin.sub));
+        const done: any = await as(() =>
+          importer.importInventory(
+            file,
+            admin.sub,
+            saved && { page: { saved, leave: new Set(), time: new Set([2]) } },
+          ),
+        );
         if (done.errors?.length) throw new Error(done.errors.join("; "));
         return done;
       },
@@ -2626,6 +2632,23 @@ const WORKS: Story[] = [
     run: (s) => s.importStock(940).then(() => s.importStock(940)),
     out: 60,
   },
+  {
+    name: "a stock file of 1,000 made this morning, loaded after 15 were sold, its time pressed (F7)",
+    run: async (s) => {
+      const saved = new Date();
+      await s.newOrder(15);
+      await s.importStock(1000, saved);
+    },
+    out: 15,
+  },
+  {
+    name: "the same file without the press: the file's figure, both figures shown before Import",
+    run: async (s) => {
+      await s.newOrder(15);
+      await s.importStock(1000);
+    },
+    out: 0,
+  },
 
   // ── Box size ──
   { name: "first box size, stock already in pieces", run: (s) => s.boxSize(12, "piece"), out: 0 },
@@ -2691,16 +2714,6 @@ const WRONG_TODAY: Fault[] = [
     out: -100,
     today: -200,
     ref: "audit-blind F6",
-  },
-  {
-    name: "a stock file of 1,000 made this morning, loaded after 15 were sold",
-    run: async (s) => {
-      await s.newOrder(15);
-      await s.importStock(1000);
-    },
-    out: 15,
-    today: 0,
-    ref: "audit-blind F7",
   },
   {
     name: "first box size typed in the family grid: 5 boxes stay 5",

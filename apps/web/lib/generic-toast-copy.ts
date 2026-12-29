@@ -292,6 +292,8 @@ const CODE_COPY: Record<string, string> = {
   // SA-778: a billing action refused in a support session. Fixed sentence, same as the server's.
   [API_ERROR_CODES.IMPERSONATION_NOT_ALLOWED]:
     "This action isn't available in a support session. Ask the account admin to do it.",
+  // W-3531: same sentence as the server's.
+  [API_ERROR_CODES.ACCESS_NOT_INCLUDED]: "This isn't part of your access. Ask your account admin.",
   EMAIL_NOT_CONFIGURED:
     "Email isn't set up for this workspace yet. Connect it under Settings → Email, then try again.",
   EMAIL_SEND_FAILED:
@@ -325,6 +327,8 @@ const CODE_COPY: Record<string, string> = {
     "The pack size changed since this request was filed, so it can't be approved. Nothing was changed. Choose Decline, then add the item to the next order again.",
   [API_ERROR_CODES.MERGE_ALREADY_DECIDED]:
     "This merge request was already decided by someone else. Refresh to see its status.",
+  [API_ERROR_CODES.INVOICE_NOTE_CHANGED]:
+    "Someone changed this note, so yours wasn't saved. Open the invoice to read theirs.",
   [API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY]:
     "The invoice changed while this was happening. Refresh and try again.",
   // B1 R3: a variant name that is only its product's name and the separator; nothing was saved.

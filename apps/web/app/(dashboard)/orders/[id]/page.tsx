@@ -802,6 +802,8 @@ export default function OrderDetailPage() {
                 if (outcome === "skip" || outcome === "offline-later") return;
                 setInvoiceModal({
                   invoiceId: invoice.id,
+                  updatedAt: invoice.updatedAt,
+                  customerId: invoice.customerId,
                   invoiceNumber: invoice.invoiceNumber,
                   total: Number(invoice.total),
                   customerName: order.customer?.businessName ?? "Customer",

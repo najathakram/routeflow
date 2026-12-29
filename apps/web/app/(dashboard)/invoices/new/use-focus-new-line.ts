@@ -33,7 +33,12 @@ export function focusSkipTargetNextFrame(): void {
 
 /** W-1870 PR-10: after the last line is removed, Add line item takes focus (never the body). */
 export function focusAddLineNextFrame(): void {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-add-line]")?.focus());
+  const was = document.activeElement; // on some browsers a click leaves the cursor in a line's box: that one is left
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (active !== was && active !== document.body) return; // the person has moved on
+    document.querySelector<HTMLElement>("[data-add-line]")?.focus();
+  });
 }
 
 /** W-1870 PR-10: after the customer pick, the first line's product field takes focus once the pick's list has closed. */

@@ -9,10 +9,11 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { requireRestrictionTenantId } from "../selling-restrictions/restriction-tenant";
-import { CronExpression } from "@nestjs/schedule";
+import { startOfCalendarDay } from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
 import { blockedTemplateLines } from "./recurring-invoice-restrictions";
-import { calcNextRunAt } from "./recurring-schedule";
+import { calcNextRunAt, lastTickAtOrBefore } from "./recurring-schedule";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CreateRecurringInvoiceDto } from "./dto/create-recurring-invoice.dto";
 import { UpdateRecurringInvoiceDto } from "./dto/update-recurring-invoice.dto";
@@ -33,6 +34,7 @@ import {
 import { loadTierBaseline } from "../invoices/invoice-line-override";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS } from "./recurring-run-issued";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS };
 /** REG-B106: RecurringInvoice.lastRunStatus values (schema comment: "SUCCESS" | "FAILED"). */
@@ -108,6 +110,11 @@ export class RecurringInvoicesService {
     billedFor?: Date,
   ): Date {
     return calcNextRunAt(frequency, dayOfWeek, dayOfMonth, from, billedFor);
+  }
+
+  /** W-3063: the business's own calendar day at `at`, as `nextRunAt` stores a day (its UTC midnight). */
+  private async businessDay(at = new Date()): Promise<Date> {
+    return startOfCalendarDay(at, await tenantTimeZone(this.prisma));
   }
 
   // ─── CRUD ─────────────────────────────────────────────────────────────────
@@ -350,16 +357,16 @@ export class RecurringInvoicesService {
     // silently skip a cycle whose run FAILED, which is then never billed.
     if (ri.isActive) return ri;
     // F-05 (SA-247(b), SA-268): a resumed schedule bills from the NEXT occurrence — a cycle that fell inside ANY
-    // pause (a selling-restriction suspension or an admin pause) is billed only by an explicit "Run now". If
-    // nextRunAt has passed, the midnight run would otherwise issue a make-up for it, so reactivation moves it to
-    // the next occurrence after NOW in the same transaction and records the skipped cycle in the audit row.
-    // A nextRunAt still in the future is left untouched.
-    const now = new Date();
-    const stale = ri.nextRunAt != null && ri.nextRunAt.getTime() <= now.getTime();
+    // pause (a selling-restriction suspension or an admin pause) is billed only by an explicit "Run now". If a
+    // billing tick has reached nextRunAt, the next run would otherwise issue a make-up for it, so reactivation moves
+    // it to the first occurrence no tick has reached, in the same transaction, and records the skipped cycle in the
+    // audit row. A nextRunAt no tick has reached is left untouched.
+    const billedDay = await this.businessDay(lastTickAtOrBefore(new Date()));
+    const stale = ri.nextRunAt != null && ri.nextRunAt <= billedDay;
     // The suspension notice must not outlive the suspension (the card would show it on an active template).
     const clearNotice = String(ri.lastError ?? "").startsWith(SUSPENDED_ERROR_PREFIX);
     const nextRunAt = stale
-      ? this.calcNextRunAt(ri.frequency, ri.dayOfWeek, ri.dayOfMonth, now)
+      ? this.calcNextRunAt(ri.frequency, ri.dayOfWeek, ri.dayOfMonth, billedDay)
       : undefined;
     return this.prisma.tenantTransaction(async (tx: any) => {
       // Conditional on the row still being inactive: a concurrent toggle makes this a no-op, never a second advance.
@@ -434,16 +441,16 @@ export class RecurringInvoicesService {
     reasons: Array<{ productName?: string | null; ruleId?: string | null }>,
   ): Promise<void> {
     const names = [...new Set(reasons.map((r) => r.productName).filter(Boolean))].join(", ");
-    // The skipped cycle is NEVER billed as a make-up: nextRunAt moves to the next occurrence AFTER now in
+    // The skipped cycle is NEVER billed as a make-up: nextRunAt moves to the next occurrence AFTER today in
     // the SAME update that suspends, so reactivation resumes from the schedule. The flag and its audit row
     // commit together (AuditService swallows errors, so it cannot be the record of a state change).
-    const now = new Date();
-    const dueAt = ri.nextRunAt ? new Date(ri.nextRunAt) : now;
+    const today = await this.businessDay();
+    const dueAt = ri.nextRunAt ? new Date(ri.nextRunAt) : today;
     const nextRunAt = this.calcNextRunAt(
       ri.frequency,
       ri.dayOfWeek,
       ri.dayOfMonth,
-      dueAt.getTime() > now.getTime() ? dueAt : now,
+      dueAt > today ? dueAt : today,
     );
     await this.prisma.tenantTransaction(async (tx: any) => {
       await tx.recurringInvoice.update({
@@ -458,12 +465,13 @@ export class RecurringInvoicesService {
       await this.auditInTx(tx, "recurring-invoice.suspended", ri.id, null, {
         reason: "SELLING_RESTRICTED",
         ruleIds: [...new Set(reasons.map((r) => r.ruleId).filter(Boolean))],
-        skippedCycle: (ri.nextRunAt ? new Date(ri.nextRunAt) : now).toISOString(),
+        skippedCycle: dueAt.toISOString(),
       });
     });
     const operators = await this.prisma.user.findMany({
       where: {
         tenantId: this.prisma.getTenantId(),
+        ...NOT_LIMITED_STAFF,
         role: { in: ["OPERATOR", "TENANT_ADMIN"] },
         status: "ACTIVE",
       },
@@ -551,17 +559,18 @@ export class RecurringInvoicesService {
     // that reads as success. SUCCESS is written LAST (after the invoice is linked); a
     // create failure overwrites the provisional text with the real error and gives the
     // cycle back (below).
-    // REG-B46: advance from the LATER of the due date and now. Advancing from `ri.nextRunAt`
+    // REG-B46: advance from the LATER of the due date and the business's today (W-3063: not the UTC day, which on a
+    // US evening is already tomorrow and would jump over a cycle due then). Advancing from `ri.nextRunAt`
     // alone is one cycle at a time, which is still in the PAST for a backlogged template —
     // and B46 froze every MONTHLY template at its original due date (a long pause via
     // deactivate/activate, or an operator-set past date, does the same). The cron selects on
-    // `nextRunAt <= now`, so such a template would be re-selected every night, minting one
+    // `nextRunAt <= today`, so such a template would be re-selected every night, minting one
     // real customer invoice per night until it caught up. Missed cycles are deliberately NOT
     // billed retroactively: this run is the single make-up invoice and the schedule resumes
     // at the first occurrence after today, so the claim is always strictly future (R4).
-    const now = new Date();
-    const dueAt = ri.nextRunAt ? new Date(ri.nextRunAt) : now;
-    const advanceFrom = dueAt.getTime() > now.getTime() ? dueAt : now;
+    const today = await this.businessDay();
+    const dueAt = ri.nextRunAt ? new Date(ri.nextRunAt) : today;
+    const advanceFrom = dueAt > today ? dueAt : today;
     const nextRunAt = this.calcNextRunAt(
       ri.frequency,
       ri.dayOfWeek,
@@ -647,7 +656,7 @@ export class RecurringInvoicesService {
       // commits the invoice + its ledger rows in ONE tenantTransaction and has no
       // post-commit step on this path (it never passes `send`), so a throw means no
       // invoice exists — restoring nextRunAt cannot mint a duplicate, and it lets the
-      // midnight cron retry tomorrow / "Run now" bill THIS cycle rather than the next.
+      // next cron run retry / "Run now" bill THIS cycle rather than the next.
       // lastRunAt is deliberately kept: it is the time of the attempt.
       // REG-B106: the restore is a COMPARE-AND-SET on the value this run's own claim
       // wrote (`nextRunAt`), not a plain update on the id. Between the claim and this
@@ -756,10 +765,7 @@ export class RecurringInvoicesService {
 
   // ─── Scheduled cron ──────────────────────────────────────────────────────
 
-  @LeaderCron(
-    CronExpression.EVERY_DAY_AT_MIDNIGHT,
-    "recurring-invoices.generateDueRecurringInvoices",
-  )
+  @LeaderCron("0 0,10 * * *", "recurring-invoices.generateDueRecurringInvoices")
   async generateDueRecurringInvoices() {
     // RF-008: cron has no HTTP request context so ALS is empty. Fetch all
     // active tenants and run each in its own ALS scope so forTenant() works.
@@ -774,10 +780,11 @@ export class RecurringInvoicesService {
 
     for (const tenant of activeTenants) {
       await this.tenantCtx.run(tenant.id, async () => {
+        const today = await this.businessDay(); // W-3063: due when its date has come on the business's own calendar
         const due = await this.prisma.forTenant().recurringInvoice.findMany({
           // REG-B131: never generate (or auto-email) for a removed customer. Stateless, so a restored
           // customer's schedule resumes on its own; nextRunAt is left untouched while removed.
-          where: { isActive: true, nextRunAt: { lte: new Date() }, customer: { deletedAt: null } },
+          where: { isActive: true, nextRunAt: { lte: today }, customer: { deletedAt: null } },
           include: { items: true, customer: true },
         });
 
@@ -788,7 +795,7 @@ export class RecurringInvoicesService {
           (await this.prisma.forTenant().recurringInvoice.count({
             where: {
               isActive: true,
-              nextRunAt: { lte: new Date() },
+              nextRunAt: { lte: today },
               customer: { deletedAt: { not: null } },
             },
           })) ?? 0;

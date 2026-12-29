@@ -65,17 +65,22 @@ export type NightlyCode =
 /** `order` is there when the finder named it: its status and its invoices' statuses, for the mail. */
 export type NightlyFinding = { code: NightlyCode; id: string; order?: OutOfStepOrder };
 
-const orderInclude = (tenantId: string) =>
-  ({
-    lineItems: { include: { product: { select: { unitsPerBox: true } } } },
-    invoices: {
-      where: { tenantId, status: { not: InvoiceStatus.VOID } },
-      include: { items: true },
+const ordersPage = (db: Db, tenantId: string, after: string) =>
+  db.order.findMany({
+    where: { tenantId, status: { not: OrderStatus.DRAFT }, id: { gt: after } },
+    orderBy: { id: "asc" },
+    take: OUT_OF_STEP_PAGE,
+    include: {
+      lineItems: { include: { product: { select: { unitsPerBox: true } } } },
+      invoices: {
+        where: { tenantId, status: { not: InvoiceStatus.VOID } },
+        include: { items: true },
+      },
+      deliveryMutations: { take: 1, select: { id: true } },
+      revisions: { where: { source: SYSTEM_MERGE_REVISION }, take: 1, select: { id: true } },
     },
-    deliveryMutations: { take: 1, select: { id: true } },
-    revisions: { where: { source: SYSTEM_MERGE_REVISION }, take: 1, select: { id: true } },
-  }) satisfies Prisma.OrderInclude;
-type OrderRow = Prisma.OrderGetPayload<{ include: ReturnType<typeof orderInclude> }>;
+  });
+type OrderRow = Awaited<ReturnType<typeof ordersPage>>[number];
 
 /**
  * Every live line is billed in full by the order's own invoices, and their totals don't add up to the order's. A typed
@@ -151,12 +156,7 @@ function lineStockDiffers(
 async function askOrders(db: Db, tenantId: string): Promise<NightlyFinding[]> {
   const found: NightlyFinding[] = [];
   for (let after = ""; ;) {
-    const page = await db.order.findMany({
-      where: { tenantId, status: { not: OrderStatus.DRAFT }, id: { gt: after } },
-      orderBy: { id: "asc" },
-      take: OUT_OF_STEP_PAGE,
-      include: orderInclude(tenantId),
-    });
+    const page = await ordersPage(db, tenantId, after);
     if (page.length === 0) return found;
     const rows = await db.stockMovement.groupBy({
       by: ["reference", "productId"],

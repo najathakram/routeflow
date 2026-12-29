@@ -114,13 +114,13 @@ describe("OperatorPermissionsService.effective", () => {
     expect(out).toEqual({ groups: [], version: 0 });
   });
 
-  it("reads the row on the BASE client, scoped by id + tenantId + not-deleted, selecting only the two columns", async () => {
+  it("reads the row on the BASE client, scoped by id + tenantId + not-deleted, selecting only the three columns", async () => {
     prisma.user.findFirst.mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 0 });
     await service.effective({ sub: "op1", tenantId: "t9", role: UserRole.OPERATOR });
     expect(prisma.user.findFirst).toHaveBeenCalledTimes(1);
     expect(prisma.user.findFirst).toHaveBeenCalledWith({
       where: { id: "op1", tenantId: "t9", deletedAt: null },
-      select: { deniedPermissionGroups: true, permissionsVersion: true },
+      select: { deniedPermissionGroups: true, permissionsVersion: true, deniedCapabilities: true },
     });
     // The tenant-scoped client shares its model mocks with the base client, so assert it was never asked for.
     expect(prisma.forTenant).not.toHaveBeenCalled();
@@ -200,6 +200,33 @@ describe("OperatorPermissionsService.mine (the /me payload)", () => {
     expect(out.isAccountAdmin).toBe(false);
     expect(out.version).toBe(2);
     expect(out.groups).toEqual(HELD.filter((g) => g !== "DISPATCH"));
+  });
+
+  it.each([
+    ["INVOICES_ONLY", "ALL_EXCEPT_INVOICING"],
+    ["INVOICES_AND_PAYMENTS", "ALL_EXCEPT_INVOICING_AND_PAYMENTS"],
+  ])(
+    "%s: no group, whatever the deny list says, and mine() names it (W-3531)",
+    async (access, v) => {
+      prisma.user.findFirst.mockResolvedValue({
+        deniedPermissionGroups: [],
+        permissionsVersion: 5,
+        deniedCapabilities: [v],
+      });
+      const op = { sub: "op1", tenantId: "t1", role: UserRole.OPERATOR };
+      expect(await service.effective(op)).toEqual({ groups: [], version: 5, access });
+      expect(await service.mine(op)).toMatchObject({ groups: [], version: 5, access });
+    },
+  );
+
+  it("nobody else's answer names an access: the payload is the same JSON as before", async () => {
+    prisma.user.findFirst.mockResolvedValue({
+      deniedPermissionGroups: [],
+      permissionsVersion: 1,
+      deniedCapabilities: [],
+    });
+    const mine = await service.mine({ sub: "op1", tenantId: "t1", role: UserRole.OPERATOR });
+    expect(JSON.stringify(mine)).not.toContain("access");
   });
 
   it("driver: no groups, isAccountAdmin false", async () => {

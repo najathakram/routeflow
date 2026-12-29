@@ -15,6 +15,7 @@ import { ExportProductsDto } from "./dto/export-products.dto";
 import { buildProductListWhere, needsLowStockIds } from "./product-list-where";
 import { lowStockProductIds } from "./low-stock-ids";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { STOCK_AS_OF_HEADER } from "../import/stock-file-time";
 
 /** Most product rows one export streams before the trailing truncation row. */
 export const PRODUCTS_EXPORT_MAX_ROWS = 50_000;
@@ -44,6 +45,8 @@ export const PRODUCTS_EXPORT_HEADER = [
   "Last sold date",
   // SA-823 (row 655): the stable key the product import's Family columns match on.
   "Product ID",
+  // W-3418: when this row's Stock was read, so the stock file import knows a figure nobody changed. Always last.
+  STOCK_AS_OF_HEADER,
 ];
 
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -140,6 +143,7 @@ export class ProductsExportService {
       for (;;) {
         const remaining = this.cap - written;
         const take = Math.min(this.batch, remaining + 1);
+        const asOf = new Date().toISOString(); // before the read: a sale in between only makes the row an ordinary one
         // eslint-disable-next-line no-await-in-loop
         let rows: any[] = await this.prisma.forTenant().product.findMany({
           where: last
@@ -201,6 +205,7 @@ export class ProductsExportService {
               roundMoney((s?.gross ?? 0) - (credits.get(r.id) ?? 0)),
               s?.lastSold ? s.lastSold.toISOString().slice(0, 10) : null,
               r.id,
+              asOf,
             ]);
           }
           yield chunk;

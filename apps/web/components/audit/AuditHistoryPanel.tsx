@@ -24,6 +24,7 @@ import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-c
 /** The values a row may show, in this order. Any other snapshot key is never shown. */
 const VALUE_FIELDS: { key: string; label: string; money: boolean }[] = [
   { key: "status", label: "Status", money: false },
+  { key: "stock", label: "Stock", money: false },
   { key: "total", label: "Total", money: true },
   { key: "balanceDue", label: "Balance due", money: true },
   { key: "amount", label: "Amount", money: true },

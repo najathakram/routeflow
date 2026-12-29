@@ -10,6 +10,7 @@ import {
   waitFor,
   within,
 } from "@/test-utils/render";
+import NewInvoiceLayout from "./layout";
 import NewInvoicePage from "./page";
 
 /** W-3205: a barcode scanned into a number box of a line is said under that line. The page itself is as it was. */
@@ -34,6 +35,7 @@ jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: mockRole ? { id: "u1", role: mockRole, tenantSlug: "acme" } : null }),
 }));
 const mockSale = jest.fn();
+let mockSaving = false;
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreateInvoice: () => ({ mutate: jest.fn(), isPending: false }),
@@ -43,7 +45,7 @@ jest.mock("@/lib/api/invoices", () => ({
 }));
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
-  useCreateSale: () => ({ mutate: mockSale, isPending: false }),
+  useCreateSale: () => ({ mutate: mockSale, isPending: mockSaving }),
   useUninvoicedOrders: () => ({ orders: [], isLoading: false }),
 }));
 jest.mock("@/lib/api/margin", () => ({
@@ -117,7 +119,11 @@ async function open(...more: string[]) {
 }
 async function start(basis: RegExp, ...codes: string[]) {
   const user = userEvent.setup();
-  renderWithProviders(<NewInvoicePage />);
+  renderWithProviders(
+    <NewInvoiceLayout>
+      <NewInvoicePage />
+    </NewInvoiceLayout>,
+  );
   await user.click(await screen.findByRole("button", { name: basis }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
@@ -145,6 +151,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   mockUnits = false;
+  mockSaving = false;
   mockRole = undefined;
   Element.prototype.scrollIntoView = jest.fn();
 });
@@ -438,5 +445,270 @@ describe("W-3205 9: nothing is said for", () => {
     await scan(user, `${B}{Enter}`);
     expect(price().value).toBe("12345678905.00");
     expect(slip()).toBeNull();
+  });
+});
+
+describe("W-3425 a removed line comes back", () => {
+  const total = () => screen.getByText("Total amount").nextElementSibling?.textContent;
+  const remove = (user: User, row: number) => user.click(screen.getAllByTitle("Remove item")[row]);
+  const undo = () => screen.queryByRole("button", { name: "Undo" });
+  /** The whole lines Issue invoice sends, after a fresh press. */
+  async function lines(user: User) {
+    mockSale.mockClear();
+    await sent(user);
+    return mockSale.mock.calls[0][0].items as Array<Record<string, unknown>>;
+  }
+
+  it("the same line in its place, with its price, reason, packs and pieces; the total follows", async () => {
+    const user = await open(CASE, B);
+    await scan(user, "3{Enter}", pieces());
+    await scan(user, "48{Enter}", price(1));
+    await user.click(screen.getByRole("button", { name: "Add a reason, Case" }));
+    await user.keyboard("dented{Enter}");
+    const before = await lines(user);
+    expect(before[1]).toMatchObject({
+      unitPrice: 48,
+      boxes: 1,
+      pieces: 3,
+      overrideReason: "dented",
+    });
+    expect(total()).toBe("$65.00"); // 4 + 48 + 3/24 of 48 + 7
+    await remove(user, 1);
+    expect(total()).toBe("$11.00");
+    expect(screen.getByText("Removed Case")).toBeInTheDocument();
+    undo()!.focus();
+    fireEvent.click(undo()!);
+    expect(total()).toBe("$65.00");
+    await nap(60);
+    expect(bar()).toHaveFocus();
+    expect(await lines(user)).toEqual(before);
+    expect(undo()).toBeNull();
+  });
+
+  it("two removed: the last comes back first, then the other", async () => {
+    const user = await open(UPC, B);
+    await remove(user, 0);
+    await remove(user, 0);
+    expect(total()).toBe("$7.00");
+    fireEvent.click(undo()!);
+    expect(await sent(user)).toEqual(["Upc 6.5 x 1", "Beta 7 x 1"]);
+    expect(screen.getByText("Removed Alpha")).toBeInTheDocument();
+    fireEvent.click(undo()!);
+    expect(total()).toBe("$17.50");
+    expect((await lines(user)).map((l) => l.productId)).toEqual(["p-a", "p-u", "p-b"]);
+  });
+
+  it("not offered while a save is on its way; offered again when it was refused", async () => {
+    const user = await open(UPC);
+    await remove(user, 0);
+    mockSaving = true;
+    await scan(user, "2{Enter}", qty());
+    expect(undo()).toBeNull();
+    mockSaving = false;
+    await scan(user, "3{Enter}", qty());
+    mockSale.mockImplementationOnce((_, on) => on.onError({ response: { status: 400 } }));
+    expect(await sent(user)).toEqual(["Upc 6.5 x 3"]);
+    fireEvent.click(undo()!);
+    expect(total()).toBe("$23.50");
+    expect(await lines(user)).toHaveLength(2);
+  });
+
+  it("the product scanned again meanwhile: both lines stay as they are", async () => {
+    const user = await open(UPC);
+    await scan(user, "3.5{Enter}");
+    await remove(user, 0);
+    await add(user, A);
+    await screen.findByDisplayValue("Alpha");
+    fireEvent.click(undo()!);
+    expect(await sent(user)).toEqual(["Alpha 3.5 x 1", "Upc 6.5 x 1", "Alpha 4 x 1"]);
+    expect(total()).toBe("$14.00");
+  });
+
+  it("saved, then the form started over: the line of the invoice before does not come back", async () => {
+    const user = await open(UPC);
+    await remove(user, 0);
+    expect(screen.getByText("Removed Alpha")).toBeInTheDocument();
+    mockSale.mockImplementationOnce((_, on) => on.onSuccess({ id: "inv-1" }));
+    expect(await sent(user)).toEqual(["Upc 6.5 x 1"]);
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i })); // the empty form
+    expect(screen.queryByText("Removed Alpha")).toBeNull();
+    expect(undo()).toBeNull();
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    await add(user, B);
+    await screen.findByDisplayValue("Beta");
+    expect(await lines(user)).toMatchObject([{ productId: "p-b" }]);
+  });
+
+  it("not over the question about a restricted product; sent again are the lines on screen", async () => {
+    const line = {
+      lineKey: "n:0",
+      productId: "p-u",
+      displayName: "Upc",
+      outcome: "BLOCK",
+      rules: [],
+    };
+    const data = { code: "RESTRICTION_WARNING", message: "", warningHash: "h", lines: [line] };
+    mockSale.mockImplementation((_, on) => on.onError({ response: { status: 409, data } }));
+    const user = await open(UPC);
+    await remove(user, 0);
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    const back = await screen.findByRole("button", { name: "Go back" });
+    expect(screen.queryByText("Removed Alpha")).toBeNull();
+    await user.click(back);
+    expect(await screen.findByText("Removed Alpha")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    await user.type(await screen.findByPlaceholderText("Why is this sale OK?"), "Asked");
+    mockSale.mockReset();
+    await user.click(screen.getByRole("button", { name: "Sell anyway" }));
+    expect(mockSale.mock.calls[0][0].items).toMatchObject([{ productId: "p-u" }]);
+    expect(screen.getAllByLabelText("Unit price")).toHaveLength(1);
+  });
+
+  it("the words about a barcode come back with their line, and stay when another line does", async () => {
+    const user = await open(B);
+    await scan(user, `5.4${UPC}{Enter}`);
+    expect(under()).toEqual(["Alpha"]);
+    await remove(user, 1);
+    await scan(user, `5.4${UPC}{Enter}`);
+    await add(user, CASE);
+    await screen.findByDisplayValue("Case");
+    await nap();
+    expect(under()).toEqual([]); // another change of the lines ended them, so they do not return either
+    await remove(user, 0);
+    fireEvent.click(undo()!);
+    await nap();
+    expect(under()).toEqual([]);
+    await scan(user, `5.4${UPC}{Enter}`);
+    await remove(user, 0);
+    await nap();
+    expect(under()).toEqual([]);
+    fireEvent.click(undo()!);
+    await nap();
+    expect(under()).toEqual(["Alpha"]);
+    expect(price().value).toBe("5.46");
+    fireEvent.click(undo()!); // Beta, removed first
+    await nap();
+    expect(under()).toEqual(["Alpha"]);
+  });
+
+  const media = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = media;
+    delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+  });
+  /** A touch screen that says yes to `q`. */
+  const phone = (q = "coarse", points = 0) => {
+    window.matchMedia = ((m: string) => ({ ...media(m), matches: m.includes(q) })) as never;
+    Object.defineProperty(navigator, "maxTouchPoints", { value: points, configurable: true });
+  };
+  const products = () =>
+    screen
+      .getAllByPlaceholderText("Description / product…")
+      .map((box, row) => `${(box as HTMLInputElement).value} ${price(row).value}`);
+
+  /** The cursor is in the scan field, and a phone opens no keyboard for it. */
+  const quiet = async () => {
+    await nap(60);
+    expect(bar()).toHaveFocus();
+    expect(bar()).toHaveAttribute("inputmode", "none");
+  };
+
+  it.each([
+    ["a phone", "coarse", 0],
+    ["a Samsung phone, which says it hovers", "max-width", 5],
+  ])(
+    "on %s no keyboard covers the message; a tap on the scan field opens it",
+    async (_, q, points) => {
+      const user = await open(UPC, B);
+      phone(q, points);
+      act(() => price(1).focus());
+      await remove(user, 0);
+      await quiet();
+      fireEvent.pointerDown(bar()); // a finger that lands to scroll takes nothing away
+      await quiet();
+      await user.click(bar());
+      expect(bar()).toHaveFocus();
+      expect(bar()).not.toHaveAttribute("inputmode");
+      act(() => undo()!.focus()); // as a tap does
+      fireEvent.click(undo()!);
+      await quiet();
+      act(() => price(0).focus());
+      expect(bar()).not.toHaveAttribute("inputmode");
+    },
+  );
+
+  it.each([
+    ["keys at once", (user: User, code: string) => user.keyboard(code)],
+    [
+      "keys, slowly",
+      async (user: User, code: string) => {
+        for (const key of code) {
+          await user.keyboard(key);
+          await nap(40);
+        }
+      },
+    ],
+    ["text without a key", (user: User, code: string) => user.paste(code)],
+  ])("then a scan on a phone is a new line, the others stay as they were: %s", async (_, type) => {
+    const user = await open(UPC, B);
+    phone();
+    const add = async (code: string, name: string) => {
+      await type(user, code);
+      expect(bar()).toHaveValue(code); // every digit, also from a scanner that sends no Enter
+      await user.keyboard("{Enter}");
+      await screen.findByDisplayValue(name);
+    };
+    await remove(user, 0);
+    await add(CASE, "Case");
+    expect(products()).toEqual(["Upc 6.50", "Beta 7.00", "Case 60.00"]);
+    await remove(user, 1);
+    fireEvent.click(undo()!);
+    await add(A, "Alpha");
+    expect(products()).toEqual(["Upc 6.50", "Beta 7.00", "Case 60.00", "Alpha 4.00"]);
+    await remove(user, 3); // the last line: Add line item does not take the cursor
+    await nap(60);
+    await add(A, "Alpha");
+    await remove(user, 3);
+    act(() => screen.getByRole("button", { name: "Dismiss" }).focus()); // the X of the message
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await quiet();
+    await add(A, "Alpha");
+    expect(products()).toEqual(["Upc 6.50", "Beta 7.00", "Case 60.00", "Alpha 4.00"]);
+  });
+
+  it("a scan over an open window stays out of the invoice behind it", async () => {
+    const line = {
+      lineKey: "n:0",
+      productId: "p-u",
+      displayName: "Upc",
+      outcome: "BLOCK",
+      rules: [],
+    };
+    const data = { code: "RESTRICTION_WARNING", message: "", warningHash: "h", lines: [line] };
+    mockSale.mockImplementationOnce((_, on) => on.onError({ response: { status: 409, data } }));
+    const user = await open(UPC);
+    phone();
+    await remove(user, 0);
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    act(() => screen.getByRole("button", { name: "Go back" }).focus());
+    await user.keyboard(A);
+    expect(bar()).toHaveValue("");
+  });
+
+  it("removed by a key on a small touch laptop: the next line has the cursor, as before", async () => {
+    const user = await open(UPC);
+    phone("max-width", 5);
+    act(() => screen.getAllByTitle("Remove item")[0].focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByDisplayValue("Upc")).toHaveFocus());
+  });
+
+  it("another customer: an old price does not come back", async () => {
+    const user = await open(UPC);
+    await remove(user, 0);
+    expect(undo()).not.toBeNull();
+    await user.click(screen.getByTitle("Remove customer"));
+    expect(undo()).toBeNull();
   });
 });

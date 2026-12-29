@@ -8,7 +8,7 @@ import { withAfterCommit } from "../common/after-commit";
 import { compositionStampOf } from "./order-composition";
 import { customerIsTaxExempt, orderTotalsOf } from "./order-totals";
 import { discountModeOf } from "../common/discount-tax-mode";
-import { appendMergeRevisionInTx } from "./order-revisions";
+import { appendMergeRevisionInTx, mergeNotesOf } from "./order-revisions";
 import * as authorship from "./line-author-channel";
 import { roundMoney } from "@routeflow/pricing";
 import { withAdvisoryLock, type LockMode } from "../common/db-locks";
@@ -37,6 +37,7 @@ import type { MergePush, MergeWarnOpts } from "./merge-restriction-warning";
 import { collectUnlistedLoserItems, createUnlistedLoserLine } from "./merge-unlisted-lines";
 import { clearLoserDraftForDelete } from "./merge-loser-draft";
 import { deleteOrderInvoice } from "./order-invoice-delete";
+import { carryStaffNote } from "../invoices/invoice-staff-note";
 import { noteLineWrites, shortLinesOf } from "./invoice-owed";
 import type { LineBeforeEdit } from "./held-short-counts";
 import { heldLinesOf } from "./order-edit-restrictions";
@@ -286,6 +287,10 @@ export async function mergeAllPendingForCustomerImpl(
               slotFree = false;
             }
           }
+          const notes = await mergeNotesOf(
+            tx,
+            losers.map((o) => o.id),
+          ); // W-3530
           for (const loser of losers) {
             // B215: a loser's merge keys follow its cart onto the winner. The FK cascade would
             // otherwise delete them with the loser, and a retry of that merge would fold the
@@ -328,7 +333,7 @@ export async function mergeAllPendingForCustomerImpl(
               hasRegulated: activeItems.some((li: any) => li.trackedCategoryId != null),
             },
           });
-          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id); // row 372 MF2
+          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes); // row 372 MF2
         });
 
         self.logger.log(
@@ -510,6 +515,12 @@ export async function forceConsolidateCustomerImpl(
             }
           }
           await mergeLineFigures(tx, sold, made);
+          const tenantId = self.prisma.getTenantId();
+          const notes = await mergeNotesOf(
+            tx,
+            losers.map((o) => o.id),
+          );
+          const winnerDraft = await self.invoicesService.findOpenOrderDraft(winner.id, tx);
           for (const loser of losers) {
             // Remove a loser's pending mirror draft (and its items) before deleting the order. The
             // Invoice→Order FK is ON DELETE SET NULL, so it would NOT block: a loser with a billed
@@ -518,6 +529,8 @@ export async function forceConsolidateCustomerImpl(
             const loserDraft = await self.invoicesService.findOpenOrderDraft(loser.id, tx);
             if (loserDraft) {
               await clearLoserDraftForDelete(tx, self.ledger, loserDraft);
+              const line = await carryStaffNote(tx, tenantId, loserDraft, winnerDraft); // W-3530
+              if (line) notes.push(line);
               await tx.invoiceItem.deleteMany({ where: { invoiceId: loserDraft.id } });
               await deleteOrderInvoice(tx, loserDraft.id, self.prisma.getTenantId());
             }
@@ -567,7 +580,7 @@ export async function forceConsolidateCustomerImpl(
               ...routeUpdate,
             },
           });
-          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id); // row 372 MF2
+          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes); // row 372 MF2
           // If the winner carries a pending mirror draft, re-sync it to the merged lines.
           const by = { orderId: winner.id, tenantId: self.prisma.getTenantId() };
           const held = await noteLineWrites(tx, by, before, joined); // W-2846

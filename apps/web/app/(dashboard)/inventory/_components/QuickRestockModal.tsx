@@ -7,15 +7,12 @@ import { SearchableProductPicker } from "@/components/SearchableProductPicker";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
-import { normalizeBoxesPieces } from "@routeflow/pricing";
+import { formatQtySplit, normalizeBoxesPieces } from "@routeflow/pricing";
 import { unitsLabel } from "@/lib/stock-label";
-import {
-  useRecordPurchase,
-  usePurchaseOrders,
-  type RecordPurchaseInput,
-} from "@/lib/api/inventory";
+import { useRecordPurchase, usePurchaseOrders } from "@/lib/api/inventory";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useVendorBills } from "@/lib/api/vendor-bills";
+import { AgainButton, savedAlready, useRepeat } from "@/components/SavedAlready";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import type { Supplier } from "./purchase-orders-shared";
 import { MODAL_BODY, MODAL_FOOTER, MODAL_FORM, MODAL_PANEL } from "./modal-panel";
@@ -64,10 +61,29 @@ export function QuickRestockModal({
   // an operator typing a box count into a field the server read as pieces.
   const unitsPerBox = Number(selectedProduct?.unitsPerBox ?? 0);
   const isBoxed = unitsPerBox > 1;
-  // The answer that this product's restock was saved before; another product picked: not its text.
-  const repeat =
-    restock.data?.replayed && restock.data.productId === form.productId ? restock.data : null;
-  const inStock = (n: unknown) => unitsLabel(Number(n), unitsPerBox, selectedProduct?.unit);
+  const base = {
+    productId: form.productId,
+    supplierId: form.supplierId || undefined,
+    unitCost: Number(form.unitCost),
+    reference: form.reference || undefined,
+    notes: form.notes || undefined,
+    effectiveDate: form.backdate && form.effectiveDate ? form.effectiveDate : undefined,
+  };
+  const boxes = Math.max(0, Math.trunc(Number(form.boxes) || 0));
+  const pieces = Math.max(0, Math.trunc(Number(form.pieces) || 0));
+  const total = normalizeBoxesPieces({ boxes, pieces, unitsPerBox });
+  const qty = Number(form.quantity);
+  // A boxed receive sends `boxes`/`pieces`, never `quantity`: the API resolves the total from the split.
+  const entry = isBoxed ? { ...base, boxes, pieces } : { ...base, quantity: qty };
+  const { same, repeat } = useRepeat(restock.data, restock.variables, entry);
+  // Another product can be picked while the save runs: the answer keeps its own product's units and name.
+  const about = repeat ? products.find((p) => p.id === repeat.productId) : selectedProduct;
+  const inStock = (n: unknown) => unitsLabel(Number(n), about?.unitsPerBox, about?.unit);
+  const other = about !== selectedProduct ? ` (${about?.name})` : "";
+  const amount = isBoxed ? formatQtySplit(total) : inStock(qty);
+  const notice =
+    repeat &&
+    `${savedAlready(repeat, [`restock of ${inStock(repeat.quantity)}${other}`, "added"], inStock)} If your goods were taken out by mistake or counted without them, or if this is a second delivery, add them again. Otherwise, close this window.`;
 
   // Scan-to-pick: USB wedge (listens on the picker's search input) or webcam.
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -141,12 +157,14 @@ export function QuickRestockModal({
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  const save = (data: RecordPurchaseInput) =>
-    restock.mutate(data, {
+  const save = (againKey?: string) => {
+    if (againKey) restock.again(entry, againKey);
+    restock.mutate(entry, {
       onSuccess: (saved) => {
         if (!saved?.replayed) onClose(); // a repeat added nothing: the window stays open and says so
       },
     });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,40 +174,19 @@ export function QuickRestockModal({
       return;
     }
 
-    const base = {
-      productId: form.productId,
-      supplierId: form.supplierId || undefined,
-      unitCost: Number(form.unitCost),
-      reference: form.reference || undefined,
-      notes: form.notes || undefined,
-      effectiveDate: form.backdate && form.effectiveDate ? form.effectiveDate : undefined,
-    };
-
-    if (isBoxed) {
-      const boxes = Math.max(0, Math.trunc(Number(form.boxes) || 0));
-      const pieces = Math.max(0, Math.trunc(Number(form.pieces) || 0));
-      const totalPieces = normalizeBoxesPieces({ boxes, pieces, unitsPerBox }).qty;
-      if (totalPieces <= 0) {
-        alert("Enter at least one box or piece to receive");
-        return;
-      }
-      // `boxes`/`pieces` — never `quantity` — for a boxed receive; the API
-      // resolves the received piece total from the split and ignores a bare
-      // `quantity` when either is present (InventoryService.recordPurchase).
-      save({ ...base, boxes, pieces });
+    if (isBoxed && total.qty <= 0) {
+      alert("Enter at least one box or piece to receive");
       return;
     }
-
-    const qty = Number(form.quantity);
-    if (!decimalQty && !Number.isInteger(qty)) {
+    if (!isBoxed && !decimalQty && !Number.isInteger(qty)) {
       alert(`Quantity must be a whole number for unit "${selectedProduct?.unit}"`);
       return;
     }
-    if (!(qty > 0)) {
+    if (!isBoxed && !(qty > 0)) {
       alert("Quantity must be greater than zero");
       return;
     }
-    save({ ...base, quantity: qty });
+    save();
   };
 
   return (
@@ -434,13 +431,10 @@ export function QuickRestockModal({
               same entry counts only once. If you change it first, check the stock before you save.
             </p>
           )}
-          {repeat && (
+          {notice && (
             <p role="alert" className="mx-6 mb-3 rounded bg-red-50 px-3 py-2 text-xs text-red-700">
-              This restock was already saved, so this press added nothing. Stock after it:{" "}
-              {inStock(repeat.stockAfter)}. Stock when you pressed again: {inStock(repeat.stockNow)}
-              . If someone took your goods out by mistake or counted without them, or if this is a
-              second delivery, close this window, open it again and enter them once more. Otherwise,
-              just close it.
+              {notice}
+              {same && <AgainButton label={`Add again: ${amount}`} onPress={save} />}
             </p>
           )}
           <div className={MODAL_FOOTER}>

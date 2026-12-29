@@ -131,5 +131,5 @@ export function useRestrictionWarningRetry() {
     />
   );
 
-  return { handle, attach, dialog };
+  return { handle, attach, dialog, open: !!view };
 }

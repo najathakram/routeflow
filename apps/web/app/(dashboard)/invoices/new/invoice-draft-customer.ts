@@ -50,23 +50,25 @@ export function useDraftCustomerAlign(deps: {
   setDraftId: (id: string) => void;
 }) {
   const draftCustomer = React.useRef<string | undefined>(undefined);
+  const [moving, setMoving] = React.useState(false);
   const live = React.useRef(deps);
   live.current = deps;
   async function alignDraft(dto: unknown, id: string | null): Promise<string | null> {
     const d = live.current;
     if (!id || !d.pickedId || draftCustomer.current === d.pickedId) return id;
+    setMoving(true);
     const next = await alignDraftCustomer({
       draft: { id, token: d.token.current },
       pickedId: d.pickedId,
       move: (b) => d.api.post(`/invoices/${id}/change-customer`, b).then((r) => r.data),
       fresh: () => d.fresh(dto),
-    });
+    }).finally(() => setMoving(false));
     d.token.current = next.token;
     draftCustomer.current = d.pickedId;
     if (next.id !== id) d.setDraftId(next.id);
     return next.id;
   }
-  return { alignDraft, draftCustomer };
+  return { alignDraft, draftCustomer, moving };
 }
 
 /** The save could not even start (offline, 5xx on the move): say so, never carry on against the wrong customer. */

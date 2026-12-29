@@ -372,7 +372,7 @@ describe("InvoicesService — update() line preservation", () => {
           items: [payload({ id: "a", qty: 24, boxes: 2, pieces: 0, notes: "hello" })],
         } as any);
         expect(resync).toHaveBeenCalledTimes(1);
-        expect(resync.mock.calls[0]).toEqual(["ord-1"]);
+        expect(resync.mock.calls[0]).toEqual(["ord-1", expect.anything(), undefined]); // W-3424: in the save's own tx
       });
 
       it("an order-linked qty edit runs the FULL coverage recompute exactly once (SA-233: no changed-set)", async () => {
@@ -386,7 +386,7 @@ describe("InvoicesService — update() line preservation", () => {
           ],
         } as any);
         expect(resync).toHaveBeenCalledTimes(1);
-        expect(resync.mock.calls[0]).toEqual(["ord-1"]);
+        expect(resync.mock.calls[0]).toEqual(["ord-1", expect.anything(), undefined]); // W-3424: in the save's own tx
       });
 
       it("1b: a discount/shipping-only save on an order-linked invoice still runs the full coverage recompute (short-delivered lines shrink, refused lines cancel); identical rows are skipped inside it", async () => {

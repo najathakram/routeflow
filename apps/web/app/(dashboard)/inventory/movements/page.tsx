@@ -6,7 +6,11 @@ import { MovementsExportButton } from "./_components/MovementsExportButton";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Badge, Button, ScrollShadow, cn, badgeStatusLabel } from "@routeflow/ui/web";
-import type { MovementType } from "@routeflow/types";
+import {
+  ADJUSTMENT_REASON_LABELS,
+  type AdjustmentReason,
+  type MovementType,
+} from "@routeflow/types";
 import { usePageTitle } from "@/lib/page-title-context";
 import { costHidden } from "@routeflow/types";
 import { HiddenCost } from "@/components/HiddenCost";
@@ -30,6 +34,16 @@ const MOVEMENT_NOTE_LABELS: Record<string, string> = {
 };
 const movementNoteLabel = (notes: string | null | undefined) =>
   notes ? (MOVEMENT_NOTE_LABELS[notes] ?? notes) : "—";
+
+/** Why stock was adjusted, in the Adjust window's words, with the note: "Damaged: wet". */
+const movementReason = (m: { reason?: string | null; reasonNote?: string | null }) =>
+  [
+    m.reason &&
+      (ADJUSTMENT_REASON_LABELS[m.reason as AdjustmentReason] ?? badgeStatusLabel(m.reason)),
+    m.reasonNote,
+  ]
+    .filter(Boolean)
+    .join(": ") || "—";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -81,9 +95,7 @@ export default function MovementsPage() {
   const searchParams = useSearchParams();
   const initialProduct = searchParams.get("product") ?? "";
   // Stock-count history links here with `?reference=STOCK_COUNT-<sessionId>`, and
-  // the variant-split modal with `?reference=VARIANT_ASSIGN-<uuid>` — there's no
-  // server-side reference filter (out of scope for this PR: the API isn't
-  // touched), so it's applied client-side below over a wider page.
+  // the variant-split modal with `?reference=VARIANT_ASSIGN-<uuid>`.
   const referenceFilter = searchParams.get("reference") ?? "";
 
   const [filters, setFilters] = React.useState({
@@ -102,15 +114,13 @@ export default function MovementsPage() {
     type: filters.type || undefined,
     from: filters.from || undefined,
     to: filters.to || undefined,
-    page: referenceFilter ? 1 : page,
-    limit: referenceFilter ? 500 : 50,
+    reference: referenceFilter || undefined,
+    page,
+    limit: 50,
   });
 
-  const allMovements = data?.data ?? [];
-  const movements = referenceFilter
-    ? allMovements.filter((m: any) => m.reference === referenceFilter)
-    : allMovements;
-  const meta = referenceFilter ? undefined : data?.meta;
+  const movements = data?.data ?? [];
+  const meta = data?.meta;
   useClampPage(setPage, page, meta?.totalPages);
 
   const handleFilterChange = (key: string, value: string) => {
@@ -123,21 +133,14 @@ export default function MovementsPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-2xl font-bold text-navy">Stock Movements</h2>
         <div className="flex items-center gap-3">
-          {/* The reference filter is client-side only, so an export would not match the rows shown. */}
-          {!referenceFilter && (
-            <MovementsExportButton
-              total={meta?.total ?? movements.length}
-              loading={isLoading}
-              filters={filters}
-            />
-          )}
+          <MovementsExportButton
+            total={meta?.total ?? movements.length}
+            loading={isLoading}
+            filters={{ ...filters, reference: referenceFilter }}
+          />
           {meta ? (
             <p className="text-sm text-navy/70">
               {meta.total} record{meta.total !== 1 ? "s" : ""}
-            </p>
-          ) : referenceFilter ? (
-            <p className="text-sm text-navy/70">
-              {movements.length} record{movements.length !== 1 ? "s" : ""}
             </p>
           ) : null}
         </div>
@@ -229,9 +232,11 @@ export default function MovementsPage() {
                   "Product",
                   "Type",
                   "Quantity",
+                  "Stock after",
                   "Unit Cost",
                   "Supplier",
                   "Reference",
+                  "Reason",
                   "Notes",
                   "By",
                 ].map((h) => (
@@ -291,6 +296,9 @@ export default function MovementsPage() {
                         </>
                       )}
                     </td>
+                    <td className="px-4 py-3 font-mono text-navy/70">
+                      {m.stockAfter == null ? "—" : Number(m.stockAfter)}
+                    </td>
                     <td className="px-4 py-3 text-navy/70">
                       {m.unitCost != null ? (
                         `$${Number(m.unitCost).toFixed(4)}`
@@ -322,6 +330,7 @@ export default function MovementsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 font-mono text-navy/70">{m.reference ?? "—"}</td>
+                    <td className="px-4 py-3 text-navy/70">{movementReason(m)}</td>
                     <td className="px-4 py-3 text-navy/70">{movementNoteLabel(m.notes)}</td>
                     <td className="px-4 py-3 text-navy/70">{m.performedBy?.username ?? "—"}</td>
                   </tr>
@@ -329,7 +338,7 @@ export default function MovementsPage() {
               })}
               {movements.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-10 text-center text-navy/70">
+                  <td colSpan={11} className="px-4 py-10 text-center text-navy/70">
                     No movements found.
                   </td>
                 </tr>

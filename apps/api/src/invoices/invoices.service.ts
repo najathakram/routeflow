@@ -60,6 +60,7 @@ import * as du from "./invoice-display-unit"; // SA-827 display units
 import { relinkExactPairs } from "./invoice-line-relink";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { recomputeOrderFromInvoices } from "./order-backsync";
+import { saveWithOrder } from "./save-with-order";
 import {
   loadEditCatalog,
   orderSyncLines,
@@ -2742,7 +2743,9 @@ export class InvoicesService {
       );
       await primeIssuedDisplay(this.prisma, edit, inv, items, this.entitlements); // A1-M1
 
-      const { updated } = await this.prisma.tenantTransaction(async (tx: any) => {
+      const syncOrder = async (tx: any) =>
+        inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub);
+      const { updated } = await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
         // Serialize concurrent saves of this invoice: rows are read AFTER the lock, so a second save
         // sees the first's rows and totals instead of writing over them (no P2025, total = its lines).
         // Lock order (SA-137/203): the ORDER row first, then the invoice (loadLockedInvoiceForEdit, B1043).
@@ -2889,7 +2892,7 @@ export class InvoicesService {
       });
       // Backward sync: keep the linked order in step with the edited invoice.
       // SA-233/235: ALWAYS the full coverage recompute (no payload-shape gate); identical rows are skipped inside it.
-      if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId, undefined, actor?.sub);
+      // W-3424: `saveWithOrder` ran it (`syncOrder`), behind both exits of the save above and in its transaction.
       return updated;
     }
 
@@ -3120,8 +3123,7 @@ export class InvoicesService {
 
   private async deliverEmail(...args: SendEmailArgs) {
     const [id, overrideEmail, variant, actorId = null, opts] = args;
-    // The cheap pre-read: only what the fast guards and the recipient check need. The document itself is built from the
-    // snapshot below (SA-860), never from this row.
+    // The cheap pre-read, for the fast guards and the recipient only: the document is built from the snapshot below (SA-860).
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
       select: {
@@ -3151,13 +3153,8 @@ export class InvoicesService {
     }
 
     // SA-860: ONE snapshot (taken after the real send-time credits, in a rolled-back dry run on the issuing path) feeds the PDF, the payload and the fingerprint. It replaces the SA-404a pre-check (VOID => 400, no email) and SA-857's A/B bracket.
-    const { snapshot } = await readSendSnapshot(
-      this.prisma,
-      this.creditNotes,
-      id,
-      inv.orderId,
-      this.featureConfig,
-    );
+    const send = [inv.orderId, this.featureConfig, opts?.expectedUpdatedAt] as const;
+    const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, ...send);
     const { stage, fingerprint } = await fingerprintOfSnapshot(
       this.featureConfig,
       this.prisma.getTenantId(),
