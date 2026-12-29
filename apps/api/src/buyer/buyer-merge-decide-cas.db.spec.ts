@@ -96,19 +96,25 @@ describeDb(
     }, 120_000);
 
     it("execute racing reject: exactly one wins and the outcome is consistent (never merged-and-rejected)", async () => {
-      for (let i = 0; i < ROUNDS; i++) {
+      // Reject starts 1 ms later each round, until it has met a running execute: only that round tests its compare-and-set.
+      let rejectLostTheCas = false;
+      for (let i = 0; i < ROUNDS || (!rejectLostTheCas && i < 120); i++) {
         const req = await pendingReview();
         const { won, lost } = decided(
           await Promise.allSettled([
             service.executeMerge(req.id),
-            service.rejectMerge(req.id, "race"),
+            new Promise((r) => setTimeout(r, i % 40)).then(() =>
+              service.rejectMerge(req.id, "race"),
+            ),
           ]),
         );
         expect(won).toBe(1);
         expect(lost).toHaveLength(1);
-        expect((lost[0].reason as ConflictException).getResponse?.()).toMatchObject({
-          code: "MERGE_ALREADY_DECIDED",
-        });
+        // The loser lost the compare-and-set, or read the row only after the winner had finished: both are right.
+        const refusal = JSON.stringify((lost[0].reason as ConflictException).getResponse?.());
+        expect(refusal).toMatch(
+          /MERGE_ALREADY_DECIDED|Only PENDING_REVIEW merge requests can be executed|Cannot reject a completed merge request/,
+        );
         const row = await prisma.buyerMergeRequest.findUniqueOrThrow({ where: { id: req.id } });
         const secondary = await prisma.buyerAccount.findUniqueOrThrow({
           where: { id: req.secondaryAccountId },
@@ -120,8 +126,10 @@ describeDb(
           expect(row.status).toBe(BuyerMergeRequestStatus.COMPLETED);
           expect(secondary.status).toBe("DELETED");
           expect(row.rejectedAt).toBeNull();
+          rejectLostTheCas ||= refusal.includes("MERGE_ALREADY_DECIDED");
         }
       }
+      expect(rejectLostTheCas).toBe(true);
     }, 120_000);
 
     it("a decided request is refused cleanly afterwards (no second apply)", async () => {

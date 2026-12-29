@@ -156,7 +156,8 @@ describeDb("the password resets another person performs, on a real database", ()
       for (let i = 0; i < 100 && !sawWaiting; i++) {
         const waiting = await prisma.$queryRaw<{ n: bigint }[]>`
           SELECT count(*)::bigint AS n FROM pg_stat_activity
-          WHERE wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%' AND query LIKE '%"User"%'`;
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query LIKE '%FOR UPDATE%' AND query LIKE '%"User"%'`;
         sawWaiting = Number(waiting[0]?.n ?? 0) >= 1;
         if (!sawWaiting) await sleep(50);
       }

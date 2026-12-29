@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -131,6 +132,70 @@ describe("W-2205 the DB lane runner passes a jest shard through", () => {
       { kept: ["--shard=1/2"], dropped: ["-w 4"] },
       [["--shard=2/2"], ["--shard=1/2"], ["--shard=2/2"], []],
       [1, 1, 1, 2, 2, 1],
+    ]);
+  });
+});
+
+// W-3450: CI cuts the lane into 15 slices (5 shards x 3 processes). No test may fall between them.
+describe("W-3450 the slices of the DB lane together run every test once", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const Sequencer = require(path.join(API_DIR, "test/db-lane-sequencer.cjs"));
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { keepOwnTests } = require(path.join(API_DIR, "test/db-lane-environment.cjs"));
+  const rootDir = path.join(API_DIR, "src");
+  const slices = Array.from({ length: 15 }, (_, i) => ({ shardIndex: i + 1, shardCount: 15 }));
+
+  it("every DB spec, timed or not, has exactly one slice; the split file is in all of them", () => {
+    const tests = (fs.readdirSync(rootDir, { recursive: true }) as string[])
+      .filter((f) => f.endsWith(".db.spec.ts"))
+      .concat("nobody/timed-this.db.spec.ts")
+      .map((f) => ({ path: path.join(rootDir, f), context: { config: { rootDir } } }));
+    const ran = slices.flatMap((s) => new Sequencer().shard(tests, s));
+    const wrong = tests.filter((t) => {
+      const homes = ran.filter((r) => r === t).length;
+      return homes !== (Sequencer.isSplit(rootDir, t.path) ? 15 : 1);
+    });
+    expect(wrong).toEqual([]);
+    expect(ran).toHaveLength(tests.length + 14); // so the split file exists under its listed name
+  });
+
+  it("each test of the split file is left on in exactly one slice", () => {
+    const on = Array(40).fill(0);
+    for (const s of slices) {
+      const leaves = on.map(() => ({ type: "test", mode: "" }));
+      const nested = { type: "describeBlock", children: leaves.slice(7, 30) };
+      keepOwnTests({ children: [...leaves.slice(0, 7), nested, ...leaves.slice(30)] }, s);
+      leaves.forEach((t, i) => (on[i] += t.mode === "skip" ? 0 : 1));
+    }
+    expect(on).toEqual(Array(40).fill(1));
+  });
+
+  it("each process gets its own slice and database and stays serial; one red process is red", () => {
+    const probe = `
+      const m = await import(${JSON.stringify(pathToFileURL(path.join(API_DIR, "scripts/run-db-tests.mjs")).href)});
+      const seen = [];
+      const run = async (cmd, args, o) => {
+        seen.push([args.find((a) => a.startsWith("--shard")), o.env.DATABASE_URL, args.includes("--maxWorkers=1")]);
+        return { status: 7 };
+      };
+      const go = (env) => m.runDbLane({ argv: [], env: { DATABASE_URL: "postgresql://localhost/x", ...env }, cwd: ".", jestBin: "jest", run });
+      const codes = [
+        await go({ RF_DB_LANE_SHARD: "2/5", RF_DB_LANE_PROCS: "3" }),
+        await go({ RF_DB_LANE_SHARD: "6/5", RF_DB_LANE_PROCS: "3" }),
+        await go({ RF_DB_LANE_SHARD: "2/5", RF_DB_LANE_PROCS: "x" }),
+        await go({ RF_DB_LANE_PROCS: "3" }),
+      ];
+      console.log(JSON.stringify([seen, codes]));`;
+    const res = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
+      encoding: "utf8",
+    });
+    expect(JSON.parse(res.stdout.trim().split("\n").pop()!)).toEqual([
+      [4, 5, 6].map((s, i) => [
+        `--shard=${s}/15`,
+        `postgresql://localhost/rf_dbspec_${i + 1}`,
+        true,
+      ]),
+      [7, 2, 2, 2],
     ]);
   });
 });

@@ -1995,7 +1995,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       "a credit memo on the order": async ({ tenantId, slug, invoices: [id] }) => {
         const inv = await h.prisma.invoice.findUniqueOrThrow({
           where: { id },
-          include: { items: true },
+          include: { items: { orderBy: { position: "asc" } } },
         });
         await h.prisma.creditNote.create({
           data: {
