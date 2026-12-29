@@ -61,6 +61,8 @@ export function assertConfirmFits(p: {
   others: ReadonlyArray<{ amount: unknown; status?: string | null }>;
   amount: number;
   confirming: boolean;
+  /** An unconfirmed payment confirmed at its stored amount: the money is there, so it is never turned away (W-3647). */
+  asStored?: boolean;
 }): void {
   if (p.confirming && confirmedRemaining(p.total, p.others as never) <= CAPACITY_EPSILON) {
     throw new ConflictException({
@@ -69,7 +71,8 @@ export function assertConfirmFits(p: {
         "Real money already covers this invoice. Void this payment or move it to the customer's credit.",
     });
   }
-  assertPaymentFits({ ...p, existing: p.others, status: "PAID", realMoney: "CONFIRMED_BASIS" });
+  const realMoney = p.asStored ? "CONFIRMED_BASIS_ALLOW_OVERPAY" : "CONFIRMED_BASIS";
+  assertPaymentFits({ ...p, existing: p.others, status: "PAID", realMoney });
 }
 
 /**
@@ -119,6 +122,7 @@ export function assertEditFits(p: {
   amount: number;
   status: string;
   confirming: boolean;
+  asStored?: boolean;
   checkStatus?: string | null;
 }): void {
   if (p.status === "VOID") return;

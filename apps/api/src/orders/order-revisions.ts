@@ -21,7 +21,14 @@ import { PrismaService } from "../prisma/prisma.service";
 export type AppendOrderRevisionArgs = [
   orderId: string,
   user: JwtPayload | undefined,
-  totals: { subtotal: number; tax: number; total: number; shippingFee?: number },
+  totals: {
+    subtotal: number;
+    tax: number;
+    total: number;
+    shippingFee?: number;
+    /** W-3647: by line id, each line discount as it was before it had to give way. */
+    fullDiscounts?: Record<string, number>;
+  },
   source: string,
   reason?: string | null,
 ];
@@ -62,6 +69,7 @@ function revisionSnapshot(lines: RevisionLine[], totals: AppendOrderRevisionArgs
     tax: totals.tax,
     total: totals.total,
     shippingFee: totals.shippingFee ?? 0,
+    ...(totals.fullDiscounts && { fullDiscounts: totals.fullDiscounts }),
     lineItems: lines.map((li) => ({
       productId: li.productId,
       name: li.name ?? lineDisplayName(li),

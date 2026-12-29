@@ -1,3 +1,4 @@
+import { noticeOf } from "./line-discounts";
 import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
@@ -246,14 +247,16 @@ async function reportStale(
 }
 
 /** The edit response: the order, plus what its invoices did not follow (SA-760 Q-760-1 partials, B1659 marker). */
-export function withEditNotices<T>(edited: T, synced: InvoiceSyncResult) {
+export function withEditNotices<T>(edited: T, synced: InvoiceSyncResult, said: string[] = []) {
   const { issuedPartialsUnchanged, invoiceOutOfStep, invoicesRestated } = synced;
   const restated = invoicesRestated && invoicesRestated.length > 0 ? invoicesRestated : undefined;
-  if (issuedPartialsUnchanged.length === 0 && !invoiceOutOfStep && !restated) return edited; // as master: the order alone
+  if (issuedPartialsUnchanged.length === 0 && !invoiceOutOfStep && !restated && !said.length)
+    return edited; // as master: the order alone
   return {
     ...(edited as object),
     ...(issuedPartialsUnchanged.length > 0 ? { issuedPartialsUnchanged } : {}),
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
     ...(restated ? { invoicesRestated: restated } : {}),
+    ...noticeOf(said),
   };
 }

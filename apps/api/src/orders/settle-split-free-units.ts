@@ -100,8 +100,11 @@ export async function settleSplitFreeUnits(
     baseline,
   });
   for (const c of changes) {
-    const invoiceItems = pre.find((l) => l.id === c.key)?.invoiceItems;
-    const discount = orderLineDiscount({ ...postById.get(c.key), invoiceItems });
+    // the row as written, with what the locked read knows of its discount
+    const discount = orderLineDiscount({
+      ...pre.find((l) => l.id === c.key),
+      ...postById.get(c.key),
+    });
     await tx.orderItem.update({
       where: { id: c.key },
       data: {

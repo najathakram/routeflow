@@ -11,9 +11,6 @@ export interface BillOpts {
   invoiceId?: string;
 }
 
-/** The discount an invoice row carries: as recorded, else read from its amount. */
-export const rowDiscount = (row: any): number => Number(row.discount ?? 0) || heldLineDiscount(row);
-
 /**
  * W-3647: a bill after earlier ones takes its share of the line before discount, less its share of the discount those
  * bills have not given yet. `shareOf` is the copier's own share of an amount.

@@ -19,6 +19,7 @@
  *      post-commit caller already treats as "deferred").
  * Nothing has been written when any of these refuses, so a client that gets the 409 can retry safely.
  */
+import { markFull } from "./line-discounts";
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, ItemStatus, OrderStatus, Prisma } from "@prisma/client";
 import { tenantTodayDay } from "../common/calendar-date";
@@ -166,6 +167,7 @@ export async function readMergeGroup(
     logDiscountedSkip(`readMergeGroup(${kind})`, customerId);
     return { group: [], unitAware: false, discounted: true, multiDraftSkipped };
   }
+  if (group.length > 1) for (const o of group) await markFull(db, o, o.lineItems); // W-3647
   return {
     group,
     unitAware: group.length > 1 && group.some((o) => o.lineItems.some(unitAware.isUnitAwareLine)),

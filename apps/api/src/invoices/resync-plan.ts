@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { orderLineTest, roundMoney, unitNameKey } from "@routeflow/pricing";
+import type { Projected } from "../orders/edit-overpay-judge";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
@@ -286,12 +287,7 @@ export async function planResync(
   orderId: string,
   written: string | undefined,
   plan: (from: ResyncInputs) => Promise<any[]>,
-): Promise<Array<{
-  invoiceId: string;
-  projectedTotal: number;
-  lines?: any[];
-  given?: number;
-}> | null> {
+): Promise<Projected[] | null> {
   const loaded = await loadResyncInputs(db, orderId, written);
   if (!loaded) return null;
   const { pairs } = loaded;
@@ -300,6 +296,7 @@ export async function planResync(
     projectedTotal: p.total,
     lines: p.lines, // B1595: the floor's lines
     given: p.given,
+    kept: p.kept,
   }));
   const whole = written === undefined ? null : await loadResyncInputs(db, orderId);
   if (!whole) return planned;

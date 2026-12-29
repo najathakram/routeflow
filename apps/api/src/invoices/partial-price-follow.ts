@@ -1,6 +1,8 @@
 import { BadRequestException, Logger } from "@nestjs/common";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
-import { rowDiscount, type BillOpts } from "./line-discount-share";
+import type { BillOpts } from "./line-discount-share";
+import { heldLineDiscount } from "@routeflow/pricing";
+import { keptDiscounts } from "../orders/line-discounts";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
@@ -34,12 +36,7 @@ const logger = new Logger("PartialPriceFollow");
  */
 export interface FollowDeps {
   /** InvoicesService.buildInvoiceItemData, bound. */
-  buildItem(
-    li: any,
-    qty: number,
-    tenantId: string | null,
-    opts: BillOpts,
-  ): any;
+  buildItem(li: any, qty: number, tenantId: string | null, opts: BillOpts): any;
   /** InvoicesService.orderDerivedTaxRate, bound. */
   taxRateOf(
     order: { tax?: unknown; subtotal?: unknown; discountAmount?: unknown },
@@ -168,8 +165,8 @@ export async function planPartialPriceFollow(
     // Rebuild every order-linked line of this invoice at its OWN qty through the invoice-line builder; a line
     // is stale when its price fields moved, its BOGO free units moved, or the money the order line now
     // implies differs from what the invoice stored by more than rounding (a line-discount-only change moves
-    // the order line's subtotal with the unit price untouched). A qty-only edit rebuilds to the same figure and is
-    // not stale, unless the line holds a discount: a first bill's share of it moves with the quantity (W-3647). A line the builder cannot rebuild
+    // the order line's subtotal with the unit price untouched). A qty-only edit rebuilds to the same figure and is not
+    // stale, unless the line holds a discount: its share moves with the quantity (W-3647). A line the builder cannot rebuild
     // (a legacy shape it refuses) is left alone rather than blocking the edit.
     const fresh = new Map<string, any>();
     for (const it of inv.items) {
@@ -258,10 +255,9 @@ export async function planPartialPriceFollow(
     for (const it of inv.items) {
       if (!it.orderItemId) continue;
       billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
-      // a sent bill stands as it is; a draft is about to be written fresh
       const row = (inv.status === InvoiceStatus.DRAFT && fresh.get(it.id)) || it;
       const given = givenBefore.get(it.orderItemId) ?? 0;
-      givenBefore.set(it.orderItemId, given + rowDiscount(row));
+      givenBefore.set(it.orderItemId, given + heldLineDiscount(row));
     }
   }
   // W-3086: each discount follows its goods: cut to fit, or back where a save cut it
@@ -275,6 +271,13 @@ export async function planPartialPriceFollow(
   }
   return plan;
 }
+
+/** A draft the follow writes, for the order edit's judge; `kept`: the line discounts it bills (W-3647). */
+export const followFigures = (d: FollowPlan["drafts"][number]) => {
+  const next = new Map<string, object>(d.itemUpdates.map((u) => [u.id, u.data]));
+  const kept = keptDiscounts(d.storedRows.map((r) => ({ ...r, ...next.get(r.id) })));
+  return { invoiceId: d.invoiceId, projectedTotal: d.total, kept };
+};
 
 /** Write the DRAFT partials' plan (price fields and totals only) and report the issued ones left alone. */
 export async function applyPartialPriceFollow(

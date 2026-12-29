@@ -1,6 +1,7 @@
 import { InvoiceStatus } from "@prisma/client";
 import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
 import type { HeldCounts } from "../orders/merge-idempotency";
+import type { Projected } from "../orders/edit-overpay-judge";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { invoicesNeedReview, isSoleBillingDraftIn } from "./invoice-partition";
 import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
@@ -86,7 +87,7 @@ export async function planOrderDraft(
   orderId: string,
   db: any,
   held?: HeldCounts,
-): Promise<Array<{ invoiceId: string; projectedTotal: number; given?: number }>> {
+): Promise<Projected[]> {
   let plan: { order: any; pairs: Array<{ draft: any; lines: any[] }> } | null =
     await splitDraftPairs(deps, orderId, db);
   if (!plan) {
@@ -113,5 +114,10 @@ export async function planOrderDraft(
     db,
     { preserveStatus: true, planOnly: true, held },
   );
-  return rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total, given: p.given }));
+  return rows.map(({ id, total, given, kept }) => ({
+    invoiceId: id,
+    projectedTotal: total,
+    given,
+    kept,
+  }));
 }

@@ -35,7 +35,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
-import { orderLineDiscount } from "./line-discounts";
+import { gross, LINE_DISCOUNT_INCLUDE, orderLineDiscount } from "./line-discounts";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
@@ -102,9 +102,9 @@ const OVERPAY_MESSAGE =
   "record a return instead of cutting the order.";
 
 /** B1595: `lines` = the rows the re-sync would write; absent for a DRAFT partial. */
-/** `given`: how far the total falls only by more of the order's discount (W-3086). */
+/** `given`: how far the total falls only by more of the order's discount (W-3086); `kept`: its line discounts (W-3647). */
 type Plan = { invoiceId: string; projectedTotal: number };
-type Projected = Plan & { lines?: OrderLine[]; given?: number };
+export type Projected = Plan & { lines?: OrderLine[]; given?: number; kept?: number };
 
 export async function assertEditCannotOverpay(
   deps: {
@@ -170,6 +170,8 @@ export async function assertEditCannotOverpay(
         });
         continue;
       }
+      // W-3647: only a kept line discount brings it below what is paid; the money waits on the invoice
+      if (paid <= projectedTotal + (p.kept ?? 0) + OVERPAID_EPSILON) continue;
       throw new ConflictException(plan ? heldBody(body, plan.heldBy) : body);
     }
   }
@@ -251,13 +253,22 @@ async function assertOrderTotalCoversUnprojected(
   });
   const paid = roundMoney(payments.reduce((sum, p) => sum + Number(p.amount), 0));
   if (paid === 0) return;
-  const order = await tx.order.findUnique({ where: { id: orderId }, select: { total: true } });
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    select: { total: true, tax: true },
+  });
   const projectedTotal = roundMoney(Number(order?.total ?? 0));
   // Only a CUT is judged. An unreadable prior total (not finite) is treated as a cut: fail closed.
   const prior = priorOrderTotal;
   const isCut =
     prior == null || !Number.isFinite(prior) || projectedTotal < prior - OVERPAID_EPSILON;
   if (isCut && paid > projectedTotal + OVERPAID_EPSILON) {
+    const lines = await tx.orderItem.findMany({
+      where: { orderId, status: { not: "CANCELLED" } },
+      include: LINE_DISCOUNT_INCLUDE,
+    });
+    const before = gross(projectedTotal, Number(order?.tax ?? 0), lines) + OVERPAID_EPSILON;
+    if (paid <= before || Number(prior) <= before) return;
     const uncovered = live.find(
       (i) => !covered.has(i.id) && payments.some((p) => p.invoiceId === i.id),
     );
@@ -731,10 +742,6 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
 /** W-3647: the discount these lines keep. A credited line is judged on its figures before it, as it always was. */
 const discountOf = (lines: ReadonlyArray<OrderLine>) =>
   roundMoney(lines.reduce((n, l) => n + orderLineDiscount(l), 0));
-/** The same, with the taxes the discount takes off the total. */
-const keptWithTax = (l: any) =>
-  orderLineDiscount(l) *
-  (1 + Number(l.taxRate ?? 0) + Number(l.categoryTaxAmount ?? 0) / (Number(l.subtotal) || 1));
 
 const REBUILD = { resync: true, partials: false };
 
@@ -895,8 +902,8 @@ async function judgeCreditFloor(
       ) ?? projection;
     // W-3086: the order's discount coming to a draft is no cut into its credit memo
     // W-3647: nor is the discount a line keeps; what the memo holds past the new total goes back to the customer
-    const kept = (figured?.lines ?? []).reduce((n, l) => n + keptWithTax(l), 0);
-    const newTotal = figured && roundMoney(figured.projectedTotal + (figured.given ?? 0) + kept);
+    const newTotal =
+      figured && roundMoney(figured.projectedTotal + (figured.given ?? 0) + (figured.kept ?? 0));
     const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
     // a fee this save already took off, or an order fee below what the invoices bill. W-2601: a planned fall from
     // tax drift or a cent alone is not a lower total beside an untied memo. No figure: nothing rebuilds it.

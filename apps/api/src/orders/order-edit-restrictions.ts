@@ -96,7 +96,8 @@ export const doorLinesOf = (orderId: string) =>
       promoFreeUnits: true,
       subtotal: true, // W-2610: so the credit floor sees a money-only cut
       invoicedQty: true, // W-2667: was the order fully billed before this change?
-      invoiceItems: HELD_LINE_SELECT.invoiceItems,
+      unitPrice: true,
+      ...LINE_DISCOUNT_INCLUDE,
     },
   }) as const;
 

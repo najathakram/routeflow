@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
 import { billedShare, type BillOpts } from "./line-discount-share";
-import { orderLineDiscount } from "../orders/line-discounts";
+import { keptDiscounts, orderLineDiscount } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -95,7 +95,7 @@ import { PolicyService } from "../policy/policy.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
-import type { OverpayJudgeScope } from "../orders/edit-overpay-judge";
+import type { OverpayJudgeScope, Projected } from "../orders/edit-overpay-judge";
 import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
@@ -202,6 +202,7 @@ import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import {
   applyPartialPriceFollow,
   hasLiveOrderInvoice,
+  followFigures,
   noFollow,
   planPartialPriceFollow,
   type FollowDeps,
@@ -896,13 +897,10 @@ export class InvoicesService {
       // lands only near 100% delivered, so an uncapped billedThrough can exceed
       // basisQty for a cumQty still short of orderQty — e.g. 2 free boxes of 8
       // (unitsPerBox 6): at cumQty = 47 of 48, freeUnitsThrough floors to 1 (not
-      // yet 2), so billedThrough = 47 − 6 = 41 > basisQty 36, and an uncapped
-      // partial would bill 41/36 of the line — MORE than its whole agreed
-      // subtotal. `prorateLineSubtotal` in the web/mobile pricing.ts mirrors
+      // yet 2), so billedThrough = 41 > basisQty 36: MORE than the whole subtotal.
+      // `prorateLineSubtotal` in the web/mobile pricing.ts mirrors
       // already carry this cap (F04); the reference oracle here did not.
-      // Unreachable at freeUnitSize 1 (billedThrough ≤ cumQty ≤ orderQty =
-      // basisQty then); a full bill (prior 0, billQty orderQty) still copies the
-      // stored subtotal back verbatim since billedThrough(orderQty) === basisQty.
+      // Unreachable at freeUnitSize 1; a full bill still copies the stored subtotal verbatim.
       const through = (whole: number, qty: number) =>
         roundMoney((whole * Math.min(billedThrough(qty), basisQty)) / basisQty);
       subtotal = billedShare(li, { ...opts, qty: billQty, prior }, (whole) =>
@@ -1388,7 +1386,7 @@ export class InvoicesService {
     tx: any,
     orderId: string,
     scope: OverpayJudgeScope,
-  ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[]; given?: number }>> {
+  ): Promise<Projected[]> {
     if (scope.draft)
       return planOrderDraft(
         {
@@ -1408,7 +1406,7 @@ export class InvoicesService {
     }
     if (!scope.partials) return [];
     const follow = await planPartialPriceFollow(this.followDeps(), tx, orderId);
-    return follow.drafts.map((d) => ({ invoiceId: d.invoiceId, projectedTotal: d.total }));
+    return follow.drafts.map(followFigures);
   }
 
   /** W-2667: what the counter hand-over will bill and ask for, planned by the writers it runs. */
@@ -1908,6 +1906,7 @@ export class InvoicesService {
         feeIds: feeIds ?? [], // B1659 PR-K: hand-added fee rows kept with their tax
         nsf: NO_KEPT as KeptLines, // #2242: set per draft below
         given: undefined as number | undefined, // W-3086: how far the total falls only by more discount
+        kept: 0, // W-3647: by its line discounts
       };
     });
     // Snapshot MSRP on every sibling draft's rebuilt lines.
@@ -1964,6 +1963,7 @@ export class InvoicesService {
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
       pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount);
+      pd.kept = keptDiscounts(pd.itemsData);
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).

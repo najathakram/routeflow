@@ -11,6 +11,7 @@ import { PriceType } from "@prisma/client";
 import {
   copyCategoryTaxSnapshot,
   hasNullTrio,
+  roundMoney,
   type CategoryTaxType,
   type PromotionRule,
 } from "@routeflow/pricing";
@@ -299,7 +300,6 @@ export function buildMergeLineWrites(
           promoFreeUnits: c.promoFreeUnits != null ? Number(c.promoFreeUnits) : null,
           priceType: c.priceType,
           overriddenBy: c.overriddenBy,
-          lineDiscount: orderLineDiscount(c),
         })),
         Number(primary.unitPrice),
         group.pack,
@@ -311,6 +311,8 @@ export function buildMergeLineWrites(
           pricePromoApplied: primary.priceType === PriceType.PROMO && primary.originalPrice != null,
         },
       );
+      const kept = [primary, ...others].reduce((n, c) => n + orderLineDiscount(c), 0); // W-3647: each brings its own
+      merged.subtotal = Math.max(0, roundMoney(merged.subtotal - kept));
       const unitsPerBox = packForWrite(group.pack, merged.boxes);
 
       if (group.isWinnerGroup) {

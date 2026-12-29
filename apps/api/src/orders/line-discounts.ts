@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import {
   computeLineSubtotal,
   heldLineDiscount,
@@ -31,6 +31,8 @@ export const LINE_DISCOUNT_INCLUDE = {
 
 export interface HeldOrderLine extends HeldLineMoney {
   invoiceItems?: ReadonlyArray<HeldLineMoney & { invoice?: { status: string } | null }> | null;
+  /** What the discount was before it had to give way (`markFullDiscounts`). */
+  fullDiscount?: number;
 }
 
 /**
@@ -38,6 +40,7 @@ export interface HeldOrderLine extends HeldLineMoney {
  * keeps the last price beside the sum of its bills, so there the discount is the bills' own.
  */
 export function orderLineDiscount(line: HeldOrderLine): number {
+  if (line.fullDiscount) return line.fullDiscount;
   const held = heldLineDiscount(line);
   if (!held) return 0;
   const all = line.invoiceItems ?? [];
@@ -58,6 +61,109 @@ export const keepLineDiscount = (
 ): number =>
   Math.max(0, roundMoney(computeLineSubtotal(next) - (held ? orderLineDiscount(held) : 0)));
 
-/** One order line as it stands now, with what its discount is read from. */
-export const readHeldLine = (tx: Pick<Prisma.TransactionClient, "orderItem">, id: string) =>
-  tx.orderItem.findUnique({ where: { id }, include: LINE_DISCOUNT_INCLUDE });
+/** One order line as it stands now, with what its discount is read from; `held` is its row from the locked read. */
+export async function readHeldLine(tx: Prisma.TransactionClient, held: any) {
+  const line = await tx.orderItem.findUnique({
+    where: { id: held.id },
+    include: LINE_DISCOUNT_INCLUDE,
+  });
+  return line && { ...line, fullDiscount: held.fullDiscount as number | undefined };
+}
+
+/**
+ * The discounts of planned or stored lines, with the tax they take off. A check that asks "is this lower than the money or
+ * credit on it?" adds them back, so a kept discount never makes it refuse; what stands above the new total is credit.
+ */
+export const keptDiscounts = (lines: ReadonlyArray<any>, orderRate = 0): number =>
+  roundMoney(
+    lines.reduce((n, l) => {
+      const levy = Number(l.categoryTaxAmount ?? 0) / (Number(l.subtotal) || 1);
+      return n + orderLineDiscount(l) * (1 + Number(l.taxRate ?? orderRate) + levy);
+    }, 0),
+  );
+/** An order's total with them added back. */
+export const gross = (total: number, tax: number, lines: ReadonlyArray<any>): number =>
+  total + keptDiscounts(lines, tax / (lines.reduce((n, l) => n + Number(l.subtotal), 0) || 1));
+
+/** The sentences a save has for the person, on its reply. */
+export const noticeOf = (said: readonly string[]) =>
+  said.length ? { notice: said.join(" ") } : {};
+
+/** What the order's own discount takes beyond the goods of its lines. */
+const shortOf = (order: { discountAmount?: unknown }, lines: ReadonlyArray<any>) =>
+  roundMoney(lines.reduce((n, l) => n - Number(l.subtotal), Number(order.discountAmount ?? 0)));
+
+/**
+ * A discount gives way when its line, or the goods beside the order's own discount, are worth less. The save's History row
+ * notes the full one by line id (`settle`); here it goes back on the held lines, so the next rewrite starts from it.
+ */
+export async function markFull<T extends { id: string }>(
+  tx: any,
+  order: { id: string; discountAmount?: unknown },
+  held: T[],
+): Promise<T[]> {
+  const live: any[] = held.filter((l: any) => l.status !== "CANCELLED");
+  const short = shortOf(order, live) >= 0;
+  if (!live.some((l) => (short || !Number(l.subtotal)) && heldLineDiscount(l))) return held;
+  const last = await tx.orderRevision.findFirst({
+    where: { orderId: order.id, snapshot: { path: ["fullDiscounts"], not: Prisma.AnyNull } },
+    orderBy: { revisionNumber: "desc" },
+    select: { snapshot: true },
+  });
+  for (const l of live) {
+    const full = Number(last?.snapshot.fullDiscounts[l.id] ?? 0);
+    if (full > orderLineDiscount(l)) l.fullDiscount = full;
+  }
+  return held;
+}
+
+/**
+ * The order's live lines after an edit, each discount at what fits: one that had given way comes back, then the lines give
+ * way to the order's own discount, so no edit is refused over them. `said` takes the sentence for the person;
+ * `fullDiscounts` goes on the save's History row.
+ */
+export async function settle(
+  tx: any,
+  orderId: string,
+  order: { discountAmount?: unknown },
+  held: ReadonlyArray<any>,
+  said: string[],
+): Promise<{ activeItems: any[]; fullDiscounts?: Record<string, number> }> {
+  const free = held.filter((h) => h.status !== "CANCELLED" && orderLineDiscount(h));
+  const activeItems: any[] = await tx.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    include: free.length ? { product: { select: { name: true, unitsPerBox: true } } } : undefined,
+  });
+  if (!free.length) return { activeItems };
+  const ids = new Set(activeItems.map((l) => l.id));
+  const pairs = activeItems.flatMap((l) => {
+    const was = Number(l.subtotal);
+    const own = roundMoney(was + heldLineDiscount(l));
+    const less = (h: any) => Math.max(0, roundMoney(own - orderLineDiscount(h)));
+    const same = free.filter((h) => h.productId === l.productId);
+    // a full list re-creates the lines: then it is the one of the same goods whose amount this discount explains
+    const h =
+      same.find((x) => x.id === l.id) ?? same.find((x) => !ids.has(x.id) && less(x) === was);
+    if (!h) return [];
+    free.splice(free.indexOf(h), 1);
+    if (h.fullDiscount) l.subtotal = less(h);
+    return [{ l, h, was, own }];
+  });
+  let short = shortOf(order, activeItems);
+  const fullDiscounts: Record<string, number> = {};
+  for (const { l, h, was, own } of pairs) {
+    const back = Math.max(0, Math.min(short, own - Number(l.subtotal)));
+    short -= back;
+    l.subtotal = roundMoney(Number(l.subtotal) + back);
+    if (l.subtotal !== was)
+      await tx.orderItem.update({ where: { id: l.id }, data: { subtotal: l.subtotal } });
+    const [full, now] = [orderLineDiscount(h), roundMoney(own - l.subtotal)];
+    if (full <= now || (l.subtotal && !back)) continue; // it did not give way
+    fullDiscounts[l.id] = full;
+    const words =
+      `The $${full.toFixed(2)} discount on “${l.name ?? l.product?.name}” is $${now.toFixed(2)} for now, ` +
+      "so nothing goes below $0.00. The rest comes back when the amount goes up.";
+    if (now !== heldLineDiscount(h) && !said.includes(words)) said.push(words);
+  }
+  return { activeItems, fullDiscounts };
+}

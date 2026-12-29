@@ -282,6 +282,7 @@ export async function updatePayment(
       amount,
       status: newPaymentStatus,
       confirming,
+      asStored: payment.status === "DRAFT" && amount === Number(payment.amount),
       checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
     });
     assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write

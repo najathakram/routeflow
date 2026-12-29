@@ -630,7 +630,7 @@ async function editOrderOfSale(
     const dto = { replaceAll: false, items, expectedRevisionNumber } as unknown;
     try {
       return await deps.orders.updateOrderItems(orderId, dto as UpdateOrderItemsDto, actor, {
-        sale,
+        sale: { ...sale, said },
       });
     } catch (e) {
       return send(withoutTakeOff(e, items, stored, said));
