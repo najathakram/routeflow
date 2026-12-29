@@ -772,7 +772,7 @@ const ACTIONABLE_REFUSALS: Record<string, string> = {
     "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
   // W-2529: the send refusals on a voided invoice (api invoice-send-guard.ts; send-refusal-toast-copy.test.ts reads it).
   "The invoice was voided while its email was being sent — the customer received the email; nothing was marked sent":
-    "This invoice was voided while its email was going out. The customer received it, but it wasn't marked sent.",
+    "This invoice was voided while its email was going out. The customer received it, and it stays voided.",
   "Cannot send a voided invoice": "This invoice is voided, so it can't be sent.",
 };
 /** W-1477 S2b: cancel refuses a PO with a live supplier bill and names the bill (a bill number, never free text). */

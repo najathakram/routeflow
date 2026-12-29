@@ -10,8 +10,10 @@ export function useUnknownCode(
   const before = React.useRef(""); // the field's text when it got the focus or a pick
   const unknownCode = (code: string) => {
     const typed = input.current?.value ?? "";
+    // a scanner's digits only: a word typed fast stays, and so does a product picked meanwhile.
     // typed over a selected name, nothing else is left: the name it had
-    if (typed.includes(code)) putBack(typed.replace(code, "") || before.current);
+    if (/^\d+$/.test(code) && typed.endsWith(code))
+      putBack(typed.slice(0, -code.length) || before.current);
     toasts?.toast({ title: "No product has that code", variant: "warning" });
   };
   return { before, unknownCode };
