@@ -38,8 +38,9 @@ let mockHold: Promise<void> | undefined;
 const mockPatch = jest.fn();
 const mockGet = jest.fn();
 /** As the real one: a message has an id, and its Undo works until it is closed. */
-const mockToast = jest.fn((_message: { title: string; action?: { onClick: () => void } }): string =>
-  String(mockToast.mock.calls.length),
+const mockToast = jest.fn(
+  (_message: { title: string; action?: { label: string; onClick: () => void } }): string =>
+    String(mockToast.mock.calls.length),
 );
 const mockDismiss = jest.fn();
 const openUndos = () =>
@@ -310,7 +311,7 @@ describe("ProductLinesPicker (W-2719)", () => {
       expect(invoice()).toEqual(["Nimbus New: 6 pcs"]);
       const { action, title } = mockToast.mock.lastCall![0];
       expect(title).toBe("Nimbus Old is now Nimbus New");
-      act(() => action.onClick());
+      act(() => action!.onClick());
       expect(await screen.findByRole("checkbox", { name: "Nimbus Old 3 products" })).toBeVisible();
       expect(mockLines).toEqual(old);
     });
@@ -951,8 +952,8 @@ describe("ProductLinesPicker (W-2719)", () => {
     await screen.findByText("1 product line added");
     const { action, ...said } = mockToast.mock.lastCall![0];
     expect(said).toEqual({ variant: "success", title: "Acme Jar taken off", duration: 10_000 });
-    expect(action.label).toBe("Undo");
-    act(() => action.onClick());
+    expect(action!.label).toBe("Undo");
+    act(() => action!.onClick());
     expect(await screen.findByText("2 product lines added")).toBeVisible();
     expect(mockPatch).toHaveBeenLastCalledWith("/settings/invoice", { productLinesOn: [jar] });
   });
