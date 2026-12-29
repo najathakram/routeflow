@@ -84,12 +84,12 @@ it.each([
   expect(!!screen.queryByText(/Acme Foods/)).toBe(offered);
 });
 
-it("a batch that is ready opens before a newer one with leftovers (W-3478)", () => {
+it("a stopped batch opens before an older one that is still ready (W-3478)", () => {
   localStorage.clear();
   mockBatches = [
-    { id: "leftover", status: "PARTIALLY_POSTED", cleanCount: 1 },
-    { id: "ready", status: "READY", cleanCount: 10 },
+    { id: "stopped", status: "PARTIALLY_POSTED", cleanCount: 38 },
+    { id: "older", status: "READY", cleanCount: 0 },
   ];
   render(<BatchImportPage />);
-  expect(localStorage.getItem("rf:batch-import:active-batch-id")).toBe("ready");
+  expect(localStorage.getItem("rf:batch-import:active-batch-id")).toBe("stopped");
 });
