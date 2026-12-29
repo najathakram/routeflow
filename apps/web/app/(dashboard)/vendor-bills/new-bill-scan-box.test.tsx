@@ -71,6 +71,8 @@ const FOUND: Record<string, object> = {
   "733000000011": { ...COLA, ...level("733000000011", "BOX") },
   "733000000028": { ...CRATE, ...level("733000000028", "UNIT") },
   "CRATE-1": BAG,
+  "1042": { ...CRATE, ...level("1042", "UNIT") },
+  ABC: BAG,
   "CRATE-10": { ...CRATE, ...level("CRATE-10", "UNIT") },
 };
 /** What the search gives for a code that is no product's own. */
@@ -998,5 +1000,157 @@ describe("a scanner that sends no end key", () => {
     await wait(1_000);
     expect(answers).toHaveLength(0);
     expect(mockCreateBill).not.toHaveBeenCalled();
+  });
+
+  /** Answers all that is asked, also what an answer leads to. */
+  async function replyAll() {
+    for (let i = 0; i < 5; i++) await reply();
+  }
+
+  it("an answer just before Create, not drawn yet: sent with it", async () => {
+    scan(box(), A);
+    // Outside act, as in a browser: React renders later, in a task of its own.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    answers.splice(0).forEach((a) => a());
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    expect(shown()).toEqual([NONE]);
+    button("Create bill").click();
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    await wait(100);
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+    expect(mockCreateBill).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a short code", () => keys("1042"), ["crate 1 x 0.5"]],
+    ["a short code typed slowly", () => keys("1042", 220), ["crate 1 x 0.5"]],
+    ["letters only", () => keys("ABC"), ["bag 1 x 2.5"]],
+    ["a long code typed slowly", () => keys(A, 220), ["cola 1 x 41.25 pack 5"]],
+    ["a code cut by hand", async () => (await keys("10423"), put("1042")), ["crate 1 x 0.5"]],
+    [
+      "a code a longer one starts with",
+      () => ((near = { "CRATE-1": [{ sku: "CRATE-10" }] }), keys("CRATE-1")),
+      ["bag 1 x 2.5"],
+    ],
+    [
+      "a short code, then a long one",
+      async () => (await keys("1042"), await wait(200), await keys(A)),
+      ["cola 1 x 41.25 pack 5", "crate 1 x 0.5"],
+    ],
+    [
+      "a long code, then a short one",
+      async () => (await keys(A), await wait(1_000), await keys("1042")),
+      ["cola 1 x 41.25 pack 5", "crate 1 x 0.5"],
+    ],
+  ])("%s left in the box, then Create twice: one bill, with it", async (_n, type, lines) => {
+    await type();
+    fireEvent.blur(box());
+    create();
+    create();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+    await replyAll();
+    await wait(1_000);
+    expect(mockCreateBill).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(lines);
+    expect(named()).toBeNull();
+  });
+
+  it.each([
+    ["an unknown short code", "1055", []],
+    ["a near match", "10", [BAG, CRATE]],
+    ["letters", "acme", []],
+    ["text with a space", "acme bag", []],
+  ])(
+    "%s left in the box, then Create: the bill goes and it is named once",
+    async (_n, text, rows) => {
+      near = { [text]: rows };
+      await count(A);
+      await keys(text);
+      await wait(400);
+      create();
+      await replyAll();
+      expect(mockCreateBill).toHaveBeenCalledTimes(1);
+      expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+      expect(screen.getAllByText("The bill was created without this item.")).toHaveLength(1);
+      expect(screen.getAllByText(`Not on the bill: ${text}`).length).toBeGreaterThan(0);
+    },
+  );
+
+  it("the bill is refused: each Create asks and the text stays; cleared, it goes without a word", async () => {
+    mockCreateBill.mockImplementation((_bill, on) => on?.onError?.(new Error("no")));
+    await count(A);
+    await keys("1055");
+    for (const n of [1, 2]) {
+      create();
+      await replyAll();
+      expect(mockCreateBill).toHaveBeenCalledTimes(n);
+      expect(box()).toHaveValue("1055");
+    }
+    mockCreateBill.mockImplementation((_bill, on) => on?.onSuccess?.({ id: "b1" }));
+    put("");
+    create();
+    expect(mockCreateBill).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText("The bill was created without this item.")).toBeNull();
+  });
+
+  it.each([
+    ["fails", () => ((down = "1042"), (noList = true)), 0, "Not on the bill: 1042"],
+    ["never answers", () => (answers.push = () => 0), 6_000, "1042 was not added in time."],
+  ])("the lookup at Create %s: the bill goes and it is named", async (_n, given, ms, words) => {
+    await count(A);
+    given();
+    await keys("1042");
+    create();
+    await replyAll();
+    await wait(ms);
+    expect(mockCreateBill).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+    expect(screen.getAllByText(words).length).toBeGreaterThan(0);
+  });
+
+  it("a scan without an answer, then a short code, then Create: both are named", async () => {
+    await count(B);
+    await keys(A);
+    await wait(1_000);
+    await keys("1042");
+    create();
+    answers.length = 0;
+    await wait(6_000);
+    expect(sent()).toEqual(["crate 1 x 0.5"]);
+    for (const code of [A, "1042"])
+      expect(screen.getAllByText(`${code} was not added in time.`).length).toBeGreaterThan(0);
+  });
+
+  it("'Press Enter to add it.' goes when the code is cut by hand", async () => {
+    near = { "CRATE-1": [{ sku: "CRATE-10" }] };
+    await count("CRATE-1");
+    expect(line()).toBe(PRESS);
+    put("CRATE-");
+    expect(line()).toBe("");
+  });
+
+  it("a code cut by a pause, its first part still looked up, then Create: sent as one code", async () => {
+    await keys(A.slice(0, 7));
+    await wait(400);
+    await keys(A.slice(7));
+    create();
+    await replyAll();
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+    expect(named()).toBeNull();
+  });
+
+  it("five unknown codes and a short one, more than one lookup takes, then Create: each is named", async () => {
+    const unknown = [1, 2, 3, 4, 5].map((n) => `999000111222${n}`);
+    for (const code of [A, ...unknown]) {
+      await count(code);
+      await wait(1_000);
+    }
+    await keys("1055");
+    create();
+    await replyAll();
+    expect(mockCreateBill).toHaveBeenCalledTimes(1);
+    for (const words of [`Not on the bill: ${unknown.join(", ")}`, "Not on the bill: 1055"])
+      expect(screen.getAllByText(words).length).toBeGreaterThan(0);
   });
 });

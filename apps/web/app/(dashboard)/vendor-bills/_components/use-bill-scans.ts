@@ -1,14 +1,15 @@
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import { SCAN_LOOKUP_TIMEOUT_MS } from "@/lib/barcode-resolve";
+import type { Piece } from "@/lib/scan-rest";
 import type { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
 type Found = Awaited<ReturnType<typeof resolveBillScan>>;
 /** `title`: why it is not on the bill. `quiet`: no end key, so no Save is taken back (W-3592). */
 type Scan = { title: string; said?: boolean; quiet?: Quiet };
-/** `calm`: no scan is being typed now. `left`: its text is still in the box, so there is something to name. */
-type Quiet = { calm: () => Promise<void>; left: () => boolean };
+/** `calm`: no scan is being typed now. `left`: text of its `run` is still in the box, so there is something to name. */
+type Quiet = { run: Piece[]; calm: () => Promise<void>; left: () => boolean };
 
 /**
  * W-3302: the scan box's lookups of one bill form. Save or Create waits for them, 6 seconds at most, then runs once
@@ -30,8 +31,9 @@ export function useBillScans(holds: boolean) {
   const gaveUp = React.useRef(false); // this press waits no longer
   const run = React.useRef<(allowDuplicate: boolean) => void>(() => {});
   const box = React.useRef<HTMLInputElement>(null);
-  /** Asks now about a scan still resting in the box: a tap on Save may not leave the box (W-3592). */
-  const ask = React.useRef<() => void>(() => {});
+  const named = React.useRef(new Set<Piece>()); // text in the box that this press has said is not on the bill
+  /** Asks now about what is still in the box; `late`: the 6 seconds are over, so only to name it (W-3592). */
+  const ask = React.useRef<(late?: boolean) => void>(() => {});
 
   /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
   function miss(scan: Scan, waits: boolean) {
@@ -55,12 +57,12 @@ export function useBillScans(holds: boolean) {
   React.useEffect(() => {
     if (pressed === null) return;
     const end = setTimeout(() => {
-      ask.current(); // a scan that just ended is named too
+      ask.current(true); // a scan that just ended is named too
+      gaveUp.current = true;
       if (holds) {
         scans.current.forEach((scan) => miss(scan, true));
         return keep([]); // said to be left out, so a late answer adds nothing
       }
-      gaveUp.current = true;
       left.current.push(...scans.current.filter((scan) => !scan.quiet || scan.quiet.left()));
       keep([...scans.current]); // wakes the effect above
     }, SCAN_LOOKUP_TIMEOUT_MS);
@@ -118,15 +120,21 @@ export function useBillScans(holds: boolean) {
     run,
     box,
     ask,
+    named,
+    /** A lookup is out, or the one about this text. */
+    open: (p?: Piece) => scans.current.some((s) => !p || s.quiet?.run.includes(p)),
+    pressed: () => now.current !== null,
     restart,
     place,
     /** True when the press waits for a lookup; `run` is called when the last one has answered. */
     waits(allowDuplicate: boolean) {
       // A new press, not the waiting one that runs now.
-      if (now.current === null) [left.current, gaveUp.current] = [[], false];
-      ask.current();
-      const wait = scans.current.length > 0 && !gaveUp.current;
-      if (wait) setPressed(allowDuplicate);
+      if (now.current === null)
+        [left.current, gaveUp.current, named.current] = [[], false, new Set()];
+      if (!gaveUp.current) ask.current();
+      // `out`: an answer that came in a moment ago is on the bill only after the next redraw.
+      const wait = (out.length > 0 || scans.current.length > 0) && !gaveUp.current;
+      if (wait) setPressed((now.current = allowDuplicate));
       return wait;
     },
     /** After a create that waited: the codes that are not on the bill. */
