@@ -177,6 +177,7 @@ describe("(g) a hard delete refuses a legacy delivered row under the lock", () =
       lockDeleteLines(makeTx({ status, lines: [{ qty: 10, deliveredQty: 0 }] }), "o1");
     expect((await at("REFUSED"))?.opts).toEqual({
       lessCounted: true,
+      lessAdded: true,
       lessReturned: new Map([["p1", 4]]), // on another sale's return: back already
     });
     expect(await at("CONFIRMED")).toMatchObject({ opts: { lessCounted: false } });

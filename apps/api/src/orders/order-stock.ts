@@ -8,7 +8,7 @@ import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pr
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockProductsForStock } from "../common/product-locks";
 import { saleMarkers } from "./backorder-marker";
-import { foundSinceGoodsLeft } from "./typed-count";
+import { BY_HAND, foundSinceGoodsLeft } from "./typed-count";
 import {
   applyCarriedMarkers,
   applyEditMarkers,
@@ -519,6 +519,8 @@ export async function settleStockForEdit(
     correctedDelivered?: ReadonlyMap<string, number>;
     /** W-3410: goods a typed count has found on the shelf since they left are in the stock already: not given back again. */
     lessCounted?: boolean;
+    /** W-3410: the delete of a refused order: goods put back by hand since they left are not given back again either. */
+    lessAdded?: boolean;
     /** W-3410: pieces per product a return on another sale already took back from this order. */
     lessReturned?: ReadonlyMap<string, number>;
   },
@@ -771,13 +773,16 @@ export async function settleStockForEdit(
       for (const [id, delta] of deltas)
         if (delta < 0)
           back.set(id, Math.max(0, round3(-delta - (opts?.lessReturned?.get(id) ?? 0))));
-      const found = opts?.lessCounted
+      const inStock = opts?.lessCounted
         ? await foundSinceGoodsLeft(db, order.id, reference, back)
         : undefined;
       for (const [productId, delta] of deltas) {
         // A rise books −delta; B1050: the delta already nets the delivered floor per line (max(q, d)),
         // so a decrease credits exactly what it frees — no pooled per-product cap.
-        const counted = Math.min(back.get(productId) ?? 0, found?.get(productId) ?? 0);
+        const pieces = back.get(productId) ?? 0;
+        const already = inStock?.get(productId);
+        const byHand = opts?.lessAdded ? Math.min(pieces, already?.added ?? 0) : 0;
+        const counted = Math.min(round3(pieces - byHand), already?.found ?? 0);
         const performedById = user?.sub ?? event.performedById ?? null;
         const book = async (quantity: number, notes: string) => {
           const row = await saleMovementRow(db, {
@@ -789,15 +794,19 @@ export async function settleStockForEdit(
           });
           if (row) rows.push(row);
         };
-        await book(round3((back.get(productId) ?? -delta) - counted), event.notes);
-        if (counted > 0) {
-          // The order has them no more, the count had them already: two rows that cancel out (no cost, no reason).
-          const notes = `${STOCK_MARK}${counted} already counted on the shelf, not added again`;
-          await book(counted, notes);
+        await book(round3((back.get(productId) ?? -delta) - byHand - counted), event.notes);
+        for (const [n, how] of [
+          [byHand, BY_HAND],
+          [counted, "already counted on the shelf"],
+        ] as const) {
+          if (n <= 0) continue;
+          // The order has them no more, the stock had them already: two rows that cancel out (no cost, no reason).
+          const notes = `${STOCK_MARK}${n} ${how}, not added again`;
+          await book(n, notes);
           rows.push({
             productId,
             type: MovementType.ADJUSTMENT,
-            quantity: -counted,
+            quantity: -n,
             average: "keep",
             reference,
             notes,

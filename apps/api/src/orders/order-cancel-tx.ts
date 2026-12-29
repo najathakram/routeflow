@@ -298,7 +298,8 @@ export async function orderHasDeliveredUnits(tx: any, orderId: string): Promise<
  * common/product-locks.ts: Order, then Products, then everything else; the cancel settles before its
  * releases too). Returns null when nothing is booked: a DRAFT never took a decrement, a CANCELLED order
  * was already credited by its cancel, and a DELIVERED order's goods are gone. A REFUSED order still holds its goods
- * (W-3410); they were on their way back, so a count may have found them (`lessCounted`).
+ * (W-3410); they were on their way back, so a count may have found them (`lessCounted`) or a
+ * person put them back by hand (`lessAdded`).
  */
 export async function lockDeleteLines(tx: any, id: string) {
   // $queryRaw, not $executeRaw: deleteOrder's lock-order pins count its $executeRaw row locks (none now: the Invoice lock lists rows too).
@@ -333,7 +334,7 @@ export async function lockDeleteLines(tx: any, id: string) {
   const lessReturned = new Map<string, number>();
   for (const { productId, qty } of returned)
     lessReturned.set(productId, (lessReturned.get(productId) ?? 0) + Number(qty));
-  const opts = { lessCounted: refused, lessReturned };
+  const opts = { lessCounted: refused, lessAdded: refused, lessReturned };
   return { order: { id, status }, lines, event: { notes: "DELETE" }, opts };
 }
 

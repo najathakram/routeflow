@@ -905,6 +905,8 @@ async function buildStockTodayWorld() {
         };
         return {
           typed: (countedQty: number) => line({ countedQty }),
+          /** "Add to existing". */
+          added: (countedQty: number) => line({ countedQty, mode: "ADD" }),
           scanned: (countedQty: number) => line({ countedQty, increment: true }),
           commit: () => as(() => inventory.commitStockCountSession(id, {}, admin)),
         };
@@ -2090,6 +2092,124 @@ const WORKS: Story[] = [
     },
     out: 0,
     outB: 1,
+  },
+  // Goods of a refused order that somebody put back by hand: the delete adds each of them only once.
+  ...(
+    [
+      ["Add 10", (s) => s.countBy(10), 0],
+      ["Adjust 10", (s) => s.adjust(10), 0],
+      [
+        '"Add to existing" 10 in a stock count',
+        async (s) => {
+          const c = await s.stockCount();
+          await c.added(10);
+          await c.commit();
+        },
+        0,
+      ],
+      ["Quick Restock 10 without a supplier", (s) => s.restock(10), 0],
+      ["a stock file that has the 10 again", (s) => s.importStock(OPENING), 0],
+      ["Add 4", (s) => s.countBy(4), 0],
+      [
+        "Add 4, then a count finds the other 6",
+        (s) => s.countBy(4).then(() => s.countTo(OPENING)),
+        0,
+      ],
+      ["Add 10, then a count that fits", (s) => s.countBy(10).then(() => s.countTo(OPENING)), 0],
+      [
+        "Add 10, Deliver again, refused again",
+        async (s) => {
+          await s.countBy(10);
+          await s.onTruck();
+          await s.visit(0);
+        },
+        0,
+      ],
+      ["Quick Restock 10 with a supplier: bought goods", (s) => s.restock(10, "Walk-in"), -10],
+      // As on master: the rows can't tell these from the refused goods.
+      ["Add 10, Remove 10", (s) => s.countBy(10).then(() => s.countBy(-10)), 10],
+      ["Add 50 others", (s) => s.countBy(50), -40],
+      ["Add 4 others", (s) => s.countBy(4), 0],
+    ] as Array<[string, (s: Shop) => Promise<unknown>, number]>
+  ).map(([what, then, out]): Story => ({
+    name: `refused 10, ${what}, the order deleted`,
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await then(s);
+      await s.deleteOrder();
+      expect(await rowsOut(s)).toBe(0);
+    },
+    out,
+    outB: 0,
+  })),
+  {
+    name: "Add 10 before the order was placed, refused, deleted: other goods",
+    run: async (s) => {
+      await s.countBy(10);
+      await refusedVisit(s, 10);
+      await s.deleteOrder();
+    },
+    out: -10,
+    outB: 0,
+  },
+  {
+    name: "Add 10 while the order is on the truck, refused, deleted: as on master",
+    run: async (s) => {
+      await s.newOrder(10);
+      await s.onTruck();
+      await s.countBy(10);
+      await s.visit(0);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  ...["the first", "the second"].map((which): Story => ({
+    name: `two refused orders of 10, one Add 10, both deleted, ${which} one first: added once`,
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const ids = [s.orderId];
+      await refusedVisit(s, 10);
+      ids.push(s.orderId);
+      await s.countBy(10);
+      if (which === "the second") ids.reverse();
+      for (const id of ids) {
+        s.orderId = id;
+        // eslint-disable-next-line no-await-in-loop -- one after the other, as a person does
+        await s.deleteOrder();
+      }
+    },
+    out: 0,
+    outB: 0,
+  })),
+  {
+    name: "refused 10, Add 10, deleted, then a new order of 10 refused and deleted: that Add is used up",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      await s.countBy(10);
+      await s.deleteOrder();
+      await refusedVisit(s, 10);
+      await s.deleteOrder();
+    },
+    out: 0,
+    outB: 0,
+  },
+  {
+    name: "refused 10 and 10 that never left, Add 10, a count finds 10, the refused deleted, the other back to draft",
+    run: async (s) => {
+      await refusedVisit(s, 10);
+      const first = s.orderId;
+      await s.newOrder(10);
+      const other = s.orderId;
+      await s.countBy(10);
+      await s.countTo(OPENING);
+      s.orderId = first;
+      await s.deleteOrder();
+      s.orderId = other;
+      await s.status("DRAFT", { reason: "Not sure yet" });
+    },
+    out: 0,
+    outB: 0,
   },
   // W-3036: "cancel after a received return puts the goods back twice" can't be reached: the return stops the step before it.
   {
