@@ -1,3 +1,4 @@
+import { useStaffAccess } from "../staff-access";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-requests";
@@ -567,9 +568,10 @@ export function useCustomerPriceHistory(
   /** W-1870: the invoice being edited is not its own memory (the server resolves it and its order). */
   excludeInvoiceId?: string | null,
 ) {
+  const { limited } = useStaffAccess(); // price history is closed to an invoicing access
   return useQuery<CustomerPriceHistory>({
     ...customerPriceHistoryOptions(customerId, excludeInvoiceId),
-    enabled: !!customerId,
+    enabled: !limited && !!customerId,
     staleTime: 60_000,
   });
 }

@@ -368,7 +368,7 @@ function makeTableColumns(
   allIds: string[],
   onToggleAll: () => void,
   selectMode: boolean,
-  onEditPrice: (product: ApiProduct) => void,
+  onEditPrice: ((product: ApiProduct) => void) | undefined,
   editingPriceId: string | null,
   editPriceValue: string,
   onEditPriceChange: (v: string) => void,

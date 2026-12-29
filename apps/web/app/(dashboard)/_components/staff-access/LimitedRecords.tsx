@@ -78,75 +78,65 @@ export function Facts({ facts }: { facts: FactRow[] }) {
 }
 
 /** One record to look at: its name and the facts it has. */
-function Record({
-  name,
-  facts,
-  children,
-}: {
-  name: string;
-  facts: FactRow[];
+function RecordPage<T>(o: {
+  query: Read & { data?: T };
+  what: string;
+  back: string;
+  name: (record: T) => string;
+  facts: (record: T) => FactRow[];
   children?: React.ReactNode;
 }) {
+  const record = o.query.data;
+  const name = record && o.name(record);
   const { setTitle } = usePageTitle();
-  React.useEffect(() => setTitle(name, { pageHasH1: true }), [setTitle, name]);
+  React.useEffect(() => {
+    if (name) setTitle(name, { pageHasH1: true });
+  }, [setTitle, name]);
+  if (!record) return <RecordState query={o.query} what={o.what} back={o.back} />;
   return (
     <div className="space-y-4 p-4 sm:p-6">
       <h1 className="break-words text-2xl font-bold text-navy">{name}</h1>
       <Card>
-        <Facts facts={facts} />
+        <Facts facts={o.facts(record)} />
       </Card>
-      {children}
+      {o.children}
     </div>
   );
 }
 
+type Address = Partial<Record<"line1" | "line2" | "city" | "state" | "zip", string | null>>;
+const addressLine = (a: Address) =>
+  [a.line1, a.line2, a.city, [a.state, a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+
 export function LimitedCustomer({ id }: { id: string }) {
-  const query = useCustomer(id);
-  const c = query.data;
-  if (!c) return <RecordState query={query} what="customer" back="/customers" />;
-  const addresses = (c.addresses ?? []) as {
-    id: string;
-    line1?: string;
-    line2?: string | null;
-    city?: string;
-    state?: string;
-    zip?: string;
-  }[];
   return (
-    <Record
-      name={c.businessName}
-      facts={[
+    <RecordPage
+      query={useCustomer(id)}
+      what="customer"
+      back="/customers"
+      name={(c) => c.businessName}
+      facts={(c) => [
         ["Contact", c.contactName],
         ["Email", displayEmail(c.email)],
         ["Phone", [c.phone, c.mobile].filter(Boolean).join(", ")],
-        [
-          addresses.length > 1 ? "Addresses" : "Address",
-          addresses.length > 0 &&
-            addresses.map((a) => (
-              <span key={a.id} className="block">
-                {[a.line1, a.line2, a.city, [a.state, a.zip].filter(Boolean).join(" ")]
-                  .filter(Boolean)
-                  .join(", ")}
-              </span>
-            )),
-        ],
+        ["Address", (c.addresses ?? []).map(addressLine).join("\n")],
       ]}
     >
       <Button variant="secondary" href={`/invoices?customerId=${id}`} className="min-h-11">
         Invoices of this customer
       </Button>
-    </Record>
+    </RecordPage>
   );
 }
 
 export function LimitedProduct({ id }: { id: string }) {
-  const query = useProduct(id);
-  const p = query.data;
-  if (!p) return <RecordState query={query} what="product" back="/products" />;
   return (
-    <Record
-      name={displayProductName(p)}
-      facts={[
+    <RecordPage
+      query={useProduct(id)}
+      what="product"
+      back="/products"
+      name={displayProductName}
+      facts={(p) => [
         ["SKU", p.sku],
         ["Barcode", p.barcode],
         ["Category", p.category],

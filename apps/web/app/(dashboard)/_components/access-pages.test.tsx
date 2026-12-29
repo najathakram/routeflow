@@ -99,20 +99,24 @@ function open(path: string, perms: unknown, invoice?: unknown, role = "OPERATOR"
 beforeEach(() => jest.clearAllMocks());
 
 describe.each(["INVOICES_ONLY", "INVOICES_AND_PAYMENTS"])("row 2: the addresses (%s)", (access) => {
-  it.each([
-    "/invoices",
-    "/invoices/new",
-    `/invoices/${ID}`,
-    "/customers",
-    `/customers/${ID}`,
-    "/products",
-    `/products/${ID}`,
-    "/settings",
-  ])("%s opens", async (path) => {
-    open(path, { access });
-    expect(await screen.findByText("his page")).toBeInTheDocument();
-    expect(mockReplace).not.toHaveBeenCalled();
-  });
+  it.each(["/invoices", "/invoices/new", "/customers", "/products", "/settings"])(
+    "%s opens",
+    async (path) => {
+      open(path, { access });
+      expect(await screen.findByText("his page")).toBeInTheDocument();
+      expect(mockReplace).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["invoices", "customers", "products"])(
+    "/%s/<id> opens a page of his own; the full one never mounts",
+    async (section) => {
+      open(`/${section}/${ID}`, { access });
+      await waitFor(() => expect(asked()).toContain(`/${section}/${ID}`));
+      expect(screen.queryByText("his page")).toBeNull();
+      expect(screen.queryByText(STAFF_ACCESS_COPY.closedPage)).toBeNull();
+    },
+  );
 
   it.each([
     "/finance",

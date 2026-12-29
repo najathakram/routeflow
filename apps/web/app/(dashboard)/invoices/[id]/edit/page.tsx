@@ -2280,46 +2280,32 @@ export default function EditInvoicePage() {
           {!limited && (
             <Card title="Adjustments" inert={held}>
               <div className="space-y-3">
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                    Invoice discount ($)
-                  </label>
-                  <input
-                    aria-label="Invoice discount ($)"
-                    disabled={saleEdit || mirror}
-                    type="number"
-                    min={0}
-                    step={0.01}
-                    value={discount}
-                    onChange={(e) => setDiscount(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  />
-                  {saleEdit && (
-                    <ReadOnlyWhy>The discount is fixed once the sale is sent.</ReadOnlyWhy>
-                  )}
-                  {mirror && (
-                    <ReadOnlyWhy>The discount can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
-                  )}
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                    Shipping fee ($)
-                  </label>
-                  <input
-                    aria-label="Shipping fee ($)"
-                    disabled={saleEdit || mirror}
-                    type="number"
-                    min={0}
-                    step={0.01}
-                    value={shippingFee}
-                    onChange={(e) => setShippingFee(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  />
-                  {saleEdit && <ReadOnlyWhy>Shipping is fixed once the sale is sent.</ReadOnlyWhy>}
-                  {mirror && (
-                    <ReadOnlyWhy>Shipping can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
-                  )}
-                </div>
+                {(
+                  [
+                    ["Invoice discount ($)", discount, setDiscount, "The discount"],
+                    ["Shipping fee ($)", shippingFee, setShippingFee, "Shipping"],
+                  ] as const
+                ).map(([label, value, setValue, what]) => (
+                  <div key={label}>
+                    <label className="mb-1.5 block text-sm font-medium text-navy/80">{label}</label>
+                    <input
+                      aria-label={label}
+                      disabled={saleEdit || mirror}
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={value}
+                      onChange={(e) => setValue(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    />
+                    {saleEdit && <ReadOnlyWhy>{what} is fixed once the sale is sent.</ReadOnlyWhy>}
+                    {mirror && (
+                      <ReadOnlyWhy>
+                        {what} can&apos;t be changed {untilMoment}.
+                      </ReadOnlyWhy>
+                    )}
+                  </div>
+                ))}
               </div>
             </Card>
           )}
