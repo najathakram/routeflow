@@ -89,6 +89,7 @@ describe("hand-over stamp stays off customer copies (row 342)", () => {
       .sort();
     expect(users).toEqual([
       "invoices/invoice-find-one.ts", // W-1898: findOne, moved verbatim out of invoices.service.ts
+      "invoices/invoice-staff-note.ts", // W-3530: the role check only, for the staff's private note
       "orders/counter-sale/counter-sale-today.ts",
       "orders/handover-stamp.ts",
       "orders/order-find-one.ts", // SA-1160: findOne, moved verbatim from orders.service.ts (a staff read; the class no longer names the helpers)

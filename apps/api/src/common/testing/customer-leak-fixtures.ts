@@ -20,6 +20,7 @@ export const ORDER_LEAK_KEYS = [
 export const LINE_LEAK_KEYS = ["overrideReason", "overriddenBy", "futureStaffColumn"] as const;
 export const INVOICE_LEAK_KEYS = [
   "internalNotes",
+  "staffNote", // W-3530: the staff's private note
   "writeOffReason",
   "feeForPaymentId",
   "recurringInvoiceId",

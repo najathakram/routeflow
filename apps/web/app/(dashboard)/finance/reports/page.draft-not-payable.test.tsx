@@ -84,7 +84,7 @@ describe("finance/reports Ledger: a payment refused on a DRAFT shows the shared 
 
     const sentence = INVOICE_NOT_PAYABLE_COPY.DRAFT!;
     expect(sentence).toBe(
-      "This invoice is still a draft. Send it to the customer first, then record the payment.",
+      "This invoice is still a draft. Issue it first, then record the payment.",
     );
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
       title: `Failed to record payment. ${sentence}`,

@@ -50,7 +50,11 @@ describe("CustomerOrderSuggestionsController", () => {
 
   it("asks for the sale's own right to name an order: staff without either get 403", async () => {
     const service = { getSuggestions: jest.fn().mockResolvedValue({}) };
-    const permissions = { mode: () => "enforce", hasAny: jest.fn().mockResolvedValue(false) };
+    const permissions = {
+      mode: () => "enforce",
+      hasAny: jest.fn().mockResolvedValue(false),
+      effective: async () => ({ groups: [], version: 1 }),
+    };
     const controller = new CustomerOrderSuggestionsController(service as any, permissions as any);
     const user = { role: UserRole.OPERATOR, tenantId: "t1", sub: "u1" } as any;
 

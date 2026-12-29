@@ -203,7 +203,7 @@ export function useIssueDraftSale(
         ? " Mark it delivered first, then record the payment here."
         : deliver
           ? ""
-          : " Send the invoice first, then record the payment here."
+          : " Issue the invoice first, then record the payment here."
     }`,
     noPlainVoid: voidSaleUi.noPlainVoid,
     button: issuable ? (

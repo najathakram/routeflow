@@ -76,7 +76,7 @@ describe("invoice page: Payment History on a draft (W-2079)", () => {
     mockInvoice = invoice("DRAFT");
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.queryByRole("button", { name: "Record payment" })).toBeNull();
-    expect(screen.getByText(/Send the invoice first/)).toBeInTheDocument();
+    expect(screen.getByText(/Issue the invoice first/)).toBeInTheDocument();
     expect(screen.queryByText(/Record a payment to apply it/)).toBeNull();
   });
 
@@ -85,6 +85,6 @@ describe("invoice page: Payment History on a draft (W-2079)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.getAllByRole("button", { name: "Record payment" }).length).toBeGreaterThan(0);
     expect(screen.getByText(/Record a payment to apply it/)).toBeInTheDocument();
-    expect(screen.queryByText(/Send the invoice first/)).toBeNull();
+    expect(screen.queryByText(/Issue the invoice first/)).toBeNull();
   });
 });

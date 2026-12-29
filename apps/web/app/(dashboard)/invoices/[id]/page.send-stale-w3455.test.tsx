@@ -246,6 +246,17 @@ describe("InvoiceDetailPage: issue a draft without emailing it (W-3600)", () => 
     });
   });
 
+  it("Issue invoice from the keyboard: focus moves on to Record payment", async () => {
+    post.mockImplementation(async () => {
+      mockServer = invoice({ status: "SENT", updatedAt: V2 });
+      return { data: {} };
+    });
+    mount();
+    (await button("Issue invoice")).focus();
+    await userEvent.setup().keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByTestId("record-payment-trigger")).toHaveFocus());
+  });
+
   it("Issue and email: one email, and it is the second button", async () => {
     mount();
     const email = await button("Issue and email");

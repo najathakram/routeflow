@@ -15,6 +15,8 @@ function door(opts: {
   lookupFails?: boolean;
   /** who saved the invoice-first draft under key "k1"; absent = that keyed order has no marker */
   draftBy?: string;
+  /** W-3531: a ready-made access (its holder has no group) */
+  access?: "INVOICES_ONLY" | "INVOICES_AND_PAYMENTS";
 }) {
   const hasAny = jest.fn(async (_u: unknown, groups: readonly string[]) => {
     if (opts.lookupFails) throw new Error("db down");
@@ -29,8 +31,9 @@ function door(opts: {
       ),
     },
   };
+  const effective = jest.fn(async () => ({ groups: opts.held, version: 1, access: opts.access }));
   const deps = {
-    permissions: { hasAny, mode: () => opts.mode ?? "live" } as never,
+    permissions: { hasAny, effective, mode: () => opts.mode ?? "live" } as never,
     featureConfig: { getEffectiveMode },
     prisma: { forTenant: () => db } as never,
   };
@@ -83,6 +86,22 @@ describe("assertInvoiceFirstSaleDoor", () => {
       response: { code: "PERMISSION_DENIED", groups: ["ORDERS", "FINANCE"] },
     });
   });
+
+  it.each([
+    ["live", "INVOICES_ONLY"],
+    ["shadow", "INVOICES_ONLY"],
+    ["live", "INVOICES_AND_PAYMENTS"],
+  ] as const)(
+    "%s: a person with %s sells and finishes, whether invoices come first or not (W-3531)",
+    async (mode, access) => {
+      for (const led of [true, false]) {
+        const t = door({ held: [], access, led, mode });
+        await expect(t.run()).resolves.toBeUndefined();
+        await expect(t.finish()).resolves.toBeUndefined();
+        expect(t.getEffectiveMode).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("an admin is never asked: no permission or switch read", async () => {
     const t = door({ held: [], led: false, role: "TENANT_ADMIN" });

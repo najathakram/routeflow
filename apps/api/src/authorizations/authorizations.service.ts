@@ -13,6 +13,7 @@ import { SubmitAuthorizationDto } from "./dto/submit-authorization.dto";
 import { escapeHtml } from "../common/html-escape";
 import { calendarFieldStamp } from "../common/calendar-date";
 import { isLicenceExpired, licenceZone } from "./licence-validity";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 /** SA-1084: this service shows a license number to staff and to the buyer who owns it, so every read and write here asks for it by name. */
 const LICENSE_VISIBLE = { licenseNumber: false } as const;
@@ -464,7 +465,12 @@ export class AuthorizationsService {
       .customer.findFirst({ where: { id: customerId }, select: { businessName: true } });
     const who = customer?.businessName ?? "A customer";
     const operators = await this.prisma.user.findMany({
-      where: { tenantId, role: { in: ["OPERATOR", "TENANT_ADMIN"] }, status: "ACTIVE" },
+      where: {
+        tenantId,
+        ...NOT_LIMITED_STAFF,
+        role: { in: ["OPERATOR", "TENANT_ADMIN"] },
+        status: "ACTIVE",
+      },
       select: { id: true, email: true },
     });
     const subject = `License submitted for review: ${categoryName}`;

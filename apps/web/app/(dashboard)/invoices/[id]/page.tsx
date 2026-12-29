@@ -620,6 +620,17 @@ export default function InvoiceDetailPage() {
   // Floating "View order" preview popup.
   const [orderPreviewOpen, setOrderPreviewOpen] = React.useState(false);
 
+  // W-3600: "Issue invoice" leaves the bar once issued; focus goes to its next action, Record payment first.
+  const wasDraft = React.useRef(false);
+  React.useEffect(() => {
+    const draft = invoice?.status === "DRAFT";
+    if (wasDraft.current && !draft && document.activeElement === document.body)
+      document
+        .querySelector<HTMLElement>('[data-testid="invoice-action-bar"] button:not([disabled])')
+        ?.focus();
+    wasDraft.current = draft;
+  });
+
   React.useEffect(() => {
     // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
     setTitle(invoice?.invoiceNumber ?? "Invoice", {

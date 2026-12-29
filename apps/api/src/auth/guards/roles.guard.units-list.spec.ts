@@ -24,7 +24,8 @@ describe("RolesGuard: the unit list is base inside a Catalog class (SA-977)", ()
     const hasAny = jest.fn(async (_u: unknown, groups: string[]) =>
       groups.some((g) => (held as string[]).includes(g)),
     );
-    const perms = { mode: () => mode, hasAny } as unknown as OperatorPermissionsService;
+    const effective = async () => ({ groups: held, version: 1 });
+    const perms = { mode: () => mode, hasAny, effective } as unknown as OperatorPermissionsService;
     return { guard: new RolesGuard(new Reflector(), perms), hasAny };
   };
 

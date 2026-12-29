@@ -99,7 +99,7 @@ export function EmailInvoiceAction({
       </Button>
       {noEmail && (
         <span className="text-xs font-medium text-navy/70">
-          No email on file. Add an email address to this customer first.
+          No email on file. Add one to this customer to email the invoice.
         </span>
       )}
       {ccFailed && (

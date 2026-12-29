@@ -12,6 +12,7 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: undefined, isFetching: false }),
+  useLineProducts: () => ({ data: [] }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [] } }),

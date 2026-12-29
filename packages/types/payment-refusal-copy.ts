@@ -15,8 +15,7 @@ const REASON_DRAFT = "DRAFT" satisfies InvoiceStatus;
 const REASON_VOID = "VOID" satisfies InvoiceStatus;
 const REASON_WRITTEN_OFF = "WRITTEN_OFF" satisfies InvoiceStatus;
 export const INVOICE_NOT_PAYABLE_COPY: Partial<Record<InvoiceStatus, string>> = {
-  [REASON_DRAFT]:
-    "This invoice is still a draft. Send it to the customer first, then record the payment.",
+  [REASON_DRAFT]: "This invoice is still a draft. Issue it first, then record the payment.",
   [REASON_VOID]: "This invoice is void, so it can't take a payment.",
   [REASON_WRITTEN_OFF]: "This invoice was written off, so it can't take a payment.",
 };

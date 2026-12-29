@@ -9,6 +9,11 @@
     "search": "E2E-FIX-INV-FLAVORS",
     "field": "invoiceNumber"
   },
+  "invoice.unclear": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-UNCLEAR",
+    "field": "invoiceNumber"
+  },
   "invoice.led": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-LED",
