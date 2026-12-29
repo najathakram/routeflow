@@ -269,6 +269,35 @@ describe("findProductLines", () => {
     expect(ticked(["Mint", "Lime", "Kiwi"].map((f) => `Acme Tea 5 - ${f}`))).toHaveLength(1);
   });
 
+  it("gives no tick when the products share only a brand and a pack count", () => {
+    const goods = (brand: string) =>
+      ["Cones", "Grinder", "Papers"].map((g) => `${brand} - ${g} 32pk`);
+    expect(offers(priced(goods("Kappa")))).toEqual([
+      "Kappa 32PK [brand: ] Cones 32pk · Grinder 32pk · Papers 32pk",
+    ]);
+    const flavors = ["Mint", "Lime", "Kiwi"];
+    expect(offers(priced(flavors.map((f) => `Kappa 32pk 12/Case - ${f}`)))[0]).toContain("[brand");
+    expect(ticked(goods("Kappa Wrap"))).toHaveLength(1);
+    expect(ticked(flavors.map((f) => `Nimbus 5000 - ${f}`))).toHaveLength(1);
+  });
+
+  it("keeps nicotine in words apart", () => {
+    const names = ["Mint Ice", "Lime Ice", "Kiwi Ice", "Zero Nicotine Mint", "Zero Nicotine Lime"];
+    expect(offers(priced(names.map((f) => `Nimbus 5000 - ${f}`)))).toEqual([
+      "Nimbus 5000 [tick] Kiwi Ice · Lime Ice · Mint Ice",
+      "Nimbus 5000 NICOTINE [two: ] Zero Nicotine Lime · Zero Nicotine Mint",
+    ]);
+    // without a dash the flavor may be a measure, so a person looks first
+    expect(offers(priced(names.map((f) => `Nimbus 5000 ${f}`)))[0]).toBe(
+      "Nimbus 5000 [word: Lime Ice, Kiwi Ice] Kiwi Ice · Lime Ice · Mint Ice",
+    );
+  });
+
+  it("writes a line the way most of its products do", () => {
+    const names = ["ACME BAR 15K - Apple", "Acme Bar 15K - Lime", "Acme Bar 15K - Mint"];
+    expect(ticked(names).map((l) => l.name)).toEqual(["Acme Bar 15K"]);
+  });
+
   it("a number with two different words is never one ticked line", () => {
     const words =
       "gallon quart ounces pound foot feet inch liters Boxes pouch sack yard blip".split(" ");

@@ -17,6 +17,7 @@ const WHY: Record<ProductLineDoubt["why"], string> = {
   pack: "Another pack size",
   word: "Another word after the number",
   size: "No size in the name",
+  brand: "Only a brand and a pack count in the name",
   two: "Only two products",
 };
 const reasonOf = ({ why, odd }: ProductLineDoubt): string =>

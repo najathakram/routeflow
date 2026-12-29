@@ -105,7 +105,8 @@ const NUMBER_AND_UNIT = new RegExp(`(\\d)[\\s-]*(${UNITS})(?:e?s)?(?![\\p{L}\\p{
 const NUMBER_AND_WORD = /(?<![\p{L}\p{N}])\d[\d.,/]*(?:[\s(]+|-)(\p{L}+)/gu;
 /** Sizes, models and kinds of goods: each makes a line of its own. */
 const KEEPS_APART =
-  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
+  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
+const PACK_COUNT = /^\d+(?:ct|cnt|count|pk|pack|pc|piece|case|box)$/;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 
 const joinUnits = (text: string): string =>
@@ -161,7 +162,7 @@ const wordsAfterNumbers = (name: string): string =>
 
 /** Why a line comes without its tick; `odd`: the flavors that differ from most of the line. */
 export interface ProductLineDoubt {
-  why: "price" | "pack" | "word" | "size" | "two";
+  why: "price" | "pack" | "word" | "size" | "brand" | "two";
   odd: string[];
 }
 
@@ -176,7 +177,7 @@ export function findProductLines<
   const lineOf = lineByProduct(picked);
   const parents = new Set(catalog.map((p) => p.parentProductId));
   type Member = { p: P; text: string };
-  const groups = new Map<string, { name: string; start: string; all: Member[] }>();
+  const groups = new Map<string, { names: Map<string, number>; start: string; all: Member[] }>();
   // the products of saved lines first: a new one whose beginning is typed another way shows its whole name
   const isNew = (p: P) => Number(!lineOf.has(same(p.name)));
   for (const p of [...catalog].sort((a, b) => isNew(a) - isNew(b))) {
@@ -184,12 +185,14 @@ export function findProductLines<
     if (!split) continue;
     const { key, start, more } = split;
     const name = [start, ...more.map((w) => w.toUpperCase())].join(" ");
-    const group = groups.get(key) ?? { name, start, all: [] };
+    const group = groups.get(key) ?? { names: new Map<string, number>(), start, all: [] };
     groups.set(key, group);
+    group.names.set(name, (group.names.get(name) ?? 0) + 1);
     group.all.push({ p, text: (same(start) === same(group.start) && split.flavor) || split.name });
   }
   return [...groups.values()]
-    .flatMap(({ name, all }) => {
+    .flatMap(({ names, all }) => {
+      const [[name]] = [...names].sort((a, b) => b[1] - a[1]); // the spelling most products use
       const fresh = all.filter(({ p }) => !lineOf.has(same(p.name)));
       if (all.length < 2 || !fresh.length) return [];
       const known = all.map(({ p }) => lineOf.get(same(p.name))).find((n) => n !== undefined);
@@ -207,6 +210,11 @@ export function findProductLines<
         { why: "word", odd: oddBy((p) => wordsAfterNumbers(p.name)) } as const,
       ].filter((d) => d.odd.length);
       if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
+      else if (
+        !known &&
+        wordsOf(name.replace(LAST_PACK, "")).filter((w) => !PACK_COUNT.test(w)).length < 2
+      )
+        doubts.push({ why: "brand", odd: [] }); // "Acme 32PK": what follows is the product itself
       if (!known && all.length < 3) doubts.push({ why: "two", odd: [] });
       const products = fresh
         .map(({ p, text }) => ({ name: p.name, text }))
