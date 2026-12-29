@@ -565,13 +565,14 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       oversellReader: { read: async () => false },
     }) as OrdersService;
     if (led)
-      await prisma.tenantFeatureConfig.create({
+      await prisma.tenantFeatureConfig.createMany({
         data: {
           tenantId: s.tenantId,
           featureKey: INVOICE_EDIT_MOVES_STOCK_KEY,
           mode: "on",
           reason: "w2757 pin",
         },
+        skipDuplicates: true,
       });
     const invoicesLed = invoicesService as any;
     const was = invoicesLed.featureConfig;
@@ -589,19 +590,29 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     ["switch off", false],
     ["switch on", true],
   ])("W-2757: everything refused, then a staff edit, %s", (_label, led) => {
-    // W-2900: the fee stays (W-2757); the goods and the setup nobody received are not billed again
+    // W-2900: a save leaves the bill as the visit left it (the goods on this draft are W-3521), and the fee stays (W-2757)
     it.each([
-      ["12 pieces", "qty", 15],
-      ["shipping 7", "ship", 22],
-      ["a new unlisted line", "line", 15],
+      ["12 pieces", "qty", 145],
+      ["shipping 7", "ship", 152],
+      ["a new unlisted line", "line", 145],
+      ["the whole list again", "list", 145],
     ])("saves: %s", async (_l, kind, total) => {
       const w = await refusedWithCharge(`w2757e${kind}${led ? "1" : "0"}`);
       const dto = {
         qty: { replaceAll: false, items: [{ id: w.lineId, qty: 12 }] },
         ship: { replaceAll: false, items: [], shippingFee: 7 },
         line: { replaceAll: false, items: [{ name: "Acme Extra", qty: 1, unitPrice: 20 }] },
-      }[kind as "qty" | "ship" | "line"];
+        list: {
+          replaceAll: false,
+          items: [
+            { id: w.lineId, qty: 10 },
+            { id: w.setupId, qty: 1 },
+          ],
+        },
+      }[kind as "qty" | "ship" | "line" | "list"];
       await staffEdit(w.s, w.orderId, dto, led);
+      expect(await liveInvoiceTotal(w.orderId)).toBe(total);
+      await staffEdit(w.s, w.orderId, { ...dto, items: [], replaceAll: false }, led); // the same page saved again
       expect(await liveInvoiceTotal(w.orderId)).toBe(total);
     });
   });
@@ -651,10 +662,18 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     },
   );
 
-  it.each([true, false])(
-    "W-2900: everything refused, a note and a charge, then Deliver again bills it once (invoice-first: %s)",
-    async (led) => {
-      const s = await seedStop(`w2900${led ? "1" : "0"}`, [
+  it.each([
+    [true, "waits"],
+    [true, "is billed by hand"],
+    [true, "is billed by hand and sent"],
+    [false, "waits"],
+    [false, "is billed by hand"],
+    [false, "is billed by hand and sent"],
+  ])(
+    "W-2900: everything refused, a note, a charge and a new line, then Deliver again bills each once (invoice-first: %s, the new line %s)",
+    async (led, way) => {
+      const byHand = way !== "waits";
+      const s = await seedStop(`w2900${led ? "1" : "0"}${way.length}`, [
         { key: "A", lines: [{ qty: SOLD, price: 10 }] },
       ]);
       const { id: orderId, lineIds } = s.orders.A;
@@ -670,12 +689,14 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       service.featureConfig = { getEffectiveMode: async () => (led ? "on" : "off") };
       try {
         await refuseTheStop(s, lineIds[0]);
-        await staffEdit(
-          s,
-          orderId,
-          { replaceAll: false, items: [], orderNotes: "call first" },
-          led,
-        );
+        const note = (orderNotes: string) =>
+          staffEdit(
+            s,
+            orderId,
+            { replaceAll: false, items: [], orderNotes, ackSentRevert: true },
+            led,
+          );
+        await note("call first");
         expect(await now()).toEqual([0, 100, START - SOLD]);
         const extra = { name: "Acme Extra", qty: 1, unitPrice: 20 };
         await staffEdit(s, orderId, { replaceAll: false, items: [extra] }, led);
@@ -688,6 +709,24 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
         const added = await prisma.orderItem.findFirstOrThrow({
           where: { orderId, name: extra.name },
         });
+        if (byHand) {
+          const rest = { items: [{ orderItemId: added.id, qty: 1 }] };
+          const made: any = await tenantCtx.run(s.tenantId, () =>
+            invoicesService.createPartialFromOrder(orderId, rest as never),
+          );
+          const { id } = made.invoice ?? made;
+          if (way.endsWith("sent"))
+            await prisma.invoice.update({
+              where: { id },
+              data: { status: "SENT", sentAt: new Date() },
+            });
+          for (const text of ["ring twice", "ring twice", "back door"]) {
+            await note(text);
+            expect(await now()).toEqual([35, 120, START - SOLD]);
+            const own = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+            expect(Number(own.total)).toBe(20);
+          }
+        }
         await deliverAgainAndCloseInFull(s, lineIds[0], [deliver(added.id, 1)]);
         expect(await now()).toEqual([135, 120, START - SOLD]);
       } finally {
@@ -696,6 +735,144 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     },
     120_000,
   );
+
+  // W-2900: the refused visit emptied the draft, so the charge on it stands for no order line.
+  it("W-2900: refused with an unlisted line, a charge typed after it, then Deliver again bills goods, line and charge", async () => {
+    const s = await seedStop("w2900c", [{ key: "A", lines: [{ qty: SOLD, price: 10 }] }]);
+    const { id: orderId, lineIds } = s.orders.A;
+    const { id: invoiceId } = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+    const extra = { name: "Acme Extra", qty: 1, unitPrice: 20 };
+    await staffEdit(s, orderId, { replaceAll: false, items: [extra] }, false);
+    const added = await prisma.orderItem.findFirstOrThrow({ where: { orderId, name: extra.name } });
+    const deliveries = [refuse(lineIds[0]), refuse(added.id)];
+    await tenantCtx.run(s.tenantId, () =>
+      routesService.completeWithPayment(s.run.id, s.runStop.id, { deliveries } as never, OPERATOR),
+    );
+    const items = [{ description: "Acme Charge", qty: 1, unitPrice: 15, taxRate: 0 }];
+    await tenantCtx.run(s.tenantId, () => invoicesService.update(invoiceId, { items } as never));
+    expect(await liveInvoiceTotal(orderId)).toBe(15);
+    await deliverAgainAndCloseInFull(s, lineIds[0], [deliver(added.id, 1)]);
+    expect(await liveInvoiceTotal(orderId)).toBe(135);
+  });
+
+  describe.each([
+    ["switch off", false],
+    ["switch on", true],
+  ])("W-2900: a refused order's bill, then saves of it, %s", (_label, led) => {
+    let was: unknown;
+    beforeAll(() => {
+      was = (invoicesService as any).featureConfig;
+      (invoicesService as any).featureConfig = {
+        getEffectiveMode: async () => (led ? "on" : "off"),
+      };
+    });
+    afterAll(() => {
+      (invoicesService as any).featureConfig = was;
+    });
+    const tag = (k: string) => `w29${k}${led ? "1" : "0"}`;
+    const notes = async (s: Seeded, orderId: string, bill: number) => {
+      for (const orderNotes of ["one", "one", "two"]) {
+        const dto = { replaceAll: false, items: [], orderNotes, ackSentRevert: true };
+        await staffEdit(s, orderId, dto, led);
+        expect(await liveInvoiceTotal(orderId)).toBe(bill);
+      }
+    };
+    const visit = (s: Seeded, deliveries: unknown[]) =>
+      tenantCtx.run(s.tenantId, () =>
+        routesService.completeWithPayment(
+          s.run.id,
+          s.runStop.id,
+          { deliveries } as never,
+          OPERATOR,
+        ),
+      );
+    const typed = (s: Seeded, id: string, row: object) =>
+      tenantCtx.run(s.tenantId, () =>
+        invoicesService.update(id, { items: [{ taxRate: 0, ...row }] } as never),
+      );
+
+    it.each([3, 10])(
+      "%s pieces typed on the invoice stay billed; the next visit bills all 10 once",
+      async (qty) => {
+        const s = await seedStop(tag(`t${qty}`), [{ key: "A", lines: [{ qty: SOLD, price: 10 }] }]);
+        const { id: orderId, lineIds } = s.orders.A;
+        const productId = await bookStock(s, lineIds[0]);
+        const { id } = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+        await refuseTheStop(s, lineIds[0]);
+        await typed(s, id, { productId, description: "goods", qty, unitPrice: 10 });
+        await notes(s, orderId, qty * 10);
+        await deliverAgainAndCloseInFull(s, lineIds[0]);
+        expect(await liveInvoiceTotal(orderId)).toBe(100);
+      },
+    );
+
+    it("an invoice sent before the visit keeps its 100.00", async () => {
+      const s = await seedStop(tag("s"), [{ key: "A", lines: [{ qty: SOLD, price: 10 }] }]);
+      const { id: orderId, lineIds } = s.orders.A;
+      await prisma.invoice.updateMany({
+        where: { orderId },
+        data: { status: "SENT", sentAt: new Date() },
+      });
+      await refuseTheStop(s, lineIds[0]);
+      await notes(s, orderId, 100);
+      await deliverAgainAndCloseInFull(s, lineIds[0]);
+      expect(await liveInvoiceTotal(orderId)).toBe(100);
+    });
+
+    it("an unlisted line, a charge typed after the refusal, then Undo and a full visit: 135.00", async () => {
+      const s = await seedStop(tag("u"), [{ key: "A", lines: [{ qty: SOLD, price: 10 }] }]);
+      const { id: orderId, lineIds } = s.orders.A;
+      const { id } = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+      const extra = { name: "Acme Extra", qty: 1, unitPrice: 20 };
+      await staffEdit(s, orderId, { replaceAll: false, items: [extra] }, led);
+      const added = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId, name: extra.name },
+      });
+      await visit(s, [refuse(lineIds[0]), refuse(added.id)]);
+      await typed(s, id, { description: "Acme Charge", qty: 1, unitPrice: 15 });
+      await notes(s, orderId, 15);
+      await undoTheStop(s);
+      await prisma.routeRunStop.update({
+        where: { id: s.runStop.id },
+        data: { status: "IN_PROGRESS" },
+      });
+      await visit(s, [deliver(lineIds[0], SOLD), deliver(added.id, 1)]);
+      expect(await liveInvoiceTotal(orderId)).toBe(135);
+    });
+
+    it("goods on two drafts, all refused: nothing billed, then the next visit bills 130.00 once", async () => {
+      const lines = [
+        { qty: SOLD, price: 10 },
+        { qty: 1, price: 30 },
+      ];
+      const s = await seedStop(tag("d"), [{ key: "A", lines }]);
+      const { id: orderId, lineIds } = s.orders.A;
+      const first = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+      const second = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: first.customerId,
+          orderId,
+          invoiceNumber: `${first.invoiceNumber}-R1`,
+          status: "DRAFT",
+          subtotal: 30,
+          total: 30,
+        },
+      });
+      await prisma.invoiceItem.updateMany({
+        where: { orderItemId: lineIds[1] },
+        data: { invoiceId: second.id },
+      });
+      await prisma.invoice.update({
+        where: { id: first.id },
+        data: { subtotal: 100, total: 100 },
+      });
+      await visit(s, lineIds.map(refuse));
+      await notes(s, orderId, 0);
+      await deliverAgainAndCloseInFull(s, lineIds[0], [deliver(lineIds[1], 1)]);
+      expect(await liveInvoiceTotal(orderId)).toBe(130);
+    });
+  });
 
   // W-2757: a boxed line a credit memo cites, plus a typed charge: the short visit closes and the draft is left alone.
   it("W-2757: a cited boxed line beside a typed charge: the stop closes, the draft stays", async () => {

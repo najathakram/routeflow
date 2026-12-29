@@ -691,11 +691,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             })
           : undefined;
       heldCounts = rebuilds ? placed?.held : undefined;
-      // W-2900: nobody received a refused order's goods, so a save of it bills none of them, a line it just wrote included
+      // W-2900: a save of a refused order leaves each line billed as it is, so a line it just wrote waits for its delivery
       if (rebuilds && lockedStatus === "REFUSED") {
-        const where = { orderId: i.order.id };
-        const now: any[] = await tx.orderItem.findMany({ where, select: { id: true } });
-        heldCounts = new Map(now.map((l) => [l.id, 0]));
+        const now: any[] = await tx.orderItem.findMany({ where: { orderId: i.order.id } });
+        heldCounts = new Map(now.map((l) => [l.id, placed?.billed.get(l.id) ?? +l.invoicedQty]));
       }
       laterHeld = rebuilds ? undefined : placed?.held;
       recreatedCounts = recreated ? placed?.billed : undefined;

@@ -46,8 +46,15 @@ export type KeepFacts = {
     status?: string;
     invoicedQty?: unknown;
     subtotal?: unknown;
+    deliveryMutations?: ReadonlyArray<unknown>;
   }>;
+  undone?: boolean; // W-2900: an Undo took back the visit, and its records with it
 };
+
+/** W-2900: read with those lines. A line a visit refused is the one the visit saw, never one a save wrote anew. */
+export const REFUSED_VISIT = {
+  deliveryMutations: { where: { type: "REFUSED", quantityDelivered: { not: null } }, take: 1 },
+} as const;
 
 /**
  * B1659 PR-K: the hand-added fee lines a restate KEEPS (INV-1 (a): they are not order lines): an unlinked, non-NSF line
@@ -96,9 +103,10 @@ function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: bo
       stoodFor.add(l.id);
     }
 
-  const survived = facts.lines.some(
-    (l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0,
-  );
+  const survived =
+    facts.undone ||
+    live.some((l) => l.deliveryMutations?.length) || // W-2900: a visit emptied the draft
+    facts.lines.some((l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0);
   const clean =
     (survived ||
       live.every((l) => l.productId || billed.has(l.id ?? "") || stoodFor.has(l.id ?? ""))) &&
@@ -252,7 +260,7 @@ export async function loadResyncInputs(
   const readOrder = () =>
     db.order.findUnique({
       where: { id: orderId },
-      include: { lineItems: { include: ORDER_LINE_INCLUDE } },
+      include: { lineItems: { include: { ...ORDER_LINE_INCLUDE, ...REFUSED_VISIT } } },
     });
   const loose = invoices.some((i: any) =>
     (i.items ?? []).some((it: any) => !it.orderItemId && !isNsfLine(it)),
@@ -361,14 +369,7 @@ export async function handFeeIds(
   });
   const lines = await db.orderItem.findMany({
     where: { orderId: order.id },
-    select: {
-      id: true,
-      name: true,
-      productId: true,
-      status: true,
-      invoicedQty: true,
-      subtotal: true,
-    },
+    include: REFUSED_VISIT,
   });
   const invoices = drafts.map(({ id }) => ({
     id,
@@ -395,7 +396,7 @@ export async function deliveryKeptRows<
     status: InvoiceStatus;
     items?: Array<{ orderItemId?: string | null }>;
   },
->(db: any, orderId: string, invoices: T[]) {
+>(db: any, orderId: string, invoices: T[], undone: boolean) {
   // Any live invoice, the rebuilt ones or not (W-2836): a kept row on a SENT sibling must not stop the rebuild.
   const loose = (i: T) => (i.items ?? []).some((it) => !it.orderItemId);
   if (!invoices.some(loose)) return { feeIds: [] as string[], orderRows: invoices };
@@ -405,13 +406,13 @@ export async function deliveryKeptRows<
       select: { ...RESYNC_ITEM_SELECT, id: true, invoiceId: true, productId: true },
     },
   );
-  const lines = await db.orderItem.findMany({ where: { orderId } }); // ALL lines, cancelled ones too (`KeepFacts`)
+  const lines = await db.orderItem.findMany({ where: { orderId }, include: REFUSED_VISIT }); // ALL lines, cancelled ones too (`KeepFacts`)
   const full = invoices.map((i) => ({
     id: i.id,
     status: InvoiceStatus.DRAFT, // the fee rule reads typed rows on any invoice here
     items: rows.filter((r) => r.invoiceId === i.id),
   }));
-  const vouched = keptFeeLines(full, { lines });
+  const vouched = keptFeeLines(full, { lines, undone });
   // R-4511: a row named almost like an unlisted line may be that line's own; keeping it freezes the draft later.
   const unlisted = lines.filter((l: any) => l.status !== "CANCELLED" && !l.productId && l.name);
   const twins = new Set(unlisted.map((l: any) => unitNameKey(l.name)));

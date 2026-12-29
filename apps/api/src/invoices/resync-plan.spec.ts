@@ -206,6 +206,15 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
     expect(partitionInvoiceLines([draft([oldItem])], facts([fresh, newLine]))).toBeNull();
   });
 
+  // W-2900: a refused visit empties the draft, so no line is billed; the refused line kept its id, so nothing was renamed.
+  it("keeps the old line: (ii-iso) the same shape where a visit refused a line that is still on the order", () => {
+    const refused = { ...colaLine, invoicedQty: 0, deliveryMutations: [{ id: "dm-1" }] };
+    const left = [draft([oldItem])];
+    expect(partitionInvoiceLines(left, facts([refused, newLine]))).toEqual(new Map());
+    const gone = { ...refused, status: "CANCELLED" };
+    expect(partitionInvoiceLines(left, facts([gone, newLine]))).toBeNull();
+  });
+
   it("W-2743: a loose row with the unlisted line's exact name is that line, so the hand fee beside it is kept", () => {
     const loose = { ...fee, description: "New" };
     const kept = keptFeeLines([draft([loose, fee])], facts([newLine]), true); // before delivery

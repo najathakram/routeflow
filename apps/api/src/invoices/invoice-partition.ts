@@ -264,6 +264,11 @@ export async function placeUnbilledLines(input: {
     return { placed, needsReview: left };
   }
 
+  // W-2900: one group, and a draft with no order line left (a refused visit emptied it): the rest goes back on that one
+  const bare = drafts.filter((d) => !(d.items ?? []).some((it) => it.orderItemId));
+  if (groups.length === 1 && bare.length)
+    return { placed: new Map([[bare[0].id, unbilled]]), needsReview: false };
+
   const anyEmpty = drafts.some((d) => (d.items ?? []).length === 0);
   const draftForGroup = new Map<string | null, string>();
   if (groups.length !== drafts.length) return { placed, needsReview: true };

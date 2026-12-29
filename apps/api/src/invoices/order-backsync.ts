@@ -126,6 +126,7 @@ export async function recomputeOrderFromInvoices(
     if (partly && existing && agg.qty < Number(existing.qty) - QTY_EPSILON) {
       // billed short on purpose: the order keeps its quantity and takes a new price; its money is summed below
       if (await repriceShortLine(db, order.customerId, agg, invoices)) touched.lines = true;
+      await stampBacksyncLink(db, agg, existing.id);
       continue;
     }
     const lineSubtotal = roundMoney(agg.subtotal);

@@ -1467,10 +1467,11 @@ export class InvoicesService {
       if (!held) return RECONCILE_PARTIALS; // SA-681: a lone partial (6 of 10), not a mirror of the order
     }
 
-    // SA-113a/B785: "delivered", and a REFUSED order (W-2900), bill the evidence-keyed basis (DeliveryMutation
-    // rows); a line with no row of its own reads the legacy column (SA-345a, deliveredQtyFromBasis's doc).
-    const delivered = opts.basis === "delivered" || order.status === "REFUSED";
-    const evidenceBasis = delivered ? await deliveredBasisByLine(db, orderId) : null;
+    // SA-113a/B785: "delivered" bills the evidence-keyed basis (SA-345a). W-2900: a REFUSED order's lines stay as billed.
+    const evidenceBasis =
+      opts.basis === "delivered" ? await deliveredBasisByLine(db, orderId) : null;
+    if (order.status === "REFUSED")
+      held = new Map(order.lineItems.map((li: any) => [li.id, Number(li.invoicedQty)]));
     const billable = order.lineItems
       .map((li: any) => ({
         li,
@@ -1665,10 +1666,9 @@ export class InvoicesService {
     );
     if (drafts.length === 0) return null;
 
-    // Provenance is a clean per-line partition only for createSplitInvoices siblings / a lone mirror.
-    // BAIL (leave the invoices as created, never a double) when it is not: an untracked line, a
-    // line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
-    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices); // W-2757
+    // BAIL (leave the invoices as created, never a double) when this is no clean per-line partition: an untracked line,
+    // a line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
+    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices, onOrder); // W-2757
     if (!isCleanDraftPartition(orderRows)) return null;
     const newlyReached = !isCleanDraftPartition(invoices); // W-2757: see keepDraftsIfItWouldStop
 
