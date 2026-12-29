@@ -2780,8 +2780,8 @@ check(
   await Promise.all([first, long, short]);
   check(
     "SJ2 a --max-min job that queued last runs before the ordinary job",
-    history(dir).map((r) => `${r.label} ${r.exit}`),
-    ["first 0", "short 0", "long 0"],
+    history(dir).map((r) => `${r.label} ${r.exit} ${r.priority}`), // the history says who went first
+    ["first 0 undefined", "short 0 high", "long 0 undefined"],
   );
   const over = await cli("over", ["--max-min", "0.01"], 60_000);
   const last = history(dir).at(-1);

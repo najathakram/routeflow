@@ -785,6 +785,7 @@ export function trimHistoryText(text, max = HISTORY_MAX_LINES) {
 export function historyRecord(lease, endedAt, exit, extra = {}) {
   return {
     kind: lease.kind ?? "job",
+    ...(lease.priority ? { priority: lease.priority } : {}),
     ...(lease.freeGbBefore === undefined ? {} : { freeGbBefore: lease.freeGbBefore }),
     label: lease.label,
     branch: lease.branch,
