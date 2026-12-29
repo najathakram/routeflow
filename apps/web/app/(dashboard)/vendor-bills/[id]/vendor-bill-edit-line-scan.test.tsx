@@ -1,7 +1,8 @@
 import * as React from "react";
-import { act, fireEvent } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import VendorBillDetailPage from "./page";
+import { play, type StoryForm } from "../line-scan-stories.test-kit";
 
 /** W-3302: a scan in a line's own product field on a saved draft bill in Edit. */
 jest.mock("next/navigation", () => ({
@@ -44,9 +45,13 @@ const CRATE = {
   averageCost: "0.50",
   pricePerUnit: "20",
 };
+const BAG = { id: "p-bag", name: "Acme Bag", unit: "piece", isActive: true, averageCost: "2.5" };
 const level = (code: string, ...levels: string[]) => ({ scanMatch: { code, levels } });
 const FOUND: Record<string, object> = {
   COLA,
+  "100001": COLA,
+  "200002": BAG,
+  "300003": CRATE,
   CASE: { ...CRATE, ...level("CASE", "BOX") },
   PIECE: { ...CRATE, ...level("PIECE", "UNIT") },
   // Its stored average is really a box cost: 24 x 12.00 is far above the 15.00 a box sells at (W-2135).
@@ -179,7 +184,7 @@ it("two fast codes in a line without a product are both on the bill", async () =
   scan(field, "COLA");
   scan(field, "CASE");
   await answer();
-  expect(await saved()).toEqual(["i2 p-crate 1 x 8", "new p1 1 x 40"]);
+  expect(await saved()).toEqual(["i2 p1 1 x 8", CRATE_1]); // the first one takes the line
 });
 
 it("a piece code in an added line is one piece", async () => {
@@ -219,6 +224,38 @@ describe("one scan counts once", () => {
     expect(await saved()).toEqual([COLA_1, CRATE_1]);
   });
 
+  it("its name typed over the code and the product tapped, then the answer", async () => {
+    listed = [CRATE];
+    await scanAdded();
+    fireEvent.change(document.activeElement!, { target: { value: "Crate" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Crate/ }));
+    await answer();
+    expect(await saved()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it("tapped, then Save at once: it does not wait for a lookup nobody needs", async () => {
+    listed = [CRATE];
+    await scanAdded();
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Crate/ }));
+    await settle();
+    expect(await saved()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it("the scanned line removed before the answer: its scan goes with it", async () => {
+    await scanAdded();
+    fireEvent.click(screen.getAllByTitle("Remove line")[1]);
+    await answer();
+    expect(await saved()).toEqual([COLA_1]);
+  });
+
+  it("a line above removed: the product lands in the scanned line", async () => {
+    await edit(COLA_LINE, FREIGHT);
+    scan(screen.getByPlaceholderText<HTMLInputElement>(/Search products/), "CASE");
+    fireEvent.click(screen.getAllByTitle("Remove line")[0]);
+    await answer();
+    expect(await saved()).toEqual(["i2 p-crate 1 x 8"]);
+  });
+
   it.each([0, 400])("Enter twice in an added line, %i ms apart", async (ms) => {
     listed = [COLA]; // Enter must not pick the first row either
     await scanAdded();
@@ -248,7 +285,7 @@ describe("one scan counts once", () => {
     await scanAdded();
     scan(document.activeElement as HTMLInputElement, "CASE");
     await answer();
-    expect(await saved()).toEqual([COLA_1, CRATE_1, CRATE_1]);
+    expect(await saved()).toEqual([COLA_1, "new p-crate 2 x 12 pack 24"]);
   });
 });
 
@@ -292,4 +329,65 @@ it("the box's camera counts, and the cursor stays out of the box", async () => {
   await act(() => new Promise<void>((done) => setTimeout(done, 80)));
   expect(screen.getByPlaceholderText(/Scan barcode/)).not.toHaveFocus();
   expect(await saved()).toEqual([COLA_1, CRATE_1]);
+});
+
+describe("random stories: as with answers at once, or the person's own later act wins", () => {
+  const PRODUCTS = { Cola: COLA, Bag: BAG, Crate: CRATE };
+  const row = (at: number) =>
+    document.getElementById(`vb-edit-pack-${at}`)!.closest<HTMLElement>(".grid")!;
+  const field = (at: number) => row(at).querySelector<HTMLInputElement>("input")!;
+  const form: StoryForm = {
+    async open(start) {
+      listed = Object.values(PRODUCTS);
+      await edit(
+        ...start.map((line, i) =>
+          line
+            ? { ...COLA_LINE, id: `i${i}`, qty: line.qty, productId: PRODUCTS[line.name].id }
+            : { ...FREIGHT, id: `i${i}` },
+        ),
+      );
+    },
+    scan: (at, code) =>
+      scan(at === "box" ? screen.getByPlaceholderText(/Scan barcode/) : field(at), code),
+    async answer(n) {
+      answers[n]();
+      await settle();
+    },
+    bin: (at) => void fireEvent.click(within(row(at)).getByTitle("Remove line")),
+    async pick(at, name, typed) {
+      fireEvent.focus(field(at));
+      if (typed) fireEvent.change(field(at), { target: { value: name } });
+      const own = () =>
+        within(document.getElementById(field(at).getAttribute("aria-controls")!)!).getByRole(
+          "option",
+          { name: new RegExp(`Acme ${name}`) },
+        );
+      await waitFor(own);
+      fireEvent.mouseDown(own());
+    },
+    filled: (at) => !within(row(at)).queryByPlaceholderText("Description"),
+    async totals() {
+      pressSave();
+      await settle();
+      const items: Array<{ productId?: string; qty: number }> = mockPatch.mock.calls[0][1].items;
+      return Object.values(PRODUCTS)
+        .map(({ id }) => items.reduce((sum, i) => (i.productId === id ? sum + i.qty : sum), 0))
+        .map((sum, i) => `${Object.keys(PRODUCTS)[i]} ${sum}`);
+    },
+  };
+  const again = () => {
+    cleanup();
+    answers = [];
+    mockPatch.mockClear();
+  };
+  const seeds = Array.from({ length: Number(process.env.SCAN_STORIES ?? 15) }, (_, i) => i + 1);
+
+  it.each(seeds)(
+    "story %i",
+    async (seed) => {
+      const { story, got, right } = await play(form, seed, again);
+      expect({ story, bill: got }).toEqual({ story, bill: right });
+    },
+    20_000,
+  );
 });

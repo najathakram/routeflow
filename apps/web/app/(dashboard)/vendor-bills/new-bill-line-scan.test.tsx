@@ -1,7 +1,8 @@
 import * as React from "react";
-import { act } from "@testing-library/react";
+import { act, cleanup } from "@testing-library/react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
 import ExpensesPage from "./page";
+import { play, type StoryForm } from "./line-scan-stories.test-kit";
 
 /** W-3302: a scan in a line's own field on New bill, and what the scan box still lacked. */
 jest.mock("next/navigation", () => ({
@@ -66,8 +67,12 @@ jest.mock("@/lib/api/inventory", () => ({
 const level = (code: string, ...levels: string[]) => ({ scanMatch: { code, levels } });
 const FOUND: Record<string, object> = {
   "COLA-CASE": { ...COLA, ...level("COLA-CASE", "BOX") },
+  "COLA-1": COLA,
   "BAG-01": BAG,
   "7": BAG,
+  "100001": COLA,
+  "200002": BAG,
+  "300003": CRATE,
   "CRATE-PC": { ...CRATE, ...level("CRATE-PC", "UNIT") },
   // Its stored average is really a box cost: 24 x 12.00 is far above the 15.00 a box sells at (W-2135).
   "BULK-PC": {
@@ -136,8 +141,11 @@ function scan(
   return fireEvent.keyDown(input, { key: end });
 }
 async function pick(name: string, line = 0) {
-  fireEvent.focus(fields()[line]);
-  fireEvent.mouseDown(await screen.findByRole("option", { name: new RegExp(name) }));
+  const field = fields()[line];
+  fireEvent.focus(field);
+  const own = () => within(document.getElementById(field.getAttribute("aria-controls")!)!);
+  await waitFor(() => own().getByRole("option", { name: new RegExp(name) }));
+  fireEvent.mouseDown(own().getByRole("option", { name: new RegExp(name) }));
 }
 const count = (line: number, value: string) =>
   fireEvent.change(document.getElementById(`vb-qty-${line}`)!, { target: { value } });
@@ -234,7 +242,7 @@ describe("a scan in a line's own field", () => {
     await open();
     await pick("Acme Cola");
     empty(0);
-    scan(fields()[0], "NO-SUCH", { slow: true });
+    scan(fields()[0], "NO-SUCH-1", { slow: true });
     await answer();
     scan(fields()[0], "BAG-01", { slow: true });
     await answer();
@@ -271,19 +279,97 @@ describe("a scan in a line's own field", () => {
     expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
   });
 
-  it("the scanned line itself removed: the product is added", async () => {
+  it("the scanned line itself removed: its scan goes with it", async () => {
     await open();
     fireEvent.click(button("Add Item"));
     await pick("Acme Bag");
     scan(fields()[1], "COLA-CASE");
     remove(1);
     await answer();
+    expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
+    expect(screen.queryByText("Added Acme Cola")).toBeNull();
+  });
+
+  /** Two lines of Cola, `a` and `b` of them. */
+  async function twins(a: string, b: string) {
+    await open();
+    await pick("Acme Cola");
+    count(0, a);
+    fireEvent.click(button("Add Item"));
+    await pick("Acme Cola", 1);
+    count(1, b);
+  }
+
+  it("two lines of Cola, the second emptied, scanned and removed: the first stays as it was", async () => {
+    await twins("7", "2");
+    empty(1);
+    scan(fields()[1], "BAG-01");
+    remove(1);
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 7 | 5 | 41.2500"]);
+  });
+
+  it("two lines of Cola, the first emptied and scanned, then another product picked: the pick stays", async () => {
+    await twins("2", "7");
+    empty(0);
+    scan(fields()[0], "CRATE-PC");
+    fireEvent.change(fields()[0], { target: { value: "Bag" } });
+    await pick("Acme Bag");
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 2 |  | 2.5000", "Acme Cola | 7 | 5 | 41.2500"]);
+  });
+
+  it("two lines of Cola, the second emptied and scanned, a line above removed: it lands in its own", async () => {
+    await twins("7", "2");
+    fireEvent.click(button("Add Item"));
+    await pick("Acme Cola", 2);
+    empty(2);
+    scan(fields()[2], "BAG-01");
+    remove(0);
+    await answer();
+    expect(shown()).toEqual(["Acme Cola | 2 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("an emptied line and two codes, answered in the wrong order: each its own line", async () => {
+    await open();
+    await pick("Acme Cola");
+    count(0, "3");
+    empty(0);
+    scan(fields()[0], "BAG-01");
+    scan(fields()[0], "COLA-CASE");
+    answers.reverse();
+    await answer(1);
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 3 |  | 2.5000", "Acme Cola | 1 | 5 | 41.2500"]);
+  });
+
+  it("the box does not count on a line that waits for its scan", async () => {
+    await open();
+    await pick("Acme Cola");
+    count(0, "3");
+    empty(0);
+    scan(fields()[0], "BAG-01");
+    scan(box(), "COLA-CASE");
+    answers.reverse();
+    await answer(1);
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 3 |  | 2.5000", "Acme Cola | 1 | 5 | 41.2500"]);
+  });
+
+  it("the camera in an only, empty line, and a box scan answered first: both are on the bill", async () => {
+    mockCamera = "BAG-01";
+    await open();
+    fireEvent.click(button("camera: Scan product barcode"));
+    scan(box(), "COLA-CASE");
+    answers.reverse();
+    await answer(1);
+    await answer();
     expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000", "Acme Cola | 1 | 5 | 41.2500"]);
   });
 
   it("two codes one right after the other in an empty line are both on the bill", async () => {
     await open();
-    scan(fields()[0], "COLA-CASE", { slow: true });
+    scan(fields()[0], "COLA-1", { slow: true });
     scan(fields()[0], "7", { slow: true });
     await answer();
     expect(shown().sort()).toEqual(["Acme Bag | 1 |  | 2.5000", "Acme Cola | 1 | 5 | 41.2500"]);
@@ -356,6 +442,46 @@ describe("one scan counts once", () => {
     await pick("Acme Bag");
     await answer();
     expect(shown()).toEqual([BAG_1]);
+  });
+
+  it.each([
+    ["typed over the code", ["Bag"]],
+    ["typed after clearing the field", ["", "Bag"]],
+  ])("its name %s and the product tapped, then the answer", async (_n, texts) => {
+    await open();
+    scan(fields()[0], "BAG-01");
+    texts.forEach((value) => fireEvent.change(fields()[0], { target: { value } }));
+    await pick("Acme Bag");
+    await answer();
+    expect(shown()).toEqual([BAG_1]);
+  });
+
+  it("the line's camera, then the product picked before the answer", async () => {
+    mockCamera = "BAG-01";
+    await open();
+    fireEvent.click(button("camera: Scan product barcode"));
+    await pick("Acme Bag");
+    await answer();
+    expect(shown()).toEqual([BAG_1]);
+  });
+
+  it("a line with Cola: Bag scanned, its name typed there and Bag tapped, then the answer", async () => {
+    await open();
+    await pick("Acme Cola");
+    scan(fields()[0], "BAG-01");
+    fireEvent.change(fields()[0], { target: { value: "Bag" } });
+    await pick("Acme Bag");
+    await answer();
+    expect(shown()).toEqual([BAG_1]);
+  });
+
+  it("scanned, tapped, scanned again is 2", async () => {
+    await open();
+    scan(fields()[0], "BAG-01");
+    await pick("Acme Bag");
+    scan(fields()[0], "BAG-01");
+    await answer();
+    expect(shown()).toEqual(["Acme Bag | 2 |  | 2.5000"]);
   });
 
   it("tapped, then Create at once: sent once, and no code is named as left out", async () => {
@@ -432,6 +558,15 @@ describe("free text in a line", () => {
     expect(screen.getByText(FREIGHT)).toBeInTheDocument();
     expect(listed()).toBe("false");
     expect(shown()).toEqual(["Freight | 1 |  | "]);
+  });
+
+  it("typed on after Enter: the words stay, before the answer and after it", async () => {
+    await open();
+    scan(fields()[0], "Freight", { slow: true });
+    scan(fields()[0], " i", { slow: true, end: "n" });
+    expect(fields()[0]).toHaveValue("Freight i");
+    await answer();
+    expect(shown()).toEqual(["Freight i | 1 |  | "]);
   });
 
   it("the cursor still in the field: the list opens", async () => {
@@ -659,4 +794,53 @@ describe("the scan box", () => {
     expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
     expect(box()).not.toHaveFocus();
   });
+});
+
+describe("random stories: as with answers at once, or the person's own later act wins", () => {
+  const NAMES = ["Acme Cola", "Acme Bag", "Acme Crate"];
+  const form: StoryForm & { canEmpty: true } = {
+    canEmpty: true,
+    async open(lines) {
+      await open();
+      for (const [i, line] of lines.entries()) {
+        if (i > 0) fireEvent.click(button("Add Item"));
+        if (!line) continue;
+        await pick(`Acme ${line.name}`, i);
+        count(i, String(line.qty));
+        if (line.emptied) empty(i);
+      }
+    },
+    scan: (at, code) => void scan(at === "box" ? box() : fields()[at], code),
+    async answer(n) {
+      answers[n]();
+      await settle();
+    },
+    bin: remove,
+    async pick(at, name, typed) {
+      if (typed) fireEvent.change(fields()[at], { target: { value: name } });
+      await pick(`Acme ${name}`, at);
+    },
+    filled: (at) => NAMES.includes(fields()[at].value),
+    async totals() {
+      const rows = shown().map((line) => line.split(" | "));
+      return NAMES.map((name) =>
+        rows.reduce((sum, [field, qty]) => (field === name ? sum + Number(qty) : sum), 0),
+      ).map((sum, i) => `${NAMES[i]} ${sum}`);
+    },
+  };
+  const again = () => {
+    cleanup();
+    window.localStorage.clear();
+    answers = [];
+  };
+  const seeds = Array.from({ length: Number(process.env.SCAN_STORIES ?? 25) }, (_, i) => i + 1);
+
+  it.each(seeds)(
+    "story %i",
+    async (seed) => {
+      const { story, got, right } = await play(form, seed, again);
+      expect({ story, bill: got }).toEqual({ story, bill: right });
+    },
+    20_000,
+  );
 });

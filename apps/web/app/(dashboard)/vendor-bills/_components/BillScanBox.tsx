@@ -5,7 +5,7 @@ import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
-import type { useBillScans } from "./use-bill-scans";
+import type { ScanPlace, useBillScans } from "./use-bill-scans";
 
 /** The scan box of New bill and of a saved draft in Edit (W-3341), also for a code scanned in a line (W-3302). */
 export function BillScanBox({
@@ -14,7 +14,7 @@ export function BillScanBox({
   busy,
 }: {
   scans: ReturnType<typeof useBillScans>;
-  onAdd: (product: ProductOption) => void;
+  onAdd: (product: ProductOption, place: ScanPlace) => void;
   /** A save is on its way: no scan is taken. */
   busy?: boolean;
 }) {
@@ -27,23 +27,20 @@ export function BillScanBox({
   const scanInputRef = React.useRef<HTMLInputElement>(null);
 
   // No `source` is a camera: the cursor stays out of the box, or a phone opens its keyboard.
-  function add(product: ProductOption, source?: "field") {
-    onAdd(product);
+  function add(product: ProductOption, source?: "field", line?: number) {
+    onAdd(product, { line, waiting: scans.empties() });
     scans.setAdded(displayProductName(product));
     if (source) scheduleScannerRefocus(scanInputRef, 50);
   }
 
-  function scan(code: string, source?: "field") {
+  function scan(code: string, source?: "field", line?: number) {
     if (!code.trim() || busy) return;
-    void scans.track(
-      code,
-      resolveBillScan(code, scans).then(({ product, matches, miss }) => {
-        if (product) return void (scans.open() && add(product, source));
-        if (matches?.length) setOffers((prev) => [...prev, { code, matches, source }]);
-        if (source) scheduleScannerRefocus(scanInputRef, 50);
-        return { code, title: miss };
-      }),
-    );
+    void scans.place(code, resolveBillScan(code, scans), { source, line }).then((found) => {
+      if (!found || found.product) return;
+      const { matches } = found;
+      if (matches?.length) setOffers((prev) => [...prev, { code, matches, source }]);
+      if (source) scheduleScannerRefocus(scanInputRef, 50);
+    });
   }
   scans.box.current = { scan, add, focus: () => scanInputRef.current?.focus() };
 

@@ -92,15 +92,12 @@ interface SearchableProductPickerProps {
    */
   preview?: boolean;
   /**
-   * W-3302: an exact code this line does not take: it has a product already, or it can't be found any more (the next
-   * code is in the field, the line was removed). Without it such a code changes the line, or is dropped.
+   * W-3302, a bill's line: the bill looks an entered code up, places its product in this line or on another and says a
+   * miss. It gives nothing when the scan was ended.
    */
-  onCode?: (product: PickerProduct) => void;
-  /** Every lookup of an entered code. It gives the code that was not found; `said` when the note under the field says so. */
-  onLookup?: (
-    code: string,
-    lookup: Promise<{ code: string; title: string; said: boolean } | undefined>,
-  ) => void;
+  onScan?: (code: string) => Promise<{ product?: object; failed?: boolean } | undefined>;
+  /** Escape: the code just entered counts no more. "named": Enter picks a row by its name instead. */
+  onEnd?: (how: "Escape" | "named") => void;
 }
 
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
@@ -134,8 +131,8 @@ export function SearchableProductPicker({
   async: asyncMode,
   selectedLabel,
   preview = true,
-  onCode,
-  onLookup,
+  onScan,
+  onEnd,
 }: SearchableProductPickerProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -262,15 +259,14 @@ export function SearchableProductPicker({
 
   const arrowedRows = React.useRef<PickerProduct[] | null>(null);
   const lookup = React.useRef(0);
-  const entered = React.useRef(-1); // the newest lookup, also when typing or a pick has ended it
-  const dropped = React.useRef(-1); // the lookup of the text in the field, ended by a pick or Escape: it never counts
-  const drop = () => void (dropped.current = lookup.current++);
+  const out = React.useRef(0); // `onScan`'s newest lookup, while it is out and nothing was typed since
+  const looked = React.useRef(""); // its code, for the next scan to take its place
   const [lookupNote, setLookupNote] = React.useState("");
   const held = React.useRef(value);
   held.current = value;
 
   const handleSelect = (p: PickerProduct, from?: PickerProduct) => {
-    drop(); // any pick ends a pending lookup
+    lookup.current++; // any pick ends a pending lookup
     setLookupNote("");
     if (from) onChange(p.id, p, from);
     else onChange(p.id, p);
@@ -287,37 +283,34 @@ export function SearchableProductPicker({
   selectRef.current = handleSelect;
   // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
   const pickByCode = async (code: string, named?: PickerProduct) => {
-    const asked = (entered.current = ++lookup.current);
+    const asked = ++lookup.current;
     const expected = named ? named.id : value;
     setLookupNote("");
     const gone = pickersGone;
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
-    if (asked === dropped.current) return;
-    const newest = asked === lookup.current;
-    if (newest) lookup.current++; // it is out no more
-    const one = hit?.notFound || hit?.ambiguous || hit?.archived ? undefined : hit?.product;
+    if (asked !== lookup.current) return;
+    const one = hit?.notFound || hit?.ambiguous ? undefined : hit?.product;
     const usable = one && !isFamilyProduct(one) && !excludeSet.has(one.id) && one.id !== named?.id;
-    const here = newest && held.current === expected && gone === pickersGone;
-    if (onCode && usable && !named && (value || !here)) {
-      onCode(one);
-      if (!newest) return;
-      setSearch("");
-      return void setOpen(false);
-    }
-    // Ended by typing or a pick: nothing to say. Ended by the next code: the caller names this one.
-    if (!newest && (named || usable || entered.current === asked)) return;
-    if (newest && hit && !hit.archived) {
-      if (held.current !== expected) return; // the line moved on: never write over it
-      if (usable && gone === pickersGone) return void selectRef.current(one, named);
-      if (named) return;
-    }
-    const none = `No product was picked for "${code.trim()}".`;
-    const title = !hit ? LOOKUP_FAILED : hit.archived ? archivedMessage(hit.product) : none;
-    if (newest) setLookupNote(title);
-    if (named) return;
-    const failed = `Scan lookup failed for ${code.trim()}. Scan it again.`;
-    return { code, title: hit ? title : failed, said: newest };
+    if (!hit) setLookupNote(LOOKUP_FAILED);
+    else if (hit.archived) setLookupNote(archivedMessage(hit.product));
+    else if (held.current !== expected)
+      return; // the line moved on: never write over it
+    else if (usable && gone === pickersGone) selectRef.current(one, named);
+    else if (!named) setLookupNote(`No product was picked for "${code.trim()}".`);
+  };
+
+  const scanLine = async (code: string) => {
+    const asked = (out.current = ++lookup.current);
+    looked.current = code;
+    setLookupNote("");
+    const found = await onScan!(code);
+    if (out.current === asked) out.current = 0;
+    if (!found || asked !== lookup.current) return;
+    if (found.failed) setLookupNote(LOOKUP_FAILED);
+    if (!found.product) return;
+    setSearch("");
+    setOpen(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -325,8 +318,9 @@ export function SearchableProductPicker({
     // scanner via `inputRef`) already called preventDefault() and handled itself — this handler
     // must not also treat it as a manual Enter (opening the dropdown / picking the highlighted
     // row), or a real scan double-fires.
-    if (e.key === "Escape") drop();
-    if (onCode && e.key.length === 1) lookup.current++; // typed again, also a code that is one character long
+    if (e.key === "Escape") onEnd?.("Escape");
+    // Typed on, also when a code of one character is typed again: no change event then.
+    if (e.key === "Escape" || (onScan && e.key.length === 1)) lookup.current++;
     if (e.defaultPrevented && e.key !== "Escape") return; // Escape: see use-listbox-nav (a window marks it handled)
     if (open && e.key === "Tab") {
       setOpen(false); // W-694: keyboard focus leaves the field, so the list must not stay open
@@ -339,7 +333,7 @@ export function SearchableProductPicker({
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") arrowedRows.current = sourceProducts;
     const arrowed = arrowedRows.current === sourceProducts;
-    const again = !!onCode && entered.current === lookup.current; // a second Enter for the same scan
+    const again = !!onScan && out.current === lookup.current; // a second Enter for the same scan
     if (open && e.key === "Enter" && (again || unsettled()) && !arrowed && search.trim()) {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
@@ -349,9 +343,10 @@ export function SearchableProductPicker({
       const row = visibleProducts[highlight];
       const text = search.trim().toLowerCase();
       const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
+      if (onScan && !named) return void scanLine(search);
+      onEnd?.("named");
       if (named) handleSelect(named);
-      const found = pickByCode(search, named);
-      onLookup?.(search, found);
+      void pickByCode(search, named);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form
@@ -364,8 +359,11 @@ export function SearchableProductPicker({
       value={open ? search : closedLabel}
       placeholder={hasSelection || showHint ? "" : placeholder}
       onChange={(e) => {
-        // The shut field shows the product's name; a scan types behind it.
-        const text = onCode && !open ? typedInto(e.target, closedLabel) : e.target.value;
+        // A scan types beside what the field shows: the product's name when shut, or the code before it.
+        const text = onScan
+          ? typedInto(e.target, open ? looked.current : closedLabel)
+          : e.target.value;
+        looked.current = "";
         arrowedRows.current = null;
         typing.current = text !== search;
         lookup.current++;
