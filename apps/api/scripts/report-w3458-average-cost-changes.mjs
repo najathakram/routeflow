@@ -82,7 +82,7 @@ function compare(product, next) {
       next: avg,
     },
     stockValueChange: roundMoney(Number(product.stock) * (avg - (now ?? 0))),
-    marks: next.check.map(mark).join("; "),
+    marks: [...new Set(next.check)].map(mark).join("; "),
   };
 }
 
