@@ -49,7 +49,8 @@ const DATA = {
   customerEmail: "ap@acme.test",
 };
 const onClose = jest.fn();
-const mount = () => renderWithProviders(<SendInvoiceModal data={DATA} onClose={onClose} />);
+const mount = (issuePrompt = false) =>
+  renderWithProviders(<SendInvoiceModal data={{ ...DATA, issuePrompt }} onClose={onClose} />);
 const press = async (name: RegExp) =>
   userEvent.setup().click(await screen.findByRole("button", { name }));
 
@@ -63,7 +64,7 @@ describe("SendInvoiceModal: the invoice changed since the window opened (W-3455)
     post.mockRejectedValue(refusal(409, { code: API_ERROR_CODES.INVOICE_STALE }));
     get.mockResolvedValue({ data: { id: "inv-1", updatedAt: V2, total: "15" } });
     mount();
-    await press(/send via email/i);
+    await press(/^email invoice/i);
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -89,22 +90,37 @@ describe("SendInvoiceModal: the invoice changed since the window opened (W-3455)
     const now = { id: "inv-1", updatedAt: V2, total: "20", customerId, sendState };
     get.mockResolvedValue({ data: now });
     mount();
-    await press(/send via email/i);
+    await press(/^email invoice/i);
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
     expect(post).toHaveBeenCalledTimes(posts);
     expect(mockPush).toHaveBeenCalledTimes(posts === 1 ? 1 : 0);
   });
 
-  it("Mark as Sent then Email: the email names the version the mark answered with", async () => {
+  it("Issue, then Email: nothing is emailed before, and the email names the version the issue answered with", async () => {
     post
       .mockResolvedValueOnce({ data: { updatedAt: V2, sentAt: V2 } })
       .mockResolvedValue({ data: { sentTo: "ap@acme.test" } });
-    mount();
-    await press(/mark as sent/i);
-    await screen.findByText("Invoice marked as sent");
-    await press(/send via email/i);
+    mount(true);
+    expect(screen.getByRole("button", { name: /^issue and email/i })).toBeInTheDocument();
+    await press(/^issue invoice/i);
+    await screen.findByText("Invoice issued. No email was sent.");
+    expect(post.mock.calls.map((c) => c[0])).toEqual(["/invoices/inv-1/send"]);
+    await press(/^email invoice/i);
 
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls.map((c) => c[1].expectedUpdatedAt)).toEqual([V1, V2]);
+    await screen.findByText("Email sent to ap@acme.test");
+    expect(screen.queryByText(/No email was sent/)).toBeNull();
+  });
+
+  it.each([
+    [/^issue invoice/i, /^issue and email/i],
+    [/^issue and email/i, /^issue invoice/i],
+  ])("while %s runs, %s is greyed", async (first, second) => {
+    post.mockReturnValue(new Promise(() => {}));
+    mount(true);
+    await press(first);
+    await waitFor(() => expect(screen.getByRole("button", { name: second })).toBeDisabled());
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });

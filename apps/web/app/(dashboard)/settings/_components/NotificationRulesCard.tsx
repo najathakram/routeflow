@@ -343,7 +343,7 @@ export function NotificationRulesCard({
       </div>
 
       <p className="mt-4 text-xs text-navy/70">
-        Invoices are emailed when you press Send on an invoice.
+        Invoices are emailed when you choose to email them.
       </p>
 
       {(comingSoon.length > 0 || notBuilt.length > 0) && (

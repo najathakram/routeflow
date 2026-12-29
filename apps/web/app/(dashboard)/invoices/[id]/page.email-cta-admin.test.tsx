@@ -104,7 +104,7 @@ describe("InvoiceDetailPage: Send with email not set up (SA #3412 nit)", () => {
   it("an operator is told to ask an account admin and is not sent to Email settings", async () => {
     mockRole = "OPERATOR";
     renderWithProviders(<InvoiceDetailPage />);
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
     expect(await screen.findByText("Ask an account admin to set up email.")).toBeInTheDocument();
     expect(mockPush).not.toHaveBeenCalledWith("/settings?tab=email");
   });
@@ -112,7 +112,7 @@ describe("InvoiceDetailPage: Send with email not set up (SA #3412 nit)", () => {
   it("an account admin is still taken to Email settings", async () => {
     mockRole = "TENANT_ADMIN";
     renderWithProviders(<InvoiceDetailPage />);
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
     expect(mockPush).toHaveBeenCalledWith("/settings?tab=email");
   });
 });

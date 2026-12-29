@@ -14,6 +14,24 @@ const state = (s: InvoiceSendState["state"]): InvoiceSendState => ({
 });
 
 describe("invoiceResendCopy", () => {
+  it("W-3600: on a draft every state issues and emails, and keeps its question", () => {
+    expect(invoiceResendCopy(null, true).action).toBe("Issue and email");
+    expect(invoiceResendCopy(state("changedSinceSent"), true)).toEqual({
+      action: "Issue and email",
+      confirm: invoiceResendCopy(state("changedSinceSent")).confirm,
+      confirmButton: "Issue and email",
+    });
+  });
+
+  it("W-3600: issued and never emailed reads Email invoice; Email again stays", () => {
+    expect(invoiceResendCopy(null, false)).toEqual({
+      action: "Email invoice",
+      confirm: null,
+      confirmButton: "Email invoice",
+    });
+    expect(invoiceResendCopy(state("unchanged"), false).action).toBe("Email again");
+  });
+
   it("never (or an older API with no sendState): a plain Send with no confirmation", () => {
     for (const s of [
       undefined,
@@ -85,7 +103,7 @@ describe("invoiceSendStateLine", () => {
     ).toMatch(/^Emailed Oct \d{1,2}, 2026\. Changes since then can't be checked\.$/);
     expect(
       invoiceSendStateLine({ state: "markedSentNotEmailed", lastSentAt: at, lastSentTo: null }),
-    ).toMatch(/^Marked as sent Oct \d{1,2}, 2026\. No email on record\.$/);
+    ).toMatch(/^Issued Oct \d{1,2}, 2026\. Not emailed\.$/);
   });
 });
 

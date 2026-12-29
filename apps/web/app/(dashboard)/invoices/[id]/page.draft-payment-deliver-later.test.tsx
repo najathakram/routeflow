@@ -93,12 +93,12 @@ describe("invoice page: Payment History on a deliver-later draft", () => {
     expect(screen.getByText("A draft cannot take a payment yet.")).toBeInTheDocument();
   });
 
-  it("every other draft keeps Send the invoice first", () => {
+  it("every other draft keeps Issue the invoice first", () => {
     mockInvoice = invoice("DRAFT");
     renderWithProviders(<InvoiceDetailPage />);
     expect(
       screen.getByText(
-        "A draft cannot take a payment yet. Send the invoice first, then record the payment here.",
+        "A draft cannot take a payment yet. Issue the invoice first, then record the payment here.",
       ),
     ).toBeInTheDocument();
   });

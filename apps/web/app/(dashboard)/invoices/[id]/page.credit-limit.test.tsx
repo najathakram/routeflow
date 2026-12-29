@@ -5,7 +5,7 @@ import InvoiceDetailPage from "./page";
 
 /**
  * C-2 / B-5a: the API refuses to issue a plain invoice over the customer's credit limit (409 CREDIT_LIMIT_EXCEEDED).
- * Send (email) and Mark as Sent open the same credit dialog the order screens use, with the server's figures, instead
+ * Issue and email, and Issue invoice, open the same credit dialog the order screens use, with the server's figures, instead
  * of a "Failed" toast. Wrong value on master: a toast, no dialog.
  */
 
@@ -121,19 +121,18 @@ async function expectCreditDialog() {
 }
 
 describe("InvoiceDetailPage: a send refused for credit (C-2)", () => {
-  it("Send (email) refused: the credit dialog with the limit and the balance it would reach", async () => {
+  it("Issue and email refused: the credit dialog with the limit and the balance it would reach", async () => {
     mockInvoice = draft;
     renderWithProviders(<InvoiceDetailPage />);
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
     await expectCreditDialog();
   });
 
-  it("Mark as Sent (no email on file) refused: the same dialog, not a Failed toast", async () => {
+  it("Issue invoice (no email on file) refused: the same dialog, not a Failed toast", async () => {
     mockInvoice = { ...draft, customer: { id: "c1", businessName: "Acme Foods", email: null } };
     renderWithProviders(<InvoiceDetailPage />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /^send$/i }));
-    await user.click(await screen.findByRole("button", { name: /mark as sent/i }));
+    await user.click(screen.getByRole("button", { name: "Issue invoice" }));
     await expectCreditDialog();
     expect(mockToast).not.toHaveBeenCalled();
   });

@@ -33,7 +33,7 @@ describe("no raw server message on the orders + customers surfaces", () => {
 
   it("each surface passes its OWN actionable sentence for an uncoded refusal", () => {
     const want: Record<string, RegExp[]> = {
-      "lib/order-error-text.ts": [/couldn't be marked as sent/, /email couldn't be sent/],
+      "lib/order-error-text.ts": [/invoice couldn't be issued/, /email couldn't be sent/],
       [`${D}/orders/page.tsx`]: [/orders export couldn't be created/],
       [`${D}/orders/_components/CreditNotePicker.tsx`]: [/credit memo couldn't be created/],
       [`${D}/orders/_components/LicenseGuardModal.tsx`]: [
@@ -50,7 +50,7 @@ describe("no raw server message on the orders + customers surfaces", () => {
     const page = orderDetail();
     expect(page).toContain("markSentErrorText(e)");
     expect(page).toContain("sendEmailErrorText(e)");
-    expect(page).not.toMatch(/couldn't be marked as sent|email couldn't be sent/);
+    expect(page).not.toMatch(/couldn't be issued|email couldn't be sent/);
   });
 
   it("the surfaces that render their own error opt out of the global toast (a failure shows once)", () => {

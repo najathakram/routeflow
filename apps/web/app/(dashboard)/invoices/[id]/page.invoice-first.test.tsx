@@ -223,8 +223,11 @@ describe("W-2627: a saved invoice-first draft", () => {
       "href",
       "/invoices/inv-1/edit",
     );
+    expect(screen.getAllByRole("button", { name: "Issue invoice" })).toHaveLength(1); // W-3600: never a second
     const dialog = await openConfirm(user);
-    expect(dialog).toHaveTextContent("Stock already went out. The invoice is marked sent");
+    expect(dialog).toHaveTextContent(
+      "Stock already went out. The invoice is issued. No email goes out.",
+    );
     expect(dialog).not.toHaveTextContent(/stock goes out now/i);
     await user.click(within(dialog).getByRole("button", { name: "Not yet" }));
     expect(await moreItems(user)).not.toContain("Discard draft");
@@ -297,7 +300,7 @@ describe("W-2627: a saved invoice-first draft", () => {
     expect(dialog).toHaveTextContent("$35.00");
     expect(dialog).toHaveTextContent("2 lines");
     expect(dialog).toHaveTextContent(
-      "Stock goes out now, the invoice is marked sent, and the customer gets your usual invoice notice.",
+      "Stock goes out now, the invoice is issued. No email goes out.",
     );
     expect(within(dialog).getByRole("button", { name: "Not yet" })).toBeInTheDocument();
     expect(mockPost).not.toHaveBeenCalled();
@@ -313,7 +316,7 @@ describe("W-2627: a saved invoice-first draft", () => {
     mockInvoice = { ...DRAFT, customer: { id: "c1", businessName: "Acme Foods", email: null } };
     const { user } = mount();
     const dialog = await openConfirm(user);
-    expect(dialog).toHaveTextContent("marked sent. This customer has no email on file.");
+    expect(dialog).toHaveTextContent("the invoice is issued. This customer has no email on file.");
     expect(dialog).not.toHaveTextContent(/notice/);
   });
 
@@ -581,7 +584,7 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
   });
 
   it.each([
-    ["ap@acme.test", "The customer gets your usual invoice notice."],
+    ["ap@acme.test", "No email goes out."],
     [null, "This customer has no email on file."],
   ])(
     "asks first in plain words (email %s), then posts what the box showed",
@@ -625,7 +628,7 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
     expect(screen.queryByRole("button", { name: "Mark delivered" })).toBeNull();
     await user.click(issueButton()!);
     expect(await screen.findByRole("dialog", { name: "Issue invoice INV-0014" })).toHaveTextContent(
-      "Stock already went out. The invoice is marked sent",
+      "Stock already went out. The invoice is issued. No email goes out.",
     );
   });
 

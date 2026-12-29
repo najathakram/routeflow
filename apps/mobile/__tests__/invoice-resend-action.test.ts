@@ -64,7 +64,7 @@ describe("invoiceSendAction", () => {
     });
   });
 
-  it("marked sent, not emailed: a first email with no confirmation (the detail line says it was only marked)", () => {
+  it("marked sent, not emailed: a first email with no confirmation (the detail line says issued, not emailed)", () => {
     const marked = {
       state: "markedSentNotEmailed",
       lastSentAt: "2027-01-05T10:00:00.000Z",

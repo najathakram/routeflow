@@ -132,7 +132,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     mockInvoice = draft("ap@acme.test");
     post.mockRejectedValue(outOfStep());
     mount();
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
 
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
     expect(mockToast).toHaveBeenCalledWith(PAGE_TOAST);
@@ -141,13 +141,12 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     expect(allToastText()).not.toContain("RAW SERVER TEXT");
   });
 
-  it("(ii) Mark as sent: the same one toast, never 'Request failed'", async () => {
-    mockInvoice = draft(null); // no email on file: Send opens the blocked dialog that offers Mark as Sent
+  it("(ii) Issue invoice: the same one toast, never 'Request failed'", async () => {
+    mockInvoice = draft(null); // no email on file
     post.mockRejectedValue(outOfStep());
     mount();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /^send$/i }));
-    await user.click(await screen.findByRole("button", { name: /mark as sent/i }));
+    await user.click(screen.getByRole("button", { name: "Issue invoice" }));
 
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
     expect(mockToast).toHaveBeenCalledWith(PAGE_TOAST);
@@ -159,7 +158,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     mockInvoice = draft("ap@acme.test");
     post.mockRejectedValue(outOfStep());
     mount();
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
@@ -176,7 +175,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     mockInvoice = draft("ap@acme.test");
     post.mockRejectedValue(refusal(500, { message: "boom" }));
     mount();
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(mockToast).not.toHaveBeenCalled();
@@ -187,7 +186,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
       refusal(429, { code: "EMAIL_SEND_THROTTLED", message: "RAW SERVER TEXT" }),
     );
     mount();
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(allToastText()).toContain(
@@ -200,7 +199,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     mockInvoice = draft("ap@acme.test");
     post.mockRejectedValue(refusal(400, { code: "SOMETHING_NEW", message: "RAW SERVER TEXT" }));
     mount();
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(mockToast).not.toHaveBeenCalled();
@@ -209,7 +208,9 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
 
   const clickSend = async () => {
     mount();
-    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: /^(issue and email|email invoice)$/i }));
   };
   const rejectSend = (code: string) =>
     post.mockRejectedValue(
@@ -237,17 +238,17 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
   );
 
   const ADMIN_WORDS =
-    "The email couldn't be sent. Check your email settings under Settings → Email, then try again. Also check that the customer's email address is right. You can also print or download the invoice, then mark it as sent.";
+    "The email couldn't be sent. Check your email settings under Settings → Email, then try again. Also check that the customer's email address is right. You can also print or download the invoice, or issue it without an email.";
   const STAFF_WORDS =
-    "The email couldn't be sent. Ask an account admin to check the email settings. Also check that the customer's email address is right. You can also print or download the invoice, then mark it as sent.";
+    "The email couldn't be sent. Ask an account admin to check the email settings. Also check that the customer's email address is right. You can also print or download the invoice, or issue it without an email.";
 
-  // Already sent: there is nothing to mark, so the modal neither offers it nor mentions it.
-  const ADMIN_SENT_WORDS = ADMIN_WORDS.replace(", then mark it as sent", "");
-  const STAFF_SENT_WORDS = STAFF_WORDS.replace(", then mark it as sent", "");
+  // Already sent: there is nothing to issue, so the modal neither offers it nor mentions it.
+  const ADMIN_SENT_WORDS = ADMIN_WORDS.replace(", or issue it without an email", "");
+  const STAFF_SENT_WORDS = STAFF_WORDS.replace(", or issue it without an email", "");
 
   it.each([
-    ["TENANT_ADMIN", "DRAFT", "Email failed — invoice not sent", ADMIN_WORDS],
-    ["OPERATOR", "DRAFT", "Email failed — invoice not sent", STAFF_WORDS],
+    ["TENANT_ADMIN", "DRAFT", "Email failed, invoice not issued", ADMIN_WORDS],
+    ["OPERATOR", "DRAFT", "Email failed, invoice not issued", STAFF_WORDS],
     ["TENANT_ADMIN", "SENT", "Email failed", ADMIN_SENT_WORDS],
     ["OPERATOR", "SENT", "Email failed", STAFF_SENT_WORDS],
   ])(
@@ -262,12 +263,8 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
       expect(dialog).toHaveAccessibleDescription(words);
       const offered = status === "DRAFT" ? 1 : 0;
       const modal = within(dialog);
-      expect(modal.queryAllByRole("button", { name: "Mark as Sent" })).toHaveLength(offered);
-      expect(
-        modal.queryAllByText(
-          "Marking as sent only updates the invoice status — no email goes out.",
-        ),
-      ).toHaveLength(offered);
+      expect(modal.queryAllByRole("button", { name: "Issue invoice" })).toHaveLength(offered);
+      expect(modal.queryAllByText("Issuing doesn't send an email.")).toHaveLength(offered);
       for (const name of ["Cancel", "Print", "Download PDF"])
         expect(modal.getByRole("button", { name })).toBeInTheDocument();
       expect(document.body).not.toHaveTextContent("smtp-fake-535");
@@ -296,7 +293,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
       let reject!: (error: Error) => void;
       post.mockReturnValue(new Promise((_resolve, rej) => (reject = rej)));
       const view = mount();
-      await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+      await userEvent.setup().click(screen.getByRole("button", { name: /^issue and email$/i }));
       await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
 
       view.unmount();
@@ -308,13 +305,12 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     },
   );
 
-  it("(vii) W-2529: an unhandled Mark as Sent error is exactly one toast, the app-wide one", async () => {
+  it("(vii) W-2529: an unhandled Issue invoice error is exactly one toast, the app-wide one", async () => {
     mockInvoice = draft(null);
     post.mockRejectedValue(refusal(500, { message: "boom" }));
     mount();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /^send$/i }));
-    await user.click(await screen.findByRole("button", { name: /mark as sent/i }));
+    await user.click(screen.getByRole("button", { name: "Issue invoice" }));
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(mockToast).not.toHaveBeenCalled();

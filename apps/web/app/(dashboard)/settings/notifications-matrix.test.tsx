@@ -292,7 +292,9 @@ describe("Notifications page — grouped list (#1965)", () => {
   it("T2 (review F2) a live event with no cell in any visible column is not listed (no dead 'Invoice sent' row)", () => {
     renderWithProviders(<NotificationsSettingsTab />);
     expect(screen.queryByText("Invoice sent")).not.toBeInTheDocument();
-    expect(screen.getByText(/invoices are emailed when you press send/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/invoices are emailed when you choose to email them/i),
+    ).toBeInTheDocument();
   });
 
   it("T2b (review c) an event whose only visible cell is policy-locked is not listed either", () => {
@@ -437,7 +439,7 @@ describe("Notifications page — grouped list (#1965)", () => {
     renderWithProviders(<NotificationsSettingsTab />);
     const row = document.querySelector("[data-sender-row]") as HTMLElement;
     expect(row.className).toMatch(/text-navy\/70/);
-    const foot = screen.getByText(/invoices are emailed when you press send/i);
+    const foot = screen.getByText(/invoices are emailed when you choose to email them/i);
     expect(foot.className).toMatch(/text-navy\/70/);
     expect(foot.className).not.toMatch(/text-navy\/(?:[0-5]\d)/);
   });

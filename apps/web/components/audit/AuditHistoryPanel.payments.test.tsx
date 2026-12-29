@@ -53,6 +53,14 @@ describe("History lines (W-2963)", () => {
     expect(screen.getByText("Sent to buyer@acme.invalid")).toBeInTheDocument();
   });
 
+  it("W-3600: an invoice issued without an email reads Issued, never Sent", () => {
+    const change = { before: { status: "DRAFT" }, after: { status: "SENT" } };
+    show({ action: "invoice.marked-sent", ...change });
+    expect(screen.getByText("Status: Draft → Issued")).toBeInTheDocument();
+    show({ action: "invoice.reopened", ...change });
+    expect(screen.getByText("Status: Draft → Sent")).toBeInTheDocument();
+  });
+
   it("W-3148: a moved invoice date and its due date read old to new", () => {
     show({
       action: "invoice.revised",

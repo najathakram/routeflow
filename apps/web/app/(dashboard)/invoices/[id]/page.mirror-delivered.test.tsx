@@ -303,7 +303,7 @@ describe("Mark delivered on an undelivered sale's invoice", () => {
     await waitFor(() => expect(document.activeElement).toBe(button()));
   });
 
-  it("after delivery focus goes to Send", async () => {
+  it("after delivery focus goes to Issue invoice", async () => {
     sale("CONFIRMED");
     mockSend.mockImplementation(async () => {
       mockInvoice = { ...mockInvoice, pendingMirror: false, order: { status: "DELIVERED" } };
@@ -315,7 +315,7 @@ describe("Mark delivered on an undelivered sale's invoice", () => {
     button()!.focus();
     press();
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Send" })),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Issue invoice" })),
     );
   });
 

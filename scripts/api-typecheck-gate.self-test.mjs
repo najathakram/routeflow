@@ -770,14 +770,14 @@ test("the max wait is one total: a start long ago gives up even with the lock fr
 });
 
 // W-3563: the ratchet's real loop and the real line (own folders). A stranger queues in the turn that is lost.
-const ownSlotRun = (slots, locks, runChild, label) =>
+const ownSlotRun = (slots, locks, runChild, sleep = (ms) => pause(ms / 20)) =>
   runInOwnSlot({
     env: { RF_LOCKS_DIR: locks },
     log: () => {},
-    sleep: (ms) => new Promise((r) => setTimeout(r, ms / 20)),
+    sleep,
     waitBeforeSlot: (o) =>
       waitBeforeSlot({ ...o, free: PLENTY, floorInfo: FLOOR12, pollMs: 10, log: () => {} }),
-    withSlot: (o, fn) => withHeavySlot({ ...lineOpts(slots), ...o, branch: label }, fn),
+    withSlot: (o, fn) => withHeavySlot({ ...lineOpts(slots), ...o }, fn),
     runChild,
   });
 const lineOpts = (dir) => ({
@@ -810,24 +810,27 @@ test("W-3563: a type check that lost the lock (77) goes back to the FRONT of the
   const ran = [];
   let stranger;
   let tries = 0;
+  let started = 0;
   try {
-    const code = await ownSlotRun(slots, locks, async () => {
+    const child = async () => {
       ran.push(`check ${++tries}`);
       if (tries > 1) return 0;
-      // While this turn is being lost, two ordinary jobs queue up; the first one holds the slot for a while.
+      // While this turn is being lost, two ordinary jobs queue up. Either may go first: same millisecond.
       stranger = ["job 1", "job 2"].map((label) =>
         withHeavySlot({ ...lineOpts(slots), label }, async () => {
-          ran.push(label);
-          await pause(400);
+          // The first holds the slot until the type check and the other job are both in the line.
+          if (++started === 1) await until(() => queued(slots).length === 2);
+          ran.push("job");
           return 0;
         }),
       );
-      await pause(50);
       return LOCK_BUSY_EXIT_CODE;
-    });
+    };
+    // The type check asks again only once a job holds the slot, however slow the machine.
+    const code = await ownSlotRun(slots, locks, child, () => until(() => started));
     await Promise.all(stranger);
     assert.equal(code, 0);
-    assert.deepEqual(ran, ["check 1", "job 1", "check 2", "job 2"]);
+    assert.deepEqual(ran, ["check 1", "job", "check 2", "job"]);
   } finally {
     for (const d of [slots, locks]) rmSync(d, { recursive: true, force: true });
   }

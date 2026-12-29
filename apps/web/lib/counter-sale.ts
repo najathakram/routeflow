@@ -829,23 +829,29 @@ export function heldPickupStoreKey(
 ): string | null {
   return tenant && userId && orderId ? `${HELD_PICKUP_KEY}:${tenant}:${userId}:${orderId}` : null;
 }
-export function readHeldPickupKey(storeKey: string | null): string | null {
+/** W-3600: the invoice email's answer is held with the key, so a retry after a reload never emails what was turned off. */
+export type HeldPickup = { key: string; emailInvoice?: boolean };
+export function readHeldPickupKey(storeKey: string | null): HeldPickup | null {
   if (!storeKey) return null;
   try {
     const raw = window.sessionStorage.getItem(storeKey);
     if (!raw) return null;
-    const v = JSON.parse(raw) as { key?: unknown } | null;
-    if (v && typeof v.key === "string" && v.key.length > 0 && v.key.length <= 200) return v.key;
+    const v = JSON.parse(raw) as { key?: unknown; emailInvoice?: unknown } | null;
+    if (v && typeof v.key === "string" && v.key.length > 0 && v.key.length <= 200)
+      return {
+        key: v.key,
+        ...(typeof v.emailInvoice === "boolean" && { emailInvoice: v.emailInvoice }),
+      };
     window.sessionStorage.removeItem(storeKey);
     return null;
   } catch {
     return null;
   }
 }
-export function writeHeldPickupKey(storeKey: string | null, key: string): void {
+export function writeHeldPickupKey(storeKey: string | null, held: HeldPickup): void {
   if (!storeKey) return;
   try {
-    window.sessionStorage.setItem(storeKey, JSON.stringify({ key }));
+    window.sessionStorage.setItem(storeKey, JSON.stringify(held));
   } catch {
     /* storage unavailable: the key is still held in memory */
   }
