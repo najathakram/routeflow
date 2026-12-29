@@ -146,7 +146,7 @@ describe("invoices list: the business's columns", () => {
     await ready();
     expect(row()).toHaveTextContent("Call Acme first");
     expect(card(container)).toHaveTextContent("Call Acme first");
-    await user.click(within(row()).getByRole("button", { name: /^More, private note/ }));
+    await user.click(within(row()).getByRole("button", { name: /^Edit, private note/ }));
     expect(within(row()).getByRole("textbox", { name: "Private note" })).toHaveValue(
       "Call Acme first",
     );

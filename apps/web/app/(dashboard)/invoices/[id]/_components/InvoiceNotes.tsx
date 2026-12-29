@@ -7,7 +7,7 @@ export function InvoiceNotes({ invoice, staff }: { invoice: Invoice; staff: bool
     <>
       {invoice.notes && (
         <div className="mt-6 border-t border-surface-border pt-4">
-          <p className="eyebrow-label mb-1.5">Notes</p>
+          <p className="eyebrow-label mb-1.5">{staff ? "Customer notes" : "Notes"}</p>
           <p className="text-sm text-navy/70 whitespace-pre-line">{invoice.notes}</p>
         </div>
       )}

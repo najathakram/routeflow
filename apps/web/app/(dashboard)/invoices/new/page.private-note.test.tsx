@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { heldInvoiceNote } from "@/lib/held-invoice-note";
 
@@ -42,6 +42,7 @@ jest.mock("@/lib/api/products", () => ({
 const createInvoiceMutate = jest.fn();
 const createInvoiceMutateAsync = jest.fn();
 const updateInvoiceMutate = jest.fn();
+const updateInvoiceMutateAsync = jest.fn();
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreateInvoice: () => ({
@@ -51,7 +52,7 @@ jest.mock("@/lib/api/invoices", () => ({
   }),
   useUpdateInvoice: () => ({
     mutate: updateInvoiceMutate,
-    mutateAsync: jest.fn(),
+    mutateAsync: updateInvoiceMutateAsync,
     isPending: false,
   }),
   useCreateInvoiceFromOrder: () => ({ mutate: jest.fn(), isPending: false }),
@@ -94,7 +95,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: mockToast }),
+  useToast: () => ({ toast: mockToast, dismiss: jest.fn() }),
 }));
 
 const WIDGET = { id: "prod-1", name: "Widget", pricePerUnit: "9.99" };
@@ -108,10 +109,10 @@ const callOpts = (n: number) =>
     onError: (e: unknown) => void;
   };
 
-async function openSaleWithLine(form = <NewInvoicePage />) {
+async function openSaleWithLine(basis = /^new invoice/i) {
   const user = userEvent.setup();
-  renderWithProviders(form);
-  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+  renderWithProviders(<NewInvoicePage />);
+  await user.click(await screen.findByRole("button", { name: basis }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan!("012345678905");
@@ -142,11 +143,13 @@ describe("the private note on New invoice (W-3530)", () => {
 
     act(() => callOpts(0).onSuccess({ id: "inv-1" }));
     expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1");
-    expect(mockApiPatch).toHaveBeenCalledWith("/invoices/inv-1/note", {
-      note: "ACME-SECRET-NOTE",
-      expected: null,
-    });
-    expect(heldInvoiceNote("inv-1")).toBe("ACME-SECRET-NOTE");
+    await waitFor(() =>
+      expect(mockApiPatch).toHaveBeenCalledWith("/invoices/inv-1/note", {
+        note: "ACME-SECRET-NOTE",
+        expected: null,
+      }),
+    );
+    expect(heldInvoiceNote("inv-1")?.note).toBe("ACME-SECRET-NOTE");
   });
 
   it("no answer to the sale: the invoice it did make still gets the note", async () => {
@@ -160,7 +163,52 @@ describe("the private note on New invoice (W-3530)", () => {
       }),
     );
     await user.click(await screen.findByRole("link", { name: /open/i }));
-    expect(heldInvoiceNote("inv-9")).toBe("ACME-SECRET-NOTE");
+    expect(heldInvoiceNote("inv-9")?.note).toBe("ACME-SECRET-NOTE");
+  });
+
+  it.each([
+    ["no order or invoice named", { response: { status: 503, data: {} } }, /recent orders/i],
+    ["an order named", { response: { status: 400, data: { orderId: "o-9" } } }, /open order/i],
+  ])("no answer to the sale, %s: the panel shows the note to copy", async (_n, err, link) => {
+    const user = await openSaleWithLine();
+    await typeNote(user);
+    await submit(user);
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
+    act(() => callOpts(0).onError(err));
+    const panel = await screen.findByTestId("sale-unknown");
+    expect(within(panel).getByRole("link", { name: link })).toBeInTheDocument();
+    expect(panel).toHaveTextContent(/private note isn't saved.*ACME-SECRET-NOTE/i);
+  });
+
+  it("Download on a fee: the draft gets the note, a later one replaces only the text last saved", async () => {
+    createInvoiceMutateAsync.mockResolvedValue({ id: "inv-1" });
+    mockApiPatch.mockResolvedValue({ data: {} });
+    const user = await openSaleWithLine(/^fee or correction \(no products\)$/i);
+    await typeNote(user);
+    const download = screen.getByRole("button", { name: /^download$/i });
+    await user.click(download);
+    await waitFor(() => expect(mockApiPatch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(download).toBeEnabled());
+    await user.type(screen.getByRole("textbox", { name: "Private note" }), "!");
+    await user.click(download);
+    await waitFor(() => expect(mockApiPatch).toHaveBeenCalledTimes(2));
+    expect(mockApiPatch.mock.calls).toEqual([
+      ["/invoices/inv-1/note", { note: "ACME-SECRET-NOTE", expected: null }],
+      ["/invoices/inv-1/note", { note: "ACME-SECRET-NOTE!", expected: "ACME-SECRET-NOTE" }],
+    ]);
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("the note's own save failed: said on the screen the person is on, with the way there", async () => {
+    createInvoiceMutateAsync.mockResolvedValue({ id: "inv-1" });
+    const user = await openSaleWithLine(/^fee or correction \(no products\)$/i);
+    await typeNote(user);
+    await user.click(screen.getByRole("button", { name: /^download$/i }));
+    const said = () =>
+      mockToast.mock.calls.map((c) => c[0]).find((t) => /private note isn't saved/i.test(t.title));
+    await waitFor(() => expect(said()).toBeDefined());
+    act(() => said().action.onClick());
+    expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1");
   });
 
   it("nothing typed: nothing kept and nothing sent", async () => {

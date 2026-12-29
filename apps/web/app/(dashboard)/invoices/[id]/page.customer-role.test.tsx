@@ -103,12 +103,15 @@ describe("REG-B1 invoice page by role", () => {
   });
 
   it.each([
-    ["CUSTOMER", 0],
-    ["OPERATOR", 1],
-  ] as const)("W-3530 a %s sees %i private note box", (role, boxes) => {
+    ["CUSTOMER", 0, "Notes"],
+    ["OPERATOR", 1, "Customer notes"],
+  ] as const)("W-3530 a %s sees %i private note box", (role, boxes, heading) => {
     seedSession(role);
-    mockInvoice = invoice({ staffNote: "ACME-SECRET-NOTE" });
+    mockInvoice = invoice({ staffNote: "ACME-SECRET-NOTE", notes: "Leave at the back" });
     renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getByText("Leave at the back").previousSibling).toHaveTextContent(
+      new RegExp(`^${heading}$`),
+    );
     expect(screen.queryAllByRole("textbox", { name: "Private note" })).toHaveLength(boxes);
     expect(screen.queryAllByDisplayValue("ACME-SECRET-NOTE")).toHaveLength(boxes);
   });

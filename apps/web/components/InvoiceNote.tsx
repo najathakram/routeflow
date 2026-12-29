@@ -4,7 +4,7 @@ import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, cn } from "@routeflow/ui/web";
 import { useSaveInvoiceNote, type Invoice } from "@/lib/api/invoices";
-import { heldInvoiceNote } from "@/lib/held-invoice-note";
+import { dropInvoiceNote, heldInvoiceNote, noteSends } from "@/lib/held-invoice-note";
 import { WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 
 /** What a person may type; a longer note (two orders merged) can still be edited at its own length. */
@@ -31,11 +31,12 @@ export function PrivateNoteField({
         aria-describedby={hint}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full resize-y rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+        className="max-h-72 min-h-[5.25rem] w-full resize-y [field-sizing:content] rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
         {...rest}
       />
-      <p id={hint} className="text-xs text-navy/70">
+      <p id={hint} aria-live="polite" className="text-xs text-navy/70">
         Only your team sees this.
+        {value.length >= max && ` A note holds ${max} characters. Anything after that is left out.`}
       </p>
     </>
   );
@@ -60,18 +61,24 @@ export function InvoiceNote({
   const [seen, setSeen] = React.useState(latest);
   const [theirs, setTheirs] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
+  const [saved, setSaved] = React.useState<string | null>(null);
+  const [waiting, setWaiting] = React.useState(false); // for a save New invoice sent
+  const busy = save.isPending || waiting;
   const changed = text.trim() !== seen.trim();
+  const root = React.useRef<HTMLDivElement>(null);
+  const focusBox = () => root.current?.querySelector("textarea")?.focus();
 
-  const submit = (value: string, expected = seen) => {
-    if (save.isPending) return;
+  const submit = () => {
+    focusBox(); // the pressed button goes away once the note is saved
     save.mutate(
-      { id: invoiceId, note: value, expected: expected || null },
+      { id: invoiceId, note: text, expected: seen || null },
       {
         onSuccess: ({ staffNote }) => {
           setSeen(staffNote ?? "");
           setText(staffNote ?? "");
           setTheirs(null);
           setFailed(false);
+          setSaved(staffNote ?? "");
           onClose?.();
         },
         onError: (err) => {
@@ -95,18 +102,27 @@ export function InvoiceNote({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the read alone triggers it
   }, [latest]);
 
-  // Typed on New invoice: saved now that the invoice exists.
+  // Typed on New invoice, and its own save hasn't succeeded: shown here, and only the person saves it.
   React.useEffect(() => {
     const held = heldInvoiceNote(invoiceId);
     if (!held) return;
-    setText(held);
-    submit(held, ""); // written before the invoice had any note
+    setText(held.note);
+    setSeen(held.saved);
+    setWaiting(true);
+    void noteSends(invoiceId).then(() => {
+      setWaiting(false);
+      const still = heldInvoiceNote(invoiceId);
+      const other = still && latest !== still.saved ? latest : "";
+      setSeen(other || (still ? still.saved : held.note));
+      setTheirs(other || null);
+      setFailed(!!still && !other);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the invoice opens
   }, [invoiceId]);
 
   return (
-    <div className="space-y-1.5">
-      {theirs !== null && (
+    <div ref={root} className="space-y-1.5">
+      {theirs !== null && changed && (
         <div role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <p className="font-medium">Someone changed this note.</p>
           <p className="whitespace-pre-line break-words">{theirs || "They removed it."}</p>
@@ -117,13 +133,13 @@ export function InvoiceNote({
         value={text}
         onChange={setText}
         max={Math.max(TYPED_MAX, seen.length)}
-        readOnly={save.isPending}
+        readOnly={busy}
         autoFocus={!!onClose}
         onKeyDown={(e) => {
           if (e.key === "Escape" && !changed) return onClose?.(); // typed text goes only with Cancel
           if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || !changed || readOnly) return;
           e.preventDefault();
-          submit(text);
+          if (!busy) submit();
         }}
       />
       {failed && changed && (
@@ -131,17 +147,35 @@ export function InvoiceNote({
           Not saved yet. Press Save note to try again.
         </p>
       )}
+      <p aria-live="polite" className="text-xs text-navy/70">
+        {saved === text && "Saved"}
+      </p>
       {(changed || onClose) && (
         <div className="flex flex-wrap gap-2">
           {changed && (
             <WriteButton
               size="sm"
               className="max-md:min-h-[44px]"
-              loading={save.isPending}
-              onClick={() => submit(text)}
+              loading={busy}
+              onClick={() => submit()}
             >
               Save note
             </WriteButton>
+          )}
+          {theirs !== null && changed && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="max-md:min-h-[44px]"
+              onClick={() => {
+                setText(theirs);
+                setTheirs(null);
+                dropInvoiceNote(invoiceId);
+                focusBox();
+              }}
+            >
+              Keep theirs
+            </Button>
           )}
           {onClose && (
             <Button
@@ -170,7 +204,8 @@ export function InvoiceNoteCell({ inv, card }: { inv: Invoice; card?: boolean })
         <InvoiceNote invoiceId={inv.id} note={inv.staffNote} onClose={() => setOpen(false)} />
       </div>
     );
-  const word = inv.staffNote ? "More" : "Add note";
+  const long = /(.*\n){2}|.{80}/.test(inv.staffNote ?? "");
+  const word = long ? "More" : inv.staffNote ? "Edit" : "Add note";
   return (
     <div className="text-sm text-navy">
       {inv.staffNote && (

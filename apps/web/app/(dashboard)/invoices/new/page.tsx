@@ -279,6 +279,7 @@ export default function NewInvoicePage() {
       }
       lostSave.current = false;
       draftToken.current = saved?.updatedAt;
+      router.keepNote(liveId);
       return liveId;
     }
     const created: any = await answer.create(
@@ -291,6 +292,7 @@ export default function NewInvoicePage() {
     draftCustomer.current = (dto as { customerId?: string }).customerId;
     setCurrentDraftId(created.id);
     draft.clear(); // the invoice now exists as a server draft (ROW 447)
+    router.keepNote(created.id);
     return created.id;
   }
   /** After a lost answer or a stopped save, says so with the way to check; false when it is neither. */

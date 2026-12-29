@@ -2,6 +2,7 @@ import { clearImpersonation, setImpersonation } from "./impersonation";
 import {
   INVOICE_DRAFT_MAX_AGE_MS,
   INVOICE_DRAFT_VERSION,
+  HELD_NOTES_KEY,
   clearAllInvoiceDrafts,
   clearInvoiceDraft,
   invoiceDraftKey,
@@ -219,6 +220,13 @@ describe("clearAllInvoiceDrafts (logout)", () => {
     clearAllInvoiceDrafts();
     expect(window.localStorage.length).toBe(1);
     expect(window.localStorage.getItem("rf.other")).toBe("keep");
+  });
+
+  it("W-3530: a private note kept in this tab goes too, and nothing else of the tab", () => {
+    window.sessionStorage.setItem(HELD_NOTES_KEY, "{}");
+    window.sessionStorage.setItem("rf.other", "keep");
+    clearAllInvoiceDrafts();
+    expect(Object.keys(window.sessionStorage)).toEqual(["rf.other"]);
   });
 
   it("never throws when storage is broken", () => {

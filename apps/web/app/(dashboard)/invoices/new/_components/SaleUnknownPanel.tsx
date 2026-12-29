@@ -51,6 +51,11 @@ export function SaleUnknownPanel({
     >
       {unknown.missing ? null : <p className="font-semibold">{COPY.title}</p>}
       <p>{saleRecoveryBody(unknown)}</p>
+      {note.trim() && recovery.kind !== "invoice" && (
+        <p className="max-h-40 overflow-y-auto whitespace-pre-line break-words">
+          {`Your private note isn't saved. Copy it if you leave this page:\n${note}`}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <Button className="min-h-[44px]" onClick={onTryAgain} disabled={busy}>
           {COPY.tryAgain}

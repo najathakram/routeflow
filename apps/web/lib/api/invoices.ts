@@ -724,6 +724,7 @@ export function useSaveInvoiceNote() {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", id) });
     },
+    onError: () => qc.invalidateQueries({ queryKey: ["invoices"] }), // someone else's note: the list shows it too
   });
 }
 

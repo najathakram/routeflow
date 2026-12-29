@@ -352,8 +352,16 @@ export function resumeInvoiceDraftWrites(): void {
   signingOut = false;
 }
 
+/** W-3530: private notes still to be saved (held-invoice-note.ts), in this tab only; they end with the session too. */
+export const HELD_NOTES_KEY = "rf.invoice-notes.v1";
+
 /** Sign-out: drop every stored draft on this browser, whoever it belonged to, and refuse new ones. Never throws. */
 export function clearAllInvoiceDrafts(): void {
+  try {
+    sessionStorage.removeItem(HELD_NOTES_KEY);
+  } catch {
+    /* storage unavailable: nothing was kept */
+  }
   if (impersonating()) return;
   signingOut = true;
   try {

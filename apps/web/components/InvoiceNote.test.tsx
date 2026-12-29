@@ -2,7 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import type { Invoice } from "@/lib/api/invoices";
-import { heldInvoiceNote, holdInvoiceNote } from "@/lib/held-invoice-note";
+import { heldInvoiceNote, holdInvoiceNote, noteSends } from "@/lib/held-invoice-note";
 import { InvoiceNote, InvoiceNoteCell } from "./InvoiceNote";
 
 /** W-3530: the staff's private note: saved with the text the person saw, and never over someone else's unseen. */
@@ -83,16 +83,17 @@ describe("InvoiceNote", () => {
   it("a note typed on New invoice is saved when the invoice opens; a failed save keeps it on screen", async () => {
     mockPatch.mockRejectedValue(new Error("Network Error"));
     holdInvoiceNote("inv-1", "Call Acme");
+    await noteSends("inv-1");
     expect(mockPatch).toHaveBeenCalledTimes(1); // sent at once, also when the invoice is never opened
     renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Not saved yet");
     expect(box()).toHaveValue("Call Acme");
-    expect(heldInvoiceNote("inv-1")).toBe("Call Acme");
+    expect(heldInvoiceNote("inv-1")?.note).toBe("Call Acme");
 
     saves("Call Acme");
     await userEvent.click(saveButton()!);
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(heldInvoiceNote("inv-1")).toBe("");
+    expect(heldInvoiceNote("inv-1")).toBeNull();
   });
 
   it("a held note never goes over a note the invoice has by now", async () => {
@@ -112,8 +113,112 @@ describe("InvoiceNote", () => {
   it("a held note that did save is let go, so it can't come back after someone removes it", async () => {
     saves("Call Acme");
     holdInvoiceNote("inv-1", "Call Acme");
-    expect(heldInvoiceNote("inv-1")).toBe("Call Acme");
-    await waitFor(() => expect(heldInvoiceNote("inv-1")).toBe(""));
+    expect(heldInvoiceNote("inv-1")?.note).toBe("Call Acme");
+    await waitFor(() => expect(heldInvoiceNote("inv-1")).toBeNull());
+  });
+
+  const patHasOne = () => refuses(409, { code: "INVOICE_NOTE_CHANGED", note: "Pat: call first" });
+
+  it("a held note whose saves got no answer never replaces a colleague's unseen", async () => {
+    mockPatch.mockRejectedValueOnce(new Error("Network Error"));
+    holdInvoiceNote("inv-1", "Mine");
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />); // read before Pat wrote
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved yet");
+    patHasOne();
+    await userEvent.click(saveButton()!);
+    expect(await screen.findByText("Pat: call first")).toBeInTheDocument();
+    expect(mockPatch).toHaveBeenLastCalledWith("/invoices/inv-1/note", {
+      note: "Mine",
+      expected: null,
+    });
+    expect(box()).toHaveValue("Mine");
+  });
+
+  it("a colleague's note that the invoice already shows is said at once", async () => {
+    mockPatch.mockRejectedValueOnce(new Error("Network Error"));
+    holdInvoiceNote("inv-1", "Mine");
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Pat: call first" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pat: call first");
+    expect(box()).toHaveValue("Mine");
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a conflict the kept note never saves itself, also once theirs is gone", async () => {
+    patHasOne();
+    await holdInvoiceNote("inv-1", "Mine");
+    const { unmount } = renderWithProviders(
+      <InvoiceNote invoiceId="inv-1" note="Pat: call first" />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pat: call first");
+    unmount();
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved yet");
+    expect(box()).toHaveValue("Mine");
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("Keep theirs shows their note and lets the kept one go", async () => {
+    patHasOne();
+    await holdInvoiceNote("inv-1", "Mine");
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Pat: call first" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Keep theirs" }));
+    expect(box()).toHaveValue("Pat: call first");
+    expect(box()).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(saveButton()).toBeNull();
+    expect(heldInvoiceNote("inv-1")).toBeNull();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("the invoice opens before the note's own save lands: shown, and saved once", async () => {
+    let answer = (_: unknown) => {};
+    mockPatch.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const sent = holdInvoiceNote("inv-1", "Call Acme");
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    expect(box()).toHaveValue("Call Acme");
+    answer({ data: {} });
+    await sent;
+    await waitFor(() => expect(saveButton()).toBeNull());
+    expect(box()).toHaveValue("Call Acme");
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a newer text waits for the one on its way, then replaces it; cleared is a change too", async () => {
+    mockPatch.mockResolvedValue({ data: {} });
+    void holdInvoiceNote("inv-1", "one");
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    void holdInvoiceNote("inv-1", "two");
+    await holdInvoiceNote("inv-1", "two");
+    await holdInvoiceNote("inv-1", "");
+    expect(mockPatch.mock.calls.map((c) => c[1])).toEqual([
+      { note: "one", expected: null },
+      { note: "two", expected: "one" },
+      { note: "", expected: "two" },
+    ]);
+  });
+
+  it("says Saved, and the box has the focus again", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    expect(screen.queryByText("Saved")).toBeNull();
+    saves("Hi");
+    await user.type(box(), "Hi");
+    await user.click(saveButton()!);
+    expect(await screen.findByText("Saved")).toHaveAttribute("aria-live", "polite");
+    expect(box()).toHaveFocus();
+    await user.type(box(), "!");
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+
+  it("a pasted text that is too long says what was left out", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note={null} />);
+    await user.click(box());
+    await user.paste("x".repeat(1200));
+    expect(box()).toHaveValue("x".repeat(1000));
+    expect(
+      screen.getByText(/holds 1000 characters. Anything after that is left out/),
+    ).toBeInTheDocument();
   });
 
   it("a longer note than a person may type stays editable at its own length", () => {
@@ -149,19 +254,22 @@ describe("InvoiceNoteCell", () => {
   it("Escape closes the row box, but never over typed text", async () => {
     const user = userEvent.setup();
     renderWithProviders(<InvoiceNoteCell inv={inv("Call Acme")} />);
-    await user.click(screen.getByRole("button", { name: /^More/ }));
+    await user.click(screen.getByRole("button", { name: /^Edit/ }));
     await user.type(box(), "!{Escape}");
     expect(box()).toHaveValue("Call Acme!");
     await user.type(box(), "{Backspace}{Escape}");
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.getByRole("button", { name: /^More/ })).toHaveFocus();
+    expect(screen.getByRole("button", { name: /^Edit/ })).toHaveFocus();
   });
 
-  it("a note shows with More; Cancel drops what was typed", async () => {
+  it("a long note shows with More, a short one with Edit; Cancel drops what was typed", async () => {
     const user = userEvent.setup();
+    const { unmount } = renderWithProviders(<InvoiceNoteCell inv={inv("1\n2\n3")} card />);
+    expect(screen.getByRole("button", { name: /^More/ })).toBeInTheDocument();
+    unmount();
     renderWithProviders(<InvoiceNoteCell inv={inv("Call Acme")} card />);
     expect(screen.getByText("Call Acme")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^More/ }));
+    await user.click(screen.getByRole("button", { name: /^Edit/ }));
     await user.type(box(), " now");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("Call Acme")).toBeInTheDocument();

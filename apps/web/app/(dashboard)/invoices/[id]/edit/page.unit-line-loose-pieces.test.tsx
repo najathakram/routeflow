@@ -207,7 +207,7 @@ describe("invoice edit: 0 Cases + 8 pcs shows its amount and saves (W-2871)", ()
   });
 
   it.each([
-    ["a note", "Notes", "Leave at the back"],
+    ["a note", "Customer notes", "Leave at the back"],
     ["a due date", "Due date", "2026-10-30"],
   ])("%s alone saves, twice", async (_what, label, value) => {
     open(ZERO);

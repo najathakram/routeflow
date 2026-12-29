@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import type { useToast } from "@routeflow/ui/web";
+import { useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@routeflow/ui/web";
 import { isInvoiceCreateKeyReused } from "@routeflow/types/sale-attempt";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
@@ -53,6 +54,8 @@ export const StartOver = React.createContext<() => void>(() => undefined);
  */
 export function useOpeningRouter() {
   const router = useRouter();
+  const { toast } = useToast();
+  const qc = useQueryClient();
   const startOver = React.useContext(StartOver);
   const [opening, setOpening] = React.useState(false);
   const [note, setNote] = React.useState("");
@@ -63,14 +66,25 @@ export function useOpeningRouter() {
   React.useEffect(() => {
     if (opening && !moving) startOver(); // an invoice that opened took this page away before
   }, [opening, moving, startOver]);
+  const keepNote = (id: string) =>
+    void holdInvoiceNote(id, typed.current).then((saved) => {
+      if (saved) return qc.invalidateQueries({ queryKey: ["invoices"] });
+      if (saved === undefined || window.location.pathname.endsWith(id)) return; // the invoice's own page says it
+      toast({
+        title: "Your private note isn't saved. Open the invoice to save it.",
+        variant: "warning",
+        duration: LONG_TOAST_MS,
+        action: { label: "Open invoice", onClick: () => router.push(`/invoices/${id}`) },
+      });
+    });
   const push = (to: string) => {
     if (to.startsWith("/invoices/")) {
       setOpening(true);
-      holdInvoiceNote(to.slice("/invoices/".length), typed.current);
+      keepNote(to.slice("/invoices/".length));
     }
     move(() => router.push(to));
   };
-  return { ...router, push, opening, note, setNote };
+  return { ...router, push, opening, note, setNote, keepNote };
 }
 
 export function useInvoiceCreateAnswer(
