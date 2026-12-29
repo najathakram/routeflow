@@ -131,6 +131,71 @@ describe("the wait ends once, at the first answer or the first failure", () => {
   });
 });
 
+describe("an open page stays as it is when his access becomes known or changes", () => {
+  const typed = async () =>
+    fireEvent.change(await screen.findByLabelText("Notes"), { target: { value: "ring twice" } });
+  const kept = async () => {
+    expect(await screen.findByText("his page")).toBeInTheDocument();
+    expect(screen.getByLabelText("Notes")).toHaveValue("ring twice");
+    expect(mounts).toBe(1);
+  };
+
+  it("two failed reads, then the connection is back", async () => {
+    answers([refusal(500), refusal(500), LIMITED]);
+    const { queryClient } = open("/customers");
+    await typed();
+    await settle();
+    await act(() => queryClient.invalidateQueries({ queryKey: MY_PERMISSIONS_KEY }));
+    await kept();
+  });
+
+  it.each([
+    ["a list or a form", "/customers"],
+    ["his own draft", `/invoices/${ID}/edit`],
+  ])("the admin limits him while he types: %s", async (_name, path) => {
+    let limited = false;
+    // only a limited person's answer says whose draft it is
+    answers([EVERYTHING, LIMITED], () => ({
+      id: ID,
+      status: "DRAFT",
+      ...(limited && { editableByMe: true }),
+    }));
+    const { queryClient } = open(path);
+    await typed();
+    limited = true;
+    await act(() => queryClient.invalidateQueries({ queryKey: MY_PERMISSIONS_KEY }));
+    await kept();
+    await settle();
+    await kept();
+  });
+
+  it("someone else's draft closes once the server has said so", async () => {
+    answers([EVERYTHING, LIMITED], () => ({ id: ID, status: "DRAFT", editableByMe: false }));
+    const { queryClient } = open(`/invoices/${ID}/edit`);
+    await typed();
+    await act(() => queryClient.invalidateQueries({ queryKey: MY_PERMISSIONS_KEY }));
+    expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
+  });
+
+  it("a first answer after seven seconds", async () => {
+    jest.useFakeTimers();
+    try {
+      get.mockImplementation((url: string) =>
+        url === "/users/me/permissions"
+          ? new Promise((r) => setTimeout(() => r({ data: LIMITED }), 7_000))
+          : Promise.resolve({ data: {} }),
+      );
+      open("/customers");
+      await act(() => jest.advanceTimersByTimeAsync(5_100));
+      fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "ring twice" } });
+      await act(() => jest.advanceTimersByTimeAsync(2_500));
+    } finally {
+      jest.useRealTimers();
+    }
+    await kept();
+  });
+});
+
 describe("an open tab learns of a change", () => {
   const closed = () => refusal(403, "ACCESS_NOT_INCLUDED");
 

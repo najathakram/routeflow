@@ -169,8 +169,7 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
   // current plan doesn't grant renders the locked panel in place of the page — never
   // a redirect (unlike the addon-gated prefixes above), so the URL stays intact and
   // "See plans" is one click away.
-  if (limited) return <StaffAccessPages>{children}</StaffAccessPages>; // W-3531
-  const planGateKey = isStaffRole ? matchPlanGatedRoute(pathname) : null;
+  const planGateKey = isStaffRole && !limited ? matchPlanGatedRoute(pathname) : null;
 
   return (
     <PlanGateBoundary
@@ -180,7 +179,8 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
       subscriptionResolved={subscriptionResolved}
       subscriptionErrored={subscriptionErrored}
     >
-      {children}
+      {/* W-3531: one tree for everyone, so a page keeps its typed text when an access becomes known */}
+      <StaffAccessPages limited={limited}>{children}</StaffAccessPages>
     </PlanGateBoundary>
   );
 }
