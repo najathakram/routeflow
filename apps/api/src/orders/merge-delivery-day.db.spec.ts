@@ -109,10 +109,10 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
   }
   const items = () => [{ productId, qty: CART }];
   /** The buyer's cart: 3 pieces for `day`. */
-  const cart = (day?: string, key?: string) =>
+  const cart = (day?: string, key?: string, more = {}) =>
     as<any>(() =>
       buyerDoor.createOrder(
-        { items: items(), requestedDeliveryDate: day },
+        { items: items(), requestedDeliveryDate: day, ...more },
         { customerId, tenantId, tenantSlug: slug, userId: buyerId, customer: { id: customerId } },
         key,
       ),
@@ -388,6 +388,140 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
         delete orders.policies;
         await raw.customer.update({ where: { id: customerId }, data: { creditLimit: null } });
       }
+    });
+  });
+
+  describe("the buyer's cart, a draft for Friday waits", () => {
+    const TUESDAY = "2027-01-05";
+    let friday = "";
+    /** The credit limit (null: none), the stored setting (undefined: nothing stored) and the stock from here on. */
+    async function rules(creditLimit: number | null, mode?: string, currentStock = 100) {
+      await raw.customer.update({ where: { id: customerId }, data: { creditLimit } });
+      await raw.product.update({ where: { id: productId }, data: { currentStock } });
+      const policies = new PolicyService(prisma);
+      const resolve = async (t: string, key: any) =>
+        key === "credit.limitMode" ? mode : policies.resolve(t, key);
+      orders.policies = mode && { resolve };
+    }
+    const kinds = async () =>
+      (
+        await raw.order.findMany({
+          where: { tenantId, id: { not: friday } },
+          include: { lineItems: true },
+          orderBy: [{ requestedDeliveryDate: "asc" }, { status: "desc" }],
+        })
+      ).map((o) => [
+        o.requestedDeliveryDate?.toISOString().slice(0, 10),
+        o.status,
+        o.lineItems.reduce((n, l) => n + Number(l.qty), 0),
+        Number(o.total),
+      ]);
+    const confirm = (id: string) =>
+      as<any>(() => orders.changeStatus(id, { status: "PENDING" }, operator));
+
+    beforeEach(async () => {
+      friday = await fridayWaits();
+      await raw.order.update({ where: { id: friday }, data: { status: "DRAFT" } });
+      await rules(null);
+    });
+    afterEach(() => rules(null));
+
+    it.each([
+      ["over the credit limit", 20, "block", 100],
+      ["out of stock", null, undefined, 0],
+    ])("%s: the cart for Monday is saved as a draft", async (_name, limit, mode, left) => {
+      await rules(limit, mode, left);
+      expect((await cart(MONDAY)).status).toBe("DRAFT");
+      expect(await book()).toEqual(APART);
+      expect(await stock()).toBe(left);
+    });
+
+    it("a second cart for Monday goes over (nothing stored): one live order for Monday", async () => {
+      await rules(50);
+      await cart(MONDAY);
+      await cart(MONDAY);
+      expect(await kinds()).toEqual([[MONDAY, "PENDING", 2 * CART, 60]]);
+    });
+
+    it("a second cart for Monday is short: a draft beside the live order", async () => {
+      await rules(null, undefined, 4);
+      await cart(MONDAY);
+      await cart(MONDAY);
+      expect(await kinds()).toEqual([
+        [MONDAY, "PENDING", CART, 30],
+        [MONDAY, "DRAFT", CART, 30],
+      ]);
+      expect(await stock()).toBe(4 - CART);
+    });
+
+    it("Monday's cart is live, a cart for Tuesday is refused: saved as a draft for Tuesday", async () => {
+      await rules(50, "block");
+      await cart(MONDAY);
+      await cart(TUESDAY);
+      expect(await kinds()).toEqual([
+        [MONDAY, "PENDING", CART, 30],
+        [TUESDAY, "DRAFT", CART, 30],
+      ]);
+    });
+
+    const twice = (key: string) => Promise.all([cart(MONDAY, key), cart(MONDAY, key)]);
+    it.each([
+      ["again", async (key: string) => [await cart(MONDAY, key), await cart(MONDAY, key)]],
+      ["twice at once", twice],
+    ])("refused, the same key %s: one draft, the later answer is a replay", async (name, press) => {
+      await rules(20, "block");
+      const key = `d-${run}-${name.length}`;
+      const [a, b] = await press(key);
+      expect(b.id).toBe(a.id);
+      expect([a, b].filter((r) => r.replayed)).toHaveLength(1);
+      expect(await cart(MONDAY, key)).toMatchObject({ id: a.id, replayed: true });
+      expect(await kinds()).toEqual([[MONDAY, "DRAFT", CART, 30]]);
+    });
+
+    it.each([
+      ["there is stock for more", 100],
+      ["there is stock for one", CART],
+    ])("%s, the same key twice at once: one live order, both are answered", async (_n, left) => {
+      await rules(null, undefined, left);
+      const [a, b] = await twice(`d-${run}-${left}`);
+      expect(b.id).toBe(a.id);
+      expect(await kinds()).toEqual([[MONDAY, "PENDING", CART, 30]]);
+      expect(await stock()).toBe(left - CART);
+    });
+
+    it("refused twice for Monday: one draft for Monday", async () => {
+      await rules(20, "block");
+      await cart(MONDAY);
+      await cart(MONDAY);
+      expect(await kinds()).toEqual([[MONDAY, "DRAFT", 2 * CART, 60]]);
+    });
+
+    it("nothing in its way: a live order (guard)", async () => {
+      expect((await cart(MONDAY)).status).toBe("PENDING");
+      expect(await stock()).toBe(100 - CART);
+    });
+
+    it.each([
+      ["no draft waits, over the limit", { status: "PENDING" }, {}, 20, 100],
+      ["no draft waits, out of stock", { status: "PENDING" }, {}, null, 0],
+      ["the draft has an order discount", { discountAmount: 5 }, {}, 20, 100],
+      ["a new order is asked for", {}, { forceNew: true }, 20, 100],
+    ])("%s: refused, as on master (guard)", async (_name, data, more, limit, left) => {
+      await raw.order.update({ where: { id: friday }, data: data as any });
+      await rules(limit, limit ? "block" : undefined, left);
+      const { code } = await refusal(cart(MONDAY, undefined, more));
+      expect(code).toBe(limit ? "CREDIT_LIMIT_REFUSED" : "INSUFFICIENT_STOCK");
+      expect(await kinds()).toEqual([]);
+    });
+
+    it("staff confirm the draft: refused while over the limit, then live with the stock taken once", async () => {
+      await rules(20, "block");
+      const { id } = await cart(MONDAY);
+      expect((await refusal(confirm(id))).code).toBe("CREDIT_LIMIT_EXCEEDED");
+      await rules(100, "block");
+      await confirm(id);
+      expect(await kinds()).toEqual([[MONDAY, "PENDING", CART, 30]]);
+      expect(await stock()).toBe(100 - CART);
     });
   });
 

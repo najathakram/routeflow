@@ -13,6 +13,8 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
+import { ConflictException } from "@nestjs/common";
+import { NotificationEvent } from "@prisma/client";
 import { Test, TestingModule } from "@nestjs/testing";
 import { BuyerController } from "./buyer.controller";
 import { BuyerService } from "./buyer.service";
@@ -122,6 +124,7 @@ describe("SA-1063 BuyerController tells the office", () => {
       notifyBuyerOrderEdited: jest.fn().mockResolvedValue(undefined),
       notifyBuyerOrderCancelled: jest.fn().mockResolvedValue(undefined),
       orderIsDraft: jest.fn().mockResolvedValue(false),
+      notifyStaffEvent: jest.fn().mockResolvedValue(undefined),
     };
     await setup(staff);
   });
@@ -188,6 +191,65 @@ describe("SA-1063 BuyerController tells the office", () => {
       merged: false,
       pendingBefore: [],
     });
+  });
+
+  describe("W-3578: a cart is refused beside a waiting draft", () => {
+    const monday = () => ({ ...dto(), requestedDeliveryDate: "2099-01-05" });
+    const refused = (code?: string) => new ConflictException(code ? { code, message: "no" } : "no");
+    /** Friday's draft waits; Monday's search finds nothing. */
+    const draftWaits = () =>
+      svc.findActiveOrder.mockImplementation(async (_id: string, opts: { day?: string }) =>
+        opts.day ? null : { id: "ord-friday", status: "DRAFT", lineItems: [] },
+      );
+    const press = (key?: string) => controller.createOrder(monday() as never, CTX as never, key);
+
+    it.each([
+      "REGULATED_AUTH_REQUIRED",
+      "SELLING_RESTRICTED",
+      "RESTRICTION_WARNING",
+      "CREDIT_LIMIT_EXCEEDED",
+      "CREDIT_LIMIT_REFUSED",
+      "INSUFFICIENT_STOCK",
+    ])(
+      "%s: created again as a draft with the same key, and the office is told once",
+      async (code) => {
+        draftWaits();
+        svc.create
+          .mockRejectedValueOnce(refused(code))
+          .mockResolvedValueOnce({ id: "ord-draft", status: "DRAFT", lineItems: [] });
+        expect(await press("key-1")).toMatchObject({ id: "ord-draft" });
+        expect(svc.create).toHaveBeenCalledTimes(2);
+        const [body, , options] = svc.create.mock.calls[1];
+        expect(body).toMatchObject({ status: "DRAFT", idempotencyKey: "key-1" });
+        expect(options).toMatchObject({ internalCustomerDraft: true });
+        expect(staff.notifyStaffEvent.mock.calls).toEqual([
+          [NotificationEvent.STAFF_NEW_ORDER, { orderId: "ord-draft" }],
+        ]);
+      },
+    );
+
+    it("the same key again finds the draft: a replay, the office isn't told twice", async () => {
+      draftWaits();
+      svc.create
+        .mockRejectedValueOnce(refused("IDEMPOTENCY_KEY_DRAFT_MISMATCH"))
+        .mockImplementationOnce(async (_b, _u, options) => {
+          options.onReplay();
+          return { id: "ord-draft", status: "DRAFT", lineItems: [] };
+        });
+      expect(await press("key-1")).toMatchObject({ id: "ord-draft", replayed: true });
+      expect(staff.notifyStaffEvent).not.toHaveBeenCalled();
+    });
+
+    it.each(["PRODUCT_NOT_FOUND", undefined])(
+      "a refusal that isn't one of those checks (%s) is thrown, asked once",
+      async (code) => {
+        draftWaits();
+        const error = refused(code);
+        svc.create.mockRejectedValue(error);
+        await expect(press()).rejects.toBe(error);
+        expect(svc.create).toHaveBeenCalledTimes(1);
+      },
+    );
   });
 
   it("PATCH buyer/orders/:id/items: edited, after the edit", async () => {

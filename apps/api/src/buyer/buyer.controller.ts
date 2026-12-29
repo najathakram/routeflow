@@ -78,6 +78,7 @@ import {
   normalizeBoxUnawareSnapshots,
 } from "../orders/merge-items";
 import { withAdvisoryLock } from "../common/db-locks";
+import { savedAsDraftBefore } from "../orders/merge-candidates";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "../orders/merge-discount-guard";
 import { collectedDayOf, overdueCutoff } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -681,6 +682,18 @@ export class BuyerController {
     // B1094: a client-minted key makes a double submit (two concurrent POSTs of one cart) apply ONCE.
     const idempotencyKey = normalizeBuyerIdempotencyKey(rawIdempotencyKey);
     const requestHash = idempotencyKey ? buyerSubmitHash(ctx.customerId, dto.items) : undefined;
+    // The cart folds only into an order on the path it asked for (merge-candidates.ts; the SAME resolver as create).
+    const search = {
+      forMerge: true,
+      mergeAs: {
+        audience: "buyer" as const,
+        role: UserRole.CUSTOMER,
+        deniedGroups: [],
+        ...(dto.fulfillPath ? { explicit: dto.fulfillPath } : {}),
+      },
+    };
+    const wasDraft = async (e: unknown) =>
+      !dto.forceNew && (await savedAsDraftBefore(this.ordersService, ctx.customerId, search, e));
     // Check if buyer has an active DRAFT/PENDING order (unless forceNew is set)
     if (!dto.forceNew) {
       // IMP-02 (R2 companion): this is the SAME read-fold-absolute-write critical
@@ -711,19 +724,14 @@ export class BuyerController {
           // and only the sweep/force paths (no client attached) take the service's 20s wait.
           { family: "order-merge", key: ctx.customerId, mode: "wait", waitMs: 10_000 },
           async () => {
-            // A buyer cart folds only into an order on the SAME fulfil path (merge-candidates.ts).
-            const search = {
-              forMerge: true,
-              // The cart folds only into an order on the path it asked for (the SAME resolver as create).
-              mergeAs: {
-                audience: "buyer" as const,
-                role: UserRole.CUSTOMER,
-                deniedGroups: [],
-                ...(dto.fulfillPath ? { explicit: dto.fulfillPath } : {}),
-              },
-            };
             const waiting = await this.ordersService.findActiveOrder(ctx.customerId, search);
             if (!waiting) return null;
+            // W-3578 (owner Q57): a cart with a day joins that day's order only, else it becomes its own. Read before the key,
+            // so an order the same key makes meanwhile is never folded into; judged after it, so a retry still replays.
+            const day = dto.requestedDeliveryDate;
+            const activeOrder = day
+              ? await this.ordersService.findActiveOrder(ctx.customerId, { ...search, day })
+              : waiting;
             // B1094: the fold writes ABSOLUTE totals, so a retry that serialized behind the submit that
             // already folded this cart must replay it, not fold it in a second time (2 + 3 + 3 = 8).
             if (idempotencyKey) {
@@ -746,12 +754,6 @@ export class BuyerController {
                 return { orderId: replayed.orderId, replayed: true };
               }
             }
-            // W-3578 (owner Q57): a cart with a day joins that day's order only, else it becomes its own. Asked after the
-            // replay, so a retry of a lost answer still replays when another day was picked in between.
-            const day = dto.requestedDeliveryDate;
-            const activeOrder = day
-              ? await this.ordersService.findActiveOrder(ctx.customerId, { ...search, day })
-              : waiting;
             if (!activeOrder) return null;
             // W-762 / SA-918: never fold into an order that carries an order discount (SA-780 decides the
             // allocation): the cart becomes its own order. After the replay branch, so a landed fold still replays.
@@ -916,7 +918,7 @@ export class BuyerController {
         }
         merged = lock.value;
       } catch (lockErr) {
-        mapLockError(lockErr);
+        if (!(await wasDraft(lockErr))) mapLockError(lockErr);
       }
 
       if (merged) {
@@ -990,11 +992,23 @@ export class BuyerController {
       ...(dto.forceNew ? { skipAutoMerge: true } : {}),
       ...(idempotencyKey ? { onReplay: () => void (replayed = { replayed: true }) } : {}),
     };
-    const created = await this.ordersService.create(
-      (idempotencyKey ? { ...createDto, idempotencyKey } : createDto) as any, // B1094: replays by key
-      makePseudoUser(ctx),
-      ...(Object.keys(createOptions).length ? [createOptions] : []),
-    );
+    const place = (asDraft: boolean) => {
+      const body = asDraft ? { ...createDto, status: "DRAFT" } : createDto;
+      const options = { ...createOptions, ...(asDraft && { internalCustomerDraft: true }) };
+      return this.ordersService.create(
+        (idempotencyKey ? { ...body, idempotencyKey } : body) as any, // B1094: replays by key
+        makePseudoUser(ctx),
+        ...(Object.keys(options).length ? [options] : []),
+      );
+    };
+    const insteadAs = (asDraft: boolean) => async (e: unknown) => {
+      if (!(await wasDraft(e))) throw e;
+      return place(asDraft);
+    };
+    // W-3578: staff check it when they confirm it. Then as an order again: the same key, pressed twice at once, may have made one.
+    const created = await place(false).catch(insteadAs(true)).catch(insteadAs(false));
+    if (created.status === "DRAFT" && !replayed.replayed)
+      void this.staffOrderEmail?.notifyStaffEvent("STAFF_NEW_ORDER", { orderId: created.id });
     if (dto.forceNew) {
       // B1239: no consolidation. The sweep's winner is the newest order, so the NEW order won and the
       // PRE-EXISTING pending order was the loser: deleted, its number burned, its lines moved into the new

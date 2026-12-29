@@ -11,8 +11,9 @@
  *
  * No new lock: the callers' `withAdvisoryLock("order-merge")` stays the only one.
  */
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, HttpException } from "@nestjs/common";
 import { FulfillPath, ItemStatus, OrderStatus } from "@prisma/client";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   calendarDateFromIso,
   calendarStampFromInput,
@@ -22,6 +23,8 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 import { resolveFulfilPath, type FulfilCaller, type FulfilPathDeps } from "./fulfil-path-resolver";
 import { EDIT_BLOCKING_INVOICE_WHERE } from "../invoices/order-edit-revert-set";
+import { mergeBlockedByDiscount } from "./merge-discount-guard";
+import { OFFLINE_GATE_FINDING_CODES } from "./offline/offline-create";
 
 /** An order's path; a row with none (never the case in production: the column is NOT NULL) is ROUTE. */
 export function effectiveFulfilPath(o: { fulfillPath?: FulfillPath | null }): FulfillPath {
@@ -129,6 +132,8 @@ export interface MergeSearchOpts {
   day?: string;
   /** With `day`, where a person is asked first: else the newest of another day, never one already on a route. */
   orOtherDay?: boolean;
+  /** Drafts only. */
+  drafts?: true;
 }
 
 /**
@@ -164,7 +169,7 @@ export async function findActiveOrderImpl(
   // the same customer should still see no "active" order to merge into.
   const where = {
     customerId,
-    status: { in: [OrderStatus.DRAFT, OrderStatus.PENDING] },
+    status: opts.drafts ? OrderStatus.DRAFT : { in: [OrderStatus.DRAFT, OrderStatus.PENDING] },
     skipAutoMerge: false,
     // units_v1: a unit-aware order is never a MERGE target; display reads keep it visible.
     ...mergeGuard,
@@ -207,6 +212,27 @@ export async function findActiveOrderImpl(
     },
     orderBy,
   });
+}
+
+/** What a draft isn't asked, as a buyer is refused it; and a key whose first press was saved as a draft. */
+const DRAFT_TAKES: readonly string[] = [
+  ...OFFLINE_GATE_FINDING_CODES,
+  API_ERROR_CODES.CREDIT_LIMIT_REFUSED,
+  API_ERROR_CODES.INSUFFICIENT_STOCK,
+  API_ERROR_CODES.IDEMPOTENCY_KEY_DRAFT_MISMATCH,
+];
+
+/** W-3578: a buyer's cart was refused, but before days were kept apart a waiting draft would have taken it in unjudged. */
+export async function savedAsDraftBefore(
+  orders: { findActiveOrder(id: string, opts: MergeSearchOpts): Promise<object | null> },
+  customerId: string,
+  search: MergeSearchOpts,
+  error: unknown,
+): Promise<boolean> {
+  const body = error instanceof HttpException ? error.getResponse() : null;
+  if (!DRAFT_TAKES.includes((body as { code?: string } | null)?.code ?? "")) return false;
+  const draft = await orders.findActiveOrder(customerId, { ...search, drafts: true });
+  return !!draft && !mergeBlockedByDiscount([draft]);
 }
 
 /**

@@ -116,8 +116,9 @@ export interface CreateOrderOptions {
  * F1(ii): a CUSTOMER principal never starts a DRAFT order. A draft skips the selling-restrictions check until it
  * is promoted, so a buyer-started one would be judged only at the promoter's channel. Called FIRST in
  * `OrdersService.create`, the choke point no caller (controller, buyer module, internal caller) can go around.
- * The buyer DTO already forbids `status: DRAFT`; the one internal caller that drafts under the buyer pseudo-user
- * on purpose (the not-on-truck change-request approval) passes `internalCustomerDraft`.
+ * The buyer DTO already forbids `status: DRAFT`; the two internal callers that draft under the buyer pseudo-user
+ * on purpose (the not-on-truck change-request approval; a cart refused beside a waiting draft, W-3578) pass
+ * `internalCustomerDraft`.
  */
 export function assertCustomerMayNotDraft(
   status: string | null | undefined,
