@@ -30,14 +30,15 @@ class VendorBillsController {
   }
 }
 @Controller("open")
-class CustomersController extends VendorBillsController {
+class CustomersController {
+  constructor(private readonly prisma: PrismaService) {}
   @Get("one")
   findOne() {
-    return super.findAll();
+    return this.prisma.forTenant().user.findMany({ select: { id: true, tenantId: true } });
   }
   @Get()
-  override async findAll(@Query() query?: any) {
-    return { data: [], meta: { page: query.page, limit: query.sortBy ?? "no sort" } } as never;
+  findAll(@Query() query: Record<string, string>) {
+    return { data: [], meta: { page: query.page, limit: query.sortBy ?? "no sort" } };
   }
 }
 
