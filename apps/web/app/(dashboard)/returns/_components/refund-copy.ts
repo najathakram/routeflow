@@ -142,11 +142,11 @@ export function tenderFromPaidMethods(
 export const noCashLine = (cashLeft: number, amount: string): string =>
   `This sale has ${fmt(cashLeft)} of its cash left, so the ${amount} can't go back in cash.`;
 
-/** W-3198: what one press gave in cash and as store credit; `cash` 0 means none could be recorded. */
+/** W-3198: what one press gave in cash and as credit; `cash` 0 means none could be recorded. */
 export const mixedRefundLine = (cash: number, total: number): string =>
   cash > 0
     ? `Refunded ${cashAndCredit(cash, total)}. Hand ${fmt(cash)} back to the customer.`
-    : `No cash was recorded, so don't hand any over. ${storeCreditAddedLine(fmt(total))}`;
+    : `No cash was recorded, so don't hand any over. ${fmt(total)} given as credit.`;
 
 /** The hand-back sentence: card refunds go back on the card, cash/check are handed over. */
 export function handBackLine(tender: InlineRefundTender, amount: string): string {

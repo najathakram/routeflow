@@ -25,7 +25,8 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { refundableInvoiceOf, refundableLineShare } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
-import { recordRefundInTx } from "../refunds/refund-writer";
+import type { UndoReturnDto } from "./dto/undo-return.dto";
+import { recordRefund, recordRefundInTx } from "../refunds/refund-writer";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -368,7 +369,33 @@ async function buildHarness() {
   /** "Give store credit instead"; with `cash`, that much of it in cash. */
   const creditInline = (s: Seed, id: string, cash?: number) =>
     inTenant(s, () => inline.storeCreditInstead(id, actor(s), cash));
-  const undo = (s: Seed, id: string) => inTenant(s, () => undoService.undo(id, actor(s)));
+  /** The undo of either door; `dto` is what the page showed, none from an old page. */
+  const undo = async (s: Seed, id: string, dto?: UndoReturnDto) => {
+    const { kind } = await prisma.return.findUniqueOrThrow({ where: { id } });
+    const door =
+      kind === "INLINE" ? inline.cancel.bind(inline) : undoService.undo.bind(undoService);
+    return inTenant(s, () => door(id, { ...actor(s), role: "TENANT_ADMIN" }, dto));
+  };
+  /** Cash paid out of a return's memo on the memo's own page: that row names no sale. */
+  async function payOut(s: Seed, returnId: string, amount: number) {
+    const { creditNoteId } = await prisma.return.findUniqueOrThrow({ where: { id: returnId } });
+    return inTenant(s, () =>
+      recordRefund(prisma, {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        sourceKind: "CREDIT_NOTE",
+        sourceId: creditNoteId!,
+        amount,
+        tender: "CASH",
+        registerKey: null,
+        reason: "Paid out",
+        idempotencyKey: randomUUID(),
+        requestedById: s.userId,
+        threshold: 0,
+        selfApprove: true,
+      }),
+    );
+  }
   const byCategory: I[] = [
     { lines: [{ p: "A", qty: 10, price: 5 }], discount: 10, taxRate: 0.0825 },
     { lines: [{ p: "B", qty: 5, price: 4 }], discount: 4, taxRate: 0.0825 },
@@ -403,6 +430,7 @@ async function buildHarness() {
     refundInline,
     creditInline,
     undo,
+    payOut,
     byCategory,
     cleanup,
   };
@@ -960,12 +988,62 @@ describeDb(
         expect(await h.cashOut(s)).toBe(0);
       });
 
-      it("the undo of a mixed refund is refused, like any cash refund", async () => {
-        const s = await bill(24);
-        const { id } = await h.back(s, five[1], "CASH");
-        await expect(h.undo(s, id)).rejects.toBeDefined();
-        expect((await h.windowOf(s, id)).status).toBe("REFUNDED");
-        expect(await h.cashOut(s)).toBe(24);
+      describe("a refund in both parts is undone: the cash is billed, and the sale has its cash again", () => {
+        const fifty = () =>
+          h.seed([{ lines: [{ p: "A", qty: 10, price: 5 }], paid: 12, card: 38 }]);
+        const cashBack = async (s: any) => {
+          const id = await h.received(s, [["A", 2]]);
+          expect((await h.windowOf(s, id)).cashLeft).toBe(12);
+          await h.refund(s, id, (await h.press(s, id, "CASH")).dto);
+          expect((await h.windowOf(s, id)).refundTender).toBe("CASH");
+          expect(await h.given(id)).toBe(10);
+        };
+
+        it.each<[string, (s: any) => Promise<string>]>([
+          ["Create Return", async (s) => (await h.back(s, [["A", 6]], "CASH")).id],
+          [
+            "Record return",
+            async (s) => {
+              const { id } = await h.capture(s, [["A", 6]]);
+              await h.creditInline(s, id, 12);
+              return id;
+            },
+          ],
+          [
+            "store credit, then 12.00 paid out on the memo's page",
+            async (s) => {
+              const { id } = await h.back(s, [["A", 6]]);
+              await h.payOut(s, id, 12);
+              return id;
+            },
+          ],
+        ])("%s", async (_, give) => {
+          const s = await fifty();
+          const id = await give(s);
+          for (const old of [undefined, { expectedCash: 5 }])
+            await expect(h.undo(s, id, old)).rejects.toBeDefined();
+          expect((await h.windowOf(s, id)).status).toBe("REFUNDED");
+          const done: any = await h.undo(s, id, { expectedCash: 12 });
+          expect(done.cashInvoice.amount).toBe(12);
+          expect((await h.windowOf(s, id)).status).toBe("CANCELLED");
+          await cashBack(s);
+        });
+
+        it("the older invoice owes the 12.00 again, and it is paid in cash once more: 12.00 left", async () => {
+          const s = await h.seed([{ lines: [{ p: "A", qty: 4, price: 5 }], paid: 12, card: 8 }]);
+          const [invoiceId] = s.invIds;
+          await h.prisma.invoicePayment.updateMany({
+            where: { invoiceId, method: "CREDIT_CARD" },
+            data: { paidAt: new Date(Date.now() - 3_600_000) },
+          });
+          const { id } = await h.back(s, [["A", 4]], "CASH");
+          await h.undo(s, id, { expectedCash: 12, olderInvoiceId: invoiceId, olderOwes: 12 });
+          await h.prisma.invoicePayment.create({
+            data: { tenantId: s.tenantId, invoiceId, amount: 12, method: "CASH", status: "PAID" },
+          });
+          await h.prisma.invoice.update({ where: { id: invoiceId }, data: { status: "PAID" } });
+          await cashBack(s);
+        });
       });
     });
 

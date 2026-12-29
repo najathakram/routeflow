@@ -1,4 +1,5 @@
 import { IsBoolean, IsIn, IsNumber, IsOptional } from "class-validator";
+import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { REFUND_TENDERS, type RefundTender } from "../inline-return-refund";
 
 export const REFUND_METHODS = ["CREDIT_NOTE", "EXTERNAL_REFUND"] as const;
@@ -23,7 +24,7 @@ export class ProcessRefundDto {
   tender?: RefundTender;
 
   /** W-3198: what the page showed. Never the amount recorded; without it an older page gets the figure it did show. */
-  @IsOptional()
+  @IsOptionalNotNull()
   @IsNumber()
   amountShown?: number;
 

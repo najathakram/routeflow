@@ -100,7 +100,7 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
     const readers = READER_IMPORTERS.filter(
       (f) => !f.startsWith("customers/") && !f.startsWith("invoices/"),
     );
-    expect(readers).toHaveLength(9); // + the credit memo read (PR5), the three of W-3198 and the undone return's cash (W-3361)
+    expect(readers).toHaveLength(9); // + the credit memo read (PR5), the undone return's cash (W-3361) and the three of W-3198
     for (const f of readers) {
       const src = fs.readFileSync(path.join(API_SRC_ROOT, f), "utf8");
       expect(READER_IMPORT.test(src)).toBe(true);

@@ -306,7 +306,7 @@ describe("ReturnDetailPage (#2406)", () => {
   });
 
   it.each(["INLINE", "STANDARD"])(
-    "W-3198: %s given partly in cash: no 'Undo this return', and the page says why",
+    "W-3198: %s given partly in cash: 'Undo this return' is there, as on its credit memo",
     async (kind) => {
       mockReturn = {
         ...baseReturn,
@@ -319,8 +319,8 @@ describe("ReturnDetailPage (#2406)", () => {
         cashPaid: 5,
       } as unknown as Return;
       renderWithProviders(<ReturnDetailPage />);
-      expect(await screen.findByText(/paid back in cash, card or check/)).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+      expect(screen.queryByText(/paid back in cash, card or check/)).not.toBeInTheDocument();
     },
   );
 
