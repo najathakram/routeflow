@@ -27,7 +27,10 @@ describeDb("W-3647: a line keeps its discount", () => {
   });
 
   /** A: 10 x 20.00. B: 5 x 10.00. The discounts are typed on the delivered DRAFT through the real save, then it is SENT. */
-  async function world(status: "SENT" | "DRAFT" = "SENT") {
+  async function world(
+    status: "SENT" | "DRAFT" = "SENT",
+    o: { only?: boolean; sale?: object } = {},
+  ) {
     const p = h.prisma;
     const slug = assertTestTenant(`qa-w3647-${RUN}-${++seq}`, "line-discount-kept.db.spec.ts");
     const tenantId = (await p.tenant.create({ data: { slug, name: slug } })).id;
@@ -65,10 +68,8 @@ describeDb("W-3647: a line keeps its discount", () => {
         {
           customerId: customer.id,
           deliveredNow: true,
-          items: [
-            { productId: a.id, qty: 10 },
-            { productId: b.id, qty: 5 },
-          ],
+          items: [{ productId: a.id, qty: 10 }, ...(o.only ? [] : [{ productId: b.id, qty: 5 }])],
+          ...o.sale,
         },
         admin,
       ),
@@ -178,5 +179,17 @@ describeDb("W-3647: a line keeps its discount", () => {
       },
       120_000,
     );
+
+    it("A15 15.00 of goods less 10.00, with 8.00 off the order", async () => {
+      const w = await world(status, { only: true, sale: { discountAmount: 8 } });
+      const before = await w.show();
+      let out: any;
+      try {
+        await w.save(onA({ unitPrice: 1.5 }));
+      } catch (e: any) {
+        out = e.response ?? String(e);
+      }
+      console.log("A15", status, JSON.stringify({ before, out, after: await w.show() }));
+    }, 120_000);
   });
 });
