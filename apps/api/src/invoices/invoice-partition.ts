@@ -203,7 +203,8 @@ export interface PlacementDraft {
  *   - one draft, one group: every unbilled line goes on it;
  *   - one draft, several groups (A-4): the draft takes only its OWN group's unbilled lines, read from the
  *     category its items carry; every other unbilled line is left OFF with `needsReview`. A draft with no
- *     items, two categories, or a category that is not a group, has no readable group: all stay off;
+ *     items, two categories, or a category that is not a group, has no readable group: all stay off. W-2900: but the
+ *     order's only invoice ever (`onlyInvoice`) held them all, so once a refused visit emptied it, all go back on it;
  *   - several drafts: a line goes on the draft that holds its group's category (`groupsOf` is the one
  *     grouping function's answer over the live lines: the standard group first, then each
  *     SEPARATE_INVOICE category in numbering order). When a draft has no items left, the category
@@ -220,6 +221,7 @@ export async function placeUnbilledLines(input: {
   drafts: PlacementDraft[];
   lineIds: string[];
   groupsOf: () => Promise<Array<{ trackedCategoryId: string | null; lineIds: string[] }>>;
+  onlyInvoice?: () => Promise<boolean>;
 }): Promise<{ placed: Map<string, string[]>; needsReview: boolean }> {
   const placed = new Map<string, string[]>();
   const billed = new Set<string>(
@@ -245,8 +247,9 @@ export async function placeUnbilledLines(input: {
 
   if (drafts.length === 1) {
     const only = drafts[0];
-    if (groups.length <= 1) {
-      // one group: the one draft takes any unbilled line
+    const bare = !(only.items ?? []).some((it) => it.orderItemId);
+    if (groups.length <= 1 || (bare && (await input.onlyInvoice?.()))) {
+      // one group, or the invoice that held them all: the one draft takes any unbilled line
       for (const id of unbilled) put(only.id, id);
       return { placed, needsReview: false };
     }
@@ -330,6 +333,12 @@ export async function placeUnbilledLinesFor(
         trackedCategoryId: g.trackedCategoryId,
         lineIds: g.items.map((x) => x.li.id),
       })),
+    onlyInvoice: async () => {
+      if ((await db.invoice.count({ where: { orderId } })) > 1) return false; // a void one counts
+      const refs = { path: ["refs"], array_contains: [{ type: "Order", id: orderId }] };
+      const where = { entityType: "invoice", action: "invoice.deleted", meta: refs };
+      return (await db.auditLog.count({ where })) === 0;
+    },
   });
   if (needsReview && !input.quiet) await flagUnplacedLines(db, orderId);
   return new Map(
