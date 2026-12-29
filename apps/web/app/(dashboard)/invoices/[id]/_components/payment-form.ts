@@ -28,6 +28,8 @@ export const paymentFieldsOf = (form: PaymentFormState) => ({
   notes: form.notes.trim() || undefined,
 });
 
+type NewToast = Omit<ToastData, "id">;
+
 /** "Check payment status" found the payment: its photo goes along, the form closes, and the outcome is said. */
 export async function closeOnFoundPayment(
   scope: string,
@@ -35,8 +37,8 @@ export async function closeOnFoundPayment(
   form: {
     upload: (paymentId: string, file: File) => Promise<unknown>;
     close: () => void;
-    toast: (toast: ToastData) => void;
-    photoFailed: ToastData;
+    toast: (toast: NewToast) => void;
+    photoFailed: NewToast;
   },
 ) {
   const photo = await finishFoundPayment<File>(scope, found, form.upload);
