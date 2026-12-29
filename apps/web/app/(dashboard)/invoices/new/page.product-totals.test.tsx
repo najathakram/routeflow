@@ -123,7 +123,21 @@ const flavor = (id: string, name: string) => ({
   pricePerUnit: "2",
 });
 const CASED = { ...flavor("p4", "Grape"), unit: "case", unitsPerBox: 10 };
-const FLAVORS = [flavor("p1", "Mango"), flavor("p2", "Mint"), flavor("p3", "Cola"), CASED];
+const loose = (id: string, name: string) => ({
+  ...flavor(id, name),
+  variantName: null,
+  parentProductId: null,
+  parent: null,
+});
+const FLAVORS = [
+  flavor("p1", "Mango"),
+  flavor("p2", "Mint"),
+  flavor("p3", "Cola"),
+  CASED,
+  loose("n1", "ACME POD 30K 5-CT - MINT"),
+  loose("n2", "ACME POD 30K 5-CT - MANGO"),
+  loose("n3", "ACME BAR 15K 5CT - ICE"),
+];
 const block = () => screen.queryByRole("region", { name: "Total by product" });
 const rows = () => within(block()!).getAllByRole("listitem");
 
@@ -147,7 +161,7 @@ beforeEach(() => {
 async function scan(user: ReturnType<typeof userEvent.setup>, code: string) {
   await user.type(screen.getByPlaceholderText(/^Scan barcode/), `${code}{Enter}`);
   const p = FLAVORS.find((f) => f.id === code)!;
-  await screen.findAllByDisplayValue(`Acme Pod - ${p.name}`);
+  await screen.findAllByDisplayValue(p.parent ? `Acme Pod - ${p.name}` : p.name);
 }
 
 describe("W-2719: Total by product on New invoice", () => {
@@ -169,6 +183,14 @@ describe("W-2719: Total by product on New invoice", () => {
     await waitFor(() => expect(block()).toHaveTextContent("Acme Pod4 pcs"));
     expect(rows()).toHaveLength(1);
     expect(screen.getByText("Total quantity").parentElement).toHaveTextContent("4 pcs");
+  });
+
+  it("flavors with no parent are one row, by the name before the dash", async () => {
+    const user = await open();
+    for (const code of ["n1", "n2", "n2", "n3"]) await scan(user, code);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()[0]).toHaveTextContent("ACME POD 30K 5-CT3 pcs");
+    expect(rows()[1]).toHaveTextContent("ACME BAR 15K 5CT - ICE1 pc");
   });
 
   it("a product made on the spot counts under its own name", async () => {
