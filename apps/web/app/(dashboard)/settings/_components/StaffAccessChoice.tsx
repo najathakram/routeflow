@@ -3,6 +3,7 @@
 import * as React from "react";
 import { STAFF_ACCESS_VALUES, type StaffAccess } from "@routeflow/types";
 import { STAFF_ACCESS_COPY as COPY, type GivenAccess } from "@/lib/staff-access";
+import { useInvoiceFirstRead } from "@/lib/invoice-first-business";
 import { MiniSwitch } from "./MiniSwitch";
 
 /** W-3531: which ready-made access a person has. Used by Feature access and Add user. */
@@ -14,6 +15,10 @@ export function StaffAccessChoice({
   onChange: (change: Partial<GivenAccess>) => void;
 }) {
   const name = React.useId();
+  const { invoiceFirst, loading } = useInvoiceFirstRead();
+  const detail = [COPY.prices.detail, !invoiceFirst && !loading && COPY.prices.onOrders]
+    .filter(Boolean)
+    .join(" ");
   return (
     <fieldset className="space-y-2">
       <legend className="mb-1.5 text-sm font-medium text-navy/80">{COPY.heading}</legend>
@@ -41,15 +46,16 @@ export function StaffAccessChoice({
       ))}
       {access !== "EVERYTHING" && prices !== undefined && (
         <div className="flex items-start justify-between gap-4 p-3">
-          <div className="min-w-0">
+          {/* the switch itself says both to a screen reader */}
+          <div aria-hidden className="min-w-0">
             <p className="text-sm font-medium text-navy">{COPY.prices.label}</p>
-            <p className="text-xs text-navy/70">{COPY.prices.detail}</p>
+            <p className="text-xs text-navy/70">{detail}</p>
           </div>
           <MiniSwitch
             checked={prices}
             onToggle={() => onChange({ mayChangePrices: !prices })}
             ariaLabel={COPY.prices.label}
-            description={COPY.prices.detail}
+            description={detail}
           />
         </div>
       )}

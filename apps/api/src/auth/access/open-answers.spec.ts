@@ -15,6 +15,8 @@ import { runAs } from "./testing/run-as";
  * W-3531 B: what a person with a ready-made access gets back. Each row below carries EVERY column of its table (read from
  * the Prisma model, so tomorrow's column is in it too) and the figures the reads add; the scan looks at any depth.
  */
+const PREVIEW = "InvoicesController.editPreview"; // its own test below: closed without the switch
+const SWITCH = ["EDIT_LINE_PRICE"];
 const USER = { sub: "u1", tenantId: "t1", role: UserRole.OPERATOR };
 jest.mock("./own-draft", () => ({
   ownSavedDraft: async (_db: unknown, _user: unknown, id: string) =>
@@ -31,9 +33,9 @@ const REQUESTS: Record<string, object> = {
     },
   },
 };
-const as = (access: string[], key: string, out: unknown) =>
+const as = (access: string[], key: string, out: unknown, grantedCapabilities: string[] = []) =>
   runAs(
-    { user: { findFirst: async () => ({ deniedCapabilities: access }) } },
+    { user: { findFirst: async () => ({ deniedCapabilities: access, grantedCapabilities }) } },
     USER,
     key,
     REQUESTS[key] ?? { params: { id: "i1" } },
@@ -231,7 +233,7 @@ describe("the open answers of a ready-made access, scanned at any depth", () => 
   });
 
   it("every listed route that returns an invoice or a customer is in this scan", () => {
-    const ruled = Object.keys(OPEN_RULES).filter((k) => OPEN_RULES[k]!.answer);
+    const ruled = Object.keys(OPEN_RULES).filter((k) => OPEN_RULES[k]!.answer && k !== PREVIEW);
     expect(ruled.sort()).toEqual(Object.keys({ ...ANSWERS, ...PAYMENT_ANSWERS }).sort());
   });
 
@@ -307,6 +309,68 @@ describe("errors", () => {
       () => Promise.reject(new Error("did not fail")),
       (e) => e,
     );
+
+  describe.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])("W-3599, the switch on %s", (access) => {
+    const answer = {
+      route: "in_place", wouldRefuse: null, statusAfter: "PAID", totalAfter: 80, balanceAfter: 0, creditCreated: 20,
+      stock: [{ productId: "p1", pieces: 2 }], delivered: 5, lineId: "l1", retryable: false,
+      creditReturned: 7, creditUsed: 7, memoUsed: 7, creditNoteId: "cn", creditedTotal: 7, heldBy: "UNCONFIRMED",
+      notice: "Credit of $7.00 moved.", aFieldOfTomorrow: 7,
+    }; // prettier-ignore
+    const preview = {
+      route: "in_place", orderId: "o1", paid: 100, totalBefore: 100, totalAfter: 80, balanceAfter: 0, excess: 0,
+      wouldRefuse: "CREDIT_LIMIT_EXCEEDED", creditedBefore: 7, aFieldOfTomorrow: 7,
+      refusal: { reason: "CREDIT_LIMIT_EXCEEDED", limit: 700, exposure: 900, creditedTotal: 7 },
+      saleEdit: {
+        shippedCuts: [{ orderItemId: "oi", description: "A", delivered: 5, qtyBefore: 5, qtyAfter: 3, cost: 7 }],
+        byAnswer: { KEPT: answer, CAME_BACK: answer },
+      },
+    }; // prettier-ignore
+
+    it("What changes: this invoice's own figures, and nothing of the customer's credit", async () => {
+      await expect(as([access], PREVIEW, preview)).rejects.toMatchObject({ status: 403 });
+      const out = await as([access], PREVIEW, preview, SWITCH);
+      expect(out).toMatchObject({ paid: 100, totalAfter: 80, refusal: { reason: "CREDIT_LIMIT_EXCEEDED" } }); // prettier-ignore
+      expect(out.saleEdit.byAnswer.KEPT).toMatchObject({ totalAfter: 80, creditCreated: 20, delivered: 5 }); // prettier-ignore
+      const got = keysOf(out);
+      const closed = `creditedBefore creditReturned creditUsed memoUsed creditNoteId creditedTotal heldBy notice limit
+        exposure cost aFieldOfTomorrow`;
+      expect(closed.split(/\s+/).filter((k) => got.has(k))).toEqual([]);
+      expect(await as([], PREVIEW, preview)).toBe(preview);
+    });
+
+    it("a refused edit: one plain sentence, its code and reason, no amount in words", async () => {
+      for (const [key, code] of [
+        [PREVIEW, "ORDER_EDIT_BELOW_CREDIT"],
+        [PREVIEW, "INVOICE_TOTAL_BELOW_PAID"],
+        [PREVIEW, "INVOICE_EDIT_REFUSED"],
+      ] as const) {
+        const body = { code, reason: "CREDIT", message: "$45.00 was credited.", creditedTotal: 45 };
+        const err: any = await as([access], key, new ConflictException(body), SWITCH).catch(
+          (e) => e,
+        ); // eslint-disable-line no-await-in-loop
+        expect([err.getStatus(), err.getResponse()]).toEqual([409, { code, reason: "CREDIT", message: "This change can't be saved. Ask your admin." }]); // prettier-ignore
+      }
+      const old = new ConflictException({ code: "INVOICE_STALE", message: "Reload." });
+      const err: any = await as([access], PREVIEW, old, SWITCH).catch((e) => e);
+      expect(err.getResponse()).toEqual({ code: "INVOICE_STALE", message: "Reload." });
+    });
+
+    it("the invoice carries what the edit page needs, with the switch only, and no credit figure", async () => {
+      const row = {
+        id: "i1", status: "SENT", issuedEditOn: true, creditedLineIds: ["l1"], unitCost: 7,
+        editBlocked: { reason: "CREDIT", creditedTotal: 45 }, items: [{ id: "l1", overrideReason: "Deal", unitCost: 7 }],
+      }; // prettier-ignore
+      const key = "InvoicesController.findOne";
+      expect(await as([access], key, row, SWITCH)).toEqual({
+        id: "i1", status: "SENT", editableByMe: false, issuedEditOn: true, creditedLineIds: ["l1"],
+        editBlocked: { reason: "CREDIT" }, items: [{ id: "l1", overrideReason: "Deal" }],
+      }); // prettier-ignore
+      expect(await as([access], key, row)).toEqual({ id: "i1", status: "SENT", editableByMe: false, items: [{ id: "l1" }] }); // prettier-ignore
+      const draft = { id: "i1", status: "DRAFT" };
+      expect(await as([access], key, draft, SWITCH)).toEqual({ ...draft, editableByMe: true });
+    });
+  });
 
   it("over the credit limit: refused without the figures, in the body or the sentence", async () => {
     for (const access of [[INVOICES_ONLY], [INVOICES_AND_PAYMENTS]]) {

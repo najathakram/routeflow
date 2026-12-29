@@ -65,7 +65,7 @@ export function LimitedInvoice({ id }: { id: string }) {
 }
 
 function InvoiceBody({ invoice }: { invoice: Invoice }) {
-  const { mayRecordPayments } = useStaffAccess();
+  const { mayRecordPayments, pricesOpen } = useStaffAccess();
   const payment = useInvoicePaymentForm(invoice);
   const { toast } = useToast();
   const tenantDay = useTenantToday();
@@ -83,9 +83,10 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
   const variant = deriveInvoiceVariant(invoice);
   const isDraft = invoice.status === "DRAFT";
   // a finished invoice, or a draft that isn't his
-  const asksAdmin = isDraft
-    ? !invoice.editableByMe
-    : invoice.status !== "VOID" && invoice.status !== "WRITTEN_OFF";
+  const mayEdit = isDraft
+    ? !!invoice.editableByMe
+    : !!pricesOpen && !!invoice.issuedEditOn && invoice.editAction === "EDIT";
+  const asksAdmin = !mayEdit && invoice.status !== "VOID" && invoice.status !== "WRITTEN_OFF";
   const email = invoice.customer?.email;
   const noEmail = !email || isInternalEmail(email);
   const maySend =
@@ -199,7 +200,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
               primary={!payment.button && !canIssue}
             />
           )}
-          {isDraft && invoice.editableByMe && (
+          {mayEdit && (
             <Button
               size="sm"
               variant="secondary"
@@ -285,7 +286,13 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
             {!mayRecordPayments && (
               <p className="mt-2 text-navy/70">{STAFF_ACCESS_COPY.paymentsByAdmin}</p>
             )}
-            {asksAdmin && <p className="mt-2 text-navy/70">{STAFF_ACCESS_COPY.needChange}</p>}
+            {asksAdmin && (
+              <p className="mt-2 text-navy/70">
+                {pricesOpen && invoice.editAction === "EDIT_ORDER"
+                  ? STAFF_ACCESS_COPY.followsOrder
+                  : STAFF_ACCESS_COPY.needChange}
+              </p>
+            )}
           </div>
         </div>
         <Facts

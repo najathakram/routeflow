@@ -10,6 +10,7 @@ import {
 } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { reviewRefusal } from "@/lib/invoice-edit-refusal-copy";
 import { formatMoney } from "@/lib/format";
 import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
@@ -265,6 +266,7 @@ export function IssuedEditReview({
   };
   // All of it is applied credit or an advance: nobody paid.
   const nonCash = creditMemo?.nonCashPaid ?? 0;
+  const { limited } = useStaffAccess(); // W-3599: a credit memo is the admin's
   const paidLabel = preview.paid > 0 && nonCash >= preview.paid ? "Credit used" : "Paid";
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
@@ -292,7 +294,9 @@ export function IssuedEditReview({
       )}
       {preview.route === "credit_note" && preview.excess > 0 && (
         <p className="text-sm text-navy" data-testid="credit-memo-sums">
-          {sumsSentence(preview, creditMemo?.nonCashPaid ?? 0)}
+          {limited
+            ? `Paid ${formatMoney(preview.paid)}. The new total ${formatMoney(preview.totalAfter ?? 0)} is ${formatMoney(preview.excess)} less than that. ${STAFF_ACCESS_COPY.memoByAdmin}`
+            : sumsSentence(preview, creditMemo?.nonCashPaid ?? 0)}
         </p>
       )}
       {preview.route === "credit_note" && preview.excess <= 0 && (

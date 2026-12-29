@@ -276,6 +276,24 @@ describe("records: a page of facts", () => {
     expect(button(/send|email/i)).toBeNull();
     expect(screen.queryByText(/add an email address/i)).toBeNull();
   });
+  it.each([
+    ["the switch", I_PRICES, "SENT", {}, true],
+    ["the switch, paid", { ...P, pricesOpen: true }, "PAID", {}, true],
+    ["no switch", I, "SENT", {}, false],
+    ["an older server", I_PRICES, "SENT", { editAction: null }, false],
+    ["void", I_PRICES, "VOID", { editAction: null }, false],
+    ["written off", I_PRICES, "WRITTEN_OFF", { editAction: null }, false],
+    ["it follows its order", I_PRICES, "SENT", { editAction: "EDIT_ORDER" }, false],
+  ])("Edit on a finished invoice (W-3599): %s", async (_, access, status, change, edit) => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status, issuedEditOn: true, editAction: "EDIT", ...change }; // prettier-ignore
+    record(`/invoices/${ID}`, access);
+    await screen.findByText("Ring the bell");
+    expect(!!screen.queryByRole("link", { name: "Edit" })).toBe(edit);
+    const follows = "editAction" in change && change.editAction === "EDIT_ORDER";
+    expect(!!screen.queryByText(STAFF_ACCESS_COPY.followsOrder)).toBe(follows);
+    const asks = !edit && !follows && status === "SENT";
+    expect(!!screen.queryByText(STAFF_ACCESS_COPY.needChange)).toBe(asks);
+  });
   it("a draft that isn't his: no Edit, and who can change it", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "DRAFT", editableByMe: false };
     record(`/invoices/${ID}`);
@@ -873,7 +891,7 @@ describe("Edit", () => {
     expect(items[1]).toMatchObject({ productId: OTHER, qty: 1, unitPrice: 0 });
     expect(items[1]).not.toHaveProperty("taxRate");
   });
-  it("own draft: 50.00 to 10.00, saved, opened and saved again; a charge line stays fixed", async () => {
+  it("own draft: 50.00 to 10.00, saved, opened and saved again; a charge line opens with it", async () => {
     const charge = { id: "li-2", productId: null, description: "Gift wrap", qty: 1, unitPrice: 5 };
     const save = async (access: typeof I, unitPrice: string, label: string, value: string) => {
       mockAnswers[`/invoices/${ID}`] = { ...own, items: [{ ...line, unitPrice }, charge] };
@@ -890,8 +908,26 @@ describe("Edit", () => {
     };
     expect(await save(I, "50.00", "Qty", "3")).toEqual([false, false, 50]);
     switchOn();
-    expect(await save(I_PRICES, "50.00", "Unit price", "10")).toEqual([true, false, 10]);
-    expect(await save(I_PRICES, "10.00", "Qty", "3")).toEqual([true, false, 10]);
+    expect(await save(I_PRICES, "50.00", "Unit price", "10")).toEqual([true, true, 10]);
+    expect(await save(I_PRICES, "10.00", "Qty", "3")).toEqual([true, true, 10]);
+    expect(closedReads()).toEqual([]);
+  });
+  it("the switch (W-3599): an admin's fields but Change customer; an emptied note and a discount of 0 are sent", async () => {
+    const mine = { ...invoice, status: "DRAFT", editableByMe: true, orderId: null, order: null, discount: "5.00", shippingFee: "0", issueDate: "2026-12-20T00:00:00.000Z", items: [{ ...line, discount: "0", taxRate: "0" }] }; // prettier-ignore
+    mockAnswers[`/invoices/${ID}`] = mine;
+    switchOn();
+    show(<EditInvoicePage />, I_PRICES);
+    await screen.findByLabelText("Qty");
+    for (const field of ["Issue date", "Disc. $", "Tax %", "Invoice discount ($)"])
+      expect(screen.getByLabelText(field)).toBeEnabled();
+    expect(screen.queryByText(/change customer/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Invoice discount ($)"), { target: { value: "" } });
+    fireEvent.change(screen.getByDisplayValue("Ring the bell"), { target: { value: "" } });
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalled());
+    const body = mockSend.mock.calls[0][2];
+    expect(body).toMatchObject({ notes: "", discount: 0, issueDate: "2026-12-20" });
+    expect(body.items[0]).toMatchObject({ id: "li-1", unitPrice: Number(line.unitPrice) });
     expect(closedReads()).toEqual([]);
   });
   it("own draft: a quantity saves, no order is read, and a field the answer left out is not sent", async () => {

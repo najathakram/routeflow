@@ -30,12 +30,16 @@ export const STAFF_ACCESS_COPY = {
     },
   } satisfies Record<StaffAccess, { label: string; detail: string }>,
   limitedNote: (prices?: boolean) =>
-    `Sees all invoices and all customers with their phone and address. Can't correct a finished invoice or a payment. Not included: customer balances, customer credit balances, refunds, costs, reports, ${prices ? "discounts, extra charges" : "price changes"}, settings and other people. Works in the browser.`,
+    `Sees all invoices and all customers with their phone and address. ${prices ? "Can change any invoice, also a finished or sent one. Can't correct a payment." : "Can't correct a finished invoice or a payment."} Not included: customer balances, customer credit balances, refunds, costs, reports, ${prices ? "discounts and extra charges on a new invoice, moving an invoice to another customer" : "price changes"}, settings and other people. Works in the browser.`,
   prices: {
     label: "Can change any invoice",
     detail:
-      "On a new invoice and on their own draft. Saved prices of products and customers stay as they are. Costs stay hidden.",
+      "Lines, prices, amounts, dates and notes. Sees what was paid on that invoice. Every change is in its history. Costs stay hidden.",
+    onOrders: "Invoices that follow an order are changed on the order.",
   },
+  followsOrder: "This invoice follows its order. Ask your admin.",
+  memoByAdmin: "Ask your admin to add a credit memo.",
+  lastLine: "An invoice keeps at least one line. If everything came back, ask your admin.",
   freeLine: "This line is free.",
   noPriceYet: "No price yet, so this line is free. Ask your admin to set one.",
   closedPage: "This isn't part of your access.",

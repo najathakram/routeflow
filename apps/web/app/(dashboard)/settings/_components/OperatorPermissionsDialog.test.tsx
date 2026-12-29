@@ -489,7 +489,9 @@ describe("W-3531: the ready-made access above the switches", () => {
     expect(note).toHaveTextContent("reports, price changes, settings");
     expect(save()).toBeDisabled();
     await userEvent.click(toggle);
-    expect(note).toHaveTextContent("reports, discounts, extra charges, settings");
+    expect(note).toHaveTextContent(
+      "Can change any invoice, also a finished or sent one. Can't correct a payment.",
+    );
     expect(screen.getByText("Turning on: Can change any invoice")).toBeInTheDocument();
     mockPut.mockRejectedValueOnce(refusal(409, "PERMISSIONS_VERSION_CONFLICT"));
     mockGet.mockResolvedValue({ data: { ...stored, version: 4 } });

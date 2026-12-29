@@ -15,6 +15,8 @@ export interface Viewer {
   access: AccessLimit;
   /** The invoice asked for is a draft this person saved and may still change. */
   editable: boolean;
+  /** W-3599: the admin's switch "Can change any invoice". */
+  mayEdit: boolean;
 }
 export type Answer = (out: Row, who: Viewer) => Row;
 
@@ -88,13 +90,25 @@ const withFigures: Answer = (row, who) => {
 };
 export const invoicePage = page(withFigures);
 export const customerPage = page(customer);
+/** W-3599: what the edit page reads beside the open fields, with the switch only. */
+const editFields = only("issuedEditOn creditedLineIds", {
+  editBlocked: only("reason orderId orderNumber draft"),
+});
 export const invoiceDetail: Answer = (row, who) => {
   const payment = only("id paidAt method amount status reference checkNumber");
   const payments = (p: Row) => ({ ...payment(p), mine: p.recordedById === who.sub });
-  return {
+  const out = {
     ...withFigures(row, who),
     ...(who.access === "INVOICES_AND_PAYMENTS" ? only("", { payments })(row) : {}),
-    editableByMe: who.editable,
+    editableByMe: who.editable || (who.mayEdit && row.status === "DRAFT"),
+  };
+  if (!who.mayEdit) return out;
+  const reasons = only("", { items: only("id overrideReason") })(row).items as Row[] | undefined;
+  const items = (out as Row).items as Row[] | undefined;
+  return {
+    ...out,
+    ...editFields(row),
+    ...(items && { items: items.map((line, i) => ({ ...line, ...reasons![i] })) }),
   };
 };
 export const recordedPayment: Answer = (row, who) => ({
@@ -109,12 +123,44 @@ export const recordedWithCredit: Answer = (out) => ({
   createdPaymentId: (out.payments as Row[] | undefined)?.[0]?.id,
 });
 
+const FIGURES = `route wouldRefuse statusAfter totalAfter subtotalAfter taxAfter taxDifference balanceAfter creditCreated
+  reason`;
+const saleAnswer = only(
+  `${FIGURES} delivered billed lineId productName uncited retryable orderBackToPending`,
+  { stock: only("productId pieces") },
+);
+/** W-3599: "What changes" of this one invoice. The customer's credit, credit limit and credit memos are not in it. */
+export const editPreview = only(
+  `${FIGURES} orderId periodKey stockOwner statusBefore totalBefore taxBefore paid excess`,
+  {
+    refusal: only("reason"),
+    resyncs: only("commission ledger"),
+    stockEffect: only("productId description qtyBefore qtyAfter change applied"),
+    reductionLines: only("sourceLineId productId description qty boxes pieces unitsPerBox"),
+    saleEdit: only("", {
+      shippedCuts: only("orderItemId description delivered qtyBefore qtyAfter countFromInvoice"),
+      byAnswer: only("", { KEPT: saleAnswer, CAME_BACK: saleAnswer }),
+    }),
+  },
+);
+
 /** What a page reads of a refusal: the words, and which sale, invoice or order was saved before it (ids and numbers). */
 const refusal = only("statusCode error code message orderId invoiceId missing", {
   saved: only("orderId orderNumber status"),
   recorded: only("orderId orderNumber"),
   invoices: only("id number"),
 });
+/** Of a refused edit also its reason and this invoice's own figures, never a sentence that may hold an amount. */
+const editRefusal = only(
+  `reason draft storedTotal newTotal difference storedTax newTax cause paid excess periodKey lineId productName
+  delivered billed`,
+);
+/** Refusals of the gate itself and an old copy keep their words. */
+const KEEPS_WORDS: unknown[] = [
+  API_ERROR_CODES.INVOICE_STALE,
+  API_ERROR_CODES.ACCESS_NOT_INCLUDED,
+  API_ERROR_CODES.ACCESS_FIELD_NOT_INCLUDED,
+];
 export const fieldNotIncluded = () =>
   new ForbiddenException({
     statusCode: 403,
@@ -126,12 +172,18 @@ export function plainError(
   err: unknown,
   action: CreditRefusedAction,
   access: AccessLimit,
+  /** W-3599: a save by the switch, of an invoice that isn't this person's own draft. */
+  bySwitch = false,
 ): unknown {
   const body = err instanceof HttpException ? err.getResponse() : null;
   if (!isRow(body)) return err;
   // A 403 that names no reason comes from a rule on staff rights: with the code his page switches at once.
   if (err instanceof ForbiddenException && !body.code) return fieldNotIncluded();
   const kept = refusal(body);
+  if (bySwitch && !KEEPS_WORDS.includes(body.code))
+    Object.assign(kept, editRefusal(body), {
+      message: "This change can't be saved. Ask your admin.",
+    });
   if (body.code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED)
     Object.assign(kept, buildCreditRefusal({ action, limit: 0, exposure: 0 }, false).getResponse());
   if (

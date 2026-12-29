@@ -340,7 +340,7 @@ export class UsersService {
         ...(includePermissions && {
           access:
             (u.role === UserRole.OPERATOR && accessOf({ deniedCapabilities })) || "EVERYTHING",
-          mayChangePrices: hasPrices({ grantedCapabilities }), // W-3599: the switch on it
+          mayChangePrices: u.role === UserRole.OPERATOR && hasPrices({ grantedCapabilities }), // W-3599: the switch on it
         }),
       })),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },

@@ -16,6 +16,8 @@ export interface Asked {
   user: JwtPayload;
   params: Record<string, string>;
   draft: OwnDraft | null;
+  /** W-3599: the admin's switch "Can change any invoice". */
+  mayEdit: boolean;
 }
 type Rule = (value: any, asked: Asked) => boolean | Promise<boolean>;
 export interface OpenRule {
@@ -132,7 +134,8 @@ const onOwnPayment: Rule = async (_body, { prisma, user, params }) =>
   }));
 
 /** The web form sends the whole invoice: a figure that isn't his passes when it is empty or still the stored one. */
-const draftEdit: Rule = (body, { draft }) => {
+const draftEdit: Rule = (body, { draft, mayEdit }) => {
+  if (mayEdit) return true; // the save judges it as it judges the admin's
   if (!draft) return false;
   const kept = (stored: unknown) => (v: unknown) => empty(v) || Number(v) === Number(stored);
   const day = draft.issueDate.toISOString().slice(0, 10);
@@ -183,6 +186,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   "InvoicesController.findAll": { query: INVOICE_LIST, answer: answers.invoicePage },
   "InvoicesController.findOne": { ownDraft: true, answer: answers.invoiceDetail },
   "InvoicesController.update": { ownDraft: true, body: draftEdit, answer: answers.invoice },
+  "InvoicesController.editPreview": { body: (_, who) => who.mayEdit, answer: answers.editPreview },
   "InvoicesController.getPdf": { query: any("refresh variant") },
   "InvoicesController.send": { body: takes(any("expectedUpdatedAt")), answer: answers.invoice },
   "InvoicesController.sendEmail": { body: toItsCustomer, answer: answers.sentEmail },

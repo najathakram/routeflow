@@ -65,6 +65,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
         tenantSlug: slug,
       } as JwtPayload;
     };
+    const admin = await person("admin", "TENANT_ADMIN");
     const [me, colleague, buyer] = [
       await person("me", "OPERATOR"),
       await person("other", "OPERATOR"),
@@ -123,6 +124,10 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
         return h.invoicesService.update(id, body, u);
       });
     };
+    const preview = (id: string, body: any, user = me) =>
+      run(user, "InvoicesController.editPreview", { body, params: { id } }, (u) =>
+        h.invoicesService.previewEdit(id, body, u),
+      );
     const draft = async (user = me, extra: object = {}) => {
       const key = randomUUID();
       const body = sale(5, { asDraft: true, deliveredNow: false, send: false, ...extra });
@@ -138,7 +143,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     ];
     const stored = (id: string) =>
       prisma.invoice.findUniqueOrThrow({ where: { id }, include: { items: true } });
-    return { tenantId, me, colleague, customer, product, sale, run, sell, finish, pay, payMore, read, edit, draft, counts, stored }; // prettier-ignore
+    return { tenantId, me, colleague, admin, preview, customer, product, sale, run, sell, finish, pay, payMore, read, edit, draft, counts, stored }; // prettier-ignore
   }
   const code = (p: Promise<unknown>) =>
     p.then(
@@ -423,6 +428,159 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     const grantedCapabilities = ["EDIT_LINE_PRICE"];
     await h.prisma.user.update({ where: { id }, data: { grantedCapabilities } });
     await h.tenantCtx.run(t.tenantId, () => t.finish(mine.key));
-    expect(await save(8)).toEqual([NOT_HIS, 50]);
+    expect(await save(8)).toEqual(["saved", 40]);
+  }, 120_000);
+
+  // W-3599 PR 2: every job is done twice, by the person with the switch and by an admin on a twin business; the rows match.
+  const line = (l: any, change: object = {}) => ({
+    id: l.id, productId: l.productId, description: l.description, taxRate: Number(l.taxRate),
+    qty: Number(l.qty), unitPrice: Number(l.unitPrice), ...change,
+  }); // prettier-ignore
+  type World = Awaited<ReturnType<typeof world>>;
+  const rows = async (t: World, id: string) => {
+    const where = { tenantId: t.tenantId };
+    const n = (v: unknown) => (v == null ? null : Number(v));
+    const inv = await t.stored(id);
+    const orders = await h.prisma.order.findMany({ where });
+    const payments = await h.prisma.invoicePayment.findMany({
+      where,
+      orderBy: { createdAt: "asc" },
+    });
+    const advances = await h.prisma.advancePayment.findMany({ where });
+    const product = await h.prisma.product.findUniqueOrThrow({ where: { id: t.product.id } });
+    return {
+      invoice: [inv.status, n(inv.total), n(inv.discount), inv.notes, inv.dueDate && +inv.dueDate, +inv.issueDate],
+      lines: inv.items.map((l) => [n(l.qty), n(l.unitPrice), n(l.originalPrice), n(l.subtotal)]).sort(),
+      orders: orders.map((o) => [o.status, n(o.total)]),
+      payments: payments.map((x) => [n(x.amount), x.status, x.method]),
+      advances: advances.map((a) => n(a.amount)),
+      stock: n(product.currentStock),
+      moves: await h.prisma.stockMovement.count({ where }),
+      commissions: await h.prisma.commissionAccrual.count({ where }),
+      history: await h.prisma.auditLog.count({ where: { ...where, action: "invoice.revised" } }),
+    }; // prettier-ignore
+  };
+  /** The job on both businesses; what the person got, after checking the admin's twin has the same rows. */
+  const asTwins = async (
+    access: string,
+    job: (t: World, who: JwtPayload) => Promise<{ id: string; codes: string[] }>,
+  ) => {
+    const [t, twin] = [await world(access, true), await world(access, true)];
+    const mine = await job(t, t.me);
+    const admins = await job(twin, twin.admin);
+    expect(mine.codes).toEqual(admins.codes);
+    const got = await rows(t, mine.id);
+    expect(got).toEqual(await rows(twin, admins.id));
+    return { codes: mine.codes, ...got };
+  };
+
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])(
+    "R1 a finished invoice takes 3 pieces at 10.00, a new line and a note, twice (%s)",
+    async (access) => {
+      const got = await asTwins(access, async (t, who) => {
+        const { id } = await t.sell(t.sale(5));
+        const change = async () => {
+          const items = (await t.stored(id)).items.sort((a, b) => Number(a.unitPrice) - Number(b.unitPrice)); // prettier-ignore
+          const [first, second] = items.map((l) => line(l));
+          const extra = second ?? { productId: t.product.id, description: "A", qty: 1, unitPrice: 20, taxRate: 0 }; // prettier-ignore
+          const [shipped] = items;
+          return {
+            notes: "Leave at the door",
+            items: [{ ...first, qty: 3, unitPrice: 10 }, extra],
+            shippedLines: second ? undefined : [{ orderItemId: shipped!.orderItemId, answer: "KEPT" }],
+          }; // prettier-ignore
+        };
+        return { id, codes: [await code(t.edit(id, await change(), who)), await code(t.edit(id, await change(), who))] }; // prettier-ignore
+      });
+      expect([got.codes, got.invoice[1], got.invoice[3], got.history]).toEqual([["saved", "saved"], 50, "Leave at the door", 1]); // prettier-ignore
+    },
+    180_000,
+  );
+
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])(
+    "R2 paid 100.00, the price goes to 16.00, then to 24.00 (%s)",
+    async (access) => {
+      const seen: unknown[] = [];
+      const got = await asTwins(access, async (t, who) => {
+        const { id } = await t.sell(t.sale(5));
+        await h.tenantCtx.run(t.tenantId, () =>
+          h.invoicesService.recordPayment(id, { amount: 100, method: "CASH" } as never, { by: recorderOf(t.admin, "STAFF") } as never),
+        ); // prettier-ignore
+        const at = async (unitPrice: number) =>
+          t.edit(id, { items: (await t.stored(id)).items.map((l) => line(l, { unitPrice })) }, who);
+        const saved = await at(16);
+        const now = await rows(t, id);
+        seen.push([now.invoice[0], now.invoice[1], now.advances]);
+        if (who === t.me) for (const key of ["invoicesRestated", "notice"]) expect(saved).not.toHaveProperty(key);
+        return { id, codes: [await code(at(24))] };
+      }); // prettier-ignore
+      expect(seen).toEqual([["PAID", 80, [20]], ["PAID", 80, [20]]]); // prettier-ignore
+      expect([got.codes, got.invoice[1]]).toEqual([["saved"], 120]);
+    },
+    180_000,
+  );
+
+  it.each([["KEPT", 95], ["CAME_BACK", 97]] as const)("R3 delivered goods cut from 5 to 3: %s", async (answer, stock) => {
+    const got = await asTwins(INVOICES_ONLY, async (t, who) => {
+      const { id } = await t.sell(t.sale(5));
+      const [l] = (await t.stored(id)).items;
+      const cut = { items: [line(l, { qty: 3 })], shippedLines: [{ orderItemId: l!.orderItemId, answer }] };
+      const shown = await t.preview(id, { items: cut.items }, who);
+      expect(shown.saleEdit.byAnswer[answer]).toMatchObject({ route: "in_place", totalAfter: 60 });
+      return { id, codes: [await code(t.edit(id, cut, who))] };
+    });
+    expect([got.codes, got.invoice[1], got.stock]).toEqual([["saved"], 60, stock]);
+  }, 180_000); // prettier-ignore
+
+  it("R4 dates, terms, discount and a charge, one by one: the admin's twin decides", async () => {
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const got = await asTwins(INVOICES_ONLY, async (t, who) => {
+      const { id } = await t.sell(t.sale(5));
+      const kept = async () => (await t.stored(id)).items.map((l) => line(l));
+      const codes: string[] = [];
+      for (const change of [
+        { issueDate: day(-1) }, { dueDate: day(9) }, { terms: "Net 9" }, { discount: 5 },
+        { items: [...(await kept()), { description: "Service", qty: 1, unitPrice: 9, taxRate: 0 }] },
+      ])
+        codes.push(await code(t.edit(id, { items: await kept(), ...change }, who))); // eslint-disable-line no-await-in-loop
+      return { id, codes };
+    });
+    expect([got.codes[0], got.codes[1], got.codes[2], got.codes[4], got.invoice[1]]).toEqual(["saved", "saved", "saved", "saved", 109]);
+  }, 180_000); // prettier-ignore
+
+  it("R5 switch off, void, written off, another business, an old copy: refused, nothing written", async () => {
+    const t = await world(INVOICES_ONLY, true);
+    const { id } = await t.sell(t.sale(5));
+    const items = (await t.stored(id)).items.map((l) => line(l, { unitPrice: 10 }));
+    const before = await rows(t, id);
+    // R7: the button and the save agree
+    expect([(await t.read(id)).editAction, (await t.read(id, t.colleague)).editAction]).toEqual(["EDIT", null]); // prettier-ignore
+    expect(await code(t.edit(id, { items }, t.colleague))).toBe(NOT_HIS);
+    expect(await code(t.preview(id, { items }, t.colleague))).toBe(NOT_HIS);
+    const old = { items, expectedUpdatedAt: new Date(0).toISOString() };
+    const stale = t.run(t.me, "InvoicesController.update", { body: old, params: { id } }, (u) =>
+      h.invoicesService.update(id, old as never, u),
+    );
+    expect(await code(stale)).toBe("INVOICE_STALE");
+    const other = await world(INVOICES_ONLY, true);
+    expect(await code(other.edit(id, { items }))).toBe("404");
+    expect(await rows(t, id)).toEqual(before);
+    for (const status of ["VOID", "WRITTEN_OFF"] as const) {
+      await h.prisma.invoice.update({ where: { id }, data: { status } }); // eslint-disable-line no-await-in-loop
+      expect((await t.read(id)).editAction ?? null).toBeNull(); // eslint-disable-line no-await-in-loop
+      expect(await code(t.edit(id, { items }))).toBe("INVOICE_EDIT_REFUSED"); // eslint-disable-line no-await-in-loop
+      expect(Number((await t.stored(id)).total)).toBe(100); // eslint-disable-line no-await-in-loop
+    }
+  }, 180_000);
+
+  it("R6 a colleague's draft: price to 10.00, with the switch only", async () => {
+    const t = await world(INVOICES_ONLY, true);
+    const [theirs, mine] = [await t.draft(t.colleague), await t.draft()];
+    const at = async (id: string) => ({ items: (await t.stored(id)).items.map((l) => line(l, { unitPrice: 10 })) }); // prettier-ignore
+    expect(await code(t.edit(mine.id, await at(mine.id), t.colleague))).toBe(NOT_HIS);
+    expect((await t.read(theirs.id)).editableByMe).toBe(true);
+    expect(await code(t.edit(theirs.id, await at(theirs.id)))).toBe("saved");
+    expect(Number((await t.stored(theirs.id)).total)).toBe(50);
+    expect(Number((await t.stored(mine.id)).total)).toBe(100);
   }, 120_000);
 });
