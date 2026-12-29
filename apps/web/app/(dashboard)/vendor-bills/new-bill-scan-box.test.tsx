@@ -203,6 +203,7 @@ describe("the first focus of the window", () => {
 
   it("is the scan box, so a scan before any click counts", async () => {
     await open();
+    expect(screen.getByLabelText("Scan barcode or enter SKU then Enter…")).toHaveFocus();
     expect(box()).toHaveFocus();
     scan(document.activeElement as HTMLInputElement, "BAG-01");
     await answer();
@@ -281,13 +282,13 @@ describe("Create with a lookup out", () => {
       await giveUp();
       expect(sent()).toEqual(COLA_ONLY);
       expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
-      expect(screen.getByText("No answer for BAG-01.")).toBeInTheDocument();
+      expect(screen.getByText("BAG-01 was not added in time.")).toBeInTheDocument();
     });
 
     it("the codes scanned after it are on the bill", async () => {
       await giveUp("CRATE-PC", "COLA-CASE");
       expect(sent()).toEqual(["cola 2 x 41.25 pack 5", "crate 1 x 0.5"]);
-      expect(screen.getByText("No answer for BAG-01.")).toBeInTheDocument();
+      expect(screen.getByText("BAG-01 was not added in time.")).toBeInTheDocument();
     });
 
     it("answered after the bill is saved: not on it, nor on the next", async () => {
@@ -307,7 +308,7 @@ describe("Create with a lookup out", () => {
       expect(mockCreateBill).toHaveBeenCalledTimes(1);
       expect(sent()).toEqual(COLA_ONLY);
       act(() => done());
-      expect(screen.getByText("No answer for BAG-01.")).toBeInTheDocument();
+      expect(screen.getByText("BAG-01 was not added in time.")).toBeInTheDocument();
       await formGone();
       await openForm();
       expect(shown()).toEqual([" | 1 |  | "]);
@@ -344,17 +345,21 @@ describe("the scan box", () => {
   const offer = () => screen.queryByRole("group", { name: "Did you mean" });
 
   it.each([
-    ["count", "vb-qty-0", "5", " | 5 |  | "],
-    ["cost", "vb-cost-0", "9", " | 1 |  | 9"],
-    ["count, emptied again", "vb-qty-0", "", null],
-  ])("the only line has a typed %s and no product", async (_n, id, value, line) => {
-    await open();
-    fireEvent.change(document.getElementById(id)!, { target: { value } });
-    scan(box(), "BAG-01");
-    await answer();
-    const bag = "Acme Bag | 1 |  | 2.5000";
-    expect(shown()).toEqual(line ? [line, bag] : [bag]);
-  });
+    ["count", "vb-qty-0", "5"],
+    ["cost", "vb-cost-0", "9"],
+    ["count, emptied again", "vb-qty-0", ""],
+  ])(
+    "a typed %s in the only empty line: the scan takes the line, Create goes",
+    async (_n, id, value) => {
+      await open();
+      fireEvent.change(document.getElementById(id)!, { target: { value } });
+      scan(box(), "BAG-01");
+      await answer();
+      expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
+      create();
+      expect(sent()).toEqual(["bag 1 x 2.5"]);
+    },
+  );
 
   it("a near match stays when a later code is found", async () => {
     near = { "NEAR-1": [BAG] };

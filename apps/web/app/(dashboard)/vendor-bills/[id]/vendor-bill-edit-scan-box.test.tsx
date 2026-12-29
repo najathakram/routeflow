@@ -340,7 +340,7 @@ describe("Save with a lookup out", () => {
       jest.useRealTimers();
     }
     expect(mockPatch).not.toHaveBeenCalled();
-    expect(screen.getByText("No answer for CASE.")).toBeInTheDocument();
+    expect(screen.getByText("CASE was not added in time.")).toBeInTheDocument();
     expect(screen.getAllByText(/The bill isn't saved yet/).length).toBeGreaterThan(0);
     await answer(); // too late: it was said to be left out
     expect(await saved()).toEqual([COLA_1]);
@@ -517,7 +517,7 @@ describe("a scanner that sends no end key", () => {
     await wait(6_000);
     expect(mockPatch).toHaveBeenCalledTimes(1);
     expect(lines()).toEqual([COLA_1]);
-    expect(screen.getByText(`No answer for ${B}.`)).toBeInTheDocument();
+    expect(screen.getByText(`${B} was not added in time.`)).toBeInTheDocument();
   });
 
   it("an unknown code with Enter beside it still takes Save back", async () => {

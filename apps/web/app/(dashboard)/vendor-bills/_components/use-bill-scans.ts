@@ -79,7 +79,7 @@ export function useBillScans(holds: boolean) {
     add: (product: P) => string | void,
     quiet?: boolean,
   ) {
-    const scan: Scan = { title: `No answer for ${code.trim()}.`, quiet };
+    const scan: Scan = { title: `${code.trim()} was not added in time.`, quiet };
     const before = turn.current;
     const late = new Promise((end) => setTimeout(end, SCAN_LOOKUP_TIMEOUT_MS));
     turn.current = Promise.race([Promise.all([find, before]), late]);
