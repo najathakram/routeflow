@@ -84,6 +84,9 @@ const find = async () => {
   start();
   await userEvent.click(await screen.findByRole("button", { name: "Find product lines" }));
 };
+/** Ticks every line without a note. */
+const tickAll = async () =>
+  userEvent.click(await screen.findByRole("button", { name: "Tick all" }));
 /** "Added" starts closed: its boxes show once it is opened. */
 const openAdded = async (text: string) => {
   const summary = await screen.findByText(text);
@@ -98,19 +101,76 @@ describe("ProductLinesPicker (W-2719)", () => {
     const ask = await screen.findByRole("button", { name: "Find product lines" });
     expect(catalogReads()).toHaveLength(0);
     await userEvent.click(ask);
-    expect(await screen.findByRole("checkbox", { name: `${KIT} 3 products` })).toBeChecked();
+    expect(await screen.findByRole("checkbox", { name: `${KIT} 3 products` })).toBeVisible();
     expect(catalogReads()).toHaveLength(1);
     expect(catalogReads()[0][1]).toEqual({ params: { isActive: true, limit: 0 } });
     expect(
       screen.getByText(
-        "Check the names under each line, then add the lines. RouteFlow adds up the products in each line.",
+        "RouteFlow suggests lines by the names of your products. You choose the ones to add up.",
       ),
     ).toBeVisible();
     const inView = list("Grape 5-CT · Lime 5-CT · Mango 5-CT");
     expect(inView.closest("details")).toBeNull();
     expect(list("Musk · Oud · Rose").closest("details")).toBeNull();
-    const add = button("Add 1 product line");
+    const add = button("Add 0 product lines");
     expect(inView.compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("no line comes ticked; Tick all ticks exactly the lines without a note", async () => {
+    mockProducts = [...KITS, ...SCENTS, ...CUPS];
+    await find();
+    const kit = await screen.findByRole("checkbox", { name: `${KIT} 3 products` });
+    const [cup, scent] = [box("Acme Cup 5oz 3 products"), box(/^Acme Scent/)];
+    for (const line of [kit, cup, scent]) expect(line).not.toBeChecked();
+    expect(button("Add 0 product lines")).toHaveAttribute("aria-disabled", "true");
+    const all = button("Tick all");
+    expect(all).toHaveAccessibleDescription(
+      "Read the names under each line first: each ticked line becomes one total. Lines with a note are ticked by hand.",
+    );
+    expect(all.compareDocumentPosition(scent)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    all.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(kit).toBeChecked();
+    expect(cup).toBeChecked();
+    expect(scent).not.toBeChecked();
+    expect(button("Add 2 product lines")).toBeVisible();
+    expect(button("Untick all")).toHaveFocus();
+    await userEvent.click(cup);
+    await userEvent.click(scent);
+    await userEvent.click(button("Tick all"));
+    expect(cup).toBeChecked();
+    expect(scent).toBeChecked(); // ticked by hand, kept
+    await userEvent.click(button("Untick all"));
+    for (const line of [kit, cup, scent]) expect(line).not.toBeChecked();
+  });
+
+  it("Tick all is not there when every line has a note, and waits while a save runs", async () => {
+    mockProducts = SCENTS;
+    await find();
+    await screen.findByRole("checkbox", { name: /^Acme Scent/ });
+    expect(screen.queryByRole("button", { name: "Tick all" })).toBeNull();
+    mockProducts = [...SCENTS, ...KITS];
+    await userEvent.click(button("Find product lines"));
+    await userEvent.click(await screen.findByRole("checkbox", { name: /^Acme Scent/ }));
+    let answer!: () => void;
+    mockHold = new Promise((yes) => (answer = yes));
+    await userEvent.click(button("Add 1 product line"));
+    await waitFor(() => expect(button("Tick all")).toHaveAttribute("aria-disabled", "true"));
+    await userEvent.click(button("Tick all"));
+    expect(box(`${KIT} 3 products`)).not.toBeChecked();
+    await act(async () => answer());
+    await screen.findByText("1 product line added");
+    await tickAll(); // the rest can still be ticked at once
+    expect(button("Add 1 product line")).toBeVisible();
+  });
+
+  it("a ticked line that gets another product is a new offer, without the tick", async () => {
+    await find();
+    await tickAll();
+    expect(box(`${KIT} 3 products`)).toBeChecked();
+    mockProducts = [...KITS, product("Acme Kit 30K Plum 5-CT")];
+    await userEvent.click(button("Find product lines"));
+    expect(await screen.findByRole("checkbox", { name: `${KIT} 4 products` })).not.toBeChecked();
   });
 
   it("every product of a big line is in view, none behind a count", async () => {
@@ -138,7 +198,7 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(list("Kiwi Grande · Lime · Mint")).toBeVisible();
     const sure = box("Acme Kit 30K 5CT 3 products");
     expect(check.compareDocumentPosition(sure)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(button("Add 1 product line")).toBeVisible();
+    expect(sure).not.toBeChecked();
   });
 
   it("a flavor right after the number: says what to check, not every name", async () => {
@@ -171,7 +231,8 @@ describe("ProductLinesPicker (W-2719)", () => {
     mockProducts = [...KITS, ...reduced, ...jars];
     await find();
     await screen.findByRole("checkbox", { name: `${KIT} 3 products` });
-    expect(screen.queryByRole("textbox")).toBeNull(); // only for a line a person ticks
+    expect(screen.queryByRole("textbox")).toBeNull(); // only for a ticked line
+    await tickAll();
     await userEvent.click(box(/^Nimbus 5000 NICOTINE/));
     await userEvent.click(box(/^Bean 40 JAR/));
     const field = screen.getByRole("textbox", { name: "Name for Nimbus 5000 NICOTINE" });
@@ -200,6 +261,7 @@ describe("ProductLinesPicker (W-2719)", () => {
     expect(await screen.findAllByRole("checkbox", { name: "Mine 1 new product" })).toHaveLength(2);
     expect(error).not.toHaveBeenCalled(); // two rows with one key
     error.mockRestore();
+    await tickAll();
     await userEvent.click(button("Add 1 product line"));
     expect(mockLines).toEqual(
       [saved("Mine", ...names([...KITS, ...CUPS]))].map((l) => ({
@@ -225,6 +287,7 @@ describe("ProductLinesPicker (W-2719)", () => {
         mockProducts = [...NORMAL, ...REDUCED];
         await find();
         await userEvent.click(await screen.findByRole("checkbox", { name: /5000 NICOTINE/ }));
+        await tickAll();
         expect(sentence()).toBeUndefined();
         await userEvent.type(field("Nimbus 5000 NICOTINE"), typed);
         expect(sentence()).toMatch(/: nimbus +5000\.$/i);
@@ -309,6 +372,7 @@ describe("ProductLinesPicker (W-2719)", () => {
   it("adds each line with the whole names of its products, and keeps the keyboard on the card", async () => {
     await find();
     await userEvent.click(await screen.findByRole("checkbox", { name: /Acme Scent/ }));
+    await tickAll();
     await userEvent.click(button("Add 2 product lines"));
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", {
       productLinesOn: [saved(KIT, ...names(KITS)), saved("Acme Scent", ...names(SCENTS))],
@@ -327,7 +391,6 @@ describe("ProductLinesPicker (W-2719)", () => {
     mockSaveFails = true;
     await find();
     await userEvent.click(await screen.findByRole("checkbox", { name: /Acme Scent/ }));
-    await userEvent.click(box(/Acme Kit 30K/));
     await userEvent.click(button("Add 1 product line"));
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
@@ -343,25 +406,27 @@ describe("ProductLinesPicker (W-2719)", () => {
 
   it("nothing ticked saves nothing", async () => {
     await find();
-    await userEvent.click(await screen.findByRole("checkbox", { name: /Acme Kit 30K/ }));
+    await screen.findByRole("checkbox", { name: /Acme Kit 30K/ });
     await userEvent.click(button("Add 0 product lines"));
     expect(button("Add 0 product lines")).toHaveAttribute("aria-disabled", "true");
     expect(mockPatch).not.toHaveBeenCalled();
   });
 
-  it("once a line is saved, only a new product of it comes ticked, never a line left out", async () => {
+  it("once a line is saved, a new product of it comes without a tick, like any other line", async () => {
     mockLines = [saved("My kits", ...names(KITS.slice(0, 2)))];
     mockProducts = [...KITS, ...CUPS];
     await find();
-    expect(await screen.findByRole("checkbox", { name: "My kits 1 new product" })).toBeChecked();
+    const fresh = await screen.findByRole("checkbox", { name: "My kits 1 new product" });
+    expect(fresh).not.toBeChecked();
     expect(list("Grape 5-CT")).toBeVisible();
-    expect(box("Acme Cup 5oz 3 products. Not added yet.")).not.toBeChecked();
+    expect(box("Acme Cup 5oz 3 products")).not.toBeChecked();
+    await userEvent.click(fresh);
     await userEvent.click(button("Add 1 product line"));
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", {
       productLinesOn: [saved("My kits", "Acme Kit 30K Grape 5-CT")],
     });
     await waitFor(() => expect(undo()).toBeVisible());
-    expect(box("Acme Cup 5oz 3 products. Not added yet.")).not.toBeChecked();
+    expect(box("Acme Cup 5oz 3 products")).not.toBeChecked();
   });
 
   it("clearing an added line takes off its products, focus kept while it saves", async () => {
@@ -411,11 +476,12 @@ describe("ProductLinesPicker (W-2719)", () => {
 
   it("a line that was taken off comes back without its tick", async () => {
     await find();
-    await userEvent.click(await screen.findByRole("button", { name: "Add 1 product line" }));
+    await tickAll();
+    await userEvent.click(button("Add 1 product line"));
     await openAdded("1 product line added");
     await userEvent.click(box(/Acme Kit 30K/));
     await waitFor(() => expect(screen.queryByText("1 product line added")).toBeNull());
-    expect(box(`${KIT} 3 products. Not added yet.`)).not.toBeChecked();
+    expect(box(`${KIT} 3 products`)).not.toBeChecked();
     expect(button("Add 0 product lines")).toBeInTheDocument();
   });
 
@@ -444,7 +510,8 @@ describe("ProductLinesPicker (W-2719)", () => {
   it("a line cleared by hand after the press no longer counts for Undo", async () => {
     mockProducts = [...KITS, ...CUPS];
     await find();
-    await userEvent.click(await screen.findByRole("button", { name: "Add 2 product lines" }));
+    await tickAll();
+    await userEvent.click(button("Add 2 product lines"));
     await openAdded("2 product lines added");
     await userEvent.click(box(/Acme Cup/));
     await userEvent.click(
@@ -485,7 +552,8 @@ describe("ProductLinesPicker (W-2719)", () => {
   it("a second add that fails keeps the Undo of the first", async () => {
     mockProducts = [...KITS, ...SCENTS];
     await find();
-    await userEvent.click(await screen.findByRole("button", { name: "Add 1 product line" }));
+    await tickAll();
+    await userEvent.click(button("Add 1 product line"));
     await waitFor(() => expect(undo()).toBeVisible());
     mockSaveFails = true;
     await userEvent.click(box(/Acme Scent/));
@@ -526,6 +594,6 @@ describe("ProductLinesPicker (W-2719)", () => {
     mockReadFails = false;
     mockProducts = KITS;
     await userEvent.click(button("Find product lines"));
-    expect(await screen.findByRole("checkbox", { name: /Acme Kit 30K/ })).toBeChecked();
+    expect(await screen.findByRole("checkbox", { name: /Acme Kit 30K/ })).toBeVisible();
   });
 });

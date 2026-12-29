@@ -179,7 +179,7 @@ function mostUsed<T>(values: T[]): T {
   return [...counts].sort((a, b) => b[1] - a[1])[0][0];
 }
 
-/** Why a line comes without its tick; `odd`: the flavors that differ from most of the line. */
+/** What to check before a line is ticked; `odd`: the flavors that differ from most of the line. */
 export interface ProductLineDoubt {
   why: "price" | "pack" | "word" | "words" | "turn" | "size" | "brand" | "two";
   odd: string[];

@@ -60,10 +60,10 @@ export function ProductLinesPicker({
 }) {
   const [asked, setAsked] = React.useState(false);
   const catalog = useCatalogWhenOpen(asked, { isActive: true });
-  const [ticks, setTicks] = React.useState<Record<string, boolean | undefined>>({});
-  /** Names typed by a person. Like the ticks, by the first product of a row: two rows can have one name. */
+  /** The ticked lines, by `id`. RouteFlow ticks none by itself. */
+  const [ticks, setTicks] = React.useState<string[]>([]);
+  /** Names typed by a person, by `id`. */
   const [typed, setTyped] = React.useState<Record<string, string>>({});
-  const [cleared, setCleared] = React.useState(false);
   const heading = React.useRef<HTMLHeadingElement>(null);
   const added = React.useRef<HTMLDetailsElement>(null);
   /** The row that was cleared under "Added", or -1 for a button. */
@@ -75,18 +75,17 @@ export function ProductLinesPicker({
     () => findProductLines<FamilyProduct>(products ?? [], picked),
     [products, picked],
   );
-  // once something is saved or taken off, a line that was left out never comes back ticked
-  const isFirst = !picked.length && !cleared;
   const lines = found.map((line) => {
-    const why = line.doubts.map(reasonOf);
-    if (!why.length && !line.known && !isFirst) why.push("Not added yet");
-    const id = line.products[0].name;
+    // a tick is for these products: with another one in it, the line is a new offer
+    const id = JSON.stringify([line.name, ...line.products.map((p) => p.name)]);
     // a new product of a saved line goes there, whatever was typed before
     const name = (!line.known && typed[id]?.trim()) || line.name;
-    return { ...line, id, why, on: ticks[id] ?? !why.length, final: name };
+    return { ...line, id, why: line.doubts.map(reasonOf), on: ticks.includes(id), final: name };
   });
   const chosen = lines.filter((line) => line.on);
   const unsure = lines.filter((line) => line.doubts.length);
+  const plain = lines.filter((line) => !line.doubts.length);
+  const isAllOn = plain.every((line) => line.on);
   const named = chosen.map((l) => ({ name: l.final, products: l.products.map((p) => p.name) }));
   const add = parseProductLines(changeProductLines(null, named, []));
   /** Names that put two lines in one total. New products of a saved line belong there. */
@@ -120,11 +119,12 @@ export function ProductLinesPicker({
   const offer = ({ id, name, known, products: inLine, why, on }: (typeof lines)[number]) => {
     const count = countOf(inLine.length, known ? "new product" : "product");
     const note = [count, ...why].join(". ") + (why.length ? "." : "");
+    const tick = (now: boolean) => setTicks(now ? [...ticks, id] : ticks.filter((t) => t !== id));
     return (
       <div key={id}>
-        {box(name, on, (tick) => setTicks({ ...ticks, [id]: tick }), note)}
+        {box(name, on, tick, note)}
         <Names of={inLine.map((p) => p.text)} />
-        {on && !known && why.length > 0 && (
+        {on && !known && (
           <div className="ml-7 pb-3">
             <Input
               label={`Name for ${name}`}
@@ -145,8 +145,7 @@ export function ProductLinesPicker({
         Product lines
       </h4>
       <p className="mb-3 text-xs text-navy/70">
-        Check the names under each line, then add the lines. RouteFlow adds up the products in each
-        line.
+        RouteFlow suggests lines by the names of your products. You choose the ones to add up.
       </p>
       <Button
         variant="secondary"
@@ -163,13 +162,33 @@ export function ProductLinesPicker({
             ? "Couldn't read your products."
             : products && !lines.length && "No new product lines found."}
       </p>
+      {plain.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="aria-disabled:opacity-50"
+            aria-disabled={!!saving}
+            aria-describedby="tick-all-note"
+            onClick={() =>
+              !saving && setTicks(isAllOn ? [] : [...ticks, ...plain.map((line) => line.id)])
+            }
+          >
+            {isAllOn ? "Untick all" : "Tick all"}
+          </Button>
+          <p id="tick-all-note" className="min-w-0 flex-1 basis-60 text-xs text-navy/70">
+            Read the names under each line first: each ticked line becomes one total. Lines with a
+            note are ticked by hand.
+          </p>
+        </div>
+      )}
       {unsure.length > 0 && (
         <fieldset className="my-3 border-b border-surface-border pb-2">
           <legend className="text-sm font-medium text-navy">Check these first</legend>
           {unsure.map(offer)}
         </fieldset>
       )}
-      {lines.filter((line) => !line.doubts.length).map(offer)}
+      {plain.map(offer)}
       <p aria-live="polite" className="mt-3 break-words text-sm text-navy empty:mt-0">
         {joined.length > 0 &&
           `These lines have the same name and become one total: ${joined.map((l) => l.name).join(", ")}.`}
@@ -183,8 +202,7 @@ export function ProductLinesPicker({
             if (saving || !chosen.length) return;
             change({ productLinesOn: add }, -1, () => {
               setTapped(add);
-              // a tick by hand is for these products, not for the next ones of the line
-              setTicks({ ...ticks, ...Object.fromEntries(chosen.map((l) => [l.id, undefined])) });
+              setTicks([]);
               setTyped({});
             });
           }}
@@ -218,9 +236,6 @@ export function ProductLinesPicker({
                 name,
                 !saving?.productLinesOff?.includes(inLine[0]),
                 () => {
-                  setCleared(true);
-                  const rows = lines.filter((l) => l.known && l.name === name);
-                  setTicks({ ...ticks, ...Object.fromEntries(rows.map((l) => [l.id, undefined])) });
                   change({ productLinesOff: inLine }, row, undefined, {
                     title: `${name} taken off`,
                     change: { productLinesOn: [{ name, products: inLine }] },
