@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { buildCounterReceipt } from "@/lib/counter-receipt";
+import { buildCounterReceipt, receiptModelFromOrder } from "@/lib/counter-receipt";
 import { CounterReceiptView } from "./CounterReceiptView";
 
 const model = (
@@ -50,6 +50,39 @@ describe("CounterReceiptView: Total by product (W-2719)", () => {
     expect(units).not.toHaveClass("whitespace-nowrap");
     expect(units.textContent).toBe(
       "2\u00a0boxes · 12\u00a0display\u00a0cases · 12.5\u00a0kg · 5\u00a0pcs",
+    );
+  });
+
+  it("a reprint adds two flavors with no parent up by their names", () => {
+    const flavor = (name: string, qty: number) => ({
+      id: name,
+      productId: name,
+      product: { id: name, name, parentProductId: null, unit: "each", unitsPerBox: null },
+      qty,
+      unitPrice: 1,
+    });
+    const reprint = receiptModelFromOrder({
+      order: {
+        orderNumber: "ORD-1",
+        total: 25,
+        lineItems: [
+          flavor("ACME POD 30K 5-CT - MINT", 10),
+          flavor("ACME POD 30K 5-CT - MANGO", 15),
+        ],
+      },
+      sale: {
+        invoiceId: "i",
+        invoiceNumber: "INV-1",
+        paid: 25,
+        balanceDue: 0,
+        methods: [],
+        createdAt: "2026-10-07T15:00:00Z",
+      },
+      profile: { productTotalsPlaces: ["receipt"] },
+    });
+    render(<CounterReceiptView model={reprint} />);
+    expect(screen.getByTestId("receipt-product-totals")).toHaveTextContent(
+      "ACME POD 30K 5-CT25 pcs",
     );
   });
 

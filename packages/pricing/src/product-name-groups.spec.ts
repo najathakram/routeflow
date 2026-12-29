@@ -1,0 +1,262 @@
+import { summarizeLineCounts, type CountableLine } from "./line-counts";
+import { summarizeByProduct } from "./product-name-groups";
+import { productFamily, type FamilyProduct } from "./product-totals";
+
+type L = CountableLine & { p: FamilyProduct | null | undefined };
+const product = (name: string, parent?: { id: string; name: string }): FamilyProduct => ({
+  id: name,
+  name,
+  parentProductId: parent?.id ?? null,
+  parent: parent && { name: parent.name },
+});
+/** Loose pieces: line 1 has 1, line 2 has 2, and so on. */
+const lines = (...products: Array<string | L["p"]>): L[] =>
+  products.map((p, i) => ({
+    qty: i + 1,
+    unit: "each",
+    product: { unit: "each", unitsPerBox: null },
+    p: typeof p === "string" ? product(p) : p,
+  }));
+const rows = (...products: Array<string | L["p"]>) =>
+  summarizeByProduct(lines(...products), (l) => l.p).map((r) => [r.name, r.headline]);
+
+describe("summarizeByProduct (W-2719): flavors that are separate products", () => {
+  it("adds up what the name says before the dash, whatever its case, spaces and dash", () => {
+    expect(
+      rows("Acme Pod 30K 5-CT - Mint", "ACME POD 30k 5ct - Grape", "Acme  Pod 30K 5 CTS – Lime"),
+    ).toEqual([["Acme Pod 30K 5-CT", "6 pcs"]]);
+  });
+
+  it("keeps a product with one flavor on the invoice under its full name", () => {
+    const names = [
+      "ACME POD 30K 5-CT - MINT",
+      "ACME POD 30K 5-CT - MANGO",
+      "ACME BAR 15K 5CT - ICE",
+    ];
+    const sold = lines(...names).map((l, i) => ({ ...l, qty: [10, 15, 3][i] }));
+    expect(summarizeByProduct(sold, (l) => l.p).map((r) => [r.name, r.headline])).toEqual([
+      ["ACME POD 30K 5-CT", "25 pcs"],
+      ["ACME BAR 15K 5CT - ICE", "3 pcs"],
+    ]);
+  });
+
+  it("keeps models named before the dash apart, and groups one whose number is not a size", () => {
+    const models = ["ACME BAR PULSE 15K 5CT", "ACME BAR PULSE X 25K 5CT", "ACME BAR PULSE 2 5CT"];
+    const sold = ["MINT", "ICE"].flatMap((flavor) => models.map((m) => `${m} - ${flavor}`));
+    expect(rows(...sold)).toEqual([
+      ["ACME BAR PULSE 15K 5CT", "5 pcs"],
+      ["ACME BAR PULSE X 25K 5CT", "7 pcs"],
+      ["ACME BAR PULSE 2 5CT", "9 pcs"],
+    ]);
+  });
+
+  it("puts a size or a model the flavor holds in the row's name, so no two rows read the same", () => {
+    const juice = ["Mint 3mg", "Ice 3mg", "Mint 6mg", "Ice 6mg"].map(
+      (f) => `Acme Juice 60ML - ${f}`,
+    );
+    expect(rows(...juice)).toEqual([
+      ["Acme Juice 60ML 3MG", "3 pcs"],
+      ["Acme Juice 60ML 6MG", "7 pcs"],
+    ]);
+    const chain = ["Zinc 6''", "Brass 6''"].map((f) => `Acme Steel Chain G70 - ${f}`);
+    expect(rows(...chain)).toEqual([["Acme Steel Chain G70 6''", "3 pcs"]]);
+    const bars = ["Model Mint", "Model Ice", "Model X Mint", "Model X Ice"];
+    expect(rows(...bars.map((f) => `Acme Bar 25K 5CT - ${f}`))).toEqual([
+      ["Acme Bar 25K 5CT", "3 pcs"],
+      ["Acme Bar 25K 5CT X", "7 pcs"],
+    ]);
+  });
+
+  it("reads .5 as 0.5, leaves a UPC out, and cuts at the last dash", () => {
+    expect(rows("Acme Gummy .5MG 10CT - Mint", "Acme Gummy 0.5MG 10CT - Ice")).toEqual([
+      ["Acme Gummy .5MG 10CT", "3 pcs"],
+    ]);
+    const upc = ["Acme Bar 15K - Mint UPC:- 012345678905", "Acme Bar 15K - Lime 123456789012"];
+    expect(rows(...upc)).toEqual([["Acme Bar 15K", "3 pcs"]]);
+    expect(rows("Acme - Pod 30K - Mint", "Acme - Pod 30K - Lime")).toEqual([
+      ["Acme - Pod 30K", "3 pcs"],
+    ]);
+  });
+
+  it("counts the product without a flavor in the group of its name", () => {
+    const pod = "Acme Pod 30K 5CT";
+    const one = [["Acme Pod 30K 5CT", "6 pcs"]];
+    expect(rows(pod, `${pod} - Mint`, `${pod} - Ice`)).toEqual(one);
+    expect(rows(`${pod} - Mint`, `${pod} - Ice`, "ACME POD 30K 5-CT")).toEqual(one);
+  });
+
+  it.each([
+    ["quarts and gallons", ["Acme Motor Oil 5W30 - 1 qt", "Acme Motor Oil 5W30 - 1 gal"]],
+    ["inches and feet in letters", ["Acme Steel Chain G70 - 6 in", "Acme Steel Chain G70 - 6 ft"]],
+    ["mm and cm", ["Acme Hex Bolt M8 - 20 mm", "Acme Hex Bolt M8 - 20 cm"]],
+    ["kg and liter", ["Acme Dog Food 2X - 5 kg", "Acme Dog Food 2X - 5 liter"]],
+    ["inches typed as two marks", ["Acme Steel Chain 6'' - Zinc", "Acme Steel Chain 6' - Zinc"]],
+    ["marks after a space", ['Acme Steel Chain 6 " - Zinc', "Acme Steel Chain 6 ' - Zinc"]],
+    ["X + and X", ["Acme Bar X + 25K - Mint", "Acme Bar X 25K - Mint"]],
+    ["a + after the dash", ["Acme Bar 25K - Mint +", "Acme Bar 25K - Mint"]],
+    [
+      "+2.00 and -2.00",
+      ["Acme Reading Glasses +2.00 - Black", "Acme Reading Glasses -2.00 - Black"],
+    ],
+    ["70% and 70", ["Acme Rubbing Alcohol 70% - Mint", "Acme Rubbing Alcohol 70 - Mint"]],
+    ["a brand with a mark", ["Acme # 12oz - Hot Cups", "Acme # 12oz - Lids"]],
+    [
+      "a strength the start has too",
+      ["Acme Juice Duo 3MG 6MG - Mint 3MG", "Acme Juice Duo 3MG 6MG - Mint 6MG"],
+    ],
+    ["a model the start has too", ["Acme X Bar 25K - Mint", "Acme X Bar 25K - X Mint"]],
+    [
+      "counts behind the word UPC",
+      ["Acme Bar Max 15K UPC 10 CT - Mint", "Acme Bar Max 15K UPC 20 CT - Mint"],
+    ],
+    [
+      "15K, 25K, X, X2",
+      [
+        "Acme Bar 15K 5CT - Mint",
+        "Acme Bar 25K 5CT - Mint",
+        "Acme Bar X2 5CT - Mint",
+        "Acme Bar X 5CT - Mint",
+      ],
+    ],
+    ["5-CT and 10-CT", ["Acme Bar 15K 5-CT - Mint", "Acme Bar 15K 10-CT - Lime"]],
+    ["a strength after the dash", ["Acme Bar 15K 5CT - 3MG", "Acme Bar 15K 5CT - 6MG"]],
+    ["X and X+", ["Acme X 25K - Mint", "Acme X+ 25K - Mint"]],
+    [".5 and 5", ["Acme Gummy .5MG 10CT - Mint", "Acme Gummy 5MG 10CT - Mint"]],
+    [
+      "feet and inches before the dash",
+      [
+        'Acme Steel Chain 6" - Zinc',
+        "Acme Steel Chain 6' - Zinc",
+        "Acme Steel Chain 6\u201d - Zinc",
+        "Acme Steel Chain 6\u2019 - Zinc",
+      ],
+    ],
+    ["feet and inches after the dash", ['Acme Chain 5K - 6"', "Acme Chain 5K - 6'"]],
+    [
+      "fractions before the dash",
+      [
+        "Acme Hinge 3 \u00bd in - Brass",
+        "Acme Door Hinge 3 \u00bd in - Brass",
+        "Acme Door Hinge 3 \u00bc in - Brass",
+      ],
+    ],
+    ["fractions after the dash", ["Acme Hinge 5K - \u00bdin", "Acme Hinge 5K - \u00bcin"]],
+    ["sizes behind the word UPC", ["Acme Bar 60ML UPC 3MG - Mint", "Acme Bar 60ML UPC 6MG - Ice"]],
+    [
+      "part numbers of 8 digits",
+      ["Acme Saw 18V 10012345 - Blade", "Acme Saw 18V 10012346 - Blade"],
+    ],
+    [
+      "a model after the dash",
+      ["Acme Bar 25K 5CT - Model Mint", "Acme Bar 25K 5CT - Model X Mint"],
+    ],
+    [
+      "version words",
+      ["Mint", "Pro Mint", "Max Mint", "Mint (CHINA)", "Mint (INDO)"].map(
+        (f) => `Acme Bar 25K 5CT - ${f}`,
+      ),
+    ],
+    [
+      "a version as the last part",
+      ["Acme Bar 15K 5CT Mint - CHINA", "Acme Bar 15K 5CT Mint - INDO"],
+    ],
+    ["a whole brand", ["Acme - Rose 100ML", "Acme - Oud 100ML"]],
+    ["a brand with a number", ["3M - Duct Tape", "3M - Safety Glasses", "A1 - Tape", "A1 - Bulbs"]],
+    [
+      "a brand with only a size",
+      ["Acme 12oz - Hot Cups", "Acme 12 oz - Lids", "Acme 2 in - Tee", "Acme 2 in - Cap"],
+    ],
+    ["goods that share only a count", ["Acme Shop 12CT - Lighter", "Acme Shop 12CT - Grinder"]],
+    [
+      "goods that share only a pack",
+      ["Acme Shop 12 Pack - Lighter", "Acme Shop 12 Pack - Grinder"],
+    ],
+    [
+      "goods that share only a price",
+      ["Acme Shop $9.99 12CT - Lighter", "Acme Shop $9.99 12CT - Grinder"],
+    ],
+    [
+      "names with no dash",
+      [
+        "Acme Bar 15K Mint 5CT",
+        "Acme Bar 15K Ice 5CT",
+        "Acme Bar 15K X Mint 5CT",
+        "Acme Bar 15K X Ice 5CT",
+      ],
+    ],
+    ["a name that starts with the dash", [" - Mint 5K", " - Lime 5K"]],
+    ["an empty flavor", ["Acme Pod 30K - ", "Acme Bar 30K - "]],
+    ["the product without a flavor beside one", ["Acme Pod 30K 5CT", "Acme Pod 30K 5CT - Mint"]],
+  ])("never joins %s", (_case, names) => {
+    expect(rows(...names)).toEqual([]);
+  });
+});
+
+describe("summarizeByProduct (W-2719): real families", () => {
+  const pod = { id: "fam", name: "Acme Pod 30K 5ct" };
+  const twin = { id: "fam2", name: "Acme Pod 30K 5CT" };
+
+  it("counts a linked flavor under its parent, whatever the names say", () => {
+    const parent = { id: "fam", name: "Acme Jar" };
+    const a = product("Acme Pod 30K 5-CT - Mint", parent);
+    expect(rows(a, product("Acme Bar 15K - Lime", parent))).toEqual([["Acme Jar", "3 pcs"]]);
+  });
+
+  it("an unlinked flavor joins the one real family of its name", () => {
+    expect(rows(product("Mint", pod), product("Lime", pod), "Acme Pod 30K 5-CT - Grape")).toEqual([
+      ["Acme Pod 30K 5ct", "6 pcs"],
+    ]);
+  });
+
+  it("another version never joins the real family of its name", () => {
+    const pro = "Acme Pod 30K 5ct - Pro Mint";
+    expect(rows(product("Mint", pod), product("Lime", pod), pro)).toEqual([
+      ["Acme Pod 30K 5ct", "3 pcs"],
+      [pro, "3 pcs"],
+    ]);
+  });
+
+  it("an unlinked product with the family's very name is counted in it", () => {
+    const family = [product("Mint", pod), product("Lime", pod)];
+    expect(rows(...family, "Acme Pod 30K 5ct")).toEqual([["Acme Pod 30K 5ct", "6 pcs"]]);
+  });
+
+  it("two real families of one name: the unlinked flavors join neither", () => {
+    const names = ["Acme Pod 30K 5-CT - Grape", "Acme Pod 30K 5-CT - Kiwi"];
+    expect(rows(product("Mint", pod), product("Lime", twin), ...names)).toEqual([
+      ["Acme Pod 30K 5ct", "1 pc"],
+      ["Acme Pod 30K 5CT", "2 pcs"],
+      ["Acme Pod 30K 5-CT", "7 pcs"],
+    ]);
+  });
+
+  it("a parent sold beside its linked flavor stays with it, not with products named alike", () => {
+    const parent = { ...product("Acme Pod 30K - Kit"), id: "fam" };
+    const mint = product("Mint", { id: "fam", name: parent.name });
+    const alike = ["Acme Pod 30K - Kiwi", "Acme Pod 30K - Lime"];
+    expect(rows(mint, parent, ...alike)).toEqual([
+      ["Acme Pod 30K - Kit", "3 pcs"],
+      ["Acme Pod 30K", "7 pcs"],
+    ]);
+  });
+});
+
+describe("summarizeByProduct (W-2719): the list is whole or not there", () => {
+  const two = ["Acme Pod 30K 5-CT - Mint", "Acme Pod 30K 5-CT - Lime"];
+
+  it("a product that was not read, or its parent, hides the list", () => {
+    expect(rows(...two, undefined)).toEqual([]);
+    expect(rows(...two, { id: "x", name: "Lime", parentProductId: "fam" })).toEqual([]);
+  });
+
+  it("a line with no product is in Other lines, and the rows add up to the line count", () => {
+    const sold = lines(...two, null, "Acme Tray");
+    const out = summarizeByProduct(sold, (l) => l.p);
+    expect(out.map((r) => r.name)).toEqual(["Acme Pod 30K 5-CT", "Acme Tray", "Other lines"]);
+    expect(out.reduce((s, r) => s + r.lines, 0)).toBe(summarizeLineCounts(sold).lines);
+  });
+
+  it("the family price offer and the edit policy still read no names", () => {
+    expect(two.map((n) => productFamily(product(n))?.key)).toEqual(two);
+  });
+});
