@@ -19,7 +19,7 @@ const VERSION = /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo|nixodine)$/u
 const KIND = /^(?:kit|pod|battery|batterie|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/;
 /** A unit `wordsOf` leaves apart from its number ("5 qt"). */
 const LOOSE_UNIT =
-  /^(?:mm|cm|qt|quart|gal|gallon|liter|litre|pt|pint|yd|yard|inch|inche|feet|foot)s?$/;
+  /^(?:mm|cm|qt|quart|gal|gallon|(?:milli)?(?:liter|litre)|pt|pint|yd|yard|inch|inche|feet|foot|meter|metre|ounce|pound|kilo|(?:kilo|milli)?gram|mil|watt|volt)s?$/;
 const isUnit = (word: string): boolean => UNIT.test(word) || LOOSE_UNIT.test(word);
 /** Packs at the very end ("15/Box (10/Case)") are no size to cut at. */
 const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
@@ -67,7 +67,10 @@ function nameStem(name: string): Stem | null {
   };
 }
 
-/** The longest picked beginning a name starts with, word for word. Sizes, versions and kinds stay in the key. */
+/**
+ * The longest picked beginning a name starts with, word for word. Sizes, versions and kinds stay in the key,
+ * and so does the mark or unit right behind a beginning that ends in a number (6 " is not 6 ').
+ */
 function pickedStem(raw: string, picked: Pick<Set<string>, "has">): Stem | null {
   const name = tidy(raw);
   const all = wordsOf(name);
@@ -78,7 +81,9 @@ function pickedStem(raw: string, picked: Pick<Set<string>, "has">): Stem | null 
     if (!picked.has(key) || !`${all.join(" ")} `.startsWith(`${key} `)) continue;
     const more = all.slice(start.length).filter((w, i, rest) => {
       if (hasNumber(w) || VERSION.test(w) || KIND.test(w)) return true;
-      return i ? BARE_NUMBER.test(rest[i - 1]) : BARE_NUMBER.test(start.at(-1)!) && isUnit(w);
+      return i
+        ? BARE_NUMBER.test(rest[i - 1])
+        : BARE_NUMBER.test(start.at(-1)!) && (isUnit(w) || !/^\p{L}/u.test(w));
     });
     return {
       start: text,
@@ -115,7 +120,7 @@ function familyByName<L>(
     return p && productFamily(p)?.name == null ? undefined : p;
   };
   const beginnings = new Set(picked.map(keyOf).filter((key) => plainWords(key.split(" ")).length));
-  const undashed: string[] = []; // product ids
+  const names = new Map<string, string>(); // by product id, those in no real family
   const stems = new Map<string, LineFamily>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
   const real = new Map<string, LineFamily | null>(); // a real family by the same key; null = two of them
@@ -133,20 +138,30 @@ function familyByName<L>(
         real.set(key, real.has(key) && real.get(key)?.key !== own.key ? null : own);
       continue;
     }
+    names.set(p.id, tidy(p.name));
     const stem = nameStem(p.name);
     if (!stem) {
       // the product without a flavor: it joins a group of its very name, but never makes one
       stems.set(p.id, { key: wordsOf(tidy(p.name)).join(" "), name: tidy(p.name) });
-      undashed.push(p.id);
       continue;
     }
     stems.set(p.id, stem);
     groups.set(stem.key, (groups.get(stem.key) ?? new Set()).add(p.id));
   }
-  for (const id of undashed) {
-    const own = stems.get(id)!;
-    const stem = pickedStem(own.name, beginnings);
-    if (!stem || real.get(own.key) || (groups.get(own.key)?.size ?? 0) > 1) continue;
+  // a dash groups two or more names first; the picked beginnings are for the names it leaves alone
+  const isGroup = (key: string) => (groups.get(key)?.size ?? 0) > 1;
+  const alone: Array<[string, LineFamily]> = [];
+  const mixed = new Set<string>(); // groups by a dash with a size or kind the dash hid: no pick joins them
+  for (const [id, name] of names) {
+    const { key } = stems.get(id)!;
+    const stem = pickedStem(name, beginnings);
+    if (!stem || real.get(key)) continue;
+    if (!isGroup(key)) alone.push([id, stem]);
+    else if (stem.key !== key && groups.get(key)!.has(id)) mixed.add(key);
+  }
+  for (const [id, stem] of alone) {
+    if (mixed.has(stem.key)) continue;
+    groups.get(stems.get(id)!.key)?.delete(id);
     stems.set(id, stem);
     groups.set(stem.key, (groups.get(stem.key) ?? new Set()).add(id));
   }
