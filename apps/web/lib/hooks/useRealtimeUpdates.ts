@@ -9,12 +9,12 @@ import { describeReturnReason } from "@/lib/reason-copy";
 import { invalidateInvoiceMoney } from "@/lib/api/invoices";
 import { ECHO_GRACE_MS, holdOrderEcho, wasCreatedHere } from "@/lib/order-created-echo";
 
-export function useRealtimeUpdates() {
+export function useRealtimeUpdates(enabled = true) {
   const qc = useQueryClient();
   const { toast } = useToast();
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (!enabled || typeof window === "undefined") return;
 
     const token = localStorage.getItem(OP_KEYS.accessToken);
     if (!token) return;
@@ -166,5 +166,5 @@ export function useRealtimeUpdates() {
       socket.off("creditNote.voided");
       disconnectSocket();
     };
-  }, [qc, toast]);
+  }, [qc, toast, enabled]);
 }

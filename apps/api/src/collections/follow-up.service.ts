@@ -20,6 +20,7 @@ import {
 } from "../common/calendar-date";
 import { PrismaService } from "../prisma/prisma.service";
 import { lastContactsOf, SUPPORT_SENDER } from "./follow-up-worklist";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 /** Matches the raw CHECK "CollectionEntry_note_length". */
 export const COLLECTION_NOTE_MAX = 1000;
@@ -399,6 +400,7 @@ export class FollowUpService {
           id: collectorUserId,
           tenantId,
           status: UserStatus.ACTIVE,
+          ...NOT_LIMITED_STAFF,
           role: { in: [UserRole.OPERATOR, UserRole.TENANT_ADMIN] },
         },
         select: { id: true },

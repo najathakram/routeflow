@@ -5,7 +5,8 @@ import { AddDriverModal } from "../drivers/_components/AddDriverModal";
 import { useCreateDriver } from "@/lib/api/drivers";
 import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, type StaffAccess } from "@routeflow/types";
+import { useStaffAccess } from "@/lib/staff-access";
 import { z } from "zod";
 import {
   Upload,
@@ -59,6 +60,7 @@ import {
 import { useToast } from "@routeflow/ui/web";
 import { UserRowActions } from "./_components/UserRowActions";
 import { RoleBadge } from "./_components/RoleBadge";
+import { StaffAccessBadge, StaffAccessChoice } from "./_components/StaffAccessChoice";
 import { usePageTitle } from "@/lib/page-title-context";
 import {
   useUsers,
@@ -587,10 +589,12 @@ function AddUserModal({
   onPickDriver: (prefill: { contactName: string; email: string; username: string }) => void;
 }) {
   const createOperator = useCreateOperator();
+  const isAdmin = isAccountAdmin(useAuth().user);
   // Fleet-off (no routes / delivery addon): there are no drivers to add, so no DRIVER role option.
   const { fleet } = useFleetAccess();
   const [tempPassword, setTempPassword] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
+  const [access, setAccess] = React.useState<StaffAccess>("EVERYTHING");
 
   const {
     register,
@@ -633,6 +637,7 @@ function AddUserModal({
   const handleClose = () => {
     setTempPassword(null);
     setCopied(false);
+    setAccess("EVERYTHING");
     reset();
     onClose();
   };
@@ -642,6 +647,7 @@ function AddUserModal({
       name: data.name,
       email: data.email,
       username: data.username,
+      ...(access !== "EVERYTHING" && { access }),
     });
     setTempPassword(result.tempPassword);
     onCreated(result.tempPassword);
@@ -741,6 +747,7 @@ function AddUserModal({
             register={register("email")}
             error={errors.email?.message}
           />
+          {isAdmin && <StaffAccessChoice value={access} onChange={setAccess} />}
         </form>
       )}
     </Modal>
@@ -1049,13 +1056,13 @@ function UserManagementTab() {
                   <td className="px-4 py-3 font-mono text-xs text-navy/70">
                     {user.username}
                     <div className="mt-1 flex flex-wrap gap-1 sm:hidden">
-                      <RoleBadge role={user.role} />
+                      <RoleBadge role={user.role} /> <StaffAccessBadge access={user.access} />
                       <Badge status={user.status === "ACTIVE" ? "ACTIVE" : "INACTIVE"} />
                     </div>
                   </td>
                   <td className="px-4 py-3 text-navy/70">{user.email}</td>
                   <td className="hidden px-4 py-3 sm:table-cell">
-                    <RoleBadge role={user.role} />
+                    <RoleBadge role={user.role} /> <StaffAccessBadge access={user.access} />
                   </td>
                   <td className="hidden px-4 py-3 sm:table-cell">
                     <Badge status={user.status === "ACTIVE" ? "ACTIVE" : "INACTIVE"} />
@@ -2307,7 +2314,7 @@ function MyAccountTab() {
       )}
 
       {/* #2653: Google sign-in isn't offered inside the app shell (app/shell.css). */}
-      <div data-google-signin>
+      <div data-google-signin hidden={useStaffAccess().limited}>
         <Card title="Google sign-in">
           <div className="space-y-4">
             <p className="text-sm text-navy/70">
@@ -2996,6 +3003,7 @@ function SettingsPageInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const activeTab = searchParams.get("tab");
+  const { limited } = useStaffAccess();
 
   // The in-tab importer was retired in favor of the richer standalone page — keep
   // the old `?tab=import` deep-link working by redirecting to it.
@@ -3008,7 +3016,11 @@ function SettingsPageInner() {
   // exactly what it was (an unknown tab falls back to the hub). The admin rail / hub (SettingsHub,
   // useSettingsNav) ask the same read, to list the Fulfillment / Counter sales rows, and nothing else does.
   const fulfilmentQuery = useFulfilmentSettings({
-    enabled: activeTab === "fulfilment" && user?.role !== "CUSTOMER" && user?.role !== "DRIVER",
+    enabled:
+      !limited &&
+      activeTab === "fulfilment" &&
+      user?.role !== "CUSTOMER" &&
+      user?.role !== "DRIVER",
   });
   // Only a confirmed `selfServe: true` shows the tab: while loading or on an error nothing of it appears.
   const showFulfilment = activeTab === "fulfilment" && fulfilmentQuery.data?.selfServe === true;
@@ -3084,7 +3096,7 @@ function SettingsPageInner() {
   // REG-B1013: a CUSTOMER or DRIVER manages only their own account — never the business hub, a
   // `?tab=` deep link into it (user management + Add User, invoicing, email ...), the Stripe card
   // or the tier labels. (The API refuses these roles on the business endpoints too.)
-  if (user?.role === "CUSTOMER" || user?.role === "DRIVER") {
+  if (limited || user?.role === "CUSTOMER" || user?.role === "DRIVER") {
     return (
       <div className="mx-auto max-w-5xl p-6">
         <h2 className="mb-5 text-2xl font-bold text-navy">My account</h2>

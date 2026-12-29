@@ -97,6 +97,7 @@ const OPERATOR = { sub: "u1", tenantId: "t1", role: UserRole.OPERATOR };
 
 describe("RolesGuard + operator permission groups", () => {
   let held: OperatorPermissionGroup[];
+  let access: "INVOICES_ONLY" | undefined;
   // Wider than the service type on purpose: an unknown mode string must never allow.
   let mode: string | undefined;
   let modeThrows: boolean;
@@ -106,9 +107,10 @@ describe("RolesGuard + operator permission groups", () => {
 
   beforeEach(() => {
     held = Object.values(OperatorPermissionGroup);
+    access = undefined;
     mode = "shadow";
     modeThrows = false;
-    effective = jest.fn(async () => ({ groups: held, version: 1 }));
+    effective = jest.fn(async () => ({ groups: held, version: 1, access }));
     const perms = {
       effective,
       mode: () => {
@@ -258,6 +260,18 @@ describe("RolesGuard + operator permission groups", () => {
       groups: ["ORDERS", "FINANCE"],
     });
   });
+
+  it.each(["shadow", "live"])(
+    "%s: a ready-made access passes with no would-deny line (AccessInterceptor decides, W-3531)",
+    async (m) => {
+      mode = m;
+      held = [];
+      access = "INVOICES_ONLY";
+      await expect(guard.canActivate(ctxFor("orders", OPERATOR))).resolves.toBe(true);
+      await expect(guard.canActivate(ctxFor("both", OPERATOR))).resolves.toBe(true);
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
 
   it("LIVE: every group on still passes", async () => {
     mode = "live";

@@ -18,6 +18,7 @@ import { apiClient } from "@/lib/api-client";
 import { displayEmail } from "@/lib/formatting";
 import { useI18n } from "@/lib/i18n";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
+import { useStaffAccess } from "@/lib/staff-access";
 import type { NavEntry } from "@/app/(dashboard)/_components/nav-config";
 import {
   NAV_ALIASES,
@@ -53,8 +54,11 @@ function useStaticCommands(
   staff: boolean,
   readOnly: boolean,
 ): { navRows: CommandItem[]; actionRows: CommandItem[] } {
+  const { limited } = useStaffAccess();
   return React.useMemo(() => {
-    const actions = quickActions(nav, { staff, readOnly });
+    const actions = quickActions(nav, { staff, readOnly }).filter(
+      (a) => !limited || a.id !== "act-new-product", // W-3531: products are look-only there
+    );
     const leaves = navLeaves(nav);
     const labelFor = new Map<string, string>(); // SA-1205: Action href -> the menu label it absorbs
     for (const a of actions) {
@@ -84,7 +88,7 @@ function useStaticCommands(
       blocked: a.blocked,
     }));
     return { navRows, actionRows };
-  }, [nav, router, staff, readOnly]);
+  }, [nav, router, staff, readOnly, limited]);
 }
 
 // ─── Fuzzy filter ──────────────────────────────────────────────────────────────
@@ -120,6 +124,7 @@ function useSearchResults(
   const [results, setResults] = React.useState<SearchResult[]>([]);
   const [loading, setLoading] = React.useState(false);
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { limited } = useStaffAccess();
 
   React.useEffect(() => {
     if (!enabled || !query || query.length < 2) {
@@ -134,7 +139,9 @@ function useSearchResults(
       try {
         const [customersRes, ordersRes, invoicesRes, productsRes] = await Promise.allSettled([
           apiClient.get("/customers", { params: { search: query, limit: 4 } }),
-          apiClient.get("/orders", { params: { search: query, limit: 4 } }),
+          limited
+            ? { data: undefined }
+            : apiClient.get("/orders", { params: { search: query, limit: 4 } }),
           apiClient.get("/invoices", { params: { search: query, limit: 4 } }),
           apiClient.get("/products", { params: { search: query, limit: 4 } }),
         ]);
@@ -202,7 +209,7 @@ function useSearchResults(
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [query, enabled]);
+  }, [query, enabled, limited]);
 
   return { results, loading };
 }

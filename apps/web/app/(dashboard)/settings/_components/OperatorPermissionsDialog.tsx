@@ -8,12 +8,14 @@ import {
   PERMISSION_GROUPS,
   type OperatorPermissionGroup as Group,
   type OperatorPermissionsView,
+  type StaffAccess,
 } from "@routeflow/types";
 import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
 import { useOperatorPermissions, useSetOperatorPermissions } from "@/lib/api/operator-permissions";
 import { useFleetAccess } from "@/lib/api/addons";
 import { useTenantFeatures } from "@/lib/tenant-features";
 import { MiniSwitch } from "./MiniSwitch";
+import { StaffAccessChoice } from "./StaffAccessChoice";
 
 const COPY = {
   shadow:
@@ -63,6 +65,7 @@ export function OperatorPermissionsDialog({
   const query = useOperatorPermissions(user.id);
   const save = useSetOperatorPermissions(user.id);
   const [changes, setChanges] = React.useState<Partial<Record<Group, boolean>>>({});
+  const [picked, setPicked] = React.useState<StaffAccess | null>(null); // W-3531: this admin's own choice
   const [notice, setNotice] = React.useState<string | null>(null);
   const view = query.data;
   // The add-on read shares the dialog's pending pattern: wait (Loading…) so no click lands on a group about to vanish.
@@ -118,6 +121,8 @@ export function OperatorPermissionsDialog({
   const drawnRows: Group[] = editable.filter((g) => g !== "COUNTER");
   if (editable.includes("COUNTER")) drawnRows.splice(drawnRows.indexOf("ORDERS") + 1, 0, "COUNTER");
   const changed = editable.filter((g) => changes[g] !== undefined && changes[g] !== held.has(g));
+  const access = picked ?? view.access ?? "EVERYTHING";
+  const accessChanged = access !== (view.access ?? "EVERYTHING");
   const off = changed.filter((g) => !isOn(g)).map(label);
   const on = changed.filter(isOn).map(label);
 
@@ -136,7 +141,7 @@ export function OperatorPermissionsDialog({
     const drawn = [...editable, ...locked];
     const granted = [...editable.filter(isOn), ...locked];
     save.mutate(
-      { drawn, granted, expectedVersion: view.version },
+      { drawn, granted, expectedVersion: view.version, ...(accessChanged && { access }) },
       {
         onSuccess: () => {
           void qc.invalidateQueries({ queryKey: ["users"] });
@@ -237,7 +242,7 @@ export function OperatorPermissionsDialog({
             <Button
               type="button"
               onClick={submit}
-              disabled={changed.length === 0}
+              disabled={changed.length === 0 && !accessChanged}
               loading={save.isPending}
             >
               Save
@@ -246,11 +251,23 @@ export function OperatorPermissionsDialog({
         </div>
       }
     >
-      <p className="text-sm text-navy/80">{view.mode === "live" ? COPY.live : COPY.shadow}</p>
-      <ul className="mt-2 divide-y divide-surface-border">
-        {drawnRows.map((g) => row(g, false))}
-        {locked.map((g) => row(g, true))}
-      </ul>
+      {view.access && (
+        <StaffAccessChoice
+          value={access}
+          onChange={(next) => {
+            setNotice(null);
+            setPicked(next);
+          }}
+        />
+      )}
+      {/* The switches keep their states while a ready-made access stands in for them. */}
+      <div hidden={access !== "EVERYTHING"} className="mt-4">
+        <p className="text-sm text-navy/80">{view.mode === "live" ? COPY.live : COPY.shadow}</p>
+        <ul className="mt-2 divide-y divide-surface-border">
+          {drawnRows.map((g) => row(g, false))}
+          {locked.map((g) => row(g, true))}
+        </ul>
+      </div>
     </Modal>
   );
 }
