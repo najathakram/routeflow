@@ -6,7 +6,12 @@ import { StaffAccessPages } from "./staff-access/StaffAccessPages";
 import InvoicesPage from "../invoices/page";
 import NewInvoicePage from "../invoices/new/page";
 import { soldFromToday } from "../invoices/new/invoice-draft-restore";
-import type { InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
+import {
+  invoiceDraftKey,
+  readInvoiceDraft,
+  writeInvoiceDraft,
+  type InvoiceDraftSnapshot,
+} from "@/lib/invoice-draft-storage";
 import EditInvoicePage from "../invoices/[id]/edit/page";
 import CustomersPage from "../customers/page";
 import ProductsPage from "../products/page";
@@ -438,6 +443,33 @@ describe("New invoice", () => {
     show(<NewInvoicePage />);
     await settled();
     expect(screen.queryByTestId("sale-unknown")).toBeNull();
+  });
+  // Another sale, begun in a second tab and left: its draft is offered here behind the lock.
+  it.each([
+    ["Restore", "it comes back, and is kept again", "PO-OTHER"],
+    ["Discard", "it goes, and the old cart isn't kept in its place", undefined],
+  ])("he starts a new sale and presses %s on another draft: %s", async (press, _n, reference) => {
+    const key = invoiceDraftKey("acme", "u1")!;
+    const line = { description: "Gadget", qty: 1, unitPrice: 7, discount: 0, taxable: false };
+    mockSend.mockRejectedValue(new Error("Network Error"));
+    let left!: ReturnType<typeof show>;
+    await sell((view) => void (left = view));
+    await screen.findByTestId("sale-unknown");
+    left.unmount();
+    writeInvoiceDraft(key, { basis: "newSale", reference: "PO-OTHER", lines: [line] });
+    window.history.replaceState({}, "", "/invoices/new");
+    show(<NewInvoicePage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Start a new sale" }));
+    const box = within(await screen.findByRole("dialog"));
+    await userEvent.click(box.getByRole("button", { name: "Start a new sale" }));
+    expect(readInvoiceDraft(key)?.snapshot.reference).toBe("PO-OTHER");
+    localStorage.setItem("seen", localStorage.getItem(key)!);
+    await userEvent.click(screen.getByRole("button", { name: press }));
+    if (reference) await screen.findByDisplayValue("Gadget");
+    await new Promise((r) => setTimeout(r, 700));
+    expect(readInvoiceDraft(key)?.snapshot.reference).toBe(reference);
+    // written again after Restore, so what he types next isn't lost
+    expect(localStorage.getItem(key)).not.toBe(localStorage.getItem("seen"));
   });
   it("someone else signs in on the same tab: the kept sale is only for who made it", async () => {
     mockSend.mockRejectedValue(new Error("Network Error"));

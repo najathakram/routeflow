@@ -116,7 +116,7 @@ interface SaleSubmitDeps {
     ) => void;
   };
   rw: ReturnType<typeof useRestrictionWarningRetry>;
-  draft: { clear: () => void };
+  draft: { clear: () => void; close: () => void };
   revertToDraft: { mutateAsync: (id: string) => Promise<unknown> };
   toast: ReturnType<typeof useToast>["toast"];
   router: ReturnType<typeof useRouter>;
@@ -186,7 +186,7 @@ export function useSaleSubmit({
     saleKey.startNew();
     setSaleUnknown(null);
     keepHeldSale(heldKey, null);
-    draft.clear(); // the cart still on the page may be that sale: never offer it later
+    draft.close(); // the cart still on the page may be that sale: never offer it later
   }
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
   function saleBodyOf(lines: LineItemState[], send: boolean, asDraft?: boolean) {
