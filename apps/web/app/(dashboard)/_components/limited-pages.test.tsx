@@ -47,6 +47,7 @@ const mockSend = jest.fn();
 const mockAnswers: Record<string, unknown> = {};
 const mockAsked: string[] = [];
 const mockParams: unknown[] = [];
+const mockKeys: unknown[] = [];
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
   apiClient: {
@@ -56,7 +57,10 @@ jest.mock("@/lib/api-client", () => ({
       const data = mockAnswers[url.split("?")[0]] ?? {};
       return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data });
     },
-    post: (url: string, body: unknown) => mockSend("POST", url, body),
+    post: (url: string, body: unknown, config?: { headers?: Record<string, string> }) => {
+      if (url === "/orders/sell") mockKeys.push(config?.headers?.["Idempotency-Key"]);
+      return mockSend("POST", url, body);
+    },
     put: (url: string, body: unknown) => mockSend("PUT", url, body),
     patch: (url: string, body: unknown) => mockSend("PATCH", url, body),
     delete: (url: string) => mockSend("DELETE", url),
@@ -67,7 +71,7 @@ const U = "[0-9a-f-]{36}";
 /** GET addresses of the handlers part A opens (apps/api/src/auth/access/invoices-only.ts). */
 const OPEN = new RegExp(
   `^/(users/me(/permissions|/preferences)?|app-links|tenants/(branding|me/addons|me/features)|settings(/invoice|/pricing-tier-labels)?` +
-    `|tracked-categories|billing/status|places/.*|invoices|invoices/${U}|orders/stock-availability` +
+    `|tracked-categories|places/.*|invoices|invoices/${U}|orders/stock-availability` +
     `|products|products/${U}|products/barcode/.*|products/categories|product-categories(/labels)?|products/${U}/units|product-units.*|units` +
     `|customers|customers/tags|customers/${U}(/contacts|/prices|/price-layer)?|drafts(/.*)?)$`,
 );
@@ -112,8 +116,10 @@ const button = (name: string | RegExp) => screen.queryByRole("button", { name })
 beforeEach(() => {
   Element.prototype.scrollIntoView = jest.fn();
   jest.clearAllMocks();
+  mockSend.mockReset();
   mockAsked.length = 0;
   mockParams.length = 0;
+  mockKeys.length = 0;
   mockToday = undefined;
   mockSearch = new URLSearchParams();
   mockRole = "OPERATOR";
@@ -352,6 +358,20 @@ describe("New invoice", () => {
     });
     expect(body).toMatchObject({ deliveredNow: true });
     for (const key of ["orderDate", "deliveredOn"]) expect(body).not.toHaveProperty(key);
+  });
+  it("no answer came, and he tries again after midnight: the same sale, the same key, no date", async () => {
+    mockToday = "2026-12-29";
+    mockSend.mockRejectedValue(new Error("Network Error"));
+    const first = await sell();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    mockToday = "2026-12-30";
+    await userEvent.click(retry);
+    await waitFor(() => expect(mockKeys).toHaveLength(2));
+    const sales = mockSend.mock.calls.filter(([, url]) => url === "/orders/sell");
+    expect(sales[1][2]).toEqual(first);
+    for (const key of ["orderDate", "deliveredOn"]) expect(first).not.toHaveProperty(key);
+    expect(mockKeys[0]).toEqual(expect.any(String));
+    expect(mockKeys[1]).toBe(mockKeys[0]);
   });
   it.each([
     ["the limit arrives meanwhile: neither is sent", true],
