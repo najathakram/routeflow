@@ -9,6 +9,7 @@ import { OVERPAID_EPSILON, toPieces, type MismatchCode } from "@routeflow/pricin
 import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
 import { REVERSED_SUFFIX } from "../customers/advance-balance-write";
 import { SYSTEM_MERGE_REVISION } from "../orders/order-revisions";
+import { packIntrosByProduct } from "../products/pack-intro-undo";
 import { figuresAddUp } from "../orders/line-stock-proof";
 import { needsLivePack, orderStockReference } from "../orders/order-stock";
 import type { RfPrismaClient } from "../prisma/prisma.service";
@@ -171,17 +172,28 @@ async function askOrders(db: Db, tenantId: string): Promise<NightlyFinding[]> {
       const byProduct = moved.get(r.reference) ?? new Map<string, number>();
       moved.set(r.reference, byProduct.set(r.productId, Number(r._sum.quantity)));
     }
+    const sold = page.flatMap((o) =>
+      o.lineItems.flatMap((l) => (l.outPieces != null && l.productId) || []),
+    );
+    const answers = await packIntrosByProduct(db, sold);
+    const boxed = (id: string | null) =>
+      (answers.get(id ?? "") ?? []).some((a) => a.reading === "box");
     for (const o of page) {
       const reference = orderStockReference(o.id);
       const rowsOf = moved.get(reference) ?? new Map<string, number>();
       const codes = [...totalsDiffer(o), ...piecesDiffer(o, rowsOf)];
-      // Left out: an order that took over another one, whose stock rows stay under that order, and a recipe's own goods.
+      // Left out: a recipe's own goods, and an order that took over another one. Part of its lines' stock rows stand under
+      // the other order's number, that order is deleted, and nothing keeps the number, so nobody can add them up.
       const recipes = new Set(o.lineItems.flatMap((l) => (l.compositionMode ? l.productId : [])));
       const lines =
         o.revisions.length > 0 ? [] : o.lineItems.filter((l) => !recipes.has(l.productId));
       // One fault, one alarm: PIECES_OUT already names the order, and the lines are asked again once that is cured.
-      const ask = !codes.includes("PIECES_OUT") && lines.some((l) => l.outPieces != null);
-      if (ask && lineStockDiffers(lines, rowsOf))
+      const known = codes.includes("PIECES_OUT") ? [] : lines.filter((l) => l.outPieces != null);
+      // After a "Boxes" answer the two can agree as stored and still be the old singles on a line that isn't converted.
+      if (
+        known.some((l) => boxed(l.productId)) ||
+        (known.length > 0 && lineStockDiffers(lines, rowsOf))
+      )
         if (!(await figuresAddUp(db, reference, lines))) codes.push("LINE_STOCK");
       found.push(...codes.map((code) => ({ code, id: o.id })));
     }

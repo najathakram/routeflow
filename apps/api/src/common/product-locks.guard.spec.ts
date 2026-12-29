@@ -71,9 +71,9 @@ describe("SA-767 L-1 — lockProductsForStock is the one Product stock lock", ()
   it("the rank fragment is exported, by role, and the ONLY ORDER BY expression in the helper", () => {
     expect(helper).toMatch(/export const PRODUCT_LOCK_RANK_SQL\s*=\s*Prisma\.sql`/);
     // Exactly one ORDER BY in the whole helper: ORDER BY <rank>, id; the fragment has none.
-    expect((helper.match(/ORDER BY/gi) ?? []).length).toBe(2);
+    expect((helper.match(/ORDER BY/gi) ?? []).length).toBe(3);
     expect((helper.match(/ORDER BY\s+\$\{PRODUCT_LOCK_RANK_SQL\}\s*,\s*p\.id/g) ?? []).length).toBe(
-      2,
+      3,
     );
     const fragment = helper.slice(
       helper.indexOf("export const PRODUCT_LOCK_RANK_SQL"),
@@ -351,7 +351,7 @@ describe("SA-767 fold 5 / H2: assignToVariants takes the label lock BEFORE any P
  * is classified. (There is no product merge in the app; `scripts/merge-duplicate-products.js` takes no stock lock.)
  */
 describe("W-2949: every caller of the stock lock is classified by strength", () => {
-  const CALLERS: Record<string, { update?: number; noKeyUpdate?: number }> = {
+  const CALLERS: Record<string, { update?: number; noKeyUpdate?: number; keyShare?: number }> = {
     // FOR UPDATE: counts or reads what points at the product, or deletes it
     "products/product-delete-classify.ts": { update: 1 }, // product delete (single and bulk)
     "products/pack-intro-apply.ts": { update: 1 }, // open order lines in their own unit, stock lots
@@ -363,7 +363,7 @@ describe("W-2949: every caller of the stock lock is classified by strength", () 
     "inventory/inventory.service.ts": { noKeyUpdate: 10 }, // the lockProducts delegate and its 9 calls
     "inventory/landed-cost-posting.ts": { noKeyUpdate: 2 },
     "inventory/stock-movements.ts": { noKeyUpdate: 1 },
-    "orders/order-stock.ts": { noKeyUpdate: 3 }, // W-3345: pieces shifted between two lines of a product lock it too
+    "orders/order-stock.ts": { noKeyUpdate: 2, keyShare: 1 }, // W-3345: pieces shifted between two lines wait for a pack answer only
     "returns/inline-returns.service.ts": { noKeyUpdate: 1 },
     "returns/returns-restock.util.ts": { noKeyUpdate: 1 },
     "returns/returns.service.ts": { noKeyUpdate: 1 },
@@ -386,7 +386,9 @@ describe("W-2949: every caller of the stock lock is classified by strength", () 
         }
         const kind = /\bforUpdate:\s*true\b/.test(code.slice(m.index, end))
           ? "update"
-          : "noKeyUpdate";
+          : /\bkeyShare:\s*true\b/.test(code.slice(m.index, end))
+            ? "keyShare"
+            : "noKeyUpdate";
         const row = (found[rel] ??= {});
         row[kind] = (row[kind] ?? 0) + 1;
       }

@@ -8,7 +8,8 @@
  * Strength (W-2949): `FOR NO KEY UPDATE` makes two stock writers wait for each other but lets a line or movement
  * insert that only points at the product (its foreign key's KEY SHARE) through, so it can no longer deadlock against
  * one. A caller that deletes the row, or reads the rows pointing at it and must have no new one appear before it
- * commits, passes `forUpdate`.
+ * commits, passes `forUpdate`. A caller that moves no stock and only needs a `forUpdate` writer to be done (W-3345: a pack
+ * answer) passes `keyShare`, the lock a new line of the product takes anyway.
  *
  * `rank` is the catalog HOUSE LOCK ORDER (products/product-catalog-sync.ts), ranked by ROLE, not by
  * `Product.kind`: catalog writers take the FAMILY row first, then the recipe-product row, then
@@ -89,11 +90,21 @@ export async function lockProductsForStock(
   tx: LockTx,
   tenantId: string | null | undefined,
   productIds: Iterable<string>,
-  opts: { forUpdate?: boolean } = {},
+  opts: { forUpdate?: boolean; keyShare?: boolean } = {},
 ): Promise<void> {
   if (!tenantId) throw new Error("lockProductsForStock: tenantId is required");
   const ids = [...new Set(productIds)];
   if (ids.length === 0) return;
+  if (opts.keyShare) {
+    // Moves no stock, so it sets no time limit either: the save waits for no stock writer, and is never refused for one.
+    await tx.$executeRaw`
+      SELECT p.id FROM "Product" p
+      WHERE p."tenantId" = ${tenantId} AND p.id = ANY(${ids}::text[])
+      ORDER BY ${PRODUCT_LOCK_RANK_SQL}, p.id
+      FOR KEY SHARE
+    `;
+    return;
+  }
   // The default, set only where the tx has none yet. `set_config(..., true)` is SET LOCAL: it ends
   // with this tx, so the pooled connection never carries the timeout out. Always the first statement.
   await setStockLockTimeout(tx);
