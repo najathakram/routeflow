@@ -148,15 +148,12 @@ describe.each([
     expect(versions()).toEqual([V1, V2]);
   });
 
-  it.each([{ paymentTermsLabel: "Net 15" }, { referenceNumber: "PO-8" }])(
-    "stale with %j changed: one post",
-    async (over) => {
-      staleOnce();
-      latest(over);
-      await send({ ...SHOWN, paymentTermsLabel: "Net 30", referenceNumber: "PO-7" });
-      expect(versions()).toEqual([V1]);
-    },
-  );
+  it("stale with another terms label: one post", async () => {
+    staleOnce();
+    latest({ paymentTermsLabel: "Net 15" });
+    await send({ ...SHOWN, paymentTermsLabel: "Net 30" });
+    expect(versions()).toEqual([V1]);
+  });
 
   it("another error: no read, one post", async () => {
     post.mockRejectedValue(refusal(500, { message: "boom" }));

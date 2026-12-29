@@ -21,7 +21,7 @@ export type ShownInvoice = Pick<Invoice, "id"> & Partial<Invoice>;
 
 const text = (v: unknown) => (typeof v === "object" ? JSON.stringify(v ?? null) : String(v));
 const FIGURES = ["items", "discount", "shippingFee", "taxAmount", "total", "balanceDue"] as const;
-const DATES = ["issueDate", "dueDate", "paymentTermsLabel", "referenceNumber"] as const;
+const DATES = ["issueDate", "dueDate", "paymentTermsLabel"] as const;
 const SENT_FIELDS = [...FIGURES, ...DATES, "customer", "customerId", "notes", "terms"] as const;
 const sentAt = (i: ShownInvoice) => i.sendState?.lastSentAt ?? i.sentAt ?? "";
 
