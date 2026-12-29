@@ -2092,6 +2092,7 @@ export default function NewInvoicePage() {
                         ) : (
                           <ProductSearchInput
                             value={item.description}
+                            picked={item.was?.description}
                             onCreateProduct={(searchTerm) => {
                               const idx = items.findIndex((it) => it.key === item.key);
                               const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
@@ -2102,10 +2103,9 @@ export default function NewInvoicePage() {
                               updateItem(item.key, { was: undefined }); // typed, not scanned: it stays
                             }}
                             onBarcodeNotFound={(barcode) => {
-                              const idx = items.findIndex((it) => it.key === item.key);
                               setCreateProductInitialName("");
                               setCreateProductInitialSku(barcode);
-                              setCreateProductTargetIdx(idx);
+                              setCreateProductTargetIdx(items.indexOf(item));
                               setCreateProductOpen(true);
                             }}
                             onChange={latest<PickArgs, boolean | void>(

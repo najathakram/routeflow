@@ -20,3 +20,16 @@ it.each([
   act(() => result.current.unknownCode(code));
   expect(putBack.mock.calls).toEqual(expected === null ? [] : [[expected]]);
 });
+
+it.each([
+  ["behind the picked name: the name comes back", "WidgetACME-12X", "Widget", "Widget"],
+  ["behind text that was never a product: it stays", "WidgetACME-12X", undefined, null],
+  ["another product was picked meanwhile", "Gadget", "Widget", null],
+])("a code with letters, %s", (_name, typed, picked, expected) => {
+  const input = document.createElement("input");
+  input.value = typed;
+  const putBack = jest.fn();
+  const { result } = renderHook(() => useUnknownCode({ current: input }, putBack, picked));
+  act(() => result.current.unknownCode("ACME-12X"));
+  expect(putBack.mock.calls).toEqual(expected === null ? [] : [[expected]]);
+});

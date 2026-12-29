@@ -69,9 +69,11 @@ export const settings =
   only(`businessName phone street city state zip taxRate logoUrl receiptFooter hideOriginalPrice
   productTotalsPlaces invoiceNotes invoiceTerms timezone navLayout listColumns listDefaultPageSize listKitRollout
   invoiceStartMode invoiceLed`);
-export const invoiceSettings =
-  only(`defaultTerms hideOriginalPrice hideBarcodes hidePerPiece hideSectionSubtotals
-  showCategorySummary showCategorySections hideDueTerms footerText productTotalsPlaces productLines`);
+export const invoiceSettings = only(
+  `defaultTerms hideOriginalPrice hideBarcodes hidePerPiece hideSectionSubtotals
+  showCategorySummary showCategorySections hideDueTerms footerText productTotalsPlaces`,
+  { productLines: only("name products") },
+);
 
 const page =
   (fn: Answer): Answer =>

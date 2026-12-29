@@ -33,15 +33,15 @@ function Harness({
 describe("editRevertsSentCopy (B1372 K2)", () => {
   it("one invoice: the SA-1177 sentence", () => {
     expect(editRevertsSentCopy(["INV-2026-0007"])).toBe(
-      "Invoice INV-2026-0007 was already sent. This edit turns it back into a draft. " +
-        "It is sent again when the order is handed over or delivered.",
+      "Invoice INV-2026-0007 was already issued. This edit turns it back into a draft. " +
+        "It is issued again when the order is handed over or delivered.",
     );
   });
 
   it("several invoices: plural, every number named", () => {
     expect(editRevertsSentCopy(["INV-1", "INV-1-R1", "INV-2"])).toBe(
-      "Invoices INV-1, INV-1-R1 and INV-2 were already sent. This edit turns them back into drafts. " +
-        "They are sent again when the order is handed over or delivered.",
+      "Invoices INV-1, INV-1-R1 and INV-2 were already issued. This edit turns them back into drafts. " +
+        "They are issued again when the order is handed over or delivered.",
     );
   });
 
@@ -57,7 +57,7 @@ describe("useSentInvoiceEditConfirm (B1372 K2)", () => {
     render(<Harness numbers={["INV-1"]} save={save} />);
     fireEvent.click(screen.getByText("Save"));
     expect(save).not.toHaveBeenCalled();
-    expect(screen.getByText(/Invoice INV-1 was already sent\./)).toBeInTheDocument();
+    expect(screen.getByText(/Invoice INV-1 was already issued\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(save).not.toHaveBeenCalled();
   });

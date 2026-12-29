@@ -133,6 +133,47 @@ describeDb("W-1949: movedFrom on the invoices list and the move in History - rea
     expect(await read("2026-12-28T12:00:00Z")).toBe(true);
   });
 
+  const SENT_ON = new Date("2026-12-28T12:00:00Z");
+  /** What the list and the other screens' helper say, with one delivery row on file and no History row. */
+  const emailedWith = async (tag: string, row: object, owner?: string) => {
+    const s = await h.seed(tag, { status: "SENT" });
+    await prisma.invoice.update({ where: { id: s.inv.id }, data: { sentAt: SENT_ON } });
+    await prisma.emailDelivery.create({
+      data: {
+        tenantId: owner ?? s.tenantId,
+        kind: "INVOICE_SENT",
+        toAddress: "ap@acme.test",
+        entityType: "Invoice",
+        entityId: s.inv.id,
+        status: "SENT",
+        ...row,
+      },
+    });
+    const shown = (await list(s.tenantId, s.customerId)).data.find((r) => r.id === s.inv.id);
+    const map = await emailedByInvoice(prisma as never, s.tenantId, [s.inv.id]);
+    return [(shown as { emailed?: boolean }).emailed, map.get(s.inv.id)];
+  };
+  it.each([
+    ["E1 a hand-over's second invoice reads emailed", "e1", {}, true],
+    ["E2 a delivered reminder reads emailed", "e2", { kind: "INVOICE_REMINDER" }, true],
+    ["E5 the staff copy doesn't count", "e5a", { kind: "INVOICE_STAFF_COPY" }, false],
+    ["E5 the CC row doesn't count", "e5b", { kind: "INVOICE_CC" }, false],
+    [
+      "E5 a statement doesn't count",
+      "e5c",
+      { kind: "CUSTOMER_STATEMENT", entityType: "Customer" },
+      false,
+    ],
+    ["E5 a failed reminder doesn't", "e5d", { kind: "INVOICE_REMINDER", status: "FAILED" }, false],
+    ["E5 a held send doesn't count", "e5e", { status: "QUEUED" }, false],
+  ])("W-3600 %s", async (_name, tag, row, expected) => {
+    expect(await emailedWith(tag, row)).toEqual([expected, expected]);
+  });
+  it("W-3600 E7 another business's delivery row doesn't count", async () => {
+    const other = await h.seed("e7-other", { status: "SENT" });
+    expect(await emailedWith("e7", {}, other.tenantId)).toEqual([false, false]);
+  });
+
   it("W2: an Undo (back to the starting customer) shows no label", async () => {
     const s = await h.seed("w2", { status: "SENT" });
     const a = await prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } });

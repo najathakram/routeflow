@@ -396,11 +396,11 @@ describe("a record that isn't there", () => {
 const CODE = "099999999999";
 const productField = () =>
   screen.getAllByPlaceholderText(/description \/ product|search for/i).at(-1)!;
-const scanUnknown = async (field: HTMLElement, selected = false) => {
-  mockAnswers[`/products/barcode/${CODE}`] = refused(404);
+const scanUnknown = async (field: HTMLElement, selected = false, code = CODE) => {
+  mockAnswers[`/products/barcode/${code}`] = refused(404);
   const user = userEvent.setup();
   const marked = selected ? { initialSelectionStart: 0, initialSelectionEnd: 99 } : undefined;
-  await user.type(field, `${CODE}{Enter}`, marked);
+  await user.type(field, `${code}{Enter}`, marked);
   expect(await screen.findAllByText("No product has that code")).not.toHaveLength(0);
 };
 
@@ -450,15 +450,19 @@ describe("New invoice", () => {
     return mockSend.mock.calls.find(([, url]) => url === "/orders/sell")?.[2];
   };
   it.each([
-    ["behind its name", false],
-    ["over its selected name", true],
-  ])("a hand scanner types an unknown code %s: the line is as it was", async (_n, selected) => {
-    const body = await sell(async () => {
-      await scanUnknown(productField(), selected);
-      await waitFor(() => expect(productField()).toHaveValue("Widget"));
-    });
-    expect(body.items).toEqual([expect.objectContaining({ productId: PROD, qty: 1 })]);
-  });
+    ["behind its name", false, CODE],
+    ["over its selected name", true, CODE],
+    ["with letters behind its name (R-5156)", false, "ACME-12X"],
+  ])(
+    "a hand scanner types an unknown code %s: the line is as it was",
+    async (_n, selected, code) => {
+      const body = await sell(async () => {
+        await scanUnknown(productField(), selected, code);
+        await waitFor(() => expect(productField()).toHaveValue("Widget"));
+      });
+      expect(body.items).toEqual([expect.objectContaining({ productId: PROD, qty: 1 })]);
+    },
+  );
   it("the same in an empty line: it is empty again", async () => {
     await sell(async () => {
       await userEvent.click(button(/add line item/i)!);

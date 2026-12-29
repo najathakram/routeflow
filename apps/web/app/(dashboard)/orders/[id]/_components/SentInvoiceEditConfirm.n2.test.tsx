@@ -54,7 +54,7 @@ describe("useSentInvoiceEditConfirm: the server-enforced confirm (B1372 N2)", ()
   it("PIN: a 409 naming an invoice sent after the read opens the confirm with the SERVER's numbers, then retries with the ack", () => {
     render(<Harness numbers={[]} firstError={conflict(["INV-9"])} />);
     fireEvent.click(screen.getByText("Save"));
-    expect(screen.getByText(/Invoice INV-9 was already sent\./)).toBeInTheDocument();
+    expect(screen.getByText(/Invoice INV-9 was already issued\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit anyway" }));
     expect(sentBodies()).toEqual([{ items: [] }, { items: [], ackSentRevert: true }]);
   });

@@ -53,7 +53,7 @@ describe("W-1949 list rows carry movedFrom", () => {
     const out = (await listInvoices(h.deps, {} as never, { role: "TENANT_ADMIN" } as never)) as any;
     expect(out.data[0].movedFrom).toEqual({ customerId: "a", businessName: "Acme Foods" });
     expect(out.data[1].movedFrom).toBeNull();
-    expect(h.queryRaw).toHaveBeenCalledTimes(1);
+    expect(h.queryRaw).toHaveBeenCalledTimes(2); // History, then the emailed read (W-3600)
   });
 
   it("a CUSTOMER caller gets no movedFrom, no move rows and no name read", async () => {
@@ -84,17 +84,16 @@ describe("W-1949 list rows carry movedFrom", () => {
     expect(h.customerFindMany).not.toHaveBeenCalled();
   });
 
-  it("W-3600 C5: each row says whether it was emailed, from the same one History read", async () => {
-    const row = (id: string, sentAt: string | null) => ({
-      ...inv(id),
-      sentAt: sentAt && new Date(`${sentAt}T12:00:00Z`),
-    });
-    const rows = [row("mail", "2026-12-28"), row("issued", "2026-12-28")];
-    rows.push(row("old", "2026-10-01"), row("import", null));
-    const h = harness(rows, [{ ...moved, entityId: "mail", action: "invoice.emailed" }]);
+  it("W-3600 C5: each row says whether it was emailed: one History read and one emailed read", async () => {
+    const h = harness([inv("mail"), inv("issued"), inv("old")], []);
+    h.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "mail", sentAt: new Date("2026-12-28T12:00:00Z"), hasRow: true },
+      { id: "issued", sentAt: new Date("2026-12-28T12:00:00Z"), hasRow: false },
+      { id: "old", sentAt: new Date("2026-10-01T12:00:00Z"), hasRow: false },
+    ]);
     const out = (await listInvoices(h.deps, {} as never, { role: "TENANT_ADMIN" } as never)) as any;
-    expect(out.data.map((r: any) => r.emailed)).toEqual([true, false, true, false]);
-    expect(h.queryRaw).toHaveBeenCalledTimes(1);
+    expect(out.data.map((r: any) => r.emailed)).toEqual([true, false, true]);
+    expect(h.queryRaw).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -106,7 +105,7 @@ describe("W-1949 list rows carry movedFrom", () => {
       const h = harness([inv("i1")], []);
       const out = (await listInvoices(h.deps, {} as never, who as never)) as any;
       expect(out.data[0]).not.toHaveProperty("emailed");
-      expect(JSON.stringify(h.queryRaw.mock.calls)).not.toContain("invoice.emailed");
+      expect(h.queryRaw).toHaveBeenCalledTimes(1);
     },
   );
 

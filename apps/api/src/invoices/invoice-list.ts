@@ -7,7 +7,7 @@ import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { computeDepositFields } from "./deposit-fields";
 import { listAuditFacts } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
-import { wasEmailed } from "./invoice-send-state";
+import { emailedByInvoice } from "./invoice-send-state";
 import { listRowFlags } from "./invoice-row-flags";
 import { seesStaffNote } from "./invoice-staff-note";
 import { splitConfirmed } from "./payment-predicates";
@@ -117,13 +117,16 @@ export async function listInvoices(
   // ONE audit read for the page: each row's revisedAt, and (staff only, W-1949) "Moved from {A}" (invoice-moved-from.ts).
   // A buyer is a CUSTOMER, or the buyer portal's OPERATOR pseudo-user (`type: "BUYER"`): no move rows, no name read.
   const tenantId = deps.prisma.getTenantId();
-  const { revisedAt, movedFrom, emailedIds } = await listAuditFacts(
+  const { revisedAt, movedFrom } = await listAuditFacts(
     deps.prisma,
     deps.prisma.forTenant(),
     tenantId,
     data,
     !isBuyer,
   );
+  // W-3600: staff only, one read for the page; a customer's list never asks.
+  const ids = isBuyer ? [] : data.map((inv) => inv.id);
+  const emailed = await emailedByInvoice(deps.prisma, tenantId, ids);
   const overdueBy = overdueCutoff(new Date(), tz);
   const todayIso = overdueBy.toISOString().slice(0, 10); // the tenant's day, like isOverdue (and the deposit check)
   const computedData = data.map((inv) => {
@@ -157,7 +160,7 @@ export async function listInvoices(
       ...(!isBuyer && tenantId
         ? {
             movedFrom: movedFrom.get(inv.id) ?? null,
-            emailed: wasEmailed(emailedIds.has(inv.id), inv.sentAt),
+            emailed: emailed.get(inv.id) ?? false,
           }
         : {}),
       ...(isBuyer ? {} : { ...disputeFlagOf(inv), followUpState: undefined }),

@@ -121,7 +121,7 @@ export function invoiceSendStateLine(
   const to = sendState.lastSentTo ? ` to ${sendState.lastSentTo}` : "";
   switch (sendState.state) {
     case "markedSentNotEmailed":
-      return `Issued ${when}. Not emailed.`;
+      return `Issued ${when}. No email on record.`;
     case "unchanged":
       return `Emailed ${when}${to}. No changes since.`;
     case "changedSinceSent":
