@@ -39,7 +39,16 @@ const draft = {
   createdAt: "2026-12-01T10:00:00.000Z",
   updatedAt: "2026-12-01T10:00:00.000Z",
 };
+const ORDER = {
+  id: "po1",
+  poNumber: "PO-1",
+  status: "SENT",
+  items: [{ productId: "p12", qtyOrdered: 48, unitCost: 3.9 }],
+};
 let mockProduct: object;
+let mockDraft: object;
+let mockOrder: object;
+const mockOrders = { data: [ORDER] };
 const mockSend = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -47,7 +56,7 @@ jest.mock("@/lib/api-client", () => ({
       const level = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
       if (level)
         return Promise.resolve({ data: { ...mockProduct, scanMatch: { levels: [level] } } });
-      if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: draft });
+      if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: mockDraft });
       return Promise.resolve({ data: url === "/products" ? { data: [mockProduct] } : [] });
     },
     post: (...a: unknown[]) => mockSend(...a),
@@ -67,11 +76,13 @@ jest.mock("@/lib/api/vendor-bills", () => ({
 jest.mock("@/lib/api/inventory", () => ({
   ...jest.requireActual("@/lib/api/inventory"),
   useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply" }] }),
-  usePurchaseOrders: () => ({ data: { data: [] } }),
-  usePurchaseOrder: () => ({ data: undefined }),
+  usePurchaseOrders: () => ({ data: mockOrders }),
+  usePurchaseOrder: () => mockOrder,
 }));
 beforeEach(() => {
   mockProduct = COLA;
+  mockDraft = draft;
+  mockOrder = { data: undefined };
   mockSend.mockReset().mockResolvedValue({ data: draft });
 });
 
@@ -153,5 +164,91 @@ describe.each([
     await scan("UNIT");
     expect(shown()).toEqual(["", ""]);
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+/** A saved draft with these lines, maybe on an order. */
+const draftOf = (items: object[], more: object = {}) => (mockDraft = { ...draft, items, ...more });
+const onOrder = { purchaseOrder: { id: "po1", poNumber: "PO-1" } };
+const fee = draft.items[0];
+const cola = (unitCost: number, packSize: number | null = null) => ({
+  ...{ id: "i2", productId: "p12", description: "Acme Cola", qty: 1, unitCost, packSize },
+});
+const cost = async (save: RegExp) => (await sent(save)).unitCost;
+
+describe("what the bill allows", () => {
+  it("New bill: the order picked after the scan sets the piece cost, and taken off again it doesn't", async () => {
+    await openNew();
+    await scan("UNIT");
+    type(boxes()[0], "24");
+    const order = screen.getByRole("option", { name: "PO-1" }).closest("select")!;
+    type(order, "po1");
+    expect(shown()).toEqual(["24", "93.6000"]);
+    type(order, "");
+    expect(shown()).toEqual(["24", "94.0000"]);
+    type(order, "po1");
+    expect(await cost(/^create bill$/i)).toBe(93.6);
+  });
+
+  it.each([
+    ["can be read", { data: ORDER }, 93.6],
+    ["is refused", { data: undefined, isError: true }, 47],
+  ])("a saved draft whose order %s, 24 typed", async (_name, order, now) => {
+    draftOf([fee], onOrder);
+    mockOrder = order;
+    await openDraft();
+    await scan("UNIT");
+    type(boxes()[0], "24");
+    expect(await cost(/save changes/i)).toBe(now);
+  });
+
+  it("New bill: beside a -10.00 line the piece keeps the stored cost", async () => {
+    await openNew();
+    await scan("UNIT");
+    expect(screen.getByText("Total: $3.92")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /add (line )?item/i }));
+    type(boxes()[1], "-10");
+    expect(document.getElementById("vb-cost-0")).toHaveValue(47);
+    expect(screen.getByText("Total: $37.00")).toBeVisible();
+    expect(screen.getByText(NOTE)).toBeVisible();
+  });
+
+  it("a saved draft: beside a -10.00 line the piece keeps the stored cost", async () => {
+    draftOf([{ ...fee, unitCost: -10 }]);
+    await openDraft();
+    await scan("UNIT");
+    expect(screen.getByText("Total: $37.00")).toBeVisible();
+    expect(screen.getByText(NOTE)).toBeVisible();
+    expect(await cost(/save changes/i)).toBe(47);
+  });
+
+  it("a saved draft: its freight line taken out keeps the stored cost", async () => {
+    draftOf([fee]);
+    await openDraft();
+    await scan("UNIT");
+    expect(shown()).toEqual(["", "3.9167"]);
+    fireEvent.click(screen.getAllByTitle("Remove line")[0]);
+    expect(screen.getByText(NOTE)).toBeVisible();
+    expect(await cost(/save changes/i)).toBe(47);
+  });
+
+  it.each([
+    ["one piece at its share, 12 typed", cola(3.9167), {}, "12", 47],
+    ["24 on an order that can't be read, 20 typed", cola(93.6, 24), onOrder, "20", 78],
+  ])("a saved line, %s", async (_name, line, more, pack, now) => {
+    draftOf([line], more);
+    mockOrder = { data: undefined, isError: true };
+    await openDraft();
+    await settle();
+    expect(boxes()[1]).toHaveValue(line.unitCost);
+    type(boxes()[0], pack);
+    expect(await cost(/save changes/i)).toBe(now);
+  });
+
+  it("a scanned piece still offers the case", async () => {
+    await openNew();
+    await scan("UNIT");
+    fireEvent.click(await screen.findByRole("button", { name: "Use cases of 12" }));
+    expect(shown()).toEqual(["12", "47.0000"]);
   });
 });

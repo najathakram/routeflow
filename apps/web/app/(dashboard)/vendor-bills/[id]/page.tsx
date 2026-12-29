@@ -70,7 +70,14 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
+import {
+  chargeLineCut,
+  linePrefillFor,
+  packToSend,
+  savedPackBox,
+  scannedCosts,
+  swapPrefill,
+} from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
@@ -952,7 +959,16 @@ export default function VendorBillDetailPage() {
   const [editInvoiceNo, setEditInvoiceNo] = React.useState("");
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
-  const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
+  const [typedItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
+  const { data: editProducts } = useLineProducts(typedItems.map((r) => r.productId));
+  const editOrder = useOrderItems(isEditing ? bill?.purchaseOrder?.id : undefined);
+  // The lines as shown and sent (W-3581).
+  const editItems = scannedCosts(
+    typedItems,
+    bill?.purchaseOrder ? (editOrder ?? null) : undefined,
+    editProducts,
+    chargeLineCut(bill?.items, typedItems),
+  );
   const scans = useBillScans(true); // W-3341: Save waits for the scans that are still being looked up
   const { restart } = scans;
   const setEditing = React.useCallback(
@@ -990,6 +1006,9 @@ export default function VendorBillDetailPage() {
         unitCost: String(item.unitCost),
         // A saved 1 is the "by the piece" answer: keep it, or the reopened line asks again and saves none.
         packSize: savedPackBox(item),
+        ...(item.unitLabel
+          ? {}
+          : { scanned: { saved: Number(item.unitCost), pack: billLineUnit(item).factor } }),
         sku: item.sku ?? null,
         lineTotal: item.lineTotal != null ? Number(item.lineTotal) : null,
       })),

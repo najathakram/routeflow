@@ -1,7 +1,7 @@
 import { flushSync } from "react-dom";
 import { DEFAULT_PACK_LABEL, billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
 import { usePurchaseOrder } from "@/lib/api/inventory";
-import { toPieces } from "@/lib/bill-case-prefill";
+import { toPieces, type ScannedPiece } from "@/lib/bill-case-prefill";
 
 /** What the case line reads and writes on a bill line. */
 export interface CaseRow {
@@ -21,6 +21,8 @@ export interface CaseRow {
   /** The case line as it stood before "n pieces", for the way back. */
   /** `piece`: the unrounded cost of one, set when the tap converted a filled cost. */
   casesWas?: { packSize: number; packTapped?: boolean; suspectCost?: boolean; piece?: number };
+  /** Set on a scanned or saved piece line until a cost is typed or the product changes: see `scannedCosts` (W-3581). */
+  scanned?: ScannedPiece;
 }
 
 type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost"> & {
@@ -28,7 +30,11 @@ type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost"> & {
   unitCost?: string;
 };
 
-type OrderItems = ReadonlyArray<{ productId: string; qtyOrdered: number | string }>;
+type OrderItems = ReadonlyArray<{
+  productId: string;
+  qtyOrdered: number | string;
+  unitCost?: number | string;
+}>;
 
 /** Rows filled from a purchase order carry its price. */
 export const ofOrder = <T,>(rows: T[]) => rows.map((r) => ({ ...r, orderCost: true }));
@@ -61,10 +67,11 @@ export function useOrderItems(id?: string): OrderItems | null | undefined {
  */
 export const tappedPackLeaves = <Blank,>(
   row: Pick<CaseRow, "productId" | "packTapped" | "costTyped" | "orderCost" | "casesWas">,
-  patch: { productId?: string; unitCost?: string; packSize?: number | string },
+  patch: { productId?: string; unitCost?: string; packSize?: number | string; costTyped?: boolean },
   blank: Blank,
 ) => {
   if (patch.productId === undefined) {
+    if (patch.costTyped) return { scanned: undefined };
     // A cost the tap converted is priced from its piece cost for any Pcs/case, typed or tapped (blank is 1).
     const piece = row.casesWas?.piece;
     if (!("packSize" in patch) || "unitCost" in patch || row.costTyped || !piece) return {};
@@ -78,7 +85,8 @@ export const tappedPackLeaves = <Blank,>(
       : swapped
         ? { costTyped: true, orderCost: false }
         : {}),
-    ...(swapped || "packSize" in patch ? { casesWas: undefined } : {}),
+    ...(swapped ? { casesWas: undefined } : {}),
+    ...(swapped || "unitCost" in patch ? { scanned: undefined } : {}),
     // A pick that fills Pcs/case is not the tap: "n pieces" comes with it.
     ...("packSize" in patch ? { packTapped: false } : {}),
     ...(swapped && row.packTapped ? { packSize: blank, packTapped: false } : {}),
@@ -177,7 +185,13 @@ export function CasePackHint({
     if (pack >= 1) return null;
     // Compared only, never stored or sent: unrounded, so a cheap piece price is not rounded away.
     const pieceSells = Number(product.pricePerUnit ?? 0) / upb;
-    if (unitCost !== "" && pieceSells > 0 && Number(unitCost) <= pieceSells) return null;
+    if (
+      !(row.scanned && "stored" in row.scanned) &&
+      unitCost !== "" &&
+      pieceSells > 0 &&
+      Number(unitCost) <= pieceSells
+    )
+      return null;
     if (orderItems !== undefined) {
       if (orderItems === null) return null;
       // As the server's gate counts (assertBillWithinPo): pieces per product, over every line of both.

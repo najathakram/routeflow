@@ -37,6 +37,16 @@ describe("findPoMatchViolations — the bill-vs-PO hard gate (units/PO step 7)",
     });
   });
 
+  it("one case of 24 at the order's own piece cost passes, at a dearer share it doesn't (W-3581)", () => {
+    const caseOf24 = (cost: number) =>
+      findPoMatchViolations(
+        [po("p1", 24, 3.9)],
+        [{ ...bill("p1", 24, Number((cost / 24).toFixed(4))), ownQty: 1, ownUnitCost: cost }],
+      );
+    expect(caseOf24(93.6)).toEqual([]);
+    expect(reasons(caseOf24(94))).toEqual(["PRICE_EXCEEDS_PO", "TOTAL_EXCEEDS_PO"]);
+  });
+
   it("sums a product billed on several lines before comparing to what was ordered", () => {
     const v = findPoMatchViolations(
       [po("p1", 24, 2.5)],

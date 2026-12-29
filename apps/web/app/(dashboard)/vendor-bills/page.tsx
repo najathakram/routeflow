@@ -52,7 +52,7 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
-import { pickLineUpdate } from "@/lib/bill-case-prefill";
+import { pickLineUpdate, scannedCosts } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
@@ -189,9 +189,9 @@ function CreateBillModal({
   const [notes, setNotes] = React.useState("");
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
-  const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
+  const [typedLines, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
   // One read for every line: the case hint needs each product's pieces per box.
-  const { data: lineProducts } = useLineProducts(lineItems.map((r) => r.productId));
+  const { data: lineProducts } = useLineProducts(typedLines.map((r) => r.productId));
   const qtyWord = (r: LineItemRow) =>
     qtyUnitWord(
       r,
@@ -210,16 +210,22 @@ function CreateBillModal({
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
   const scans = useBillScans(false);
-  const lineItemsRef = React.useRef(lineItems);
+  const lineItemsRef = React.useRef(typedLines);
   React.useEffect(() => {
-    lineItemsRef.current = lineItems;
-  }, [lineItems]);
+    lineItemsRef.current = typedLines;
+  }, [typedLines]);
 
   const { data: posData } = usePurchaseOrders(supplierId ? { supplierId } : undefined);
   // W-1477 S2b: a closed or cancelled PO can't be billed (the server refuses it), so the picker leaves it out.
   const purchaseOrders: Array<{ id: string; poNumber: string; status?: string }> =
     billablePurchaseOrders((posData as any)?.data ?? []);
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
+  const orderItems = orderItemsOf(purchaseOrderId, [...purchaseOrders, fromPo]);
+  // The lines as shown, kept and sent (W-3581).
+  const lineItems = React.useMemo(
+    () => scannedCosts(typedLines, orderItems),
+    [typedLines, orderItems],
+  );
   const [poRefusal, setPoRefusal] = React.useState<PoBillRefusal | null>(null);
   const keptPoRef = React.useRef<{ supplierId: string; id: string } | null>(null);
   const kept = useBillDraft(
@@ -849,7 +855,7 @@ function CreateBillModal({
                   <CasePackHint
                     row={row}
                     rows={lineItems}
-                    orderItems={orderItemsOf(purchaseOrderId, [...purchaseOrders, fromPo])}
+                    orderItems={orderItems}
                     products={lineProducts}
                     inputId={`vb-pack-${i}`}
                     onUse={(patch) => updateLineItem(i, patch)}

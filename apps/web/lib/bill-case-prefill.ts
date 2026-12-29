@@ -77,24 +77,22 @@ export function toPieces(
     orderCost?: boolean;
     packTapped?: boolean;
     suspectCost?: boolean;
-    casesWas?: { piece?: number };
   },
   product: Parameters<typeof caseCostPrefill>[0],
 ) {
   const unitCost = row.unitCost ?? "";
-  // An average that is really a case cost (the 2x rule) is no piece cost: only a scanned piece's share is.
-  const piece = suspectBlank(product) ? row.casesWas?.piece : onePiece(product);
-  const keep = row.costTyped || row.orderCost || unitCost === "" || !piece;
+  // An average that is really a case cost (the 2x rule) is no piece cost to multiply back.
+  const keep = row.costTyped || row.orderCost || unitCost === "" || suspectBlank(product);
   return {
     packSize: 1,
     packTapped: true,
-    unitCost: keep ? unitCost : piece.toFixed(4),
+    unitCost: keep ? unitCost : pieceCost(product),
     suspectCost: !keep && aboveSale(product),
     casesWas: {
       packSize: Math.trunc(Number(row.packSize) || 0),
       packTapped: row.packTapped,
       suspectCost: row.suspectCost,
-      piece: keep ? undefined : piece,
+      piece: keep ? undefined : onePiece(product),
     },
   };
 }
@@ -255,18 +253,92 @@ export function scanTarget(
       Math.max(1, Number(r.packSize) || 1) === pack,
   );
 
-  // A stored cost that is really a box's (the 2x rule): one piece is its share (W-3581).
-  const share = suspectBlank(p);
-  const piece = share ? onePiece(p) / Math.trunc(Number(p.unitsPerBox)) : onePiece(p);
-  // A Pcs/case put on a piece line later prices it for that many, where the cost is surely one piece's.
-  const sure = share || (Number(p.pricePerUnit ?? 0) > 0 && !aboveSale(p));
+  const scanned = boxed ? undefined : boxShare(p);
   const fresh = {
     unit: p.unit,
     qty: "1",
-    unitCost: boxed?.unitCost ?? (piece > 0 ? piece.toFixed(4) : ""),
+    unitCost: boxed?.unitCost ?? pieceCost(p),
     ...(boxed ? { packSize: boxed.packSize } : {}),
-    ...(!boxed && sure ? { casesWas: { packSize: 1, piece } } : {}),
+    ...(scanned ? { scanned } : {}),
     ...(aboveSale(p) ? { suspectCost: true } : {}),
   };
   return { existing, fresh };
 }
+
+/** One piece's share of a stored cost that is plainly a box's (W-3581); or a saved line's cost, for its Pcs/case. */
+export type ScannedPiece = { piece: number; stored: number } | { saved: number; pack: number };
+
+type Costed = Parameters<typeof caseCostPrefill>[0];
+const boxShare = (p: Costed) =>
+  suspectBlank(p)
+    ? { piece: onePiece(p) / Math.trunc(Number(p.unitsPerBox)), stored: onePiece(p) }
+    : undefined;
+
+/**
+ * The lines as shown and sent: a scanned piece of such a product costs its share of the box, for its Pcs/case. A saved
+ * line at that share, or below it on an order's bill, follows a changed Pcs/case (`products`: its product). With an
+ * order linked it is the order's cost where that is lower; where the page can't tell, a scanned one is never above the
+ * stored cost. A bill the share would take below zero, or that lost a charge's line (`keep`), keeps the stored cost.
+ */
+export function scannedCosts<
+  Row extends {
+    productId: string;
+    qty: string;
+    unitCost: string;
+    packSize?: number | string;
+    scanned?: ScannedPiece;
+  },
+>(
+  rows: Row[],
+  order: ReadonlyArray<{ productId: string; unitCost?: number | string }> | null | undefined,
+  products: ReadonlyArray<{ id: string } & Costed> = [],
+  keep = false,
+): Row[] {
+  const twice = new Set(order?.map((o) => o.productId)).size !== order?.length;
+  const agreed = (id: string) =>
+    (!twice && Number(order?.find((o) => o.productId === id)?.unitCost)) || 0;
+  const marks = rows.map(({ scanned: s, productId }) => {
+    if (!s || "stored" in s) return s && { ...s, saved: 0, pack: 0 };
+    const p = products.find((x) => x.id === productId);
+    const box = p && boxShare(p);
+    if (!box || !(s.saved > 0)) return undefined;
+    const at = (piece: number) =>
+      costPerSellingUnit(piece, s.pack).toFixed(4) === s.saved.toFixed(4);
+    const share = at(box.piece) || at(Math.min(box.piece, agreed(productId)));
+    if (share && s.pack !== Math.trunc(Number(p.unitsPerBox))) return { ...box, ...s };
+    // The order took this cost a piece.
+    const own = s.saved / s.pack;
+    const ordered = order === null || (order && s.pack === 1);
+    return ordered && own <= box.piece ? { ...box, ...s, piece: own } : undefined;
+  });
+  if (!marks.some(Boolean)) return rows;
+  const costs = rows.map((r, i) => {
+    const s = marks[i];
+    if (!s) return parseFloat(r.unitCost) || 0;
+    const limit = agreed(r.productId);
+    const n = Math.max(Math.trunc(Number(r.packSize) || 0), 1);
+    if (n === s.pack) return s.saved;
+    const cost = costPerSellingUnit(limit ? Math.min(s.piece, limit) : s.piece, n);
+    const sure = order === undefined || limit || (order === null && s.pack);
+    return sure ? cost : Math.min(cost, s.stored);
+  });
+  const total = rows.reduce((sum, r, i) => sum + (parseFloat(r.qty) || 0) * costs[i], 0);
+  return rows.map((r, i) => {
+    const s = marks[i];
+    if (!s) return r;
+    const cost = keep || roundMoney(total) < 0 ? Math.max(s.saved, s.stored) : costs[i];
+    return { ...r, scanned: s, unitCost: cost.toFixed(4), suspectCost: true };
+  });
+}
+
+type Amount = { productId?: string | null; qty: number | string; unitCost: number | string };
+/** What the lines without a product add up to. */
+const unlinked = (lines: ReadonlyArray<Amount>) =>
+  roundMoney(
+    lines.reduce((sum, l) => sum + (l.productId ? 0 : Number(l.qty) * Number(l.unitCost)), 0),
+  );
+/** The lines without a product add up to less than when saved: a freight charge may need the bill's amount. */
+export const chargeLineCut = (
+  saved: ReadonlyArray<Amount> = [],
+  rows: ReadonlyArray<Amount & { description: string }>,
+) => unlinked(saved) > Math.max(0, unlinked(rows.filter((r) => r.description.trim())));

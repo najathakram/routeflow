@@ -1,8 +1,10 @@
 import { readFileSync } from "fs";
 import {
   caseCostPrefill,
+  chargeLineCut,
   linePrefillFor,
   pickLineUpdate,
+  scannedCosts,
   scanTarget,
   swapPrefill,
   toPieces,
@@ -170,27 +172,37 @@ describe("a stored cost that is a whole box's (W-3581)", () => {
   type P = Parameters<typeof scanTarget>[0];
   const scanned = (p: P, level: "UNIT" | "BOX") =>
     scanTarget({ ...p, scanMatch: { levels: [level] } } as P, []).fresh;
-  type Row = Parameters<typeof tappedPackLeaves>[0] & { unitCost: string; packSize?: number };
+  type Row = Parameters<typeof tappedPackLeaves>[0] &
+    Omit<Parameters<typeof scannedCosts>[0][number], "packSize"> & { packSize?: number };
   const patched = (r: Row, patch: Partial<Row>): Row => ({
     ...r,
     ...tappedPackLeaves(r, patch, undefined),
     ...patch,
   });
   const piece = (p: P): Row => ({ productId: p.id, ...scanned(p, "UNIT") });
+  /** A line as the pages show and send it. */
+  const seen = (row: Row, ...more: [Parameters<typeof scannedCosts>[1]?, P[]?, boolean?]) =>
+    scannedCosts([row], more[0], more[1] as never, more[2])[0];
 
   it("a scanned piece costs its share of a box cost", () => {
-    expect(scanned(boxCost, "UNIT")).toMatchObject({ unitCost: "3.9167", suspectCost: true });
+    expect(seen(piece(boxCost))).toMatchObject({ unitCost: "3.9167", suspectCost: true });
     const avg = { ...noPrice, pricePerUnit: "40" };
-    expect(scanned(avg, "UNIT")).toMatchObject({ unitCost: "7.5000", suspectCost: true });
+    expect(seen(piece(avg))).toMatchObject({ unitCost: "7.5000", suspectCost: true });
   });
   it.each([
     ["a box cost", boxCost, 12, "47.0000"],
-    ["a right cost", good, 12, "9.9996"],
+    ["a right cost", good, 12, "0.8333"],
+    [
+      "no pack size",
+      { ...box12, averageCost: "30", unitsPerBox: null, pricePerUnit: "36" },
+      12,
+      "30.0000",
+    ],
     ["a box of 2, where RouteFlow can't tell", pair, 2, "47.0000"],
     ["no price", noPrice, 5, "37.5000"],
   ])("Pcs/case put on a scanned piece: %s", (_name, p, packSize, cost) => {
-    expect(patched(piece(p), { packSize }).unitCost).toBe(cost);
-    expect(patched(piece(p), { packSize, packTapped: true }).unitCost).toBe(cost);
+    expect(seen(patched(piece(p), { packSize })).unitCost).toBe(cost);
+    expect(seen(patched(piece(p), { packSize, packTapped: true })).unitCost).toBe(cost);
   });
   it("the same product then picked by hand forgets the scanned piece", () => {
     const row = patched(piece(good), pickLineUpdate(good, {}));
@@ -217,5 +229,75 @@ describe("a stored cost that is a whole box's (W-3581)", () => {
     const pieces = toPieces({ ...linePrefillFor(loss, {}), packSize: 5 }, loss);
     expect(pieces).toMatchObject({ unitCost: "9.0000", suspectCost: true });
     expect(pieces.casesWas.suspectCost).toBe(true);
+  });
+  it("a right cost: pick, 1 piece, pick again keeps the piece cost", () => {
+    const pick = (r: Row) => patched(r, pickLineUpdate(good, {}) as Partial<Row>);
+    const start = pick({ productId: "", qty: "1", unitCost: "" });
+    const again = pick(patched(start, toPieces(start, good) as Partial<Row>));
+    expect(seen(patched(again, { packSize: undefined })).unitCost).toBe("0.8333");
+    expect(seen(patched(again, { packSize: 24 })).unitCost).toBe("19.9992");
+  });
+
+  const order = (unitCost: number, times = 1) =>
+    Array.from({ length: times }, () => ({ productId: "p12", unitCost }));
+  it.each([
+    ["at 3.90", order(3.9), ["3.9000", "46.8000", "93.6000"]],
+    ["at 47.00 a piece", order(47), ["3.9167", "47.0000", "94.0000"]],
+    ["that can't be read", null, ["3.9167", "47.0000", "47.0000"]],
+    ["that lists the product twice", order(3.9, 2), ["3.9167", "47.0000", "47.0000"]],
+    ["at 0", order(0), ["3.9167", "47.0000", "47.0000"]],
+  ])("an order %s: 1, 12 and 24 pieces", (_name, o, costs) => {
+    const line = piece(boxCost);
+    const at = [undefined, 12, 24].map((n) => seen(patched(line, { packSize: n }), o).unitCost);
+    expect(at).toEqual(costs);
+  });
+  it("a bill the share would take below zero keeps the stored cost, with the note", () => {
+    const less = { productId: "", qty: "1", unitCost: "-10.00" };
+    const more = { ...less, unitCost: "20.00" };
+    const [line, other] = scannedCosts([piece(boxCost), less], undefined);
+    expect(line).toMatchObject({ unitCost: "47.0000", suspectCost: true });
+    expect(other).toBe(less);
+    expect(scannedCosts([piece(boxCost), less, more], undefined)[0].unitCost).toBe("3.9167");
+  });
+
+  const saved = (cost: number, pack: number): Row => ({
+    productId: "p12",
+    qty: "1",
+    unitCost: String(cost),
+    ...(pack > 1 ? { packSize: pack } : {}),
+    scanned: { saved: cost, pack },
+  });
+  it.each([
+    ["one piece at the share", 3.9167, 1, 12, undefined, 47],
+    ["24 at the share", 94, 24, 12, undefined, 47],
+    ["a whole box", 47, 12, 24, undefined, 47],
+    ["a typed cost", 3.5, 1, 12, undefined, 3.5],
+    ["an order's 3.90", 3.9, 1, 12, order(3.9), 46.8],
+    ["an order's 3.90 for 24", 93.6, 24, 20, order(3.9), 78],
+    ["24 on an order that can't be read", 93.6, 24, 20, null, 78],
+    ["the same, Pcs/case as saved", 93.6, 24, 24, null, 93.6],
+    ["the same, more pieces", 93.6, 24, 36, null, 140.4],
+    ["a dearer cost, order can't be read", 100, 24, 20, null, 100],
+    ["untouched, its order is cheaper now", 3.9167, 1, 1, order(3.9), 3.9167],
+  ])("a saved line, %s", (_name, cost, pack, packSize, o, now) => {
+    const line = seen(patched(saved(cost, pack), { packSize }), o, [boxCost]);
+    expect(Number(line.unitCost)).toBe(now);
+  });
+
+  it("a freight line taken out or lowered keeps the stored cost (its charge needs the amount)", () => {
+    const [fee, cola] = [
+      { qty: 1, unitCost: 40 },
+      { productId: "p12", qty: 1, unitCost: 9 },
+    ];
+    const row = { description: "Freight", qty: "1", unitCost: "40" };
+    expect(chargeLineCut([fee, cola], [row])).toBe(false);
+    expect(chargeLineCut([fee], [])).toBe(true);
+    expect(chargeLineCut([fee], [{ ...row, unitCost: "10" }])).toBe(true);
+    expect(chargeLineCut([fee], [{ ...row, description: " " }])).toBe(true);
+    const less = { description: "Discount", qty: "1", unitCost: "-10" };
+    expect(chargeLineCut([fee], [row, less])).toBe(true);
+    expect(chargeLineCut([{ ...fee, unitCost: -10 }], [])).toBe(false);
+    const line = seen(piece(boxCost), undefined, [], true);
+    expect(line).toMatchObject({ unitCost: "47.0000", suspectCost: true });
   });
 });
