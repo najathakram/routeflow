@@ -98,7 +98,7 @@ describe("Stock movements rows that move no pieces (W-2440)", () => {
       row("chg", { type: "LANDED_COST", quantity: 0, unitCost: null, costValue: "120.5" }),
     ];
     renderWithProviders(<MovementsPage />);
-    const cost = cells(rowOf("chg"))[4];
+    const cost = cells(rowOf("chg"))[5];
     expect(cost).toHaveTextContent("$120.50");
     const note = within(cost).getByText("added to stock value");
     expect(note.className).toContain("text-xs");
@@ -110,7 +110,7 @@ describe("Stock movements rows that move no pieces (W-2440)", () => {
       row("rev", { type: "LANDED_COST", quantity: 0, unitCost: null, costValue: "-120.5" }),
     ];
     renderWithProviders(<MovementsPage />);
-    const cost = cells(rowOf("rev"))[4];
+    const cost = cells(rowOf("rev"))[5];
     expect(cost).toHaveTextContent("$120.50");
     expect(cost).not.toHaveTextContent("-");
     expect(within(cost).getByText("taken off stock value")).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe("Stock movements rows that move no pieces (W-2440)", () => {
     mockRows = [row("hid", { type: "LANDED_COST", quantity: 0, unitCost: null, costValue: null })];
     mockMeta = { costVisible: false };
     renderWithProviders(<MovementsPage />);
-    const cost = cells(rowOf("hid"))[4];
+    const cost = cells(rowOf("hid"))[5];
     expect(within(cost).getByText("Cost hidden")).toBeInTheDocument();
     expect(cost).not.toHaveTextContent("stock value");
   });
@@ -128,13 +128,13 @@ describe("Stock movements rows that move no pieces (W-2440)", () => {
   it("a purchase charge with no cost and not hidden shows a dash", () => {
     mockRows = [row("nul", { type: "LANDED_COST", quantity: 0, unitCost: null, costValue: null })];
     renderWithProviders(<MovementsPage />);
-    expect(cells(rowOf("nul"))[4]).toHaveTextContent(/^—$/);
+    expect(cells(rowOf("nul"))[5]).toHaveTextContent(/^—$/);
   });
 
   it("a cost update keeps its per-unit cost", () => {
     mockRows = [row("upd", { type: "COST_BASIS", quantity: 0, unitCost: "2.5" })];
     renderWithProviders(<MovementsPage />);
-    expect(cells(rowOf("upd"))[4]).toHaveTextContent("$2.5000");
+    expect(cells(rowOf("upd"))[5]).toHaveTextContent("$2.5000");
   });
 });
 

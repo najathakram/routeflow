@@ -10,6 +10,11 @@ export class ListMovementsDto {
   @IsEnum(MovementType)
   type?: MovementType;
 
+  /** The rows one count or variant split wrote (`STOCK_COUNT-…`, `VARIANT_ASSIGN-…`), matched whole. */
+  @IsOptional()
+  @IsString()
+  reference?: string;
+
   @IsOptional()
   @IsDateString()
   from?: string;

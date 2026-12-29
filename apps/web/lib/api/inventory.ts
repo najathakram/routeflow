@@ -38,6 +38,7 @@ export function useStockOverview() {
 export function useStockMovements(params?: {
   productId?: string;
   type?: string;
+  reference?: string;
   from?: string;
   to?: string;
   page?: number;

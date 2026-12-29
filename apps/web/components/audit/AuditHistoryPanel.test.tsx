@@ -244,4 +244,19 @@ describe("AuditHistoryPanel plain words (W-2862)", () => {
     expect(await screen.findByText("Status: Issued → Something new")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/SENT|VOID|ISSUED|SOMETHING_NEW/);
   });
+
+  it("W-3464 a stock line shows the stock before and after; a row without them shows no figure", async () => {
+    const stock = { action: "stock.adjustment", label: "Stock adjusted", area: "STOCK" as const };
+    mockGet.mockResolvedValue(
+      page([
+        entry({ ...stock, id: "s1", before: { stock: 100 }, after: { stock: 93 } }),
+        entry({ ...stock, id: "s2", before: { stock: 5 }, after: { stock: 0 } }),
+        entry({ ...stock, id: "old" }),
+      ]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Stock: 100 → 93")).toBeInTheDocument();
+    expect(screen.getByText("Stock: 5 → 0")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Stock: /)).toHaveLength(2);
+  });
 });
