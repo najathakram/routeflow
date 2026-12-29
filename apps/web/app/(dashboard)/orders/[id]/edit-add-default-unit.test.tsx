@@ -108,7 +108,7 @@ describe("order edit: a newly added product starts on its default unit (B1215 it
   });
 });
 
-// W-3621: a sent price is refused (403) without the price right; with none sent the server books the memory itself.
+// W-3621: a sent price is refused (403) without the price right; with none sent this page's add books the tier price.
 describe("order edit: no price right, an added line sends no remembered price", () => {
   it.each([
     ["typed down to 20", { lastPrice: 20, stickyPrice: null }],

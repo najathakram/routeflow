@@ -1000,7 +1000,7 @@ export function EditableLineItems({
       // server stored it MANUAL instead of resolving the tier as SPECIAL.
       const base = tierPriceFor(p);
       const startPrice = addedLineStartPrice(
-        // no price right: a sent price is refused (403); the server books the memory itself
+        // no price right: a sent price is refused (403); an added line with none books the tier price, never the memory
         priceEditAllowed ? priceHistory?.[p.id] : undefined,
         base,
         Number(p.pricePerUnit ?? 0),
