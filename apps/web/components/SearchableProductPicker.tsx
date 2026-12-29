@@ -13,7 +13,6 @@ import {
   resolveProductByCode,
   SCAN_LOOKUP_TIMEOUT_MS,
 } from "@/lib/barcode-resolve";
-import { typedInto } from "@/lib/scan-in-field";
 
 interface PickerProduct {
   id: string;
@@ -91,13 +90,6 @@ interface SearchableProductPickerProps {
    * long composed names never need truncating. Defaults to on.
    */
   preview?: boolean;
-  /**
-   * W-3302, a bill's line: the bill looks an entered code up, places its product in this line or on another and says a
-   * miss. It gives nothing when the scan was ended.
-   */
-  onScan?: (code: string) => Promise<{ product?: object; failed?: boolean } | undefined>;
-  /** Escape: the code just entered counts no more. "named": Enter picks a row by its name instead. */
-  onEnd?: (how: "Escape" | "named") => void;
 }
 
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
@@ -131,8 +123,6 @@ export function SearchableProductPicker({
   async: asyncMode,
   selectedLabel,
   preview = true,
-  onScan,
-  onEnd,
 }: SearchableProductPickerProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -259,8 +249,6 @@ export function SearchableProductPicker({
 
   const arrowedRows = React.useRef<PickerProduct[] | null>(null);
   const lookup = React.useRef(0);
-  const out = React.useRef(0); // `onScan`'s newest lookup, while it is out and nothing was typed since
-  const looked = React.useRef(""); // its code, for the next scan to take its place
   const [lookupNote, setLookupNote] = React.useState("");
   const held = React.useRef(value);
   held.current = value;
@@ -300,27 +288,12 @@ export function SearchableProductPicker({
     else if (!named) setLookupNote(`No product was picked for "${code.trim()}".`);
   };
 
-  const scanLine = async (code: string) => {
-    const asked = (out.current = ++lookup.current);
-    looked.current = code;
-    setLookupNote("");
-    const found = await onScan!(code);
-    if (out.current === asked) out.current = 0;
-    if (!found || asked !== lookup.current) return;
-    if (found.failed) setLookupNote(LOOKUP_FAILED);
-    if (!found.product) return;
-    setSearch("");
-    setOpen(false);
-  };
-
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     // B672 audit: a wedge-scan Enter (BarcodeScannerButton, when this input carries a companion
     // scanner via `inputRef`) already called preventDefault() and handled itself — this handler
     // must not also treat it as a manual Enter (opening the dropdown / picking the highlighted
     // row), or a real scan double-fires.
-    if (e.key === "Escape") onEnd?.("Escape");
-    // Typed on, also when a code of one character is typed again: no change event then.
-    if (e.key === "Escape" || (onScan && e.key.length === 1)) lookup.current++;
+    if (e.key === "Escape") lookup.current++;
     if (e.defaultPrevented && e.key !== "Escape") return; // Escape: see use-listbox-nav (a window marks it handled)
     if (open && e.key === "Tab") {
       setOpen(false); // W-694: keyboard focus leaves the field, so the list must not stay open
@@ -333,18 +306,14 @@ export function SearchableProductPicker({
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") arrowedRows.current = sourceProducts;
     const arrowed = arrowedRows.current === sourceProducts;
-    const again = !!onScan && out.current === lookup.current; // a second Enter for the same scan
-    if (open && e.key === "Enter" && (again || unsettled()) && !arrowed && search.trim()) {
+    if (open && e.key === "Enter" && unsettled() && !arrowed && search.trim()) {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       e.stopPropagation();
-      if (again) return;
       e.currentTarget.select(); // the next scan replaces this code instead of adding to it
       const row = visibleProducts[highlight];
       const text = search.trim().toLowerCase();
       const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
-      if (onScan && !named) return void scanLine(search);
-      onEnd?.("named");
       if (named) handleSelect(named);
       void pickByCode(search, named);
       return;
@@ -359,16 +328,11 @@ export function SearchableProductPicker({
       value={open ? search : closedLabel}
       placeholder={hasSelection || showHint ? "" : placeholder}
       onChange={(e) => {
-        // A scan types beside what the field shows: the product's name when shut, or the code before it.
-        const text = onScan
-          ? typedInto(e.target, open ? looked.current : closedLabel)
-          : e.target.value;
-        looked.current = "";
         arrowedRows.current = null;
-        typing.current = text !== search;
+        typing.current = e.target.value !== search;
         lookup.current++;
         setLookupNote("");
-        setSearch(text);
+        setSearch(e.target.value);
         if (!open) setOpen(true);
       }}
       onFocus={() => setOpen(true)}

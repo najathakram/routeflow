@@ -5,16 +5,16 @@ import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
-import type { ScanPlace, useBillScans } from "./use-bill-scans";
+import type { useBillScans } from "./use-bill-scans";
 
-/** The scan box of New bill and of a saved draft in Edit (W-3341), also for a code scanned in a line (W-3302). */
+/** The scan box of New bill and of a saved draft in Edit (W-3341, W-3302). */
 export function BillScanBox({
   scans,
   onAdd,
   busy,
 }: {
   scans: ReturnType<typeof useBillScans>;
-  onAdd: (product: ProductOption, place: ScanPlace) => void;
+  onAdd: (product: ProductOption) => void;
   /** A save is on its way: no scan is taken. */
   busy?: boolean;
 }) {
@@ -24,25 +24,23 @@ export function BillScanBox({
     Array<{ code: string; matches: ProductOption[]; source?: "field" }>
   >([]);
   const offer = offers[0];
-  const scanInputRef = React.useRef<HTMLInputElement>(null);
+  const scanInputRef = scans.box;
 
   // No `source` is a camera: the cursor stays out of the box, or a phone opens its keyboard.
-  function add(product: ProductOption, source?: "field", line?: number) {
-    onAdd(product, { line, waiting: scans.empties() });
+  function add(product: ProductOption, source?: "field") {
+    onAdd(product);
     scans.setAdded(displayProductName(product));
     if (source) scheduleScannerRefocus(scanInputRef, 50);
   }
 
-  function scan(code: string, source?: "field", line?: number) {
+  async function scan(code: string, source?: "field") {
     if (!code.trim() || busy) return;
-    void scans.place(code, resolveBillScan(code, scans), { source, line }).then((found) => {
-      if (!found || found.product) return;
-      const { matches } = found;
-      if (matches?.length) setOffers((prev) => [...prev, { code, matches, source }]);
-      if (source) scheduleScannerRefocus(scanInputRef, 50);
-    });
+    const find = resolveBillScan(code, scans);
+    const matches = await scans.place(code, find, (product) => add(product, source));
+    if (!matches) return;
+    if (matches.length) setOffers((prev) => [...prev, { code, matches, source }]);
+    if (source) scheduleScannerRefocus(scanInputRef, 50);
   }
-  scans.box.current = { scan, add, focus: () => scanInputRef.current?.focus() };
 
   return (
     <>
@@ -72,7 +70,7 @@ export function BillScanBox({
           <BarcodeScannerButton onScan={scan} disabled={busy} title="Scan with the camera" />
         </div>
         <p aria-live="polite" className="min-h-4 break-words px-3 text-xs text-navy/70">
-          {scans.out > 0 ? "Looking up…" : scans.added && `Added ${scans.added}`}
+          {scans.looking ? "Looking up…" : scans.added && `Added ${scans.added}`}
         </p>
       </div>
       {offer && (

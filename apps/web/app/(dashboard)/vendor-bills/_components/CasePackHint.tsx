@@ -5,7 +5,6 @@ import { toPieces } from "@/lib/bill-case-prefill";
 
 /** What the case line reads and writes on a bill line. */
 export interface CaseRow {
-  line?: number; // its own number, which it keeps wherever it moves (`numbered`)
   productId: string;
   qty: string;
   unitCost: string;

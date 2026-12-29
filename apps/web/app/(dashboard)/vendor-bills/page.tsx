@@ -60,8 +60,8 @@ import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { BillScanBox } from "./_components/BillScanBox";
-import { numbered, withScanned } from "./_components/bill-scan";
-import { useBillScans, type ScanPlace } from "./_components/use-bill-scans";
+import { withScanned } from "./_components/bill-scan";
+import { useBillScans } from "./_components/use-bill-scans";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
@@ -92,7 +92,6 @@ import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts, useLineProducts } from "@/lib/api/products";
 import { sellableFlat } from "@/lib/product-search-groups";
-import { displayProductName } from "@/lib/product-display";
 import { isTouchFirst } from "@/lib/touch-first";
 import {
   useExpenses,
@@ -146,16 +145,6 @@ const STATUS_OPTIONS: Array<{ value: "" | VendorBillStatus; label: string }> = [
   { value: "VOID", label: "Void" },
 ];
 
-function addScanned(rows: LineItemRow[], product: ProductOption, place: ScanPlace) {
-  // Replace a single empty item if present, unless it takes a scan of its own
-  const own = place.line || place.waiting.includes(rows[0]?.line);
-  const blank = !own && rows.length === 1 && !rows[0].productId && !rows[0].description;
-  const description = displayProductName(product);
-  const fill = (row: LineItemRow) =>
-    patchLine(row, { ...pickLineUpdate(product, row), description });
-  return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh, fill, place);
-}
-
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
 
 function CreateBillModal({
@@ -200,7 +189,7 @@ function CreateBillModal({
   const [notes, setNotes] = React.useState("");
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
-  const [lineItems, setLineItems] = React.useState<LineItemRow[]>(numbered([emptyLineItem()]));
+  const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
   // One read for every line: the case hint needs each product's pieces per box.
   const { data: lineProducts } = useLineProducts(lineItems.map((r) => r.productId));
   const qtyWord = (r: LineItemRow) =>
@@ -277,7 +266,7 @@ function CreateBillModal({
     setTermsLabel(terms);
     setNotes(was?.notes ?? "");
     setSupplierInvoiceNumber(was?.invoiceNumber ?? "");
-    setLineItems(numbered(rows));
+    setLineItems(rows);
     scans.restart();
     setErrors({});
     setDuplicate(null);
@@ -314,7 +303,7 @@ function CreateBillModal({
     const fill = prefillBillFromPO(fromPo);
     setSupplierId(fill.supplierId);
     setPurchaseOrderId(fill.poId);
-    setLineItems(numbered(fill.rows.length > 0 ? ofOrder(fill.rows) : [emptyLineItem()]));
+    setLineItems(fill.rows.length > 0 ? ofOrder(fill.rows) : [emptyLineItem()]);
     setByHand(fill.byHand);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, fromPo?.id]);
@@ -362,14 +351,12 @@ function CreateBillModal({
   }
 
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
-    if (updates.productId) scans.end(lineItems[i]?.line, "pick", updates.productId);
     setLineItems((prev) => prev.map((row, idx) => (idx === i ? patchLine(row, updates) : row)));
   }
   function addLineItem() {
-    setLineItems((prev) => [...prev, ...numbered([emptyLineItem()])]);
+    setLineItems((prev) => [...prev, emptyLineItem()]);
   }
   function removeLineItem(i: number) {
-    scans.end(lineItems[i].line, "bin");
     setLineItems((prev) => prev.filter((_, idx) => idx !== i));
     setErrors((prev) => dropLine(prev, i));
   }
@@ -412,7 +399,7 @@ function CreateBillModal({
         onSuccess: (bill) => {
           kept.clear(bill);
           billSaved(supplierId, purchaseOrderId, items, bill);
-          scans.sayLeftOut(items);
+          scans.sayLeftOut();
           onClose();
         },
         onError: (err: unknown) => {
@@ -594,7 +581,16 @@ function CreateBillModal({
           <BillScanBox
             key={scans.formNo}
             scans={scans}
-            onAdd={(product, place) => setLineItems((prev) => addScanned(prev, product, place))}
+            onAdd={(product) =>
+              setLineItems((prev) => {
+                // Replace a single empty item if present; a typed count or cost makes it a line of its own
+                const [row] = prev;
+                const typed =
+                  row && (row.productId || row.description || row.packSize || row.unitCost);
+                const blank = prev.length === 1 && !typed && +(row.qty || 1) === 1;
+                return withScanned<LineItemRow>(blank ? [] : prev, product, (fresh) => fresh);
+              })
+            }
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -754,10 +750,6 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      onBillScan={(code, source) => scans.box.current?.scan(code, source, row.line)}
-                      onScan={(code, find, source) =>
-                        scans.place(code, find, { source, line: row.line, empty: true })
-                      }
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);

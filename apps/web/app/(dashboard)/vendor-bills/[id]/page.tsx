@@ -52,9 +52,8 @@ import {
   type ReceiveVendorBillLine,
 } from "@/lib/api/vendor-bills";
 import { BillScanBox } from "../_components/BillScanBox";
-import { numbered, resolveBillScan, withScanned } from "../_components/bill-scan";
-import { useBillScans, type ScanPlace } from "../_components/use-bill-scans";
-import type { ProductOption } from "../_components/ProductCombobox";
+import { withScanned } from "../_components/bill-scan";
+import { useBillScans } from "../_components/use-bill-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
@@ -681,21 +680,6 @@ const emptyRow = (): EditLineItemRow => ({
   packSize: "",
 });
 
-const patchRow = (row: EditLineItemRow, patch: Partial<EditLineItemRow>): EditLineItemRow => ({
-  ...row,
-  ...tappedPackLeaves(row, patch, ""),
-  ...patch,
-});
-
-const addScanned = (rows: EditLineItemRow[], product: ProductOption, place: ScanPlace) =>
-  withScanned<EditLineItemRow>(
-    rows,
-    product,
-    (fresh) => ({ ...fresh, packSize: `${fresh.packSize ?? ""}`, filled: true }),
-    (row) => patchRow(row, { ...linePrefillFor(product, row), filled: !row.touched }),
-    place,
-  );
-
 /** The unit an edit row is in, read the one way (`billLineUnit`). */
 const rowUnit = (row: EditLineItemRow) =>
   billLineUnit({ packSize: parseInt(row.packSize, 10), unitLabel: row.unitLabel });
@@ -712,7 +696,6 @@ function EditLineItems({
   supplierName,
   costRequired,
   orderId,
-  scans,
 }: {
   items: EditLineItemRow[];
   /** The state setter itself: a change is made on the newest lines, a scan may have just added one. */
@@ -723,7 +706,6 @@ function EditLineItems({
   costRequired?: boolean;
   /** The linked purchase order: what it allows decides whether cases are asked (W-3181). */
   orderId?: string;
-  scans: ReturnType<typeof useBillScans>;
 }) {
   const orderItems = useOrderItems(orderId);
   const saveMapping = useSaveProductMapping();
@@ -732,14 +714,15 @@ function EditLineItems({
   const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
-    onChange((prev) => prev.map((row, idx) => (idx === i ? patchRow(row, patch) : row)));
+    onChange((prev) =>
+      prev.map((row, idx) =>
+        idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
+      ),
+    );
   };
 
-  const remove = (i: number) => {
-    scans.end(items[i].line, "bin");
-    onChange((prev) => prev.filter((_, idx) => idx !== i));
-  };
-  const add = () => onChange((prev) => [...prev, ...numbered([emptyRow()])]);
+  const remove = (i: number) => onChange((prev) => prev.filter((_, idx) => idx !== i));
+  const add = () => onChange((prev) => [...prev, emptyRow()]);
 
   return (
     <div className="space-y-2">
@@ -757,14 +740,8 @@ function EditLineItems({
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
                 if (from) return update(i, swapPrefill(product, from, row));
-                scans.end(row.line, "pick", id);
                 update(i, { ...linePrefillFor(product, row), filled: !row.touched });
               }}
-              onScan={(code) => {
-                const from = { line: row.line, empty: !row.productId, source: "field" } as const;
-                return scans.place(code, resolveBillScan(code, scans), from);
-              }}
-              onEnd={(how) => scans.end(row.line, how)}
             />
             {!row.productId && (
               <>
@@ -899,7 +876,6 @@ function EditLineItems({
           onCreated={(product) => {
             const i = createFromRow;
             const rawDescription = items[i].description;
-            scans.end(items[i].line, "pick", product.id);
             update(i, { productId: product.id, description: product.name });
             if (supplierName && rawDescription) {
               saveMapping.mutate({ supplierName, rawDescription, productId: product.id });
@@ -1001,8 +977,7 @@ export default function VendorBillDetailPage() {
     setEditInvoiceNo(bill.supplierInvoiceNumber ?? "");
     setDuplicate(null);
     setEditItems(
-      numbered(bill.items ?? []).map((item) => ({
-        line: item.line,
+      (bill.items ?? []).map((item) => ({
         id: item.id,
         unitLabel: item.unitLabel ?? null,
         locked: billLineLocked(item),
@@ -1752,8 +1727,14 @@ export default function VendorBillDetailPage() {
                 <div className="mb-3 space-y-2">
                   <BillScanBox
                     scans={scans}
-                    onAdd={(product, place) =>
-                      setEditItems((prev) => addScanned(prev, product, place))
+                    onAdd={(product) =>
+                      setEditItems((prev) =>
+                        withScanned(prev, product, ({ packSize, ...fresh }) => ({
+                          ...fresh,
+                          packSize: packSize ? String(packSize) : "",
+                          filled: true,
+                        })),
+                      )
                     }
                     busy={updateBill.isPending}
                   />
@@ -1764,7 +1745,6 @@ export default function VendorBillDetailPage() {
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}
                   costRequired={costRequired}
-                  scans={scans}
                 />
                 <div className="mt-3 flex justify-end">
                   <span className="text-sm font-bold text-navy">Total: {fmt(editTotal)}</span>

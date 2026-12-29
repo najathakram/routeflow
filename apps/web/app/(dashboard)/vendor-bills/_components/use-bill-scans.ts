@@ -4,38 +4,41 @@ import { SCAN_LOOKUP_TIMEOUT_MS } from "@/lib/barcode-resolve";
 import type { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
-export type Found = Awaited<ReturnType<typeof resolveBillScan>>;
-/** Where a product goes: into `line`, or on the bill, but not onto a line that is `waiting` for its own scan. */
-export type ScanPlace = { line?: number; waiting: Array<number | undefined> };
-/** From a line's field, `empty`: that line takes the product. No `source`: a camera. */
-type From = { line?: number; empty?: boolean; source?: "field" };
-/** A scan that is out. `not`: this product was picked in its line since. */
-type Scan = From & { code: string; title: string; not?: string; done: Promise<void>; end(): void };
+type Found = Awaited<ReturnType<typeof resolveBillScan>>;
+/** `title`: why it is not on the bill. */
+type Scan = { title: string; said?: boolean };
 
 /**
- * W-3302: the scans of one bill form, from its box and from its lines. Save or Create waits for the lookups that are
- * out, then runs once, with what they found. `holds`: a code not found keeps the waiting Save back (a saved bill),
- * and a lookup ends after 6 seconds. New bill's lookups have no end, as before, so there the waiting Create goes on
- * after 6 seconds; it names each code it left out once the bill is created.
+ * W-3302: the scan box's lookups of one bill form. Save or Create waits for them, 6 seconds at most, then runs once
+ * with what they found. `holds` (a saved bill): a code not found, or without an answer, keeps the waiting Save back.
+ * New bill goes on without it, as before, and names each code left out once the bill is created.
  */
 export function useBillScans(holds: boolean) {
   const { toast } = useToast();
   const [formNo, setFormNo] = React.useState(0);
   const [out, setOut] = React.useState<Scan[]>([]);
   const [pressed, setPressed] = React.useState<boolean | null>(null); // the waiting press's `allowDuplicate`
+  const [added, setAdded] = React.useState(""); // the name of the product just scanned
   const now = React.useRef(pressed); // read when a lookup answers
   now.current = pressed;
-  const scans = React.useRef(out); // the newest `out`, in the order of the scans
+  const scans = React.useRef(out); // the newest `out`
   const keep = (all: Scan[]) => setOut((scans.current = all));
-  const [added, setAdded] = React.useState(""); // the name of the product just scanned
-  const left = React.useRef<Array<Pick<Scan, "code" | "title">>>([]);
+  const turn = React.useRef<Promise<unknown>>(undefined); // ends with the last scan, or 6 seconds after it
+  const left = React.useRef<Scan[]>([]);
   const gaveUp = React.useRef(false); // this press waits no longer
   const run = React.useRef<(allowDuplicate: boolean) => void>(() => {});
-  const box = React.useRef<{
-    scan: (code: string, source?: "field", line?: number) => void;
-    add: (product: ProductOption, source?: "field", line?: number) => void;
-    focus: () => void;
-  } | null>(null);
+  const box = React.useRef<HTMLInputElement>(null);
+
+  /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
+  function miss(scan: Scan, waits: boolean) {
+    if (scan.said) return;
+    scan.said = true;
+    if (waits && holds) setPressed(null);
+    else if (waits) left.current.push(scan);
+    const description = "The bill isn't saved yet. Save again to save it without this item.";
+    toast({ title: scan.title, variant: "error", ...(waits && holds && { description }) });
+  }
+
   React.useEffect(() => () => void (scans.current = []), []); // the page is left
   React.useEffect(() => {
     if (pressed === null || (out.length > 0 && !gaveUp.current)) return;
@@ -43,72 +46,50 @@ export function useBillScans(holds: boolean) {
     run.current(pressed); // this render's save, so with the lines just scanned
   }, [pressed, out]);
   React.useEffect(() => {
-    if (holds || pressed === null) return;
+    if (pressed === null) return;
     const end = setTimeout(() => {
+      if (holds) {
+        scans.current.forEach((scan) => miss(scan, true));
+        return keep([]); // said to be left out, so a late answer adds nothing
+      }
       gaveUp.current = true;
       left.current.push(...scans.current);
-      setOut((all) => [...all]); // wakes the effect above
+      keep([...scans.current]); // wakes the effect above
     }, SCAN_LOOKUP_TIMEOUT_MS);
     return () => clearTimeout(end);
-  }, [holds, pressed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pressed]);
   const restart = React.useCallback(() => {
     setFormNo((n) => n + 1);
     setOut((scans.current = [])); // an answer to an earlier form or edit adds nothing
+    turn.current = undefined;
     setPressed(null);
     setAdded("");
   }, []);
 
   /**
-   * Puts what a code finds on the bill. Scanned in the field of an `empty` line (no product, or emptied by hand), the
-   * first product found takes that line, in the order of the scans; every other one counts on the bill.
+   * Gives `add` what a code finds, in the order of the scans; one without an answer holds the next 6 seconds only.
+   * Returns the near matches of a code that is not found, if the form is still there.
    */
-  async function place(code: string, find: Promise<Found>, from: From = {}) {
-    const { line, empty, source } = from;
-    const before = scans.current.filter((s) => empty && s.empty && s.line === line);
-    const scan = { ...from, code, title: `No answer for ${code.trim()}.` } as Scan;
-    scan.done = new Promise((end) => (scan.end = end));
+  async function place(code: string, find: Promise<Found>, add: (product: ProductOption) => void) {
+    const scan: Scan = { title: `No answer for ${code.trim()}.` };
+    const before = turn.current;
+    const late = new Promise((end) => setTimeout(end, SCAN_LOOKUP_TIMEOUT_MS));
+    turn.current = Promise.race([Promise.all([find, before]), late]);
     keep([...scans.current, scan]);
     setAdded("");
-    const answers = Promise.all([find, ...before.map((s) => s.done)]);
-    const found = await Promise.race([scan.done, answers.then(([one]) => one)]);
+    const [found] = await Promise.all([find, before]);
     const open = scans.current.includes(scan);
-    if (!found || (found.product && !open)) return; // a miss is said also after Cancel
     keep(scans.current.filter((s) => s !== scan));
-    scan.end();
-    if (found.product) {
-      if (scan.empty) taken(line);
-      if (found.product.id !== scan.not)
-        box.current?.add(found.product, source, scan.empty ? line : undefined);
-      return found;
-    }
-    const waits = open && now.current !== null;
-    if (waits && holds) setPressed(null);
-    else if (waits) left.current.push({ code, title: found.miss });
-    const description = "The bill isn't saved yet. Save again to save it without this item.";
-    toast({ title: found.miss, variant: "error", ...(waits && holds && { description }) });
-    return found;
-  }
-  const taken = (line?: number) =>
-    scans.current.forEach((s) => s.line === line && (s.empty = false));
-
-  /**
-   * By hand in a line whose scans are out. A pick (`id`) stands for the last one: in an empty line that one ends, else
-   * it counts only if it finds another product. A bin takes the first one of an empty line along, Escape the last one.
-   */
-  function end(line: number | undefined, how: "pick" | "bin" | "Escape" | "named", id?: string) {
-    const mine = scans.current.filter((s) => s.line === line);
-    const one = how === "bin" ? mine.find((s) => s.empty) : mine[mine.length - 1];
-    if (how === "pick" && one && !one.empty) one.not = id;
-    else if (one && how !== "named") {
-      keep(scans.current.filter((s) => s !== one));
-      one.end();
-    }
-    if (how !== "Escape") taken(line);
+    if (found.product) return void (open && add(found.product));
+    scan.title = found.miss.includes(code.trim()) ? found.miss : `${code.trim()}: ${found.miss}`;
+    miss(scan, open && now.current !== null);
+    return open ? (found.matches ?? []) : undefined;
   }
 
   return {
     formNo,
-    out: out.length,
+    looking: out.length > 0,
     timeoutMs: holds ? SCAN_LOOKUP_TIMEOUT_MS : undefined,
     added,
     setAdded,
@@ -117,8 +98,6 @@ export function useBillScans(holds: boolean) {
     box,
     restart,
     place,
-    end,
-    empties: () => scans.current.filter((s) => s.empty).map((s) => s.line),
     /** True when the press waits for a lookup; `run` is called when the last one has answered. */
     waits(allowDuplicate: boolean) {
       // A new press, not the waiting one that runs now.
@@ -127,13 +106,11 @@ export function useBillScans(holds: boolean) {
       if (wait) setPressed(allowDuplicate);
       return wait;
     },
-    /** After a create that waited: the codes that are not on the bill, unless a line was sent under the code itself. */
-    sayLeftOut(items: Array<{ description: string }>) {
+    /** After a create that waited: the codes that are not on the bill. */
+    sayLeftOut() {
       const title = "The bill was created without this item.";
-      left.current
-        .splice(0)
-        .filter((miss) => !items.some((item) => item.description === miss.code.trim()))
-        .forEach((miss) => toast({ title, description: miss.title, variant: "error" }));
+      for (const { title: description } of left.current.splice(0))
+        toast({ title, description, variant: "error" });
     },
   };
 }
