@@ -195,21 +195,21 @@ const CUSTOMER_CHANGE_REQUEST_FIELDS = [
 const CONFIRMED_PAYMENT_STATUS = "PAID";
 const DRAFT_INVOICE_STATUS = "DRAFT";
 
-type Row = Record<string, unknown>;
+export type Row = Record<string, unknown>;
 
-function isRow(value: unknown): value is Row {
+export function isRow(value: unknown): value is Row {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 /** The listed keys of `row` that are present, copied (a Decimal / Date value is carried by reference). */
-function pick(row: Row, keys: readonly string[]): Row {
+export function pick(row: Row, keys: readonly string[]): Row {
   const out: Row = {};
   for (const key of keys) if (Object.prototype.hasOwnProperty.call(row, key)) out[key] = row[key];
   return out;
 }
 
 /** `value` projected through `fn` when it is a row, mapped when it is an array, as-is otherwise (null stays null). */
-function shape(value: unknown, fn: (row: Row) => Row): unknown {
+export function shape(value: unknown, fn: (row: Row) => Row): unknown {
   if (Array.isArray(value)) return value.map((v) => (isRow(v) ? fn(v) : v));
   return isRow(value) ? fn(value) : value;
 }

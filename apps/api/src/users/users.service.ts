@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { accessOf, withAccess } from "../auth/access/invoices-only";
 import { operatorEntryStamp } from "../auth/permissions/operator-default-denied";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { emailIs } from "../common/any-case";
@@ -314,7 +315,9 @@ export class UsersService {
           isAdmin: true,
           canActAsDriver: true,
           createdAt: true,
-          ...(includePermissions ? { deniedPermissionGroups: true, permissionsVersion: true } : {}),
+          ...(includePermissions
+            ? { deniedPermissionGroups: true, permissionsVersion: true, deniedCapabilities: true }
+            : {}),
         },
         skip,
         take: limit,
@@ -325,7 +328,15 @@ export class UsersService {
 
     const pending = await this.pendingEmails(data.map((u) => u.id));
     return {
-      data: data.map((u) => ({ ...u, pendingEmail: pending.get(u.id) ?? null })),
+      data: data.map(({ deniedCapabilities, ...u }) => ({
+        ...u,
+        pendingEmail: pending.get(u.id) ?? null,
+        // W-3531: the ready-made access by name; it limits an operator only
+        ...(includePermissions && {
+          access:
+            (u.role === UserRole.OPERATOR && accessOf({ deniedCapabilities })) || "EVERYTHING",
+        }),
+      })),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
@@ -385,6 +396,7 @@ export class UsersService {
           password: hashedPassword,
           role: UserRole.OPERATOR,
           forcePasswordChange: true,
+          deniedCapabilities: withAccess([], dto.access ?? "EVERYTHING"),
         },
         select: {
           id: true,

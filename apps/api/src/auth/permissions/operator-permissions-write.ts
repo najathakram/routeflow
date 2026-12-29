@@ -5,10 +5,11 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { OperatorPermissionGroup, UserRole } from "@prisma/client";
-import type { OperatorPermissionsView } from "@routeflow/types";
+import type { OperatorPermissionsView, StaffAccess } from "@routeflow/types";
 import { requestAuditActor } from "../../audit/request-actor";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
+import { accessOf, withAccess } from "../access/invoices-only";
 import {
   USER_EVENTS,
   auditUserChanges,
@@ -54,7 +55,12 @@ export class OperatorPermissionsWriter {
     this.requireTenant();
     const row = await this.prisma.forTenant().user.findFirst({
       where: { id: userId, deletedAt: null },
-      select: { role: true, deniedPermissionGroups: true, permissionsVersion: true },
+      select: {
+        role: true,
+        deniedPermissionGroups: true,
+        deniedCapabilities: true,
+        permissionsVersion: true,
+      },
     });
     if (!row) throw new NotFoundException("User not found");
     this.assertOperator(row.role);
@@ -67,6 +73,7 @@ export class OperatorPermissionsWriter {
       granted: OperatorPermissionGroup[];
       drawn: OperatorPermissionGroup[];
       expectedVersion: number;
+      access?: StaffAccess | null;
     },
   ): Promise<OperatorPermissionsView> {
     if (body.granted.some((g) => !body.drawn.includes(g))) {
@@ -94,7 +101,10 @@ export class OperatorPermissionsWriter {
           ? !body.granted.includes(g)
           : before.deniedPermissionGroups.includes(g),
       );
+      const now = accessOf(before) ?? "EVERYTHING";
+      const access = body.access ?? now; // not sent: the stored value stays, whatever it is
       const same =
+        access === now &&
         denied.length === before.deniedPermissionGroups.length &&
         denied.every((g) => before.deniedPermissionGroups.includes(g));
       if (same) return this.view(before);
@@ -104,7 +114,13 @@ export class OperatorPermissionsWriter {
           role: UserRole.OPERATOR,
           permissionsVersion: body.expectedVersion,
         },
-        data: { deniedPermissionGroups: denied, permissionsVersion: { increment: 1 } },
+        data: {
+          deniedPermissionGroups: denied,
+          permissionsVersion: { increment: 1 },
+          ...(access === now
+            ? {}
+            : { deniedCapabilities: withAccess(before.deniedCapabilities, access) }),
+        },
       });
       if (count !== 1) throw permissionsVersionConflictException(before.permissionsVersion);
       const after = await readUserForAudit(tx, userId);
@@ -139,11 +155,13 @@ export class OperatorPermissionsWriter {
 
   private view(row: {
     deniedPermissionGroups: string[];
+    deniedCapabilities: string[];
     permissionsVersion: number;
   }): OperatorPermissionsView {
     return {
       groups: groupsFromDenied(row.deniedPermissionGroups as OperatorPermissionGroup[]),
       version: row.permissionsVersion,
+      access: accessOf(row) ?? "EVERYTHING",
       mode: PERMISSIONS_MODE,
       editable: [...EDITABLE_GROUPS],
       locked: [],

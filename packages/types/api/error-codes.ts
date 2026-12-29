@@ -1317,6 +1317,10 @@ export const API_ERROR_CODES = {
   PERMISSION_DENIED: "PERMISSION_DENIED",
   /** W-3531: 403 `code` when the operator's ready-made access does not include the endpoint. */
   ACCESS_NOT_INCLUDED: "ACCESS_NOT_INCLUDED",
+  /** W-3531: 403 `code` when that access includes the endpoint, not a field or value sent with it. */
+  ACCESS_FIELD_NOT_INCLUDED: "ACCESS_FIELD_NOT_INCLUDED",
+  /** W-3531: 409 for that access when a sale has a restricted product; `message` names it. */
+  ACCESS_PRODUCT_RESTRICTED: "ACCESS_PRODUCT_RESTRICTED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
   /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */

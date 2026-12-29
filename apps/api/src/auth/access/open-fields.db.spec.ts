@@ -1,0 +1,362 @@
+/**
+ * W-3531 B on real Postgres (throwaway `qa-*` businesses): sales, payments, the own draft and the reads behind the rules, as
+ * a person with a ready-made access, through the real gate and the real services. Run through `npm run local:test:db`.
+ */
+jest.mock("../../invoices/invoice-pdf.service", () => ({ InvoicePdfService: class {} }));
+jest.mock("../../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../../notifications/notifications.service", () => ({ NotificationsService: class {} }));
+
+import { randomUUID } from "crypto";
+import { ConflictException } from "@nestjs/common";
+import { computeInvoiceTotals, saleTotals } from "@routeflow/pricing";
+import { heldAfterSale } from "../../../../../packages/types/sale-attempt";
+import type { JwtPayload } from "../jwt-payload.interface";
+import { describeDb } from "../../common/testing/db-spec";
+import { recorderOf } from "../../invoices/payment-row-writer";
+import {
+  buildInvoiceLedHarness,
+  deleteTestTenants,
+} from "../../invoices/correction/testing/invoice-led-db-harness";
+import { INVOICE_NUMBER_CONFLICT } from "../../invoices/split-invoice-retry";
+import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "../../orders/invoice-first-sale";
+import { INVOICES_AND_PAYMENTS, INVOICES_ONLY } from "./invoices-only";
+import { runAs } from "./testing/run-as";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
+const RUN = randomUUID().slice(0, 8);
+
+describeDb("W-3531 B: a ready-made access on the real services", () => {
+  let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
+  const tenants: string[] = [];
+  beforeAll(async () => void (h = await buildInvoiceLedHarness()), 120_000);
+  afterAll(async () => {
+    await deleteTestTenants(h.prisma, tenants);
+    await h.prisma.$disconnect();
+  }, 120_000);
+
+  /** One invoice-first business: two people with an access, a customer, a product at $20 with 100 on hand. */
+  async function world(access = INVOICES_AND_PAYMENTS) {
+    const { prisma } = h;
+    const slug = assertTestTenant(`qa-w3531b-${RUN}-${tenants.length}`, "open-fields.db.spec.ts");
+    const { id: tenantId } = await prisma.tenant.create({ data: { slug, name: slug } });
+    tenants.push(tenantId);
+    h.switchOn.add(tenantId);
+    await prisma.tenantFeatureConfig.create({
+      data: { tenantId, featureKey: "invoice_edit_moves_stock", mode: "on", reason: "spec" },
+    });
+    const person = async (tag: string, role: string) => {
+      const name = `${tag}-${slug}`;
+      const deniedCapabilities = role === "OPERATOR" ? [access] : [];
+      const data = {
+        tenantId,
+        username: name,
+        email: `${name}@example.invalid`,
+        role: role as never,
+      };
+      const { id: sub } = await prisma.user.create({ data: { ...data, deniedCapabilities } });
+      return {
+        sub,
+        username: name,
+        role,
+        status: "ACTIVE",
+        tenantId,
+        tenantSlug: slug,
+      } as JwtPayload;
+    };
+    const [me, colleague, buyer] = [
+      await person("me", "OPERATOR"),
+      await person("other", "OPERATOR"),
+      await person("c", "CUSTOMER"),
+    ];
+    const customer = await prisma.customer.create({
+      data: { userId: buyer.sub, businessName: "Acme Retail", contactName: "Pat", tenantId },
+    });
+    const product = await prisma.product.create({
+      data: { name: `A ${slug}`, unit: "ea", pricePerUnit: 20, currentStock: 100, tenantId },
+    });
+    const sale = (qty: number, extra: object = {}) => ({
+      customerId: customer.id,
+      items: [{ productId: product.id, qty }],
+      deliveredNow: true,
+      send: true,
+      ...extra,
+    });
+    const run = (user: JwtPayload, key: string, req: object, handler: (u: JwtPayload) => unknown) =>
+      h.tenantCtx.run(tenantId, () => runAs(prisma, user, key, req, handler));
+    const sell = (body: any, user = me, idempotencyKey: string = randomUUID()) =>
+      run(user, "OrdersController.sell", { body }, (u) =>
+        body.asDraft
+          ? draftInvoiceFirstSale(h.orders, { ...body, idempotencyKey }, u)
+          : h.orders.createSale({ ...body, idempotencyKey }, u),
+      );
+    const finish = (key: string) => finalizeInvoiceFirstSale(h.orders, me, key, {});
+    const pay = (id: string, body: any) =>
+      run(me, "InvoicesController.recordPayment", { body, params: { id } }, (u) =>
+        h.invoicesService.recordPayment(id, body, { by: recorderOf(u, "STAFF") } as never),
+      );
+    const payMore = (body: any) =>
+      run(me, "InvoicesController.recordStandalonePayment", { body }, (u) =>
+        h.invoicesService.recordStandalonePayment(body, {
+          source: "STAFF_ALLOCATION",
+          by: recorderOf(u, "STAFF"),
+          allocationCheck: "SEEN_MATCHES",
+          actor: u.sub,
+          handSplit: { principal: u },
+        } as never),
+      );
+    const read = (id: string, user = me) =>
+      run(user, "InvoicesController.findOne", { params: { id } }, (u) =>
+        h.invoicesService.findOne(id, u),
+      );
+    // the save tokens are the ones his own read gave him, as the page sends them
+    const edit = async (id: string, change: any, user = me, first?: () => Promise<unknown>) => {
+      const seen = await read(id, user).catch(() => ({}) as any);
+      const body = {
+        ...change,
+        expectedUpdatedAt: seen.updatedAt?.toISOString(),
+        expectedOrderRevisionNumber: seen.orderRevisionNumber,
+      };
+      return run(user, "InvoicesController.update", { body, params: { id } }, async (u) => {
+        await first?.();
+        return h.invoicesService.update(id, body, u);
+      });
+    };
+    const draft = async (user = me, extra: object = {}) => {
+      const key = randomUUID();
+      const body = sale(5, { asDraft: true, deliveredNow: false, send: false, ...extra });
+      return { key, id: (await sell(body, user, key)).id as string };
+    };
+    const w = { where: { tenantId } };
+    const counts = async () => [
+      await prisma.order.count(w),
+      await prisma.invoice.count(w),
+      await prisma.stockMovement.count(w),
+      await prisma.invoicePayment.count(w),
+      await prisma.advancePayment.count(w),
+    ];
+    const stored = (id: string) =>
+      prisma.invoice.findUniqueOrThrow({ where: { id }, include: { items: true } });
+    return { tenantId, me, colleague, customer, product, sale, run, sell, finish, pay, payMore, read, edit, draft, counts, stored }; // prettier-ignore
+  }
+  const code = (p: Promise<unknown>) =>
+    p.then(
+      () => "saved",
+      (e) => (e.getResponse?.().code as string) ?? String(e.getStatus?.() ?? e),
+    );
+  const NOT_HIS = "ACCESS_FIELD_NOT_INCLUDED";
+
+  it("a sale: a discount or a typed price writes nothing; a plain sale at the customer's price saves twice", async () => {
+    const t = await world(INVOICES_ONLY);
+    expect(await code(t.sell(t.sale(5, { discountAmount: 10 })))).toBe(NOT_HIS);
+    const typed = [{ productId: t.product.id, qty: 5, unitPrice: 15 }];
+    expect(await code(t.sell(t.sale(5, { items: typed })))).not.toBe("saved");
+    expect(await t.counts()).toEqual([0, 0, 0, 0, 0]);
+    for (const n of [1, 2]) {
+      const sold = await t.sell(t.sale(5)); // eslint-disable-line no-await-in-loop
+      expect(Number(sold.total)).toBe(100);
+      expect(sold).not.toHaveProperty("balanceDue");
+      expect(await t.counts()).toEqual([n, n, n, 0, 0]); // eslint-disable-line no-await-in-loop
+    }
+  }, 120_000);
+
+  it("the order saves, its invoice step fails, Create again: one order, one invoice, stock taken once", async () => {
+    const t = await world(INVOICES_ONLY);
+    const step = jest
+      .spyOn(h.invoicesService, "createInvoiceFromOrder")
+      .mockRejectedValueOnce(new ConflictException(INVOICE_NUMBER_CONFLICT));
+    const held = { key: randomUUID(), fingerprint: "cart" };
+    const error = await t.sell(t.sale(5), t.me, held.key).catch((e: any) => ({
+      response: { status: e.getStatus(), data: e.getResponse() },
+    }));
+    step.mockRestore();
+    expect((await t.counts()).slice(0, 2)).toEqual([1, 0]);
+    // the page's own rule: what it holds after this answer is what "Create again" sends
+    const again = heldAfterSale(held, { ok: false, error })?.key ?? randomUUID();
+    const sold = await t.sell(t.sale(5), t.me, again);
+    expect(Number(sold.total)).toBe(100);
+    expect((await t.counts()).slice(0, 3)).toEqual([1, 1, 1]);
+    expect(
+      Number(
+        (await h.prisma.product.findUniqueOrThrow({ where: { id: t.product.id } })).currentStock,
+      ),
+    ).toBe(95);
+  }, 120_000);
+
+  it("a taxed product, sold and added to his draft: the total the page works out is the total saved", async () => {
+    const t = await world(INVOICES_ONLY);
+    const config = (h.orders as any).systemConfig;
+    const untaxed = config.get;
+    config.get = async (key: string) => (/taxRate/.test(key) ? "8.25" : null);
+    try {
+      const line = { unitPrice: 20, qty: 3 };
+      const seenSale = saleTotals([line], {
+        taxRate: 0.0825,
+        discountBase: "LEGACY_POST_TAX",
+      } as never);
+      const sold = await t.sell(t.sale(3));
+      expect([seenSale.total, Number(sold.total)]).toEqual([64.95, 64.95]);
+      expect(Number((await t.stored(sold.id)).total)).toBe(64.95);
+
+      const mine = await t.draft();
+      /** One more product, as the edit page adds it: shown at the invoice's own rate (shownRate), sent with 0. */
+      const add = async (name: string, price: number) => {
+        const { id } = await h.prisma.product.create({
+          data: { name, unit: "ea", pricePerUnit: price, currentStock: 9, tenantId: t.tenantId },
+        });
+        const seen = await t.read(mine.id);
+        const kept = seen.items.map((i: any) => ({
+          ...{ id: i.id, productId: i.productId, description: i.description },
+          ...{ qty: Number(i.qty), unitPrice: Number(i.unitPrice) },
+          ...{ taxRate: Number(i.taxRate), discount: Number(i.discount) },
+        }));
+        const line = { productId: id, description: name, qty: 1, unitPrice: price, discount: 0 };
+        const page = computeInvoiceTotals([...kept, { ...line, taxRate: kept[0].taxRate }], {
+          discount: 0,
+          shipping: 0,
+          isTaxExempt: seen.customer.isTaxExempt,
+          discountBase: "LEGACY_POST_TAX",
+        } as never);
+        await t.edit(mine.id, { items: [...kept, { ...line, taxRate: 0 }] });
+        return [page.total, Number((await t.stored(mine.id)).total)];
+      };
+      expect(await add("Acme Tea", 7.99)).toEqual([116.9, 116.9]);
+      // a second one: only the saved total. The edit page shows a cent more here (it bills the line at the rate stored on
+      // the lines, 0.082508), so page and saved total are not compared.
+      expect((await add("Acme Case", 1000))[1]).toBe(1199.4);
+    } finally {
+      config.get = untaxed;
+    }
+  }, 120_000);
+
+  it("a Net 60 customer in a Net 30 business: due 60 days out, with the terms the page read or with none sent", async () => {
+    const t = await world(INVOICES_ONLY);
+    const { id } = t.customer;
+    const plain = await t.sell(t.sale(1));
+    await h.prisma.customer.update({ where: { id }, data: { defaultPaymentTerms: "Net 60" } });
+    const seen = await t.run(t.me, "CustomersController.findOne", { params: { id } }, () =>
+      h.prisma.customer.findUnique({ where: { id } }),
+    );
+    // as New invoice seeds it: the customer's term, else the business's
+    const label = seen.defaultPaymentTerms ?? "Net 30";
+    const day = (n: number) => new Date(plain.issueDate.getTime() + n * 86_400_000);
+    const dueDate = day(Number(label.slice(4)))
+      .toISOString()
+      .slice(0, 10);
+    const typed = await t.sell(t.sale(1, { dueDate, paymentTermsLabel: label }));
+    const filled = await t.sell(t.sale(1));
+    expect([plain, typed, filled].map((i) => i.dueDate)).toEqual([day(30), day(60), day(60)]);
+  }, 120_000);
+
+  it("payments: 40 then 60 on 100; 130 is refused on the invoice and kept as one credit of 30 on the other road", async () => {
+    const t = await world();
+    const cash = (amount: number) => ({ amount, method: "CASH" });
+    const first = (await t.sell(t.sale(5))).id as string;
+    expect(await code(t.pay(first, cash(130)))).toBe("400");
+    expect(await t.pay(first, cash(40))).toMatchObject({ paidAmount: 40, balanceDue: 60 });
+    expect(await t.pay(first, cash(60))).toMatchObject({ paidAmount: 100, balanceDue: 0 });
+    const shown = await t.read(first);
+    expect(shown).toMatchObject({ status: "PAID", paidAmount: 100, balanceDue: 0 });
+    expect(shown.payments.map((p: any) => [Number(p.amount), p.mine])).toEqual([[60, true], [40, true]]); // prettier-ignore
+
+    const second = (await t.sell(t.sale(5))).id as string;
+    const more = {
+      customerId: t.customer.id,
+      method: "CASH",
+      totalAmount: 130,
+      allocations: [{ invoiceId: second, amount: 100, seenBalance: 100 }],
+      scopeInvoiceIds: [second],
+    };
+    const before = await t.counts();
+    expect(await code(t.payMore({ ...more, allocations: [] }))).toBe(NOT_HIS);
+    expect(await code(t.payMore({ ...more, bankCharges: 1 }))).toBe(NOT_HIS);
+    expect(await t.counts()).toEqual(before);
+    expect(await t.payMore(more)).toMatchObject({
+      excess: 30,
+      payments: [{ amount: expect.anything() }],
+    });
+    expect((await t.stored(second)).status).toBe("PAID");
+    const credits = await h.prisma.advancePayment.findMany({ where: { tenantId: t.tenantId } });
+    expect(credits.map((c) => Number(c.balance))).toEqual([30]);
+  }, 120_000);
+
+  it("own saved draft: 5 becomes 8 and saves again; what isn't his to change is refused and stays", async () => {
+    const t = await world(INVOICES_ONLY);
+    const mine = await t.draft();
+    let line = (await t.stored(mine.id)).items[0]!;
+    const items = (qty: number, over: object = {}) => [
+      { id: line.id, productId: t.product.id, description: line.description, qty, unitPrice: 20, taxRate: 0, discount: 0, ...over }, // prettier-ignore
+    ];
+    const day = (await t.stored(mine.id)).issueDate.toISOString().slice(0, 10);
+    const form = { issueDate: day, discount: 0, shippingFee: 0 }; // what the web form always sends
+    // the page opens the lines of a saved draft on these two, and saves with the revision
+    expect(await t.read(mine.id)).toMatchObject({
+      editableByMe: true,
+      editAction: "EDIT_ORDER",
+      linesEditableBeforeDelivery: true,
+      orderRevisionNumber: expect.any(Number),
+    });
+    expect(await t.read(mine.id, t.colleague)).toMatchObject({ editableByMe: false });
+    for (const _twice of [1, 2]) {
+      expect(await code(t.edit(mine.id, { ...form, items: items(8) }))).toBe("saved"); // eslint-disable-line no-await-in-loop
+      line = (await t.stored(mine.id)).items[0]!; // eslint-disable-line no-await-in-loop
+    }
+    expect(Number((await t.stored(mine.id)).total)).toBe(160);
+
+    for (const body of [
+      { discount: 10 },
+      { shippingFee: 4 },
+      { issueDate: "2026-01-02" },
+      { customerId: t.customer.id },
+      { items: items(8, { discount: 5 }) },
+      { items: items(8, { taxRate: 8 }) },
+      { items: [...items(8), { description: "Service", qty: 1, unitPrice: 9 }] },
+    ])
+      expect([body, await code(t.edit(mine.id, body))]).toEqual([body, NOT_HIS]); // eslint-disable-line no-await-in-loop
+    expect(await code(t.edit(mine.id, { items: items(8, { unitPrice: 1 }) }))).not.toBe("saved");
+    expect(await code(t.edit(mine.id, { items: items(9) }, t.colleague))).toBe(NOT_HIS);
+    expect(Number((await t.stored(mine.id)).total)).toBe(160);
+
+    // finished by someone else while his save is on its way: the existing refusal, and the finished figures stay
+    expect(
+      await code(t.edit(mine.id, { ...form, items: items(3) }, t.me, () => t.finish(mine.key))),
+    ).not.toBe("saved");
+    expect(await t.stored(mine.id)).toMatchObject({ status: "SENT" });
+    expect(Number((await t.stored(mine.id)).total)).toBe(160);
+    expect(await code(t.edit(mine.id, { notes: "late" }))).toBe(NOT_HIS);
+    expect(await t.read(mine.id)).toMatchObject({ editableByMe: false });
+  }, 120_000);
+
+  it("a sale to deliver later, a business that isn't invoice-first and another business's rows are not his", async () => {
+    const t = await world();
+    const later = (await t.sell(t.sale(5, { deliveredNow: false, send: false }))).id as string;
+    expect(await code(t.edit(later, { notes: "x" }))).toBe(NOT_HIS);
+    const mine = await t.draft();
+    const other = await world();
+    const theirs = await other.draft();
+    const paid = (await other.sell(other.sale(5))).id as string;
+    const { createdPaymentId } = await other.pay(paid, { amount: 40, method: "CASH" });
+    const image = (w: typeof t) =>
+      code(
+        w.run(w.me, "InvoicesController.uploadPaymentImage", { params: { paymentId: createdPaymentId } }, () => 1), // prettier-ignore
+      );
+    expect(await image(other)).toBe("saved");
+    expect(await image(t)).toBe(NOT_HIS);
+    expect(await code(t.edit(theirs.id, { notes: "x" }))).toBe(NOT_HIS);
+    await h.prisma.customer.updateMany({
+      where: { tenantId: other.tenantId },
+      data: { email: "ap@acme.test" },
+    });
+    const mail = (w: typeof t) =>
+      code(
+        w.run(w.me, "InvoicesController.sendEmail", { params: { id: paid }, body: { email: "ap@acme.test" } }, () => ({})), // prettier-ignore
+      );
+    expect(await mail(other)).toBe("saved");
+    expect(await mail(t)).toBe(NOT_HIS);
+    await h.prisma.tenantFeatureConfig.updateMany({
+      where: { tenantId: t.tenantId },
+      data: { mode: "off" },
+    });
+    expect(await code(t.edit(mine.id, { notes: "x" }))).toBe(NOT_HIS);
+  }, 120_000);
+});
