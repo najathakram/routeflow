@@ -107,6 +107,7 @@
   // U4: alarms grouped by kind, worst first.
   const ALARM_KIND_LABEL = {
     "status-behind-merge": "PR merged but the item was not moved on",
+    "merged-not-live": "Merged, not said live",
     "bug-fixed-still-open": "Bug fixed on master but still open in the register",
     "bug-unowned-backlog": "Open bugs nobody owns (backlog by severity and area)",
     "bug-unowned": "Bug nobody owns",

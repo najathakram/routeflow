@@ -25,6 +25,7 @@ import { BUG_ID_RE, validateEvent } from "./schema.mjs";
 import { fold, holderLabel, holdsClaim } from "./fold.mjs";
 import { allocateItemId, utcDate } from "./ids.mjs";
 import { pidAlive } from "./single-instance.mjs";
+import { clearStaleStoreLock } from "./store-lock.mjs";
 import { REPO_ROOT, loadConfig, opsHome, specsDir } from "./config.mjs";
 import { RegistryUnavailable, registryDir } from "./registry.mjs";
 
@@ -591,6 +592,9 @@ export async function syncSpecs(
   { bugIds = new Set(), afterCommit: given, fetched, deadline } = {},
 ) {
   let error = null;
+  // Every write and pass comes through here: a git killed mid-commit must not block them all.
+  const cleared = held.getStore() && clearStaleStoreLock({ dir, aside: true });
+  if (cleared) console.error(cleared);
   await ensureAttached(dir);
   let afterCommit = await viewsHookFor(dir, given);
   if (afterCommit) await dropUnpushedViews(dir);
@@ -1109,23 +1113,47 @@ function noteReconciled(rec, warnings) {
     warnings.push(`dropped ${r.event.kind} ${r.event.item ?? "-"} (${r.event.id}): ${r.error}`);
 }
 
+/** The commit the clone is at: what a plan made without the lock was read from; "" when git fails. */
+export const headSha = async (dir) => (await git(dir, ["rev-parse", "HEAD"])).stdout.trim();
+
+/** True when what a register plan reads is as it was at `sha`: heartbeats never touch an item. */
+async function planStands(dir, sha) {
+  const paths = ["events", "register", "priorities", "releases", "ops"];
+  const d = await git(dir, ["diff", "--unified=0", "--no-color", sha, "HEAD", "--", ...paths]);
+  const changed = d.stdout.split(/\r?\n/).filter((l) => /^[+-](?!\+\+ |-- )/.test(l));
+  return d.code === 0 && changed.every((l) => l.includes('"kind":"heartbeat"'));
+}
+
+/** Ids an event names: its item, and the items its data points at. */
+const idsIn = ({ item, data }) =>
+  [item, data?.to, ...REF_FIELDS.flatMap((k) => [data?.[k], data?.fields?.[k]])].filter(Boolean);
+
 async function doAppend(
   events,
-  { dir, push, retries, bugIds, _beforePush, afterCommit, fetched, deadline },
+  { dir, push, retries, bugIds, _beforePush, afterCommit, fetched, deadline, basis },
 ) {
   const warnings = [];
   const refused = []; // our events dropped after the rebase: another lane holds the claim
   const sync = await syncSpecs(dir, { bugIds, afterCommit, fetched, deadline });
   if (!sync.ok) warnings.push(`sync: ${sync.error}`);
   if (sync.reconciled?.rewrote) noteReconciled(sync.reconciled, warnings);
+  if (basis !== undefined && !(basis && (await planStands(dir, basis))))
+    return { events: [], moved: true, pushed: false, attempts: 0, warnings, refused: [] };
 
   const current = readAllEvents(dir);
   let state = fold(current);
   const generated = isGeneratedMode(dir);
   const accepted = [];
   const errors = [];
+  // A fold takes seconds on a busy machine, under the lock: only for an event the batch bears on.
+  let touched = new Set();
   for (const input of events) {
     const ev = structuredClone(input);
+    const ids = ev.item ? idsIn(ev) : [null]; // null: no item, so anything
+    if (touched.has(null) || ids.some((id) => (id ? touched.has(id) : touched.size))) {
+      state = fold([...current, ...accepted]);
+      touched = new Set();
+    }
     if (ev.kind === "item.new" && (ev.item === null || ev.item === undefined))
       ev.item = allocateItemId(state, { generated });
     const errs = [...validateEvent(ev).errors, ...validateAgainstState(ev, state, { bugIds })];
@@ -1134,7 +1162,7 @@ async function doAppend(
       continue;
     }
     accepted.push(ev);
-    state = fold([...current, ...accepted]);
+    for (const id of ids) touched.add(id);
   }
   if (errors.length) throw new RefusedError(errors);
 
@@ -1240,6 +1268,7 @@ export async function appendEvents(
     afterCommit,
     lockHeld = false, // the caller already holds the specs lock and just pulled (runStatusSync)
     deadline, // ms: give up with nothing written rather than start writing later
+    basis, // headSha the events were planned from: `moved: true` and nothing written if it is behind
   } = {},
 ) {
   if (!events || events.length === 0)
@@ -1254,6 +1283,7 @@ export async function appendEvents(
       afterCommit: await viewsHookFor(dir, afterCommit),
       fetched: lockHeld ? { ok: true } : undefined,
       deadline,
+      basis,
     });
   if (lockHeld) return go();
   return withSpecsLock(go, { home, waitMs: deadline && Math.max(0, deadline - Date.now()) });

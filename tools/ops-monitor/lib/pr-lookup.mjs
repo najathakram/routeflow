@@ -4,9 +4,10 @@
 // a day; an OPEN PR is never cached. Any error throws: the caller skips the pass (fail open), never guesses.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { closedBy } from "./link-check.mjs";
 
 export const LOOKUP_BATCH = 50;
-const FIELDS = "number state title headRefName baseRefName mergedAt url mergeCommit { oid }";
+const FIELDS = "number state title body headRefName baseRefName mergedAt url mergeCommit { oid }";
 
 /** One GraphQL document asking for every number as an alias `p<number>`. */
 export function buildLookupQuery(numbers, owner, repo) {
@@ -34,6 +35,7 @@ export function parseLookup(json, numbers = [], now = Date.now()) {
         state: "MERGED",
         number: n.number,
         title: n.title,
+        closes: closedBy(n.body),
         branch: n.headRefName,
         base: n.baseRefName ?? null,
         mergedAt: n.mergedAt ?? null,

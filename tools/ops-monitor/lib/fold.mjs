@@ -16,6 +16,12 @@ function mergeLinks(into, add) {
   into.urls = uniq([...into.urls, ...(add.urls ?? [])]);
 }
 
+/** Ids of the items under `id` that are not finished: while there is one, the item is not live. */
+export const openChildren = (items, id) =>
+  [...items.values()]
+    .filter((k) => k.parent === id && !DONE_STATUSES.includes(k.status))
+    .map((k) => k.id);
+
 const STORY_FIELDS = ["problem", "impact", "solution"];
 
 /** True when an item.new / item.edit field set came from the register (hand-kept source). */
