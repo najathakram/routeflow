@@ -19,7 +19,7 @@ import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
 import { configReaderOf } from "./invoice-line-grouping";
-import { productFamily, roundMoney } from "@routeflow/pricing";
+import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
@@ -605,29 +605,16 @@ export async function creditByLineOf(
   return { creditByLine, uncitedCredit, creditedSum };
 }
 
-type FamilyMember = { productId?: string | null; product?: Parameters<typeof productFamily>[0] };
-/** Only a line beside another of its family is ever offered a price, so only those are read. */
-function besideFamily<L extends FamilyMember>(items: readonly L[]): L[] {
-  const families = items.map((l) => productFamily(l.product)?.key);
-  return items.filter(
-    (_, i) => families[i] && families.indexOf(families[i]) !== families.lastIndexOf(families[i]),
-  );
-}
-
 /** W-3138: the lines something was credited or returned on, a line's own or its sale's return of that product. */
 export async function creditedLineIdsOf(
   db: any,
   inv: {
     id: string;
     orderId?: string | null;
-    items?: ReadonlyArray<{
-      id: string;
-      productId?: string | null;
-      product?: Parameters<typeof productFamily>[0];
-    }>;
+    items?: ReadonlyArray<{ id: string; productId?: string | null }>;
   },
 ): Promise<string[]> {
-  const lines = besideFamily(inv.items ?? []);
+  const lines = (inv.items ?? []).filter((l) => l.productId);
   if (lines.length === 0) return [];
   const { creditByLine = {} } = await creditByLineOf(
     db,
@@ -644,9 +631,9 @@ export async function creditedLineIdsOf(
 /** W-3138: `creditedLineIdsOf` for an order's own lines, over every invoice that bills them. */
 export async function creditedOrderLineIdsOf(
   db: any,
-  order: { id: string; lineItems?: ReadonlyArray<FamilyMember & { id: string }> },
+  order: { id: string; lineItems?: ReadonlyArray<{ id: string; productId?: string | null }> },
 ): Promise<string[]> {
-  const lines = besideFamily(order.lineItems ?? []);
+  const lines = (order.lineItems ?? []).filter((l) => l.productId);
   if (lines.length === 0) return [];
   const billed: Array<{
     id: string;

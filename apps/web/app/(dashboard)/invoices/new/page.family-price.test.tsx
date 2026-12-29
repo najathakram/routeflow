@@ -147,10 +147,10 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
     await tap(user, "Make it $12.00 too");
-    await tap(user, /^Undo/);
+    await tap(user, /^Undo:/);
     expect(values()).toEqual(["12.00", "12.00"]);
     clock += 700;
-    await tap(user, /^Undo/);
+    await tap(user, /^Undo:/);
     expect(values()).toEqual(["12.00", "12.50"]);
     expect(screen.getByRole("button", { name: "Make it $12.00 too" })).toBeInTheDocument();
   });
@@ -286,7 +286,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await type(user, 0, "12");
     await tap(user, "Make it $12.00 too");
     await waitFor(() => expect(scanBox()).toHaveFocus()); // the first press's own cursor move
-    await press(user, /^Undo/, key);
+    await press(user, /^Undo:/, key);
     expect(values()).toEqual(["12.00", "12.50"]);
     await wedge(user);
     expect(values()).toEqual(["12.00", "12.50"]);
@@ -301,7 +301,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await wedge(user);
     await wedge(user, "98765432109");
     expect(values()).toEqual(["12.00", "12.00"]);
-    expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Undo:/ })).toBeInTheDocument();
   });
 
   it("a mouse accept with the cursor put back in a price box: a scan writes no price", async () => {
@@ -331,13 +331,13 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
     await press(user, /^Make /, "{Enter}");
-    const undo = screen.getByRole("button", { name: /^Undo/ });
+    const undo = screen.getByRole("button", { name: /^Undo:/ });
     for (let i = 0; i < 60 && document.activeElement !== undo; i++) await user.tab();
     expect(undo).toHaveFocus();
     clock += 700;
     await wedge(user);
     expect(values()).toEqual(["12.00", "12.00"]);
-    expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Undo:/ })).toBeInTheDocument();
   });
 
   /** Half-typed text left in the scan box, its list open; then a keyboard press on `name`. */
@@ -350,7 +350,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
 
   it.each([
     ["accept", /^Make /],
-    ["Undo", /^Undo/],
+    ["Undo", /^Undo:/],
   ])("%s by Enter twice with text left in the scan box adds nothing", async (_n, name) => {
     const user = await open();
     await add(user, "Lime", "Mango");
@@ -378,7 +378,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     const user = await open();
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
-    for (const name of [/^Make /, /^Undo/]) {
+    for (const name of [/^Make /, /^Undo:/]) {
       act(() => scanBox().blur());
       const focus = jest.spyOn(scanBox(), "focus");
       clock += 700;
@@ -394,11 +394,11 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
     const shown = jest.mocked(Element.prototype.scrollIntoView);
-    for (const name of [/^Make /, /^Undo/]) {
+    for (const name of [/^Make /, /^Undo:/]) {
       shown.mockClear();
       clock += 700;
       await tap(user, name);
-      const sentence = () => screen.getByRole("button", { name: /^(Make|Undo)/ }).parentElement;
+      const sentence = () => screen.getByRole("button", { name: /^(Make|Undo:)/ }).parentElement;
       await waitFor(() => expect(shown.mock.contexts).toContain(sentence()));
       expect(shown.mock.calls[shown.mock.contexts.indexOf(sentence()!)]).toEqual([
         { block: "nearest" },
@@ -412,7 +412,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
     await press(user, /^Make /, "{Enter}");
-    const undo = screen.getByRole("button", { name: /^Undo/ });
+    const undo = screen.getByRole("button", { name: /^Undo:/ });
     for (let i = 0; i < 60 && document.activeElement !== undo; i++) await user.tab();
     expect(undo).toHaveFocus();
     expect(fireEvent.keyDown(undo, { key: "Enter", repeat: true })).toBe(false); // no click follows
@@ -431,7 +431,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await tap(user, "Make it $11.00 too");
     await arrived("You set 1 Cola flavor to $11.00.");
     clock += 700;
-    await tap(user, /^Undo/);
+    await tap(user, /^Undo:/);
     await arrived("The other flavor is still $12.00.");
   });
 
@@ -444,7 +444,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Beta Co"));
     await waitFor(() => expect(screen.getByText("2 flavors keep $12.00.")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: /^Undo/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Undo:/ })).not.toBeInTheDocument();
   });
 
   it("offers nothing while the customer's prices could not be read", async () => {
@@ -485,7 +485,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Kiwi");
     expect(screen.getByText(/1 flavor is still \$12\.50\./)).toBeInTheDocument();
     expect(offer()).toBeInTheDocument();
-    await tap(user, /^Undo/);
+    await tap(user, /^Undo:/);
     expect(values()).toEqual(["12.37", "12.50", "12.50", "12.50"]);
   });
 
@@ -494,14 +494,14 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Kiwi");
     await tap(user, "Make it $12.37 too");
     clock += 700;
-    await tap(user, /^Undo/);
+    await tap(user, /^Undo:/);
     expect(values()).toEqual(["12.37", "12.37", "12.37", "12.50"]);
   });
 
   it("a price typed by hand keeps the Undo and stays", async () => {
     const user = await changed();
     await type(user, 1, "11");
-    await tap(user, /^Undo/);
+    await tap(user, /^Undo:/);
     expect(values()).toEqual(["12.37", "11.00", "12.50"]);
   });
 
@@ -520,7 +520,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     clock += 700;
     expect(values()).toEqual(["12.00", "12.00", "9.00"]);
     expect(offer()).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Undo:/ })).toBeInTheDocument();
   });
 
   it("an added special flavor: one press moves Mango and offers no special price", async () => {
@@ -537,13 +537,13 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await tap(user, "Make it $12.00 too");
     expect(values()).toEqual(["12.00", "12.00", "9.00"]);
     expect(offer()).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Undo:/ })).toBeInTheDocument();
   });
 
   it("a held Tab passes the button, a held Space does not press it; the new offer is above Undo", async () => {
     const user = await changed();
     await add(user, "Kiwi");
-    const undo = screen.getByRole("button", { name: /^Undo/ });
+    const undo = screen.getByRole("button", { name: /^Undo:/ });
     expect(fireEvent.keyDown(undo, { key: "Tab", repeat: true })).toBe(true);
     expect(fireEvent.keyDown(undo, { key: " ", repeat: true })).toBe(false);
     expect(offer()!.compareDocumentPosition(undo)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -581,7 +581,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     }));
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
-    expect(screen.queryByRole("button", { name: /^Undo/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Undo:/ })).not.toBeInTheDocument();
     expect(values()).toEqual(["12.00", "12.00"]);
   });
 });

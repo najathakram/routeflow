@@ -1024,6 +1024,7 @@ export default function EditInvoicePage() {
           invoice?.items?.find((x) => x.product?.id === it.productId)?.product,
         description: it.description,
         price: Number(it.unitPrice),
+        list: it.unitLabel ? undefined : Number(aids.productOf.get(it.productId!)?.pricePerUnit),
         // a unit chosen here has no stored row yet: size it by that unit, never as a single
         stored: it.unitFactor
           ? { unitLabel: it.unitLabel, unitsPerBox: it.unitFactor }

@@ -664,16 +664,15 @@ describe("REG-B1626: a staff edit never lowers a credited line", () => {
       "l4",
     ]);
     expect(await creditedLineIdsOf(db, { id: "inv-1", items })).toEqual(["l1", "l2"]);
+    // W-3657: alone, or beside a flavor known only by its name
+    expect(await creditedLineIdsOf(db, { id: "inv-1", items: items.slice(0, 1) })).toEqual(["l1"]);
     db.creditNote.findMany.mockClear();
-    expect(await creditedLineIdsOf(db, { id: "inv-1", items: items.slice(0, 1) })).toEqual([]);
-    const strangers = items.map((l) => ({ ...l, product: { id: l.productId, name: l.id } }));
-    expect(await creditedLineIdsOf(db, { id: "inv-1", orderId: "o1", items: strangers })).toEqual(
-      [],
-    );
+    const typedByHand = items.map(({ id }) => ({ id, productId: null }));
+    expect(await creditedLineIdsOf(db, { id: "inv-1", items: typedByHand })).toEqual([]);
     expect(db.creditNote.findMany).not.toHaveBeenCalled();
   });
 
-  it("W-3138: names an order's lines credited on any of its invoices, or returned, beside their family only", async () => {
+  it("W-3138: names an order's lines credited on any of its invoices, or returned", async () => {
     const credit: Record<string, string> = { "inv-1": "i1", "inv-2": "i2", "inv-3": "i3" };
     const invoiceItem = {
       findMany: jest.fn(async ({ where }: any) =>
@@ -712,7 +711,11 @@ describe("REG-B1626: a staff edit never lowers a credited line", () => {
     invoiceItem.findMany.mockClear();
     expect(
       await creditedOrderLineIdsOf(db, { id: "o1", lineItems: [line(1), line(2, "other")] }),
-    ).toEqual([]);
+    ).toEqual(["l1", "l2"]);
+    expect(await creditedOrderLineIdsOf(db, { id: "o1", lineItems: [line(1)] })).toEqual(["l1"]);
+    invoiceItem.findMany.mockClear();
+    const typedByHand = [{ id: "l1", productId: null }];
+    expect(await creditedOrderLineIdsOf(db, { id: "o1", lineItems: typedByHand })).toEqual([]);
     expect(invoiceItem.findMany).not.toHaveBeenCalled();
   });
 

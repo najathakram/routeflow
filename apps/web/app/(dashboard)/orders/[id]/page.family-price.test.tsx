@@ -991,3 +991,22 @@ it("a second plain save after a refused one sends the same lines", async () => {
   await settle();
   expect(await save(user)).toEqual(first);
 });
+
+it("W-3657: asks for flavors that are single products, with an Undo on each line", async () => {
+  const loose = (flavor: string) => {
+    const name = `Acme Bar 15K 5CT - ${flavor}`;
+    return line(flavor, 13, {
+      product: product(flavor, { name, parentProductId: null, parent: null }),
+    });
+  };
+  const user = await open([loose("Mint"), loose("Lime"), loose("Kiwi")]);
+  await type(user, row("Mint"), "12");
+  expect(screen.getByText("Kiwi · Lime")).toBeInTheDocument();
+  await tap(user, "Make the other 2 $12.00");
+  await tap(user, "Undo Lime: back to $13.00");
+  expect(offer()).not.toBeInTheDocument();
+  expect(await pricesSent(user)).toEqual([
+    ["li-Mint", 12],
+    ["li-Kiwi", 12],
+  ]);
+});

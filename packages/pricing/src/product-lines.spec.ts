@@ -1,6 +1,7 @@
 import {
   changeProductLines,
   findProductLines,
+  flavorGroups,
   parseProductLines,
   summarizeByProduct,
   type ProductLine,
@@ -589,4 +590,40 @@ describe("the stored list", () => {
     "reads %s as none",
     (raw) => expect(parseProductLines(raw)).toEqual([]),
   );
+});
+
+describe("flavorGroups (W-3657)", () => {
+  const groupsOf = (...names: string[]) => [...flavorGroups(names.map((n) => product(n))).values()];
+
+  it.each([
+    ["Acme Bar 15K 5CT - Lime", "Acme Pulse 2 5CT - Mint"],
+    ["Acme Bar 15K 5CT - Lime", "Acme Bar X 5CT - Mint"],
+    ["Acme Bar 15K 5CT - Lime", "Acme Bar 25K 5CT - Mint"],
+    ["Acme Bar 15K 5CT - Lime", "Acme Bar 15K 10CT - Mint"],
+    ["Acme Bar 15K 5CT - Lime", "Acme Bar 15K 5CT China - Mint"],
+    ["Acme Bar 15K 5CT - Lime", "Acme Kit 15K 5CT - Mint"],
+    ["Acme Bar 15K 5CT - Lime", "Acme Bar 15K 5CT - Mint 6mg"],
+    ["Acme 32PK - Cones", "Acme 32PK - Grinder"],
+    ["Acme - Cola", "Acme - Chips"],
+  ])("never groups another product: %s, %s", (a, b) => expect(groupsOf(a, b)).toEqual([]));
+
+  it("groups the ways people type it", () => {
+    const names = [
+      "Acme Kit 30K Mint 5-CT",
+      "Acme Kit 30K - Moon Mist 5ct",
+      "ACME KIT 30K LIME 5 CT",
+    ];
+    const found = groupsOf(...names);
+    expect(new Set(found.map((g) => g.key)).size).toBe(1);
+    expect(found.map((g) => g.name)).toEqual(Array(3).fill("Acme Kit 30K 5CT"));
+  });
+
+  it("leaves out a linked flavor, a parent and one product on two lines", () => {
+    const [mint, lime] = ["Mint", "Lime"].map((f) => product(`Acme Bar 15K 5CT - ${f}`));
+    expect(flavorGroups([mint, mint]).size).toBe(0);
+    expect(flavorGroups([mint, { ...lime, parentProductId: "fam" }]).size).toBe(0);
+    expect(
+      flavorGroups([mint, lime, product("Acme Cola", { parentProductId: mint.id })]).size,
+    ).toBe(0);
+  });
 });
