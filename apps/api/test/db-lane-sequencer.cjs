@@ -20,6 +20,7 @@ const SECONDS = {
   "returns/cash-left.db.spec.ts": 83,
   "orders/invoice-led-unit-line.db.spec.ts": 81,
   "common/e2e-seed-fixtures.db.spec.ts": 78,
+  "invoices/invoice-save-one-tx.db.spec.ts": 70,
   "orders/box-line-keeps-pack.db.spec.ts": 64,
   "returns/returns-lock-order-deadlock.db.spec.ts": 63,
   "catalog-copy/catalog-copy.db.spec.ts": 48,
