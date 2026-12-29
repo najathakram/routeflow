@@ -597,7 +597,14 @@ describeDb("W-3300: the nightly questions", () => {
         meta: { reading: "box", to: 12 },
       },
     });
-    expect((await s.codes()).filter((c) => c.startsWith("LINE_STOCK"))).toEqual([]);
+    const named = async () => (await s.codes()).filter((c) => c.startsWith("LINE_STOCK"));
+    expect(await named()).toEqual([]);
+    // no size on the line: the answer never reached it, though line and rows both say 10 as stored
+    await s.p.orderItem.update({
+      where: { id: line.id },
+      data: { outPieces: 10, packAtSale: null },
+    });
+    expect(await named()).toEqual([`LINE_STOCK ${o}`]);
   }, 120_000);
 
   it("two orders merged into one, and a recipe line, are silent", async () => {

@@ -30,6 +30,13 @@ type Line = StockLineUnits & {
   packAtSale?: number | null;
 };
 
+/** The pack first: an answer saved between the two reads is then seen as an answer, never as a pack nobody answered for. */
+async function readPacks(db: any, lines: readonly Line[]) {
+  const ids = lines.flatMap((l) => l.productId ?? []);
+  const packs = await loadLiveUnitsPerBoxByProduct(db, ids);
+  return { packs, answers: await packIntrosByProduct(db, ids) };
+}
+
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /**
@@ -45,6 +52,7 @@ export async function lineFigures(
   reference: string,
   lines: readonly Line[],
   retaken?: readonly Line[],
+  read?: Awaited<ReturnType<typeof readPacks>>,
 ): Promise<LineFigures> {
   const figures: LineFigures = new Map();
   const asked = lines.filter(
@@ -55,10 +63,7 @@ export async function lineFigures(
       (l.packAtSale === 1 || (l.outPieces === null && l.status !== "CANCELLED")),
   );
   if (asked.length === 0) return figures;
-  const ids = asked.map((l) => l.productId as string);
-  // The pack first: an answer saved between the two reads is then seen as an answer, never as a pack nobody answered for.
-  const packs = await loadLiveUnitsPerBoxByProduct(db, ids);
-  const answers = await packIntrosByProduct(db, ids);
+  const { packs, answers } = read ?? (await readPacks(db, asked));
   for (const l of asked) {
     if (l.packAtSale !== 1 || l.outPieces == null) continue;
     const boxes = boxIntrosIn(answers.get(l.productId as string) ?? []);
@@ -147,6 +152,17 @@ export async function figuresAddUp(db: any, reference: string, lines: readonly L
   return [...off.values()].every((n) => round3(n) === 0);
 }
 
+/** The struck-off lines of `held` that are still on the order: a customer's save leaves them there, the office's doesn't. */
+export async function struckLinesLeft(db: any, held: readonly Line[]): Promise<Set<string>> {
+  const struck = held.filter((h) => h.status === "CANCELLED" && h.outPieces != null);
+  if (struck.length === 0) return new Set();
+  const left: { id: string }[] = await db.orderItem.findMany({
+    where: { id: { in: struck.map((h) => h.id) } },
+    select: { id: true },
+  });
+  return new Set(left.map((l) => l.id));
+}
+
 /** The lines with their figures of today, stored too. */
 export async function withLineFigures<L extends Line>(
   db: any,
@@ -214,7 +230,7 @@ export async function keepDraftFigures(
     if (known.some((h) => h.id === f.id && h.productId !== f.productId))
       figures.set(f.id as string, { outPieces: null, packAtSale: null });
   if (recreated) {
-    const stays = new Set(final.map((f) => f.id));
+    const stays = new Set([...final.map((f) => f.id), ...(await struckLinesLeft(db, held))]);
     const heldIds = new Set(held.map((h) => h.id));
     // The new lines are in, and their key to the product keeps a "Boxes" answer waiting: nothing here goes stale.
     const gone = await withLineFigures(
@@ -234,10 +250,11 @@ export async function keepDraftFigures(
 }
 
 /**
- * Two orders merged: afterwards their SALE rows stand under two numbers and prove nothing, so every line of the merge gets
- * its figures now. `lines` are the orders' lines as the merge's lock found them, `made` says which of them each line of the
+ * Two orders merged: afterwards their SALE rows stand under two numbers and prove nothing, so each line the merge writes
+ * gets its figures now; an old line it leaves alone stays empty. `lines` are the orders' lines as the merge's lock found them, `made` says which of them each line of the
  * merged order came from. Runs after the merge's writes: the key of a new line keeps a "Boxes" answer waiting. The pieces add
- * up, one unknown leaves the sum empty, and two sizes leave the size empty.
+ * up, one unknown leaves the sum empty, and two sizes leave the size empty. The packs and the answers are read once: a fold
+ * makes no new line, so nothing keeps an answer from being saved between the reads for two orders.
  */
 export async function mergeLineFigures(
   db: any,
@@ -250,11 +267,14 @@ export async function mergeLineFigures(
       outPieces: l.outPieces == null ? null : Number(l.outPieces),
       packAtSale: l.packAtSale ?? null,
     });
+  const read = await readPacks(db, lines);
   for (const id of new Set(lines.map((l) => l.orderId)))
     for (const [line, f] of await lineFigures(
       db,
       orderStockReference(id),
       lines.filter((l) => l.orderId === id),
+      undefined,
+      read,
     ))
       own.set(line, f);
   const sums: LineFigures = new Map();

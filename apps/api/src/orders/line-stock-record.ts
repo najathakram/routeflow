@@ -7,8 +7,6 @@ export interface LineMove {
   fresh?: boolean;
   /** The product's pack today, 1 = none; stored when the line's first goods leave, and then it stays. */
   pack?: number | null;
-  /** The line has another product now: its pack is stored anew. */
-  swapped?: boolean;
 }
 
 /** `StockMovement.reference` of an order's SALE rows. */
@@ -22,23 +20,20 @@ export const packToday = (own: unknown, live: unknown): number => Number(own ?? 
  * Nothing reads them yet. An empty `outPieces` (sold before the release) stays empty, unless nothing of the line can be out.
  */
 export async function recordLineMoves(db: any, moves: LineMove[]): Promise<void> {
-  // A substituted line is in both rounds: its old goods come off before the new ones go on.
-  for (const fresh of [false, true]) {
-    const round = moves.filter((m) => !!m.fresh === fresh && (fresh || m.pieces !== 0));
-    if (round.length === 0) continue;
-    await db.$executeRaw`
-      UPDATE "OrderItem" i
-      SET "packAtSale" = CASE WHEN v.pieces > 0 AND COALESCE(i."outPieces", 0) = 0 AND (i."packAtSale" IS NULL OR v.swapped)
-            THEN v.pack ELSE i."packAtSale" END,
-          "outPieces" = COALESCE(i."outPieces", 0) + v.pieces
-      FROM unnest(
-        ${round.map((m) => m.id)}::text[],
-        ${round.map((m) => String(m.pieces))}::numeric[],
-        ${round.map((m) => m.pack ?? null)}::int[],
-        ${round.map((m) => !!m.swapped)}::boolean[]
-      ) AS v(id, pieces, pack, swapped)
-      WHERE i.id = v.id AND (i."outPieces" IS NOT NULL OR (${fresh} AND i."deliveredQty" = 0))`;
-  }
+  const all = moves.filter((m) => m.fresh || m.pieces !== 0);
+  if (all.length === 0) return;
+  await db.$executeRaw`
+    UPDATE "OrderItem" i
+    SET "packAtSale" = CASE WHEN v.pieces > 0 AND COALESCE(i."outPieces", 0) = 0 AND i."packAtSale" IS NULL
+          THEN v.pack ELSE i."packAtSale" END,
+        "outPieces" = COALESCE(i."outPieces", 0) + v.pieces
+    FROM unnest(
+      ${all.map((m) => m.id)}::text[],
+      ${all.map((m) => String(m.pieces))}::numeric[],
+      ${all.map((m) => m.pack ?? null)}::int[],
+      ${all.map((m) => !!m.fresh)}::boolean[]
+    ) AS v(id, pieces, pack, fresh)
+    WHERE i.id = v.id AND (i."outPieces" IS NOT NULL OR (v.fresh AND i."deliveredQty" = 0))`;
 }
 
 /** Both figures of a line, by its id. Empty = not known. */

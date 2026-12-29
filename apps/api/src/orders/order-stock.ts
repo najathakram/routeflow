@@ -15,7 +15,12 @@ import {
   writeSaleMarkers,
 } from "./backorder-marker-writes";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
-import { handOnFigures, LINE_STOCK_SELECT, withLineFigures } from "./line-stock-proof";
+import {
+  handOnFigures,
+  LINE_STOCK_SELECT,
+  struckLinesLeft,
+  withLineFigures,
+} from "./line-stock-proof";
 import {
   orderStockReference,
   packToday,
@@ -120,7 +125,7 @@ export const needsLivePack = (li: StockLineUnits) => li.unitsPerBox == null && i
 export type NewLineStock = {
   backorderedPieces?: number;
   outPieces?: number;
-  packAtSale?: number | null;
+  packAtSale?: number;
 };
 /** Before every attempt: a retry that ends as a draft keeps nothing of the attempt before it. */
 export const NOTHING_BOOKED: NewLineStock = {
@@ -236,17 +241,20 @@ export async function decrementStockForSale(
         tx,
         drafts.map((li) => li.productId),
       );
+      const unknown: LineFigures = new Map();
       stockLines.forEach((li, i) => {
         const p = lockedProducts.find((lp: any) => lp.id === li.productId);
         if (!p) return;
         const { pieces } = pieceLines[i];
-        let pack: number | null = packToday(li.unitsPerBox, p.unitsPerBox);
-        // Written before a "Boxes" answer whose pack is cleared again: at size 1 the next save would count that answer once more.
+        const pack = packToday(li.unitsPerBox, p.unitsPerBox);
+        // Written before a "Boxes" answer whose pack is cleared again: a later save would count that answer once more, so
+        // both figures stay empty.
         const later = answers
           .get(li.productId)
           ?.some((a) => a.reading === "box" && a.at > li.createdAt!);
-        if (pack === 1 && li.packAtSale == null && later) pack = null;
-        if (li.id) moves.push({ id: li.id, pieces, pack, fresh: true });
+        if (li.id && pack === 1 && li.packAtSale == null && later)
+          unknown.set(li.id, { outPieces: null, packAtSale: null });
+        else if (li.id) moves.push({ id: li.id, pieces, pack, fresh: true });
         else
           pending.set(li, {
             backorderedPieces: markers.get(li) ?? 0,
@@ -254,6 +262,7 @@ export async function decrementStockForSale(
             packAtSale: pack,
           });
       });
+      await writeLineFigures(tx, unknown);
       await recordLineMoves(tx, moves);
 
       // B116 / B920: ONE aggregated SALE row per product (duplicate lines sum first).
@@ -695,9 +704,13 @@ export async function settleStockForEdit(
     ? []
     : productIds.filter((id) => {
         const all = terms.get(id)!;
-        const known = (heldLines.get(id) as typeof heldItems)?.some((h) => h.outPieces != null);
-        return known && all.some((t) => moves(all.filter((o) => o.id === t.id)));
+        return all.some((t) => moves(all.filter((o) => o.id === t.id)));
       });
+  // A line that got another product starts anew: what the old product's rows still hold goes with that product.
+  const swapped = (heldItems ?? []).filter((h) => {
+    const f = finalActiveItems.find((l) => l.id === h.id);
+    return h.id && f && f.productId !== h.productId;
+  });
   // Runs on every way out, and only under the products' lock: a "Boxes" answer saved at the same time changes what a
   // line's figures count in. A list saved as new lines holds that lock already, by the new lines' key to the product.
   const recordLines = async (
@@ -718,6 +731,9 @@ export async function settleStockForEdit(
         reopened: opts?.markerMode === "set",
       });
     if (ids.length === 0) return told([]);
+    // Only an answer has to wait for these: their stock stands still.
+    if (shifting.length > 0)
+      await lockProductsForStock(db, deps.tenantId, shifting, { keyShare: true });
     const held = await withLineFigures(
       db,
       orderStockReference(order.id),
@@ -728,19 +744,22 @@ export async function settleStockForEdit(
     const others = ids.filter((id) => !packs.has(id));
     for (const [id, pack] of await loadLiveUnitsPerBoxByProduct(db, others)) packs.set(id, pack);
     if (recreated) await recordRecreatedLines(db, { held, finalLines, deltas, packs });
-    else await recordLineMoves(db, stableLineMoves(ids, terms, finalLines, packs));
+    else {
+      const anew = { outPieces: 0, packAtSale: null };
+      await writeLineFigures(db, new Map(swapped.map((h) => [h.id as string, anew])));
+      await recordLineMoves(db, stableLineMoves(ids, terms, finalLines, packs, swapped));
+    }
     told(held);
   };
   if (touched.length === 0) {
     await carryOnly();
     if (unlistedDeltas.length > 0) carrierLineSetRefusal(unlistedDeltas);
-    if (shifting.length > 0) await lockProductsForStock(db, deps.tenantId, shifting);
     return recordLines(new Map(), []);
   }
 
   // RF-017 parity: lock the touched product rows BEFORE reading
   // currentStock, mirroring create()'s lock (:1863-1867).
-  await lockProductsForStock(db, deps.tenantId, [...touched, ...shifting]);
+  await lockProductsForStock(db, deps.tenantId, touched);
   const products = await db.product.findMany({
     where: { id: { in: touched } },
     select: { id: true, name: true, currentStock: true, unitsPerBox: true },
@@ -899,6 +918,7 @@ function stableLineMoves(
   terms: ReadonlyMap<string, BookedTerm[]>,
   finalLines: ReadonlyMap<string, BookedLine[]>,
   packs: ReadonlyMap<string, number>,
+  swapped: readonly { id?: string; productId: string | null }[],
 ): LineMove[] {
   const moves: LineMove[] = [];
   for (const productId of ids) {
@@ -907,10 +927,11 @@ function stableLineMoves(
     for (const t of terms.get(productId) ?? [])
       if (t.id) byLine.set(t.id, [...(byLine.get(t.id) ?? []), t]);
     for (const [id, own] of byLine) {
+      if (swapped.some((h) => h.id === id && h.productId === productId)) continue; // its old goods
       const added = own.every((t) => t.side === "after");
       const size = finalLines.get(productId)?.find((f) => f.id === id)?.unitsPerBox;
       const pack = packToday(size, live);
-      moves.push({ id, fresh: added, swapped: added, pieces: linePiecesMoved(own, live), pack });
+      moves.push({ id, fresh: added, pieces: linePiecesMoved(own, live), pack });
     }
   }
   return moves;
@@ -932,14 +953,7 @@ async function recordRecreatedLines(
 ): Promise<void> {
   const heldIds = new Set(a.held.map((h) => h.id));
   const kept = new Set([...a.finalLines.values()].flat().map((f) => f.id));
-  // A struck-off line stays on a customer's save and goes on the office's.
-  const struck = a.held.filter((h) => h.status === "CANCELLED" && Number(h.outPieces));
-  if (struck.length > 0)
-    for (const row of await db.orderItem.findMany({
-      where: { id: { in: struck.map((h) => h.id) } },
-      select: { id: true },
-    }))
-      kept.add(row.id);
+  for (const id of await struckLinesLeft(db, a.held)) kept.add(id);
 
   const moves: LineMove[] = [];
   const figures: LineFigures = new Map();
