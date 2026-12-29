@@ -97,7 +97,7 @@ describe("PickupCompleteDialog — nothing to collect", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     const [url, body, config] = post.mock.calls[0];
     expect(url).toBe("/orders/o1/pickup-complete");
-    expect(body).toEqual({});
+    expect(body).toEqual({ emailInvoice: false });
     expect(config.headers["Idempotency-Key"]).toEqual(expect.any(String));
   });
 
@@ -286,7 +286,10 @@ describe("PickupCompleteDialog — tender", () => {
     expect(screen.getByTestId("pickup-change-due")).toHaveTextContent("$15.00");
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CASH", amount: 40 } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "CASH", amount: 40 },
+    });
     expect(await screen.findByTestId("pickup-change")).toHaveTextContent("$15.00");
     // owner ruling 10-12 wording: no em dash, a full sentence
     expect(screen.getByTestId("pickup-outcome")).toHaveTextContent("Picked up and paid.");
@@ -313,7 +316,10 @@ describe("PickupCompleteDialog — tender", () => {
     await waitFor(() => expect(screen.getByLabelText("Amount tendered")).toHaveValue("25"));
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CASH", amount: 25 } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "CASH", amount: 25 },
+    });
   });
 
   it("row 312: what the cashier typed is kept when the dialog re-renders", async () => {
@@ -399,7 +405,10 @@ describe("PickupCompleteDialog — tender", () => {
     fireEvent.change(screen.getByLabelText("Check number"), { target: { value: " 1042 " } });
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CHECK", reference: "1042" } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "CHECK", reference: "1042" },
+    });
   });
 
   it("card and on account send the method alone", async () => {
@@ -408,7 +417,7 @@ describe("PickupCompleteDialog — tender", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Card" }));
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CARD" } });
+    expect(post.mock.calls[0][1]).toEqual({ emailInvoice: false, payment: { method: "CARD" } });
   });
 
   it("a walk-in is never offered On account (hidden, not just disabled)", async () => {
@@ -424,7 +433,10 @@ describe("PickupCompleteDialog — tender", () => {
     fireEvent.click(await screen.findByRole("button", { name: "On account" }));
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "ON_ACCOUNT" } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "ON_ACCOUNT" },
+    });
   });
 });
 
@@ -533,7 +545,7 @@ describe("PickupCompleteDialog — the API's pickup codes", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Card" }));
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post.mock.calls[1][1]).toEqual({ payment: { method: "CARD" } });
+    expect(post.mock.calls[1][1]).toEqual({ emailInvoice: false, payment: { method: "CARD" } });
     expect(post.mock.calls[1][2].headers["Idempotency-Key"]).toBe(
       post.mock.calls[0][2].headers["Idempotency-Key"],
     );
@@ -689,7 +701,10 @@ describe("PickupCompleteDialog — tender reads as money (SA-1067 A-3)", () => {
     fireEvent.change(screen.getByLabelText("Amount tendered"), { target: { value: "10.50" } });
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CASH", amount: 10.5 } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "CASH", amount: 10.5 },
+    });
   });
 });
 
@@ -999,6 +1014,7 @@ describe("PickupCompleteDialog — Check not received yet (SA-1026 A-R1)", () =>
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalled());
     expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
       payment: { method: "ON_ACCOUNT", expectedMethod: "CHECK" },
     });
   });
@@ -1039,7 +1055,7 @@ describe("PickupCompleteDialog — Check not received yet (SA-1026 A-R1)", () =>
     fireEvent.click(screen.getByRole("button", { name: "Card" }));
     confirm();
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CARD" } });
+    expect(post.mock.calls[0][1]).toEqual({ emailInvoice: false, payment: { method: "CARD" } });
   });
 
   it("the outcome of a To collect hand-over says what is to collect", async () => {
@@ -1116,7 +1132,10 @@ describe("PickupCompleteDialog: a duplicate check number is never a dead end (SA
     expect(post.mock.calls[1][2].headers["Idempotency-Key"]).toBe(
       post.mock.calls[0][2].headers["Idempotency-Key"],
     );
-    expect(post.mock.calls[1][1]).toEqual({ payment: { method: "CHECK", reference: "1043" } });
+    expect(post.mock.calls[1][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "CHECK", reference: "1043" },
+    });
   });
 
   it("Check not received yet is the other way out: same key, On account + CHECK, no reference", async () => {
@@ -1130,6 +1149,7 @@ describe("PickupCompleteDialog: a duplicate check number is never a dead end (SA
       post.mock.calls[0][2].headers["Idempotency-Key"],
     );
     expect(post.mock.calls[1][1]).toEqual({
+      emailInvoice: false,
       payment: { method: "ON_ACCOUNT", expectedMethod: "CHECK" },
     });
   });
@@ -1262,6 +1282,7 @@ describe("PickupCompleteDialog — W-775 restriction warning", () => {
     const [first, second] = post.mock.calls;
     expect(second[2].headers["Idempotency-Key"]).toBe(first[2].headers["Idempotency-Key"]);
     expect(second[1]).toEqual({
+      emailInvoice: false,
       ...first[1],
       restrictionOverrides: [{ lineKey: "l:li1", reason: "Owner approved" }],
       warningHash: "rw1:abc",
@@ -1411,10 +1432,10 @@ describe("PickupCompleteDialog: W-778 complete-at-counter refusals (apple-ux 202
 
 // W-1286 PR-0 (SA-1202 C28, T26-T28): the outcome line says why no invoice email went; never "Delivered".
 describe("PickupCompleteDialog: the invoice email outcome (W-1286)", () => {
-  const completeWith = async (over: Record<string, unknown>) => {
+  const completeWith = async (over: Record<string, unknown>, email?: string) => {
     balance(25);
     post.mockResolvedValueOnce(result(over));
-    mount({ completeMode: true, customerId: "c1" });
+    mount({ completeMode: true, customerId: "c1", customerEmail: email });
     fireEvent.click(await screen.findByRole("button", { name: "Cash" }));
     fireEvent.change(screen.getByLabelText("Amount tendered"), { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Complete" }));
@@ -1422,7 +1443,7 @@ describe("PickupCompleteDialog: the invoice email outcome (W-1286)", () => {
   };
 
   it("T26 NO_EMAIL_ON_FILE: says so and offers Add an email on the customer", async () => {
-    const outcome = await completeWith({ emailOutcome: "NO_EMAIL_ON_FILE" });
+    const outcome = await completeWith({});
     expect(outcome).toHaveTextContent(
       "Completed at counter. No email on file, so the invoice was not emailed.",
     );
@@ -1434,7 +1455,7 @@ describe("PickupCompleteDialog: the invoice email outcome (W-1286)", () => {
   });
 
   it("T27 NOT_SENT: says the email did not send, with no Add an email", async () => {
-    const outcome = await completeWith({ emailOutcome: "NOT_SENT" });
+    const outcome = await completeWith({ emailOutcome: "NOT_SENT" }, "orders@acme.example");
     expect(outcome).toHaveTextContent(
       "Completed at counter. The invoice email did not send. Email it from the invoice.",
     );
@@ -1442,7 +1463,7 @@ describe("PickupCompleteDialog: the invoice email outcome (W-1286)", () => {
   });
 
   it("T28 no emailOutcome (walk-in or already emailed): the plain line, no email words", async () => {
-    const outcome = await completeWith({});
+    const outcome = await completeWith({}, "orders@acme.example");
     expect(outcome).toHaveTextContent(/^Completed at counter\./);
     expect(outcome).not.toHaveTextContent(/email/i);
     expect(within(outcome).queryByRole("link", { name: "Add an email" })).toBeNull();
@@ -1479,7 +1500,10 @@ describe("PickupCompleteDialog — SA-1219: a named customer pays any amount, th
     expect(screen.queryByText(/Enter at least/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^picked up$/i }));
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CASH", amount: 50 } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "CASH", amount: 50 },
+    });
   });
 
   it.each(["", "0", "  "])(
@@ -1491,7 +1515,10 @@ describe("PickupCompleteDialog — SA-1219: a named customer pays any amount, th
       expect(screen.queryByText(/Enter at least/)).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Put on account" }));
       await waitFor(() => expect(post).toHaveBeenCalled());
-      expect(post.mock.calls[0][1]).toEqual({ payment: { method: "ON_ACCOUNT" } });
+      expect(post.mock.calls[0][1]).toEqual({
+        emailInvoice: false,
+        payment: { method: "ON_ACCOUNT" },
+      });
     },
   );
 
@@ -1500,7 +1527,10 @@ describe("PickupCompleteDialog — SA-1219: a named customer pays any amount, th
     fireEvent.change(field, { target: { value: "$50" } });
     fireEvent.click(screen.getByRole("button", { name: /^picked up$/i }));
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CASH", amount: 50 } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "CASH", amount: 50 },
+    });
   });
 
   it("R2c: text it cannot read says to enter numbers and posts nothing", async () => {
@@ -1548,7 +1578,10 @@ describe("PickupCompleteDialog — SA-1232: one on-account label, a hedged line,
     fireEvent.change(field, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Put on account & hand over" }));
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "ON_ACCOUNT" } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "ON_ACCOUNT" },
+    });
   });
 
   it("L1d: complete mode with the tender cleared reads 'Put on account & complete'", async () => {
@@ -1591,7 +1624,10 @@ describe("PickupCompleteDialog — SA-1232: one on-account label, a hedged line,
     fireEvent.change(field, { target: { value: "60.50" } });
     fireEvent.click(screen.getByRole("button", { name: /^picked up$/i }));
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CASH", amount: 60.5 } });
+    expect(post.mock.calls[0][1]).toEqual({
+      emailInvoice: false,
+      payment: { method: "CASH", amount: 60.5 },
+    });
   });
 });
 
@@ -1651,13 +1687,41 @@ describe("PickupHandOverDialog: the invoice email is asked for (W-3600)", () => 
     ["B5 a walk-in", { isWalkIn: true }],
     ["a customer without an address", { email: "" }],
     ["a customer with only a placeholder address", { email: "c1@placeholder.local" }],
-    ["no address, completed at the counter", { email: "", complete: true }],
-  ])("%s: no tick, and the request leaves the answer out", async (_who, customer) => {
+  ])("%s: no tick, and the request says no", async (_who, customer) => {
     await open(customer);
     expect(screen.queryByRole("checkbox", { name: TICK })).toBeNull();
-    press("complete" in customer ? "Complete" : "Picked up");
+    press();
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect("emailInvoice" in post.mock.calls[0][1]).toBe(false);
+    expect(sent()).toBe(false);
+  });
+
+  it.each([
+    ["Picked up", {}],
+    ["Hand over", { order: { counterSale: false } }],
+    ["Complete", { complete: true }],
+  ])(
+    "%s, no address when opened (one may be saved elsewhere meanwhile): no, and no again",
+    async (name, door) => {
+      post.mockRejectedValueOnce(new Error("Network Error"));
+      await open({ ...door, email: "" });
+      press(name);
+      await screen.findByRole("alert");
+      press(name);
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect([sent(0), sent(1)]).toEqual([false, false]);
+    },
+  );
+
+  const NO_EMAIL = "No email on file, so the invoice was not emailed.";
+  it.each([
+    ["no address", { email: "" }, true],
+    ["a walk-in", { isWalkIn: true }, false],
+  ])("Complete, %s: the no-email words are the window's own", async (_who, customer, says) => {
+    await open({ ...customer, complete: true, order: { customerId: "c1" } });
+    press("Complete");
+    const outcome = await screen.findByTestId("pickup-outcome");
+    expect(outcome.textContent?.includes(NO_EMAIL)).toBe(says);
+    expect(!!within(outcome).queryByRole("link", { name: "Add an email" })).toBe(says);
   });
 
   it.each([
@@ -1716,21 +1780,10 @@ describe("PickupHandOverDialog: the invoice email is asked for (W-3600)", () => 
       await screen.findByRole("alert");
       press(); // the answer is still held after a lost answer without the tick
       await waitFor(() => expect(post).toHaveBeenCalledTimes(5));
-      // a ticked answer without an address is left out: the server then emails only if there is one again
-      const gone = ticked ? undefined : false;
-      expect([0, 1, 2, 3, 4].map(sent)).toEqual([ticked, ticked, ticked, gone, gone]);
+      // no tick on screen is a no, whatever was ticked before the address went
+      expect([0, 1, 2, 3, 4].map(sent)).toEqual([ticked, ticked, ticked, false, false]);
     },
   );
-
-  it("no address, the answer lost: the retry still leaves the answer out", async () => {
-    post.mockRejectedValueOnce(new Error("Network Error"));
-    await open({ email: "" });
-    press();
-    await screen.findByRole("alert");
-    press();
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post.mock.calls.map((c) => "emailInvoice" in c[1])).toEqual([false, false]);
-  });
 
   it.each([
     ["Picked up", {}, "Picked up and paid."],

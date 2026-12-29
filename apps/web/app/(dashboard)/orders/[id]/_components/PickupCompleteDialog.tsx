@@ -273,13 +273,12 @@ export function PickupCompleteDialog({
     setErrorRunId(null);
     setErrorInvoiceId(null);
     lastBody.current = body;
-    // No tick: only an answer already given goes along. The starting "no" would lose the NO_EMAIL_ON_FILE line.
+    // Held with a lost key: the tick's answer, or the one held before when there is no tick now.
     const answer = asksEmail ? emailInvoice : held.current?.emailInvoice;
-    // Without an address a held "yes" is left out (left out emails too); a held "no" must be said.
-    const said = asksEmail || answer === false ? { ...body, emailInvoice: answer } : body;
     try {
       const res = await complete.mutateAsync({
-        body: rw.attach(said),
+        // Always said: a left-out answer emails, even to an address saved after this window opened.
+        body: rw.attach({ ...body, emailInvoice: asksEmail && emailInvoice }),
         idempotencyKey: keyRef.current,
       });
       const code = res.paymentRecorded ? undefined : res.paymentErrorCode;
@@ -297,7 +296,9 @@ export function PickupCompleteDialog({
       }
       held.current = null;
       clearHeldPickupKey(storeKey);
-      setOutcome(res);
+      // The server is told no, so it can't say "no email on file": the window does.
+      const noAddress = !isWalkIn && !asksEmail && answer !== true && res.paymentRecorded;
+      setOutcome(noAddress ? { ...res, emailOutcome: "NO_EMAIL_ON_FILE" } : res);
     } catch (err) {
       // W-775: a RESTRICTION_WARNING wrote nothing (pre-judged before the claim): the dialog re-sends THIS hand-over, same key
       if (rw.handle(err, () => send(lastBody.current))) return;
