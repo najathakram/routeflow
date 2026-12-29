@@ -30,6 +30,7 @@ describe("B1660 PR-3a: the memo routes need ORDERS and FINANCE (all-of), live mo
       mode: () => "live",
       hasAny: async (_user: unknown, groups: readonly OperatorPermissionGroup[]) =>
         groups.some((g) => held.includes(g)),
+      effective: async () => ({ groups: held, version: 1 }),
     };
     const mod = await Test.createTestingModule({
       controllers: [CreditMemoController],

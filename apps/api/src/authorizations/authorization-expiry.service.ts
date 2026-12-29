@@ -11,6 +11,7 @@ import { MessagingService } from "../messaging/messaging.service";
 import { formatDate } from "../messaging/messaging.helpers";
 import { escapeHtml } from "../common/html-escape";
 import { licenceExpiryCutoff, licenceZone } from "./licence-validity";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 type WarnBucket = 30 | 7 | 1;
 
@@ -220,7 +221,12 @@ export class AuthorizationExpiryService {
 
   private async loadOperators(tenantId: string): Promise<OperatorRecipient[]> {
     return this.prisma.user.findMany({
-      where: { tenantId, role: { in: ["OPERATOR", "TENANT_ADMIN"] }, status: "ACTIVE" },
+      where: {
+        tenantId,
+        ...NOT_LIMITED_STAFF,
+        role: { in: ["OPERATOR", "TENANT_ADMIN"] },
+        status: "ACTIVE",
+      },
       select: { id: true, email: true },
     });
   }

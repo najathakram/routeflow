@@ -113,6 +113,8 @@ export class RolesGuard implements CanActivate {
       mode = permissions.mode();
       where += ` route=${routeOf(context)}`;
       allowed = await holdsGroups(permissions, user, groups, need);
+      // W-3531: a ready-made access holds no group; AccessInterceptor decides what it opens.
+      if (!allowed && (await permissions.effective(user)).access) return true;
     } catch (err) {
       // SHADOW observes only: a failed lookup must never block an operator, so log it and allow.
       if (mode === "shadow") {
