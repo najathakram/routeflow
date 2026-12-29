@@ -38,17 +38,20 @@ export function StaffAccessChoice({
           </span>
         </label>
       ))}
-      {value !== "EVERYTHING" && <p className="text-xs text-navy/70">{COPY.limitedNote}</p>}
+      <p role="status" className="text-xs text-navy/70">
+        {value !== "EVERYTHING" && COPY.limitedNote}
+      </p>
     </fieldset>
   );
 }
 
 /** Beside a person's role in the team table; nothing for "Everything". */
 export function StaffAccessBadge({ access }: { access?: StaffAccess }) {
-  if (!access || access === "EVERYTHING") return null;
+  const label = access && access !== "EVERYTHING" && COPY.choices[access]?.label;
+  if (!label) return null; // also an access this web does not know yet
   return (
     <span className="inline-block rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-600">
-      {COPY.choices[access].label}
+      {label}
     </span>
   );
 }

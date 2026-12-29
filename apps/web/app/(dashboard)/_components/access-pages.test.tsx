@@ -58,6 +58,14 @@ describe("row 1: the menu", () => {
     expect(hrefs(buildOperatorNav({ ...ctx, limited: true }))).toEqual(three);
     expect(hrefs(buildOperatorNavIndex({ ...ctx, limited: true }))).toEqual(three);
   });
+  it("follows the business's hidden pages, except Invoices, which always stays", () => {
+    const hide = (hidden: string[]) =>
+      hrefs(
+        buildOperatorNav({ ...ctx, limited: true, navLayout: { pinned: [], order: [], hidden } }),
+      );
+    expect(hide(["/products"])).toEqual(["/invoices", "/customers"]);
+    expect(hide(["/invoices", "/customers", "/products"])).toEqual(["/invoices"]);
+  });
   it("row 6: everyone else keeps every group", () => {
     const all = hrefs(buildOperatorNav(ctx));
     expect(all).toEqual(hrefs(buildOperatorNav({ ...ctx, limited: false })));
@@ -108,6 +116,7 @@ describe.each(["INVOICES_ONLY", "INVOICES_AND_PAYMENTS"])("row 2: the addresses 
 
   it.each([
     "/finance",
+    "/get-the-app",
     "/settings/users",
     "/orders",
     "/orders/counter-sale",

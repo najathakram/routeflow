@@ -50,11 +50,10 @@ const theirs = {
   access: "INVOICES_ONLY",
 };
 const mockChangeStatus = jest.fn();
-const mockCreate = jest.fn();
 jest.mock("@/lib/api/users", () => ({
   ...jest.requireActual("@/lib/api/users"),
   useUsers: () => ({ data: { data: [mine, theirs], meta: { total: 2 } }, isLoading: false }),
-  useCreateOperator: () => ({ mutateAsync: mockCreate, isPending: false, error: null }),
+  useCreateOperator: () => ({ mutateAsync: jest.fn(), isPending: false, error: null }),
   useUpdateUser: () => ({ mutateAsync: jest.fn(), isPending: false, error: null }),
   useChangeUserStatus: () => ({ mutate: mockChangeStatus, isPending: false }),
   useResetUserPassword: () => ({ mutate: jest.fn(), isPending: false }),
@@ -303,27 +302,15 @@ describe("T1.4 admin: the same controls are all there", () => {
     expect(dialog.getByRole("button", { name: /reset password/i })).toBeInTheDocument();
   });
 
-  it("W-3531: Add user sends the ready-made access, and nothing for Everything", async () => {
+  it("W-3531: Add user offers no access choice before its pages are there (C3)", async () => {
     mockRole = "TENANT_ADMIN";
     mockTab = "users";
-    mockCreate.mockResolvedValue({ tempPassword: "x" });
     const user = userEvent.setup();
     renderWithProviders(<SettingsPage />);
-    const add = async (pick?: string) => {
-      await user.click(await screen.findByRole("button", { name: /^add user$/i }));
-      const dialog = within(await screen.findByRole("dialog"));
-      await user.type(dialog.getByLabelText("Full Name"), "Sam Poe");
-      await user.type(dialog.getByLabelText("Email"), "sam@example.com");
-      expect(dialog.getByRole("radio", { name: "Everything" })).toBeChecked(); // each new person starts there
-      if (pick) await user.click(dialog.getByRole("radio", { name: pick }));
-      await user.click(dialog.getByRole("button", { name: "Create user" }));
-      await user.click(await dialog.findByRole("button", { name: "Done" }));
-    };
-    const who = { name: "Sam Poe", email: "sam@example.com", username: "spoe" };
-    await add("Invoices only");
-    expect(mockCreate).toHaveBeenLastCalledWith({ ...who, access: "INVOICES_ONLY" });
-    await add();
-    expect(mockCreate).toHaveBeenLastCalledWith(who);
+    await user.click(await screen.findByRole("button", { name: /^add user$/i }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByLabelText("Full Name")).toBeInTheDocument();
+    expect(dialog.queryByRole("radio")).toBeNull();
   });
 
   it("my account: the Act as driver switch is offered", async () => {

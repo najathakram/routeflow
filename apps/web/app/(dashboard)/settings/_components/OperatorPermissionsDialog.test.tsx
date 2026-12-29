@@ -1,9 +1,11 @@
 import * as React from "react";
-import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { render, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
-import type { OperatorPermissionsView } from "@routeflow/types";
+import type { OperatorPermissionsView, StaffAccess } from "@routeflow/types";
+import { STAFF_ACCESS_COPY } from "@/lib/staff-access";
 import { markReadOnlyToasted, readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 import { OperatorPermissionsDialog } from "./OperatorPermissionsDialog";
+import { StaffAccessBadge } from "./StaffAccessChoice";
 
 // W-2228 PR c: the Feature access dialog. The server owns which groups are drawn (editable / locked); the dialog draws
 // exactly those, sends `drawn` + `granted`, and says fixed copy for every refusal (never the server message).
@@ -40,9 +42,11 @@ const refusal = (status: number, code?: string) => ({
 const onClose = jest.fn();
 const USER = { id: "u1", username: "acme-op" };
 
-async function open(v = view()) {
+async function open(v = view(), offersAccess = true) {
   mockGet.mockResolvedValue({ data: v });
-  renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
+  renderWithProviders(
+    <OperatorPermissionsDialog user={USER} onClose={onClose} offersAccess={offersAccess} />,
+  );
   await screen.findByRole("switch", { name: "Dispatch & delivery" });
 }
 const save = () => screen.getByRole("button", { name: "Save" });
@@ -461,6 +465,32 @@ describe("W-3531: the ready-made access above the switches", () => {
   const choice = (name: string) => screen.getByRole("radio", { name });
   const withAccess = (over: Partial<OperatorPermissionsView> = {}) =>
     view({ access: "EVERYTHING", ...over });
+
+  it("is not offered until the page that opens the dialog asks for it (C3)", async () => {
+    await open(withAccess(), false);
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(sw("Dispatch & delivery")).toBeVisible();
+  });
+
+  it("the footer names the change of access", async () => {
+    await open(withAccess());
+    await userEvent.click(choice("Invoices only"));
+    expect(screen.getByText("Access: Invoices only")).toBeInTheDocument();
+    await userEvent.click(choice("Everything"));
+    expect(screen.queryByText(/^Access: /)).toBeNull();
+  });
+
+  it("the note under the choices is announced", async () => {
+    await open(withAccess());
+    const note = screen.getByRole("status");
+    await userEvent.click(choice("Invoices only"));
+    expect(note).toHaveTextContent(STAFF_ACCESS_COPY.limitedNote);
+  });
+
+  it("the team table's badge ignores an access this web does not know", () => {
+    const { container } = render(<StaffAccessBadge access={"SOMETHING_NEW" as StaffAccess} />);
+    expect(container).toBeEmptyDOMElement();
+  });
 
   it("is not drawn for an API that does not know it", async () => {
     await open();
