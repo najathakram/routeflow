@@ -78,6 +78,19 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ]);
   });
 
+  it("one letter joined to a word is no model once a plain word stands before it", () => {
+    const flavors = ["Strawberry Z-Pop", "Blue Z-Pop", "Mango", "Lime"];
+    expect(rows(...flavors.map((f) => `Acme Fruit Pod 30K - ${f}`))).toEqual([
+      ["Acme Fruit Pod 30K", "10 pcs"],
+    ]);
+  });
+
+  it("a dash typed before a count is no minus", () => {
+    expect(rows("Acme Pod 30K -5CT - Mint", "Acme Pod 30K 5-CT - Lime")).toEqual([
+      ["Acme Pod 30K -5CT", "3 pcs"],
+    ]);
+  });
+
   it("counts the product without a flavor in the group of its name", () => {
     const pod = "Acme Pod 30K 5CT";
     const one = [["Acme Pod 30K 5CT", "6 pcs"]];
@@ -88,6 +101,22 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
   it.each([
     ["quarts and gallons", ["Acme Motor Oil 5W30 - 1 qt", "Acme Motor Oil 5W30 - 1 gal"]],
     ["inches and feet in letters", ["Acme Steel Chain G70 - 6 in", "Acme Steel Chain G70 - 6 ft"]],
+    ["5x7 feet and inches", ["Acme Floor Mat 90 - Red 5x7 ft", "Acme Floor Mat 90 - Blue 5x7 in"]],
+    [
+      "5x7 feet and inches in full",
+      ["Acme Floor Mat 90 - Red 5x7 feet", "Acme Floor Mat 90 - Blue 5x7 inches"],
+    ],
+    ["2.00 and -2.00", ["Acme Reading Lens 1.6 - Blue 2.00", "Acme Reading Lens 1.6 - Red -2.00"]],
+    ["-20 C and -20 F", ["Acme Ice Pack 2X - Blue -20 C", "Acme Ice Pack 2X - Red -20 F"]],
+    ["X-Mango and Mango", ["Acme Fruit Pod 30K - X-Mango", "Acme Fruit Pod 30K - Mango"]],
+    ["Pro X-Mango and Pro Mango", ["Acme Bar 30K - Pro X-Mango", "Acme Bar 30K - Pro Mango"]],
+    ["5 CT X-Mango and 5 CT Mango", ["Acme Bar 30K - 5 CT X-Mango", "Acme Bar 30K - 5 CT Mango"]],
+    ["Indonesia", ["Acme Fruit Pod 30K - Indonesia Mango", "Acme Fruit Pod 30K - Mango"]],
+    ["Indonasia", ["Acme Fruit Pod 30K - Indonasia Mango", "Acme Fruit Pod 30K - Mango"]],
+    [
+      "goods that share only a count typed -12CT",
+      ["Acme Shop -12CT - Tray", "Acme Shop -12CT - Cup"],
+    ],
     ["mm and cm", ["Acme Hex Bolt M8 - 20 mm", "Acme Hex Bolt M8 - 20 cm"]],
     ["kg and liter", ["Acme Dog Food 2X - 5 kg", "Acme Dog Food 2X - 5 liter"]],
     ["inches typed as two marks", ["Acme Steel Chain 6'' - Zinc", "Acme Steel Chain 6' - Zinc"]],

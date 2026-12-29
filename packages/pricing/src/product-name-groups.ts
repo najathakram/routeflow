@@ -11,23 +11,31 @@ const BARCODE = /\bupc\b\W*(?:\d{6,}\b)?|\b\d{11,14}\b/gi;
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
 /** Says how many or how much money, never which product. */
 const COUNT_OR_PRICE = /^\$|^\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?$/;
-const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in|ft|k)s?$/;
+const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t|k)s?$/;
 /** Words that make another model of a product, wherever the name has them ("X", "Pro", "China"). */
-const VERSION = /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo|nixodine)$/u;
+const VERSION = /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine)$/u;
 
-const BARE_NUMBER = /^[\p{N}.,]+$/u;
+/** "Strawberry Z-Pop": a plain word, then one letter joined to a longer word. */
+const JOINED_LETTER = /(?<![\p{L}\p{N}]|\p{N}\s*)(\p{L}{2,})\s+(\p{L})-(?=\p{L}{2})/gu;
+
+const BARE_NUMBER = /^[-−]?[\p{N}.,]+$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 const tidy = (name: string): string => name.replace(BARCODE, " ").replace(/\s+/g, " ").trim();
 
-/** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, ".5" is "0.5", 6" is not 6', "X+" is not "X". */
+/** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, ".5" is "0.5", 6" is not 6', "X+" is not "X", -2 is not 2. */
 const wordsOf = (text: string): string[] =>
   text
     .toLowerCase()
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, "$10.")
-    .replace(/(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb)s?\b)/g, "$1")
+    .replace(
+      /(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|oz|lb|in(?:ch(?:es)?)?|f(?:oo|ee)?t)s?\b)/g,
+      "$1",
+    )
+    .replace(/-(?=\d[\d.,]*(?:ct|count|pk|pack|pc|piece)s?\b)/g, " ") // a dash, not a minus
     .replace(/(\d(?:ct|pk|pc|gm|lb))s\b/g, "$1")
-    .match(/\$?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu) ??
-  [];
+    .match(
+      /(?:\$|(?<!\S)[-−](?=\d))?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu,
+    ) ?? [];
 
 /**
  * What a name says before its flavor, plus any size ("1 qt") or version the flavor holds. Only with a dash,
@@ -42,7 +50,12 @@ function nameStem(name: string): LineFamily | null {
   if (stem.filter((w) => /^\p{L}/u.test(w) && !hasNumber(w) && !UNIT.test(w)).length < 2)
     return null;
   if (!stem.some((w) => hasNumber(w) && !COUNT_OR_PRICE.test(w))) return null;
-  const more = wordsOf(clean.slice(dash.index + dash[0].length)).filter(
+  const flavor = clean
+    .slice(dash.index + dash[0].length)
+    .replace(JOINED_LETTER, (all, word, letter) =>
+      VERSION.test(word.toLowerCase()) ? all : `${word} ${letter}`,
+    );
+  const more = wordsOf(flavor).filter(
     (w, i, all) => hasNumber(w) || VERSION.test(w) || BARE_NUMBER.test(all[i - 1] ?? ""),
   );
   return {

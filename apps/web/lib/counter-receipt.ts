@@ -582,13 +582,15 @@ export function receiptModelFromOrder(input: {
       };
     });
   // W-2719: the screens' own count over the stored lines (the server already dropped a foreign family)
-  const productTotals = profile?.productTotalsPlaces?.includes("receipt")
+  const totals = profile?.productTotalsPlaces?.includes("receipt")
     ? summarizeByProduct(
         order.lineItems.filter((l) => l.status !== "CANCELLED"),
         (l) =>
           l.productId || l.product ? ((l.product as FamilyProduct | null) ?? undefined) : null,
       )
     : [];
+  // a row with no total leaves the list off a paper, as on the server's copy
+  const productTotals = totals.some((r) => r.unclear) ? [] : totals;
   const netSubtotal = roundMoney(rows.reduce((sum, r) => sum + r.total, 0));
   const discounts = roundMoney(rows.reduce((sum, r) => sum + r.discount, 0));
   // B1262 / SA-838: a server that sends the tender split has already taken the sale's own return credit out of what was paid

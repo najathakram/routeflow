@@ -55,7 +55,16 @@ const COLA = {
   unitsPerBox: null,
 };
 const WATER = { id: "p-water", name: "Water", pricePerUnit: 12, unit: "case", unitsPerBox: 12 };
-const PRODUCTS: Record<string, unknown> = { COLA, WATER };
+const flavor = (id: string, over: object) => ({ ...COLA, id, parentProductId: null, ...over });
+const linked = { parentProductId: "fam", parent: { name: "Acme Bar" }, unitsPerBox: 10 };
+const cans = { ...linked, packLabel: "Tray", baseUnitLabel: "Can" };
+const FLAVORS = {
+  MINT: flavor("p-mint", { name: "Acme Pod 30K - Mint" }),
+  LIME: flavor("p-lime", { name: "Acme Pod 30K - Lime" }),
+  KIWI: flavor("p-kiwi", { name: "Kiwi", ...cans }),
+  PLUM: flavor("p-plum", { name: "Plum", ...cans }),
+};
+const PRODUCTS: Record<string, unknown> = { COLA, WATER, ...FLAVORS };
 let slowScan: Promise<void> | null = null;
 jest.mock("@/lib/barcode-resolve", () => ({
   ...jest.requireActual("@/lib/barcode-resolve"),
@@ -248,7 +257,14 @@ beforeEach(() => {
   });
 });
 
-const NAME: Record<string, string> = { COLA: "Cola", WATER: "Water" };
+const NAME: Record<string, string> = {
+  COLA: "Cola",
+  WATER: "Water",
+  MINT: "Acme Pod 30K - Mint",
+  LIME: "Acme Pod 30K - Lime",
+  KIWI: "Acme Bar - Kiwi",
+  PLUM: "Acme Bar - Plum",
+};
 const scan = async (text: string) => {
   const field = screen.getByLabelText("Scan or search items");
   fireEvent.change(field, { target: { value: text } });
@@ -611,6 +627,52 @@ describe("Resume with an empty cart", () => {
     await waitFor(() =>
       expect(get.mock.calls.filter((c) => c[0] === PARKED).length).toBeGreaterThan(gets),
     );
+  });
+});
+
+describe("Total by product after Resume (W-3561)", () => {
+  const block = () => screen.queryByRole("region", { name: "Total by product" });
+  const idsRead = () => get.mock.calls.filter((c) => c[0] === "/products" && c[1]?.params?.ids);
+  function productsAnswer(answer: (ids: string[]) => Promise<unknown>) {
+    const other = get.getMockImplementation()!;
+    get.mockImplementation((url: string, cfg?: { params?: { ids?: string } }) =>
+      url === "/products" && cfg?.params?.ids ? answer(cfg.params.ids.split(",")) : other(url, cfg),
+    );
+  }
+  const found = async (ids: string[]) => ({
+    data: { data: Object.values(FLAVORS).filter((p) => ids.includes(p.id)) },
+  });
+  async function parkAndResume() {
+    await waitFor(() => expect(parkBtn()).toBeEnabled());
+    fireEvent.click(parkBtn());
+    fireEvent.click(await screen.findByRole("button", { name: /^Resume sale/ }));
+    await waitFor(() => expect(itemNames()).toHaveLength(2));
+  }
+
+  it.each([
+    ["loose flavors", ["MINT", "LIME"], "Acme Pod 30K2 pcs"],
+    ["linked flavors with their own words", ["KIWI", "PLUM"], "Acme Bar"],
+  ])("park and resume keep the rows: %s", async (_case, codes, row) => {
+    productsAnswer(found);
+    renderScreen();
+    for (const code of codes) await scan(code);
+    await waitFor(() => expect(block()).toHaveTextContent(row));
+    const before = block()!.textContent;
+    expect(idsRead()).toHaveLength(0); // a scanned line knows its product
+    await parkAndResume();
+    await waitFor(() => expect(block()?.textContent).toBe(before));
+    expect(idsRead()).toHaveLength(1); // one request for the whole sale
+  });
+
+  it("a failed read leaves the list off, and the sale is whole", async () => {
+    productsAnswer(() => Promise.reject({ response: { status: 500 } }));
+    renderScreen();
+    await scan("MINT");
+    await scan("LIME");
+    await parkAndResume();
+    await waitFor(() => expect(idsRead().length).toBeGreaterThan(0));
+    expect(block()).toBeNull();
+    expect(total()).toHaveTextContent("$5.00");
   });
 });
 
