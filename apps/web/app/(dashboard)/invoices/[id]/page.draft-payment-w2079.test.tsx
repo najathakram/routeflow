@@ -5,7 +5,7 @@ import InvoiceDetailPage from "./page";
 
 /**
  * W-2079: a draft has no Record payment button, so its empty Payment History must not tell staff to record a
- * payment. It says to send the invoice first. A sent invoice keeps the old line and its button.
+ * payment. It says to issue the invoice first. A sent invoice keeps the old line and its button.
  */
 let mockInvoice: Record<string, unknown>;
 

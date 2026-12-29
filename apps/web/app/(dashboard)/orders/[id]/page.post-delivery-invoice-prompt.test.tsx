@@ -9,7 +9,7 @@ import OrderDetailPage from "./page";
  * invoice and ask whether to send it." `handleDeliver` already auto-creates the invoice
  * and opens the send prompt; this pins that it now routes through the ONE shared
  * `postDeliveryInvoicePrompt` (packages/types) so the prompt's wording tracks the
- * invoice's real status — "Issue & Send Invoice" for the DRAFT `createInvoiceFromOrder`
+ * invoice's real status — "Issue invoice" for the DRAFT `createInvoiceFromOrder`
  * always returns, "Invoice Ready" for one already issued.
  */
 const toast = jest.fn();
