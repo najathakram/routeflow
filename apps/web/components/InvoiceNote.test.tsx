@@ -143,6 +143,29 @@ describe("InvoiceNote", () => {
     expect(mockPatch).toHaveBeenCalledTimes(1);
   });
 
+  it("a kept note whose save did land is let go: nobody is told someone changed their own words", async () => {
+    mockPatch.mockRejectedValueOnce(new Error("Network Error"));
+    await holdInvoiceNote("inv-1", "Mine");
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note="Mine" />);
+    await waitFor(() => expect(heldInvoiceNote("inv-1")).toBeNull());
+    await userEvent.type(box(), "!");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(saveButton()).toBeInTheDocument();
+  });
+
+  it("a merged note over 4,000 characters says to shorten it, never to try the same again", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<InvoiceNote invoiceId="inv-1" note={"x".repeat(4100)} />);
+    expect(box()).toHaveAttribute("maxlength", "4000");
+    expect(box()).toHaveAccessibleDescription(/holds 4000 characters. Shorten it to save a change/);
+    refuses(400, {});
+    await user.type(box(), "{Backspace}");
+    await user.click(saveButton()!);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^Not saved yet. Shorten it first.$/,
+    );
+  });
+
   it("after a conflict the kept note never saves itself, also once theirs is gone", async () => {
     patHasOne();
     await holdInvoiceNote("inv-1", "Mine");

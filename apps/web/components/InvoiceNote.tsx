@@ -9,6 +9,7 @@ import { WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 
 /** What a person may type; a longer note (two orders merged) can still be edited at its own length. */
 const TYPED_MAX = 1000;
+const SAVED_MAX = 4000; // INVOICE_STAFF_NOTE_MAX in the API
 
 /** W-3530: the box for the staff's private note on an invoice. No customer, driver or paper ever carries it. */
 export function PrivateNoteField({
@@ -36,7 +37,8 @@ export function PrivateNoteField({
       />
       <p id={hint} aria-live="polite" className="text-xs text-navy/70">
         Only your team sees this.
-        {value.length >= max && ` A note holds ${max} characters. Anything after that is left out.`}
+        {value.length >= max &&
+          ` A note holds ${max} characters. ${value.length > max ? "Shorten it to save a change." : "Anything after that is left out."}`}
       </p>
     </>
   );
@@ -111,6 +113,7 @@ export function InvoiceNote({
     setWaiting(true);
     void noteSends(invoiceId).then(() => {
       setWaiting(false);
+      if (heldInvoiceNote(invoiceId)?.note === latest) dropInvoiceNote(invoiceId); // its save did land
       const still = heldInvoiceNote(invoiceId);
       const other = still && latest !== still.saved ? latest : "";
       setSeen(other || (still ? still.saved : held.note));
@@ -132,7 +135,7 @@ export function InvoiceNote({
       <PrivateNoteField
         value={text}
         onChange={setText}
-        max={Math.max(TYPED_MAX, seen.length)}
+        max={Math.min(SAVED_MAX, Math.max(TYPED_MAX, seen.length))}
         readOnly={busy}
         autoFocus={!!onClose}
         onKeyDown={(e) => {
@@ -144,7 +147,8 @@ export function InvoiceNote({
       />
       {failed && changed && (
         <p role="alert" className="text-sm text-danger">
-          Not saved yet. Press Save note to try again.
+          Not saved yet.{" "}
+          {text.length > SAVED_MAX ? "Shorten it first." : "Press Save note to try again."}
         </p>
       )}
       <p aria-live="polite" className="text-xs text-navy/70">

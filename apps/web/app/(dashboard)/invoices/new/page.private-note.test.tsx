@@ -199,16 +199,37 @@ describe("the private note on New invoice (W-3530)", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it("the note's own save failed: said on the screen the person is on, with the way there", async () => {
+  const said = () =>
+    mockToast.mock.calls.map((c) => c[0]).filter((t) => /private note isn't saved/i.test(t.title));
+
+  it("the note's own save failed on Download: the button sends what is typed by then, and the form stays", async () => {
     createInvoiceMutateAsync.mockResolvedValue({ id: "inv-1" });
     const user = await openSaleWithLine(/^fee or correction \(no products\)$/i);
     await typeNote(user);
     await user.click(screen.getByRole("button", { name: /^download$/i }));
-    const said = () =>
-      mockToast.mock.calls.map((c) => c[0]).find((t) => /private note isn't saved/i.test(t.title));
-    await waitFor(() => expect(said()).toBeDefined());
-    act(() => said().action.onClick());
+    await waitFor(() => expect(said()).toHaveLength(1));
+    await user.type(screen.getByRole("textbox", { name: "Private note" }), " AND MORE");
+    act(() => said()[0].action.onClick());
+    await waitFor(() => expect(mockApiPatch).toHaveBeenCalledTimes(2));
+    expect(mockApiPatch).toHaveBeenLastCalledWith("/invoices/inv-1/note", {
+      note: "ACME-SECRET-NOTE AND MORE",
+      expected: null,
+    });
+    expect(mockPush).not.toHaveBeenCalled();
+    await waitFor(() => expect(said()).toHaveLength(2)); // failed again: said again
+  });
+
+  it("the note's own save failed after the sale: the button opens the invoice", async () => {
+    const user = await openSaleWithLine();
+    await typeNote(user);
+    await submit(user);
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
+    act(() => callOpts(0).onSuccess({ id: "inv-1" }));
+    await waitFor(() => expect(said()).toHaveLength(1));
+    mockPush.mockClear();
+    act(() => said()[0].action.onClick());
     expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1");
+    expect(mockApiPatch).toHaveBeenCalledTimes(1);
   });
 
   it("nothing typed: nothing kept and nothing sent", async () => {

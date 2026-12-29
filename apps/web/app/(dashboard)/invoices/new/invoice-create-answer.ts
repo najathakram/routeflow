@@ -66,21 +66,24 @@ export function useOpeningRouter() {
   React.useEffect(() => {
     if (opening && !moving) startOver(); // an invoice that opened took this page away before
   }, [opening, moving, startOver]);
-  const keepNote = (id: string) =>
+  /** `done`: the form is finished. Until then nothing may lead away from what is typed on it. */
+  const keepNote = (id: string, done = false) =>
     void holdInvoiceNote(id, typed.current).then((saved) => {
       if (saved) return qc.invalidateQueries({ queryKey: ["invoices"] });
       if (saved === undefined || window.location.pathname.endsWith(id)) return; // the invoice's own page says it
       toast({
-        title: "Your private note isn't saved. Open the invoice to save it.",
+        title: `Your private note isn't saved.${done ? " Open the invoice to save it." : ""}`,
         variant: "warning",
         duration: LONG_TOAST_MS,
-        action: { label: "Open invoice", onClick: () => router.push(`/invoices/${id}`) },
+        action: done
+          ? { label: "Open invoice", onClick: () => router.push(`/invoices/${id}`) }
+          : { label: "Try again", onClick: () => keepNote(id) },
       });
     });
   const push = (to: string) => {
     if (to.startsWith("/invoices/")) {
       setOpening(true);
-      keepNote(to.slice("/invoices/".length));
+      keepNote(to.slice("/invoices/".length), true);
     }
     move(() => router.push(to));
   };
