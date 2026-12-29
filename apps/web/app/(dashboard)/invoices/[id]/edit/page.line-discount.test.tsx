@@ -1,0 +1,175 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import EditInvoicePage from "./page";
+
+/** W-3647: a sent sale's line shows the discount its order line keeps, works with it and never sends it. */
+let mockInvoice: Record<string, unknown>;
+let mockFresh: Record<string, unknown> | undefined;
+/** The re-read after a failed save: the page then renders what it read. */
+const mockRefetch = jest.fn();
+let mockError = false;
+const updateMutate = jest.fn();
+const previewMutate = jest.fn();
+const toast = jest.fn();
+const push = jest.fn();
+let mockPriceAllowed = true;
+const createdProduct = { id: "p-new", name: "New soda", pricePerUnit: 3, unitsPerBox: null };
+
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  usePriceEditAllowed: () => mockPriceAllowed,
+}));
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "inv-1" }),
+  useRouter: () => ({ push, replace: jest.fn(), back: jest.fn() }),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast }),
+}));
+jest.mock("@/lib/api/invoices", () => ({
+  useInvoice: () => ({
+    data: mockInvoice,
+    isLoading: false,
+    isError: mockError,
+    refetch: () => mockRefetch(),
+  }),
+  useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
+  useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/invoice-issued-edit", () => ({
+  useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({ data: undefined }),
+  useCustomer: () => ({ data: undefined, isLoading: false }),
+  useCustomerPrices: () => ({ data: undefined, isLoading: false }),
+}));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({
+    data: {
+      data: [
+        { id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 },
+        { id: "p-mint", name: "Mint", pricePerUnit: 3 },
+      ],
+    },
+  }),
+}));
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: ({
+    isOpen,
+    onCreated,
+  }: {
+    isOpen: boolean;
+    onCreated: (p: unknown) => void;
+  }) =>
+    isOpen ? <button onClick={() => onCreated(createdProduct)}>Save new product</button> : null,
+}));
+jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+jest.mock("../../../credit-notes/_components/CreditMemoForm", () => ({
+  useCreditMemoModes: () => ({ products: true, amount: true }),
+  CreditMemoForm: ({ open, invoice }: { open: boolean; invoice: { invoiceNumber: string } }) =>
+    open ? <div role="dialog" aria-label={`New credit memo for ${invoice.invoiceNumber}`} /> : null,
+}));
+
+/** 10 x 20.00 less 10.00. `lineDiscount` is the server's: in full while the line is too low for it. */
+const line = (extra: Record<string, unknown> = {}) => ({
+  id: "li-1",
+  orderItemId: "oi-1",
+  productId: "p-cola",
+  description: "Cola",
+  qty: 10,
+  unitPrice: 20,
+  taxRate: 0,
+  discount: 10,
+  subtotal: 190,
+  lineDiscount: 10,
+  ...extra,
+});
+const open = (extra: Record<string, unknown> = {}, invoice: Record<string, unknown> = {}) => {
+  mockInvoice = {
+    id: "inv-1",
+    invoiceNumber: "INV-x",
+    customerId: "c1",
+    customer: { id: "c1", businessName: "Acme" },
+    orderId: "o1",
+    status: "SENT",
+    issueDate: "2026-09-20T00:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    discount: 0,
+    shippingFee: 0,
+    issuedEditOn: true,
+    editAction: "EDIT",
+    items: [line(extra)],
+    payments: [],
+    ...invoice,
+  };
+  renderWithProviders(<EditInvoicePage />);
+};
+const user = userEvent.setup();
+const typePrice = async (to: string) => {
+  const box = screen.getByLabelText(/^(unit )?price/i);
+  await user.clear(box);
+  await user.type(box, to);
+  await user.tab();
+};
+/** The line's own figure and the Total. */
+const figures = (amount: string) => expect(screen.getAllByText(amount).length).toBeGreaterThan(1);
+const sent = async () => {
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(previewMutate).toHaveBeenCalled());
+  return previewMutate.mock.calls.at(-1)![0].items[0];
+};
+
+beforeEach(() => {
+  [updateMutate, previewMutate, toast, push].forEach((m) => m.mockReset());
+  mockPriceAllowed = true;
+});
+
+describe("W-3647 T20: a line discount on a sent sale", () => {
+  it("an old row that recorded 0 shows 10.00, and nothing is sent for it", async () => {
+    open({ discount: 0, lineDiscount: undefined });
+    expect(screen.getByLabelText("Disc. $")).toHaveValue("10.00");
+    figures("$190.00");
+    await typePrice("18");
+    figures("$170.00");
+    expect(await sent()).toMatchObject({ unitPrice: 18, discount: undefined });
+  });
+
+  it("price 0.50: 0.00 and it can be saved", async () => {
+    open();
+    await typePrice("0.5");
+    figures("$0.00");
+    expect(await sent()).toMatchObject({ unitPrice: 0.5, discount: undefined });
+    expect(screen.queryByText(/discount cannot exceed/i)).not.toBeInTheDocument();
+  });
+
+  it("a line it gave way on opens with it in full, and 20.00 shows 190.00", async () => {
+    open({ unitPrice: 0.5, discount: 5, subtotal: 0 });
+    expect(screen.getByLabelText("Disc. $")).toHaveValue("10.00");
+    figures("$0.00");
+    await typePrice("20");
+    figures("$190.00");
+  });
+
+  it("another product: no discount, and the note says so", async () => {
+    open();
+    const box = screen.getByDisplayValue("Cola");
+    await user.clear(box);
+    await user.type(box, "Mint");
+    await user.click(await screen.findByRole("button", { name: /^mint/i }));
+    expect(screen.getByText("The discount on this line was removed.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Disc. $")).toHaveValue("0.00");
+  });
+
+  it("guard: a draft of its own still refuses a discount above the line", async () => {
+    open({ orderItemId: null }, { orderId: null, status: "DRAFT", issuedEditOn: false });
+    await typePrice("0.5");
+    await user.click(screen.getAllByRole("button", { name: /save/i }).at(-1)!);
+    expect(await screen.findByText(/discount cannot exceed/i)).toBeInTheDocument();
+  });
+});

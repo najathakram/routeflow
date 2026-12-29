@@ -22,6 +22,7 @@ import { fulfillPathLocked } from "./fulfil-path-lock";
 import { redactUpsellForCustomer } from "../common/upsell-redaction";
 import { orderFor } from "../common/staff-only-fields";
 import { withComponentViews } from "./component-view";
+import { withLineDiscounts } from "./line-discounts";
 import type { OrderReadGateFields } from "@routeflow/types";
 import { attachInvoiceStages } from "./order-invoice-stage";
 import { HANDOVER_SOLD_BY_SELECT, seesHandOverStamp, stampHandedOverBy } from "./handover-stamp";
@@ -175,6 +176,8 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
   await attachInvoiceStages(self.featureConfig, order); // fold 4: each invoice's pdfVariant
   attachRevisionNumber(order); // row 372
   order.lineItems = withComponentViews(order.lineItems) as typeof order.lineItems; // #2717 M3
+  if (user.role !== UserRole.CUSTOMER)
+    order.lineItems = await withLineDiscounts(self.prisma.forTenant(), id, order.lineItems); // W-3647
 
   await attachPaymentCreditNotes(self.prisma.forTenant(), order); // #2404
   await attachInvoicesNeedReview(self.prisma.forTenant(), order, user); // B1116 (staff only)

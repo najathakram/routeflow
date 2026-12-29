@@ -25,12 +25,13 @@ export const DRAFT_FOLLOWS_TITLE = "Saved. The draft invoice changed too.";
 
 export function orderEditSavedToast(
   title: string,
-  saved: OrderEditInvoiceOutOfStep | undefined,
+  saved: (OrderEditInvoiceOutOfStep & { notice?: string }) | undefined,
   router: { push: (href: string) => void },
   order?: { invoices?: ReadonlyArray<{ id: string; status: string }> },
 ) {
   const out = saved?.invoiceOutOfStep;
-  const moved = creditMovedWords(saved?.invoicesRestated ?? []);
+  const credited = creditMovedWords(saved?.invoicesRestated ?? []);
+  const moved = [credited, saved?.notice].filter(Boolean).join(" "); // W-3647: and a line discount that gave way
   const restated = saved?.invoicesRestated?.filter((r) => r.totalBefore !== r.totalAfter); // the total changed
   const line = (r: NonNullable<typeof restated>[number]) =>
     `${r.invoiceNumber ?? "The invoice"} changed from ${formatMoney(r.totalBefore)} to ${formatMoney(r.totalAfter)}.`;

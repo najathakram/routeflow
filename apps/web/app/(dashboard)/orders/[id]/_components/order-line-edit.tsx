@@ -46,6 +46,7 @@ import {
 import { useProducts } from "@/lib/api/products";
 import {
   computeLineSubtotal,
+  roundMoney,
   type CustomerLayerUnit,
   formatReceiptMoney,
   type HeldSplitLine,
@@ -132,6 +133,7 @@ export interface EditItemState {
   heldUnitsPerBox?: number | null;
   /** W-2801: a unit line's quantity as stored: its loose pieces count while the unit and the count stay (`storedUnitSplit`). */
   storedLine?: HeldSplitLine;
+  lineDiscount?: number; // W-3647: what its amount holds
   /** The line's own price, restored alongside the denomination when a
    *  substitution is undone — otherwise the original product would save at the
    *  SUBSTITUTE's price (the UPDATE branch sees `priceChanged` and sends it). */
@@ -430,6 +432,7 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
       : undefined,
     // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
     promoFreeUnits: li.promoFreeUnits ?? null,
+    lineDiscount: li.lineDiscount,
     // SA-378/388: unit line = unitLineCount (0 if LOCKED); PACK keeps boxes (boxes:0+pieces ⇒ 0).
     promoBaseUnits: li.promoFreeUnits
       ? Math.trunc(Number(isUnitLine ? unitCount : li.boxes != null ? li.boxes : li.qty) || 0)
@@ -616,7 +619,11 @@ export function editLineSubtotal(it: {
   originalUnitPrice?: number | null;
   unitLabel?: string;
   storedLine?: HeldSplitLine;
+  lineDiscount?: number;
 }): number {
+  // W-3647: the line keeps its discount, down to 0.00; a substitute has none
+  const off = it.substituteProductId ? 0 : (it.lineDiscount ?? 0);
+  const less = (full: number) => Math.max(0, roundMoney(full - off));
   // SA-388: a LOCKED line previews its stored money, never a qty-0 recompute (order total).
   if (it.countLocked) {
     const line = it.storedLine;
@@ -624,18 +631,20 @@ export function editLineSubtotal(it: {
     // W-2841: a new price is on its stored pieces, as the server saves it
     const unitsPerBox = Number(line.unitsPerBox);
     const split = normalizeBoxesPieces({ qty: Number(line.qty), unitsPerBox });
-    return computeLineSubtotal({ unitPrice: it.unitPrice, ...split, unitsPerBox });
+    return less(computeLineSubtotal({ unitPrice: it.unitPrice, ...split, unitsPerBox }));
   }
   // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its unit and count stay, as the server stores it.
   const kept = storedUnitSplit(it, it.storedLine);
-  return computeLineSubtotal({
-    unitPrice: it.unitPrice,
-    ...(kept ?? { qty: it.qty, ...editBoxedSplit(it) }),
-    unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
-    // BUY_N_GET_M: free whole units come off before pricing, exactly like the
-    // server — a plain qty*unitPrice previews a BOGO line at full price.
-    freeUnits: editLineFreeUnits(it),
-  });
+  return less(
+    computeLineSubtotal({
+      unitPrice: it.unitPrice,
+      ...(kept ?? { qty: it.qty, ...editBoxedSplit(it) }),
+      unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
+      // BUY_N_GET_M: free whole units come off before pricing, exactly like the
+      // server — a plain qty*unitPrice previews a BOGO line at full price.
+      freeUnits: editLineFreeUnits(it),
+    }),
+  );
 }
 
 // ─── Commission rate override (staff + sales_agents addon only) ───────────────

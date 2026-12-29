@@ -64,6 +64,8 @@ export interface Order {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
   /** W-1763: present on an edit response that restated a sent or paid invoice (the customer holds the earlier one). */
   invoicesRestated?: InvoiceRestated[] | null;
+  /** W-3647: a line discount that gave way, in a sentence (on an edit response). */
+  notice?: string;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. */
   discountTaxBase?: DiscountTaxBaseValue;
   /** Row 372: the latest edit revision (GET /orders/:id); the edit save sends it back as `expectedRevisionNumber`. */
@@ -252,6 +254,8 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
    *  boxed line). Any local re-pricing MUST subtract it — otherwise the line
    *  previews at full price while the server bills the reduced subtotal. */
   promoFreeUnits?: number | null;
+  /** W-3647: the discount its amount holds, in full even while the line is too low for it (staff reads). */
+  lineDiscount?: number;
   /** SA-714: pieces sold past stock (staff-only, display only). The API serialises a Decimal, so a string. */
   backorderedPieces?: number | string | null;
   /** Server-stored line subtotal (the agreed money). Prefer this over recomputing. */

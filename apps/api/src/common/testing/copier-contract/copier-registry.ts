@@ -163,9 +163,9 @@ export const COPIERS: Copier[] = [
     // W-1485: productCategoryLabel is the heading the line was created under, read from the order line's product at THIS build
     // (productCategoryLabelOf); the restatement rebuilds carry the stored label by orderItemId (invoice-line-grouping.ts).
     rederived:
-      "description msrp taxRate compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal
+      "description msrp taxRate discount compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal; discount: the gap the order line's amount holds (W-3647)
     components: "carried",
-    reset: "discount " + INVOICE_UNIT_RESET,
+    reset: INVOICE_UNIT_RESET,
     // #2169 (SA-395): built from a request line, never a copy of a system-stamped source line.
     na: "systemKind",
     gaps: { ...P0A_LABELS_LINECODE },

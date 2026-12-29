@@ -381,7 +381,9 @@ describe("SA-760 Q-760-1: a DRAFT partial follows order price edits (price only)
       "ord-1",
       { resync: false, partials: true },
     );
-    expect(projected).toEqual([{ invoiceId: db.invoicesOf("ord-1")[0].id, projectedTotal: 180 }]);
+    expect(projected).toEqual([
+      { invoiceId: db.invoicesOf("ord-1")[0].id, projectedTotal: 180, kept: 0 },
+    ]);
     expect(db.invoiceUpdateCalls).toHaveLength(0); // projecting writes nothing
     await service.followPartialPrices("ord-1");
     expect(Number(db.invoicesOf("ord-1")[0].total)).toBe(projected[0].projectedTotal);

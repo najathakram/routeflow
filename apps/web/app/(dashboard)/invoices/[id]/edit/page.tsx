@@ -115,6 +115,7 @@ import {
   packFromOwnSplit,
   customerLinePrice,
   customerTierFor,
+  heldLineDiscount,
   isNsfLine,
   perUnitPrice,
   unitWords,
@@ -404,7 +405,7 @@ function ProductSearchInput({
 function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
   // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
   const kept = storedUnitSplit(it, it.storedLine);
-  return {
+  const line = {
     unitPrice: Number(it.unitPrice),
     ...(kept ?? { qty: Number(it.qty), ...lineSplit(it) }),
     unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
@@ -414,6 +415,9 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
     taxRate: Number(it.taxRate),
     isNsf: isNsfLine(it), // SA-1141 R1: a fee line is not goods
   };
+  if (!it.keepsDiscount) return line;
+  const worth = computeInvoiceLineTotal({ ...line, discount: 0 });
+  return { ...line, discount: Math.min(line.discount, worth) }; // W-3647: it gives way at 0.00, as the server saves it
 }
 
 /** Post-discount line total, boxed-aware, rounded — same basis the server stores. */
@@ -459,6 +463,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     it.unitsPerBox ?? packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ?? 0,
   );
   const locked = isBoxSplit && !(upb > 1);
+  const keepsDiscount = sale && !!it.orderItemId; // W-3647
   return {
     key: it.id,
     id: it.id,
@@ -479,7 +484,10 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     storedReason: it.overrideReason ?? undefined,
     // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
-    discount: Number(it.discount ?? 0),
+    discount: keepsDiscount
+      ? (it.lineDiscount ?? heldLineDiscount(stored))
+      : Number(it.discount ?? 0),
+    keepsDiscount,
     unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
     storedPack: upb > 1 ? upb : undefined,
     notes: it.notes ?? undefined,
@@ -1857,8 +1865,10 @@ export default function EditInvoicePage() {
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
-                            // W-3531: the old line's discount was the admin's; a new line of his has none
-                            ...(swapped && limited ? { discount: 0 } : {}),
+                            // W-3531, W-3647: the discount goes with the old product
+                            ...(swapped && (limited || item.keepsDiscount)
+                              ? { discount: 0, keepsDiscount: false }
+                              : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
                             ...(swapped
                               ? {
@@ -1922,11 +1932,10 @@ export default function EditInvoicePage() {
                               />
                             ),
                         )}
-                      {limited &&
+                      {(limited || orderLines) &&
                         !item.id &&
-                        Number(invoice.items?.find((l) => l.id === item.key)?.discount) > 0 && (
-                          <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>
-                        )}
+                        heldLineDiscount(invoice.items?.find((l) => l.id === item.key) ?? {}) >
+                          0 && <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
                           key={item.productId}

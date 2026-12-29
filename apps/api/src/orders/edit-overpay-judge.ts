@@ -268,7 +268,7 @@ async function assertOrderTotalCoversUnprojected(
       include: LINE_DISCOUNT_INCLUDE,
     });
     const before = gross(projectedTotal, Number(order?.tax ?? 0), lines) + OVERPAID_EPSILON;
-    if (paid <= before || Number(prior) <= before) return;
+    if (paid <= before || (prior != null && prior <= before)) return;
     const uncovered = live.find(
       (i) => !covered.has(i.id) && payments.some((p) => p.invoiceId === i.id),
     );

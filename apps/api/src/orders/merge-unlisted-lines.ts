@@ -1,5 +1,4 @@
 import { ItemStatus, type Prisma, type PriceType } from "@prisma/client";
-import { computeLineSubtotal } from "@routeflow/pricing";
 import { resolvedLineAuthor, type OrderItemAuthorChannel } from "./line-author-channel";
 
 /** A catalog-free loser line, ready to be appended to the merge winner as its own new line. */
@@ -7,6 +6,8 @@ export interface UnlistedMergeItem {
   name: string | null;
   qty: number;
   unitPrice: number;
+  /** The stored amount: the line moves as it is, its discount with it (W-3647). */
+  subtotal: number;
   priceType: PriceType;
   originalPrice: number | null;
   overrideReason: string | null;
@@ -35,6 +36,7 @@ export function collectUnlistedLoserItems(
       name: string | null;
       qty: unknown;
       unitPrice: unknown;
+      subtotal: unknown;
       priceType: PriceType;
       originalPrice: unknown;
       overrideReason: string | null;
@@ -52,6 +54,7 @@ export function collectUnlistedLoserItems(
         name: li.name,
         qty: Number(li.qty),
         unitPrice: Number(li.unitPrice),
+        subtotal: Number(li.subtotal),
         priceType: li.priceType,
         originalPrice: li.originalPrice !== null ? Number(li.originalPrice) : null,
         overrideReason: li.overrideReason,
@@ -79,7 +82,7 @@ export async function createUnlistedLoserLine(
       name: data.name,
       qty: data.qty,
       unitPrice: data.unitPrice,
-      subtotal: computeLineSubtotal({ unitPrice: data.unitPrice, qty: data.qty }),
+      subtotal: data.subtotal,
       status: ItemStatus.PENDING,
       priceType: data.priceType,
       originalPrice: data.originalPrice,

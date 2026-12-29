@@ -547,7 +547,7 @@ describe("OrdersService", () => {
     it("selects what a reader needs to compose a variant's name and show its SKU (order-ui T1/T5)", async () => {
       prisma.order.findUnique.mockResolvedValue(MOCK_ORDER);
       await service.findOne("ord-1", operatorPayload);
-      const args = prisma.order.findUnique.mock.calls.at(-1)![0];
+      const args = prisma.order.findUnique.mock.calls.find(([a]: any) => a.include?.lineItems)![0];
       expect(args.include.lineItems.include.product.select).toEqual(
         expect.objectContaining({
           sku: true,
@@ -9262,6 +9262,7 @@ describe("OrdersService", () => {
         prisma.orderItem.findUnique.mockResolvedValue({
           ...plainLine,
           unitPrice: 30, // re-priced under the lock, same qty
+          subtotal: 720,
           promoFreeUnits: null,
         });
 

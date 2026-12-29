@@ -145,6 +145,7 @@ describe("replaceAll existing-line map (replace-all-line-build buildExistingLine
       overriddenBy: "u-1",
       // B297 row 340: the line's own category facts ride along for a fold's re-creation of it
       category: expect.objectContaining({ productId: "p-1" }),
+      stored: expect.objectContaining({ id: "oi-1" }), // W-3647: the line its discount is read from
     });
   });
 });

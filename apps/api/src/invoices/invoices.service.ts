@@ -1991,7 +1991,7 @@ export class InvoicesService {
           "NOT_PAID",
         );
       }
-      await opts?.sale?.assertEditable(db, pd.draft, pd.total); // B1593 (R3): the sale profile, in-tx, before any row
+      await opts?.sale?.assertEditable(db, pd.draft, pd.total + pd.kept); // B1593 (R3): the sale profile, in-tx; W-3647
       // B297 PR4: a line whose rebuilt data equals the stored row is KEPT as the same row (kept-invoice-lines.ts).
       const createLines = await rebuildKeptItems(db, pd.draft.id, pd.nsf.keepIds, pd.itemsData);
       await restampKeptTail(db, pd.nsf.keptRows, pd.itemsData.length); // W-1187: the kept NSF fee follows

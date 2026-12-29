@@ -55,12 +55,14 @@ export function orderLineDiscount(line: HeldOrderLine): number {
   );
 }
 
-/** The amount of a rewritten line: its new figures less the discount the stored line holds, never below 0. */
+/** An amount less a discount, never below 0. */
+export const lessDiscount = (amount: number, off = 0) => Math.max(0, roundMoney(amount - off));
+
+/** The amount of a rewritten line: its new figures less the discount the stored line holds. */
 export const keepLineDiscount = (
   held: HeldOrderLine | null | undefined,
   next: LineSubtotalInput,
-): number =>
-  Math.max(0, roundMoney(computeLineSubtotal(next) - (held ? orderLineDiscount(held) : 0)));
+): number => lessDiscount(computeLineSubtotal(next), held ? orderLineDiscount(held) : 0);
 
 /** One order line as it stands now, with what its discount is read from; `held` is its row from the locked read. */
 export async function readHeldLine(tx: Prisma.TransactionClient, held: any) {
@@ -149,7 +151,7 @@ export async function settle(
   const pairs = activeItems.flatMap((l) => {
     const was = Number(l.subtotal);
     const own = roundMoney(was + heldLineDiscount(l));
-    const less = (h: any) => Math.max(0, roundMoney(own - orderLineDiscount(h)));
+    const less = (h: any) => lessDiscount(own, orderLineDiscount(h));
     const same = free.filter((h) => h.productId === l.productId);
     // a full list re-creates the lines: then it is the one of the same goods whose amount this discount explains
     const h =
@@ -176,6 +178,24 @@ export async function settle(
     if (now !== heldLineDiscount(h) && !said.includes(words)) said.push(words);
   }
   return { activeItems, fullDiscounts };
+}
+
+/** These lines of an order, or of its invoice, with the discount in full: what the edit pages start from. */
+export async function withLineDiscounts<R extends { id: string; qty: unknown }>(
+  db: any,
+  orderId: string | null,
+  rows: R[],
+): Promise<R[]> {
+  const select = { id: true, discountAmount: true, lineItems: { include: LINE_DISCOUNT_INCLUDE } };
+  const order = orderId && (await db.order.findUnique({ where: { id: orderId }, select }));
+  if (!order?.lineItems) return rows;
+  await markFull(db, order, order.lineItems);
+  return rows.map((r: any) => {
+    const line = order.lineItems.find((l: any) => l.id === (r.orderItemId ?? r.id));
+    // a part bill holds its share alone: its page reads that from the row
+    if (!line || Number(line.qty) !== Number(r.qty)) return r;
+    return { ...r, lineDiscount: orderLineDiscount(line) };
+  });
 }
 
 /** The same note for merged orders: a folded line's full discount is its parts' (`full` on its write). */

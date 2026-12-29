@@ -58,6 +58,8 @@ export interface LineItemState extends NewLineUnitFields {
   unitPrice: number;
   taxRate: number;
   discount: number;
+  /** W-3647: that discount is its order line's: shown, never below what the line is worth, and never sent. */
+  keepsDiscount?: boolean;
   /** Set when the product has box packaging (unitsPerBox > 1). `qty` stays in
    *  total pieces; boxes/pieces are derived from it so boxed lines prorate. */
   unitsPerBox?: number;
@@ -239,7 +241,7 @@ export function editBody({
             ? Number(it.taxRate)
             : undefined,
         discount:
-          it.discount != null && Number(it.discount) !== 0 ? Number(it.discount) : undefined,
+          !it.keepsDiscount && Number(it.discount ?? 0) !== 0 ? Number(it.discount) : undefined,
         ...(it.locked
           ? { boxes: it.storedBoxes ?? 0, pieces: it.storedPieces ?? 0 }
           : // Row 688: any boxed line posts its split, product or not; a bare qty re-bills qty × box price.

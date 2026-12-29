@@ -1,10 +1,10 @@
-import { linePromoUnits, roundMoney, type PromotionRule } from "@routeflow/pricing";
+import { linePromoUnits, type PromotionRule } from "@routeflow/pricing";
 import {
   reallocateFreeUnits,
   type FreeUnitBaseline,
   type FreeUnitLine,
 } from "./product-free-units";
-import { orderLineDiscount } from "./line-discounts";
+import { lessDiscount, orderLineDiscount } from "./line-discounts";
 
 /**
  * B297 row 355 (SA-734r2 r-note 6): after an order's lines are edited, a product that was SPLIT across several
@@ -101,15 +101,12 @@ export async function settleSplitFreeUnits(
   });
   for (const c of changes) {
     // the row as written, with what the locked read knows of its discount
-    const discount = orderLineDiscount({
-      ...pre.find((l) => l.id === c.key),
-      ...postById.get(c.key),
-    });
+    const held = { ...pre.find((l) => l.id === c.key), ...postById.get(c.key) };
     await tx.orderItem.update({
       where: { id: c.key },
       data: {
         promoFreeUnits: c.free > 0 ? c.free : null,
-        subtotal: Math.max(0, roundMoney(c.subtotal - discount)),
+        subtotal: lessDiscount(c.subtotal, orderLineDiscount(held)),
       },
     });
   }
