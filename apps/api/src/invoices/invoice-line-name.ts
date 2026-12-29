@@ -1,3 +1,4 @@
+import { LINE_INVOICE_ROWS } from "../orders/line-discounts";
 import { productDisplayName, type DisplayNameProduct } from "../products/product-display-name";
 
 /**
@@ -61,6 +62,7 @@ export const ORDER_LINE_INCLUDE = {
   components: { orderBy: { position: "asc" as const } },
   product: { select: ORDER_LINE_PRODUCT_SELECT },
   trackedCategory: { select: { name: true, invoiceTreatment: true } },
+  invoiceItems: LINE_INVOICE_ROWS, // W-3647: the discount its earlier bills already gave
 } as const;
 
 export interface LineNameProduct extends DisplayNameProduct {

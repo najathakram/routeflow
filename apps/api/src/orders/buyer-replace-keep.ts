@@ -130,7 +130,7 @@ export function heldByName(
 }
 
 /** The live stored PACK line this entry re-lists, or adds to (same product, no unit label), if any. */
-function ownLineOf(item: PairedItem, held: ReadonlyMap<string, HeldPriceLine>) {
+export function ownLineOf(item: PairedItem, held: ReadonlyMap<string, HeldPriceLine>) {
   const own = held.get(item.sourceLineId ?? item.packLineId ?? "");
   if (!own || own.status === "CANCELLED" || own.unitPrice == null) return null;
   if (own.productId !== item.productId) return null; // a changed product is a new sale

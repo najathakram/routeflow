@@ -35,6 +35,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
+import { orderLineDiscount } from "./line-discounts";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
@@ -727,6 +728,14 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
   productId: lines[0]?.productId ?? null,
 });
 
+/** W-3647: the discount these lines keep. A credited line is judged on its figures before it, as it always was. */
+const discountOf = (lines: ReadonlyArray<OrderLine>) =>
+  roundMoney(lines.reduce((n, l) => n + orderLineDiscount(l), 0));
+/** The same, with the taxes the discount takes off the total. */
+const keptWithTax = (l: any) =>
+  orderLineDiscount(l) *
+  (1 + Number(l.taxRate ?? 0) + Number(l.categoryTaxAmount ?? 0) / (Number(l.subtotal) || 1));
+
 const REBUILD = { resync: true, partials: false };
 
 /**
@@ -847,6 +856,7 @@ async function judgeCreditFloor(
         };
         changes[s.id] = {
           ...heirs,
+          subtotal: roundMoney(heirs.subtotal + discountOf(planned)),
           productChanged: heirs.productId !== (s.productId ?? null),
           // B1595 M2 (R-1781): another axis under a cited line is refused, never converted (`by: "unit"`)
           unitChanged: !!planned[0] && !sameAxis(s, planned[0]),
@@ -863,7 +873,9 @@ async function judgeCreditFloor(
       };
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
-        subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
+        subtotal: roundMoney(
+          Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal - discountOf(nowRows)),
+        ),
         productChanged: !!s.orderItemId && now.productId !== was.productId,
         unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
       };
@@ -882,7 +894,9 @@ async function judgeCreditFloor(
         (p) => p.invoiceId === inv.id,
       ) ?? projection;
     // W-3086: the order's discount coming to a draft is no cut into its credit memo
-    const newTotal = figured && roundMoney(figured.projectedTotal + (figured.given ?? 0));
+    // W-3647: nor is the discount a line keeps; what the memo holds past the new total goes back to the customer
+    const kept = (figured?.lines ?? []).reduce((n, l) => n + keptWithTax(l), 0);
+    const newTotal = figured && roundMoney(figured.projectedTotal + (figured.given ?? 0) + kept);
     const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
     // a fee this save already took off, or an order fee below what the invoices bill. W-2601: a planned fall from
     // tax drift or a cent alone is not a lower total beside an untied memo. No figure: nothing rebuilds it.

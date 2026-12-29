@@ -27,6 +27,7 @@ import type {
 } from "../selling-restrictions/selling-restrictions.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { ORDER_LINE_ORDER_BY } from "./line-position";
+import { LINE_DISCOUNT_INCLUDE } from "./line-discounts";
 import { STORED_UNIT_LINE_SELECT } from "./unit-line-build";
 
 /**
@@ -82,7 +83,7 @@ export const HELD_LINE_SELECT = {
   authorChannel: true, // SA ruling #3418: carried onto a re-created line (editedLineAuthors)
   // W-2667: the invoice rows a full list that leaves this line out takes off (relinkFullList)
   name: true,
-  invoiceItems: { select: { id: true, invoiceId: true, invoice: { select: { status: true } } } },
+  ...LINE_DISCOUNT_INCLUDE, // W-3647: and the figures its discount is read from
 } as const;
 
 /** The at-stop door's held read (narrower than `heldLinesOf`), taken before a sent invoice goes back to draft. */

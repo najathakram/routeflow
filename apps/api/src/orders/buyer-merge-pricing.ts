@@ -150,6 +150,8 @@ export function mergeBoxedContributions(
     promoFreeUnits?: number | null;
     priceType?: PriceType | null;
     overriddenBy?: string | null;
+    /** W-3647: the discount its stored line holds; the merged line keeps the sum. */
+    lineDiscount?: number;
   }>,
   unitPrice: number,
   unitsPerBox: number | null | undefined,
@@ -235,6 +237,8 @@ export function mergeBoxedContributions(
           newUnits,
           canEarnNew,
         });
+  const discount = contributions.reduce((sum, c) => sum + (c.lineDiscount ?? 0), 0);
+  const less = (full: number) => Math.max(0, roundMoney(full - discount));
   if (upb > 1) {
     const split = normalizeBoxesPieces({ qty: totalPieces, unitsPerBox: upb });
     const freeUnits = freeUnitsFor(Number(split.boxes ?? 0));
@@ -244,14 +248,16 @@ export function mergeBoxedContributions(
       pieces: split.pieces,
       freeUnits,
       storedFreeUnits,
-      subtotal: computeLineSubtotal({
-        unitPrice,
-        qty: split.qty,
-        boxes: split.boxes,
-        pieces: split.pieces,
-        unitsPerBox: upb,
-        freeUnits,
-      }),
+      subtotal: less(
+        computeLineSubtotal({
+          unitPrice,
+          qty: split.qty,
+          boxes: split.boxes,
+          pieces: split.pieces,
+          unitsPerBox: upb,
+          freeUnits,
+        }),
+      ),
     };
   }
   const freeUnits = freeUnitsFor(totalPieces);
@@ -261,7 +267,7 @@ export function mergeBoxedContributions(
     pieces: null,
     freeUnits,
     storedFreeUnits,
-    subtotal: computeLineSubtotal({ unitPrice, qty: totalPieces, freeUnits }),
+    subtotal: less(computeLineSubtotal({ unitPrice, qty: totalPieces, freeUnits })),
   };
 }
 

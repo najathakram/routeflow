@@ -6,6 +6,7 @@
  * contributing lines disagree on pack never folds across that disagreement.
  */
 import { allocateSplitFreeUnits } from "./merge-split-promo";
+import { orderLineDiscount } from "./line-discounts";
 import { PriceType } from "@prisma/client";
 import {
   copyCategoryTaxSnapshot,
@@ -298,6 +299,7 @@ export function buildMergeLineWrites(
           promoFreeUnits: c.promoFreeUnits != null ? Number(c.promoFreeUnits) : null,
           priceType: c.priceType,
           overriddenBy: c.overriddenBy,
+          lineDiscount: orderLineDiscount(c),
         })),
         Number(primary.unitPrice),
         group.pack,

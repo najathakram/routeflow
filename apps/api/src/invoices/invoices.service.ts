@@ -7,6 +7,8 @@ import {
   Optional,
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
+import { billedShare, type BillOpts } from "./line-discount-share";
+import { orderLineDiscount } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -46,6 +48,7 @@ import {
 } from "./payment-image";
 import {
   computeLineSubtotal,
+  heldLineDiscount,
   roundMoney,
   normalizeBoxesPieces,
   effectiveDepositPercent,
@@ -828,12 +831,7 @@ export class InvoicesService {
    * worth) so the prorated money agrees with the partial's whole-unit free
    * allocation — see the comment at the proration itself.
    */
-  private buildInvoiceItemData(
-    li: any,
-    billQty: number,
-    tenantId: string | null,
-    opts?: { priorBilledQty?: number; priorPack?: number | null },
-  ) {
+  private buildInvoiceItemData(li: any, billQty: number, tenantId: string | null, opts?: BillOpts) {
     const orderQty = Number(li.qty) || 0;
     const storedSubtotal = li.subtotal != null ? Number(li.subtotal) : null;
     const unitPrice = Number(li.unitPrice);
@@ -905,10 +903,10 @@ export class InvoicesService {
       // Unreachable at freeUnitSize 1 (billedThrough ≤ cumQty ≤ orderQty =
       // basisQty then); a full bill (prior 0, billQty orderQty) still copies the
       // stored subtotal back verbatim since billedThrough(orderQty) === basisQty.
-      subtotal = roundMoney(
-        roundMoney(
-          (storedSubtotal * Math.min(billedThrough(prior + billQty), basisQty)) / basisQty,
-        ) - roundMoney((storedSubtotal * Math.min(billedThrough(prior), basisQty)) / basisQty),
+      const through = (whole: number, qty: number) =>
+        roundMoney((whole * Math.min(billedThrough(qty), basisQty)) / basisQty);
+      subtotal = billedShare(li, { ...opts, qty: billQty, prior }, (whole) =>
+        roundMoney(through(whole, prior + billQty) - through(whole, prior)),
       );
     }
 
@@ -951,8 +949,10 @@ export class InvoicesService {
       // `unitPrice` is ALREADY the net (post-override) price: the order stores the override as a reduced unitPrice
       // plus `originalPrice` for the strikethrough. Re-deriving a `discount` from originalPrice double-counts it:
       // every invoice consumer computes `computeLineSubtotal(unitPrice) - discount`, so {unitPrice 90, discount 10}
-      // would bill 80 for a 100→90 override. Keep discount 0; `originalPrice` shows the savings (mirrors the order).
-      discount: 0,
+      // would bill 80 for a 100→90 override. W-3647: only the gap the order line's own amount holds is a discount.
+      discount: orderLineDiscount(li)
+        ? heldLineDiscount({ ...split, unitsPerBox, unitPrice, promoFreeUnits, subtotal })
+        : 0,
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
       priceType: li.priceType ?? "STANDARD",
       overrideReason: li.overrideReason ?? null, // H3b: verbatim with the override price; STAFF-ONLY

@@ -34,6 +34,7 @@ import {
 } from "./invoice-line-relink";
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
+import type { BillOpts } from "./line-discount-share";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
 
 /**
@@ -50,7 +51,7 @@ type OrderEdit = {
 export interface UpdateFromOrderDeps {
   /** units_v1: the draft-invoice rewrite guard; the back-sync writes onto the order line that carries the unit. */
   assertRewriteAllowed(db: any, invoice: { id: string; orderId?: string | null }): Promise<void>;
-  build(li: any, qty: number, opts: { priorBilledQty: number; priorPack?: number | null }): any;
+  build(li: any, qty: number, opts: BillOpts): any;
   msrp(db: any, customerId: string, items: any[]): Promise<void>;
   ledger(invoiceId: string, orderId: string, items: any[], db: any): Promise<unknown>;
   backSync(orderId: string, tx: any, actor: string | null): Promise<unknown>;
@@ -244,7 +245,11 @@ export class UpdateFromOrderService {
       if (qty > 0)
         built.set(
           li.id,
-          deps.build(li, qty, { priorBilledQty: prior, priorPack: priorPack.get(li.id) }),
+          deps.build(li, qty, {
+            priorBilledQty: prior,
+            priorPack: priorPack.get(li.id),
+            invoiceId: id,
+          }),
         );
       const b = built.get(li.id);
       return {

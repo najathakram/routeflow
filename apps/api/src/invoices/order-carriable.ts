@@ -1,4 +1,10 @@
-import { countPieces, roundMoney, type HeldSplitLine } from "@routeflow/pricing";
+import {
+  countPieces,
+  heldLineDiscount,
+  roundMoney,
+  type HeldLineMoney,
+  type HeldSplitLine,
+} from "@routeflow/pricing";
 import { keptLooseSplit, requestsUnit } from "../orders/unit-line-build";
 import { displayLineDescription, type LooseLineProduct } from "./invoice-line-name";
 
@@ -21,7 +27,8 @@ export interface CarriableLine {
 }
 
 /** What the order line (or the stored invoice row) holds for the same figures. */
-export type CarriableReference = CarriableLine & { product?: LooseLineProduct | null };
+export type CarriableReference = CarriableLine &
+  Omit<HeldLineMoney, "product"> & { product?: LooseLineProduct | null };
 
 const num = (v: unknown) => Number(v ?? 0);
 const money = (v: unknown) => roundMoney(num(v));
@@ -37,7 +44,13 @@ export function uncarriedFigures(
   reference: CarriableReference | null,
 ): UncarriedFigure[] {
   const changed: UncarriedFigure[] = [];
-  if (line.discount != null && money(line.discount) !== money(reference?.discount))
+  const sent = money(line.discount);
+  if (
+    line.discount != null &&
+    sent !== money(reference?.discount) &&
+    // W-3647: an old row recorded 0 beside an amount that holds the discount; the page shows and sends that one
+    sent !== heldLineDiscount(reference ?? {})
+  )
     changed.push("discount");
   if (line.taxRate != null && reference && num(line.taxRate) !== num(reference.taxRate))
     changed.push("tax rate");

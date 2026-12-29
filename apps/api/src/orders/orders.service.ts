@@ -305,6 +305,7 @@ import {
   settledAtShipment,
 } from "./order-status-invoicing";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { keepLineDiscount, readHeldLine } from "./line-discounts";
 import {
   assertNoSourceGoneRestore,
   assertNoUnspentSourcedCredits,
@@ -2463,7 +2464,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 productId: item.productId,
                 qty,
                 unitPrice: priced.unitPrice,
-                subtotal: computeLineSubtotal({
+                subtotal: keepLineDiscount(keep.ownLineOf(item as any, held), {
                   unitPrice: priced.unitPrice,
                   qty,
                   boxes,
@@ -2635,7 +2636,7 @@ export class OrdersService implements OnApplicationBootstrap {
             // what a folded payload's `sourceLineId` resolves against instead. Extracted to
             // replace-all-line-build.ts (round 5) to keep the size ratchet's ceiling.
             const { existingLineByProduct, existingLineById } = buildExistingLineMaps(
-              order.lineItems ?? [],
+              (order.lineItems ?? []).map((l) => ({ ...l, ...heldById.get(l.id) })),
               preEditLinesByProduct,
               incomingLinesByProduct,
             );
@@ -3222,7 +3223,7 @@ export class OrdersService implements OnApplicationBootstrap {
                       oldUnits: li.boxes != null ? Number(li.boxes) : Number(li.qty),
                       newUnits: boxes != null ? boxes : qty,
                     });
-                const subtotal = computeLineSubtotal({
+                const subtotal = keepLineDiscount(li, {
                   unitPrice,
                   qty,
                   boxes,
@@ -3955,7 +3956,7 @@ export class OrdersService implements OnApplicationBootstrap {
           // from a full re-read of the same locked row — the ADD_ITEM idiom below. `src` is what
           // every priced input is taken from; `li` (the pre-tx snapshot) survives only as the
           // fallback for a line the held read never saw.
-          const liveLine = held ? await tx.orderItem.findUnique({ where: { id: targetId } }) : null;
+          const liveLine = held ? await readHeldLine(tx, targetId) : null;
           if (held && !liveLine) {
             // Defensive, and deliberately FAIL CLOSED: a row held under the Order lock cannot
             // vanish inside this same tx, so a null re-read means the lock did not hold — never
@@ -4044,7 +4045,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 boxes: split.boxes,
                 pieces: split.pieces,
                 unitsPerBox: split.boxes != null && upb > 1 ? upb : null,
-                subtotal: computeLineSubtotal({
+                subtotal: keepLineDiscount(src, {
                   unitPrice,
                   qty: split.qty,
                   boxes: split.boxes,
@@ -4089,9 +4090,7 @@ export class OrdersService implements OnApplicationBootstrap {
             payload as any,
             upb,
           );
-          const existing = heldMatch
-            ? await tx.orderItem.findUnique({ where: { id: heldMatch.id } })
-            : null;
+          const existing = heldMatch ? await readHeldLine(tx, heldMatch.id) : null;
           if (existing) {
             // Same product already on the order → increase THAT line at its stored (agreed) unitPrice.
             // SA-841 (B753): both sides in pieces at the line's OWN pack through the one helper; a box-unaware
@@ -4163,7 +4162,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 boxes: split.boxes,
                 pieces: split.pieces,
                 unitsPerBox: merged.unitsPerBox,
-                subtotal: computeLineSubtotal({
+                subtotal: keepLineDiscount(existing, {
                   unitPrice,
                   qty: split.qty,
                   boxes: split.boxes,

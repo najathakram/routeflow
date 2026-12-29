@@ -70,3 +70,43 @@ export function lineDiscountOf(input: LineDiscountInput): number {
   if (residual >= 0) return roundMoney(residual);
   return roundMoney(Math.max(0, components()));
 }
+
+/** A stored order or invoice line, as the database hands it over. */
+export interface HeldLineMoney {
+  qty?: unknown;
+  boxes?: unknown;
+  pieces?: unknown;
+  unitsPerBox?: unknown;
+  unitPrice?: unknown;
+  promoFreeUnits?: unknown;
+  subtotal?: unknown;
+  product?: { unitsPerBox?: unknown } | null;
+}
+
+/**
+ * W-3647: the discount a stored line holds: its own figures (price, quantity, packs, free units) less its stored amount.
+ * An old line may count pieces beside a box price, so it is read both ways and the smallest gap that isn't negative wins.
+ */
+export function heldLineDiscount(line: HeldLineMoney): number {
+  if (line.subtotal == null) return 0;
+  const n = (v: unknown) => (v == null ? null : Number(v));
+  const [qty, unitPrice] = [Number(line.qty), Number(line.unitPrice)];
+  const shape = {
+    qty,
+    boxes: n(line.boxes),
+    pieces: n(line.pieces),
+    unitsPerBox: n(line.unitsPerBox),
+  };
+  const unclear = lineAmbiguityDetail(shape);
+  if (unclear && unclear.reason !== "BOXED_NO_SPLIT") return 0;
+  const pack = shape.unitsPerBox || Number(line.product?.unitsPerBox ?? 0);
+  const inPieces = { boxes: Math.floor(qty / pack), pieces: qty % pack, unitsPerBox: pack };
+  const gaps = [shape, ...(pack > 1 ? [{ ...shape, ...inPieces }] : [])]
+    .map((s) =>
+      computeLineSubtotal({ ...s, unitPrice, freeUnits: Number(line.promoFreeUnits ?? 0) }),
+    )
+    .map((own) => roundMoney(own - Number(line.subtotal)))
+    .filter((gap) => gap >= 0);
+  const gap = Math.min(...gaps);
+  return gaps.length && gap > 0.01 ? gap : 0;
+}

@@ -1,6 +1,5 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
 import {
-  computeLineSubtotal,
   namesBase,
   type CustomerLayerPrice,
   type HeldSplitLine,
@@ -19,6 +18,7 @@ import {
   requestsUnit,
   type UnitLineProduct,
 } from "./unit-line-build";
+import { keepLineDiscount, orderLineDiscount } from "./line-discounts";
 import {
   asLadderProduct,
   normalizeDerivedBaseLine,
@@ -448,6 +448,7 @@ export async function createUnitLine(
     // units P0b: the line's own snapshot, so a rewrite re-resolves a unit the ladder lost; ONLY for the same product
     // (a replace-all entry naming another product under a held line's id must not be billed at that line's price)
     existing: snapshotOfHeldLine(ctx, item.id, product.id),
+    lineDiscount: orderLineDiscount(pairedStoredLine(ctx, item, product.id) ?? {}),
   });
   // Row 373b: a line paired with a stored line (the ONE pairing helper sets `carriedLine`) keeps that line's
   // category, trio and createdAt: a re-created unit line is not a new sale.
@@ -521,6 +522,7 @@ export async function updateUnitLine(
     priceEditAllowed: ctx.priceEditAllowed,
     // a substitute is a new sale: judged against the tier price, never against the line it replaces
     stored: isSubstitute ? null : (ctx.held?.get(lineId) as StoredUnitLine | undefined),
+    lineDiscount: isSubstitute ? 0 : orderLineDiscount(ctx.held?.get(lineId) ?? {}),
     repriceTierOnQtyOnly: ctx.repriceTierOnQtyOnly,
     // units P0b: a SUBSTITUTE is a different product: the old line's snapshot says nothing about it
     existing: isSubstitute ? undefined : (ctx.held?.get(lineId) as UnitSnapshotLine | undefined),
@@ -601,7 +603,12 @@ export async function totalWithoutKeptPieces(
     return {
       ...li,
       ...split,
-      subtotal: computeLineSubtotal({ ...split, unitPrice, unitsPerBox, freeUnits }),
+      subtotal: keepLineDiscount(before.get(li.id), {
+        ...split,
+        unitPrice,
+        unitsPerBox,
+        freeUnits,
+      }),
     };
   });
   await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true);
