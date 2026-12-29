@@ -155,6 +155,13 @@ describe("W-3531: every handler of the app, as a person with a ready-made access
     },
   );
 
+  it("what the business owes RouteFlow is not his to read", async () => {
+    const cls = controllers.get("BillingStatusController")!;
+    expect(await walker(limited(INVOICES_AND_PAYMENTS), "shadow")(cls, "get")).toBe(
+      "ACCESS_NOT_INCLUDED",
+    );
+  });
+
   it("a handler nobody listed is refused", async () => {
     class InventedController {
       list() {

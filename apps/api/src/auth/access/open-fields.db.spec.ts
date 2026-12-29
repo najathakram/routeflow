@@ -7,6 +7,9 @@ jest.mock("../../storage/compress.util", () => ({ compressDocument: jest.fn() })
 jest.mock("../../notifications/notifications.service", () => ({ NotificationsService: class {} }));
 
 import { randomUUID } from "crypto";
+import { ConflictException } from "@nestjs/common";
+import { computeInvoiceTotals, saleTotals } from "@routeflow/pricing";
+import { heldAfterSale } from "../../../../../packages/types/sale-attempt";
 import type { JwtPayload } from "../jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { recorderOf } from "../../invoices/payment-row-writer";
@@ -14,6 +17,7 @@ import {
   buildInvoiceLedHarness,
   deleteTestTenants,
 } from "../../invoices/correction/testing/invoice-led-db-harness";
+import { INVOICE_NUMBER_CONFLICT } from "../../invoices/split-invoice-retry";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "../../orders/invoice-first-sale";
 import { INVOICES_AND_PAYMENTS, INVOICES_ONLY } from "./invoices-only";
 import { runAs } from "./testing/run-as";
@@ -153,6 +157,74 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
       expect(Number(sold.total)).toBe(100);
       expect(sold).not.toHaveProperty("balanceDue");
       expect(await t.counts()).toEqual([n, n, n, 0, 0]); // eslint-disable-line no-await-in-loop
+    }
+  }, 120_000);
+
+  it("the order saves, its invoice step fails, Create again: one order, one invoice, stock taken once", async () => {
+    const t = await world(INVOICES_ONLY);
+    const step = jest
+      .spyOn(h.invoicesService, "createInvoiceFromOrder")
+      .mockRejectedValueOnce(new ConflictException(INVOICE_NUMBER_CONFLICT));
+    const held = { key: randomUUID(), fingerprint: "cart" };
+    const error = await t.sell(t.sale(5), t.me, held.key).catch((e: any) => ({
+      response: { status: e.getStatus(), data: e.getResponse() },
+    }));
+    step.mockRestore();
+    expect((await t.counts()).slice(0, 2)).toEqual([1, 0]);
+    // the page's own rule: what it holds after this answer is what "Create again" sends
+    const again = heldAfterSale(held, { ok: false, error })?.key ?? randomUUID();
+    const sold = await t.sell(t.sale(5), t.me, again);
+    expect(Number(sold.total)).toBe(100);
+    expect((await t.counts()).slice(0, 3)).toEqual([1, 1, 1]);
+    expect(
+      Number(
+        (await h.prisma.product.findUniqueOrThrow({ where: { id: t.product.id } })).currentStock,
+      ),
+    ).toBe(95);
+  }, 120_000);
+
+  it("a taxed product, sold and added to his draft: the total the page works out is the total saved", async () => {
+    const t = await world(INVOICES_ONLY);
+    const config = (h.orders as any).systemConfig;
+    const untaxed = config.get;
+    config.get = async (key: string) => (/taxRate/.test(key) ? "8.25" : null);
+    try {
+      const line = { unitPrice: 20, qty: 3 };
+      const seenSale = saleTotals([line], {
+        taxRate: 0.0825,
+        discountBase: "LEGACY_POST_TAX",
+      } as never);
+      const sold = await t.sell(t.sale(3));
+      expect([seenSale.total, Number(sold.total)]).toEqual([64.95, 64.95]);
+      expect(Number((await t.stored(sold.id)).total)).toBe(64.95);
+
+      const mine = await t.draft();
+      /** One more product, as the edit page adds it: shown at the invoice's own rate (shownRate), sent with 0. */
+      const add = async (name: string, price: number) => {
+        const { id } = await h.prisma.product.create({
+          data: { name, unit: "ea", pricePerUnit: price, currentStock: 9, tenantId: t.tenantId },
+        });
+        const seen = await t.read(mine.id);
+        const kept = seen.items.map((i: any) => ({
+          ...{ id: i.id, productId: i.productId, description: i.description },
+          ...{ qty: Number(i.qty), unitPrice: Number(i.unitPrice) },
+          ...{ taxRate: Number(i.taxRate), discount: Number(i.discount) },
+        }));
+        const line = { productId: id, description: name, qty: 1, unitPrice: price, discount: 0 };
+        const page = computeInvoiceTotals([...kept, { ...line, taxRate: kept[0].taxRate }], {
+          discount: 0,
+          shipping: 0,
+          isTaxExempt: seen.customer.isTaxExempt,
+          discountBase: "LEGACY_POST_TAX",
+        } as never);
+        await t.edit(mine.id, { items: [...kept, { ...line, taxRate: 0 }] });
+        return [page.total, Number((await t.stored(mine.id)).total)];
+      };
+      expect(await add("Acme Tea", 7.99)).toEqual([116.9, 116.9]);
+      // a second one: saved at the business's rate, not at the rounded rate stored on the lines
+      expect((await add("Acme Case", 1000))[1]).toBe(1199.4);
+    } finally {
+      config.get = untaxed;
     }
   }, 120_000);
 

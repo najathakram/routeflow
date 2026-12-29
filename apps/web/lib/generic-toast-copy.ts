@@ -945,6 +945,8 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.ACTIVATION_LAST_PAYMENT_CHANGED) return lastPaymentChangedCopy(err);
   // CQ-06 review: a selling-restriction refusal with no dialog of its own says what is wrong and the next step.
   if (code === API_ERROR_CODES.SELLING_RESTRICTED) return sellingRestrictedCopy(data.blockedLines);
+  // W-3531: the server's sentence names the product and the next step.
+  if (code === API_ERROR_CODES.ACCESS_PRODUCT_RESTRICTED) return sentenceForMessage(data, AS_SENT);
   // CQ-06: the license refusal says what is wrong (expired / none on file) and where to fix it (shared with mobile).
   if (code === API_ERROR_CODES.REGULATED_AUTH_REQUIRED)
     return regulatedAuthCopy(data.blockedCategories);

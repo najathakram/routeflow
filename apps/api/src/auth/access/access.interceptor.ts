@@ -56,7 +56,7 @@ export class AccessInterceptor implements NestInterceptor {
     return next.handle().pipe(
       map((out) => (answer ? shape(out, (row) => answer(row, who)) : out)),
       catchError((err) =>
-        throwError(() => plainError(err, key.endsWith(".update") ? "edit" : "order")),
+        throwError(() => plainError(err, key.endsWith(".update") ? "edit" : "order", access)),
       ),
     );
   }

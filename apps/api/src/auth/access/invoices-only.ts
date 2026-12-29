@@ -74,7 +74,6 @@ export const OPEN_HANDLERS: Readonly<Record<string, { payments?: true }>> = {
   "SettingsController.getInvoiceSettings": {},
   "SettingsController.getPricingTierLabels": {},
   "TrackedCategoriesController.findAll": {},
-  "BillingStatusController.get": {},
   "PublicPlacesController.autocomplete": {},
   "PublicPlacesController.details": {},
   "PublicPlacesController.publicConfig": {},

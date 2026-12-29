@@ -35,8 +35,8 @@ const CUSTOMER = `id businessName displayName contactName salutation firstName l
 export const invoice = only(
   `id invoiceNumber status issueDate dueDate createdAt updatedAt sentAt viewedAt customerId orderId subtotal taxAmount
   discount discountTaxBase shippingFee total notes terms paymentTermsLabel referenceNumber subject lineGrouping
-  issueSaleOffered pendingMirror sendLocked orderRevisionNumber leftAsDraft pdfVariant hideOriginalPrice hidePerPiece
-  showCategorySummary editAction linesEditableBeforeDelivery`,
+  issueSaleOffered deliverLater pendingMirror sendLocked orderRevisionNumber leftAsDraft pdfVariant hideOriginalPrice
+  hidePerPiece showCategorySummary editAction linesEditableBeforeDelivery`,
   {
     customer: only(CUSTOMER),
     order: only("orderNumber status"),
@@ -107,12 +107,38 @@ export const recordedWithCredit: Answer = (out) => ({
   createdPaymentId: (out.payments as Row[] | undefined)?.[0]?.id,
 });
 
-/** A refusal keeps its status, code and sentence and loses every other field; over the credit limit, the figures too. */
-export function plainError(err: unknown, action: CreditRefusedAction): unknown {
+/** What a page reads of a refusal: the words, and which sale, invoice or order was saved before it (ids and numbers). */
+const refusal = only("statusCode error code message orderId invoiceId missing", {
+  saved: only("orderId orderNumber status"),
+  recorded: only("orderId orderNumber"),
+  invoices: only("id number"),
+});
+/** A refusal keeps its status; over the credit limit it loses the figures, on a restricted product the way around it. */
+export function plainError(
+  err: unknown,
+  action: CreditRefusedAction,
+  access: AccessLimit,
+): unknown {
   const body = err instanceof HttpException ? err.getResponse() : null;
   if (!isRow(body)) return err;
+  const kept = refusal(body);
   if (body.code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED)
-    return buildCreditRefusal({ action, limit: 0, exposure: 0 }, false);
-  const kept = pick(body, ["statusCode", "error", "code", "message"]);
+    Object.assign(kept, buildCreditRefusal({ action, limit: 0, exposure: 0 }, false).getResponse());
+  if (
+    body.code === API_ERROR_CODES.RESTRICTION_WARNING ||
+    body.code === API_ERROR_CODES.SELLING_RESTRICTED
+  )
+    Object.assign(kept, restrictedProducts((body.lines ?? body.blockedLines ?? []) as Row[]));
+  if (body.code === API_ERROR_CODES.DUPLICATE_PAYMENT_REF && access === "INVOICES_AND_PAYMENTS")
+    kept.existingPayment = shape(body.existingPayment, only("paidAt amount invoiceNumber"));
   return new HttpException(kept, (err as HttpException).getStatus());
 }
+/** Selling a restricted product anyway is the admin's, so the sentence names it and doesn't ask for a reason. */
+const restrictedProducts = (lines: Row[]) => {
+  const names = [...new Set(lines.map((l) => `"${String(l.displayName ?? l.productName)}"`))];
+  const [are, them] = names.length === 1 ? ["is", "it"] : ["are", "them"];
+  return {
+    code: API_ERROR_CODES.ACCESS_PRODUCT_RESTRICTED,
+    message: `${names.join(", ")} ${are} restricted for this customer. Ask your admin to add ${them} to the invoice.`,
+  };
+};
