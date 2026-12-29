@@ -18,7 +18,7 @@ const UNIT = /^(?:ct|count|pk|pack|pc|piece|ml|mg|gm?|kg|oz|lb|in(?:ch(?:es)?)?|
 const VERSION =
   /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|extra|x+(?:[sl]|small|large)?|sml?|small|med(?:ium)?|lr?g|large)$/u;
 
-/** What kind of goods. Read only behind a picked beginning: before a dash it is part of the start anyway. */
+/** What kind of goods. Kept in a picked name's row; a dash row that leaves one out takes no picked name in. */
 const KIND = /^(?:kit|pod|battery|batterie|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/;
 /** A unit `wordsOf` leaves apart from its number ("5 qt"). */
 const LOOSE_UNIT =
