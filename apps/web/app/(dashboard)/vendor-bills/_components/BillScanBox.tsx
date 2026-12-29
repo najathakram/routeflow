@@ -4,7 +4,14 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { askRest, codeLike, createScanRest, type Piece, PRESS_ENTER } from "@/lib/scan-rest";
+import {
+  askRest,
+  codeLike,
+  createScanRest,
+  type Piece,
+  PRESS_ALL,
+  PRESS_ENTER,
+} from "@/lib/scan-rest";
 import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 import type { useBillScans } from "./use-bill-scans";
@@ -31,6 +38,7 @@ export function BillScanBox({
   onRest.current = rested;
   const [rest] = React.useState(() => createScanRest((run) => onRest.current(run)));
   React.useEffect(() => rest.end, [rest]);
+  scans.ask.current = rest.now;
 
   // No `source` is a camera: the cursor stays out of the box, or a phone opens its keyboard.
   function add(product: ProductOption, source?: "field") {
@@ -51,7 +59,7 @@ export function BillScanBox({
   /** W-3592: the keys stopped without an end key. What is exactly a saved code counts and leaves the box, no more. */
   async function rested(run: Piece[]) {
     const codes = run.map((p) => p.text).filter(codeLike);
-    if (!codes.length || busy) return scans.setStatus(PRESS_ENTER);
+    if (!codes.length || busy) return scans.setStatus(PRESS_ALL);
     const asked = askRest(run, (code) => resolveBillScan(code, scans), scans.timeoutMs);
     const find = asked.then((product) => ({ product, miss: "" }));
     const take = (answers: Awaited<typeof asked>) => {
@@ -86,7 +94,8 @@ export function BillScanBox({
             onChange={(e) => {
               rest.push(e.target.value, e.timeStamp);
               setScanInput(e.target.value);
-              if (!e.target.value || scans.status !== PRESS_ENTER) scans.setStatus(""); // said once, not at every key
+              const said = scans.status === PRESS_ENTER || scans.status === PRESS_ALL;
+              if (!e.target.value || !said) scans.setStatus(""); // said once, not at every key
             }}
             onBlur={rest.now}
             onKeyDown={(e) => {

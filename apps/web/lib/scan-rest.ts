@@ -4,6 +4,7 @@ import { apiClient } from "./api-client";
 const PIECE_GAP_MS = 100; // a longer pause between two keys starts a new piece
 const REST_MS = 300; // no key for this long: ask
 export const PRESS_ENTER = "Press Enter to add it.";
+export const PRESS_ALL = "Press Enter to look up all that is in the box.";
 /** Worth a question without Enter: 6 characters or more (the API takes 64), a digit, no space. */
 export const codeLike = (text: string) => /^(?=.*\d)\S{6,64}$/.test(text.trim());
 

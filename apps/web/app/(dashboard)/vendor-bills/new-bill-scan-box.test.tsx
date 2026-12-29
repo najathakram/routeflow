@@ -499,6 +499,7 @@ describe("a scanner that sends no end key", () => {
   const COLA_2 = "Acme Cola | 2 | 5 | 41.2500";
   const CRATE_1 = "Acme Crate | 1 |  | 0.5000";
   const PRESS = "Press Enter to add it.";
+  const LOOK_UP = "Press Enter to look up all that is in the box.";
   const line = () => document.querySelector("p[aria-live=polite]")!.textContent;
   const key = (name: string) => fireEvent.keyDown(box(), { key: name });
   beforeEach(async () => {
@@ -610,6 +611,38 @@ describe("a scanner that sends no end key", () => {
     expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
     expect(screen.getAllByText("Not on the bill: 999000111222").length).toBeGreaterThan(0);
     expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["two short codes", "1042", "1055"],
+    ["an unknown code, then a short one", "999000111222", "A1234"],
+  ])("%s in the box: Enter is not said to add it", async (_n, first, then) => {
+    await count(first);
+    await wait(1_000);
+    await count(then);
+    expect(line()).toBe(LOOK_UP);
+  });
+
+  it("Create by a tap that stays in the box, right after a scan: sent with it", async () => {
+    await keys(A);
+    create();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+    await reply();
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+  });
+
+  it("a scan that ends just before the 6 seconds is named", async () => {
+    await keys(A);
+    await wait(1_000);
+    await keys(B);
+    create(); // no blur
+    answers.shift(); // the first question never answers
+    await reply();
+    await wait(5_900);
+    put(box().value + "999000111222");
+    await wait(200);
+    expect(sent()).toEqual(["crate 1 x 0.5"]);
+    expect(screen.getAllByText("999000111222 was not added in time.").length).toBeGreaterThan(0);
   });
 
   it("a scan behind typed text", async () => {
@@ -861,7 +894,7 @@ describe("a scanner that sends no end key", () => {
     for (const next of "AG-01 large") {
       await wait(100);
       put(box().value + next);
-      expect(line()).toBe(PRESS);
+      expect(line()).toBe(LOOK_UP);
       await wait(300);
     }
     put("");
@@ -902,7 +935,7 @@ describe("a scanner that sends no end key", () => {
   it("Freight, a pause, in: stays as typed", async () => {
     await keys("Freight", 60);
     await wait(900);
-    expect(line()).toBe(PRESS);
+    expect(line()).toBe(LOOK_UP);
     await keys(" in", 60);
     await wait(900);
     expect(box()).toHaveValue("Freight in");
@@ -955,7 +988,7 @@ describe("a scanner that sends no end key", () => {
     await wait(2_000);
     fireEvent.blur(box());
     expect(answers).toHaveLength(0);
-    expect(line()).toBe(PRESS);
+    expect(line()).toBe(LOOK_UP);
     expect(box()).toHaveValue(A);
   });
 

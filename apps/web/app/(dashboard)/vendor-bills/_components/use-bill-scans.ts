@@ -30,6 +30,8 @@ export function useBillScans(holds: boolean) {
   const gaveUp = React.useRef(false); // this press waits no longer
   const run = React.useRef<(allowDuplicate: boolean) => void>(() => {});
   const box = React.useRef<HTMLInputElement>(null);
+  /** Asks now about a scan still resting in the box: a tap on Save may not leave the box (W-3592). */
+  const ask = React.useRef<() => void>(() => {});
 
   /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
   function miss(scan: Scan, waits: boolean) {
@@ -53,6 +55,7 @@ export function useBillScans(holds: boolean) {
   React.useEffect(() => {
     if (pressed === null) return;
     const end = setTimeout(() => {
+      ask.current(); // a scan that just ended is named too
       if (holds) {
         scans.current.forEach((scan) => miss(scan, true));
         return keep([]); // said to be left out, so a late answer adds nothing
@@ -114,13 +117,15 @@ export function useBillScans(holds: boolean) {
     waiting: pressed !== null,
     run,
     box,
+    ask,
     restart,
     place,
     /** True when the press waits for a lookup; `run` is called when the last one has answered. */
     waits(allowDuplicate: boolean) {
       // A new press, not the waiting one that runs now.
       if (now.current === null) [left.current, gaveUp.current] = [[], false];
-      const wait = out.length > 0 && !gaveUp.current;
+      ask.current();
+      const wait = scans.current.length > 0 && !gaveUp.current;
       if (wait) setPressed(allowDuplicate);
       return wait;
     },

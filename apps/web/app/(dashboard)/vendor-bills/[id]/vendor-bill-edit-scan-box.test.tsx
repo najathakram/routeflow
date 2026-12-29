@@ -510,6 +510,24 @@ describe("a scanner that sends no end key", () => {
     expect(lines()).toEqual([COLA_1, CRATE_1]);
   });
 
+  it("Save by a tap that stays in the box, right after a scan: saved with it", async () => {
+    await keys(B);
+    pressSave();
+    expect(mockPatch).not.toHaveBeenCalled();
+    await reply();
+    expect(lines()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it("a scan that ends just before the 6 seconds is named", async () => {
+    await keys(B);
+    pressSave(); // no blur
+    await wait(5_900);
+    put(box().value + UNKNOWN);
+    await wait(200);
+    expect(lines()).toEqual([COLA_1]);
+    expect(screen.getByText(`${UNKNOWN} was not added in time.`)).toBeInTheDocument();
+  });
+
   it("an unknown code without an end key does not take Save back", async () => {
     await keys(UNKNOWN);
     leaveAndSave();
