@@ -1,7 +1,7 @@
 /**
- * W-3576 (owner Q57): RouteFlow itself joins a customer's waiting orders only when they can go out now (no day, today, a
- * day gone by) or wait for the same later day. Real Postgres, the real standing-order run, the real hourly look and the
- * real merge on its lock. The clock stands at Friday, Jan 1, 2027, 12 AM in Los Angeles.
+ * W-3576 / W-3578 (owner Q57): one day rule at every door that makes one order of two. RouteFlow joins a customer's waiting
+ * orders only when they are for the same day (no day goes with today's); a person's Merge joins any day and sets the typed
+ * one. Real Postgres, the real standing-order run, hourly look, buyer's cart and staff's window, each on the real lock. The clock stands at Friday, Jan 1, 2027, 12 AM in Los Angeles.
  *
  * Runs only under `npm run local:test:db`, on one throwaway `qa-w3576-<run>` tenant (assertTestTenant); afterAll deletes
  * exactly the rows this run created.
@@ -14,6 +14,7 @@ jest.mock("../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
+import { Logger } from "@nestjs/common";
 import { PrismaClient, UserRole } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -23,6 +24,9 @@ import { _resetLockPoolForTests } from "../common/db-locks";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
+import { BuyerController } from "../buyer/buyer.controller";
+import { PolicyService } from "../policy/policy.service";
+import { OrdersController } from "./orders.controller";
 import { OrderTemplatesService } from "../order-templates/order-templates.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -42,12 +46,15 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
   let tenantCtx: TenantContextService;
   let orders: any;
   let templates: OrderTemplatesService;
+  let buyerDoor: any;
+  let staffDoor: any;
   const run = randomUUID().slice(0, 8);
   const slug = assertTestTenant(`qa-w3576-${run}`, "merge-delivery-day.db.spec.ts");
   let tenantId = "";
   let customerId = "";
   let productId = "";
   let operator: any;
+  let buyerId = "";
 
   const at = (iso: string) =>
     jest.useFakeTimers({
@@ -58,9 +65,9 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
   const price = (pricePerUnit: number) =>
     raw.product.update({ where: { id: productId }, data: { pricePerUnit } });
   /** The customer's own waiting order, placed a minute before the clock, at 10.00 a piece. */
-  async function waiting(day: string | null, qty = CART): Promise<string> {
+  async function waiting(day: string | null, qty = CART, each = 10): Promise<string> {
     const now = new Date();
-    await price(10);
+    await price(each);
     const dto = {
       customerId,
       items: [{ productId, qty }],
@@ -94,6 +101,39 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     [MONDAY, CART, 30],
   ];
 
+  /** Friday's order as the doors meet it: 5 pieces, 60.00; the next one is sold at 10.00 a piece. */
+  async function fridayWaits(day: string | null = FRIDAY) {
+    const id = await waiting(day, AUTO, 12);
+    await price(10);
+    return id;
+  }
+  const items = () => [{ productId, qty: CART }];
+  /** The buyer's cart: 3 pieces for `day`. */
+  const cart = (day?: string, key?: string) =>
+    as<any>(() =>
+      buyerDoor.createOrder(
+        { items: items(), requestedDeliveryDate: day },
+        { customerId, tenantId, tenantSlug: slug, userId: buyerId, customer: { id: customerId } },
+        key,
+      ),
+    );
+  /** Staff's new order: 3 pieces for `day`; without a choice the server asks (409). */
+  const staff = (day?: string, mergeChoice?: "merge", key?: string) =>
+    as<any>(() =>
+      staffDoor.create(
+        { customerId, items: items(), requestedDeliveryDate: day, mergeChoice },
+        operator,
+        key,
+      ),
+    );
+  const refusal = (p: Promise<any>) => p.then(() => null).catch((e) => e?.response ?? e);
+  async function onRoute(id: string, day: string) {
+    const route = await raw.route.create({ data: { tenantId, name: `r ${randomUUID()}` } });
+    const data = { tenantId, routeId: route.id, scheduledDate: new Date(day) };
+    const { id: routeRunId } = await raw.routeRun.create({ data });
+    await raw.order.update({ where: { id }, data: { routeRunId } });
+  }
+
   async function wipe() {
     const where = { where: { tenantId } };
     await raw.orderRevision.deleteMany(where);
@@ -101,6 +141,8 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     await raw.stockMovement.deleteMany({ where: { productId } });
     await raw.orderItem.deleteMany(where);
     await raw.order.deleteMany(where);
+    await raw.routeRun.deleteMany(where);
+    await raw.route.deleteMany(where);
   }
 
   beforeAll(async () => {
@@ -141,6 +183,12 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     const op = await user("OPERATOR");
     operator = { sub: op.id, username: op.username, role: "OPERATOR", status: "ACTIVE", tenantId };
     const userId = (await user("CUSTOMER")).id;
+    buyerId = userId;
+    const logger = new Logger("doors");
+    const door = (proto: object) =>
+      Object.assign(Object.create(proto), { prisma: only, ordersService: orders, logger });
+    buyerDoor = door(BuyerController.prototype);
+    staffDoor = door(OrdersController.prototype);
     const customer = { userId, businessName: "acme", contactName: "acme", tenantId };
     customerId = (await raw.customer.create({ data: customer })).id;
     const product = { tenantId, name: `p ${run}`, unit: "each", pricePerUnit: 12 };
@@ -233,13 +281,22 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     expect((await book()).map(([day, qty]) => [day, qty])).toEqual([[FRIDAY, AUTO + CART]]);
   });
 
-  it("Monday, 12 AM, both still waiting: two looks at once join them into one, stock taken once (guard)", async () => {
+  it("Monday, 12 AM, Friday's still waits: two looks at once leave two orders, each at its price", async () => {
     await waiting(MONDAY);
     await standingRun();
     at(MONDAY_12AM);
     await Promise.all([hourlyLook(), hourlyLook()]);
-    // the join master makes on Friday already: the newest order's day, and its price for all (8 x 12.00)
-    expect(await book()).toEqual([[FRIDAY, AUTO + CART, 96]]);
+    expect(await book()).toEqual(APART);
+    expect(await stock()).toBe(100 - CART - AUTO);
+  });
+
+  it("Monday, an order without a day takes in Monday's: two looks at once make one for Monday, stock taken once", async () => {
+    await waiting(MONDAY);
+    at(MONDAY_12AM);
+    const newest = await waiting(null, AUTO, 12);
+    await Promise.all([hourlyLook(), hourlyLook()]);
+    expect(await book()).toEqual([[MONDAY, AUTO + CART, 96]]);
+    expect((await raw.order.findFirstOrThrow({ where: { tenantId } })).id).toBe(newest);
     expect(await stock()).toBe(100 - CART - AUTO);
   });
 
@@ -249,5 +306,147 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     // on master the run has joined them already
     await as(() => orders.forceConsolidateCustomer(customerId));
     expect((await book()).map(([, qty]) => qty)).toEqual([AUTO + CART]);
+  });
+
+  describe("the buyer's cart", () => {
+    it("for Monday, Friday's order waits: two orders, each with its day, pieces and price", async () => {
+      await fridayWaits();
+      await cart(MONDAY);
+      expect(await book()).toEqual(APART);
+      await cart(MONDAY); // a second plain save goes to Monday's
+      expect((await book()).map(([day, qty]) => [day, qty])).toEqual([
+        [FRIDAY, AUTO],
+        [MONDAY, 2 * CART],
+      ]);
+      expect(await stock()).toBe(100 - AUTO - 2 * CART);
+    });
+
+    it.each([
+      ["for Friday, Friday's order waits", FRIDAY, FRIDAY, FRIDAY],
+      ["without a day, Friday's order waits", undefined, FRIDAY, FRIDAY],
+      ["for today, an order without a day waits", FRIDAY, null, FRIDAY],
+    ])("%s: joins (guard)", async (_name, day, waits, stays) => {
+      await fridayWaits(waits);
+      await cart(day);
+      expect((await book()).map(([d, qty]) => [d, qty])).toEqual([[stays, AUTO + CART]]);
+    });
+
+    it("for Monday, an order without a day waits: two orders", async () => {
+      await fridayWaits(null);
+      await cart(MONDAY);
+      expect(await book()).toEqual([
+        [MONDAY, CART, 30],
+        [null, AUTO, 60],
+      ]);
+    });
+
+    it("Thursday, 5 PM (Friday in UTC): no day is Thursday's, a cart for Friday is its own order", async () => {
+      at("2027-01-01T01:00:00.000Z");
+      await fridayWaits(null);
+      await cart(FRIDAY);
+      expect(await book()).toEqual([
+        [FRIDAY, CART, 30],
+        [null, AUTO, 60],
+      ]);
+    });
+
+    it("for Monday, Friday's (newest) and Monday's wait: joins Monday's, Friday's is untouched", async () => {
+      await waiting(MONDAY, 2);
+      at("2027-01-01T08:05:00.000Z");
+      await fridayWaits();
+      await cart(MONDAY);
+      expect((await book()).map(([day, qty]) => [day, qty])).toEqual([
+        [FRIDAY, AUTO],
+        [MONDAY, CART + 2],
+      ]);
+    });
+
+    it("wanted Monday but on Friday's route: a cart for Monday is its own order", async () => {
+      await onRoute(await fridayWaits(MONDAY), FRIDAY);
+      await cart(MONDAY);
+      expect((await book()).map(([, qty]) => qty).sort()).toEqual([CART, AUTO]);
+    });
+
+    it("the answer is lost and Monday is picked instead: the same key adds nothing (guard)", async () => {
+      const id = await fridayWaits();
+      await cart(FRIDAY, `k-${run}-1`);
+      expect(await cart(MONDAY, `k-${run}-1`)).toMatchObject({ id, replayed: true });
+      expect((await book()).map(([day, qty]) => [day, qty])).toEqual([[FRIDAY, AUTO + CART]]);
+    });
+
+    it("credit limit on block, the cart just fits: saved (guard)", async () => {
+      const policies = new PolicyService(prisma);
+      const resolve = async (t: string, key: any) =>
+        key === "credit.limitMode" ? "block" : policies.resolve(t, key);
+      await raw.customer.update({ where: { id: customerId }, data: { creditLimit: "90.00" } });
+      try {
+        await fridayWaits();
+        orders.policies = { resolve };
+        await cart(MONDAY);
+        expect((await book()).reduce((sum, [, qty]) => sum + Number(qty), 0)).toBe(AUTO + CART);
+      } finally {
+        delete orders.policies;
+        await raw.customer.update({ where: { id: customerId }, data: { creditLimit: null } });
+      }
+    });
+  });
+
+  describe("staff's new order", () => {
+    const joined = (day: string) => [[day, AUTO + CART]];
+    const days = async () => (await book()).map(([day, qty]) => [day, qty]);
+
+    it("Merge with Monday typed: the order is for Monday", async () => {
+      await fridayWaits();
+      await staff(MONDAY, "merge");
+      expect(await days()).toEqual(joined(MONDAY));
+    });
+
+    it("writing the day fails once: the same key sets it and adds nothing", async () => {
+      await fridayWaits();
+      const write = jest
+        .spyOn(orders, "applyBuyerMergeHeader")
+        .mockRejectedValueOnce(new Error("connection lost"));
+      await refusal(staff(MONDAY, "merge", `k-${run}-2`));
+      expect(await days()).toEqual(joined(FRIDAY));
+      await staff(MONDAY, "merge", `k-${run}-2`);
+      write.mockRestore();
+      expect(await days()).toEqual(joined(MONDAY));
+    });
+
+    it.each([
+      ["a day gone by", "2026-12-31"],
+      ["a day the calendar can't read", "20270104"],
+    ])("%s typed on a Merge is left out, not refused (guard)", async (_name, day) => {
+      await fridayWaits();
+      await staff(day, "merge");
+      expect(await days()).toEqual(joined(FRIDAY));
+    });
+
+    it("Monday typed: the question offers Monday's order before a newer one, else the newest, with its day", async () => {
+      const monday = await waiting(MONDAY, 2);
+      at("2027-01-01T08:05:00.000Z");
+      const friday = await fridayWaits();
+      const asked = async (day?: string) => (await refusal(staff(day))).activeOrder;
+      const preview = (day?: string) =>
+        as<any>(() => staffDoor.getActiveOrderForCustomer(customerId, undefined, operator, day));
+      const at_ = (id: string, day: string) => ({ id, requestedDeliveryDate: new Date(day) });
+      expect(await asked(MONDAY)).toMatchObject(at_(monday, MONDAY));
+      expect(await preview(MONDAY)).toMatchObject(at_(monday, MONDAY));
+      for (const day of [undefined, "2027-01-06"]) {
+        expect(await asked(day)).toMatchObject(at_(friday, FRIDAY));
+        expect(await preview(day)).toMatchObject(at_(friday, FRIDAY));
+      }
+    });
+
+    it("the order is on Friday's route: Friday typed joins it; Monday typed is its own order, no question", async () => {
+      await onRoute(await fridayWaits(), FRIDAY);
+      await staff(FRIDAY, "merge");
+      expect(await days()).toEqual(joined(FRIDAY));
+      await staff(MONDAY);
+      expect(await days()).toEqual([
+        [FRIDAY, AUTO + CART],
+        [MONDAY, CART],
+      ]);
+    });
   });
 });

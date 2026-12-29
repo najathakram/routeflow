@@ -13,7 +13,12 @@
  */
 import { BadRequestException } from "@nestjs/common";
 import { FulfillPath, ItemStatus, OrderStatus } from "@prisma/client";
-import { calendarDateFromIso } from "../common/calendar-date";
+import {
+  calendarDateFromIso,
+  calendarStampFromInput,
+  tenantTodayDay,
+} from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 import { resolveFulfilPath, type FulfilCaller, type FulfilPathDeps } from "./fulfil-path-resolver";
 import { EDIT_BLOCKING_INVOICE_WHERE } from "../invoices/order-edit-revert-set";
@@ -32,15 +37,29 @@ export function unshipped<T extends { shippedAt?: Date | null }>(orders: T[]): T
   return orders.filter((o) => !o.shippedAt);
 }
 
-/** The later day an order waits for; "" when it can go out now: no day, `today`, or a day gone by. */
-function laterDay(o: { requestedDeliveryDate?: Date | null }, today: string): string {
-  const day = calendarDateFromIso(o.requestedDeliveryDate);
-  return day > today ? day : "";
+type Dated = {
+  requestedDeliveryDate?: Date | null;
+  routeRun?: { scheduledDate: Date } | null;
+};
+
+/**
+ * The day an order goes out (W-3578, owner Q57): its route's day, else the day it is wanted; "" for `today` and for no
+ * day, which go out together. RouteFlow makes two orders one only when this is the same, at every door.
+ */
+function dayOf(o: Dated, today: string): string {
+  const day = calendarDateFromIso(o.routeRun?.scheduledDate ?? o.requestedDeliveryDate);
+  return day === today ? "" : day;
+}
+
+/** The wanted day after a join: the staying order's (the first) own, else the earliest it takes in. Never lost. */
+export function joinedDay(orders: Dated[]): Date | null {
+  const [own, ...taken] = orders.map((o) => o.requestedDeliveryDate);
+  return own ?? taken.filter((d) => !!d).sort((a, b) => +a! - +b!)[0] ?? null;
 }
 
 /**
  * The orders that fold together in one pass.
- * With `today` (the automatic join, W-3576): each later delivery day is a group of its own, like a path.
+ * With `today` (the automatic join, W-3576): each delivery day is a group of its own, like a path.
  *  - With `focusId` (a post-create sweep): exactly the focus order's path group, so the sweep's winner is
  *    always the order the caller just created (or what it folded into), never another path's pair; a
  *    focus that is not a candidate folds nothing.
@@ -56,7 +75,7 @@ export function sameFulfilPathAsWinner<
     requestedDeliveryDate?: Date | null;
   },
 >(orders: T[], focusId?: string, today?: string): T[] {
-  const groupOf = (o: T) => effectiveFulfilPath(o) + (today ? laterDay(o, today) : "");
+  const groupOf = (o: T) => effectiveFulfilPath(o) + (today ? dayOf(o, today) : "");
   const groups = new Map<string, T[]>();
   for (const o of orders) groups.set(groupOf(o), [...(groups.get(groupOf(o)) ?? []), o]);
   if (focusId) {
@@ -106,6 +125,10 @@ export interface MergeSearchOpts {
   /** A merge-target search: exclude orders a merge must not touch (unit-aware lines). */
   forMerge?: boolean;
   mergeAs?: MergeAs;
+  /** The incoming order's day: only an order for that day is a target. None: the newest one, whatever its day. */
+  day?: string;
+  /** With `day`, where a person is asked first: else the newest of another day, never one already on a route. */
+  orOtherDay?: boolean;
 }
 
 /**
@@ -114,7 +137,7 @@ export interface MergeSearchOpts {
  * incoming order's path (see the module doc).
  */
 export async function findActiveOrderImpl(
-  prisma: Pick<PrismaService, "forTenant">,
+  prisma: PrismaService,
   customerId: string,
   opts: MergeSearchOpts = {},
   /** units_v1: the caller's guard fragment (a unit-aware order is never a merge target). */
@@ -139,19 +162,41 @@ export async function findActiveOrderImpl(
   // Orders flagged skipAutoMerge are intentionally kept separate by an operator —
   // do NOT propose them as a merge target. The next operator-initiated create for
   // the same customer should still see no "active" order to merge into.
+  const where = {
+    customerId,
+    status: { in: [OrderStatus.DRAFT, OrderStatus.PENDING] },
+    skipAutoMerge: false,
+    // units_v1: a unit-aware order is never a MERGE target; display reads keep it visible.
+    ...mergeGuard,
+    shippedAt: null, // an already-shipped order is never a merge target (see `unshipped`)
+    // SA-1144 Decision 6: a paid, part-paid or written-off order (or one holding a live payment) is never a merge target:
+    // the edit refuses it, so the new order is created on its own, never refused at placement.
+    ...(opts.forMerge ? { invoices: { none: EDIT_BLOCKING_INVOICE_WHERE } } : {}),
+    ...mergeCandidateWhere(fulfillPath),
+  };
+  const orderBy = { createdAt: "desc" as const };
+  const wanted = opts.day ? calendarStampFromInput(opts.day) : null;
+  let id: string | undefined;
+  if (wanted) {
+    const today = tenantTodayDay(await tenantTimeZone(prisma, { tenantId: fulfilDeps.tenantId }));
+    const waiting = await prisma.forTenant().order.findMany({
+      where,
+      select: {
+        id: true,
+        requestedDeliveryDate: true,
+        routeRun: { select: { scheduledDate: true } },
+      },
+      orderBy,
+    });
+    const day = dayOf({ requestedDeliveryDate: wanted }, today);
+    id = (
+      waiting.find((o) => dayOf(o, today) === day) ??
+      (opts.orOtherDay ? waiting.find((o) => !o.routeRun) : undefined)
+    )?.id;
+    if (!id) return null;
+  }
   return prisma.forTenant().order.findFirst({
-    where: {
-      customerId,
-      status: { in: [OrderStatus.DRAFT, OrderStatus.PENDING] },
-      skipAutoMerge: false,
-      // units_v1: a unit-aware order is never a MERGE target; display reads keep it visible.
-      ...mergeGuard,
-      shippedAt: null, // an already-shipped order is never a merge target (see `unshipped`)
-      // SA-1144 Decision 6: a paid, part-paid or written-off order (or one holding a live payment) is never a merge target:
-      // the edit refuses it, so the new order is created on its own, never refused at placement.
-      ...(opts.forMerge ? { invoices: { none: EDIT_BLOCKING_INVOICE_WHERE } } : {}),
-      ...mergeCandidateWhere(fulfillPath),
-    },
+    where: { ...where, ...(id ? { id } : {}) },
     include: {
       lineItems: {
         where: { status: { not: ItemStatus.CANCELLED } },
@@ -159,7 +204,7 @@ export async function findActiveOrderImpl(
       },
       customer: { select: { id: true, businessName: true } },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy,
   });
 }
 

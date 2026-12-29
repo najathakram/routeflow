@@ -601,18 +601,26 @@ export class BuyerController {
   async getActiveOrder(
     @CurrentBuyerCustomer() ctx: any,
     @Query("fulfillPath") fulfillPath?: string,
+    @Query("requestedDeliveryDate") day?: string,
   ) {
-    // `fulfillPath` scopes the read to the order a cart on that path would fold into (the SAME
+    // `fulfillPath` and the cart's day scope the read to the order that cart would fold into (the SAME
     // search create runs), so the cart banner matches the server. Absent or unknown = today's read.
     const path = (Object.values(FulfillPath) as string[]).includes(fulfillPath ?? "")
       ? (fulfillPath as FulfillPath)
       : null;
-    const order = path
-      ? await this.ordersService.findActiveOrder(ctx.customerId, {
-          forMerge: true,
-          mergeAs: { audience: "buyer", role: UserRole.CUSTOMER, deniedGroups: [], explicit: path },
-        })
-      : await this.ordersService.findActiveOrder(ctx.customerId);
+    const order =
+      path || day
+        ? await this.ordersService.findActiveOrder(ctx.customerId, {
+            forMerge: true,
+            mergeAs: {
+              audience: "buyer",
+              role: UserRole.CUSTOMER,
+              deniedGroups: [],
+              explicit: path,
+            },
+            day,
+          })
+        : await this.ordersService.findActiveOrder(ctx.customerId);
     return toCustomerOrder(order);
   }
 
@@ -704,17 +712,18 @@ export class BuyerController {
           { family: "order-merge", key: ctx.customerId, mode: "wait", waitMs: 10_000 },
           async () => {
             // A buyer cart folds only into an order on the SAME fulfil path (merge-candidates.ts).
-            const activeOrder = await this.ordersService.findActiveOrder(ctx.customerId, {
+            const search = {
               forMerge: true,
               // The cart folds only into an order on the path it asked for (the SAME resolver as create).
               mergeAs: {
-                audience: "buyer",
+                audience: "buyer" as const,
                 role: UserRole.CUSTOMER,
                 deniedGroups: [],
                 ...(dto.fulfillPath ? { explicit: dto.fulfillPath } : {}),
               },
-            });
-            if (!activeOrder) return null;
+            };
+            const waiting = await this.ordersService.findActiveOrder(ctx.customerId, search);
+            if (!waiting) return null;
             // B1094: the fold writes ABSOLUTE totals, so a retry that serialized behind the submit that
             // already folded this cart must replay it, not fold it in a second time (2 + 3 + 3 = 8).
             if (idempotencyKey) {
@@ -737,6 +746,13 @@ export class BuyerController {
                 return { orderId: replayed.orderId, replayed: true };
               }
             }
+            // W-3578 (owner Q57): a cart with a day joins that day's order only, else it becomes its own. Asked after the
+            // replay, so a retry of a lost answer still replays when another day was picked in between.
+            const day = dto.requestedDeliveryDate;
+            const activeOrder = day
+              ? await this.ordersService.findActiveOrder(ctx.customerId, { ...search, day })
+              : waiting;
+            if (!activeOrder) return null;
             // W-762 / SA-918: never fold into an order that carries an order discount (SA-780 decides the
             // allocation): the cart becomes its own order. After the replay branch, so a landed fold still replays.
             if (mergeBlockedByDiscount([activeOrder])) {

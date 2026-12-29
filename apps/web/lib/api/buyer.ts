@@ -400,15 +400,20 @@ export function useBuyerCartQuote(
 }
 
 /**
- * `fulfillPath` scopes the read to the order a cart on that path would fold into (the server's own
- * merge search); omitted = the buyer's most recent active order, as before.
+ * `fulfillPath` and `day` scope the read to the order a cart on that path for that day would fold into (the server's
+ * own merge search); omitted = the buyer's most recent active order, as before.
  */
-export function useBuyerActiveOrder(fulfillPath?: string) {
+export function useBuyerActiveOrder(fulfillPath?: string, day?: string) {
+  const params = {
+    ...(fulfillPath && { fulfillPath }),
+    ...(day && { requestedDeliveryDate: day }),
+  };
+  const scope = Object.values(params);
   return useQuery<BuyerOrder | null>({
-    queryKey: fulfillPath ? ["buyer", "activeOrder", fulfillPath] : ["buyer", "activeOrder"],
+    queryKey: ["buyer", "activeOrder", ...scope],
     queryFn: () =>
       buyerApiClient
-        .get("/buyer/orders/active", fulfillPath ? { params: { fulfillPath } } : undefined)
+        .get("/buyer/orders/active", scope.length ? { params } : undefined)
         .then((r) => r.data),
   });
 }

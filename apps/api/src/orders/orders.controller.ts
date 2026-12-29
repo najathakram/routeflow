@@ -67,6 +67,8 @@ import {
 } from "./merge-contention";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "./merge-discount-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { calendarStampFromInput, tenantTodayDay } from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { BatchShipDto, PackingSlipsDto } from "./dto/batch-ship.dto";
 import { OrderBatchShipService } from "./order-batch-ship";
 import { PackingSlipService } from "./packing-slip.service";
@@ -197,10 +199,10 @@ export class OrdersController {
           await posModeDeniedGroups(this.ordersService.prisma, user, dto.fulfillPath),
         ),
       };
-      const activeOrder = await this.ordersService.findActiveOrder(dto.customerId, {
-        forMerge: true,
-        mergeAs,
-      });
+      // W-3578: that day's order first; another day's is offered too, and the question names both days.
+      const day = dto.requestedDeliveryDate;
+      const search = { forMerge: true, mergeAs, day, orOtherDay: true };
+      const activeOrder = await this.ordersService.findActiveOrder(dto.customerId, search);
       if (activeOrder && mergeBlockedByDiscount([activeOrder, dto])) {
         separateForDiscount = true;
         logDiscountedSkip("orders.create", dto.customerId);
@@ -217,6 +219,7 @@ export class OrdersController {
               itemCount: activeOrder.lineItems.length,
               total: Number(activeOrder.total),
               createdAt: activeOrder.createdAt,
+              requestedDeliveryDate: activeOrder.requestedDeliveryDate,
             },
           });
         }
@@ -248,6 +251,15 @@ export class OrdersController {
                 inlineReturn: dto.inlineReturn,
               })
             : undefined;
+          // W-3578 (owner Q57): on a Merge the typed day counts. One gone by or unreadable is left out, as before: no new refusal.
+          const setTypedDay = async (orderId: string) => {
+            const typed = day && calendarStampFromInput(day)?.toISOString();
+            if (!typed) return;
+            const today = tenantTodayDay(await tenantTimeZone(this.ordersService.prisma));
+            if (typed.slice(0, 10) < today) return;
+            const header = { requestedDeliveryDate: typed };
+            await this.ordersService.applyBuyerMergeHeader(orderId, header, user);
+          };
           let merged:
             | { kind: "merged"; orderId: string; replayed: boolean }
             | { kind: "stale" }
@@ -263,10 +275,7 @@ export class OrdersController {
               // sweep/force paths (no client attached) take the service's 20s wait.
               { family: "order-merge", key: dto.customerId, mode: "wait", waitMs: 10_000 },
               async () => {
-                const current = await this.ordersService.findActiveOrder(dto.customerId!, {
-                  forMerge: true,
-                  mergeAs,
-                });
+                const current = await this.ordersService.findActiveOrder(dto.customerId!, search);
                 // The in-lock re-read is AUTHORITATIVE. A null here means the pre-lock snapshot
                 // is stale — the request that held this lock before us merged that order away or
                 // deleted it — so there is nothing to fold into. Folding into `activeOrder`
@@ -320,6 +329,7 @@ export class OrdersController {
                       dto.customerId!,
                       replayed.verified ? dto.appliedCreditNotes : undefined,
                     );
+                    if (replayed.verified) await setTypedDay(replayedOrderId); // the first press may have stopped before it
                     return { kind: "merged" as const, orderId: replayedOrderId, replayed: true };
                   }
                 }
@@ -397,6 +407,7 @@ export class OrdersController {
                     ? { idempotency: { key: idempotencyKey, responseHash: requestHash! } }
                     : {}),
                 });
+                await setTypedDay(current.id);
                 // Recorded only after the fold actually landed: a merge that threw
                 // is retryable, and a retry must re-run rather than replay a write
                 // that never happened.
@@ -659,6 +670,8 @@ export class OrdersController {
     // (merge-candidates.ts); omitted = the customer's own path.
     @Query("fulfillPath") fulfillPath: string | undefined,
     @CurrentUser() user: JwtPayload,
+    // W-3578: the typed delivery day, so the question names the order create would pick.
+    @Query("requestedDeliveryDate") day?: string,
   ) {
     if (!customerId) return null;
     // Staff may ask for PICKUP (POS mode): the preview searches for the same target create would.
@@ -672,6 +685,8 @@ export class OrdersController {
         explicit,
         ...fulfilCaller(user, await posModeDeniedGroups(this.ordersService.prisma, user, explicit)),
       },
+      day,
+      orOtherDay: true,
     });
     if (!order) return null;
     return {
@@ -681,6 +696,7 @@ export class OrdersController {
       itemCount: order.lineItems.length,
       total: Number(order.total),
       createdAt: order.createdAt,
+      requestedDeliveryDate: order.requestedDeliveryDate,
     };
   }
 

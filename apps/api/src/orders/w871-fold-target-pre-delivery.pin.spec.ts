@@ -48,7 +48,8 @@ describe("W-871 pin: the merge folds only target pre-delivery orders", () => {
     [
       "buyer/buyer.controller.ts",
       "activeOrder",
-      /const activeOrder = await this\.ordersService\.findActiveOrder\(/,
+      // W-3578: that day's order, or without a day the one the first search found; both from findActiveOrder
+      /const waiting = await this\.ordersService\.findActiveOrder\([\s\S]*const activeOrder = day\s*\? await this\.ordersService\.findActiveOrder\([^;]*\)\s*: waiting;/,
     ],
   ])("%s folds into the findActiveOrder target (%s)", (file, name, decl) => {
     const text = fs.readFileSync(path.join(SRC, file), "utf8");
