@@ -111,6 +111,8 @@ export interface InvoiceDraftSnapshot {
   /** The Terms & Conditions long text. */
   termsText: string;
   notes: string;
+  /** W-3530: the staff's private note; saved on the invoice's page, never part of the create. */
+  staffNote?: string;
   deliveredNow: boolean;
   deliveredOn: string;
   depositOpen: boolean;
@@ -263,8 +265,10 @@ export function sanitizeSnapshot(raw: unknown): InvoiceDraftSnapshot | null {
   }
   const percent = raw.depositPercent === null ? null : (num(raw.depositPercent) ?? null);
   const submitKey = str(raw.submitKey, 100);
+  const staffNote = str(raw.staffNote);
   return {
     ...(submitKey ? { submitKey } : {}),
+    ...(staffNote ? { staffNote } : {}),
     ...(raw.depositCleared === true ? { depositCleared: true } : {}),
     ...(raw.notesCleared === true ? { notesCleared: true } : {}),
     ...(raw.termsCleared === true ? { termsCleared: true } : {}),
@@ -300,6 +304,7 @@ export function isPristineSnapshot(s: InvoiceDraftSnapshot): boolean {
     !s.lines.some(lineFilled) &&
     s.reference.trim() === "" &&
     s.subject.trim() === "" &&
+    !s.staffNote?.trim() &&
     s.adjustment === 0 &&
     !(s.depositOpen && s.depositPercent)
   );

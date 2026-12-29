@@ -152,6 +152,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
+import { InvoiceNotes } from "./_components/InvoiceNotes";
 import { useAuth } from "@/lib/auth-context";
 import { ReviewFlagNotice } from "@/components/ReviewFlagNotice";
 import { HandOverStamp } from "@/components/HandOverStamp";
@@ -2045,13 +2046,7 @@ export default function InvoiceDetailPage() {
               />
             </div>
 
-            {/* Notes */}
-            {invoice.notes && (
-              <div className="mt-6 border-t border-surface-border pt-4">
-                <p className="eyebrow-label mb-1.5">Notes</p>
-                <p className="text-sm text-navy/70 whitespace-pre-line">{invoice.notes}</p>
-              </div>
-            )}
+            <InvoiceNotes invoice={invoice} staff={isStaff} />
           </div>
 
           {/* Adjust prices Panel */}

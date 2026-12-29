@@ -11,6 +11,7 @@ export const INVOICE_COLUMNS: readonly ListKitColumn[] = [
   { id: "number", label: "Invoice #", hideable: false },
   { id: "source", label: "From order or manual", hideable: true },
   { id: "customer", label: "Customer", hideable: false },
+  { id: "note", label: "Note", hideable: true },
   { id: "status", label: "Status", hideable: true },
   { id: "toCollect", label: "To collect", hideable: true },
   { id: "dueDate", label: "Due Date", hideable: true },

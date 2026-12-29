@@ -8,6 +8,7 @@ import { isDraftChanged } from "@/lib/invoice-stale";
 import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { keptDraftToast } from "@/lib/kept-draft-invoice";
 import { apiClient } from "@/lib/api-client";
+import { holdInvoiceNote } from "@/lib/held-invoice-note";
 
 /** W-3358: marks the invoice as sent; the server waits for no mail here, so a minute without an answer is a lost one. */
 export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
@@ -48,20 +49,28 @@ export const StartOver = React.createContext<() => void>(() => undefined);
  * The page's router. From the press that opens an invoice until it is on screen `opening` is true, and the form is done:
  * its lines are saved and its key is a new one, so another press would make a second invoice. New Invoice pressed
  * meanwhile cancels the opening without leaving this page, whichever door it came from: then the form starts over.
+ * W-3530: it holds the private note, so every door to an invoice hands it to that invoice's page, which saves it.
  */
 export function useOpeningRouter() {
   const router = useRouter();
   const startOver = React.useContext(StartOver);
   const [opening, setOpening] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  // A save's answer holds an older render: it must hand over what is typed by then.
+  const typed = React.useRef(note);
+  typed.current = note;
   const [moving, move] = React.useTransition();
   React.useEffect(() => {
     if (opening && !moving) startOver(); // an invoice that opened took this page away before
   }, [opening, moving, startOver]);
   const push = (to: string) => {
-    if (to.startsWith("/invoices/")) setOpening(true);
+    if (to.startsWith("/invoices/")) {
+      setOpening(true);
+      holdInvoiceNote(to.slice("/invoices/".length), typed.current);
+    }
     move(() => router.push(to));
   };
-  return { ...router, push, opening };
+  return { ...router, push, opening, note, setNote };
 }
 
 export function useInvoiceCreateAnswer(

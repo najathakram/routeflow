@@ -76,6 +76,7 @@ import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
+import { dropInvoiceNote } from "@/lib/held-invoice-note";
 import { auditHistoryKey } from "./audit";
 
 /**
@@ -297,6 +298,8 @@ export interface Invoice extends Pick<
   total: number;
   notes?: string;
   internalNotes?: string;
+  /** W-3530: the staff's private note; staff reads only (absent for a customer or driver). */
+  staffNote?: string | null;
   referenceNumber?: string;
   subject?: string;
   terms?: string;
@@ -701,6 +704,25 @@ export function useUpdateInvoiceShipment() {
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["invoices", id] });
+    },
+  });
+}
+
+/** W-3530: the private note, on an invoice of any status. It moves no figure; `expected` is the note this person saw. */
+export function useSaveInvoiceNote() {
+  const qc = useQueryClient();
+  return useMutation<
+    { id: string; staffNote: string | null },
+    Error,
+    { id: string; note: string; expected: string | null }
+  >({
+    meta: { localErrorToast: true }, // the note's own box words every refusal
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.patch(`/invoices/${id}/note`, dto).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      dropInvoiceNote(id);
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", id) });
     },
   });
 }

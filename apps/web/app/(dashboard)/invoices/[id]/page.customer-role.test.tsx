@@ -102,6 +102,17 @@ describe("REG-B1 invoice page by role", () => {
     expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/Overdue · balance/);
   });
 
+  it.each([
+    ["CUSTOMER", 0],
+    ["OPERATOR", 1],
+  ] as const)("W-3530 a %s sees %i private note box", (role, boxes) => {
+    seedSession(role);
+    mockInvoice = invoice({ staffNote: "ACME-SECRET-NOTE" });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.queryAllByRole("textbox", { name: "Private note" })).toHaveLength(boxes);
+    expect(screen.queryAllByDisplayValue("ACME-SECRET-NOTE")).toHaveLength(boxes);
+  });
+
   // W-1578 GAP B: the customer's due line reads the server's isOverdue, not only the stored OVERDUE word.
   it("W-1578 a CUSTOMER's SENT invoice the server calls overdue reads the Overdue due line", () => {
     seedSession("CUSTOMER");

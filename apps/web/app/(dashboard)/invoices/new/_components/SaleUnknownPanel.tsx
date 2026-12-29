@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button, Modal } from "@routeflow/ui/web";
+import { holdInvoiceNote } from "@/lib/held-invoice-note";
 import {
   SALE_RECOVERY_COPY as COPY,
   saleRecovery,
@@ -19,11 +20,14 @@ import {
 export function SaleUnknownPanel({
   unknown,
   busy,
+  note,
   onTryAgain,
   onStartNew,
 }: {
   unknown: UnknownSale;
   busy: boolean;
+  /** W-3530: the private note typed on the form; the opened invoice saves it. */
+  note: string;
   onTryAgain: () => void;
   onStartNew: () => void;
 }) {
@@ -54,6 +58,7 @@ export function SaleUnknownPanel({
         {recovery.kind === "invoice" ? (
           <Link
             href={`/invoices/${recovery.id}`}
+            onClick={() => holdInvoiceNote(recovery.id, note)}
             className="inline-flex min-h-[44px] items-center text-brand-700 underline"
           >
             {COPY.openInvoice}
