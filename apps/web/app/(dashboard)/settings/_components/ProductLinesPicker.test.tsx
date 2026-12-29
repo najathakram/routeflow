@@ -37,11 +37,19 @@ let mockReadFails = false;
 let mockHold: Promise<void> | undefined;
 const mockPatch = jest.fn();
 const mockGet = jest.fn();
-const mockToast = jest.fn();
+/** As the real one: a message has an id, and its Undo works until it is closed. */
+const mockToast = jest.fn((_message: { title: string; action?: { onClick: () => void } }) =>
+  String(mockToast.mock.calls.length),
+);
+const mockDismiss = jest.fn();
+const openUndos = () =>
+  mockToast.mock.calls.flatMap(([{ action }], i) =>
+    action && !mockDismiss.mock.calls.some(([id]) => id === String(i + 1)) ? [action] : [],
+  );
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: mockToast }),
+  useToast: () => ({ toast: mockToast, dismiss: mockDismiss }),
 }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -72,7 +80,7 @@ beforeEach(() => {
   mockProducts = [...KITS, ...SCENTS, product("Acme Tray")];
   mockSaveFails = mockReadFails = false;
   mockHold = mockError = undefined;
-  [mockPatch, mockGet, mockToast].forEach((m) => m.mockClear());
+  [mockPatch, mockGet, mockToast, mockDismiss].forEach((m) => m.mockClear());
 });
 
 const box = (name: string | RegExp) => screen.getByRole("checkbox", { name });
@@ -239,7 +247,8 @@ describe("ProductLinesPicker (W-2719)", () => {
       flavors.map((f) => product(`Nimbus 5000 ${kind} ${f}`)),
     );
     await find();
-    const why = "Check the line's name: a word like reduced or free may be missing.";
+    const why =
+      "Check the line's name: a word like reduced or free may be missing. You can rename a line after you add it.";
     for (const title of ["ZERO NICOTINE", "NICOTINE", "JAR"])
       expect(
         await screen.findByRole("checkbox", { name: `Nimbus 5000 ${title} 3 products. ${why}` }),
@@ -315,6 +324,7 @@ describe("ProductLinesPicker (W-2719)", () => {
       expect(field).toHaveFocus();
       await rename("Nimbus Old", "");
       await rename("Nimbus Old", "  ");
+      expect(field).toHaveAccessibleDescription("Type a name, not only spaces.");
       expect(mockPatch).not.toHaveBeenCalled();
       await rename("Nimbus Old", "NIMBUS old");
       expect(await screen.findByRole("checkbox", { name: "NIMBUS old 3 products" })).toBeChecked();
@@ -372,7 +382,20 @@ describe("ProductLinesPicker (W-2719)", () => {
     const REDUCED = nimbus(" Reduced Nicotine", "Mint", "Lime", "Kiwi");
     const PLUM = nimbus(" Reduced Nicotine", "Plum");
     const SENTENCE = "These lines have the same name and become one total: ";
-    const sentence = () => screen.queryByText(new RegExp(`^${SENTENCE}`))?.textContent;
+    /** It stands above the lines and below them: this is the one below. */
+    const sentence = () => screen.queryAllByText(new RegExp(`^${SENTENCE}`)).at(-1)?.textContent;
+    /** An invoice with `qty` pcs of each. */
+    const totals = (qty = 1, products = [...NORMAL, ...REDUCED]) =>
+      summarizeByProduct(
+        products.map(({ name }) => ({
+          qty,
+          unit: "each",
+          unitsPerBox: 1,
+          product: product(name, "2.00", 1),
+        })),
+        (l) => l.product,
+        mockLines,
+      ).map((row) => `${row.name}: ${row.headline}`);
     const field = (name: string) => screen.getByRole("textbox", { name: `Name for ${name}` });
 
     it.each(["", "nimbus 5000", "Nimbus  5000"])(
@@ -390,6 +413,105 @@ describe("ProductLinesPicker (W-2719)", () => {
         expect(sentence()).toBeUndefined();
       },
     );
+
+    it("the upper Add has the sentence beside it, before the press", async () => {
+      mockLines = [saved("Nimbus 5000", ...names(REDUCED))];
+      mockProducts = [...NORMAL, ...REDUCED];
+      await find();
+      await tickAll();
+      const said = screen.getAllByText(`${SENTENCE}Nimbus 5000.`)[0];
+      const [line] = screen.getAllByRole("checkbox", { name: /^Nimbus 5000 3 products/ });
+      expect(said.compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(said.previousElementSibling).toBe(
+        screen.getAllByRole("button", { name: "Add 1 product line" })[0],
+      );
+      expect(said).not.toHaveAttribute("aria-live"); // the one below is read out: once is enough
+    });
+
+    it.each(["rename", "take off"])(
+      "%s, then a newer change: its Undo is closed",
+      async (first) => {
+        mockLines = [
+          saved("Nimbus 5000", ...names(NORMAL)),
+          saved("Nimbus 5000 NICOTINE", ...names(REDUCED)),
+        ];
+        start();
+        await openAdded("2 product lines added");
+        if (first === "rename") await rename("Nimbus 5000", "Nimbus Regular");
+        else await userEvent.click(box("Nimbus 5000 3 products"));
+        await waitFor(() => expect(openUndos()).toHaveLength(1));
+        await rename("Nimbus 5000 NICOTINE", "Nimbus 5000");
+        await screen.findByRole("checkbox", { name: "Nimbus 5000 3 products" });
+        act(() => openUndos()[0].onClick()); // the oldest one a person can still press
+        await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(3));
+        expect(totals()).not.toContain("Nimbus 5000: 6 pcs");
+        expect(totals()).toContain("Nimbus 5000 NICOTINE: 3 pcs");
+      },
+    );
+
+    describe("somebody else saved a line of that name meanwhile", () => {
+      const MET = "Nimbus 5000 was already there: one total now";
+      const theirs = saved("Nimbus 5000", ...names(REDUCED.slice(0, 2)));
+      /** 6 pcs of mine and 4 of theirs. */
+      const sums = () => totals(2, [...NORMAL, ...REDUCED.slice(0, 2)]);
+      const lastToast = () => mockToast.mock.lastCall![0];
+
+      it("Add says so, and its Undo takes off only what this line got", async () => {
+        mockProducts = [...NORMAL, ...KITS];
+        await find();
+        await userEvent.click(await screen.findByRole("checkbox", { name: /^Nimbus 5000/ }));
+        await userEvent.click(box(/^Acme Kit/));
+        mockLines = [theirs];
+        await userEvent.click(button("Add 2 product lines"));
+        await waitFor(() => expect(mockToast).toHaveBeenCalled());
+        expect(sums()).toEqual(["Nimbus 5000: 10 pcs"]);
+        expect(lastToast().title).toBe(MET);
+        act(() => lastToast().action!.onClick());
+        await waitFor(() => expect(mockLines).toEqual([theirs, saved(KIT, ...names(KITS))]));
+      });
+
+      it("Rename says so, and its Undo gives the old line back whole", async () => {
+        const mine = saved("Nimbus Old", ...names(NORMAL));
+        mockLines = [mine];
+        start();
+        await openAdded("1 product line added");
+        await userEvent.click(screen.getByText("Rename"));
+        await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2)); // opening it reads the lines
+        mockLines = [mine, theirs];
+        await rename("Nimbus Old", "Nimbus 5000");
+        await waitFor(() => expect(mockToast).toHaveBeenCalled());
+        expect(sums()).toEqual(["Nimbus 5000: 10 pcs"]);
+        expect(lastToast().title).toBe(MET);
+        act(() => lastToast().action!.onClick());
+        await waitFor(() => expect(mockLines).toEqual([theirs, mine]));
+      });
+
+      it("an Undo that meets such a line says so too, and can be taken back", async () => {
+        mockLines = [saved("Nimbus 5000", ...names(NORMAL))];
+        start();
+        await openAdded("1 product line added");
+        await rename("Nimbus 5000", "Nimbus Regular");
+        await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+        mockLines = [...mockLines, theirs];
+        act(() => lastToast().action!.onClick());
+        await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(2));
+        expect(lastToast().title).toBe(MET);
+        act(() => lastToast().action!.onClick());
+        await waitFor(() => expect(sums()).toHaveLength(2));
+        expect(sums()).toContain("Nimbus Regular: 6 pcs");
+        expect(sums()).toContain("Nimbus 5000: 4 pcs");
+      });
+
+      it("a name whose products all stayed in another line joined nothing", async () => {
+        mockProducts = NORMAL;
+        await find();
+        await tickAll();
+        mockLines = [theirs, saved("My name", ...names(NORMAL))];
+        await userEvent.click(button("Add 1 product line"));
+        await waitFor(() => expect(mockToast).toHaveBeenCalled());
+        expect(lastToast()).toEqual({ variant: "success", title: "Product lines saved" });
+      });
+    });
 
     it("a saved line of that name: one press is one row, and its new product stays its own", async () => {
       mockLines = [saved("Nimbus 5000", ...names(REDUCED))];
@@ -476,7 +598,7 @@ describe("ProductLinesPicker (W-2719)", () => {
         await b.findByText("1 product line added");
         expect(b.queryByRole("checkbox", { name: /NICOTINE/ })).toBeNull();
         await b.press("Tick all");
-        expect(b.getByText(`${SENTENCE}Nimbus 5000.`)).toBeVisible();
+        expect(b.getAllByText(`${SENTENCE}Nimbus 5000.`)).toHaveLength(2);
       });
     });
 

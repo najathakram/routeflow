@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
-import type { ProductTotalsPlace } from "@routeflow/pricing";
+import { lineNameKey, type ProductLine, type ProductTotalsPlace } from "@routeflow/pricing";
 import {
   useInvoiceSettings,
   useUpdateInvoiceSettings,
@@ -26,13 +26,25 @@ const PRINTED: ReadonlyArray<[ProductTotalsPlace, string]> = [
   ["receipt", "Counter receipt"],
 ];
 
+/** The sent lines that met products the card didn't show there: somebody saved the name meanwhile (W-2719). */
+const metLines = (sent: ProductLine[] = [], shown: ProductLine[] = [], saved: ProductLine[] = []) =>
+  sent.flatMap(({ name, products }) => {
+    const inLine = (lines: ProductLine[]) =>
+      lines.find((l) => lineNameKey(l.name) === lineNameKey(name))?.products ?? [];
+    const now = new Set(inLine(saved).map(lineNameKey));
+    const mine = products.filter((p) => now.has(lineNameKey(p)));
+    [...products, ...inLine(shown)].forEach((p) => now.delete(lineNameKey(p)));
+    return mine.length && now.size ? [{ name, products: mine }] : [];
+  });
+
 /**
  * W-2719: where "Total by product" shows (Settings > Invoicing). Saved on tick through
  * PATCH /settings/invoice, which takes the change from Finance. A tick sends its own place only, so two
  * people never undo each other (W-2799).
  */
 export function ProductTotalsCard() {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
+  const lastLines = React.useRef("");
   const settings = useInvoiceSettings();
   const update = useUpdateInvoiceSettings({ localErrorToast: outcomeUnknown });
   const saving = update.isPending ? update.variables : undefined;
@@ -44,18 +56,28 @@ export function ProductTotalsCard() {
     change: InvoiceSettingsUpdate,
     what = "Total by product",
     done?: () => void,
-    undo?: { title: string; change: InvoiceSettingsUpdate },
+    undo?: { title?: string; change: InvoiceSettingsUpdate },
   ) => {
     if (update.isPending) return;
     update.mutate(change, {
-      onSuccess: () => {
+      onSuccess: ({ productLines }) => {
         done?.();
-        toast({
+        const met = metLines(change.productLinesOn, settings.data?.productLines, productLines);
+        const title = met.length
+          ? `${met.map((l) => l.name).join(", ")} ${met.length > 1 ? "were already there: one total each" : "was already there: one total"} now`
+          : undo?.title;
+        const back = undo?.change ?? { productLinesOff: met.flatMap((l) => l.products) };
+        const id = toast({
           variant: "success",
-          title: undo?.title ?? `${what} saved`,
-          duration: undo && LONG_TOAST_MS,
-          action: undo && { label: "Undo", onClick: () => save(undo.change, what) },
+          title: title ?? `${what} saved`,
+          duration: title ? LONG_TOAST_MS : undefined,
+          action: title
+            ? { label: "Undo", onClick: () => save(back, what, undefined, { change }) }
+            : undefined,
         });
+        if (what !== "Product lines") return;
+        dismiss(lastLines.current); // its Undo could join what this change took apart
+        lastLines.current = id;
       },
       onError: (err) =>
         ownedErrorToast(toast, err, () => ({

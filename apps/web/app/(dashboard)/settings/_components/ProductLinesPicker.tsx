@@ -26,7 +26,9 @@ const WHY: Record<ProductLineDoubt["why"], string> = {
   two: "Only two products",
 };
 const reasonOf = ({ why, odd }: ProductLineDoubt): string =>
-  WHY[why] + (odd.length ? `: ${odd.join(", ")}` : "");
+  WHY[why] +
+  (odd.length ? `: ${odd.join(", ")}` : "") +
+  (why === "turn" ? ". You can rename a line after you add it" : "");
 
 /** What a line holds, always in view: an unknown word may be a size, and only the reader can tell (W-2719). */
 const Names = ({ of }: { of: string[] }) => (
@@ -73,7 +75,7 @@ export function ProductLinesPicker({
   const pressed = React.useRef<number>(undefined);
   /** What the last press added. */
   const [tapped, setTapped] = React.useState<ProductLine[]>([]);
-  const [refused, setRefused] = React.useState(""); // the line whose new name is taken
+  const [refused, setRefused] = React.useState<Record<string, string>>({}); // why, by line
   const products = catalog.data?.data;
   const found = React.useMemo(
     () => findProductLines<FamilyProduct>(products ?? [], picked),
@@ -110,6 +112,12 @@ export function ProductLinesPicker({
       !chosen.length && all.some((p) => lineOf.has(p) && lineOf.get(p) !== lineNameKey(name)),
   );
 
+  const notice =
+    (joined.length > 0 &&
+      `These lines have the same name and become one total: ${joined.map((l) => l.name).join(", ")}.`) ||
+    (stayed.length > 0 &&
+      `Already saved in another line, so they stay there: products of ${stayed.map((l) => l.name).join(", ")}.`);
+
   const change = (names: InvoiceSettingsUpdate, row = -1, done?: () => void, undo?: Undo) => {
     pressed.current = row;
     save(names, "Product lines", done, undo);
@@ -120,7 +128,8 @@ export function ProductLinesPicker({
     const { name: from, products } = picked[row];
     const to = String(new FormData(e.currentTarget).get("to")).trim();
     const isTaken = lineNameKey(to) !== lineNameKey(from) && saved.has(lineNameKey(to));
-    setRefused(isTaken ? from : "");
+    const why = isTaken ? "Another line has this name." : "Type a name, not only spaces.";
+    setRefused(isTaken || !to ? { [from]: why } : {});
     if (saving || !to || isTaken) return;
     const as = (name: string) => ({
       productLinesOn: [{ name, products }],
@@ -225,6 +234,7 @@ export function ProductLinesPicker({
             {isAllOn ? "Untick all" : "Tick all"}
           </Button>
           {addButton()}
+          {notice && <p className="w-full break-words text-sm text-navy">{notice}</p>}
           <p id="tick-all-note" className="min-w-0 flex-1 basis-60 text-xs text-navy/70">
             Read the names under each line first: each ticked line becomes one total. Lines under
             Check these first are ticked by hand.
@@ -239,10 +249,7 @@ export function ProductLinesPicker({
       )}
       {plain.map(offer)}
       <p aria-live="polite" className="mt-3 break-words text-sm text-navy empty:mt-0">
-        {joined.length > 0 &&
-          `These lines have the same name and become one total: ${joined.map((l) => l.name).join(", ")}.`}
-        {stayed.length > 0 &&
-          `Already saved in another line, so they stay there: products of ${stayed.map((l) => l.name).join(", ")}.`}
+        {notice}
       </p>
       {lines.length > 0 && addButton("mt-3")}
       {undoable.length > 0 && (
@@ -290,7 +297,7 @@ export function ProductLinesPicker({
                     required
                     maxLength={200}
                     readOnly={!!saving}
-                    error={refused === name ? "Another line has this name." : undefined}
+                    error={refused[name]}
                   />
                   <Button type="submit" size="sm" aria-disabled={!!saving}>
                     Save name
