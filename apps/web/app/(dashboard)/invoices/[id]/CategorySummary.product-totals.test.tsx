@@ -41,22 +41,6 @@ describe("Total by product on a sent invoice", () => {
     expect(block.className).toContain("print:hidden");
   });
 
-  it("two flavors with no parent are one row, by the name before the dash", async () => {
-    const mint = line("ACME POD 30K 5-CT - MINT", null, 10);
-    const mango = line("ACME POD 30K 5-CT - MANGO", null, 15);
-    [mint, mango].forEach((l) => (l.product.name = l.id));
-    const { unmount } = render(<CategorySummary invoice={{ items: [mint, mango] }} />);
-    const block = await screen.findByRole("region", { name: "Total by product" });
-    expect(within(block).getAllByRole("listitem")).toHaveLength(1);
-    expect(block).toHaveTextContent("ACME POD 30K 5-CT25 pcs");
-    unmount();
-    // a product that was not read is unknown, never one of the "Other lines"
-    const unread = { ...line("x", null, 1), product: null };
-    const { container } = render(<CategorySummary invoice={{ items: [mint, mango, unread] }} />);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(container.textContent).toBe("");
-  });
-
   it("a row with no total says why under the list; a Qty row needs no reason", async () => {
     const WHY =
       "Where a product shows lines, its quantities can't be added up safely. Count them from the lines above.";

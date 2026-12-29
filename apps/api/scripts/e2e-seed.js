@@ -331,13 +331,6 @@ const FIXTURE_PRODUCTS = [
     pricePerUnit: cents(BOX_PRICE_CENTS),
     unitsPerBox: 12,
   },
-  // W-2719: two flavors with no parent, for "Total by product" by name
-  ...["Mint", "Mango"].map((flavor) => ({
-    sku: `E2E-FIX-NAMED-${flavor.toUpperCase()}`,
-    name: `Acme Pod 30K 5-CT - ${flavor}`,
-    unit: "each",
-    pricePerUnit: cents(1000),
-  })),
 ];
 
 // W-1526: the tier-editor product for 02-operator OP-09c/OP-11b. Name is fixed (the spec finds it by

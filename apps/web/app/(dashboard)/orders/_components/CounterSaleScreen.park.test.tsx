@@ -59,8 +59,6 @@ const flavor = (id: string, over: object) => ({ ...COLA, id, parentProductId: nu
 const linked = { parentProductId: "fam", parent: { name: "Acme Bar" }, unitsPerBox: 10 };
 const cans = { ...linked, packLabel: "Tray", baseUnitLabel: "Can" };
 const FLAVORS = {
-  MINT: flavor("p-mint", { name: "Acme Pod 30K - Mint" }),
-  LIME: flavor("p-lime", { name: "Acme Pod 30K - Lime" }),
   KIWI: flavor("p-kiwi", { name: "Kiwi", ...cans }),
   PLUM: flavor("p-plum", { name: "Plum", ...cans }),
 };
@@ -260,8 +258,6 @@ beforeEach(() => {
 const NAME: Record<string, string> = {
   COLA: "Cola",
   WATER: "Water",
-  MINT: "Acme Pod 30K - Mint",
-  LIME: "Acme Pod 30K - Lime",
   KIWI: "Acme Bar - Kiwi",
   PLUM: "Acme Bar - Plum",
 };
@@ -649,14 +645,12 @@ describe("Total by product after Resume (W-3561)", () => {
     await waitFor(() => expect(itemNames()).toHaveLength(2));
   }
 
-  it.each([
-    ["loose flavors", ["MINT", "LIME"], "Acme Pod 30K2 pcs"],
-    ["linked flavors with their own words", ["KIWI", "PLUM"], "Acme Bar"],
-  ])("park and resume keep the rows: %s", async (_case, codes, row) => {
+  it("park and resume keep the rows, in the product's own words", async () => {
     productsAnswer(found);
     renderScreen();
-    for (const code of codes) await scan(code);
-    await waitFor(() => expect(block()).toHaveTextContent(row));
+    await scan("KIWI");
+    await scan("PLUM");
+    await waitFor(() => expect(block()).toHaveTextContent("Acme Bar"));
     const before = block()!.textContent;
     expect(idsRead()).toHaveLength(0); // a scanned line knows its product
     await parkAndResume();
@@ -667,8 +661,8 @@ describe("Total by product after Resume (W-3561)", () => {
   it("a failed read leaves the list off, and the sale is whole", async () => {
     productsAnswer(() => Promise.reject({ response: { status: 500 } }));
     renderScreen();
-    await scan("MINT");
-    await scan("LIME");
+    await scan("KIWI");
+    await scan("PLUM");
     await parkAndResume();
     await waitFor(() => expect(idsRead().length).toBeGreaterThan(0));
     expect(block()).toBeNull();

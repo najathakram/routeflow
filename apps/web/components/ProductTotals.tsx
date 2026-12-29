@@ -2,7 +2,8 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   DEFAULT_PRODUCT_TOTALS_PLACES,
   formatLineWord,
-  summarizeByProduct,
+  productFamily,
+  summarizeByFamily,
   wrapBetween,
   type CountableLine,
   type ProductTotalsPlace,
@@ -31,8 +32,8 @@ export function ProductTotals({
   /** A line is left out until its product is read: say so. */
   adding?: boolean;
 }) {
-  const rows = summarizeByProduct(lines, (line) =>
-    line.productId || line.product ? (line.product ?? undefined) : null,
+  const rows = summarizeByFamily(lines, (line) =>
+    line.productId || line.product ? productFamily(line.product) : null,
   );
   if (!rows.length) return null;
   return (

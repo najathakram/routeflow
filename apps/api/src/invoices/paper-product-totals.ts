@@ -1,4 +1,9 @@
-import { summarizeByProduct, type CountableLine, type FamilyRow } from "@routeflow/pricing";
+import {
+  productFamily,
+  summarizeByFamily,
+  type CountableLine,
+  type FamilyRow,
+} from "@routeflow/pricing";
 import { safeParentName, type LooseLineProduct } from "./invoice-line-name";
 
 /** A stored line as a paper reads it (W-2719). */
@@ -15,16 +20,16 @@ export type PaperLine = Omit<CountableLine, "product"> & {
  * total: a customer should not have to work out "7 lines".
  */
 export function paperProductTotals(lines: ReadonlyArray<PaperLine>): FamilyRow[] {
-  const rows = summarizeByProduct(lines, ({ productId, product: p }) => {
+  const rows = summarizeByFamily(lines, ({ productId, product: p }) => {
     if (!productId && !p) return null;
     if (!p?.id || !p.name) return undefined;
     const name = safeParentName(p);
-    return {
+    return productFamily({
       id: p.id,
       name: p.name,
       parentProductId: p.parentProductId,
       parent: p.parent === undefined ? undefined : name ? { name } : null,
-    };
+    });
   });
   return rows.some((r) => r.unclear) ? [] : rows;
 }

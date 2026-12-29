@@ -555,6 +555,11 @@ describe("summarizeByFamily", () => {
       ]);
     });
 
+    it("a product read without a name for its row hides the list", () => {
+      const nameless = single(3, { fam: { key: "f3", name: undefined as unknown as string } });
+      expect(rows([single(1), single(2), nameless])).toEqual([]);
+    });
+
     it("an unclear line whose family was not read hides the list", () => {
       const unread = single(3, { unitsPerBox: 10, fam: undefined });
       expect(rows([single(1), single(2), unread])).toEqual([]);

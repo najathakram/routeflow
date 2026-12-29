@@ -123,22 +123,7 @@ const flavor = (id: string, name: string) => ({
   pricePerUnit: "2",
 });
 const CASED = { ...flavor("p4", "Grape"), unit: "case", unitsPerBox: 10 };
-const loose = (id: string, name: string) => ({
-  ...flavor(id, name),
-  variantName: null,
-  parentProductId: null,
-  parent: null,
-});
-const FLAVORS = [
-  flavor("p1", "Mango"),
-  flavor("p2", "Mint"),
-  flavor("p3", "Cola"),
-  CASED,
-  loose("n1", "ACME POD 30K 5-CT - MINT"),
-  loose("n2", "ACME POD 30K 5-CT - MANGO"),
-  loose("n3", "ACME BAR 15K 5CT - ICE"),
-  { ...loose("n4", ""), name: undefined as unknown as string },
-];
+const FLAVORS = [flavor("p1", "Mango"), flavor("p2", "Mint"), flavor("p3", "Cola"), CASED];
 const block = () => screen.queryByRole("region", { name: "Total by product" });
 const rows = () => within(block()!).getAllByRole("listitem");
 
@@ -162,7 +147,7 @@ beforeEach(() => {
 async function scan(user: ReturnType<typeof userEvent.setup>, code: string) {
   await user.type(screen.getByPlaceholderText(/^Scan barcode/), `${code}{Enter}`);
   const p = FLAVORS.find((f) => f.id === code)!;
-  await screen.findAllByDisplayValue(p.parent ? `Acme Pod - ${p.name}` : p.name);
+  await screen.findAllByDisplayValue(`Acme Pod - ${p.name}`);
 }
 
 describe("W-2719: Total by product on New invoice", () => {
@@ -184,14 +169,6 @@ describe("W-2719: Total by product on New invoice", () => {
     await waitFor(() => expect(block()).toHaveTextContent("Acme Pod4 pcs"));
     expect(rows()).toHaveLength(1);
     expect(screen.getByText("Total quantity").parentElement).toHaveTextContent("4 pcs");
-  });
-
-  it("flavors with no parent are one row, by the name before the dash", async () => {
-    const user = await open();
-    for (const code of ["n1", "n2", "n2", "n3"]) await scan(user, code);
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rows()[0]).toHaveTextContent("ACME POD 30K 5-CT3 pcs");
-    expect(rows()[1]).toHaveTextContent("ACME BAR 15K 5CT - ICE1 pc");
   });
 
   it("a product made on the spot counts under its own name", async () => {
@@ -226,13 +203,8 @@ describe("W-2719: Total by product on New invoice", () => {
     await waitFor(() => expect(block()).toHaveTextContent("2 boxes · 2 pcs"));
   });
 
-  /** A saved draft at 2.00, restored: two flavors of one parent, unless told otherwise. */
-  const restore = async (
-    lines: Array<[string, string, number]> = [
-      ["p1", "Acme Pod - Mango", 12],
-      ["p2", "Acme Pod - Mint", 8],
-    ],
-  ) => {
+  /** A saved draft of two flavors at 2.00, restored. */
+  const restore = async () => {
     mockUser = { id: "user-1", role: "SUPER_ADMIN", tenantSlug: "acme" };
     const line = (productId: string, description: string, qty: number) => ({
       productId,
@@ -265,14 +237,14 @@ describe("W-2719: Total by product on New invoice", () => {
           depositPercent: null,
           depositDueDate: "",
           adjustment: 0,
-          lines: lines.map((l) => line(...l)),
+          lines: [line("p1", "Acme Pod - Mango", 12), line("p2", "Acme Pod - Mint", 8)],
         },
       }),
     );
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
-    await screen.findByDisplayValue(lines[0]![1]);
+    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod20 pcs"));
     return user;
   };
   const pickCustomer = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -283,7 +255,6 @@ describe("W-2719: Total by product on New invoice", () => {
   it("a restored draft shows the same totals, and neither the draft nor the sale carries the product", async () => {
     mockCustomers = [{ id: "cust-1", businessName: "Acme Co" }];
     const user = await restore();
-    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod20 pcs"));
     expect(JSON.stringify(window.localStorage)).not.toContain("parentProductId");
     await pickCustomer(user);
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
@@ -292,27 +263,6 @@ describe("W-2719: Total by product on New invoice", () => {
     expect(body).toContain('"productId":"p1"');
     expect(body).not.toContain("parentProductId");
     expect(body).not.toContain('"product":');
-  });
-
-  it("a restored draft of flavors with no parent shows the rows it had when they were scanned", async () => {
-    await restore([
-      ["n1", "ACME POD 30K 5-CT - MINT", 1],
-      ["n2", "ACME POD 30K 5-CT - MANGO", 2],
-      ["n3", "ACME BAR 15K 5CT - ICE", 1],
-    ]);
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rows()[0]).toHaveTextContent("ACME POD 30K 5-CT3 pcs");
-    expect(rows()[1]).toHaveTextContent("ACME BAR 15K 5CT - ICE1 pc");
-  });
-
-  it("a restored product that comes back without its name never breaks the page", async () => {
-    await restore([
-      ["n1", "ACME POD 30K 5-CT - MINT", 1],
-      ["n2", "ACME POD 30K 5-CT - MANGO", 2],
-      ["n4", "Acme Tray", 1],
-    ]);
-    expect(screen.getByDisplayValue("Acme Tray")).toBeInTheDocument();
-    expect(block()).toBeNull();
   });
 
   it("a restored line keeps its price when the customer changes (N2)", async () => {

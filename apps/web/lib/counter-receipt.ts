@@ -8,9 +8,9 @@ import {
   receiptLineAmounts,
   receiptLineDetail,
   roundMoney,
-  summarizeByProduct,
+  productFamily,
+  summarizeByFamily,
   taxRowLabel,
-  type FamilyProduct,
 } from "@routeflow/pricing";
 import type {
   CounterSalePaymentMethod,
@@ -583,10 +583,12 @@ export function receiptModelFromOrder(input: {
     });
   // W-2719: the screens' own count over the stored lines (the server already dropped a foreign family)
   const totals = profile?.productTotalsPlaces?.includes("receipt")
-    ? summarizeByProduct(
+    ? summarizeByFamily(
         order.lineItems.filter((l) => l.status !== "CANCELLED"),
         (l) =>
-          l.productId || l.product ? ((l.product as FamilyProduct | null) ?? undefined) : null,
+          l.productId || l.product
+            ? productFamily(l.product as Parameters<typeof productFamily>[0])
+            : null,
       )
     : [];
   // a row with no total leaves the list off a paper, as on the server's copy
