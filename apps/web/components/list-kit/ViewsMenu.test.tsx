@@ -1,9 +1,11 @@
 import * as React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ToastProvider } from "@routeflow/ui/web";
 import {
   LIST_PREF_MAX_BYTES,
   LIST_VIEW_MAX,
+  LIST_VIEW_MAX_VALUE,
   LIST_VIEW_NAME_MAX,
   listPrefFits,
   type ListView,
@@ -21,11 +23,18 @@ jest.mock("@/lib/api/users", () => ({
   useSavePreferences: () => ({ mutate }),
 }));
 const replace = jest.fn((url: string) => window.history.replaceState(null, "", url));
-jest.mock("next/navigation", () => ({
-  usePathname: () => "/credit-notes",
-  useSearchParams: () => new URLSearchParams(window.location.search),
-  useRouter: () => ({ replace }),
-}));
+jest.mock("next/navigation", () => {
+  const R = jest.requireActual<typeof import("react")>("react");
+  return {
+    usePathname: () => "/credit-notes",
+    // Like Next: the same object until the query string changes, never a new one per render.
+    useSearchParams: () => {
+      const q = window.location.search;
+      return R.useMemo(() => new URLSearchParams(q), [q]);
+    },
+    useRouter: () => ({ replace }),
+  };
+});
 
 const COLUMNS: readonly ListKitColumn[] = [
   { id: "number", label: "Credit note", hideable: false },
@@ -60,7 +69,7 @@ function Harness() {
       <ViewsMenu {...kit} />
       <button onClick={() => kit.toggleColumn("customer")}>toggle customer</button>
       <output data-testid="state">
-        {JSON.stringify({ hidden: kit.hidden, n: kit.views.length })}
+        {JSON.stringify({ hidden: kit.hidden, n: kit.views.length, err: kit.saveError })}
       </output>
     </>
   );
@@ -80,26 +89,44 @@ const panelViews = () =>
     .getAllByRole("listitem")
     .map((li) => li.textContent);
 
-// A stored value that fits with nothing hidden and overflows with one column hidden.
+// A stored value that fits with nothing hidden and has no room left for one more view: big views
+// until the next would not fit, then smaller ones, the last cut down char by char to fill the gap.
 function nearFullViews(): ListView[] {
-  const big = (i: number) =>
+  const shaped = (i: number, q: number, wide = false) =>
     mk(i, {
-      params: {
-        status: "x".repeat(200),
-        from: "x".repeat(200),
-        to: "x".repeat(200),
-        q: "x".repeat(200),
-      },
+      params: wide
+        ? { status: "x".repeat(200), from: "x".repeat(200), to: "x".repeat(200), q: "x".repeat(q) }
+        : { q: "x".repeat(q) },
     });
+  const fits = (views: ListView[]) => listPrefFits({ v: 1, hidden: [], views });
   const views: ListView[] = [];
-  while (listPrefFits({ v: 1, hidden: [], views: [...views, big(views.length)] }))
-    views.push(big(views.length));
-  // the last view is trimmed char by char until the whole value fits again, to the byte
-  const last = big(views.length);
-  while (!listPrefFits({ v: 1, hidden: [], views: [...views, last] }))
-    last.params.q = last.params.q.slice(1);
-  return [...views, last];
+  for (const wide of [true, false])
+    while (fits([...views, shaped(views.length, 200, wide)]))
+      views.push(shaped(views.length, 200, wide));
+  for (let q = 199; q >= 0; q--) {
+    if (fits([...views, shaped(views.length, q)])) {
+      views.push(shaped(views.length, q));
+      break;
+    }
+  }
+  // Fill the last few bytes: grow the last view's q, then its name, while the value still fits.
+  const last = views[views.length - 1]!;
+  for (;;) {
+    if (last.params.q!.length < LIST_VIEW_MAX_VALUE) {
+      last.params.q += "x";
+      if (fits(views)) continue;
+      last.params.q = last.params.q.slice(0, -1);
+    }
+    if (last.name.length < LIST_VIEW_NAME_MAX) {
+      last.name += "x";
+      if (fits(views)) continue;
+      last.name = last.name.slice(0, -1);
+    }
+    return views;
+  }
 }
+
+afterEach(() => jest.useRealTimers());
 
 beforeEach(() => {
   mutate.mockReset();
@@ -216,6 +243,9 @@ describe("ViewsMenu save", () => {
   it("the byte cap says the same true sentence, inline only, with no toast", () => {
     const views = nearFullViews();
     expect(views.length).toBeLessThan(LIST_VIEW_MAX);
+    expect(
+      listPrefFits({ v: 1, hidden: [], views: [...views, mk(99, { name: "One more" })] }),
+    ).toBe(false);
     expect(JSON.stringify({ v: 1, hidden: [], views }).length).toBeLessThanOrEqual(
       LIST_PREF_MAX_BYTES,
     );
@@ -252,14 +282,19 @@ describe("ViewsMenu save", () => {
 });
 
 describe("ViewsMenu delete and Undo", () => {
-  it("deletes in one step, toasts, and Undo puts the view back at its place", () => {
+  const del = (n: number) =>
+    fireEvent.click(screen.getByRole("button", { name: `Delete view View ${n}` }));
+
+  it("deletes in one step, closes the panel, toasts, and Undo puts the view back at its place", () => {
     seed([mk(1), mk(2), mk(3)]);
     mount();
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Delete view View 2" }));
-    expect(panelViews()).toEqual(["Default", "View 1", "View 3"]);
+    del(2);
+    expect(screen.queryByRole("dialog")).toBeNull(); // the modal panel would hide the Undo toast
+    expect(screen.getByTestId("state")).toHaveTextContent('"n":2');
     expect(screen.getByText('View "View 2" deleted')).toBeInTheDocument();
     fireEvent.click(screen.getByText("Undo"));
+    openMenu();
     expect(panelViews()).toEqual(["Default", "View 1", "View 2", "View 3"]);
   });
 
@@ -267,12 +302,17 @@ describe("ViewsMenu delete and Undo", () => {
     seed([mk(1), mk(2)]);
     mount();
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Delete view View 1" }));
+    del(1);
     const undo = screen.getByText("Undo");
-    act(() => {
-      undo.click();
-      undo.click(); // a double press lands before the toast has gone
-    });
+    // The toast leaves the DOM when it is pressed, but a press that lands during its exit animation
+    // still reaches the handler: keep the one React holds for the button and call it twice.
+    const key = Object.keys(undo).find((k) => k.startsWith("__reactProps$"))!;
+    const props = (undo as unknown as Record<string, { onClick: (e: object) => void }>)[key]!;
+    const press = () => act(() => props.onClick({ defaultPrevented: false }));
+    press();
+    expect(screen.getByTestId("state")).toHaveTextContent('"n":2'); // back, and the kit has rendered
+    press();
+    openMenu();
     expect(panelViews()).toEqual(["Default", "View 1", "View 2"]);
     expect(screen.queryByText(/can't come back/)).toBeNull();
     expect(screen.queryByText(/A list keeps up to/)).toBeNull();
@@ -282,7 +322,8 @@ describe("ViewsMenu delete and Undo", () => {
     seed([mk(1), mk(2)]);
     mount();
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Delete view View 1" }));
+    del(1);
+    openMenu();
     typeName("view 1");
     saveBtn();
     fireEvent.click(screen.getByText("Undo"));
@@ -296,7 +337,8 @@ describe("ViewsMenu delete and Undo", () => {
     seed(Array.from({ length: LIST_VIEW_MAX }, (_, i) => mk(i)));
     mount();
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Delete view View 0" }));
+    del(0);
+    openMenu();
     typeName("Taken slot");
     saveBtn();
     fireEvent.click(screen.getByText("Undo"));
@@ -305,21 +347,18 @@ describe("ViewsMenu delete and Undo", () => {
   });
 
   it("keeps the Undo toast up for 8 seconds", () => {
+    jest.useFakeTimers();
     seed([mk(1)]);
     mount();
     openMenu();
-    fireEvent.click(screen.getByRole("button", { name: "Delete view View 1" }));
-    const root = screen.getByText('View "View 1" deleted').closest("li");
-    expect(root).not.toBeNull();
-    jest.useFakeTimers();
+    del(1);
     act(() => {
       jest.advanceTimersByTime(7000);
     });
-    expect(screen.queryByText('View "View 1" deleted')).toBeInTheDocument();
+    expect(screen.getByText('View "View 1" deleted')).toBeInTheDocument();
     act(() => {
       jest.advanceTimersByTime(1500);
     });
-    jest.useRealTimers();
     expect(screen.queryByText('View "View 1" deleted')).toBeNull();
   });
 });
@@ -333,44 +372,59 @@ describe("ViewsMenu refused writes", () => {
     act(() => {
       jest.advanceTimersByTime(400);
     });
-    jest.useRealTimers();
     expect(
       screen.getAllByText("Your last change to columns and views wasn't saved. Try again."),
     ).toHaveLength(1);
+    expect(screen.getByTestId("state")).toHaveTextContent('"err":null');
   });
 
   it("a column toggle that does not fit shows one toast", () => {
-    seed(nearFullViews());
+    const views = nearFullViews();
+    expect(listPrefFits({ v: 1, hidden: ["customer"], views })).toBe(false);
+    seed(views);
     mount();
     fireEvent.click(screen.getByText("toggle customer"));
     expect(screen.getAllByText(/didn't fit in what a list can remember/)).toHaveLength(1);
+    expect(screen.getByTestId("state")).toHaveTextContent('"err":null');
     expect(mutate).not.toHaveBeenCalled();
   });
 });
 
 describe("ViewsMenu keyboard", () => {
-  it("opens from the button, closes on Escape and returns focus to the button", () => {
+  it("opens with Enter, Escape closes it, and focus returns to the Views button", async () => {
+    const user = userEvent.setup();
     mount();
+    await user.tab();
     const button = screen.getByRole("button", { name: "Views" });
-    button.focus();
-    fireEvent.click(button);
+    expect(button).toHaveFocus();
+    await user.keyboard("{Enter}");
     expect(screen.getByRole("dialog", { name: "Views" })).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(button);
+    await waitFor(() => expect(button).toHaveFocus());
   });
 
-  it("after a delete, focus lands on the next view, then the previous, then Default", () => {
-    seed([mk(1), mk(2), mk(3)]);
+  it("choosing a view with Enter applies it, closes, and focus returns to the button", async () => {
+    const user = userEvent.setup();
+    seed([mk(1, { hidden: ["customer"] })]);
     mount();
-    openMenu();
-    const del = (n: number) =>
-      fireEvent.click(screen.getByRole("button", { name: `Delete view View ${n}` }));
-    del(2);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "View 3" }));
-    del(3);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "View 1" }));
-    del(1);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Default" }));
+    await user.click(screen.getByRole("button", { name: "Views" }));
+    screen.getByRole("button", { name: "View 1" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("state")).toHaveTextContent('"hidden":["customer"]');
+    await waitFor(() => expect(screen.getByRole("button", { name: "Views" })).toHaveFocus());
+  });
+
+  it("deleting with Enter closes the panel and focus is on the Views button, not the body", async () => {
+    const user = userEvent.setup();
+    seed([mk(1), mk(2)]);
+    mount();
+    await user.click(screen.getByRole("button", { name: "Views" }));
+    screen.getByRole("button", { name: "Delete view View 1" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Views" })).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

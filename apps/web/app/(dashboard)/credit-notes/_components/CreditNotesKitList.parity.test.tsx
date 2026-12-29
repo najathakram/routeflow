@@ -13,7 +13,9 @@ import CreditNotesKitList, {
 const push = jest.fn();
 // A router.replace moves the URL and tells every useSearchParams reader, as Next does.
 const mockListeners = new Set<() => void>();
+let mockLag = false; // true: the URL has not caught up with a router.replace yet (as in Next)
 const mockReplace = jest.fn((url: string) => {
+  if (mockLag) return;
   window.history.replaceState(null, "", url);
   mockListeners.forEach((f) => f());
 });
@@ -107,6 +109,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/credit-notes");
   push.mockClear();
   mockReplace.mockClear();
+  mockLag = false;
   mockPrefs = { data: {}, isPending: false };
   modalProps.length = 0;
   mockDenied = [];
@@ -287,6 +290,7 @@ describe("credit notes kit list: filters in the URL (W-1993 c2)", () => {
     );
     useCreditNotes.mockReturnValue(EMPTY);
     renderList();
+    mockReplace.mockClear(); // the empty page 1 of 1 already trimmed ?page=2 on mount
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(mockReplace).toHaveBeenCalledTimes(1);
     expect(query().toString()).toBe("sort=amount");
@@ -345,8 +349,27 @@ describe("credit notes kit list: saved views (W-1993 c2)", () => {
       search: "acme",
     });
     expect(screen.queryByRole("columnheader", { name: "Customer" })).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(300); // the search reaches the API once it has settled
+    });
     expect(lastParams()).toMatchObject({
       status: "ISSUED",
+      dateFrom: "2026-11-01",
+      dateTo: "2026-11-30",
+      search: "acme",
+    });
+  });
+
+  it("a view applied and a chip clicked before the URL has caught up both reach the URL", () => {
+    mockPrefs = stored([VIEW]);
+    mockLag = true;
+    renderList();
+    fireEvent.click(screen.getByRole("button", { name: "Views" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open acme" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Void/ }));
+    const last = mockReplace.mock.calls.at(-1)![0] as string;
+    expect(Object.fromEntries(new URLSearchParams(last.split("?")[1]))).toEqual({
+      status: "VOID",
       dateFrom: "2026-11-01",
       dateTo: "2026-11-30",
       search: "acme",
