@@ -191,7 +191,8 @@ export async function planPartialPriceFollow(
       }
       const stale =
         !samePrice(it.unitPrice, li.unitPrice) ||
-        !samePrice(it.originalPrice, li.originalPrice) ||
+        // no original price means the same as one equal to the price: not a moved price
+        !samePrice(it.originalPrice ?? it.unitPrice, li.originalPrice ?? li.unitPrice) ||
         (it.priceType ?? "STANDARD") !== (li.priceType ?? "STANDARD") ||
         Number(f.promoFreeUnits ?? 0) !== Number(it.promoFreeUnits ?? 0) ||
         Math.abs(Number(f.subtotal) - Number(it.subtotal)) > MONEY_EPS;
