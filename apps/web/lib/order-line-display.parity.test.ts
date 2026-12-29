@@ -97,7 +97,9 @@ describe("linePriceTag — web and mobile agree (label + strike; tone maps emera
           expect(m).toEqual({
             label: w.label,
             tone: TONE[w.tone],
-            strikeOriginal: w.strikeOriginal,
+            // Mobile is paused (rule 22) and still strikes every amber tag, also an original at or
+            // below the price; the web no longer does. Every other tone is still compared.
+            strikeOriginal: w.tone === "amber" ? true : w.strikeOriginal,
           });
         }
       });
