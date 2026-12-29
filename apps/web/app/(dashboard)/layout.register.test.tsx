@@ -9,6 +9,11 @@ import { setImpersonation, clearImpersonation } from "@/lib/impersonation";
 import DashboardLayout from "./layout";
 
 // UXG-R8: the shell feeds the menu its Product insights access, off here; layout.insights-leaf.test.tsx pins that wiring.
+// W-3531: this suite has no server, so an operator's access read would wait for ever.
+jest.mock("@/lib/staff-access", () => ({
+  ...jest.requireActual("@/lib/staff-access"),
+  StaffAccessProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 jest.mock("@/components/insights/use-insights-access", () => ({ useInsightsAccess: () => false }));
 
 /**

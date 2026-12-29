@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { useStaffAccess } from "../staff-access";
 
 import type {
   PriceHistoryAggregate,
@@ -221,6 +222,7 @@ export function usePriceSummary(
   excludeOrderId?: string | null,
   excludeInvoiceId?: string | null,
 ) {
+  const { limited } = useStaffAccess(); // price history is closed to an invoicing access
   const idKey = Array.from(new Set(productIds.filter((id): id is string => !!id)))
     .sort()
     .join(",");
@@ -229,7 +231,7 @@ export function usePriceSummary(
     queryKey: priceSummaryKey(customerId, sortedIds, excludeOrderId, excludeInvoiceId),
     queryFn: ({ signal }) =>
       fetchPriceSummary(customerId!, sortedIds, excludeOrderId, signal, excludeInvoiceId),
-    enabled: !!customerId && sortedIds.length > 0,
+    enabled: !limited && !!customerId && sortedIds.length > 0,
     staleTime: 30_000,
     retry: false,
     // Adding a product re-keys the query: keep the SAME customer's chips on screen while it loads.

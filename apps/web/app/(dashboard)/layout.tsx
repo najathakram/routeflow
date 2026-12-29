@@ -90,6 +90,7 @@ import {
 import { PINNED_GROUP_LABEL } from "./_components/nav-layout";
 import { OperatorNavContextProvider } from "./_components/operator-nav-context";
 import { useNavLayout } from "@/lib/api/nav-layout";
+import { StaffAccessProvider, useStaffAccess } from "@/lib/staff-access";
 import { useOpenNavGroups, type NavGroupMode } from "./_components/use-open-nav-groups";
 
 import { ConnectingNote } from "@/components/ConnectingNote";
@@ -122,22 +123,23 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     setLastPortalCookie("op");
   }, [isAuthenticated, isLoading, user, router, pathname]);
 
-  if (isLoading) {
-    return (
-      <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col gap-3 w-full items-center justify-center bg-background">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-        <ConnectingNote />
-      </div>
-    );
-  }
+  const waiting = (
+    <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col gap-3 w-full items-center justify-center bg-background">
+      <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+      <ConnectingNote />
+    </div>
+  );
+  if (isLoading) return waiting;
   if (!isAuthenticated || user?.forcePasswordChange) return null;
   // B471: DashboardShell wraps RouteGuard (not the other way around) so a locked route's
   // panel renders INSIDE the shell's <main> — the sidebar and header stay mounted and the
   // user can navigate away, instead of the lock replacing the whole shell.
   return (
-    <DashboardShell>
-      <RouteGuard>{children}</RouteGuard>
-    </DashboardShell>
+    <StaffAccessProvider pending={waiting}>
+      <DashboardShell>
+        <RouteGuard>{children}</RouteGuard>
+      </DashboardShell>
+    </StaffAccessProvider>
   );
 }
 
@@ -415,6 +417,9 @@ function DriveModePill() {
   );
 }
 
+/** W-3531: an invoicing access has no bell; what it lists is closed there. */
+const NoBell: typeof DropdownMenu.Root = () => null;
+
 /** POS-7: the bell, palette trigger and avatar/user menu: ONE component, used by the full header and the register header. */
 function HeaderTools({
   onOpenPalette,
@@ -441,7 +446,9 @@ function HeaderTools({
   // internally (GET /billing/subscription, @Roles(OPERATOR)) before its own
   // GET /customers/pending-portal-approvals (also OPERATOR-only) — a
   // CUSTOMER/DRIVER on their own /dashboard must fire neither.
-  const isStaffRole = user?.role !== "CUSTOMER" && user?.role !== "DRIVER";
+  const { limited } = useStaffAccess();
+  const isStaffRole = !limited && user?.role !== "CUSTOMER" && user?.role !== "DRIVER";
+  const BellRoot = limited ? NoBell : DropdownMenu.Root;
   // #2254: GET /authorizations/expiring-soon is @Roles(OPERATOR) — staff only, like the above.
   const { data: expiring = [] } = useExpiringAuthorizations({ enabled: isStaffRole });
   // Buyer-connect requests whose sign-in email didn't match the customer
@@ -494,7 +501,7 @@ function HeaderTools({
       </button>
 
       {/* Notification bell */}
-      <DropdownMenu.Root
+      <BellRoot
         open={bellOpen}
         onOpenChange={(open) => {
           setBellOpen(open);
@@ -661,7 +668,7 @@ function HeaderTools({
             </div>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+      </BellRoot>
 
       {/* Avatar dropdown */}
       <DropdownMenu.Root open={userOpen} onOpenChange={setUserOpen}>
@@ -723,7 +730,7 @@ function HeaderTools({
               change, or draft loss — and jumps to My Routes; turning it off (here or
               via the topbar Exit affordance) just restores the normal layout in place.
               pos-cost-roles-spec §4. */}
-            {(user as { canActAsDriver?: boolean })?.canActAsDriver && routesAccess && (
+            {isStaffRole && user?.canActAsDriver && routesAccess && (
               <DropdownMenu.Item
                 className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm text-navy outline-none hover:bg-surface-raised"
                 onSelect={() => {
@@ -744,24 +751,26 @@ function HeaderTools({
             {/* Buyer ⇄ seller portal switch — the two portals are separate
               sessions in one browser; this is the door between them
               (components/PortalSwitchLink.tsx). */}
-            <DropdownMenu.Item asChild>
-              <PortalSwitchLink
-                to="buyer"
-                onClick={(e) => {
-                  const href = e.currentTarget.href; // resolved by PortalSwitchLink (presence-aware)
-                  if (guardCounterLeave(() => window.location.assign(href))) {
-                    e.preventDefault();
-                    setUserOpen(false); // SA-1073 A-3: a prevented click skips Radix's close
-                  }
-                }}
-                className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm text-navy outline-none hover:bg-surface-raised"
-                iconClassName="h-4 w-4 text-navy/70"
-                labels={{
-                  switch: t("menu.switchToBuyerPortal"),
-                  signIn: t("menu.buyerPortalSignIn"),
-                }}
-              />
-            </DropdownMenu.Item>
+            {!limited && (
+              <DropdownMenu.Item asChild>
+                <PortalSwitchLink
+                  to="buyer"
+                  onClick={(e) => {
+                    const href = e.currentTarget.href; // resolved by PortalSwitchLink (presence-aware)
+                    if (guardCounterLeave(() => window.location.assign(href))) {
+                      e.preventDefault();
+                      setUserOpen(false); // SA-1073 A-3: a prevented click skips Radix's close
+                    }
+                  }}
+                  className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm text-navy outline-none hover:bg-surface-raised"
+                  iconClassName="h-4 w-4 text-navy/70"
+                  labels={{
+                    switch: t("menu.switchToBuyerPortal"),
+                    signIn: t("menu.buyerPortalSignIn"),
+                  }}
+                />
+              </DropdownMenu.Item>
+            )}
             {/* Language / Idioma — per-user locale (unified/ux-standards.html) */}
             <DropdownMenu.Separator className="my-1 border-t border-surface-border" />
             <div className="flex items-center gap-2 px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wider text-navy/40">
@@ -902,11 +911,10 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const { enabled: routesAccess } = useRoutesAccess();
   const { enabled: deliveryAccess } = useDeliveryAccess();
   // POS-7a: the SAME gate as the dashboard/orders Counter sale button (always|optional -> shown; off/loading -> hidden).
-  const { showButton: counterEnabled } = useCounterSaleGate({
-    enabled: user?.role !== "CUSTOMER" && user?.role !== "DRIVER",
-  });
-  // Only OPERATOR/TENANT_ADMIN see regulated nav; skip the fetch for CUSTOMER/DRIVER.
-  const isStaff = user?.role !== "CUSTOMER" && user?.role !== "DRIVER";
+  // Only OPERATOR/TENANT_ADMIN see regulated nav; skip the fetch for CUSTOMER/DRIVER and an invoicing access (W-3531).
+  const { limited } = useStaffAccess();
+  const isStaff = !limited && user?.role !== "CUSTOMER" && user?.role !== "DRIVER";
+  const { showButton: counterEnabled } = useCounterSaleGate({ enabled: isStaff });
   // RO-1: dashboard-wide read-only banner, fed by the same query as the billing page.
   // `enabled: isStaff` mirrors the endpoint's own @Roles(OPERATOR) gate (it 403s for
   // CUSTOMER/DRIVER); a 60s staleTime keeps it from refetching on every navigation.
@@ -918,7 +926,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const { data: tenantFeatures } = useTenantFeatures();
   const tenantModes = tenantFeatures?.modes;
   const {
-    data: subscriptionStatus,
+    data: subscriptionRead,
     dataUpdatedAt: subscriptionReadAt,
     isSuccess: subscriptionResolved,
     isError: subscriptionFailed,
@@ -928,6 +936,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     // SA-733r6: while a billing state is showing, re-read every 30 s so a payment clears the strip <= 60 s.
     refetchInterval: (q) => subscriptionPollInterval(q.state.data),
   });
+  const subscriptionStatus = limited ? undefined : subscriptionRead; // W-3531: his cached read holds flags only
   const { data: regulatedSections, isLoading: regulatedLoading } = useTrackedCategories(
     { active: true },
     { enabled: isStaff },
@@ -935,7 +944,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   // The same predicate as every other way into product insights; the menu entry follows it.
   const insightsAccess = useInsightsAccess();
   // SA-1209: the business's sidebar layout, from the shared GET /settings read; undefined while loading or failed.
-  const { data: navLayout } = useNavLayout({ enabled: isStaff });
+  const { data: navLayout } = useNavLayout({ enabled: isStaff || limited });
   const navCtx = React.useMemo<OperatorNavContext>(
     () => ({
       role: user?.role,
@@ -955,6 +964,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       },
       modes: tenantModes,
       navLayout,
+      limited,
     }),
     [
       user,
@@ -971,6 +981,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       counterEnabled,
       tenantModes,
       navLayout,
+      limited,
     ],
   );
   const navStructure = React.useMemo(() => buildOperatorNav(navCtx), [navCtx]);
@@ -1028,7 +1039,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     };
   }, [mobileNavOpen]);
 
-  useRealtimeUpdates();
+  useRealtimeUpdates(!limited);
 
   const shellRouter = useGuardedRouter();
   const rawRouter = useRouter(); // the g shortcuts ask the leave guard themselves (a guarded push would ask twice)
@@ -1190,7 +1201,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           </React.Suspense>
         ) : isStaff && !subscriptionFailed ? (
           <BillingStripReserve scope={noteScope} />
-        ) : user?.role === "DRIVER" ? (
+        ) : limited || user?.role === "DRIVER" ? (
           <DriverReadOnlyBanner />
         ) : null}
         {register ? (
@@ -1235,7 +1246,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         </main>
         {/* Persistent parked-draft dock (pos-cost-roles-spec §2) — bottom-left of
             the content area, every operator screen; resume/discard + scan-to-draft. */}
-        <DraftDock />
+        {!limited && <DraftDock />}
       </div>
 
       <ReadOnlyGateProvider

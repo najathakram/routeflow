@@ -13,8 +13,10 @@ import {
   type MeterKey,
   type PlanChangeAction,
   type SubscriptionView,
+  type TenantFeaturesResponse,
 } from "@routeflow/types";
 import { apiClient } from "../api-client";
+import { useStaffAccess } from "../staff-access";
 import { guardCounterLeave } from "../counter-cart-signal";
 import { assertCheckoutStartable, followCheckout } from "../checkout-embedded";
 
@@ -202,9 +204,17 @@ export function useSubscription(options?: {
   refetchInterval?:
     number | false | ((query: { state: { data?: SubscriptionView } }) => number | false);
 }) {
+  // W-3531: the subscription is closed to an invoicing access. Its screens need only the plan flags, and
+  // `/tenants/me/features` serves the same list as `served`.
+  const { limited } = useStaffAccess();
   return useQuery<SubscriptionView>({
-    queryKey: [...KEY, "subscription"],
-    queryFn: () => apiClient.get("/billing/subscription").then((r) => r.data),
+    queryKey: [...KEY, "subscription", ...(limited ? ["flags"] : [])],
+    queryFn: () =>
+      limited
+        ? apiClient
+            .get<TenantFeaturesResponse>("/tenants/me/features")
+            .then((r) => ({ flags: r.data.served }) as SubscriptionView)
+        : apiClient.get("/billing/subscription").then((r) => r.data),
     ...options,
   });
 }
