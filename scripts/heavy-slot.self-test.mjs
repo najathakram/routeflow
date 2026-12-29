@@ -2761,8 +2761,8 @@ check(
   const dir = mkTmp();
   const env = { ...cleanEnv(), RF_HEAVY_SLOT_DIR: dir, RF_HEAVY_SLOT_PRIORITY: "" };
   Object.assign(env, { RF_HEAVY_SLOT_MAX_CPU_PCT: "100", RF_HEAVY_SLOT_MAX_MEM_PCT: "100" });
-  const cli = (label, flags, ms) => {
-    const job = ["--", process.execPath, "-e", `setTimeout(() => {}, ${ms})`];
+  const cli = (label, flags, js = "") => {
+    const job = ["--", process.execPath, "-e", js];
     const p = spawn(process.execPath, [CLI, "run", "--label", label, ...flags, ...job], { env });
     let err = "";
     p.stderr.on("data", (d) => (err += d));
@@ -2772,18 +2772,23 @@ check(
     for (const end = Date.now() + 20_000; !ok() && Date.now() < end;)
       await new Promise((r) => setTimeout(r, 20));
   };
-  const first = cli("first", [], 4000);
+  // "first" holds the slot until both others are in the line, however long their processes take to start.
+  const go = path.join(dir, "go");
+  const wait = `const t = setInterval(() => require("fs").existsSync(${JSON.stringify(go)}) && clearInterval(t), 20)`;
+  const first = cli("first", [], wait);
   await until(() => existsSync(lockFile(dir, 0)));
-  const long = cli("long", [], 10);
+  const long = cli("long", []);
   await until(() => queued(dir).length === 1);
-  const short = cli("short", ["--max-min", "3"], 10);
+  const short = cli("short", ["--max-min", "3"]);
+  await until(() => queued(dir).length === 2);
+  writeFileSync(go, "");
   await Promise.all([first, long, short]);
   check(
     "SJ2 a --max-min job that queued last runs before the ordinary job",
     history(dir).map((r) => `${r.label} ${r.exit} ${r.priority}`), // the history says who went first
     ["first 0 undefined", "short 0 high", "long 0 undefined"],
   );
-  const over = await cli("over", ["--max-min", "0.01"], 60_000);
+  const over = await cli("over", ["--max-min", "0.01"], "setTimeout(() => {}, 60000)");
   const last = history(dir).at(-1);
   check(
     "SJ3 past its limit the job is ended: exit 76, the slot is free, the message says how to queue it again",
