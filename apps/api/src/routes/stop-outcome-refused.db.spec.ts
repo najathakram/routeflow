@@ -791,6 +791,30 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
         invoicesService.update(id, { items: [{ taxRate: 0, ...row }] } as never),
       );
 
+    /** The 30.00 line on a second draft, the 100.00 on the first. */
+    const onTwoDrafts = async (s: Seeded, orderId: string, line: string) => {
+      const first = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+      const second = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: first.customerId,
+          orderId,
+          invoiceNumber: `${first.invoiceNumber}-R1`,
+          status: "DRAFT",
+          subtotal: 30,
+          total: 30,
+        },
+      });
+      await prisma.invoiceItem.updateMany({
+        where: { orderItemId: line },
+        data: { invoiceId: second.id },
+      });
+      await prisma.invoice.update({
+        where: { id: first.id },
+        data: { subtotal: 100, total: 100 },
+      });
+    };
+
     it.each([3, 10])(
       "%s pieces typed on the invoice stay billed; the next visit bills all 10 once",
       async (qty) => {
@@ -818,6 +842,38 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       await deliverAgainAndCloseInFull(s, lineIds[0]);
       expect(await liveInvoiceTotal(orderId)).toBe(100);
     });
+
+    it.each(["a sent invoice", "two drafts"])(
+      "%s billed in full: the whole list saved without line ids keeps its 130.00",
+      async (kind) => {
+        const lines = [
+          { qty: SOLD, price: 10 },
+          { qty: 1, price: 30 },
+        ];
+        const sent = kind === "a sent invoice";
+        const s = await seedStop(tag(sent ? "ws" : "wd"), [{ key: "A", lines }]);
+        const { id: orderId, lineIds } = s.orders.A;
+        if (sent) {
+          await prisma.invoice.updateMany({
+            where: { orderId },
+            data: { status: "SENT", sentAt: new Date() },
+          });
+          await visit(s, lineIds.map(refuse));
+        } else {
+          await onTwoDrafts(s, orderId, lineIds[1]);
+          // refused while its drafts stayed as they were
+          await prisma.order.update({ where: { id: orderId }, data: { status: "REFUSED" } });
+        }
+        const items = (await prisma.orderItem.findMany({ where: { orderId } })).map((l) => ({
+          productId: l.productId,
+          qty: Number(l.qty),
+          unitPrice: Number(l.unitPrice),
+        }));
+        await staffEdit(s, orderId, { replaceAll: true, items, ackSentRevert: true }, led);
+        expect(await liveInvoiceTotal(orderId)).toBe(130);
+        await notes(s, orderId, 130);
+      },
+    );
 
     it("an unlisted line, a charge typed after the refusal, then Undo and a full visit: 135.00", async () => {
       const s = await seedStop(tag("u"), [{ key: "A", lines: [{ qty: SOLD, price: 10 }] }]);
@@ -847,26 +903,7 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       ];
       const s = await seedStop(tag("d"), [{ key: "A", lines }]);
       const { id: orderId, lineIds } = s.orders.A;
-      const first = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
-      const second = await prisma.invoice.create({
-        data: {
-          tenantId: s.tenantId,
-          customerId: first.customerId,
-          orderId,
-          invoiceNumber: `${first.invoiceNumber}-R1`,
-          status: "DRAFT",
-          subtotal: 30,
-          total: 30,
-        },
-      });
-      await prisma.invoiceItem.updateMany({
-        where: { orderItemId: lineIds[1] },
-        data: { invoiceId: second.id },
-      });
-      await prisma.invoice.update({
-        where: { id: first.id },
-        data: { subtotal: 100, total: 100 },
-      });
+      await onTwoDrafts(s, orderId, lineIds[1]);
       await visit(s, lineIds.map(refuse));
       await notes(s, orderId, 0);
       await deliverAgainAndCloseInFull(s, lineIds[0], [deliver(lineIds[1], 1)]);

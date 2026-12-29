@@ -2953,4 +2953,20 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       expect(await figures(s, [], [updateFromOrder, note])).toEqual(right);
     });
   });
+
+  it.each<[string, Typed, number]>([
+    ["a product added", { addD: true }, 85],
+    ["A from 10 to 12", { 0: { qty: 12 } }, 86],
+  ])(
+    "W-2900: all refused with the invoice sent: %s on the invoice is billed at once",
+    async (_n, typed, bill) => {
+      const s = await sell({ lines: [A, { ...B, billed: 5 }, C], pending: true, sent: 0 });
+      await h.prisma.order.update({ where: { id: s.orderId }, data: { status: "REFUSED" } });
+      for (const step of [(x: Sold) => type(x, typed), note, note]) {
+        expect(await step(s)).toBe("saved");
+        const { billed, order } = await state(s);
+        expect([billed, parseFloat(order)]).toEqual([bill, bill]);
+      }
+    },
+  );
 });
