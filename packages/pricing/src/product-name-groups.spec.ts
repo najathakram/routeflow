@@ -96,6 +96,13 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
     ]);
   });
 
+  it("a flavor with an apostrophe is one word, however it is typed", () => {
+    const flavors = ["S'mores", "S’mores Dark", "L'Orange", "Mint"];
+    expect(rows(...flavors.map((f) => `Acme Glove 8MIL - ${f}`))).toEqual([
+      ["Acme Glove 8MIL", "10 pcs"],
+    ]);
+  });
+
   it("a minus typed either way is the same minus", () => {
     const lens = ["Red -2.00", "Blue (–2.00)", "Gray −2.00"].map(
       (f) => `Acme Lens Pair 1.6 - ${f}`,
@@ -191,6 +198,11 @@ describe("summarizeByProduct (W-2719): flavors that are separate products", () =
       ["X-Lémon", "Mango"],
       ["Extra S'mores", "XS Mango"],
       ["Extra S´mores", "XS Mango"],
+      ["Extra S‘mores", "XS Mango"],
+      ["S'mores", "S Mango"],
+      ["S’mores", "S Mango"],
+      ["S‘mores", "S Mango"],
+      ["L'Orange", "L"],
       ["Extra S\u0301liwka", "XS Mango"], // the accent typed as a character of its own
       ["Red UPC -2.00", "Blue UPC 2.00"],
       ["UPC É Mango", "Mango"],

@@ -31,6 +31,7 @@ const wordsOf = (text: string): string[] =>
   text
     .toLowerCase()
     .replace(/[−–—]/g, "-")
+    .replace(/(?<=\p{L})['’‘´`](?=\p{L})/gu, "") // the S of "S'mores" is no size
     // "X-Large" and "Extra Large" are one word: a model X named apart from its size is not
     .replace(
       /(?<![\p{L}\p{N}])(?:(\d*x+)-|extra[\s-]+)(?=(?:[sl]|small|large)(?![\p{L}\p{N}'’´`]))/gu,
