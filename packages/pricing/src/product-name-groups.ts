@@ -42,6 +42,9 @@ const wordsOf = (text: string): string[] =>
     .match(/\$?[\p{L}\p{N}]+(?:[.,][\p{L}\p{N}]+)*(?:\+|(?<=\p{N})['"’”′″]+)?|[+%#'"’”′″]+/gu) ??
   [];
 
+const plainWords = (words: string[]): string[] =>
+  words.filter((w) => /^\p{L}/u.test(w) && !hasNumber(w) && !UNIT.test(w));
+
 /**
  * What a name says before its flavor, plus any size ("1 qt") or version the flavor holds. Only with a dash,
  * and only when two plain words and a size or model number come before it: in doubt, no group.
@@ -52,8 +55,7 @@ function nameStem(name: string): Stem | null {
   if (!dash) return null;
   const text = clean.slice(0, dash.index);
   const stem = wordsOf(text);
-  if (stem.filter((w) => /^\p{L}/u.test(w) && !hasNumber(w) && !UNIT.test(w)).length < 2)
-    return null;
+  if (plainWords(stem).length < 2) return null;
   if (!stem.some((w) => hasNumber(w) && !COUNT_OR_PRICE.test(w))) return null;
   const more = wordsOf(clean.slice(dash.index + dash[0].length)).filter(
     (w, i, all) => hasNumber(w) || VERSION.test(w) || BARE_NUMBER.test(all[i - 1] ?? ""),
@@ -95,19 +97,24 @@ function pickedStem(raw: string, picked: Pick<Set<string>, "has">): Stem | null 
  */
 export function summarizeByProduct<L extends CountableLine>(
   lines: ReadonlyArray<L>,
-  productOf: (line: L) => FamilyProduct | null | undefined,
+  read: (line: L) => FamilyProduct | null | undefined,
   picked: ReadonlyArray<string> = [],
 ): FamilyRow[] {
-  return summarizeByFamily(lines, familyByName(lines, productOf, picked));
+  return summarizeByFamily(lines, familyByName(lines, read, picked));
 }
 
 /** The family each line counts under, by the rule above. */
 function familyByName<L>(
   lines: ReadonlyArray<L>,
-  productOf: (line: L) => FamilyProduct | null | undefined,
+  read: (line: L) => FamilyProduct | null | undefined,
   picked: ReadonlyArray<string>,
 ): (line: L) => LineFamily | null | undefined {
-  const beginnings = new Set(picked.map(keyOf));
+  // read without a name for its row: not known, so the list hides as for a product that wasn't read
+  const productOf = (line: L) => {
+    const p = read(line);
+    return p && productFamily(p)?.name == null ? undefined : p;
+  };
+  const beginnings = new Set(picked.map(keyOf).filter((key) => plainWords(key.split(" ")).length));
   const undashed: string[] = []; // product ids
   const stems = new Map<string, LineFamily>(); // by product id
   const groups = new Map<string, Set<string>>(); // stem key -> product ids
@@ -119,8 +126,11 @@ function familyByName<L>(
     if (!p || !own) continue;
     // a parent sold beside its own linked flavors stays with them
     if (own.key !== p.id || parents.has(p.id)) {
-      const key = wordsOf(tidy(own.name)).join(" ");
-      real.set(key, real.has(key) && real.get(key)?.key !== own.key ? null : own);
+      const words = wordsOf(tidy(own.name));
+      const key = words.join(" ");
+      // only a barcode, marks or a size is no name to join by
+      if (plainWords(words).length)
+        real.set(key, real.has(key) && real.get(key)?.key !== own.key ? null : own);
       continue;
     }
     const stem = nameStem(p.name);
@@ -175,7 +185,7 @@ function cutAt(name: string): string {
 export function findProductLines<
   P extends FamilyProduct & { isActive?: boolean; pricePerUnit?: unknown },
 >(catalog: ReadonlyArray<P>, picked: ReadonlyArray<string>) {
-  const active = catalog.filter((p) => p.isActive !== false);
+  const active = catalog.filter((p) => p.isActive !== false && p.name);
   const unlinked = active.filter((p) => !p.parentProductId);
   const now = familyByName(active, (p) => p, picked);
   const isGrouped = (p: P) => now(p)!.key !== p.id;
@@ -209,9 +219,8 @@ export function findProductLines<
       start =
         pickedStem(members[0].p.name, new Set([all[0].slice(0, n).join(" ")]))?.start ?? start;
     }
-    // a beginning has a plain word, and fits the setting
-    if (start.length <= 200 && /(?<!\S)\p{L}{2,}(?!\S)/u.test(keyOf(start)))
-      found.set(keyOf(start), start);
+    // no brand of digits or marks only, and it must fit the setting
+    if (start.length <= 200 && plainWords(wordsOf(start)).length) found.set(keyOf(start), start);
   }
 
   const known = [...new Map([...heads, ...found])];

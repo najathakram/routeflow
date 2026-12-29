@@ -99,6 +99,25 @@ describe("summarizeByProduct (W-2719): a beginning the business picked", () => {
     ]);
   });
 
+  it("a product read without its name still hides the list", () => {
+    const nameless = product("x", { name: undefined as unknown as string });
+    const kits = ["Acme Kit 30K Mango", "Acme Kit 30K Lime"];
+    expect(rows(["Acme Kit 30K"], ...kits, nameless)).toEqual([]);
+  });
+
+  it("a product whose name was cleared keeps its own blank row, whatever is picked", () => {
+    const blanks = ["x", "y"].map((id) => product(id, { name: "" }));
+    const kits = ["Acme Kit 30K Mango", "Acme Kit 30K Lime"];
+    for (const picked of [["Acme Kit 30K"], ["Acme Kit 30K", "***"], ["Acme Kit 30K", ""]])
+      expect(rows(picked, ...kits, ...blanks)).toEqual(["Acme Kit 30K: 2", ": 1", ": 1"]);
+  });
+
+  it("a picked beginning with no plain word adds nothing up", () => {
+    const names = ["5CT 012345678905", "5CT Lime", "5CT Mint"];
+    for (const picked of ["012345678905", "---", "5CT"])
+      expect(rows([picked], ...names)).toEqual([]);
+  });
+
   it("a real family wins over a picked beginning", () => {
     const linked = (name: string) =>
       product(name, { parentProductId: "fam", parent: { name: "Acme Jar" } });
@@ -201,6 +220,12 @@ describe("findProductLines (W-2719)", () => {
     ],
     ["products that group by their dash", kits.map((n) => n.replace("30K ", "30K 5-CT - "))],
     ["names that start with the number", ["5 Star Pad", "5 Alarm Sauce", "5 Point Tape"]],
+    [
+      "products with no name, or only a barcode for one",
+      [undefined, "", "012345678905 Mint", "998877665544", "***"].map((name, i) =>
+        product(`x${i}`, { name: name as string }),
+      ),
+    ],
     ["nothing", []],
   ])("finds nothing in %s", (_case, products) => {
     expect(find(products)).toEqual([]);
