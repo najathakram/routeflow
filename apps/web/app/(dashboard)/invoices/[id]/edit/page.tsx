@@ -1845,6 +1845,8 @@ export default function EditInvoicePage() {
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
+                            // W-3531: the old line's discount was the admin's; a new line of his has none
+                            ...(swapped && limited ? { discount: 0 } : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
                             ...(swapped
                               ? {
