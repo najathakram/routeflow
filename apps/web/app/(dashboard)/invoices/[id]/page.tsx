@@ -610,6 +610,7 @@ export default function InvoiceDetailPage() {
   // leaves the invoice stuck in DRAFT (and payments locked).
   const [sendBlocked, setSendBlocked] = React.useState<SendBlocked | null>(null);
   const shownAtSend = React.useRef(invoice); // W-3455: what the press on the bar showed
+  const sending = React.useRef(false); // W-3600: a second press before the first settles is dropped
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const dupEdit = useDuplicatePaymentWarning(editingPayment?.id);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
@@ -788,9 +789,12 @@ export default function InvoiceDetailPage() {
       setSendBlocked({ kind: "no-email", alreadySent: status !== "DRAFT" });
       return;
     }
+    if (sending.current) return;
+    sending.current = true;
     sendInvoiceEmail.mutate(
       { shown: invoice, email: customerEmail, variant: pdfVariant, ccRemove },
       {
+        onSettled: () => (sending.current = false),
         onSuccess: (res) => {
           // Resend rescued a tenant-SMTP failure — this is still a success (the
           // invoice went out), but the operator needs to know their OWN mail is
@@ -848,7 +852,10 @@ export default function InvoiceDetailPage() {
   };
 
   const handleMarkAsSent = () => {
+    if (sending.current) return;
+    sending.current = true;
     sendInvoice.mutate(shownAtSend.current ?? invoice, {
+      onSettled: () => (sending.current = false),
       onSuccess: () => {
         setSendBlocked(null);
         toast({

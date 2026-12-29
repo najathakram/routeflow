@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, screen, renderWithProviders, waitFor, within } from "@/test-utils/render";
+import { act, fireEvent, screen, renderWithProviders, waitFor, within } from "@/test-utils/render";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import InvoiceDetailPage from "./page";
@@ -234,7 +234,9 @@ describe("InvoiceDetailPage: issue a draft without emailing it (W-3600)", () => 
   ])("Issue invoice %s: one press, issued, nothing emailed", async (_name, email) => {
     mockServer = invoice({ customer: { id: "c1", businessName: "Acme Foods", email } });
     mount();
-    await userEvent.setup().dblClick(await button("Issue invoice"));
+    const issue = await button("Issue invoice");
+    fireEvent.click(issue);
+    fireEvent.click(issue); // before the first press is even drawn
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
     expect(urls()).toEqual(["/invoices/inv-1/send"]);
     expect(mockToast).toHaveBeenCalledWith({
@@ -249,7 +251,8 @@ describe("InvoiceDetailPage: issue a draft without emailing it (W-3600)", () => 
     const email = await button("Issue and email");
     const issue = await button("Issue invoice");
     expect(issue.compareDocumentPosition(email)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    await userEvent.setup().dblClick(email);
+    fireEvent.click(email);
+    fireEvent.click(email);
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
     expect(urls()).toEqual(["/invoices/inv-1/send-email"]);
   });
