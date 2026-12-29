@@ -25,6 +25,7 @@ import { BUG_ID_RE, validateEvent } from "./schema.mjs";
 import { fold, holderLabel, holdsClaim } from "./fold.mjs";
 import { allocateItemId, utcDate } from "./ids.mjs";
 import { pidAlive } from "./single-instance.mjs";
+import { clearStaleStoreLock } from "./store-lock.mjs";
 import { REPO_ROOT, loadConfig, opsHome, specsDir } from "./config.mjs";
 import { RegistryUnavailable, registryDir } from "./registry.mjs";
 
@@ -591,6 +592,9 @@ export async function syncSpecs(
   { bugIds = new Set(), afterCommit: given, fetched, deadline } = {},
 ) {
   let error = null;
+  // Every write and pass comes through here: a git killed mid-commit must not block them all.
+  const cleared = held.getStore() && clearStaleStoreLock({ dir, aside: true });
+  if (cleared) console.error(cleared);
   await ensureAttached(dir);
   let afterCommit = await viewsHookFor(dir, given);
   if (afterCommit) await dropUnpushedViews(dir);
