@@ -1,4 +1,4 @@
-import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import VendorBillDetailPage from "./page";
 
@@ -40,6 +40,8 @@ const FOUND: Record<string, object> = {
   COLA,
   CASE: { ...CRATE, ...level("CASE", "BOX") },
   PIECE: { ...CRATE, ...level("PIECE", "UNIT") },
+  "733000000011": COLA,
+  "733000000028": { ...CRATE, ...level("733000000028", "BOX") },
 };
 
 let bill: typeof draft;
@@ -435,3 +437,95 @@ it.each(["RECEIVED", "PARTIAL", "PAID", "VOID", "DRAFT"])(
     expect(queryBox()).toBeNull();
   },
 );
+
+/** W-3592: keys at `gap` ms, with the time in the event as a browser gives it. Only a `wait` rests. */
+let at = 0;
+async function wait(ms: number) {
+  at += ms;
+  await act(() => jest.advanceTimersByTimeAsync(ms));
+}
+async function keys(text: string, gap = 10) {
+  for (const key of text) {
+    await wait(gap);
+    put(box().value + key);
+  }
+}
+/** The box's text after one key, one paste or one edit. */
+function put(value: string) {
+  const event = createEvent.change(box(), { target: { value } });
+  Object.defineProperty(event, "timeStamp", { value: at });
+  fireEvent(box(), event);
+}
+async function reply(n = answers.length) {
+  answers.splice(0, n).forEach((a) => a());
+  await wait(0);
+}
+
+describe("a scanner that sends no end key", () => {
+  const [A, B, UNKNOWN] = ["733000000011", "733000000028", "999000111222"];
+  beforeEach(async () => {
+    await edit();
+    jest.useFakeTimers();
+  });
+  afterEach(() => jest.useRealTimers());
+  /** The press on Save changes, which leaves the box first. */
+  function leaveAndSave() {
+    fireEvent.blur(box());
+    pressSave();
+  }
+
+  it("a code without an end key counts", async () => {
+    await keys(A);
+    await wait(300);
+    await reply();
+    expect(shown()).toBe("2  40");
+    expect(box()).toHaveValue("");
+  });
+
+  it("two codes without an end key, a second apart", async () => {
+    for (const code of [A, B]) {
+      await keys(code);
+      await wait(1_000);
+      await reply();
+    }
+    expect(shown()).toBe("2  40 1 24 12.0000");
+    expect(box()).toHaveValue("");
+  });
+
+  it("a code without an end key, then Save at once", async () => {
+    await keys(B);
+    leaveAndSave();
+    expect(mockPatch).not.toHaveBeenCalled();
+    await reply();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1, CRATE_1]);
+  });
+
+  it("an unknown code without an end key does not take Save back", async () => {
+    await keys(UNKNOWN);
+    leaveAndSave();
+    await reply();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1]);
+    expect(screen.getByText(`Not on the bill: ${UNKNOWN}`)).toBeInTheDocument();
+    expect(screen.queryByText(/isn't saved yet/)).toBeNull();
+  });
+
+  it("no answer in 6 seconds: saved without it, and the code is named", async () => {
+    await keys(B);
+    leaveAndSave();
+    await wait(6_000);
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1]);
+    expect(screen.getByText(`No answer for ${B}.`)).toBeInTheDocument();
+  });
+
+  it("an unknown code with Enter beside it still takes Save back", async () => {
+    scan("NO-SUCH");
+    await keys(B);
+    leaveAndSave();
+    await reply();
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(shown()).toBe("1  40 1 24 12.0000");
+  });
+});

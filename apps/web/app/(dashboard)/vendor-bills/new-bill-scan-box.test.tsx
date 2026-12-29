@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act } from "@testing-library/react";
+import { act, createEvent } from "@testing-library/react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
 import ExpensesPage from "./page";
 
@@ -68,18 +68,25 @@ const FOUND: Record<string, object> = {
   "COLA-CASE": { ...COLA, ...level("COLA-CASE", "BOX") },
   "BAG-01": BAG,
   "CRATE-PC": { ...CRATE, ...level("CRATE-PC", "UNIT") },
+  "733000000011": { ...COLA, ...level("733000000011", "BOX") },
+  "733000000028": { ...CRATE, ...level("733000000028", "UNIT") },
+  "CRATE-1": BAG,
+  "CRATE-10": { ...CRATE, ...level("CRATE-10", "UNIT") },
 };
 /** What the search gives for a code that is no product's own. */
 let near: Record<string, object[]>;
 let answers: Array<() => void>;
+let noList: boolean;
 beforeEach(() => {
   jest.clearAllMocks();
   window.localStorage.clear();
   near = {};
   answers = [];
+  noList = false;
   mockCreateBill.mockImplementation((_bill, on) => on?.onSuccess?.({ id: "b1" }));
   mockGet.mockImplementation((url: string, opts?: { params?: { scanCode?: string } }) => {
     const code = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
+    if (!code && noList) return Promise.reject(new Error("no network"));
     if (!code) return Promise.resolve({ data: { data: near[opts?.params?.scanCode ?? ""] ?? [] } });
     return new Promise((resolve, reject) =>
       answers.push(() =>
@@ -446,5 +453,292 @@ describe("the scan box", () => {
     await act(() => new Promise<void>((done) => setTimeout(done, 80)));
     expect(shown()).toEqual(["Acme Cola | 1 | 5 | 41.2500", "Acme Bag | 1 |  | 2.5000"]);
     expect(box()).not.toHaveFocus();
+  });
+});
+
+/** W-3592: keys at `gap` ms, with the time in the event as a browser gives it. Only a `wait` rests. */
+let at = 0;
+async function wait(ms: number) {
+  at += ms;
+  await act(() => jest.advanceTimersByTimeAsync(ms));
+}
+async function keys(text: string, gap = 10) {
+  for (const key of text) {
+    await wait(gap);
+    put(box().value + key);
+  }
+}
+/** The box's text after one key, one paste or one edit. */
+function put(value: string) {
+  const event = createEvent.change(box(), { target: { value } });
+  Object.defineProperty(event, "timeStamp", { value: at });
+  fireEvent(box(), event);
+}
+async function reply(n = answers.length) {
+  answers.splice(0, n).forEach((a) => a());
+  await wait(0);
+}
+
+describe("a scanner that sends no end key", () => {
+  const A = "733000000011";
+  const B = "733000000028";
+  const NONE = " | 1 |  | ";
+  const COLA_1 = "Acme Cola | 1 | 5 | 41.2500";
+  const COLA_2 = "Acme Cola | 2 | 5 | 41.2500";
+  const CRATE_1 = "Acme Crate | 1 |  | 0.5000";
+  const PRESS = "Press Enter to add it.";
+  const line = () => document.querySelector("p[aria-live=polite]")!.textContent;
+  const key = (name: string) => fireEvent.keyDown(box(), { key: name });
+  beforeEach(async () => {
+    await open();
+    jest.useFakeTimers();
+  });
+  afterEach(() => jest.useRealTimers());
+  /** A scan, its rest and its answer. */
+  async function count(code: string, gap?: number) {
+    await keys(code, gap);
+    await wait(300);
+    await reply();
+  }
+
+  it.each([10, 80])("a code without an end key counts, %i ms a key", async (gap) => {
+    await count(A, gap);
+    expect(shown()).toEqual([COLA_1]);
+    expect(box()).toHaveValue("");
+    expect(line()).toBe("Added Acme Cola");
+  });
+
+  it("a code that comes in one piece counts", async () => {
+    await wait(1_000);
+    put(A);
+    await wait(300);
+    await reply();
+    expect(shown()).toEqual([COLA_1]);
+  });
+
+  it("two codes without an end key, a second apart", async () => {
+    await count(A);
+    await wait(1_000);
+    await count(B);
+    expect(shown()).toEqual([COLA_1, CRATE_1]);
+    expect(box()).toHaveValue("");
+  });
+
+  it.each([
+    ["200 ms apart", 200],
+    ["a second apart, the first answer still out", 1_000],
+  ])("two codes %s both count, in their order", async (_n, pause) => {
+    await keys(A);
+    await wait(pause);
+    await count(B);
+    expect(shown()).toEqual([COLA_1, CRATE_1]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("the same code twice counts 2", async () => {
+    await count(A);
+    await count(A);
+    expect(shown()).toEqual([COLA_2]);
+  });
+
+  it("a code without an end key, then Create at once", async () => {
+    await keys(A);
+    fireEvent.blur(box()); // the press on Create
+    create();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+    await reply();
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+  });
+
+  it("left while the question is out: asked once, counted once, also behind the same code", async () => {
+    await keys("1" + A);
+    await wait(500);
+    put(A); // a hand edit: the first character is taken out
+    await wait(500);
+    await keys(A);
+    await wait(300);
+    fireEvent.blur(box());
+    await reply();
+    await wait(1_000);
+    await reply();
+    expect(shown()).toEqual([COLA_1]);
+    expect(box()).toHaveValue(A);
+  });
+
+  it("an unknown code, then a good one, no end key", async () => {
+    await count("999000111222");
+    expect(line()).toBe("999000111222 is not on the bill. Press Enter to look it up.");
+    await wait(1_000);
+    await count(A);
+    expect(shown()).toEqual([COLA_1]);
+    expect(box()).toHaveValue("999000111222");
+    expect(line()).toBe(
+      "Added Acme Cola. 999000111222 is not on the bill. Press Enter to look it up.",
+    );
+  });
+
+  it("an unknown code, then Create at once: the bill goes without it and the code is named", async () => {
+    await count(A);
+    await keys("999000111222");
+    fireEvent.blur(box());
+    create();
+    await reply();
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+    expect(screen.getAllByText("Not on the bill: 999000111222").length).toBeGreaterThan(0);
+    expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
+  });
+
+  it("an unknown and a good code, then Create at once: the good one is sent, the other is named", async () => {
+    await keys("999000111222");
+    await wait(200);
+    await keys(A);
+    fireEvent.blur(box());
+    create();
+    await reply();
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+    expect(screen.getAllByText("Not on the bill: 999000111222").length).toBeGreaterThan(0);
+    expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
+  });
+
+  it("a scan behind typed text", async () => {
+    await keys("12", 200);
+    await wait(900);
+    await count(A);
+    expect(shown()).toEqual([COLA_1]);
+    expect(box()).toHaveValue("12");
+  });
+
+  it("a scan over selected text is read whole", async () => {
+    await keys("OLD", 200);
+    await wait(900);
+    put(A[0]);
+    await count(A.slice(1));
+    expect(shown()).toEqual([COLA_1]);
+    expect(box()).toHaveValue("");
+  });
+
+  it.each([
+    [
+      "is saved, as an extra barcode",
+      () => (near = { "CRATE-1": [{ barcodes: [{ code: "crate-10" }] }] }),
+    ],
+    ["may be among too many to see", () => (near = { "CRATE-1": Array(20).fill({ sku: "X" }) })],
+    ["can't be looked up", () => (noList = true)],
+  ])("a longer code %s: nothing counts until Enter", async (_n, given) => {
+    given();
+    await count("CRATE-1");
+    expect(shown()).toEqual([NONE]);
+    expect(box()).toHaveValue("CRATE-1");
+    expect(line()).toBe(PRESS);
+    key("Enter");
+    await reply();
+    expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
+  });
+
+  it("no network: nothing counts and the code stays", async () => {
+    mockGet.mockRejectedValue(new Error("no network"));
+    await count(A);
+    expect(shown()).toEqual([NONE]);
+    expect(box()).toHaveValue(A);
+    expect(line()).toBe("Scan lookup failed — try again");
+  });
+
+  it.each([400, 900])(
+    "Enter %i ms late counts 1, not 2, whenever the answer comes",
+    async (late) => {
+      await keys(A);
+      await wait(late);
+      key("Enter"); // before the answer
+      await reply();
+      expect(shown()).toEqual([COLA_1]);
+      await count(A);
+      await wait(late - 300);
+      key("Enter"); // after it
+      await reply();
+      expect(shown()).toEqual([COLA_2]);
+      expect(box()).toHaveValue("");
+    },
+  );
+
+  it("Enter in the moment of the answer finds an empty box", async () => {
+    await keys(A);
+    await wait(300);
+    // Outside act, as in a browser: React renders later, in a task of its own.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    answers.splice(0).forEach((a) => a());
+    for (let i = 0; i < 50 && box().value; i++) await Promise.resolve();
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    key("Enter");
+    await reply();
+    expect(shown()).toEqual([COLA_1]);
+  });
+
+  it("Freight, a pause, in: stays as typed", async () => {
+    await keys("Freight", 60);
+    await wait(900);
+    expect(line()).toBe(PRESS);
+    await keys(" in", 60);
+    await wait(900);
+    expect(box()).toHaveValue("Freight in");
+    expect(answers).toHaveLength(0);
+  });
+
+  it("CRATE-1, a pause, 0, Enter is CRATE-10 once", async () => {
+    near = { "CRATE-1": [{ sku: "CRATE-10" }] };
+    await count("CRATE-1");
+    await keys("0");
+    key("Enter");
+    await wait(300);
+    await reply();
+    expect(shown()).toEqual([CRATE_1]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("Backspace while the lookup is out adds nothing", async () => {
+    await keys("CRATE-10");
+    await wait(300);
+    put("CRATE-1");
+    await reply();
+    await wait(1_000);
+    expect(answers).toHaveLength(0);
+    expect(shown()).toEqual([NONE]);
+    expect(box()).toHaveValue("CRATE-1");
+  });
+
+  it("a key typed while the lookup is out: the code is not taken from under it", async () => {
+    await keys("CRATE-1");
+    await wait(300);
+    await keys("5");
+    await reply();
+    expect(shown()).toEqual([NONE]);
+    expect(box()).toHaveValue("CRATE-15");
+  });
+
+  it("a near match is offered only after Enter", async () => {
+    near = { "NEAR-12": [BAG] };
+    await count("NEAR-12");
+    expect(screen.queryByRole("group", { name: "Did you mean" })).toBeNull();
+    expect(shown()).toEqual([NONE]);
+    key("Enter");
+    await reply();
+    expect(screen.getByRole("group", { name: "Did you mean" })).toBeInTheDocument();
+  });
+
+  it("a code typed slowly waits for Enter, also when the box is left", async () => {
+    await keys(A, 150);
+    await wait(2_000);
+    fireEvent.blur(box());
+    expect(answers).toHaveLength(0);
+    expect(line()).toBe(PRESS);
+    expect(box()).toHaveValue(A);
+  });
+
+  it("the window closed at once: nothing is asked later, nothing on the next form", async () => {
+    await keys(A);
+    fireEvent.click(button("Cancel"));
+    await wait(1_000);
+    expect(answers).toHaveLength(0);
+    expect(mockCreateBill).not.toHaveBeenCalled();
   });
 });

@@ -5,8 +5,8 @@ import type { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
 type Found = Awaited<ReturnType<typeof resolveBillScan>>;
-/** `title`: why it is not on the bill. */
-type Scan = { title: string; said?: boolean };
+/** `title`: why it is not on the bill. `quiet`: asked without an end key, so it never takes a Save back (W-3592). */
+type Scan = { title: string; said?: boolean; quiet?: boolean };
 
 /**
  * W-3302: the scan box's lookups of one bill form. Save or Create waits for them, 6 seconds at most, then runs once
@@ -18,7 +18,7 @@ export function useBillScans(holds: boolean) {
   const [formNo, setFormNo] = React.useState(0);
   const [out, setOut] = React.useState<Scan[]>([]);
   const [pressed, setPressed] = React.useState<boolean | null>(null); // the waiting press's `allowDuplicate`
-  const [added, setAdded] = React.useState(""); // the name of the product just scanned
+  const [status, setStatus] = React.useState(""); // the line under the box
   const now = React.useRef(pressed); // read when a lookup answers
   now.current = pressed;
   const scans = React.useRef(out); // the newest `out`
@@ -31,12 +31,13 @@ export function useBillScans(holds: boolean) {
 
   /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
   function miss(scan: Scan, waits: boolean) {
-    if (scan.said) return;
+    if (scan.said || (scan.quiet && !waits)) return;
     scan.said = true;
-    if (waits && holds) setPressed(null);
+    const back = waits && holds && !scan.quiet;
+    if (back) setPressed(null);
     else if (waits) left.current.push(scan);
     const description = "The bill isn't saved yet. Save again to save it without this item.";
-    toast({ title: scan.title, variant: "error", ...(waits && holds && { description }) });
+    toast({ title: scan.title, variant: "error", ...(back && { description }) });
   }
 
   React.useEffect(() => () => void (scans.current = []), []); // the page is left
@@ -64,25 +65,34 @@ export function useBillScans(holds: boolean) {
     setOut((scans.current = [])); // an answer to an earlier form or edit adds nothing
     turn.current = undefined;
     setPressed(null);
-    setAdded("");
+    setStatus("");
   }, []);
 
   /**
    * Gives `add` what a code finds, in the order of the scans; one without an answer holds the next 6 seconds only.
-   * Returns the near matches of a code that is not found, if the form is still there.
+   * Returns the near matches of a code that is not found, if the form is still there. A `quiet` question (W-3592) may
+   * be about several codes: `add` returns the ones that are not on the bill.
    */
-  async function place(code: string, find: Promise<Found>, add: (product: ProductOption) => void) {
-    const scan: Scan = { title: `No answer for ${code.trim()}.` };
+  async function place<P = ProductOption>(
+    code: string,
+    find: Promise<Omit<Found, "product"> & { product?: P }>,
+    add: (product: P) => string | void,
+    quiet?: boolean,
+  ) {
+    const scan: Scan = { title: `No answer for ${code.trim()}.`, quiet };
     const before = turn.current;
     const late = new Promise((end) => setTimeout(end, SCAN_LOOKUP_TIMEOUT_MS));
     turn.current = Promise.race([Promise.all([find, before]), late]);
     keep([...scans.current, scan]);
-    setAdded("");
+    setStatus("");
     const [found] = await Promise.all([find, before]);
     const open = scans.current.includes(scan);
     keep(scans.current.filter((s) => s !== scan));
-    if (found.product) return void (open && add(found.product));
-    scan.title = found.miss.includes(code.trim()) ? found.miss : `${code.trim()}: ${found.miss}`;
+    const missing = found.product && open && add(found.product);
+    if (found.product && !missing) return;
+    if (missing) scan.title = `Not on the bill: ${missing}`;
+    else
+      scan.title = found.miss.includes(code.trim()) ? found.miss : `${code.trim()}: ${found.miss}`;
     miss(scan, open && now.current !== null);
     return open ? (found.matches ?? []) : undefined;
   }
@@ -91,8 +101,8 @@ export function useBillScans(holds: boolean) {
     formNo,
     looking: out.length > 0,
     timeoutMs: holds ? SCAN_LOOKUP_TIMEOUT_MS : undefined,
-    added,
-    setAdded,
+    status,
+    setStatus,
     waiting: pressed !== null,
     run,
     box,
