@@ -7,8 +7,8 @@ import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { useStaffAccess } from "@/lib/staff-access";
 
-/** W-3531: columns a ready-made access isn't served (money, credit, cost, other price tiers): never shown to it. */
-const NOT_IN_ACCESS = /^(toCollect|receivables|credits|averageCost|noCost|priceTier\d|msrp)$/;
+/** W-3531: columns a ready-made access isn't served (money, credit, cost, other price tiers, the private note): never shown to it. */
+const NOT_IN_ACCESS = /^(note|toCollect|receivables|credits|averageCost|noCost|priceTier\d|msrp)$/;
 
 type Settings = { listColumns?: ListColumnsHidden } | undefined;
 

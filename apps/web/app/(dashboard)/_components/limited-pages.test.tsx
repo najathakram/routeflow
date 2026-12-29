@@ -163,6 +163,15 @@ describe("lists: the existing page, without the closed parts", () => {
     expect(document.body.textContent).not.toContain("$0.00");
     expect(closedReads()).toEqual([]);
   });
+  it.each([I, P])("invoices: no private note and no Add note (W-3530), %j", async (access) => {
+    mockAnswers["/invoices"] = { ...page, data: [{ ...invoice, staffNote: "Slow payer" }] };
+    show(<InvoicesPage />, access);
+    expect(await screen.findAllByText("Acme Co")).not.toHaveLength(0);
+    await settled();
+    expect(button(/note/i)).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Note" })).toBeNull();
+    expect(document.body.textContent).not.toContain("Slow payer");
+  });
   it("invoices: the Overdue tab asks for the overdue ones", async () => {
     mockSearch = new URLSearchParams("status=OVERDUE");
     show(<InvoicesPage />);
@@ -233,6 +242,13 @@ describe("records: a page of facts", () => {
     expect(document.body.textContent).not.toMatch(/balance due|\bpaid\b|\$0\.00/i);
     await settled();
     expect(closedReads()).toEqual([]);
+  });
+  it.each([I, P])("an invoice: no private note and no box for one (W-3530), %j", async (access) => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, staffNote: "Slow payer" };
+    record(`/invoices/${ID}`, access);
+    expect(await screen.findByText("Ring the bell")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/private note|slow payer/i);
+    expect(screen.queryByRole("textbox", { name: /note/i })).toBeNull();
   });
   it("past its due day: the page says overdue, and no amount", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, dueDate: "2026-12-02", isOverdue: true };
@@ -343,6 +359,30 @@ describe("New invoice", () => {
     expect(button(/show cost|add a charge/i)).toBeNull();
     expect(closedReads()).toEqual([]);
   });
+  it.each([I, P])(
+    "no private note (W-3530): one typed before the access is neither shown nor sent, %j",
+    async (access) => {
+      mockAnswers[`/products/${PROD}`] = { id: PROD, name: "Widget", pricePerUnit: "50.00" };
+      const line = { productId: PROD, description: "Widget", qty: 1, unitPrice: 50, discount: 0 };
+      writeInvoiceDraft(invoiceDraftKey("acme", "u1"), {
+        ...{ basis: "newSale", customer, lines: [{ ...line, taxable: false }] },
+        ...{ deliveredNow: true, staffNote: "Slow payer" },
+      });
+      window.history.replaceState({}, "", "/invoices/new");
+      show(<NewInvoicePage />, access);
+      await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
+      await screen.findByDisplayValue("Widget");
+      expect(document.body.textContent).not.toMatch(/private note|slow payer/i);
+      expect(screen.queryByRole("textbox", { name: "Private note" })).toBeNull();
+      mockSend.mockRejectedValueOnce(new Error("Network Error"));
+      await userEvent.click(screen.getByRole("button", { name: /issue invoice/i }));
+      expect(await screen.findByTestId("sale-unknown")).not.toHaveTextContent(/private note/i);
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith(`/invoices/${ID}`));
+      await settled();
+      expect(mockSend.mock.calls.map(([, url]) => url)).toEqual(["/orders/sell", "/orders/sell"]);
+    },
+  );
   it("a customer whose terms the answer leaves out: no due date and no term is sent", async () => {
     const body = await sell();
     expect(body).toMatchObject({ customerId: CUST });

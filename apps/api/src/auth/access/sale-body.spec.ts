@@ -76,6 +76,7 @@ describe("a new sale", () => {
     ["inlineReturn", { items: [] }],
     ["constructor", 1],
     ["aNewField", "x"],
+    ["staffNote", "x"], // W-3530: the staff's private note
   ])("%s %j is refused", async (key, value) => {
     expect(await sell({ [key]: value })).toBe(REFUSED);
   });

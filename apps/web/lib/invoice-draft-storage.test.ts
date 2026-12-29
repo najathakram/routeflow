@@ -66,18 +66,19 @@ describe("invoiceDraftKey", () => {
   });
 });
 
-it("a kept sale holds no cost, not even the one under a picked unit", () => {
+it("a kept sale holds no cost, not even the one under a picked unit, and no private note (W-3530)", () => {
   const line = { ...form().lines[0], avgCost: 6.25, packBase: { unit: "case", unitCost: 6.25 } };
   const sale = {
     saleKey: "k",
     unknown: {},
     saleDto: {},
     send: false,
-    form: form({ lines: [line] }),
+    form: form({ lines: [line], staffNote: "Slow payer" }),
   };
   keepHeldSale(KEY, sale as unknown as Parameters<typeof keepHeldSale>[1]);
-  expect(window.sessionStorage.getItem(KEY)).not.toMatch(/6\.25|cost/i);
+  expect(window.sessionStorage.getItem(KEY)).not.toMatch(/6\.25|cost|slow payer/i);
   expect(readHeldSale(KEY)?.form.lines[0].packBase).toEqual({ unit: "case" });
+  window.sessionStorage.clear();
 });
 
 describe("invoice draft storage", () => {

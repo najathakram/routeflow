@@ -158,7 +158,7 @@ const NEVER = [
   "aColumnOfTomorrow", "accountBlock", "openBalance", "unusedCredits", "creditLimit", "creditHoldReason", "taxId",
   "creditApplied", "advanceApplied", "pendingAmount", "overpaidBy", "toCollect", "paidAtSale",
   "depositPercent", "depositAmount", "depositOverdue", "defaultDepositPercent", "depositDefaultPercent",
-  "creditedLineIds", "dispute", "followUpState", "revisionCount", "internalNotes", "creditNote",
+  "creditedLineIds", "dispute", "followUpState", "revisionCount", "internalNotes", "staffNote", "creditNote",
   "creditNoteNumber", "bankCharges", "recordedById", "imageKey", "averageCost", "standardCost", "overrideReason",
   "restrictionOverrideReason", "collector", "tempPassword", "password", "username", "ownerName", "invoiceCcRecipients",
   "ccTo", "remittance", "showAccountBalance", "pdfUrl", "writeOffReason", "tenantId",

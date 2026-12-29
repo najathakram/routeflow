@@ -448,13 +448,13 @@ export function keepHeldSale(key: string | null, sale: HeldSale | null): void {
   if (!key || impersonating()) return;
   try {
     if (!sale) return window.sessionStorage.removeItem(key);
-    // a cost is never stored
+    // a cost is never stored; a private note would outlast sign-out here (the panel says to copy it)
     const lines = sale.form.lines.map((l) => ({
       ...l,
       avgCost: undefined,
       packBase: l.packBase && { ...l.packBase, unitCost: undefined },
     }));
-    const json = JSON.stringify({ ...sale, form: { ...sale.form, lines } });
+    const json = JSON.stringify({ ...sale, form: { ...sale.form, lines, staffNote: undefined } });
     window.sessionStorage.setItem(key, json);
   } catch {
     /* storage unavailable: the open page still holds it */
