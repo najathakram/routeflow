@@ -72,6 +72,7 @@ import {
   lockTemplateThenFindReplay,
   replayCutoff,
 } from "./generate-replay";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 /** A due template as the 06:00 cron loads it (its items and the customer's name for operator notices). */
 interface DueTemplate {
@@ -1586,6 +1587,7 @@ export class OrderTemplatesService {
     const operators = await this.prisma.user.findMany({
       where: {
         tenantId: this.prisma.getTenantId(),
+        ...NOT_LIMITED_STAFF,
         role: { in: ["OPERATOR", "TENANT_ADMIN"] },
         status: "ACTIVE",
       },
@@ -1663,7 +1665,12 @@ export class OrderTemplatesService {
 
     const tenantId = this.prisma.getTenantId();
     const operators = await this.prisma.user.findMany({
-      where: { tenantId, role: { in: ["OPERATOR", "TENANT_ADMIN"] }, status: "ACTIVE" },
+      where: {
+        tenantId,
+        ...NOT_LIMITED_STAFF,
+        role: { in: ["OPERATOR", "TENANT_ADMIN"] },
+        status: "ACTIVE",
+      },
       select: { id: true },
     });
     const opBody = `Standing order "${template.name}" skipped ${skippedCount} unlicensed regulated line(s): ${categories}.`;

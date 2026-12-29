@@ -41,6 +41,12 @@ describe("FollowUpService.setCollector", () => {
       id: "s1",
       tenantId: "t1",
       status: "ACTIVE",
+      NOT: {
+        role: "OPERATOR",
+        deniedCapabilities: {
+          hasSome: ["ALL_EXCEPT_INVOICING", "ALL_EXCEPT_INVOICING_AND_PAYMENTS"],
+        },
+      },
       role: { in: ["OPERATOR", "TENANT_ADMIN"] },
     });
     expect(h.tx.customerCollectionState.updateMany).toHaveBeenCalledWith({

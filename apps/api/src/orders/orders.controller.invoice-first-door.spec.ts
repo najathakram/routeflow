@@ -72,6 +72,7 @@ describe("OrdersController: the invoice-first door (7b)", () => {
           useValue: {
             mode: () => "live",
             hasAny: async (_u: unknown, groups: string[]) => groups.some((g) => held.includes(g)),
+            effective: async () => ({ groups: held, version: 1 }),
           },
         },
       ],

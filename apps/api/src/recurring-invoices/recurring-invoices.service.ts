@@ -34,6 +34,7 @@ import {
 import { loadTierBaseline } from "../invoices/invoice-line-override";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS } from "./recurring-run-issued";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS };
 /** REG-B106: RecurringInvoice.lastRunStatus values (schema comment: "SUCCESS" | "FAILED"). */
@@ -470,6 +471,7 @@ export class RecurringInvoicesService {
     const operators = await this.prisma.user.findMany({
       where: {
         tenantId: this.prisma.getTenantId(),
+        ...NOT_LIMITED_STAFF,
         role: { in: ["OPERATOR", "TENANT_ADMIN"] },
         status: "ACTIVE",
       },

@@ -1315,6 +1315,8 @@ export const API_ERROR_CODES = {
   ACTIVATION_LAST_PAYMENT_CHANGED: "ACTIVATION_LAST_PAYMENT_CHANGED",
   /** 403 `code` when an operator holds none of the feature groups an endpoint needs; `groups` lists them. */
   PERMISSION_DENIED: "PERMISSION_DENIED",
+  /** W-3531: 403 `code` when the operator's ready-made access does not include the endpoint. */
+  ACCESS_NOT_INCLUDED: "ACCESS_NOT_INCLUDED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
   /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
