@@ -333,19 +333,6 @@ describe("ImportService — import robustness (F17)", () => {
       }
     });
 
-    it("W-2269 (B240): orphanCount is the true count, not the 100-row sample length", async () => {
-      prisma.customer.count.mockResolvedValue(150);
-      prisma.customer.findMany.mockResolvedValue(
-        Array.from({ length: 5 }, (_, i) => ({ id: `c${i}`, businessName: `Acme ${i}` })),
-      );
-
-      const res = await service.diagnoseOrphanedContacts("tenant-1");
-
-      expect(res.orphanCount).toBe(150);
-      expect(res.sample).toHaveLength(5);
-      expect((prisma.customer.count.mock.calls[0][0] as any).where.tenantId).toBeNull();
-    });
-
     it("REG-B98 (T-B98): importProducts stores a comma-thousands rate cent-exact", async () => {
       const csv = "Item Name,Rate\n" + 'Widget XL,"4,567.89"\n';
 

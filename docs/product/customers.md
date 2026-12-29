@@ -385,8 +385,8 @@ has financial history is impossible by accident — it soft-deletes and preserve
   soft cap plus `CUSTOMER_PACK_100`; `flag.pricing_tiers`, `flag.credit_limits`, `flag.msrp` and
   `flag.sales_agents` each switch a slice of this domain on or off.
 - **Import & migration** — `POST /import/contacts` creates customers through the same cap gate as
-  single create; `Customer.zohoContactId` is the re-import identity key; `supplierOnly` and the
-  orphan-adoption endpoints keep imported vendor contacts out of the Customers list.
+  single create; `Customer.zohoContactId` is the re-import identity key; `supplierOnly`
+  keeps imported vendor contacts out of the Customers list.
 - **Analytics & bookkeeping** — `GET /analytics/customers/top`, AR aging, balance summary and
   bad-debts reports all key on `customerId` and must agree with `getStatementForOperator`'s
   outstanding figure — the one authoritative balance derivation.

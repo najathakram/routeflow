@@ -135,9 +135,6 @@ const TABLE: Record<
   "import/import.service.ts::importContacts::create#2": S,
   "import/import.service.ts::importContacts::create#3": S,
   "import/import.service.ts::importInvoices::create#0": S,
-  "import/import.service.ts::adoptOrphanedContacts::updateMany#0": E(
-    "adopts orphaned rows into a tenant",
-  ),
 };
 
 function walk(dir: string, out: string[] = []): string[] {
