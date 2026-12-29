@@ -2797,6 +2797,44 @@ check(
   );
 }
 
+if (process.platform !== "win32") {
+  // SJ5: the job's real work is often a grandchild (`sh -c "a && b"`): at the limit all of it ends BEFORE the slot is free.
+  // The second one ignores SIGTERM, so only the later SIGKILL ends it.
+  for (const [name, onTerm, killMs] of [
+    ["ends on SIGTERM", "process.exit(0)", 15_000],
+    ["ignores SIGTERM", "0", 600],
+  ]) {
+    const dir = mkTmp();
+    const pidFile = path.join(dir, "grandchild");
+    const js = `process.on("SIGTERM", () => { ${onTerm} }); setInterval(() => {}, 1e3);
+      require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`;
+    const t0 = Date.now();
+    const code = await withHeavySlot(
+      {
+        label: "sh",
+        branch: "b",
+        dir,
+        env: {},
+        maxHoldMs: 1500,
+        holdKillMs: killMs,
+        ...FAST,
+        ...NO_LOG,
+      },
+      async () =>
+        (await spawnAsync("sh", ["-c", `cd . && "$0" -e "$1"; true`, process.execPath, js])).status,
+    );
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    await new Promise((r) => setTimeout(r, 100));
+    const gone = !pidAlive(pid);
+    if (!gone) process.kill(pid, "SIGKILL");
+    check(
+      `SJ5 at the limit a grandchild that ${name} is gone too, and the slot is free`,
+      [code, gone, existsSync(lockFile(dir)), Date.now() - t0 < 10_000],
+      [HOLD_CAP_EXIT_CODE, true, false, true],
+    );
+  }
+}
+
 {
   // SJ4: an endless stream of short jobs (a new 5-min high ticket per slot every minute, five times what the slots can run)
   // never starves a long ordinary job: it starts within the 120 min age rule plus one short run.

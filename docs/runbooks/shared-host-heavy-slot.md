@@ -61,7 +61,10 @@ node scripts/heavy-slot.mjs run --label <x> --max-min 3 -- <command>  # a short 
 `RF_HEAVY_SLOT_PRIORITY=high`, and its holder ends it `n` minutes after it got the slot: exit 76, and a line
 that says to queue it again without `--max-min`. The limit counts running time only, never waiting. A long job
 is not starved: after 120 minutes in the line it counts as high too. Without a slot (CI, `RF_HEAVY_SLOT=off`,
-inside another hold, a `git push` or verify) there is no front place and no limit.
+inside another hold, a `git push` or verify) there is no front place and no limit. The end reaches the whole job,
+also behind `sh -c "a && b"` or a pipe: SIGTERM, then SIGKILL 15 s later (Windows: its process tree at once).
+A copy of the script from before W-3563 doesn't know the flag: it answers with exit 2 and runs nothing. Use a tree
+that has it.
 
 **Never wrap `git push` or `npm run verify`.** Push with a bare `git push`. The pre-push verify takes a
 verify seat, then its own heavy slot for the turbo step, and releases both before git sends anything

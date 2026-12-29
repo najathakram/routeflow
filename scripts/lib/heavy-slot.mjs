@@ -951,6 +951,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const activeChildren = new Set();
 let interruptedBy = null;
+let ownGroups = false; // POSIX, while this process holds a slot: each child leads its own process group (W-3563)
 let holdExpired = false; // W-759: the holder's cap fired; no further child may start under this lease
 
 /** Awaited async spawn with the heartbeat free to run. Resolves `{ status, signal, error }`. */
@@ -969,12 +970,18 @@ export function spawnAsync(cmd, args = [], options = {}) {
       return;
     }
     let child;
+    const group = ownGroups;
     try {
-      child = spawn(cmd, args, { stdio: "inherit", ...options });
+      child = spawn(cmd, args, {
+        stdio: "inherit",
+        ...options,
+        ...(group ? { detached: true } : {}),
+      });
     } catch (error) {
       resolve({ status: null, signal: null, error });
       return;
     }
+    child.signalPid = group && child.pid ? -child.pid : child.pid; // negative = the whole group
     activeChildren.add(child);
     let done = false;
     const finish = (r) => {
@@ -985,20 +992,26 @@ export function spawnAsync(cmd, args = [], options = {}) {
     };
     // 'exit' (not only 'close'): 'close' waits for every holder of the child's stdio, and an exited child's PID may be reused;
     // an exited child must never be a target of the cap's kill (SA review of #3688).
-    child.on("exit", () => activeChildren.delete(child));
+    // Except at the cap: a group outlives its first process, and its id is not reused while a member lives.
+    const groupLives = () =>
+      group && holdExpired && pidAlive(child.pid, () => process.kill(-child.pid, 0));
+    child.on("exit", () => groupLives() || activeChildren.delete(child));
     child.on("error", (error) => finish({ status: null, signal: null, error }));
-    child.on("close", (code, signal) => finish({ status: code, signal }));
+    const close = (code, signal) =>
+      groupLives() ? setTimeout(close, 100, code, signal) : finish({ status: code, signal });
+    child.on("close", close);
   });
 }
 
 function forwardSignal(sig) {
   for (const child of activeChildren) {
-    if (child.exitCode !== null || child.signalCode !== null) continue; // already gone: its PID may belong to someone else now
+    // Already gone: its PID may belong to someone else now. A group still listed here has a live member.
+    if (child.signalPid > 0 && (child.exitCode !== null || child.signalCode !== null)) continue;
     try {
       if (process.platform === "win32" && child.pid) {
         // child.kill() only ends the shell on Windows; take the child's own tree down.
         spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-      } else child.kill(sig);
+      } else if (child.signalPid) process.kill(child.signalPid, sig);
     } catch {
       /* already gone */
     }
@@ -1401,10 +1414,14 @@ export async function withHeavySlot(opts, fn) {
   process.on("exit", onExit);
   process.on("SIGINT", onInt);
   process.on("SIGTERM", onTerm);
+  // A child in its own group misses the terminal's hang-up, so pass it on. No terminal (nohup): leave SIGHUP alone.
+  const onHup = () => onSignal("SIGHUP");
+  if (process.platform !== "win32" && process.stderr.isTTY) process.on("SIGHUP", onHup);
   const priorToken = process.env.RF_HEAVY_SLOT_TOKEN;
   try {
     lease = await acquire(cfg, state);
     process.env.RF_HEAVY_SLOT_TOKEN = lease.token;
+    ownGroups = process.platform !== "win32";
     holdExpired = false;
     // W-759: the holder enforces its OWN cap. A job that hangs while this process still heartbeats would otherwise stall every
     // waiter. At the cap the holder ends its own guarded children (their process tree only); if fn still has not returned
@@ -1452,12 +1469,14 @@ export async function withHeavySlot(opts, fn) {
     lease.release(typeof result === "number" ? result : 0);
     return result;
   } finally {
+    ownGroups = false;
     lease?.release(1); // no-op once released; covers an exotic early exit
     if (priorToken === undefined) delete process.env.RF_HEAVY_SLOT_TOKEN;
     else process.env.RF_HEAVY_SLOT_TOKEN = priorToken;
     process.removeListener("exit", onExit);
     process.removeListener("SIGINT", onInt);
     process.removeListener("SIGTERM", onTerm);
+    process.removeListener("SIGHUP", onHup);
   }
 }
 
