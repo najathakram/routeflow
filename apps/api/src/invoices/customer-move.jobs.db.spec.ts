@@ -269,10 +269,10 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       prisma.order.update({ where: { id: s.orderId }, data: { status: to as never } });
     const invoice = (s: Sale) =>
       prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId }, include: { items: true } });
-    const move = async (s: Sale, customerId: string, more: object = {}): Promise<any> => {
+    const move = async (s: Sale, customerId: string, more = {}, by = user): Promise<any> => {
       const expectedUpdatedAt = (await invoice(s)).updatedAt.toISOString();
       const dto = { customerId, expectedUpdatedAt, reason: "wrong customer", ...more };
-      return run(() => mover.move(s.invoiceId, dto as never, user));
+      return run(() => mover.move(s.invoiceId, dto as never, by));
     };
     /** Whose it is and what it bills: the order, the invoice, every live invoice of the order. */
     const book = async (s: Sale) => {
@@ -750,6 +750,49 @@ describeDb("W-3620: the customer was wrong, and the person can still finish the 
       expect(await t.book(s)).toMatchObject({ customers: [t.b], invoice: "PAID", live: 1 });
       expect(await stamps(t, s)).toEqual([reason, reason]);
     }, 60_000);
+
+    /** Where the customer is, in a business that also has a store (TX): banned there, or nobody can tell. */
+    const PLACES: Array<[string, Array<{ state: string; isDefault: boolean }>]> = [
+      ["in a state that bans it", [{ state: "CA", isDefault: true }]],
+      ["with no state on file", []],
+      ["with two addresses and no default", ["CA", "TX"].map((state) => ({ state, isDefault: false }))],
+    ]; // prettier-ignore
+    it.each(
+      PLACES.flatMap(([w, p]) => [["moved to", w, p] as const, ["Undo back to", w, p] as const]),
+    )(
+      "law, state: DELIVERED, %s a pickup customer %s, by staff without Orders: saved, as on master",
+      async (job, _where, places) => {
+        const t = await business(kind);
+        const { prisma } = h;
+        const { tenantId } = t;
+        await banInCa(t, "pickup_ship");
+        const s = await t.sell(t.a, { fulfillPath: "SHIP" });
+        await t.status(s, "CONFIRMED", "OUT_FOR_DELIVERY", "DELIVERED");
+        const { id: sub } = await prisma.user.create({
+          data: {
+            email: `op-${tenantId}@example.invalid`, username: `op-${tenantId}`, role: "OPERATOR", tenantId,
+            deniedPermissionGroups: ["ORDERS"],
+          }, // prettier-ignore
+        });
+        const staff = { ...t.user, sub, username: "op", role: "OPERATOR" } as JwtPayload;
+        const undo = job !== "moved to";
+        const to = undo ? t.a : t.b;
+        const more = undo
+          ? { undoOf: (await t.move(s, t.c, {}, staff)).customerMoveId, reason: "back" }
+          : {};
+        await prisma.customerAddress.deleteMany({ where: { customerId: to } });
+        for (const { state, isDefault } of places)
+          await prisma.customerAddress.create({
+            data: {
+              tenantId, customerId: to, state, stateCode: state, isDefault, line1: "1 Test St", city: "Testville",
+              zip: "00000", addressType: "BILLING",
+            }, // prettier-ignore
+          });
+        await t.move(s, to, more, staff);
+        expect(await t.book(s)).toMatchObject({ customers: [to], order: "DELIVERED", total: 100 });
+      },
+      60_000,
+    );
 
     it("law, state: a pickup order is sold in the store, so b's own address asks nothing", async () => {
       const t = await business(kind);

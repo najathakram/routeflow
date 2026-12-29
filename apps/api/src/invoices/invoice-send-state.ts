@@ -36,6 +36,8 @@ import type { ChannelPrincipal } from "../selling-restrictions/selling-restricti
  *
  * WHOSE (W-3620): after a customer change only the emails sent while the invoice was its present customer's count, so
  * the first customer's do again after Undo. The one rule is the SQL in `emailedByInvoice`; a page and one invoice both ask it.
+ * It decides whether the invoice was emailed, not which email is shown: emailed to A, moved to B, emailed to B and moved
+ * back to A, it names the latest email, B's, as before W-3620.
  *
  * A `sentAt` with neither row is two different things: before `TRACKING_SINCE` it is an old send we cannot check
  * (`sentBeforeTracking`); on/after it, it was only MARKED sent (`markedSentNotEmailed`: Mark as Sent, a counter sale, a

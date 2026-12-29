@@ -1058,10 +1058,13 @@ export class InvoiceCustomerMove {
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
-        // An order says itself how its goods change hands (as in unvoidParams); only an invoice without one is judged as the customer's next order.
-        fulfilmentKind: pre.inv.orderId
-          ? await orderFulfilmentKind(this.prisma.forTenant(), pre.inv.orderId)
-          : await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
+        // The order says how its goods will change hands, and how a VOID invoice is unvoided (unvoidParams). Once they are
+        // delivered the move asks only what it always asked: the customer's own default.
+        fulfilmentKind:
+          pre.inv.orderId &&
+          (pre.inv.status === InvoiceStatus.VOID || pre.facts.order?.status !== "DELIVERED")
+            ? await orderFulfilmentKind(this.prisma.forTenant(), pre.inv.orderId)
+            : await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
       }),
       channel: "STAFF",
     });
@@ -1160,7 +1163,7 @@ export class InvoiceCustomerMove {
           data: {
             customerId: now.targetId,
             // W-3620: else the new customer's next order is added to this one, and Undo can't part them.
-            ...(now.facts.order?.status !== "DELIVERED" ? { skipAutoMerge: true } : {}),
+            skipAutoMerge: now.facts.order?.status !== "DELIVERED" ? true : undefined,
           },
         });
       }
@@ -1213,7 +1216,16 @@ export class InvoiceCustomerMove {
       // W-3620: delivery bills from the order's lines, so they carry what was said for the new customer, not for the old one.
       if (undelivered) {
         const orderId: string = now.inv.orderId;
-        await tx.orderItem.updateMany({ where: { orderId }, data: { ...CLEARED_OVERRIDE_STAMP } });
+        // CLEARED_OVERRIDE_STAMP, column by column: the order-line pins read the names.
+        await tx.orderItem.updateMany({
+          where: { orderId },
+          data: {
+            restrictionOverrideReason: null,
+            restrictionOverrideBy: null,
+            restrictionOverrideAt: null,
+            restrictionOverrideRuleIds: [],
+          },
+        });
         await stampRestrictionOverrides(tx, restriction, {
           model: "orderItem",
           parentId: orderId,
