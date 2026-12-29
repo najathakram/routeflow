@@ -28,8 +28,8 @@ export async function withBillDates(
   return rows.map((m) => ({ ...m, billMadeAt: made.get(m.reference ?? "") }));
 }
 
-/** `since`: when these goods were first recorded. */
-type Told = StoryRow & { quantity: Prisma.Decimal; since: number; gone: boolean };
+/** `away`: from when to when these goods were off stock: until they first came, and while their bill was back in draft. */
+type Told = StoryRow & { quantity: Prisma.Decimal; away: number[][]; gone: boolean };
 /** `was`: what a piece counted as, in its own day's terms, `factor` times what its row says. */
 type Receipt = {
   pieces: Prisma.Decimal;
@@ -119,7 +119,7 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
     const since = (t: number, k: "pack" | "cost") =>
       given.reduce((f, a) => (a.at > t ? f * a[k] : f), 1);
     const receipts = new Map<string, Receipt>();
-    const back: { of: Receipt; quantity: Prisma.Decimal; since: number; at: Date }[] = [];
+    const back: { of: Receipt; quantity: Prisma.Decimal; away: number[][]; at: number }[] = [];
     // How often the row's bill was taken back before it, and the lines of its product that came with it.
     const stay = (m: StoryRow) =>
       known.filter((x) => x.reference === m.reference && at(x) < at(m) && takenBack(x)).length;
@@ -134,18 +134,18 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
         for (const t of undone.told) {
           t.gone = true;
           stock = stock.sub(t.quantity);
-          back.push({ of: undone, quantity: t.quantity, since: t.since, at: m.createdAt });
+          back.push({ of: undone, quantity: t.quantity, away: t.away, at: at(m) });
         }
         continue;
       }
       const cost = since(at(m), "cost");
       const quantity = dec(m.quantity).mul(since(at(m), "pack"));
       const scaled = (n: FoldRow["unitCost"]) => (n == null ? null : dec(n).div(cost));
-      const row = { ...m, quantity, since: at(m), gone: false, unitCost: scaled(m.unitCost) };
+      const row = { ...m, quantity, away: [[0, at(m)]], gone: false, unitCost: scaled(m.unitCost) };
       const told: Told[] = [];
       if (isReceipt(m)) {
         // Goods that come back are the goods that left, and their cost counts in the terms it was first answered in.
-        const came = back.filter((g) => sameBill(g.of.row, m) && +g.at >= +(m.billMadeAt ?? 0));
+        const came = back.filter((g) => sameBill(g.of.row, m) && g.at >= +(m.billMadeAt ?? 0));
         const went = [...new Set(came.map((g) => g.of))];
         const olds = went
           .filter((of) => stay(of.row) === stay(went[went.length - 1].row))
@@ -185,7 +185,7 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
           const taken = Prisma.Decimal.min(row.quantity, g.quantity);
           g.quantity = g.quantity.sub(taken);
           row.quantity = row.quantity.sub(taken);
-          if (taken.gt(0)) told.push({ ...row, quantity: taken, since: g.since });
+          if (taken.gt(0)) told.push({ ...row, quantity: taken, away: [...g.away, [g.at, at(m)]] });
         }
         receipts.set(m.id, { was, factor, changed, piece, pieces: quantity, row: m, told });
       } else if (m.type === ADJUSTMENT && Number(m.unitCost ?? 1) === 0 && quantity.gt(0)) {
@@ -208,17 +208,20 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
     // Goods a cost was typed on keep it when their bill comes back with a later date. Goods first recorded after a typed
     // cost and dated before it go on top of it.
     const sets = kept.filter((s) => s.type === COST_BASIS);
+    const away = (s: Told, m: Told) => m.away.some(([from, to]) => at(s) > from && at(s) < to);
+    const after = (m: Told) => sets.filter((s) => away(s, m) && byPlace(s, m) > 0).pop();
     const late = new Map<Told, Told[]>(sets.map((s) => [s, []]));
     for (const m of kept)
-      if (!m.gone && isReceipt(m))
-        m.unitCost =
-          sets.filter((s) => at(s) > m.since && byPlace(s, m) < 0).pop()?.unitCost ?? m.unitCost;
+      if (!m.gone && isReceipt(m)) {
+        const held = sets.filter((s) => !away(s, m) && byPlace(s, after(m) ?? m) < 0).pop();
+        m.unitCost = held?.unitCost ?? m.unitCost;
+      }
     check = [...receipts.values()].flatMap(({ changed, piece, told: [t] }) =>
       changed && !t.gone && t.unitCost === piece ? [costDecimal(piece).toString()] : [],
     );
     const rest = kept.filter((m) => {
       if (m.gone || !(m.type === LANDED_COST ? Number(m.costValue) > 0 : isCosted(m))) return true;
-      const set = sets.filter((s) => at(s) < m.since && byPlace(s, m) > 0).pop();
+      const set = after(m);
       return !(set && late.get(set)!.push(m));
     });
     return rest.flatMap((m) => [m, ...(late.get(m) ?? [])]);
@@ -253,5 +256,5 @@ function tellStory(all: readonly StoryRow[], intros: readonly PackIntroRow[], fi
     rows.filter((m) => !fixes.has(m)),
     answers,
   );
-  return { story, check: [...check, ...(fixes.size ? ["set"] : [])] };
+  return { story, check: [...check, ...[...fixes].map(() => "set")] };
 }

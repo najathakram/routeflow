@@ -252,6 +252,18 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         await whileOpen?.();
       }),
     );
+  const fileMonth = (w: World) =>
+    prisma.tobaccoReport.create({
+      data: {
+        tenantId: w.tenantId,
+        periodYear: BILL_Y,
+        periodMonth: BILL_M,
+        periodStart: MONTH_START,
+        periodEnd: new Date(MONTH_END_EXCL.getTime() - 1),
+        status: "GENERATED",
+        rows: [],
+      },
+    });
   const sell = (w: World, qty: number) =>
     inTenant(w, () =>
       prisma.tenantTransaction((tx) =>
@@ -823,6 +835,28 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         await redate(only.id, null);
         await receiveAgain(w, only.id);
       }],
+      // This change's first version 100@12: a cost typed while the bill was back in draft was put on its goods too.
+      ...["no date", "a later date", "its month filed", "its own date"].map((when): [string, string[], Story] => [
+        `Set cost 12 while a bill is back in draft, received again with ${when}`, ["100@9"], async (w) => {
+          const [first] = await two(w, [50, 6], [50, 14]);
+          if (when === "its month filed") {
+            await prisma.product.update({ where: { id: w.productId }, data: { isTobacco: true } });
+            await fileMonth(w);
+          } else if (when !== "its own date")
+            await redate(first.id, when === "no date" ? null : new Date(Date.now() + 86_400_000));
+          await putBack(w, first.id);
+          await setCost(w, 12);
+          await receiveAgain(w, first.id);
+        }]),
+      // The other way round: the goods were in stock when 12 was typed. Master 100@9 today, 100@12 on its own date.
+      ...["today", "on its own date"].map((when): [string, string[], Story] => [
+        `Set cost 12 while both bills are in stock, one back and again ${when}`, ["100@12"], async (w) => {
+          const [first] = await two(w, [50, 6], [50, 14]);
+          await setCost(w, 12);
+          await putBack(w, first.id);
+          if (when === "today") await redate(first.id, null);
+          await receiveAgain(w, first.id);
+        }]),
       ["Set cost at the average, then Boxes and A box, back and again today", ["250@2"], async (w) => {
         const only = await receivedBill(w, 50, 10);
         await setCost(w, 10);
@@ -888,17 +922,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     it("a filed month, the price corrected, received again: dated now at the bill's money, the closed month holds", async () => {
       const w = await seedWorld("w3458filed", { isTobacco: true });
       const [first] = await boxed(w);
-      await prisma.tobaccoReport.create({
-        data: {
-          tenantId: w.tenantId,
-          periodYear: BILL_Y,
-          periodMonth: BILL_M,
-          periodStart: MONTH_START,
-          periodEnd: new Date(MONTH_END_EXCL.getTime() - 1),
-          status: "GENERATED",
-          rows: [],
-        },
-      });
+      await fileMonth(w);
       const month = async () => (await purchases(w)).filter((m) => m.on < MONTH_END_EXCL);
       const closed = await month();
       await putBack(w, first.id);
@@ -1060,17 +1084,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       const w = await seedWorld("v9filed", { isTobacco: true });
       const bill = await receivedBill(w, 10, 2);
       await answer(w, 24);
-      await prisma.tobaccoReport.create({
-        data: {
-          tenantId: w.tenantId,
-          periodYear: BILL_Y,
-          periodMonth: BILL_M,
-          periodStart: MONTH_START,
-          periodEnd: new Date(MONTH_END_EXCL.getTime() - 1),
-          status: "GENERATED",
-          rows: [],
-        },
-      });
+      await fileMonth(w);
 
       await voidIt(w, bill.id);
 

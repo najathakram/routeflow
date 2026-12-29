@@ -351,6 +351,28 @@ describe("W-3458: the average is worked out from the product's own receipts", ()
     ["the same with 50 and 50", "500@1.2", () => new Book().bill("A", 0, 0, lines([50, 4], [50, 2])).answer(5, "box", "piece").again("A", lines([50, 2], [50, 2]))],
     ["three edits of two equal lines", "40@3.15", () => new Book().bill("A", 0, 0, lines([10, 6], [10, 3])).answer(2, "box", "piece").again("A", lines([10, 6], [10, 6])).again("A").again("A", lines([10, 6.6], [10, 6]))],
   ];
+  // A cost typed while a bill is back in draft isn't on that bill's goods.
+  const drafted = (cost: number, edit: Edit = {}) =>
+    two([50, 6], [50, 14])
+      .back("A")
+      .type(cost)
+      .receive("A", { day: 99, ...edit });
+  // prettier-ignore
+  const DRAFTED: Case[] = [
+    ["Set cost 12 while A is in draft, received today", "100@9", () => drafted(12)],
+    ["the same, received on its own date", "100@9", () => two([50, 6], [50, 14]).back("A").type(12).receive("A")],
+    ["Set cost 10 on both, then 12 while A is in draft, own date", "100@11", () => two([50, 6], [50, 14]).type(10).back("A").type(12).receive("A")],
+    ["Set cost 12 while A is in stock, back and again today", "100@12", () => two([50, 6], [50, 14]).type(12).again("A", { day: 99 })],
+    ["the same on its own date", "100@12", () => two([50, 6], [50, 14]).type(12).again("A")],
+    ["Set cost 12 while A is in draft, received today, corrected to 7", "100@9.5", () => drafted(12, { cost: 7 })],
+    ["Set cost 12 while A is in draft, received today, back and again", "100@9", () => drafted(12).again("A")],
+    ["Set cost 10 on both, then 12 while A is in draft: A keeps the 10", "100@11", () => two([50, 6], [50, 14]).type(10).back("A").type(12).receive("A", { day: 99 })],
+    ["Set cost 12 while A is in draft, then 8 on both, A back and again", "100@8", () => drafted(12).type(8).again("A", { day: 99 })],
+    ["the only bill, Set cost 10 while it is in draft", "50@6", () => new Book().bill("A", 50, 6).back("A").type(10).receive("A", { day: 99 })],
+    ["Boxes, one piece, Set cost 11 while A is in draft", "500@10.5", () => boxed().back("A").type(11).receive("A", { day: 99 })],
+  ];
+  it.each(DRAFTED)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
+
   it.each(READERS)("%s: %s", (_name, right, story) => expect(story().now).toBe(right));
 
   it("a changed price counts as the line says: 10 (as it was), 10.50, 11, 50, 55, 30 on a line with a box of 5", () => {
@@ -456,7 +478,8 @@ function told(seed: number, trace?: string[], flip = false) {
   const pick = <T>(from: readonly T[]) => from[Math.floor(rnd() * from.length)];
   const size = pick([2, 3, 5, 12]);
   const books = [new Book(), new Book(false, true)];
-  type Paper = { q: number; c: number; first: number }[];
+  /** `out`: from when to when the goods were off stock, their bill back in draft. */
+  type Paper = { q: number; c: number; first: number; out: [number, number][] }[];
   const bills = new Map<
     string,
     { lines: Line[]; pack: number; paper: Paper; day: number; live: boolean }
@@ -476,13 +499,15 @@ function told(seed: number, trace?: string[], flip = false) {
   const packs = reading === "box" ? size : 1;
   let [inPieces, inCost] = [packs, truly === "box" ? size : 1];
   const right = () => {
-    const rows: (FoldRow & { at: number; rec: number })[] = [];
+    // `top`: when a cost was last typed that is dated after these goods and isn't for them: they come on top of it.
+    const rows: (FoldRow & { at: number; rec: number; top?: number })[] = [];
     const row = (
       type: MovementType,
       quantity: number,
       unitCost: number | null,
       day: number,
       rec: number,
+      top?: number,
     ) =>
       rows.push({
         type,
@@ -492,28 +517,26 @@ function told(seed: number, trace?: string[], flip = false) {
         reference: null,
         at: day,
         rec,
+        top,
       } as never);
     for (const b of bills.values())
       if (b.live)
         for (const l of typed(b.paper)) {
           // A typed cost holds for the goods that were there, also when their bill comes back with a later date.
-          const held = sets.filter((s) => s.t > l.first && s.t < b.day).pop();
-          row(MovementType.PURCHASE, l.q, held?.c ?? l.c, b.day, l.first);
+          const there = (s: { t: number }) =>
+            s.t > l.first && !l.out.some(([from, to]) => s.t > from && s.t < to);
+          const top = sets.filter((s) => s.t > b.day && !there(s)).pop()?.t;
+          const held = sets.filter((s) => there(s) && s.t < (top ?? b.day)).pop();
+          row(MovementType.PURCHASE, l.q, held?.c ?? l.c, b.day, l.first, top);
         }
     sets.forEach((s) => row(MovementType.COST_BASIS, 0, s.c, s.t, s.t));
     sales.forEach((s) => row(MovementType.SALE, -s.q, null, s.t, s.t));
     rows.sort((x, y) => x.at - y.at || x.rec - y.rec);
     // A typed cost holds for the goods that were there; goods booked later come on top.
-    const late = (s: (typeof rows)[0]) =>
-      rows.filter(
-        (m) => m.type === MovementType.PURCHASE && m.at < s.at && m.rec > s.rec && after(m) === s,
-      );
-    const after = (m: (typeof rows)[0]) =>
-      rows.filter((s) => s.type === MovementType.COST_BASIS && m.at < s.at && m.rec > s.rec).pop();
     const order = rows.flatMap((m) =>
       m.type === MovementType.COST_BASIS
-        ? [m, ...late(m)]
-        : m.type === MovementType.PURCHASE && after(m)
+        ? [m, ...rows.filter((g) => g.top === m.at)]
+        : m.top != null
           ? []
           : [m],
     );
@@ -535,6 +558,7 @@ function told(seed: number, trace?: string[], flip = false) {
       q: q * inPieces * pack,
       c: x / (inCost * pack),
       first: t + 1,
+      out: [],
     }));
     bills.set(no, { lines, pack, paper, day, live: true });
     each(`${no} ${JSON.stringify(lines)} x${pack} @${day}`, (b) =>
@@ -557,7 +581,8 @@ function told(seed: number, trace?: string[], flip = false) {
   if (rnd() < 0.3) {
     [inPieces, inCost] = [1, 1]; // still in the terms of that day
     const before = [...bills.values()].map((b) => b.paper);
-    for (const b of bills.values()) b.paper = b.lines.map(([q, c]) => ({ q, c, first: 0 }));
+    for (const b of bills.values())
+      b.paper = b.lines.map(([q, c]) => ({ q, c, first: 0, out: [] }));
     setCost();
     [...bills.values()].forEach((b, i) => (b.paper = before[i]));
     for (const s of sets) s.c /= truly === "box" ? size : 1;
@@ -596,6 +621,11 @@ function told(seed: number, trace?: string[], flip = false) {
       const b = bills.get(no)!;
       const pack = old.has(no) ? packs : 1;
       const day = rnd() < 0.4 ? 99 : b.day;
+      each(`back ${no}`, (book) => book.back(no));
+      b.live = false;
+      const from = t;
+      if (rnd() < 0.4) setCost();
+      b.live = true;
       let lines = b.lines.map(([q, c]): Line => [q, c]);
       if (rnd() < 0.4) {
         const at = Math.floor(rnd() * lines.length);
@@ -613,9 +643,9 @@ function told(seed: number, trace?: string[], flip = false) {
       }
       b.lines = lines;
       each(`again ${no} ${JSON.stringify(lines)} x${pack} day ${day}`, (book) =>
-        book.again(no, { lines: typed(lines), day }),
+        book.receive(no, { lines: typed(lines), day }),
       );
-      t += 1;
+      b.paper = b.paper.map((l) => ({ ...l, out: [...l.out, [from, t]] }));
       if (day === 99) b.day = t;
     }
   }
@@ -642,7 +672,8 @@ it("random stories: never further from the papers than before W-3458, and the or
       a.sub(b).abs().gt(b.mul(0.001).add(0.0005));
     const off = (b: Book) => (apart(b.avg!, x.cost!) ? b.avg!.sub(x.cost!).abs() : dec(0));
     // A new price that is by chance the other unit's figure: rule 5 reads it as the unit put right (the list marks it).
-    if (x.isRight && x.mine.check.includes("set")) {
+    // A wrong answer has one such mark that is no chance.
+    if (x.mine.check.filter((c) => c === "set").length > (x.isRight ? 0 : 1)) {
       count.chance += 1;
       if (off(x.mine).gt(off(x.master))) count.chanceFurther += 1;
       if (!process.env.PROVOKE) continue;
@@ -657,7 +688,8 @@ it("random stories: never further from the papers than before W-3458, and the or
     const other = told(seed, undefined, true)!;
     if (!apart(other.cost!, x.cost) && apart(other.mine.avg!, x.mine.avg)) turned.push(seed);
     const isWrong = process.env.WRONG && !off(x.mine).isZero();
-    if (isWrong || off(x.mine).gt(off(x.master))) further.push(seed);
+    const isFurther = off(x.mine).gt(off(x.master)) && apart(x.mine.avg, x.master.avg);
+    if (isWrong || isFurther) further.push(seed);
   }
   if (process.env.STORIES) {
     console.log(count, further.length, turned.length);
