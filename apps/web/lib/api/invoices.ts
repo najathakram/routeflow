@@ -340,6 +340,8 @@ export interface Invoice extends Pick<
     /** True for a counter (till) sale. Lets the invoice page leave out terms / due date on a sale paid at the till. */
     counterSale?: boolean | null;
   };
+  /** W-3531: a person with an invoicing access may change this draft (his own). Only his answers carry it. */
+  editableByMe?: boolean;
   /** The server's default PDF stage (detail endpoint): a shipment invoice is "final" before delivery. */
   pdfVariant?: InvoicePdfVariant;
   recurringInvoiceId?: string;

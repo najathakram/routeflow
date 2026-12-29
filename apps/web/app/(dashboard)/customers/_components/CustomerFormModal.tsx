@@ -22,6 +22,7 @@ import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { useSalesAgents } from "@/lib/api/sales-agents";
 import { AgentFormModal } from "../../sales-agents/_components/AgentFormModal";
 import { clearableField } from "@/lib/contact-person-payload";
+import { useStaffAccess } from "@/lib/staff-access";
 import { creditLimitForSubmit, isCreditLimitInput } from "@/lib/customer-credit-limit";
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -249,7 +250,9 @@ export function CustomerFormModal({
   // no reassignment path here — that lives in the customer page's agent box
   // (the PATCH customer route has no agent field; assignment-open lives
   // inside the engine's create() only).
-  const hasSalesAgents = useHasAddon(SALES_AGENTS_ADDON);
+  // W-3531: a ready-made access adds a customer without the account terms: those are the admin's.
+  const { limited } = useStaffAccess();
+  const hasSalesAgents = useHasAddon(SALES_AGENTS_ADDON) && !limited;
   // Fulfilment capabilities: the picker shows only when more than one method is on offer, and a NEW
   // customer starts on the account default (ROUTE for an account with no fulfilment mode).
   const staffFulfilment = useStaffFulfilment();
@@ -746,25 +749,27 @@ export function CustomerFormModal({
           {/* ── Account ─────────────────────────────────────────────────────── */}
           <section className="space-y-3">
             <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">Account</p>
-            <div className="grid grid-cols-2 gap-3">
-              <Select
-                label="Currency"
-                options={[
-                  { value: "USD", label: "USD ($)" },
-                  { value: "EUR", label: "EUR (€)" },
-                  { value: "GBP", label: "GBP (£)" },
-                  { value: "CAD", label: "CAD (C$)" },
-                ]}
-                register={register("currency")}
-              />
-              <Input
-                label="Credit Limit (optional)"
-                type="number"
-                placeholder="0.00"
-                error={errors.creditLimit?.message}
-                register={register("creditLimit")}
-              />
-            </div>
+            {!limited && (
+              <div className="grid grid-cols-2 gap-3">
+                <Select
+                  label="Currency"
+                  options={[
+                    { value: "USD", label: "USD ($)" },
+                    { value: "EUR", label: "EUR (€)" },
+                    { value: "GBP", label: "GBP (£)" },
+                    { value: "CAD", label: "CAD (C$)" },
+                  ]}
+                  register={register("currency")}
+                />
+                <Input
+                  label="Credit Limit (optional)"
+                  type="number"
+                  placeholder="0.00"
+                  error={errors.creditLimit?.message}
+                  register={register("creditLimit")}
+                />
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Input
@@ -788,16 +793,18 @@ export function CustomerFormModal({
                   </button>
                 )}
               </div>
-              <div className="flex items-end pb-2">
-                <label className="flex items-center gap-2 text-sm text-navy cursor-pointer">
-                  <input
-                    type="checkbox"
-                    {...register("isTaxExempt")}
-                    className="h-4 w-4 rounded border-navy/30 accent-brand-500"
-                  />
-                  Tax Exempt
-                </label>
-              </div>
+              {!limited && (
+                <div className="flex items-end pb-2">
+                  <label className="flex items-center gap-2 text-sm text-navy cursor-pointer">
+                    <input
+                      type="checkbox"
+                      {...register("isTaxExempt")}
+                      className="h-4 w-4 rounded border-navy/30 accent-brand-500"
+                    />
+                    Tax Exempt
+                  </label>
+                </div>
+              )}
             </div>
             {(staffFulfilment.choice || openedOnPickup) && (
               <div className="space-y-1">

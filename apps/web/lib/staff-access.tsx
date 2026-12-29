@@ -1,0 +1,97 @@
+"use client";
+
+import * as React from "react";
+import { API_ERROR_CODES, type MyPermissions, type StaffAccess } from "@routeflow/types";
+import { useAuth } from "./auth-context";
+import { useMyPermissions, usePermissionDeniedWatcher } from "./api/my-permissions";
+
+/**
+ * W-3531: the two ready-made accesses for invoicing staff. The server decides on every request; this only decides what
+ * to draw and which reads not to send. Every sentence is in `STAFF_ACCESS_COPY`, so a wording change is one edit.
+ */
+export const STAFF_ACCESS_COPY = {
+  heading: "Access",
+  choices: {
+    EVERYTHING: {
+      label: "Everything",
+      detail: "Works as staff do today.",
+    },
+    INVOICES_ONLY: {
+      label: "Invoices only",
+      detail:
+        "Makes and sends invoices, looks up products, adds customers. Sees whether an invoice is paid, but no amounts paid or owed.",
+    },
+    INVOICES_AND_PAYMENTS: {
+      label: "Invoices and payments",
+      detail:
+        "The same, and records payments on an invoice. Sees what was paid and is owed on each invoice.",
+    },
+  } satisfies Record<StaffAccess, { label: string; detail: string }>,
+  limitedNote:
+    "Sees all invoices and all customers with their phone and address. Only an admin corrects a finished invoice or a payment. Not included: customer balances, credits, refunds, costs, reports, price changes, settings and other people. Works in the browser.",
+  closedPage: "This isn't part of your access.",
+  goToInvoices: "Go to invoices",
+  couldNotLoad: (what: string) => `This ${what} couldn't load.`,
+  notFound: (what: string) => `This ${what} wasn't found.`,
+  paymentsByAdmin: "Payments are recorded by your admin.",
+  needChange: "Need a change? Ask your admin.",
+  wrongAmount: "Wrong amount? Ask your admin to correct it.",
+  kept: (paid: string, rest: string) =>
+    `Payment of ${paid} recorded. ${rest} is kept as credit for this customer.`,
+} as const;
+
+interface StaffAccessState {
+  /** One of the two invoicing accesses: only invoices, customers and products are open. */
+  limited: boolean;
+  mayRecordPayments: boolean;
+}
+
+const EVERYTHING: StaffAccessState = { limited: false, mayRecordPayments: false };
+const StaffAccessContext = React.createContext<StaffAccessState>(EVERYTHING);
+
+export const staffAccessOf = (
+  perms: Pick<MyPermissions, "access"> | undefined,
+): StaffAccessState => ({
+  limited: perms?.access === "INVOICES_ONLY" || perms?.access === "INVOICES_AND_PAYMENTS",
+  mayRecordPayments: perms?.access === "INVOICES_AND_PAYMENTS",
+});
+
+/** Outside the provider (the till window, a component on its own) nothing is limited: the server still refuses. */
+export const useStaffAccess = (): StaffAccessState => React.useContext(StaffAccessContext);
+
+/** The longest a page waits for the first answer. */
+const LONGEST_WAIT_MS = 5_000;
+
+/** Mounted once, in the dashboard's sign-in guard: the only read of the access. */
+export function StaffAccessProvider({
+  children,
+  pending,
+}: {
+  children: React.ReactNode;
+  /** Drawn while an operator's first answer is on its way, so the full menu never flashes. */
+  pending: React.ReactNode;
+}) {
+  const { user } = useAuth();
+  const isOperator = user?.role === "OPERATOR";
+  const perms = useMyPermissions(user?.id, { enabled: isOperator });
+  const access = isOperator ? perms.data?.access : undefined;
+  const value = React.useMemo(() => staffAccessOf({ access }), [access]);
+  // An open tab learns of a change from the first refusal it meets.
+  usePermissionDeniedWatcher(API_ERROR_CODES.ACCESS_NOT_INCLUDED);
+  // The wait is over for this person at the first answer, the first failure or the time limit, and never comes back: a
+  // later read must not take down a page with typed text. Until an answer says otherwise the server refuses.
+  const over = React.useRef<string | undefined>(undefined);
+  const [late, setLate] = React.useState<string>();
+  if (perms.data || perms.failureCount > 0) over.current = user?.id;
+  const waiting = isOperator && user?.id !== over.current && user?.id !== late;
+  React.useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setLate(user?.id), LONGEST_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, user?.id]);
+  if (waiting) return <>{pending}</>;
+  return <StaffAccessContext.Provider value={value}>{children}</StaffAccessContext.Provider>;
+}
+
+/** Limits what is under it without a read (tests). */
+export const StaffAccessValue = StaffAccessContext.Provider;

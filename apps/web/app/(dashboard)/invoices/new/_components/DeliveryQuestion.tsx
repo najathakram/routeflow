@@ -3,6 +3,7 @@ import { Check } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { addDaysIso } from "@/lib/invoice-terms";
+import { useStaffAccess } from "@/lib/staff-access";
 
 /** New invoice's "Going out today?" block (moved out of page.tsx, W-2585). */
 export function DeliveryQuestion({
@@ -23,6 +24,7 @@ export function DeliveryQuestion({
   setDeliveredOn: React.Dispatch<React.SetStateAction<string>>;
   pickedRef: React.MutableRefObject<boolean>;
 }) {
+  const { limited } = useStaffAccess();
   const day = deliveredOn ? fmtCalendarDate(deliveredOn) : "";
   const outcome =
     !deliveredOn || !saleToday
@@ -88,6 +90,7 @@ export function DeliveryQuestion({
           <input
             type="date"
             value={deliveredOn}
+            min={limited ? saleToday : undefined} // W-3531: an earlier day is the admin's
             onChange={(e) => {
               const value = e.target.value;
               if (!value) return;

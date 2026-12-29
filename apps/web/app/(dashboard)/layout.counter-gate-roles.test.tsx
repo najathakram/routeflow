@@ -15,6 +15,11 @@ import DashboardLayout from "./layout";
 const mockPush = jest.fn();
 let mockPath = "/orders";
 let mockRole = "OPERATOR";
+// W-3531: this suite has no server, so an operator's access read would wait for ever.
+jest.mock("@/lib/staff-access", () => ({
+  ...jest.requireActual("@/lib/staff-access"),
+  StaffAccessProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 jest.mock("next/navigation", () => ({
   usePathname: () => mockPath,
   useSearchParams: () => new URLSearchParams(),

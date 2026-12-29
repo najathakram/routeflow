@@ -5,6 +5,10 @@ import type { BusinessListId, ListColumnsHidden } from "@routeflow/types";
 import type { ListKitColumn } from "@/components/list-kit/useListKit";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { useStaffAccess } from "@/lib/staff-access";
+
+/** W-3531: money, credit and cost columns a ready-made access never shows, whatever the business shows. */
+const NOT_IN_ACCESS = ["toCollect", "receivables", "credits", "averageCost", "noCost"];
 
 type Settings = { listColumns?: ListColumnsHidden } | undefined;
 
@@ -17,6 +21,7 @@ type Settings = { listColumns?: ListColumnsHidden } | undefined;
  */
 export function useBusinessColumns(list: BusinessListId, columns: readonly ListKitColumn[]) {
   const { user } = useAuth();
+  const { limited, mayRecordPayments } = useStaffAccess();
   const off = user?.role === "CUSTOMER"; // a buyer shares the invoices page (W-2863)
   const qc = useQueryClient();
   const settings = useQuery({
@@ -55,11 +60,13 @@ export function useBusinessColumns(list: BusinessListId, columns: readonly ListK
   const known = (ids: readonly string[]) =>
     ids.filter((id) => columns.some((c) => c.id === id && c.hideable));
   const hidden = off ? [] : known(picked ?? settings.data ?? []);
+  const closed = (id: string) =>
+    limited && (NOT_IN_ACCESS.includes(id) || (id === "balance" && !mayRecordPayments));
   const loading = !off && settings.isPending; // a query that is off stays pending
 
   return {
     // Nothing a business may hide shows before its choice has arrived.
-    show: (id: string) => !loading && !hidden.includes(id),
+    show: (id: string) => !loading && !hidden.includes(id) && !closed(id),
     loading,
     picker:
       // A later re-read that fails still holds the last good answer.

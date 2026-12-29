@@ -8,6 +8,7 @@ import type { ChannelPrincipal } from "../selling-restrictions/selling-restricti
 import type { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import type { NotificationsService } from "../notifications/notifications.service";
 import type { PrismaService } from "../prisma/prisma.service";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 /** One banned line of a merged order, surfaced to whoever acted (SA-255). */
 export interface BannedMergedLine {
@@ -131,7 +132,12 @@ export async function warnBannedMergedLines(
     return async () => {
       try {
         const operators = await deps.prisma.user.findMany({
-          where: { tenantId, role: { in: ["OPERATOR", "TENANT_ADMIN"] }, status: "ACTIVE" },
+          where: {
+            tenantId,
+            ...NOT_LIMITED_STAFF,
+            role: { in: ["OPERATOR", "TENANT_ADMIN"] },
+            status: "ACTIVE",
+          },
           select: { id: true },
         });
         for (const op of operators as { id: string }[]) {

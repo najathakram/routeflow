@@ -26,6 +26,7 @@ describe("GET /invoices/:id/revisions: the guard", () => {
     new RolesGuard(new Reflector(), {
       mode: () => "live",
       hasAny: jest.fn().mockResolvedValue(allowed),
+      effective: async () => ({ groups: [], version: 1 }),
     } as never);
 
   it("is a GET on :id/revisions", () => {

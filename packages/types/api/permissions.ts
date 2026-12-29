@@ -136,6 +136,14 @@ export type PermissionsMode = "shadow" | "live";
 
 export type MyPermissionsRole = "SUPER_ADMIN" | "TENANT_ADMIN" | "OPERATOR" | "DRIVER" | "CUSTOMER";
 
+/** W-3531: the ready-made accesses of one employee. */
+export const STAFF_ACCESS_VALUES = [
+  "EVERYTHING",
+  "INVOICES_ONLY",
+  "INVOICES_AND_PAYMENTS",
+] as const;
+export type StaffAccess = (typeof STAFF_ACCESS_VALUES)[number];
+
 /** Payload of `GET /users/me/permissions`. */
 export interface MyPermissions {
   role: MyPermissionsRole;
@@ -151,6 +159,8 @@ export interface MyPermissions {
    * role and the deny list. The web reads this, never a role, to enable or disable "Add custom item".
    */
   priceEditAllowed: boolean;
+  /** W-3531: set only for an operator with a ready-made access, who holds no groups; absent = everything. */
+  access?: StaffAccess;
 }
 
 /** Body of `PUT /users/:id/permissions`. `drawn` is the groups the client showed; `granted` is the ones ON among them. */
@@ -158,12 +168,16 @@ export interface SetOperatorPermissionsBody {
   drawn: OperatorPermissionGroup[];
   granted: OperatorPermissionGroup[];
   expectedVersion: number;
+  /** W-3531: the ready-made access to set; absent leaves the stored one. */
+  access?: StaffAccess;
 }
 
 /** Payload of `GET` and `PUT /users/:id/permissions`: one operator's held groups and the token the next write sends back. */
 export interface OperatorPermissionsView {
   groups: OperatorPermissionGroup[];
   version: number;
+  /** W-3531: the operator's ready-made access; absent only from an API older than the web that reads it. */
+  access?: StaffAccess;
   mode: PermissionsMode;
   /** Groups a write may change now: one switch each. */
   editable: OperatorPermissionGroup[];

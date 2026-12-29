@@ -4,6 +4,7 @@
  * ops item 545) both read them here, so the report can never describe a rule the cron no longer follows.
  */
 import type { Prisma, UserRole } from "@prisma/client";
+import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 /** The `UserPreference.key` a tenant admin's opt-out is stored under (N4). Missing row = enabled, same
  * convention as `notifications.service.ts`'s `pushEnabled` (B04). */
@@ -28,6 +29,7 @@ export function isBelowReorderPoint(p: {
 /** Candidate recipients before the email and opt-out filters. */
 export function digestRecipientWhere(tenantId: string): Prisma.UserWhereInput {
   return {
+    ...NOT_LIMITED_STAFF,
     tenantId,
     role: { in: [...LOW_STOCK_DIGEST_ROLES] },
     status: "ACTIVE",

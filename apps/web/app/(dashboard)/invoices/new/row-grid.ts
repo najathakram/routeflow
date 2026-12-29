@@ -41,3 +41,7 @@ export function lineRowGrid(isSale: boolean, showAvgCost: boolean): string {
  */
 export const EDIT_LINE_GRID =
   "md:grid-cols-[minmax(140px,1fr)_68px_140px_70px_60px_80px_28px] md:gap-1.5";
+
+/** W-3531: the same row without discount and tax, for a ready-made access. */
+export const EDIT_LINE_GRID_SHORT =
+  "md:grid-cols-[minmax(140px,1fr)_68px_140px_80px_28px] md:gap-1.5";

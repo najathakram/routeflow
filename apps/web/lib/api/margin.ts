@@ -1,10 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { useStaffAccess } from "../staff-access";
 import type { MarginConfig } from "@routeflow/types";
 export type { MarginConfig } from "@routeflow/types";
 
 export function useMarginConfig() {
+  const { limited } = useStaffAccess(); // costs are closed to an invoicing access
   return useQuery<MarginConfig>({
+    enabled: !limited,
     queryKey: ["margin-config"],
     queryFn: () => apiClient.get("/settings/margin").then((r) => r.data),
     staleTime: 5 * 60_000,

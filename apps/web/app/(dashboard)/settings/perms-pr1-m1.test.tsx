@@ -42,7 +42,13 @@ const mine = {
   status: "ACTIVE",
   createdAt: new Date("2026-01-01").toISOString(),
 };
-const theirs = { ...mine, id: "u2", username: "theirs", email: "them@example.com" };
+const theirs = {
+  ...mine,
+  id: "u2",
+  username: "theirs",
+  email: "them@example.com",
+  access: "INVOICES_ONLY",
+};
 const mockChangeStatus = jest.fn();
 jest.mock("@/lib/api/users", () => ({
   ...jest.requireActual("@/lib/api/users"),
@@ -288,11 +294,23 @@ describe("T1.4 admin: the same controls are all there", () => {
     expect(await screen.findByRole("button", { name: /^add user$/i })).toBeInTheDocument();
     // SA M2 (UI): never on the viewer's OWN row, so only "theirs" can be deactivated
     expect(screen.getAllByTitle("Deactivate")).toHaveLength(1);
+    expect(screen.getAllByText("Invoices only")).toHaveLength(2); // W-3531: their row's phone and desktop cells, not mine
     const edits = screen.getAllByTitle("Edit user");
     expect(edits).toHaveLength(2);
     await user.click(edits[1]);
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByRole("button", { name: /reset password/i })).toBeInTheDocument();
+  });
+
+  it("W-3531: Add user offers no access choice before its pages are there (C3)", async () => {
+    mockRole = "TENANT_ADMIN";
+    mockTab = "users";
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsPage />);
+    await user.click(await screen.findByRole("button", { name: /^add user$/i }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByLabelText("Full Name")).toBeInTheDocument();
+    expect(dialog.queryByRole("radio")).toBeNull();
   });
 
   it("my account: the Act as driver switch is offered", async () => {

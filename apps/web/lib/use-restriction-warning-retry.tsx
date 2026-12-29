@@ -13,6 +13,7 @@ import {
   parseRestrictionHardBlock,
   parseRestrictionWarning,
 } from "@/lib/api/restriction-warning";
+import { useStaffAccess } from "@/lib/staff-access";
 
 /** The flow's own submit; it may be async (then the ack stays pending until it has sent). */
 type Retry = () => void | PromiseLike<unknown>;
@@ -38,6 +39,7 @@ interface Attach {
  * repeat. Render `rw.dialog` once.
  */
 export function useRestrictionWarningRetry() {
+  const { limited } = useStaffAccess(); // W-3531: selling past a rule is the admin's: no "Sell anyway"
   const [view, setView] = React.useState<RestrictionDialogView | null>(null);
   const [seq, setSeq] = React.useState(0);
   const [listChanged, setListChanged] = React.useState(false);
@@ -63,10 +65,12 @@ export function useRestrictionWarningRetry() {
       setListChanged(repeat);
       retryRef.current = retry;
       setSeq((n) => n + 1);
-      setView(warning ? { kind: "warning", warning } : { kind: "blocked", ...blocked! });
+      if (warning && limited)
+        setView({ kind: "blocked", message: "", lines: [], ruleLines: warning.lines });
+      else setView(warning ? { kind: "warning", warning } : { kind: "blocked", ...blocked! });
       return true;
     },
-    [forgetReason],
+    [forgetReason, limited],
   );
 
   const attach = React.useCallback(

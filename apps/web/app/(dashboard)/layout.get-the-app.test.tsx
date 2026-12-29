@@ -6,6 +6,12 @@ import { createTestQueryClient } from "@/test-utils/render";
 import DashboardLayout from "./layout";
 
 // UXG-R8: the shell feeds the menu its Product insights access, off here; layout.insights-leaf.test.tsx pins that wiring.
+// W-3531: this suite has no server, so an operator's access read would wait for ever.
+jest.mock("@/lib/staff-access", () => ({
+  ...jest.requireActual("@/lib/staff-access"),
+  StaffAccessProvider: ({ children }: { children: React.ReactNode }) => children,
+  useStaffAccess: () => ({ limited: mockLimited, mayRecordPayments: false }),
+}));
 jest.mock("@/components/insights/use-insights-access", () => ({ useInsightsAccess: () => false }));
 
 /** Row 559 W4: the avatar menu offers Get the app after Profile only when a link is ready and not in the shell. */
@@ -13,6 +19,7 @@ jest.mock("@/components/insights/use-insights-access", () => ({ useInsightsAcces
 const mockPush = jest.fn();
 let mockPath = "/orders";
 let mockRole = "OPERATOR";
+let mockLimited = false;
 const mockGateCalls: Array<{ enabled?: boolean } | undefined> = [];
 jest.mock("next/navigation", () => ({
   usePathname: () => mockPath,
@@ -116,6 +123,7 @@ beforeEach(() => {
   mockPush.mockClear();
   mockPath = "/orders";
   mockRole = "OPERATOR";
+  mockLimited = false;
   mockGate = { showButton: false };
   mockLinks = READY;
   mockShell = false;
@@ -151,6 +159,14 @@ describe("avatar menu: Get the app", () => {
     cleanup();
     mockLinks = READY;
     mockShell = true;
+    renderShell();
+    openMenu();
+    await screen.findByRole("menuitem", { name: /Profile/i });
+    expect(screen.queryByRole("menuitem", { name: "Get the app" })).toBeNull();
+  });
+
+  it("W-3531: a ready-made access works in the browser, so it is not offered", async () => {
+    mockLimited = true;
     renderShell();
     openMenu();
     await screen.findByRole("menuitem", { name: /Profile/i });

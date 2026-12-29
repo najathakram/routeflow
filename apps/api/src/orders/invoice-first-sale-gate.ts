@@ -22,13 +22,14 @@ export const SALE_DOOR_DENIED_MESSAGE =
  *  - an OPERATOR who holds FINANCE but not ORDERS (billing) may sell only while the business is invoice-led
  *    (`isInvoiceLed`, the one read of the switch; never the web's start mode), else 403 PERMISSION_DENIED;
  *    a finalize (`finishingKey`) also passes with the switch off when the draft under that key is marked and theirs (W-1805);
+ *  - an OPERATOR with a ready-made access passes (W-3531: AccessInterceptor already let the route through);
  *  - an OPERATOR with neither is refused; admins hold every group and are never asked.
  * The mode rule is the permission guard's own (roles.guard.ts checkGroups): `shadow` logs the would-deny and allows, a failed
  * lookup never blocks in shadow, anything else refuses. A bare build with no permissions service skips it (packingSlips).
  */
 export async function assertInvoiceFirstSaleDoor(
   deps: {
-    permissions?: Pick<OperatorPermissionsService, "mode" | "hasAny">;
+    permissions?: Pick<OperatorPermissionsService, "mode" | "hasAny" | "effective">;
     featureConfig?: InvoiceLedConfig;
     prisma?: Pick<PrismaService, "forTenant">;
   },
@@ -43,6 +44,7 @@ export async function assertInvoiceFirstSaleDoor(
   try {
     mode = permissions.mode();
     if (await permissions.hasAny(user, ["ORDERS"])) return;
+    if ((await permissions.effective(user)).access) return; // W-3531: the access opens this door itself
     led = await isInvoiceLed(deps.featureConfig, user.tenantId);
     allowed =
       (led || (await savedOwnDraft(deps.prisma, user, finishingKey))) &&

@@ -6,9 +6,11 @@ import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { useCameFrom } from "@/lib/entry-from";
 import { useDeclaredParent } from "@/lib/page-parent";
+import { useStaffAccess } from "@/lib/staff-access";
 import { OPERATOR_NAV, type NavLeaf } from "./nav-config";
 import { navLeaves } from "./nav-index";
 import { pageName, parentOf } from "./nav-parent";
+import { isOpenPage } from "./staff-access/StaffAccessPages";
 
 const LOOK =
   "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2 text-navy/70 transition-colors hover:bg-surface-raised hover:text-navy";
@@ -31,7 +33,10 @@ export function HeaderBack({ leaves }: { leaves: readonly NavLeaf[] }) {
       : null
     : parentOf(pathname, menu);
   const behind = from && from !== pathname && from !== up?.href ? pageName(from, menu) : null;
-  const parent = behind ? { href: from!, label: behind } : up;
+  const { limited } = useStaffAccess();
+  const named = [behind ? { href: from!, label: behind } : null, up];
+  // W-3531: a ready-made access is never sent to a page that is closed to it
+  const parent = named.find((p) => p && (!limited || isOpenPage(p.href))) ?? null;
   const isSubPage = pathname.split("/").filter(Boolean).length > 1;
 
   if (!declared && !isSubPage) return <div className="w-9 shrink-0" />;
