@@ -302,6 +302,8 @@ export interface InvoiceSettingsDto {
   footerText?: string;
   /** W-2719: the places "Total by product" shows (`ProductTotalsPlace` in @routeflow/pricing); [] = none. */
   productTotalsPlaces?: string[];
+  /** W-2719: the product lines a person confirmed for it (`ProductLine` in @routeflow/pricing). */
+  productLines?: Array<{ name: string; products: string[] }>;
   /** Tenant-wide deposit default (0–100). null/absent = no tenant deposit policy;
    *  a customer's own `defaultDepositPercent` still wins when set. */
   depositDefaultPercent?: number | null; // GET: null when never set; PATCH: a number (0 clears), never null

@@ -4,7 +4,7 @@
  * (a packing slip travels in the parcel; prices stay on the invoice). The PDF template only lays this
  * out, so the decisions are unit-testable (the template is mocked under Jest, like the invoice one).
  */
-import { invoiceLineQtyText, type FamilyRow } from "@routeflow/pricing";
+import { invoiceLineQtyText, type FamilyRow, type ProductLine } from "@routeflow/pricing";
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
@@ -281,7 +281,11 @@ function shipToLines(customer: PackingSlipOrderLike["customer"]): string[] {
 export function buildSlipPages(
   docs: PackingSlipDocument[],
   seller: PackingSlipSeller,
-  opts: { showBackorder?: boolean; productTotals?: boolean } = {},
+  opts: {
+    showBackorder?: boolean;
+    productTotals?: boolean;
+    productLines?: ReadonlyArray<ProductLine>;
+  } = {},
 ): PackingSlipPage[] {
   return docs.map((doc) => {
     // The lines that print: cancelled order lines and system invoice lines are not goods.
@@ -291,6 +295,7 @@ export function buildSlipPages(
           (doc.kind === "order"
             ? doc.order.items.filter((i) => i.status !== "CANCELLED")
             : shownItems(doc.invoice)) as PaperLine[],
+          opts.productLines,
         );
     const src = doc.kind === "order" ? doc.order : doc.invoice;
     const number = (doc.kind === "order" ? doc.order.orderNumber : doc.invoice.invoiceNumber) ?? "";

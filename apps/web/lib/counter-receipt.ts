@@ -8,9 +8,10 @@ import {
   receiptLineAmounts,
   receiptLineDetail,
   roundMoney,
-  productFamily,
-  summarizeByFamily,
+  summarizeByProduct,
   taxRowLabel,
+  type FamilyProduct,
+  type ProductLine,
 } from "@routeflow/pricing";
 import type {
   CounterSalePaymentMethod,
@@ -66,8 +67,6 @@ export interface ReceiptBusinessProfile {
   receiptFooter?: string | null;
   /** the tenant's `invoice.hideOriginalPrice` (`GET /settings`): no struck list price and no Discounts row */
   hideOriginalPrice?: boolean;
-  /** W-2719 (`GET /settings`): where "Total by product" shows; the reprint reads "receipt" */
-  productTotalsPlaces?: readonly string[];
 }
 
 /**
@@ -542,8 +541,10 @@ export function receiptModelFromOrder(input: {
   /** The sale's stored cashier (the Today's-sales row's `cashierName`); null/omitted on a sale rung before it was stamped. */
   cashier?: string | null;
   profile: ReceiptBusinessProfile | null | undefined;
+  /** W-2719: the confirmed product lines (`useProductTotalsPlace("receipt")`); null/omitted = no "Total by product". */
+  picked?: ReadonlyArray<ProductLine> | null;
 }): CounterReceiptModel {
-  const { order, sale, profile } = input;
+  const { order, sale, profile, picked } = input;
   const rows = order.lineItems
     .filter((l) => l.status !== "CANCELLED")
     .map((l) => {
@@ -582,13 +583,12 @@ export function receiptModelFromOrder(input: {
       };
     });
   // W-2719: the screens' own count over the stored lines (the server already dropped a foreign family)
-  const totals = profile?.productTotalsPlaces?.includes("receipt")
-    ? summarizeByFamily(
+  const totals = picked
+    ? summarizeByProduct(
         order.lineItems.filter((l) => l.status !== "CANCELLED"),
         (l) =>
-          l.productId || l.product
-            ? productFamily(l.product as Parameters<typeof productFamily>[0])
-            : null,
+          l.productId || l.product ? ((l.product as FamilyProduct | null) ?? undefined) : null,
+        picked,
       )
     : [];
   // a row with no total leaves the list off a paper, as on the server's copy

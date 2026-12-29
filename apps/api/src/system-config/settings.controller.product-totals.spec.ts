@@ -98,6 +98,69 @@ describe("SettingsController: productTotalsPlaces", () => {
     await expect(validate({ productTotalsPlaces: ["receipt"] })).resolves.toBeTruthy();
   });
 
+  // The product lines a person confirmed: a name, and the whole names of the products in it.
+  const LINES = "invoice.productLines";
+  const kit = (...flavors: string[]) => ({
+    name: "Acme Kit 30K",
+    products: flavors.map((f) => `Acme Kit 30K ${f}`),
+  });
+
+  it("no line confirmed, or an unreadable list, is none; GET /settings never carries the list", async () => {
+    for (const stored of [{}, { [LINES]: "{" }, { [LINES]: JSON.stringify([kit("Mint")]) }]) {
+      const { controller } = await build(stored as Record<string, string>);
+      expect(JSON.stringify(await controller.getSettings())).not.toContain("productLines");
+      const { productLines } = await controller.getInvoiceSettings();
+      expect(productLines).toEqual((stored as any)[LINES]?.length > 1 ? [kit("Mint")] : []);
+    }
+  });
+
+  it("two saves keep each other's products; one moves only when the save takes it off its line", async () => {
+    const { controller, svc } = await build({});
+    await controller.updateInvoiceSettings({ productLinesOn: [kit("Mint", "Lime")] });
+    expect(svc.set).toHaveBeenCalledWith(LINES, expect.any(Function), "customer");
+    const both = await controller.updateInvoiceSettings({ productLinesOn: [kit("Kiwi")] });
+    expect(both.productLines).toEqual([kit("Mint", "Lime", "Kiwi")]);
+    const other = { name: "Acme Fresh", products: ["Acme Kit 30K Mint"] };
+    const offered = await controller.updateInvoiceSettings({ productLinesOn: [other] });
+    expect(offered.productLines).toEqual([kit("Mint", "Lime", "Kiwi")]);
+    const moved = await controller.updateInvoiceSettings({
+      productLinesOn: [other],
+      productLinesOff: other.products,
+    });
+    expect(moved.productLines).toEqual([kit("Lime", "Kiwi"), other]);
+    const off = await controller.updateInvoiceSettings({
+      productLinesOff: ["Acme Kit 30K Mint", "Acme Kit 30K Kiwi", "Acme Tray"],
+    });
+    expect(off.productLines).toEqual([kit("Lime")]);
+    expect((await controller.getSettings()).productTotalsPlaces).toEqual(SCREENS);
+  });
+
+  it("empty lists write nothing", async () => {
+    const { controller, svc } = await build({});
+    await controller.updateInvoiceSettings({ productLinesOn: [], productLinesOff: [] });
+    expect(svc.set).not.toHaveBeenCalled();
+  });
+
+  it("refuses a wrong shape, and takes any product name as it is", async () => {
+    const bad = [null, "Acme", [3], ["Acme"], [null], [{}], [[]], [{ name: "Acme" }]];
+    const lines = [
+      { name: "", products: ["a"] },
+      { name: "A", products: [3] },
+    ].map((l) => [l]);
+    for (const productLinesOn of [...bad, ...lines])
+      await expect(validate({ productLinesOn })).rejects.toThrow();
+    for (const productLinesOff of [null, "Acme", [3], [null], [{}]])
+      await expect(validate({ productLinesOff })).rejects.toThrow();
+    const live = new ValidationPipe({ whitelist: true, transform: true });
+    const body = {
+      productLinesOn: [{ name: "Acme", products: [` Acme  ${"x".repeat(900)} `] }],
+      productLinesOff: [" Acme "],
+    };
+    await expect(
+      live.transform(body, { type: "body", metatype: UpdateInvoiceSettingsDto }),
+    ).resolves.toEqual(body);
+  });
+
   it("is changed by the people who change the invoice settings (FINANCE)", () => {
     expect(
       Reflect.getMetadata(PERMISSION_KEY, SettingsController.prototype.updateInvoiceSettings),

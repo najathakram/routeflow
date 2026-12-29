@@ -17,7 +17,7 @@ import type {
   ToCollectState,
 } from "@routeflow/types";
 import { API_ERROR_CODES } from "@routeflow/types";
-import type { ProductTotalsPlace } from "@routeflow/pricing";
+import type { ProductLine, ProductTotalsPlace } from "@routeflow/pricing";
 import type { InvoiceSendLock, InvoiceSendState } from "@/lib/invoice-send-state";
 import {
   isAlreadyBilledRunError,
@@ -1518,6 +1518,9 @@ export type InvoiceSettings = InvoiceSettingsDto;
 export type InvoiceSettingsUpdate = Partial<InvoiceSettings> & {
   productTotalsOn?: ProductTotalsPlace;
   productTotalsOff?: ProductTotalsPlace;
+  /** W-2719: lines with the products to add, and names of products to take off. */
+  productLinesOn?: ProductLine[];
+  productLinesOff?: string[];
 };
 
 export function useInvoiceSettings() {
@@ -1527,9 +1530,13 @@ export function useInvoiceSettings() {
   });
 }
 
-export function useUpdateInvoiceSettings() {
+export function useUpdateInvoiceSettings(meta?: { localErrorToast: (err: unknown) => boolean }) {
   const qc = useQueryClient();
-  return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate>({
+  return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate, ProductLine[] | undefined>({
+    meta,
+    // W-2719: what is saved just before an add, so that its Undo leaves what somebody else had added
+    onMutate: async ({ productLinesOn }) =>
+      productLinesOn && (await apiClient.get("/settings/invoice")).data.productLines,
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
     onSuccess: (saved) => {
       qc.setQueryData(["invoice-settings"], saved); // the saved values show even if the re-read below fails

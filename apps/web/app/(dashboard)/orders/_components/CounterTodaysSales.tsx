@@ -20,6 +20,7 @@ import {
 import { lastDays, sumWeek, weekCsv } from "@/lib/counter-week";
 import { itemNamesLine } from "@/lib/counter-item-names";
 import { useTenant } from "@/components/tenant-provider";
+import { useProductTotalsPlace } from "@/components/ProductTotals";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { guardCounterLeave } from "@/lib/counter-cart-signal";
@@ -272,6 +273,7 @@ function Reprint({
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
   });
+  const picked = useProductTotalsPlace("receipt");
   // SA-751r: Email receipt beside Print. A walk-in opens empty; a named customer's address is the suggestion, never an auto-send.
   const email = useEmailReceipt({
     orderId: row.orderId,
@@ -283,6 +285,7 @@ function Reprint({
           order,
           cashier: row.cashierName,
           profile: { ...settings, businessName: branding?.businessName || settings?.businessName },
+          picked,
           sale: {
             invoiceId: row.invoiceId,
             invoiceNumber: row.invoiceNumber,

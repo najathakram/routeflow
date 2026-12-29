@@ -8,7 +8,11 @@ import {
   Max,
   MaxLength,
   IsArray,
+  IsNotEmpty,
+  IsObject,
+  ValidateNested,
 } from "class-validator";
+import { Type } from "class-transformer";
 import { PRODUCT_TOTALS_PLACES, type ProductTotalsPlace } from "@routeflow/pricing";
 import { INVOICE_FOOTER_TEXT_MAX } from "../../invoices/invoice-layout";
 import { IsFooterTextWithinLimits } from "../../invoices/invoice-footer-text";
@@ -18,6 +22,17 @@ import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 // Supplier default-terms allow-list, the old five labels (supplier terms are another row). Invoice terms (the tenant default here and the
 // customer's) take a preset or a custom "Net N" through IsPaymentTerm (invoices/payment-terms.ts).
 export const VALID_TERMS = ["Due on Receipt", "Net 15", "Net 30", "Net 45", "Net 60"];
+
+/** W-2719: a confirmed product line. The names are kept as they are, any length: a sum compares them whole. */
+class ProductLineDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsArray()
+  @IsString({ each: true })
+  products!: string[];
+}
 
 export class UpdateInvoiceSettingsDto {
   @IsOptional()
@@ -115,6 +130,20 @@ export class UpdateInvoiceSettingsDto {
   @IsOptionalNotNull()
   @IsIn(PRODUCT_TOTALS_PLACES)
   productTotalsOff?: ProductTotalsPlace;
+
+  /** W-2719: products to add, by line; the rest of the stored list stays. */
+  @IsOptionalNotNull()
+  @IsArray()
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => ProductLineDto)
+  productLinesOn?: ProductLineDto[];
+
+  /** W-2719: names of products to take off their line. */
+  @IsOptionalNotNull()
+  @IsArray()
+  @IsString({ each: true })
+  productLinesOff?: string[];
 
   // WP-D1: tenant-wide deposit policy. Absent/0 = no tenant deposit default (a
   // customer's own defaultDepositPercent, or no deposit at all, still applies via
