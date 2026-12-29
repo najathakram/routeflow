@@ -11,25 +11,30 @@ const SPLIT = "invoices/correction/mirror-door.db.spec.ts";
 
 // Seconds in the "PASS <file> (N s)" lines of a CI run. A stale number costs balance, never a test.
 const SECONDS = {
-  "invoices/typed-beside-short-line.db.spec.ts": 251,
-  "invoices/correction/unit-added.db.spec.ts": 201,
-  "invoices/order-discount-share.db.spec.ts": 133,
-  "inventory/stock-today.db.spec.ts": 107,
-  "billing/price-own-plan.w3058.db.spec.ts": 83,
-  "orders/held-short-counts.db.spec.ts": 80,
-  "common/e2e-seed-fixtures.db.spec.ts": 70,
-  "orders/invoice-led-unit-line.db.spec.ts": 63,
-  "returns/returns-lock-order-deadlock.db.spec.ts": 62,
-  "orders/box-line-keeps-pack.db.spec.ts": 58,
-  "catalog-copy/catalog-copy.db.spec.ts": 47,
+  "invoices/typed-beside-short-line.db.spec.ts": 250,
+  "invoices/correction/unit-added.db.spec.ts": 205,
+  "inventory/stock-today.db.spec.ts": 171,
+  "invoices/order-discount-share.db.spec.ts": 126,
+  "billing/price-own-plan.w3058.db.spec.ts": 120,
+  "orders/held-short-counts.db.spec.ts": 113,
+  "returns/cash-left.db.spec.ts": 83,
+  "orders/invoice-led-unit-line.db.spec.ts": 81,
+  "common/e2e-seed-fixtures.db.spec.ts": 78,
+  "orders/box-line-keeps-pack.db.spec.ts": 64,
+  "returns/returns-lock-order-deadlock.db.spec.ts": 63,
+  "catalog-copy/catalog-copy.db.spec.ts": 48,
   "vendor-bills/po-row-busy-retry.db.spec.ts": 44,
+  "collections/follow-up-worklist.db.spec.ts": 41,
+  "invoices/nightly-checks.db.spec.ts": 40,
   "orders/counter-sale/pickup-complete.complete-at-counter.db.spec.ts": 37,
-  "invoices/correction/invoice-first-stock.db.spec.ts": 31,
-  "collections/follow-up-worklist.db.spec.ts": 26,
-  "legacy-import/stage/removal-held-documents.db.spec.ts": 26,
-  "invoices/repair-b1659-links.db.spec.ts": 25,
+  "invoices/correction/invoice-first-stock.db.spec.ts": 33,
+  "invoices/correction/void-sale.db.spec.ts": 31,
+  "regulated/credit-reversal-room-a4.db.spec.ts": 31,
+  "invoices/repair-b1659-links.db.spec.ts": 29,
+  "legacy-import/stage/removal-held-documents.db.spec.ts": 27,
+  "orders/deliver-later-sale.db.spec.ts": 26,
 };
-const REST = 2.8; // the average of all other files, so a new spec needs no entry
+const REST = 3.3; // the average of all other files, so a new spec needs no entry
 
 const nameOf = (rootDir, file) => path.relative(rootDir, file).replace(/\\/g, "/");
 
