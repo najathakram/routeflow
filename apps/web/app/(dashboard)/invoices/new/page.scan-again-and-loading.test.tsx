@@ -977,6 +977,41 @@ describe("late answers, the new-product window, and a restored line", () => {
     expect(await saved(user)).toEqual([["p-a", 4, 2]]);
   });
 
+  it.each([
+    ["own code", SALE],
+    ["own code", FEE],
+    ["letter deleted", SALE],
+    ["unknown code, window closed", SALE],
+  ])(
+    "Change to New invoice, then the %s (begun on %s): the line of 3 at 5.00 is whole",
+    async (how, begun) => {
+      const user = await typedLine(begun);
+      const release = held();
+      if (how === "letter deleted") await user.type(field(), "x");
+      else await wedge(user, how === "own code" ? A : UNKNOWN, field());
+      await user.click(screen.getByRole("button", { name: /^change$/i }));
+      await user.click(await screen.findByRole("button", { name: SALE }));
+      if (how === "letter deleted") await user.type(field(), "{Backspace}");
+      else await release(how === "own code" ? ALPHA : undefined);
+      await settle();
+      if (how.startsWith("unknown")) await closeNewProduct(user);
+      expect(short(await sale(user))).toEqual([["p-a", 5, how === "own code" ? 4 : 3]]);
+    },
+  );
+
+  it("closed while Create runs: the late answer leaves what is typed in the scan field", async () => {
+    const user = await open();
+    let answer!: (made: unknown) => void;
+    mockMade = new Promise((ok) => (answer = ok));
+    await wedge(user, UNKNOWN, field());
+    await create(user);
+    await closeNewProduct(user);
+    await user.type(bar(), "half typed");
+    await act(async () => answer(GAMMA));
+    await settle();
+    expect(bar()).toHaveValue("half typed");
+  });
+
   const own = (id: string, pricingTier: number) => ({
     [id]: [{ productId: "p-a", pricingTier, product: ALPHA }],
   });

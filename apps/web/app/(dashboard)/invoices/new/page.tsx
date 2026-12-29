@@ -1588,7 +1588,8 @@ export default function NewInvoicePage() {
   // "Fee or correction" pass left on the lines; hidden state can never reach a sale request.
   function pickBasis(next: InvoiceBasis, movedCopy?: string) {
     if (next === "newSale") {
-      setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
+      const plain = (it: LineItemState) => ({ ...it, discount: 0, taxable: true });
+      setItems((prev) => prev.map((it) => ({ ...plain(it), was: it.was && plain(it.was) })));
       const said = [movedCopy, currentDraftId && FEE_DRAFT_KEPT_COPY].filter(Boolean).join(" ");
       if (said) toast({ title: said, variant: "info", duration: LONG_TOAST_MS });
     } else {
@@ -2114,8 +2115,7 @@ export default function NewInvoicePage() {
                                 if (old) return add(product, scanLevel!, !!shared);
                                 const waits = !!pid && pricingGate.blockPick;
                                 unpriced.current[waits ? "add" : "delete"](item.key);
-                                const layerLine =
-                                  pid && product ? layerLineFor(product) : undefined;
+                                const layerLine = product ? layerLineFor(product) : undefined;
                                 const pricing = layerLine
                                   ? {
                                       tierPrice: layerLine.price,
@@ -2641,7 +2641,7 @@ export default function NewInvoicePage() {
         isOpen={createProductOpen}
         onClose={() => {
           if (createProductInitialSku) putBack(items[createProductTargetIdx!]?.key);
-          toScan(); // W-3272: the cursor is not left nowhere
+          scheduleScannerRefocus(scanInputRef, 30, { preventScroll: true }); // what is typed stays
           setCreateProductOpen(false);
           setCreateProductTargetIdx(null);
         }}
