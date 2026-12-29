@@ -43,8 +43,15 @@ export function changeProductLines(
 /** Only case and spaces may differ from the name a person said yes to. */
 const same = (name: string): string =>
   name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
-const lineByProduct = (picked: ReadonlyArray<ProductLine>): Map<string, string> =>
-  new Map(picked.flatMap((l) => l.products.map((p) => [same(p), l.name] as const)));
+/** Kept per list: the counter draws the totals again on each key press. */
+const lineMaps = new WeakMap<ReadonlyArray<ProductLine>, Map<string, string>>();
+function lineByProduct(picked: ReadonlyArray<ProductLine>): Map<string, string> {
+  const map =
+    lineMaps.get(picked) ??
+    new Map(picked.flatMap((l) => l.products.map((p) => [same(p), l.name] as const)));
+  lineMaps.set(picked, map);
+  return map;
+}
 
 /**
  * W-2719: "Total by product". A product counts under its real family, else in the line a person confirmed it
@@ -90,20 +97,27 @@ const BARCODE =
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
 /** Packs at the very end ("15/Box (10/Case)") are no size to cut at. */
 const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
-const UNIT =
-  /^(?:ct|cnt|count|pk|pack|pc|piece|ml|mg|gm?|gram|kg|oz|lb|in|inch|ft|k|mm|cm|qt|gal|pt|puff|case|box)s?$/;
+const UNITS =
+  "(?:ct|cnt|count|pk|pack|pc|piece|ml|mg|gm?|gram|kg|oz|lb|in|inch|ft|k|mm|cm|qt|gal|pt|puff|case|box)";
+const UNIT = new RegExp(`^${UNITS}s?$`);
+const NUMBER_AND_UNIT = new RegExp(`(\\d)[\\s-]*(${UNITS})s?(?![\\p{L}\\p{N}])`, "gu");
 /** Sizes, models and kinds of goods: each makes a line of its own. */
 const KEEPS_APART =
   /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
 const hasNumber = (word: string): boolean => /\p{N}/u.test(word);
 
-/** Lower-case words; "5-CT", "5 ct" and "5CTS" are one word, and so is "Z-Pop". */
-const wordsOf = (text: string): string[] =>
+/** The text as it is, but for capitals, brackets, a dash or comma before a space, and "5-CT", "5 ct", "5CTS". */
+const textOf = (text: string): string =>
   text
+    .normalize("NFC")
     .toLowerCase()
-    .replace(/(\d)[\s-]+(?=(?:ct|count|pk|pack|pc|ml|mg|gm?|oz|lb)s?(?![\p{L}\p{N}]))/gu, "$1")
-    .replace(/(\d(?:ct|pk|pc))s(?![\p{L}\p{N}])/gu, "$1")
-    .match(/\p{L}-\p{L}{2,}|[\p{L}\p{N}]+(?:[.,'’][\p{L}\p{N}]+)*[+"”]?/gu) ?? [];
+    .replace(NUMBER_AND_UNIT, "$1$2")
+    .replace(/(?:[\s()]|[-–—|\uFFFD,;:](?=[\s)]|$))+/g, " ")
+    .trim();
+
+/** Its words; "Z-Pop" is one. */
+const wordsOf = (text: string): string[] =>
+  textOf(text).match(/\p{L}-\p{L}{2,}|[\p{L}\p{N}]+(?:[.,'’][\p{L}\p{N}]+)*[+"”]?/gu) ?? [];
 
 /** Where a name's flavor begins: at the last dash, else after the last number with a plain word behind it. */
 function flavorAt(name: string): number {
@@ -130,8 +144,14 @@ function splitName(raw: string) {
   const words = wordsOf(start);
   if (!words.some((w) => /^\p{L}{2}/u.test(w) && !UNIT.test(w))) return null;
   const flavor = name.slice(cut).replace(/^\s*[-–—|\uFFFD]?\s+/, "");
-  const more = wordsOf(flavor).filter((w) => hasNumber(w) || KEEPS_APART.test(w));
-  return { key: [...words, ...more].join(" "), name, start, more, flavor };
+  // a number keeps its sign, point and unit: whatever differs there or in the beginning is another line
+  const more = [
+    ...textOf(flavor)
+      .split(" ")
+      .filter((w) => hasNumber(w) || UNIT.test(w)),
+    ...wordsOf(flavor).filter((w) => !hasNumber(w) && KEEPS_APART.test(w)),
+  ];
+  return { key: [textOf(start), ...more].join(" "), name, start, more, flavor };
 }
 
 /** Why a line comes without its tick; `odd`: the flavors that differ from most of the line. */
@@ -152,7 +172,9 @@ export function findProductLines<
   const parents = new Set(catalog.map((p) => p.parentProductId));
   type Member = { p: P; text: string };
   const groups = new Map<string, { name: string; start: string; all: Member[] }>();
-  for (const p of catalog) {
+  // the products of saved lines first: a new one whose beginning is typed another way shows its whole name
+  const isNew = (p: P) => Number(!lineOf.has(same(p.name)));
+  for (const p of [...catalog].sort((a, b) => isNew(a) - isNew(b))) {
     const split = p.parentProductId || parents.has(p.id) ? null : splitName(p.name);
     if (!split) continue;
     const { key, start, more } = split;
@@ -166,10 +188,12 @@ export function findProductLines<
       const fresh = all.filter(({ p }) => !lineOf.has(same(p.name)));
       if (all.length < 2 || !fresh.length) return [];
       const known = all.map(({ p }) => lineOf.get(same(p.name))).find((n) => n !== undefined);
+      // a saved line is measured by what a person confirmed: many new products can't become the usual
+      const base = known ? all.filter((m) => !fresh.includes(m)) : all;
       const oddBy = (of: (p: P) => unknown) => {
         const counts = new Map<number, number>();
         const value = (p: P) => Number(of(p) ?? 1);
-        for (const { p } of all) counts.set(value(p), (counts.get(value(p)) ?? 0) + 1);
+        for (const { p } of base) counts.set(value(p), (counts.get(value(p)) ?? 0) + 1);
         const [usual] = [...counts].sort((a, b) => b[1] - a[1])[0];
         return fresh.filter(({ p }) => value(p) !== usual).map((f) => f.text);
       };

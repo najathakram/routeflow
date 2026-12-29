@@ -109,6 +109,15 @@ describe("summarizeByProduct", () => {
     ]);
   });
 
+  it("prepares a saved list once, not on every draw", () => {
+    let reads = 0;
+    const picked = [{ name: "Acme Mints", products: ["Mint"] }];
+    Object.defineProperty(picked[0], "products", { get: () => (reads++, ["Mint"]) });
+    for (let draw = 0; draw < 2; draw++)
+      expect(rowsOf(["Mint", "Mint"], picked)).toEqual(["Acme Mints: 2"]);
+    expect(reads).toBe(1);
+  });
+
   it("lets a real family win", () => {
     const parent = { name: "Acme Shot" };
     const flavor = (id: string) => ({ ...product("Mint"), id, parentProductId: "f", parent });
@@ -188,6 +197,84 @@ describe("findProductLines", () => {
     expect(offers(priced(pod("Mint", "Lime")), picked)).toEqual([]);
     expect(offers(priced(pod("Mint", "Lime", "Moon Mist")), picked)).toEqual([
       "Acme Pod 30K 5-CT [tick] known Moon Mist",
+    ]);
+  });
+
+  it.each([
+    ["more new products than confirmed ones", ["Mint", "Lime"], ["Kiwi", "Plum", "Rose"]],
+    ["a tie with the new names first", ["Mint", "Lime"], ["Apple", "Berry"]],
+    ["one of each, the new one first", ["Mint"], ["Apple"]],
+  ])("measures a saved line by its confirmed products: %s", (_case, old, fresh) => {
+    const picked = [line("Acme Pod 30K 5-CT", pod(...old))];
+    const offer = (price: number, pack: number) =>
+      offers([...priced(pod(...fresh), price, pack), ...priced(pod(...old))], picked);
+    const [odd, view] = [fresh.join(", "), fresh.join(" · ")];
+    expect(offer(10, 1)).toEqual([`Acme Pod 30K 5-CT [pack: ${odd}] known ${view}`]);
+    expect(offer(14, 5)).toEqual([`Acme Pod 30K 5-CT [price: ${odd}] known ${view}`]);
+    expect(offer(10, 5)).toEqual([`Acme Pod 30K 5-CT [tick] known ${view}`]);
+  });
+
+  it.each([
+    ["5G", ".5G"],
+    ["5%", "5"],
+    ["6'", "6"],
+    ["-1.50", "+1.50"],
+    ["-1.50", "1.50"],
+    ["#2", "2"],
+    ["15/Box", "15/Case"],
+  ])("%s and %s are two lines, saved or not", (one, two) => {
+    const at = (size: string, ...flavors: string[]) =>
+      flavors.map((f) => `Acme Gummy ${size} - ${f}`);
+    const saved = at(one, "Mint", "Lime", "Kiwi");
+    expect(offers(priced([...at(two, "Apple"), ...saved]), [line("Mine", saved)])).toEqual([]);
+    const both = [...at(one, "Mint", "Lime"), ...at(two, "Apple"), `Acme Gummy - Berry ${two}`];
+    expect(offers(priced(both))).toEqual([
+      `Acme Gummy ${one} [two: ] Lime · Mint`,
+      `Acme Gummy ${two} [two: ] Acme Gummy - Berry ${two} · Apple`,
+    ]);
+  });
+
+  it.each([
+    ["Acme Juice - ", ["Apple 1 gal", "Lime 1 qt", "Kiwi 1 pt"]],
+    ["Acme Cable - ", ["Red 6 ft", "Blue 6 in", "Gray 6'", "Pink 6"]],
+    ["Acme Rice - ", ["Red 5 kg", "Gold 5 cnt", "Tan 5%", "Blue .5"]],
+    ["Acme Lens - ", ["Red -1.50", "Blue +1.50", "Gray 1.50"]],
+    ["Acme Milk 2L - ", ["Plain Box", "Mint Case", "Lime Gal"]],
+  ])("a size after the flavor keeps products apart too: %s%s", (start, flavors) => {
+    expect(offers(priced(flavors.map((f) => start + f)))).toEqual([]);
+  });
+
+  it("one character of difference in a line's beginning is never ticked together", () => {
+    const starts = [
+      "Acme Gummy .5G 30%",
+      "Acme Cable #2 6'",
+      "Acme Lens -1.50",
+      "Acme Pod 30K 5-CT",
+    ];
+    // capitals, spaces and the dash inside "5-CT" are no difference
+    const plain = (t: string) => t.toLowerCase().replace(/(?<=\d)-(?=[a-z])|\s/g, "");
+    let tried = 0;
+    for (const start of starts)
+      for (let i = 0; i < start.length; i++)
+        for (const c of ["", ..."x7.%'+-/#"]) {
+          const other = start.slice(0, i) + c + start.slice(i + 1);
+          if (plain(other) === plain(start)) continue;
+          tried++;
+          const saved = ["Mint", "Lime", "Kiwi"].map((f) => `${start} - ${f}`);
+          const catalog = priced([`${other} - Apple`, ...saved]);
+          const mixed = [
+            ...findProductLines(catalog, [line("Mine", saved)]),
+            ...findProductLines(catalog, []).filter((l) => l.products.length > 3),
+          ].filter((l) => !l.doubts.length);
+          expect([other, mixed]).toEqual([other, []]);
+        }
+    expect(tried).toBeGreaterThan(500);
+  });
+
+  it("shows the whole name of a new product whose line is written another way", () => {
+    const names = ["ACME POD (30K) 5 CTS - Apple", ...pod("Mint", "Lime")];
+    expect(offers(priced(names), [line("Mine", pod("Mint", "Lime"))])).toEqual([
+      "Mine [tick] known ACME POD (30K) 5 CTS - Apple",
     ]);
   });
 

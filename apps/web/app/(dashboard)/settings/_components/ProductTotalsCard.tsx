@@ -38,10 +38,19 @@ export function ProductTotalsCard() {
     saving?.productTotalsOn === place ||
     (saving?.productTotalsOff !== place && !!settings.data?.productTotalsPlaces?.includes(place));
 
-  const save = (change: InvoiceSettingsUpdate, what = "Total by product") => {
+  const save = (
+    change: InvoiceSettingsUpdate,
+    what = "Total by product",
+    done?: () => void,
+    undo?: InvoiceSettingsUpdate,
+  ) => {
     if (update.isPending) return;
     update.mutate(change, {
-      onSuccess: () => toast({ variant: "success", title: `${what} saved` }),
+      onSuccess: () => {
+        done?.();
+        const action = undo && { label: "Undo", onClick: () => save(undo, what) };
+        toast({ variant: "success", title: `${what} saved`, action });
+      },
       onError: (err) =>
         ownedErrorToast(toast, err, () => ({ variant: "error", title: `Couldn't save ${what}` })),
     });

@@ -46,12 +46,18 @@ export function ProductLinesPicker({
   picked: ProductLine[];
   /** What the card is saving now. */
   saving?: InvoiceSettingsUpdate;
-  save: (change: InvoiceSettingsUpdate, what: string) => void;
+  save: (
+    change: InvoiceSettingsUpdate,
+    what: string,
+    done?: () => void,
+    undo?: InvoiceSettingsUpdate,
+  ) => void;
   box: (label: string, on: boolean, tick: (on: boolean) => void, note?: string) => React.ReactNode;
 }) {
   const [asked, setAsked] = React.useState(false);
   const catalog = useCatalogWhenOpen(asked, { isActive: true });
-  const [ticks, setTicks] = React.useState<Record<string, boolean>>({});
+  const [ticks, setTicks] = React.useState<Record<string, boolean | undefined>>({});
+  const [cleared, setCleared] = React.useState(false);
   const heading = React.useRef<HTMLHeadingElement>(null);
   const added = React.useRef<HTMLDetailsElement>(null);
   /** The row that was cleared under "Added", or -1 for a button. */
@@ -63,10 +69,13 @@ export function ProductLinesPicker({
     () => findProductLines<FamilyProduct>(products ?? [], picked),
     [products, picked],
   );
-  // once something is saved, a line that was left out never comes back ticked
-  const isSure = (line: (typeof found)[number]) =>
-    !line.doubts.length && (!picked.length || line.known);
-  const lines = found.map((line) => ({ ...line, on: ticks[line.name] ?? isSure(line) }));
+  // once something is saved or taken off, a line that was left out never comes back ticked
+  const isFirst = !picked.length && !cleared;
+  const lines = found.map((line) => {
+    const why = line.doubts.map(reasonOf);
+    if (!why.length && !line.known && !isFirst) why.push("Not added yet: tick it to add it");
+    return { ...line, why, on: ticks[line.name] ?? !why.length };
+  });
   const chosen = lines.filter((line) => line.on);
   const unsure = lines.filter((line) => line.doubts.length);
 
@@ -76,9 +85,14 @@ export function ProductLinesPicker({
     .map((line) => line.products.filter((name) => there.has(name)))
     .filter((names) => names.length);
 
-  const change = (names: InvoiceSettingsUpdate, row = -1) => {
+  const change = (
+    names: InvoiceSettingsUpdate,
+    row = -1,
+    done?: () => void,
+    undo?: InvoiceSettingsUpdate,
+  ) => {
     pressed.current = row;
-    save(names, "Product lines");
+    save(names, "Product lines", done, undo);
   };
   React.useEffect(() => {
     const row = pressed.current;
@@ -91,9 +105,9 @@ export function ProductLinesPicker({
     (boxes[row] ?? boxes.at(-1) ?? heading.current)?.focus({ preventScroll: true });
   }, [picked]);
 
-  const offer = ({ name, known, products: inLine, doubts, on }: (typeof lines)[number]) => {
+  const offer = ({ name, known, products: inLine, why, on }: (typeof lines)[number]) => {
     const count = countOf(inLine.length, known ? "new product" : "product");
-    const note = [count, ...doubts.map(reasonOf)].join(". ") + (doubts.length ? "." : "");
+    const note = [count, ...why].join(". ") + (why.length ? "." : "");
     return (
       <div key={name}>
         {box(name, on, (tick) => setTicks({ ...ticks, [name]: tick }), note)}
@@ -108,7 +122,8 @@ export function ProductLinesPicker({
         Product lines
       </h4>
       <p className="mb-3 text-xs text-navy/70">
-        Each line adds up exactly the products listed under it. Check the names, then add the lines.
+        Each line adds up the products listed under it, and those you added to it before. Products
+        grouped as variants count with their group instead. Check the names, then add the lines.
       </p>
       <Button
         variant="secondary"
@@ -125,13 +140,13 @@ export function ProductLinesPicker({
             ? "Couldn't read your products."
             : products && !lines.length && "No new product lines found."}
       </p>
-      {lines.filter((line) => !line.doubts.length).map(offer)}
       {unsure.length > 0 && (
-        <fieldset className="mt-3">
+        <fieldset className="my-3 border-b border-surface-border pb-2">
           <legend className="text-sm font-medium text-navy">Check these first</legend>
           {unsure.map(offer)}
         </fieldset>
       )}
+      {lines.filter((line) => !line.doubts.length).map(offer)}
       {lines.length > 0 && (
         <Button
           size="sm"
@@ -143,8 +158,11 @@ export function ProductLinesPicker({
               name: l.name,
               products: l.products.map((p) => p.name),
             }));
-            setTapped(add);
-            change({ productLinesOn: add });
+            change({ productLinesOn: add }, -1, () => {
+              setTapped(add);
+              // a tick by hand is for these products, not for the next ones of the line
+              setTicks({ ...ticks, ...Object.fromEntries(add.map((l) => [l.name, undefined])) });
+            });
           }}
         >
           {`Add ${countOf(chosen.length, "product line")}`}
@@ -172,8 +190,9 @@ export function ProductLinesPicker({
                 name,
                 !saving?.productLinesOff?.includes(inLine[0]),
                 () => {
-                  setTicks({ ...ticks, [name]: false }); // found again, it isn't offered ticked
-                  change({ productLinesOff: inLine }, row);
+                  setCleared(true);
+                  const undo = { productLinesOn: [{ name, products: inLine }] };
+                  change({ productLinesOff: inLine }, row, undefined, undo);
                 },
                 countOf(inLine.length, "product"),
               )}
