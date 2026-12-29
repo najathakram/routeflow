@@ -5,7 +5,7 @@ import { saleMovementRow } from "../inventory/sale-movement";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { isPlainLine, packIntrosByProduct } from "../products/pack-intro-undo";
+import { isPlainLine } from "../products/pack-intro-undo";
 import { lockProductsForStock } from "../common/product-locks";
 import { saleMarkers } from "./backorder-marker";
 import {
@@ -235,25 +235,12 @@ export async function decrementStockForSale(
         stockLines.filter((li) => li.packAtSale != null),
       );
       const moves: LineMove[] = [];
-      const drafts = stockLines.filter((li) => li.createdAt && li.packAtSale == null);
-      const answers = await packIntrosByProduct(
-        tx,
-        drafts.map((li) => li.productId),
-      );
-      const unknown: LineFigures = new Map();
       stockLines.forEach((li, i) => {
         const p = lockedProducts.find((lp: any) => lp.id === li.productId);
         if (!p) return;
         const { pieces } = pieceLines[i];
         const pack = packToday(li.unitsPerBox, p.unitsPerBox);
-        // Written before a "Boxes" answer whose pack is cleared again: a later save would count that answer once more, so
-        // both figures stay empty.
-        const later = answers
-          .get(li.productId)
-          ?.some((a) => a.reading === "box" && a.at > li.createdAt!);
-        if (li.id && pack === 1 && li.packAtSale == null && later)
-          unknown.set(li.id, { outPieces: null, packAtSale: null });
-        else if (li.id) moves.push({ id: li.id, pieces, pack, fresh: true });
+        if (li.id) moves.push({ id: li.id, pieces, pack, fresh: true });
         else
           pending.set(li, {
             backorderedPieces: markers.get(li) ?? 0,
@@ -261,7 +248,6 @@ export async function decrementStockForSale(
             packAtSale: pack,
           });
       });
-      await writeLineFigures(tx, unknown);
       await recordLineMoves(tx, moves);
 
       // B116 / B920: ONE aggregated SALE row per product (duplicate lines sum first).

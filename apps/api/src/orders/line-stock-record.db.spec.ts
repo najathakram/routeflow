@@ -4,11 +4,13 @@
  * Real OrdersService, real Postgres, one throwaway `qa-*` tenant. The page doors, the bill, the drivers and random presses are
  * in inventory/stock-today.db.spec.ts; standing orders and the door in their own specs.
  */
+import { Logger } from "@nestjs/common";
 import { describeDb } from "../common/testing/db-spec";
 import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
 import { expectLedgerConsistent } from "../inventory/testing/ledger-consistency";
 import { applyPackIntroduction } from "../products/pack-intro-apply";
 import { mergeLineFigures } from "./line-stock-proof";
+import { settleStockForEdit } from "./order-stock";
 
 describeDb("W-3345: a line's own stock", () => {
   let w: OrderStockWorld;
@@ -613,6 +615,49 @@ describeDb("W-3345: a line's own stock", () => {
     expect(await own(o)).toEqual([[null, null]]);
     await answer(p, "box");
     await save(o, [{ id: await lineOf(o), productId: p, qty: 9 }]);
+    expect(await own(o)).toEqual([[null, null]]);
+  });
+
+  it('a line gets a product whose pack was cleared after "Boxes": both stay empty, also after the next cut', async () => {
+    const [p, q] = [await product(), await product()];
+    const o = await place([{ productId: p, qty: 5 }]);
+    await answer(q, "box");
+    await w.prisma.product.update({ where: { id: q }, data: { unitsPerBox: null } });
+    const id = await lineOf(o);
+    await save(o, [{ id, substituteProductId: q, qty: 10 }]);
+    const first = await own(o);
+    await save(o, [{ id, productId: q, qty: 9 }]);
+    expect([...first, ...(await own(o))]).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+    await expectLedgerConsistent(w.tenantId, [q]);
+  });
+
+  it('a struck-off line from before the release taken back on a bill, its pack cleared after "Boxes": both stay empty', async () => {
+    const p = await product();
+    const o = await place([{ productId: p, qty: 10 }]);
+    const id = await lineOf(o);
+    const line = await w.prisma.orderItem.update({
+      where: { id },
+      data: { status: "CANCELLED", outPieces: null, packAtSale: null },
+    });
+    await answer(p, "box");
+    await w.prisma.product.update({ where: { id: p }, data: { unitsPerBox: null } });
+    const back = await w.prisma.orderItem.update({ where: { id }, data: { status: "PENDING" } });
+    await w.inTenant(() =>
+      w.prisma.$transaction((tx) =>
+        settleStockForEdit(
+          { logger: new Logger("t"), tenantId: w.tenantId },
+          tx,
+          { id: o, status: "PENDING" },
+          [line],
+          [back],
+          undefined,
+          { notes: "EDIT" },
+        ),
+      ),
+    );
     expect(await own(o)).toEqual([[null, null]]);
   });
 
