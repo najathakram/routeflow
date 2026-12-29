@@ -161,11 +161,11 @@ import {
   isPaymentTermsText,
   termsAndConditionsToShow,
 } from "@/lib/invoice-sale-terms";
-import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { MirrorDelivery } from "./_components/MirrorDelivery";
+import { NoEmailModal } from "./_components/NoEmailModal";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
@@ -476,79 +476,6 @@ function WriteOffModal({
           {error && <p className="mt-1 text-xs text-danger">{error}</p>}
         </div>
       </form>
-    </Modal>
-  );
-}
-
-// ─── Send-blocked recovery modal (no email on file / email send failed) ───────
-
-function NoEmailModal({
-  reason,
-  onClose,
-  customerName,
-  onMarkSent,
-  onDownload,
-  onPrint,
-  isPending,
-}: {
-  reason: null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>;
-  onClose: () => void;
-  customerName: string;
-  onMarkSent: () => void;
-  onDownload: () => void;
-  onPrint: () => void;
-  isPending: boolean;
-}) {
-  const sendFailed = reason?.kind === "send-failed";
-  const alreadySent = reason?.kind === "send-failed" && reason.alreadySent;
-  const returnFocus = useFocusReturn(undefined, { focusFirst: true });
-  return (
-    <Modal
-      open={reason !== null}
-      onClose={onClose}
-      {...returnFocus}
-      title={sendFailed ? reason.title : "No email on file"}
-      description={
-        sendFailed
-          ? reason.description
-          : `${customerName} has no email address saved. You can download or print the invoice to send it manually, or mark it as sent to update its status.`
-      }
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <Button
-            variant="secondary"
-            leftIcon={<Printer className="h-4 w-4" />}
-            onClick={onPrint}
-            disabled={isPending}
-          >
-            Print
-          </Button>
-          <Button
-            variant="secondary"
-            leftIcon={<Download className="h-4 w-4" />}
-            onClick={onDownload}
-            disabled={isPending}
-          >
-            Download PDF
-          </Button>
-          {!alreadySent && (
-            <Button variant="primary" onClick={onMarkSent} loading={isPending}>
-              Mark as Sent
-            </Button>
-          )}
-        </>
-      }
-    >
-      {!alreadySent && (
-        <p className="text-sm text-navy/70">
-          {sendFailed
-            ? "Marking as sent only updates the invoice status — no email goes out."
-            : "Add an email address to this customer's profile to send invoices by email in the future."}
-        </p>
-      )}
     </Modal>
   );
 }
