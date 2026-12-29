@@ -12,6 +12,7 @@ import {
   creditOverLimitSentence,
   COUNTER_COPY,
   completedCopy,
+  displayEmail,
 } from "@routeflow/types";
 import type {
   CounterSalePaymentMethod,
@@ -62,6 +63,9 @@ import {
 const money = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 
+/** W-3600: how the invoice email's tick starts. The owner decides; `true` is what the hand-over always did. */
+const EMAIL_INVOICE_STARTS_ON = true;
+
 /** The key of an attempt whose outcome is UNKNOWN, held by the parent across close/reopen, per order. */
 export type HeldPickupKey = { orderId: string; key: string } | null;
 
@@ -102,6 +106,7 @@ export function PickupCompleteDialog({
   heldKey,
   storeKey = null,
   customerName = null,
+  customerEmail = null,
 }: {
   open: boolean;
   onClose: () => void;
@@ -123,6 +128,8 @@ export function PickupCompleteDialog({
   storeKey?: string | null;
   /** I-120: the customer the credit-over-limit line names (falls back to "the customer"). */
   customerName?: string | null;
+  /** W-3600: the address on file; without one the window doesn't offer the invoice email. */
+  customerEmail?: string | null;
 }) {
   const ownHeld = React.useRef<HeldPickupKey>(null);
   const held = heldKey ?? ownHeld;
@@ -174,6 +181,8 @@ export function PickupCompleteDialog({
   const [reference, setReference] = React.useState("");
   // SA-1026: "Check not received yet" under Check (named customer): sent as On account + expectedMethod CHECK.
   const [checkNotReceived, setCheckNotReceived] = React.useState(false);
+  const [emailInvoice, setEmailInvoice] = React.useState(EMAIL_INVOICE_STARTS_ON);
+  const asksEmail = !isWalkIn && displayEmail(customerEmail) !== null;
   const [error, setError] = React.useState<string | null>(null);
   const [errorCode, setErrorCode] = React.useState<string | undefined>();
   const [errorRunId, setErrorRunId] = React.useState<string | null>(null); // W-778: the run a started stop belongs to
@@ -204,6 +213,7 @@ export function PickupCompleteDialog({
       setTendered("");
       setReference("");
       setCheckNotReceived(false);
+      setEmailInvoice(EMAIL_INVOICE_STARTS_ON);
       setError(null);
       setErrorCode(undefined);
       setErrorRunId(null);
@@ -264,7 +274,7 @@ export function PickupCompleteDialog({
     lastBody.current = body;
     try {
       const res = await complete.mutateAsync({
-        body: rw.attach(body),
+        body: rw.attach(asksEmail ? { ...body, emailInvoice } : body), // every send, a retry too
         idempotencyKey: keyRef.current,
       });
       const code = res.paymentRecorded ? undefined : res.paymentErrorCode;
@@ -519,6 +529,12 @@ export function PickupCompleteDialog({
                 {completeMode && outcome.balanceDue > 0
                   ? ` ${money(outcome.balanceDue)} still due.`
                   : ""}
+                {!completeMode && outcome.emailOutcome === "EMAILED"
+                  ? ` ${COUNTER_COPY.invoiceEmailed}`
+                  : ""}
+                {!completeMode && outcome.emailOutcome === "NOT_SENT"
+                  ? ` ${COUNTER_COPY.invoiceEmailNotSent}`
+                  : ""}
               </p>
             )}
             {/* W-1286 (SA-1202 C28): no email on file: one step to the customer, where the address is added. */}
@@ -670,6 +686,18 @@ export function PickupCompleteDialog({
               />
             )}
           </section>
+        )}
+        {asksEmail && !outcome && due !== null && (
+          <label className="flex min-h-[44px] items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-5 w-5"
+              checked={emailInvoice}
+              disabled={hardRefusal || complete.isPending}
+              onChange={(e) => setEmailInvoice(e.target.checked)}
+            />
+            {COUNTER_COPY.emailInvoice}
+          </label>
         )}
         {error && (
           <p

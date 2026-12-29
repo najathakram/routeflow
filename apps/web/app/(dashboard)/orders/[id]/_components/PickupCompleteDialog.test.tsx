@@ -1594,3 +1594,92 @@ describe("PickupCompleteDialog — SA-1232: one on-account label, a hedged line,
     expect(post.mock.calls[0][1]).toEqual({ payment: { method: "CASH", amount: 60.5 } });
   });
 });
+
+// W-3600: the window asks before it emails the invoice, on all three doors.
+describe("PickupHandOverDialog: the invoice email is asked for (W-3600)", () => {
+  const TICK = "Email the invoice to the customer";
+  const pickup = {
+    id: "o1",
+    orderNumber: "ORD-1",
+    total: 25,
+    invoices: [],
+    fulfillPath: "PICKUP",
+    counterSale: true,
+  };
+  const ADDRESS = "orders@acme.example";
+  const open = async ({ email = ADDRESS, isWalkIn = false, order = {}, complete = false } = {}) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const full = { ...pickup, customer: { email, isWalkIn }, ...order } as never;
+    render(
+      <QueryClientProvider client={qc}>
+        <PickupHandOverDialog order={full} open onClose={() => undefined} complete={complete} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Card" }));
+  };
+  const tick = () => screen.getByRole("checkbox", { name: TICK });
+  const press = (name = "Picked up") => fireEvent.click(screen.getByRole("button", { name }));
+  const sent = (i = 0) => post.mock.calls[i][1].emailInvoice;
+
+  it.each([
+    ["Picked up", {}],
+    ["Hand over", { order: { counterSale: false } }],
+    ["Complete", { complete: true }],
+  ])("B4 %s sends the tick's answer: true as it opens, false once unticked", async (name, door) => {
+    post.mockRejectedValueOnce(new Error("Network Error"));
+    await open(door);
+    expect(tick()).toBeChecked();
+    press(name);
+    await screen.findByRole("alert");
+    fireEvent.click(tick());
+    press(name);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect([sent(0), sent(1)]).toEqual([true, false]);
+  });
+
+  it.each([
+    ["B5 a walk-in", { isWalkIn: true }],
+    ["a customer without an address", { email: "" }],
+    ["a customer with only a placeholder address", { email: "c1@placeholder.local" }],
+  ])("%s: no tick, and the request leaves the answer out", async (_who, customer) => {
+    await open(customer);
+    expect(screen.queryByRole("checkbox", { name: TICK })).toBeNull();
+    press();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect("emailInvoice" in post.mock.calls[0][1]).toBe(false);
+  });
+
+  it.each([
+    ["EMAILED", "Picked up and paid. The invoice was emailed to the customer."],
+    ["NOT_SENT", "Picked up and paid. The invoice email didn't send. Email it from the invoice."],
+    [undefined, "Picked up and paid."],
+  ])("B6 Picked up, the answer says %s: the line says so", async (emailOutcome, line) => {
+    post.mockResolvedValueOnce(result({ emailOutcome }));
+    await open();
+    press();
+    expect((await screen.findByTestId("pickup-outcome")).textContent).toBe(line);
+  });
+
+  it("B8 unticked, the payment not recorded, Retry: the same answer goes along", async () => {
+    post.mockResolvedValueOnce(result({ paymentRecorded: false, paymentErrorCode: "X", paid: 0 }));
+    await open();
+    fireEvent.click(tick());
+    press();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect([sent(0), sent(1)]).toEqual([false, false]);
+  });
+
+  it("the driver's-run question: the answer on screen goes along with the confirm", async () => {
+    post.mockRejectedValueOnce({
+      response: { status: 409, data: { code: "COUNTER_COMPLETE_ON_RUN" } },
+    });
+    await open({ complete: true });
+    press("Complete");
+    const confirmRun = await screen.findByRole("button", { name: "Take off run and complete" });
+    fireEvent.click(tick());
+    fireEvent.click(confirmRun);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1][1]).toMatchObject({ takeOffRun: true, emailInvoice: false });
+  });
+});
