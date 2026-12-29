@@ -528,6 +528,7 @@ class Design {
         } // never more with the customer than was delivered
         break;
       case "ret": {
+        if (p && !e.restock) p = p === "stay" ? "other" : "stay"; // ruled later: "Change" to X on broken goods, X leave
         const sale = this.ids(w, e.sale),
           own = e.line != null ? [e.line] : sale;
         const wide = [
