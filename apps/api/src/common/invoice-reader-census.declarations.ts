@@ -65,6 +65,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     why: "reads back only the marked rows it just wrote, for its own reconcile gate and the one-batch check",
   },
   "import/import.service.ts": { v: "N/A", why: "import sync reads one invoice by number or id" },
+  "import/import-invoice-owner.ts": {
+    v: "N/A",
+    why: "reads the row's one invoice by number or id",
+  },
   "invoices/credit-exposure.ts": {
     v: "X",
     why: "D6: opening-balance invoices are outside the credit limit by default (tenant key to count them is LATER)",
