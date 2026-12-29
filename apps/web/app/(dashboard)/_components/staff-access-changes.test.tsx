@@ -10,7 +10,8 @@ import { RouteGuard } from "./gates/RouteGuard";
 
 /**
  * W-3531 C1 (R-4971, R-4972): the read of a person's access, over time. Every answer takes some ms, because an instant
- * one hides a page that is taken down and put back; the client retries as the app does (never a 403, anything else once).
+ * one hides a page that is taken down and put back; the client keeps an answer fresh for 30 s and retries as the app does
+ * (never a 403, anything else once).
  */
 
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -72,6 +73,7 @@ function open(path = "/finance") {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
+        staleTime: 30_000, // app/providers.tsx
         retryDelay: 5,
         retry: (n, err) =>
           (err as { response?: { status?: number } }).response?.status !== 403 && n < 1,
@@ -162,6 +164,7 @@ describe("an open page stays as it is when his access becomes known or changes",
     }));
     const { queryClient } = open(path);
     await typed();
+    await settle(); // the draft has been read, and stays fresh for 30 s
     limited = true;
     await act(() => queryClient.invalidateQueries({ queryKey: MY_PERMISSIONS_KEY }));
     await kept();
@@ -169,12 +172,28 @@ describe("an open page stays as it is when his access becomes known or changes",
     await kept();
   });
 
-  it("someone else's draft closes once the server has said so", async () => {
-    answers([EVERYTHING, LIMITED], () => ({ id: ID, status: "DRAFT", editableByMe: false }));
+  it.each([
+    ["someone else's draft closes once the server has said so", { editableByMe: false }, false],
+    ["a draft finished meanwhile closes", { status: "SENT", editableByMe: true }, false],
+    ["a re-read that fails keeps his page", refusal(500), true],
+    ["a re-read that doesn't say whose it is keeps his page and asks once", {}, true],
+  ])("read just before he is limited: %s", async (_name, reread, stays) => {
+    let limited = false;
+    const draft = { id: ID, status: "DRAFT" };
+    answers([EVERYTHING, LIMITED], () =>
+      !limited ? draft : reread instanceof Error ? reread : { ...draft, ...reread },
+    );
     const { queryClient } = open(`/invoices/${ID}/edit`);
     await typed();
+    await settle();
+    limited = true;
+    get.mockClear();
     await act(() => queryClient.invalidateQueries({ queryKey: MY_PERMISSIONS_KEY }));
-    expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
+    await settle();
+    if (stays) await kept();
+    else expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
+    const asked = get.mock.calls.filter(([url]) => url === `/invoices/${ID}`).length;
+    expect(asked).toBe(reread instanceof Error ? 2 : 1); // a failed read is tried once more
   });
 
   it("a first answer after seven seconds", async () => {

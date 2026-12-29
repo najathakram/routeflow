@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 import { Button, Card } from "@routeflow/ui/web";
 import { pricedPerLabel } from "@routeflow/pricing";
 import { useCustomer } from "@/lib/api/customers";
-import { useProduct } from "@/lib/api/products";
+import { useProduct, type ApiProduct } from "@/lib/api/products";
 import { displayEmail, fmt } from "@/lib/formatting";
 import { usePageTitle } from "@/lib/page-title-context";
 import { formatStockQty } from "@/lib/product-count";
@@ -131,7 +131,7 @@ export function LimitedCustomer({ id }: { id: string }) {
 
 export function LimitedProduct({ id }: { id: string }) {
   return (
-    <RecordPage
+    <RecordPage<ApiProduct>
       query={useProduct(id)}
       what="product"
       back="/products"

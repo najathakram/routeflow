@@ -49,6 +49,12 @@ export function StaffAccessPages({
 
   const draftId = limited ? EDIT.exec(pathname)?.[1] : undefined;
   const draft = useInvoice(draftId ?? "");
+  // read before his access changed, it doesn't say whose draft it is: ask once, and the page stays meanwhile
+  const { refetch } = draft;
+  const unsaid = !!draft.data && draft.data.editableByMe === undefined;
+  React.useEffect(() => {
+    if (unsaid) void refetch();
+  }, [unsaid, refetch]);
   if (next) return null;
   const [, section, id] = (limited && RECORD.exec(pathname)) || [];
   const Page = section && RECORD_PAGE[section.toLowerCase() as keyof typeof RECORD_PAGE];
@@ -78,9 +84,7 @@ function ClosedPage() {
  * Null: the page itself.
  */
 function insteadOfDraft(query: ReturnType<typeof useInvoice>) {
-  const { data, isFetching } = query;
+  const { data } = query;
   if (!data) return <RecordState query={query} what="invoice" back="/invoices" />;
-  // an answer from before his access changed doesn't say whose draft it is: the page stays until the next one does
-  const his = data.editableByMe || (data.editableByMe === undefined && isFetching);
-  return data.status === "DRAFT" && his ? null : <ClosedPage />;
+  return data.status === "DRAFT" && data.editableByMe !== false ? null : <ClosedPage />;
 }
