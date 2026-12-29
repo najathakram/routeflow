@@ -331,10 +331,10 @@ const FIXTURE_PRODUCTS = [
     pricePerUnit: cents(BOX_PRICE_CENTS),
     unitsPerBox: 12,
   },
-  // W-2719: two flavors with no parent, for "Total by product" by name
-  ...["Mint", "Mango"].map((flavor) => ({
-    sku: `E2E-FIX-NAMED-${flavor.toUpperCase()}`,
-    name: `Acme Pod 30K 5-CT - ${flavor}`,
+  // W-2719: flavors with no parent, for "Total by product" by name; the last has no dash, for "Find product lines"
+  ...["- Mint", "- Mango", "Lime"].map((flavor) => ({
+    sku: `E2E-FIX-NAMED-${flavor.replace("- ", "").toUpperCase()}`,
+    name: `Acme Pod 30K 5-CT ${flavor}`,
     unit: "each",
     pricePerUnit: cents(1000),
   })),
