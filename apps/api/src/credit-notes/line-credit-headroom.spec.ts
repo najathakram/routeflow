@@ -50,6 +50,17 @@ describe("planProductRefund (SA-628b: ONE price + itemisation for mint, preview 
       { invoiceItemId: "l1", qty: 3, amount: 27 },
     ]);
   });
+  it("5@$10 and 5@$8 on two invoices: each piece at its own invoice's price, 3 = $30 and 7 = $66 (W-3361)", () => {
+    const lines = [
+      { ...L("l1", 50, 5), invoiceId: "x" },
+      { ...L("l2", 40, 5), invoiceId: "y" },
+    ];
+    expect(planProductRefund(lines, new Map(), "p", 3).price).toBe(30);
+    expect(planProductRefund(lines, new Map(), "p", 7).items).toEqual([
+      { invoiceItemId: "l1", qty: 5, amount: 50 },
+      { invoiceItemId: "l2", qty: 2, amount: 16 },
+    ]);
+  });
   it("items ALWAYS sum to the price: a prior 3@$5 credit on a $100/10 line, return 7 = $70 (never the $85 rest)", () => {
     const r = planProductRefund([L("x", 100, 10)], credit({ x: [15, 3, 1] }), "p", 7);
     expect(r.price).toBe(70);

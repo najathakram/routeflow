@@ -34,6 +34,8 @@ export interface HeadroomLine {
   piecesPerQty?: number;
   /** SA-1042 A-2: the ORDER line this invoice item was billed from, so a return that names a line is counted on that line alone. */
   orderItemId?: string | null;
+  /** W-3361: set where lines of several invoices are read together; each invoice's goods count at its own price. */
+  invoiceId?: string;
 }
 /**
  * The pieces-per-qty factor of an invoice line, resolved exactly like the inline pricing's `piecesQty`: a box-split line's qty is
@@ -111,8 +113,8 @@ export type PlanMode = "refund" | "count";
 /**
  * ONE function for the refund PRICE and its ITEMISATION, used by the mint, the refund preview and the legacy history term
  * (SA-628b), so they can never disagree.
- *  - PRICE: master's pooled average, `qty x sum(subtotal) / sum(qty)` over the product's lines. SA-840: this is the refusal
- *    BOUND only; the money paid out is `refundableLineShare` per filled line (returns/standard-refund-pricing.ts).
+ *  - PRICE: the pooled average, `qty x sum(subtotal) / sum(qty)` over the product's lines, each invoice its own (W-3361).
+ *    SA-840: this is the refusal BOUND only; the money paid out is `refundableLineShare` per filled line (returns/standard-refund-pricing.ts).
  *  - CAP ("refund" mode): refuse (`refusal`, no items) when the qty exceeds the lines' summed qty room, or the price exceeds
  *    their summed money room by more than a cent plus the rounding drift of the prior credit ITEMS (0.5 cent each, capped at
  *    5 cents total). Never clips. "count" mode clips instead.
@@ -130,9 +132,7 @@ export function planProductRefund(
   const mine = lines.filter((l) => l.productId === productId && l.qty > 0);
   const billedQty = mine.reduce((t, l) => t + l.qty, 0);
   if (mine.length === 0 || billedQty <= 0) return { items: [], price: 0, amount: 0 };
-  const billedSubtotal = mine.reduce((t, l) => t + l.subtotal, 0);
   const wanted = round3(Math.min(qty, billedQty));
-  const price = roundMoney((wanted * billedSubtotal) / billedQty);
 
   const room = (l: HeadroomLine) => {
     const d = credited.get(l.id) ?? { amount: 0, qty: 0 };
@@ -147,6 +147,31 @@ export function planProductRefund(
   const roomAmount = roundMoney(rooms.reduce((t, r) => t + r.amount, 0));
   const priorItems = rooms.reduce((t, r) => t + r.prior, 0);
   const tol = creditDriftTol(priorItems);
+
+  // qty: paid lines first, $0 lines last, each in line order
+  const order = mine
+    .map((l, i) => ({ l, r: rooms[i] }))
+    .sort((x, y) => Number(y.l.subtotal > EPS) - Number(x.l.subtotal > EPS));
+  let left = wanted;
+  const takes: Array<{ l: HeadroomLine; qty: number; roomAmount: number }> = [];
+  for (const { l, r } of order) {
+    if (left <= EPS) break;
+    const take = Math.min(left, r.qty);
+    if (take <= EPS) continue;
+    takes.push({ l, qty: round3(take), roomAmount: r.amount });
+    left = round3(left - take);
+  }
+  // W-3361: each invoice's pieces at that invoice's own average, as the pricer gives them
+  const due = new Map<string | undefined, number>();
+  const bills = new Set(mine.map((l) => l.invoiceId));
+  for (const id of bills) {
+    const own = mine.filter((l) => l.invoiceId === id);
+    const billed = own.reduce((t, l) => t + l.qty, 0);
+    const billedSubtotal = own.reduce((t, l) => t + l.subtotal, 0);
+    const mineOut = takes.filter((k) => k.l.invoiceId === id).reduce((t, k) => t + k.qty, 0);
+    due.set(id, roundMoney(((bills.size > 1 ? mineOut : wanted) * billedSubtotal) / billed));
+  }
+  const price = roundMoney([...due.values()].reduce((t, n) => t + n, 0));
   const refuse = (): {
     items: RefundItem[];
     price: number;
@@ -167,25 +192,14 @@ export function planProductRefund(
   });
   if (mode === "refund" && (wanted > roomQty + qtyTol || price > roomAmount + tol)) return refuse();
 
-  // qty: paid lines first, $0 lines last, each in line order
-  const order = mine
-    .map((l, i) => ({ l, r: rooms[i] }))
-    .sort((x, y) => Number(y.l.subtotal > EPS) - Number(x.l.subtotal > EPS));
-  let left = wanted;
-  const takes: Array<{ id: string; qty: number; paid: boolean; roomAmount: number }> = [];
-  for (const { l, r } of order) {
-    if (left <= EPS) break;
-    const take = Math.min(left, r.qty);
-    if (take <= EPS) continue;
-    takes.push({ id: l.id, qty: round3(take), paid: l.subtotal > EPS, roomAmount: r.amount });
-    left = round3(left - take);
-  }
-  // money: the price over the paid takes in order, each up to its line's remaining money
+  // money: each invoice's price over its paid takes in order, each up to its line's remaining money
   let rest = price;
-  const items: RefundItem[] = takes.map((t) => {
-    const amount = t.paid ? roundMoney(Math.min(rest, t.roomAmount)) : 0;
+  const items: RefundItem[] = takes.map(({ l, qty, roomAmount }) => {
+    const own = due.get(l.invoiceId)!;
+    const amount = l.subtotal > EPS ? roundMoney(Math.min(own, roomAmount)) : 0;
+    due.set(l.invoiceId, roundMoney(own - amount));
     rest = roundMoney(rest - amount);
-    return { invoiceItemId: t.id, qty: t.qty, amount };
+    return { invoiceItemId: l.id, qty, amount };
   });
   // a paid line short of money while a later paid line has room: product-level cap (SA-628b), so the remainder lands on
   // any paid line with money left (a qty-0 item when that line took no pieces)
@@ -830,7 +844,7 @@ export async function loadOrderPool(
   let credited = new Map<string, LineCredit>();
   const pinnedReturned: ReturnedQty[] = [];
   for (const inv of invoices) {
-    const invLines = (inv.items ?? []).map(toHeadroomLine);
+    const invLines = (inv.items ?? []).map((it) => ({ ...toHeadroomLine(it), invoiceId: inv.id }));
     lines.push(...invLines);
     const part = await loadLineCredits(db, inv.id, invLines, {
       excludeCreditNoteId: opts.excludeCreditNoteId,

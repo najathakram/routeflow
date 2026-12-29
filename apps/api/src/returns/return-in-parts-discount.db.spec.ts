@@ -831,8 +831,7 @@ describeDb(
           const s = await h.seed(two());
           const create = async () => (await h.back(s, [["A", 10]])).amount;
           const record = async () => {
-            const { id } = await h.capture(s, [["A", 10]]);
-            await h.creditInline(s, id);
+            const { id } = await h.capture(s, [["A", 10]], {}, "STORE_CREDIT");
             return h.given(id);
           };
           const got = first ? [await record(), await create()] : [await create(), await record()];
@@ -1774,14 +1773,15 @@ describeDb(
         if (!c.taxRate) expect([first, last]).toEqual([18, 22]);
       });
 
-      // the 2.00 the first return was short stays with the shop, as before: the next pull request gives it
+      // the last goods also give the 2.00 the first return was short at today's discount: 45.00 billed, 45.00 back
       it.each(cases)("10.00 to 5.00: $door, $tender, tax $taxRate", async (c) => {
         const s = await start(10, c.taxRate);
         const first = await giveBack(s, 4, c.door, c.tender);
         const now = bill(5, c.taxRate);
         await change(s, now);
         const last = await giveBack(s, 6, c.door, c.tender);
-        expect([first, last]).toEqual(c.taxRate ? [17.32, 29.23] : [16, 27]);
+        expect([first, last]).toEqual(c.taxRate ? [17.32, 31.39] : [16, 29]);
+        expect(r2(first + last)).toBe(now.total);
       });
 
       it("raised, then the rest in two returns: 18.00, 12.00 and 10.00", async () => {
