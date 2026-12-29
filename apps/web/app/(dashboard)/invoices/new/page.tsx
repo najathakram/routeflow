@@ -1239,7 +1239,7 @@ export default function NewInvoicePage() {
     } catch {
       // fall through to create-product modal
     }
-    if (limited) return void toast({ title: "No product has that code", variant: "error" });
+    if (limited) return void toast({ title: "No product has that code", variant: "warning" });
     // 3) Nothing matched — open create-product pre-filled with this code as SKU
     setCreateProductInitialName("");
     setCreateProductInitialSku(code);

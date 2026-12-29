@@ -42,7 +42,7 @@ import {
 const PHOTO_FAILED = {
   title: "Payment saved, image upload failed",
   description: "Ask your admin to add it to the payment.",
-  variant: "error",
+  variant: "warning",
 } as const;
 
 /**
