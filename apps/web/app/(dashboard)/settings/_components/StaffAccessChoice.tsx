@@ -2,15 +2,16 @@
 
 import * as React from "react";
 import { STAFF_ACCESS_VALUES, type StaffAccess } from "@routeflow/types";
-import { STAFF_ACCESS_COPY as COPY } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY as COPY, type GivenAccess } from "@/lib/staff-access";
+import { MiniSwitch } from "./MiniSwitch";
 
 /** W-3531: which ready-made access a person has. Used by Feature access and Add user. */
 export function StaffAccessChoice({
-  value,
+  value: { access, mayChangePrices: prices },
   onChange,
 }: {
-  value: StaffAccess;
-  onChange: (next: StaffAccess) => void;
+  value: GivenAccess;
+  onChange: (change: Partial<GivenAccess>) => void;
 }) {
   const name = React.useId();
   return (
@@ -24,8 +25,8 @@ export function StaffAccessChoice({
           <input
             type="radio"
             name={name}
-            checked={value === v}
-            onChange={() => onChange(v)}
+            checked={access === v}
+            onChange={() => onChange({ access: v })}
             aria-describedby={`${name}-${v}`}
             aria-label={COPY.choices[v].label}
             className="mt-0.5"
@@ -38,8 +39,22 @@ export function StaffAccessChoice({
           </span>
         </label>
       ))}
+      {access !== "EVERYTHING" && prices !== undefined && (
+        <div className="flex items-start justify-between gap-4 p-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-navy">{COPY.prices.label}</p>
+            <p className="text-xs text-navy/70">{COPY.prices.detail}</p>
+          </div>
+          <MiniSwitch
+            checked={prices}
+            onToggle={() => onChange({ mayChangePrices: !prices })}
+            ariaLabel={COPY.prices.label}
+            description={COPY.prices.detail}
+          />
+        </div>
+      )}
       <p role="status" className="text-xs text-navy/70">
-        {value !== "EVERYTHING" && COPY.limitedNote}
+        {access !== "EVERYTHING" && COPY.limitedNote(prices)}
       </p>
     </fieldset>
   );

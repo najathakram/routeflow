@@ -110,12 +110,16 @@ const invoice = {
 const I = { limited: true, mayRecordPayments: false };
 const P = { limited: true, mayRecordPayments: true };
 const ALL = { limited: false, mayRecordPayments: false };
+const I_PRICES = { ...I, pricesOpen: true };
 const show = (ui: React.ReactElement, access = I) =>
   renderWithProviders(<StaffAccessValue value={access}>{ui}</StaffAccessValue>);
 const record = (path: string, access = I) => {
   mockPath = path;
   return show(<StaffAccessPages limited={access.limited}>full page</StaffAccessPages>, access);
 };
+const switchOn = () =>
+  Object.assign(mockAnswers["/users/me/permissions"] as object, { priceEditAllowed: true });
+const price = () => screen.getAllByLabelText("Unit price")[0];
 const settled = () => new Promise((r) => setTimeout(r, 100));
 const button = (name: string | RegExp) => screen.queryByRole("button", { name });
 
@@ -428,11 +432,11 @@ describe("New invoice", () => {
   });
   /** Opens the page on the customer, adds one scanned product, saves, and gives back the body. */
   type Before = (view: ReturnType<typeof show>) => void | Promise<void>;
-  const sell = async (before: Before = () => {}, access = I) => {
+  const sell = async (before: Before = () => {}, access = I, pricePerUnit = "50.00") => {
     mockAnswers["/products/barcode/012345678905"] = {
       id: PROD,
       name: "Widget",
-      pricePerUnit: "50.00",
+      pricePerUnit,
     };
     window.history.replaceState({}, "", `/invoices/new?customerId=${CUST}`);
     const user = userEvent.setup();
@@ -743,6 +747,31 @@ describe("New invoice", () => {
       for (const key of ["discountAmount", "shippingFee", "orderDate", "deliveredOn"])
         expect(body).not.toHaveProperty(key);
   });
+  it.each([I_PRICES, { ...P, pricesOpen: true }])(
+    "the price switch: a price can be typed, also put back after it goes off; no charge, discount or reason, %j",
+    async (access) => {
+      switchOn();
+      const body = await sell((view) => {
+        expect(price()).not.toHaveAttribute("readonly");
+        fireEvent.change(price(), { target: { value: "10" } });
+        expect(screen.queryByText(/add a charge|discount|reason/i)).toBeNull();
+        again(view);
+        expect(price()).not.toHaveAttribute("readonly");
+      }, access);
+      expect(body.items).toEqual([expect.objectContaining({ productId: PROD, unitPrice: 10 })]);
+      expect(closedReads()).toEqual([]);
+    },
+  );
+  it.each([
+    [I, true, "No price yet, so this line is free. Ask your admin to set one."],
+    [I_PRICES, false, "This line is free."],
+  ])("a product at $0.00 is sold, %j, price fixed %s: %s", async (access, fixed, words) => {
+    const look = () => {
+      expect(screen.getByText(words)).toBeInTheDocument();
+      expect(price().hasAttribute("readonly")).toBe(fixed);
+    };
+    expect((await sell(look, access, "0.00")).items).toHaveLength(1);
+  });
   it("a customer whose terms are served: the term goes along (control)", async () => {
     mockAnswers[`/customers/${CUST}`] = { ...customer, defaultPaymentTerms: "Net 15" };
     expect(await sell()).toMatchObject({ paymentTermsLabel: "Net 15" });
@@ -843,6 +872,27 @@ describe("Edit", () => {
     expect(items).toHaveLength(2);
     expect(items[1]).toMatchObject({ productId: OTHER, qty: 1, unitPrice: 0 });
     expect(items[1]).not.toHaveProperty("taxRate");
+  });
+  it("own draft: 50.00 to 10.00, saved, opened and saved again; a charge line stays fixed", async () => {
+    const charge = { id: "li-2", productId: null, description: "Gift wrap", qty: 1, unitPrice: 5 };
+    const save = async (access: typeof I, unitPrice: string, label: string, value: string) => {
+      mockAnswers[`/invoices/${ID}`] = { ...own, items: [{ ...line, unitPrice }, charge] };
+      mockSend.mockClear();
+      const { unmount } = show(<EditInvoicePage />, access);
+      await screen.findAllByLabelText("Qty");
+      const open = screen.getAllByLabelText("Unit price").map((f) => !f.matches(":disabled"));
+      expect(button(/add a charge/i)).toBeNull();
+      fireEvent.change(screen.getAllByLabelText(label)[0], { target: { value } });
+      await userEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() => expect(mockSend).toHaveBeenCalled());
+      unmount();
+      return [...open, mockSend.mock.calls[0][2].items[0].unitPrice];
+    };
+    expect(await save(I, "50.00", "Qty", "3")).toEqual([false, false, 50]);
+    switchOn();
+    expect(await save(I_PRICES, "50.00", "Unit price", "10")).toEqual([true, false, 10]);
+    expect(await save(I_PRICES, "10.00", "Qty", "3")).toEqual([true, false, 10]);
+    expect(closedReads()).toEqual([]);
   });
   it("own draft: a quantity saves, no order is read, and a field the answer left out is not sent", async () => {
     mockAnswers[`/invoices/${ID}`] = own;

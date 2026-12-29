@@ -35,8 +35,8 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     await h.prisma.$disconnect();
   }, 120_000);
 
-  /** One invoice-first business: two people with an access, a customer, a product at $20 with 100 on hand. */
-  async function world(access = INVOICES_AND_PAYMENTS) {
+  /** One invoice-first business: two people with an access, a customer, a product at $20 with 100 on hand. `prices`: "me" has the price switch, the colleague never. */
+  async function world(access = INVOICES_AND_PAYMENTS, prices = false) {
     const { prisma } = h;
     const slug = assertTestTenant(`qa-w3531b-${RUN}-${tenants.length}`, "open-fields.db.spec.ts");
     const { id: tenantId } = await prisma.tenant.create({ data: { slug, name: slug } });
@@ -53,6 +53,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
         username: name,
         email: `${name}@example.invalid`,
         role: role as never,
+        grantedCapabilities: prices && tag === "me" ? ["EDIT_LINE_PRICE"] : [],
       };
       const { id: sub } = await prisma.user.create({ data: { ...data, deniedCapabilities } });
       return {
@@ -358,5 +359,70 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
       data: { mode: "off" },
     });
     expect(await code(t.edit(mine.id, { notes: "x" }))).toBe(NOT_HIS);
+  }, 120_000);
+
+  const NO_PRICE = "PRICE_EDIT_NOT_PERMITTED";
+  const at = (t: Awaited<ReturnType<typeof world>>, unitPrice: number, qty = 5, over = {}) =>
+    t.sale(qty, { items: [{ productId: t.product.id, qty, unitPrice, ...over }] });
+
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])(
+    "with the price switch: $10.00 on a $20.00 product, 5 of them (%s)",
+    async (access) => {
+      const t = await world(access, true);
+      expect(await code(t.sell(at(t, 10), t.colleague))).toBe(NO_PRICE);
+      expect(await t.counts()).toEqual([0, 0, 0, 0, 0]);
+      const sold = await t.stored((await t.sell(at(t, 10))).id);
+      expect(Number(sold.total)).toBe(50);
+      expect(sold.items.map((l) => [Number(l.unitPrice), Number(l.originalPrice)])).toEqual([[10, 20]]); // prettier-ignore
+      expect(sold.items[0]).toMatchObject({ priceType: "DISCOUNTED", overriddenBy: t.me.sub });
+    },
+    120_000,
+  );
+
+  it("a free line, a price where none is saved, and no saved price moves", async () => {
+    const t = await world(INVOICES_ONLY, true);
+    expect(await code(t.sell(at(t, 0), t.colleague))).toBe(NO_PRICE);
+    expect(Number((await t.stored((await t.sell(at(t, 0))).id)).total)).toBe(0);
+    const data = { name: "Acme New", unit: "ea", pricePerUnit: 0, currentStock: 9 };
+    const none = await h.prisma.product.create({ data: { ...data, tenantId: t.tenantId } });
+    const typed = t.sale(2, { items: [{ productId: none.id, qty: 2, unitPrice: 12 }] });
+    expect(await code(t.sell(typed, t.colleague))).toBe(NO_PRICE);
+    expect(Number((await t.sell(typed)).total)).toBe(24);
+    expect(await h.prisma.customerPrice.count({ where: { tenantId: t.tenantId } })).toBe(0);
+    const after = await h.prisma.product.findUniqueOrThrow({ where: { id: t.product.id } });
+    expect(Number(after.pricePerUnit)).toBe(20);
+  }, 120_000);
+
+  it("the switch opens the price and nothing else", async () => {
+    const t = await world(INVOICES_ONLY, true);
+    const charge = { name: "Service", qty: 1, unitPrice: 9 };
+    for (const body of [
+      { ...at(t, 10), discountAmount: 10 },
+      t.sale(5, { items: [{ productId: t.product.id, qty: 5 }, charge] }),
+      at(t, 10, 5, { discount: 5 }),
+      at(t, 10, 5, { overrideReason: "x" }),
+    ])
+      expect([body, await code(t.sell(body))]).toEqual([body, NOT_HIS]); // eslint-disable-line no-await-in-loop
+    expect(await t.counts()).toEqual([0, 0, 0, 0, 0]);
+  }, 120_000);
+
+  it("own draft 20.00 to 10.00 and saved twice; the switch goes off; finished", async () => {
+    const t = await world(INVOICES_ONLY, true);
+    const mine = await t.draft();
+    const save = async (unitPrice: number) => {
+      const l = (await t.stored(mine.id)).items[0]!;
+      const items = [{ id: l.id, productId: t.product.id, description: l.description, qty: 5, unitPrice }]; // prettier-ignore
+      return [await code(t.edit(mine.id, { items })), Number((await t.stored(mine.id)).total)];
+    };
+    expect(await save(10)).toEqual(["saved", 50]);
+    expect(await save(10)).toEqual(["saved", 50]);
+    const { sub: id } = t.me;
+    await h.prisma.user.update({ where: { id }, data: { grantedCapabilities: [] } });
+    expect(await save(10)).toEqual(["saved", 50]);
+    expect(await save(8)).toEqual([NO_PRICE, 50]);
+    const grantedCapabilities = ["EDIT_LINE_PRICE"];
+    await h.prisma.user.update({ where: { id }, data: { grantedCapabilities } });
+    await h.tenantCtx.run(t.tenantId, () => t.finish(mine.key));
+    expect(await save(8)).toEqual([NOT_HIS, 50]);
   }, 120_000);
 });
