@@ -68,6 +68,7 @@ export function PickupHandOverDialog({
       pickupDue={order.pickupDue}
       isWalkIn={order.customer?.isWalkIn === true}
       customerId={order.customerId ?? null}
+      customerEmail={order.customer?.email}
       customerName={order.customer?.businessName ?? null}
       handOver={isPosOrder(order)}
       completeMode={complete}
