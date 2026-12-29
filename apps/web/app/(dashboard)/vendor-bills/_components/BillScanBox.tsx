@@ -31,7 +31,10 @@ export function BillScanBox({
   onRest.current = rested;
   const [rest] = React.useState(() => createScanRest((run) => onRest.current(run)));
   React.useEffect(() => rest.end, [rest]);
-  scans.ask.current = press;
+  scans.ask.current = (late) => {
+    if (!late) rest.now();
+    return rest.text().trim();
+  };
 
   // No `source` is a camera: the cursor stays out of the box, or a phone opens its keyboard.
   function add(product: ProductOption, source?: "field") {
@@ -50,44 +53,25 @@ export function BillScanBox({
   }
 
   /** W-3592: the keys stopped without an end key. What is exactly a saved code counts and leaves the box, no more. */
-  async function rested(run: Piece[], enter = false) {
-    const texts = run.map((p) => p.text);
-    const codes = texts.filter(codeLike);
-    if (!(codes.length || enter) || busy) return scans.setStatus(PRESS_ALL);
-    const asked = askRest(run, (code) => resolveBillScan(code, scans), scans.timeoutMs, enter);
+  async function rested(run: Piece[]) {
+    const codes = run.map((p) => p.text).filter(codeLike);
+    if (!codes.length || busy) return scans.setStatus(PRESS_ALL);
+    const asked = askRest(run, (code) => resolveBillScan(code, scans), scans.timeoutMs);
     const find = asked.then((product) => ({ product, miss: "" }));
     const take = (answers: Awaited<typeof asked>) => {
       // Not before their turn: an older scan's message would name one that counts a moment later.
       answers.forEach((a) => a.of.forEach((p) => (p.why = a.why)));
-      const press = enter || scans.pressed(); // Create or Save says that a code is whole, as Enter does
-      const hit = (a: (typeof answers)[number]) => (press ? a.saved : a.product);
-      const stay = answers.filter((a) => !hit(a) || !rest.take(a.of, enter));
-      answers.forEach((a) => !stay.includes(a) && add(hit(a)!));
+      const stay = answers.filter((a) => !a.product || !rest.take(a.of));
+      answers.forEach((a) => a.product && !stay.includes(a) && add(a.product));
       const why = rest.why();
       if (why) scans.setStatus((was) => (stay.length < answers.length ? `${was}. ${why}` : why));
-      if (press) {
-        // With other text in the box, the press asks next about all that is left.
-        if (!enter && !rest.all().every((p) => codeLike(p.text))) return;
-        const off = stay.filter((a) => a.code && a.of.some(rest.has));
-        off.forEach((a) => a.of.forEach((p) => scans.named.current.add(p)));
-        return off.map((a) => a.code).join(", ");
-      }
       const named = stay.some((a) => a.code && a.of.some(rest.has)) ? rest.left() : [];
       return named.map((p) => p.text.trim()).join(", ");
     };
-    const quiet = { run, calm: rest.calm, left: () => run.some(rest.has) };
-    const title = codes.length < run.length && enter ? texts.join("") : codes.join(", ");
-    await scans.place(title, find, take, quiet);
+    const quiet = { calm: rest.calm, left: () => run.some(rest.has) };
+    await scans.place(codes.join(", "), find, take, quiet);
     // At once: an Enter that comes now must not find the code in the box again. After `place`, which a Save may wait for.
     flushSync(() => setScanInput(rest.text()));
-  }
-
-  /** Create or Save: any text left in the box is looked up as after Enter, once what is out has answered (or `late`). */
-  function press(late?: boolean) {
-    if (busy) return;
-    if (scans.open() && !late) return rest.now();
-    const run = rest.all().filter((p) => !scans.named.current.has(p) && !scans.open(p));
-    if (run.some((p) => p.text.trim())) void rested(run, true);
   }
 
   return (

@@ -42,6 +42,8 @@ const FOUND: Record<string, object> = {
   PIECE: { ...CRATE, ...level("PIECE", "UNIT") },
   "733000000011": COLA,
   "1042": { ...CRATE, ...level("1042", "BOX") },
+  "1099": { ...CRATE, id: "p-free", averageCost: null },
+  "733000": { ...CRATE, ...level("733000", "BOX") },
   "733000000028": { ...CRATE, ...level("733000000028", "BOX") },
 };
 
@@ -72,6 +74,7 @@ const mockGet = jest.fn((url: string, opts?: GetOpts) => {
     });
   if ((opts?.params?.scanCode ?? "").length > 64) return Promise.reject(new Error("400")); // as the API
   if (opts?.params?.scanCode) return Promise.resolve({ data: { data: near } });
+  if (url === "/products") return Promise.resolve({ data: { data: [CRATE] } });
   return Promise.resolve({ data: [] });
 });
 jest.mock("@/lib/api-client", () => ({
@@ -519,6 +522,9 @@ describe("a scanner that sends no end key", () => {
     expect(lines()).toEqual([COLA_1, CRATE_1]);
   });
 
+  /** The one message about text that stayed in the box. */
+  const left = (text: string) => screen.queryAllByText(`Left in the scan box, not added: ${text}`);
+
   it("a scan that ends just before the 6 seconds is named", async () => {
     await keys(B);
     pressSave(); // no blur
@@ -526,7 +532,7 @@ describe("a scanner that sends no end key", () => {
     put(box().value + UNKNOWN);
     await wait(200);
     expect(lines()).toEqual([COLA_1]);
-    expect(screen.getByText(`${UNKNOWN} was not added in time.`)).toBeInTheDocument();
+    expect(left(B + UNKNOWN)).toHaveLength(1);
   });
 
   it("an unknown code without an end key does not take Save back", async () => {
@@ -535,7 +541,7 @@ describe("a scanner that sends no end key", () => {
     await reply();
     expect(mockPatch).toHaveBeenCalledTimes(1);
     expect(lines()).toEqual([COLA_1]);
-    expect(screen.getByText(`Not on the bill: ${UNKNOWN}`)).toBeInTheDocument();
+    expect(left(UNKNOWN)).toHaveLength(1);
     expect(screen.queryByText(/isn't saved yet/)).toBeNull();
   });
 
@@ -545,7 +551,7 @@ describe("a scanner that sends no end key", () => {
     await wait(6_000);
     expect(mockPatch).toHaveBeenCalledTimes(1);
     expect(lines()).toEqual([COLA_1]);
-    expect(screen.getByText(`${B} was not added in time.`)).toBeInTheDocument();
+    expect(left(B)).toHaveLength(1);
   });
 
   it("an unknown code with Enter beside it still takes Save back", async () => {
@@ -626,7 +632,7 @@ describe("a scanner that sends no end key", () => {
     expect(shown()).toBe("2  40");
   });
 
-  const named = () => screen.queryByText(/Not on the bill|not added in time/);
+  const named = () => screen.queryByText(/Not on the bill|not added/);
 
   it("two codes a second apart, then Save at once: both are saved, none is named", async () => {
     await keys(A);
@@ -647,7 +653,7 @@ describe("a scanner that sends no end key", () => {
     await reply();
     await wait(6_000);
     expect(lines()).toEqual([COLA_1, CRATE_1]);
-    expect(named()).toHaveTextContent(`${A} was not added in time.`);
+    expect(named()).toHaveTextContent(`Left in the scan box, not added: ${A}`);
   });
 
   /** Scans one a second, 10 ms a key or in one piece. */
@@ -754,60 +760,97 @@ describe("a scanner that sends no end key", () => {
   });
 
   it.each([
-    ["a short code", async () => keys("1042")],
-    ["a short code typed slowly", async () => keys("1042", 220)],
-    ["letters only", async () => keys("CASE")],
-    ["a code cut by hand", async () => (await keys("10423"), put("1042"))],
-  ])("%s left in the box, then Save twice: saved once, with it", async (_n, type) => {
+    ["a short code", "1042", () => keys("1042")],
+    ["a short code typed slowly", "1042", () => keys("1042", 220)],
+    ["letters only", "CASE", () => keys("CASE")],
+    ["a long code typed slowly", B, () => keys(B, 220)],
+    ["a code cut by hand", "1042", async () => (await keys("10423"), put("1042"))],
+    ["a code of a product without a cost", "1099", () => keys("1099")],
+    ["an unknown short code", "1055", () => keys("1055")],
+    ["text with a space", "acme cola", () => keys("acme cola")],
+  ])("%s left in the box: saved on the first press, without it, named", async (_n, text, type) => {
     await type();
     leaveAndSave();
-    pressSave();
-    expect(mockPatch).not.toHaveBeenCalled();
-    await replyAll();
-    expect(mockPatch).toHaveBeenCalledTimes(1);
-    expect(lines()).toEqual([COLA_1, CRATE_1]);
-    expect(named()).toBeNull();
-  });
-
-  it.each([
-    ["1055", []],
-    ["10", [COLA, CRATE]],
-    ["acme cola", []],
-  ])(
-    "%s left in the box, then Save: saved on the first press and named once",
-    async (text, rows) => {
-      near = rows;
-      await keys(text);
-      await wait(400);
-      pressSave();
-      await replyAll();
-      expect(mockPatch).toHaveBeenCalledTimes(1);
-      expect(lines()).toEqual([COLA_1]);
-      expect(screen.getAllByText(`Not on the bill: ${text}`)).toHaveLength(1);
-      expect(screen.queryByText(/isn't saved yet/)).toBeNull();
-    },
-  );
-
-  it.each([
-    ["1042", "1042 was not added in time."],
-    ["DEAD", "Not on the bill: DEAD"], // the lookup itself ends then
-  ])("no answer about %s in 6 seconds: saved and named", async (text, words) => {
-    await keys(text);
-    pressSave();
-    await wait(6_000);
+    await wait(1_000);
     expect(mockPatch).toHaveBeenCalledTimes(1);
     expect(lines()).toEqual([COLA_1]);
-    expect(screen.getAllByText(words)).toHaveLength(1);
+    expect(answers).toHaveLength(0);
+    expect(queryBox()).toBeNull();
+    expect(left(text)).toHaveLength(1); // still there after the edit
   });
 
-  it("a scan without an answer, then a short code, then Save: both are named", async () => {
+  const cutCode = async () => {
+    await keys(A.slice(0, 6));
+    await wait(400);
+    await keys(A.slice(6));
+  };
+  it.each([
+    ["a code a longer one starts with", () => ((near = [{ sku: B + "1" }]), keys(B)), [], B],
+    [
+      "a short code, then a long one",
+      async () => (await keys("1042"), await wait(200), await keys(B)),
+      [CRATE_1],
+      "1042",
+    ],
+    [
+      "a long code, then a short one",
+      async () => (await count(B), await keys("1042")),
+      [CRATE_1],
+      "1042",
+    ],
+    [
+      "a code cut by a pause, its first part saved too",
+      () => ((near = [{ sku: A }]), cutCode()),
+      [],
+      A,
+    ],
+    ["a code cut by a pause", () => ((down = "733000"), cutCode()), [], A],
+    [
+      "1042 around an unknown scan",
+      async () => {
+        await keys("10");
+        await wait(1_000);
+        await count(UNKNOWN);
+        await keys("42");
+      },
+      [],
+      `10${UNKNOWN}42`,
+    ],
+    [
+      "an unknown code named a minute ago",
+      async () => (await count(UNKNOWN), await wait(60_000)),
+      [],
+      UNKNOWN,
+    ],
+  ])("%s, then Save: named once, no wrong product", async (_n, type, more, text) => {
+    await type();
+    leaveAndSave();
+    await replyAll();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([COLA_1, ...more]);
+    expect(left(text)).toHaveLength(1);
+    expect(screen.queryByText(/isn't saved yet/)).toBeNull();
+  });
+
+  it("a short code typed, its item picked in a line, then Save: once, the text is named", async () => {
+    await keys("1042");
+    fireEvent.click(button(/add item/i));
+    fireEvent.focus(screen.getAllByPlaceholderText(/Search products/).at(-1)!);
+    await wait(1_000);
+    fireEvent.mouseDown(screen.getByRole("option", { name: /Acme Crate/ }));
+    pressSave();
+    await replyAll();
+    expect(lines()).toEqual([COLA_1, CRATE_1]);
+    expect(left("1042")).toHaveLength(1);
+  });
+
+  it("a scan without an answer, then a short code, then Save: one message with both", async () => {
     await keys(B);
     await wait(1_000);
     await keys("1042");
     pressSave();
     await wait(6_000);
     expect(mockPatch).toHaveBeenCalledTimes(1);
-    for (const code of [B, "1042"])
-      expect(screen.getByText(`${code} was not added in time.`)).toBeInTheDocument();
+    expect(left(`${B}1042`)).toHaveLength(1);
   });
 });

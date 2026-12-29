@@ -73,6 +73,8 @@ const FOUND: Record<string, object> = {
   "CRATE-1": BAG,
   "1042": { ...CRATE, ...level("1042", "UNIT") },
   ABC: BAG,
+  "1099": { ...BAG, id: "free", name: "Acme Free", averageCost: null },
+  "733000": BAG,
   "CRATE-10": { ...CRATE, ...level("CRATE-10", "UNIT") },
 };
 /** What the search gives for a code that is no product's own. */
@@ -592,6 +594,9 @@ describe("a scanner that sends no end key", () => {
     );
   });
 
+  /** The one message about text that stayed in the box. */
+  const left = (text: string) => screen.queryAllByText(`Left in the scan box, not added: ${text}`);
+
   it("an unknown code, then Create at once: the bill goes without it and the code is named", async () => {
     await count(A);
     await keys("999000111222");
@@ -599,8 +604,8 @@ describe("a scanner that sends no end key", () => {
     create();
     await reply();
     expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
-    expect(screen.getAllByText("Not on the bill: 999000111222").length).toBeGreaterThan(0);
-    expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
+    expect(left("999000111222")).toHaveLength(1);
+    expect(screen.queryByText("The bill was created without this item.")).toBeNull();
   });
 
   it("an unknown and a good code, then Create at once: the good one is sent, the other is named", async () => {
@@ -611,8 +616,8 @@ describe("a scanner that sends no end key", () => {
     create();
     await reply();
     expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
-    expect(screen.getAllByText("Not on the bill: 999000111222").length).toBeGreaterThan(0);
-    expect(screen.getByText("The bill was created without this item.")).toBeInTheDocument();
+    expect(left("999000111222")).toHaveLength(1);
+    expect(screen.queryByText("The bill was created without this item.")).toBeNull();
   });
 
   it.each([
@@ -644,7 +649,7 @@ describe("a scanner that sends no end key", () => {
     put(box().value + "999000111222");
     await wait(200);
     expect(sent()).toEqual(["crate 1 x 0.5"]);
-    expect(screen.getAllByText("999000111222 was not added in time.").length).toBeGreaterThan(0);
+    expect(left(`${A}999000111222`)).toHaveLength(1);
   });
 
   it("a scan behind typed text", async () => {
@@ -765,7 +770,7 @@ describe("a scanner that sends no end key", () => {
     expect(box()).toHaveValue(unknown.join(""));
   });
 
-  const named = () => screen.queryByText(/Not on the bill|without this item|not added in time/);
+  const named = () => screen.queryByText(/Not on the bill|without this item|not added/);
 
   it("two codes a second apart, then Create at once: both are sent, none is named", async () => {
     await keys(A);
@@ -788,7 +793,7 @@ describe("a scanner that sends no end key", () => {
     await reply();
     await wait(6_000);
     expect(sent()).toEqual(["crate 1 x 0.5"]);
-    expect(screen.getAllByText(`${A} was not added in time.`).length).toBeGreaterThan(0);
+    expect(left(A)).toHaveLength(1);
     expect(screen.queryByText(new RegExp(`Not on the bill|${B}`))).toBeNull();
   });
 
@@ -1023,103 +1028,145 @@ describe("a scanner that sends no end key", () => {
   });
 
   it.each([
-    ["a short code", () => keys("1042"), ["crate 1 x 0.5"]],
-    ["a short code typed slowly", () => keys("1042", 220), ["crate 1 x 0.5"]],
-    ["letters only", () => keys("ABC"), ["bag 1 x 2.5"]],
-    ["a long code typed slowly", () => keys(A, 220), ["cola 1 x 41.25 pack 5"]],
-    ["a code cut by hand", async () => (await keys("10423"), put("1042")), ["crate 1 x 0.5"]],
-    [
-      "a code a longer one starts with",
-      () => ((near = { "CRATE-1": [{ sku: "CRATE-10" }] }), keys("CRATE-1")),
-      ["bag 1 x 2.5"],
-    ],
-    [
-      "a short code, then a long one",
-      async () => (await keys("1042"), await wait(200), await keys(A)),
-      ["cola 1 x 41.25 pack 5", "crate 1 x 0.5"],
-    ],
-    [
-      "a long code, then a short one",
-      async () => (await keys(A), await wait(1_000), await keys("1042")),
-      ["cola 1 x 41.25 pack 5", "crate 1 x 0.5"],
-    ],
-  ])("%s left in the box, then Create twice: one bill, with it", async (_n, type, lines) => {
+    ["a short code", "1042", () => keys("1042")],
+    ["a short code typed slowly", "1042", () => keys("1042", 220)],
+    ["letters only", "ABC", () => keys("ABC")],
+    ["a long code typed slowly", B, () => keys(B, 220)],
+    ["a code cut by hand", "1042", async () => (await keys("10423"), put("1042"))],
+    ["a code of a product without a cost", "1099", () => keys("1099")],
+    ["an unknown short code", "1055", () => keys("1055")],
+    ["text with a space", "acme bag", () => keys("acme bag")],
+  ])("%s left in the box: sent on the first press, without it, named", async (_n, text, type) => {
+    await count(A);
     await type();
     fireEvent.blur(box());
     create();
-    create();
-    expect(mockCreateBill).not.toHaveBeenCalled();
-    await replyAll();
-    await wait(1_000);
     expect(mockCreateBill).toHaveBeenCalledTimes(1);
-    expect(sent()).toEqual(lines);
-    expect(named()).toBeNull();
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
+    expect(answers).toHaveLength(0);
+    await wait(1_000);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(left(text)).toHaveLength(1); // still there after the form
+    expect(screen.queryByText("The bill was created without this item.")).toBeNull();
   });
 
+  const cutCode = async () => {
+    await keys(A.slice(0, 6));
+    await wait(400);
+    await keys(A.slice(6));
+  };
   it.each([
-    ["an unknown short code", "1055", []],
-    ["a near match", "10", [BAG, CRATE]],
-    ["letters", "acme", []],
-    ["text with a space", "acme bag", []],
-  ])(
-    "%s left in the box, then Create: the bill goes and it is named once",
-    async (_n, text, rows) => {
-      near = { [text]: rows };
-      await count(A);
-      await keys(text);
-      await wait(400);
-      create();
-      await replyAll();
-      expect(mockCreateBill).toHaveBeenCalledTimes(1);
-      expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
-      expect(screen.getAllByText("The bill was created without this item.")).toHaveLength(1);
-      expect(screen.getAllByText(`Not on the bill: ${text}`).length).toBeGreaterThan(0);
-    },
-  );
+    [
+      "a code a longer one starts with",
+      () => ((near = { "CRATE-1": [{ sku: "CRATE-10" }] }), keys("CRATE-1")),
+      [],
+      "CRATE-1",
+    ],
+    [
+      "a short code, then a long one",
+      async () => (await keys("1042"), await wait(200), await keys(B)),
+      ["crate 1 x 0.5"],
+      "1042",
+    ],
+    [
+      "a long code, then a short one",
+      async () => (await count(B), await wait(1_000), await keys("1042")),
+      ["crate 1 x 0.5"],
+      "1042",
+    ],
+    [
+      "a short code typed behind a long one before its answer",
+      async () => (await keys(B), await wait(1_000), await keys("1042")),
+      [],
+      `${B}1042`, // the keys may belong to the code, so it stays too
+    ],
+    [
+      "a code cut by a pause, its first part saved too",
+      () => ((near = { "733000": [{ sku: A }] }), cutCode()),
+      [],
+      A,
+    ],
+    ["a code cut by a pause", () => ((down = "733000"), cutCode()), [], A],
+    [
+      "1042 around an unknown scan",
+      async () => {
+        await keys("10");
+        await wait(1_000);
+        await count("999000111222");
+        await wait(1_000);
+        await keys("42");
+      },
+      [],
+      "1099900011122242",
+    ],
+    [
+      "an unknown code named a minute ago",
+      async () => (await count("999000111222"), await wait(60_000)),
+      [],
+      "999000111222",
+    ],
+  ])("%s, then Create: named once, no wrong product", async (_n, type, lines, text) => {
+    await pick("Acme Cola");
+    await type();
+    fireEvent.blur(box());
+    create();
+    await replyAll();
+    expect(mockCreateBill).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(["cola 1 x 41.25 pack 5", ...lines]);
+    expect(left(text)).toHaveLength(1);
+  });
 
-  it("the bill is refused: each Create asks and the text stays; cleared, it goes without a word", async () => {
+  it("a short code typed, its item picked in the line, then Create: once, the text is named", async () => {
+    await keys("1042");
+    await pick("Acme Crate");
+    create();
+    await replyAll();
+    expect(sent()).toEqual(["crate 1 x 12 pack 24"]);
+    expect(left("1042")).toHaveLength(1);
+  });
+
+  it("the bill is refused: each Create names the text and it stays; cleared, it goes without a word", async () => {
     mockCreateBill.mockImplementation((_bill, on) => on?.onError?.(new Error("no")));
     await count(A);
     await keys("1055");
     for (const n of [1, 2]) {
       create();
-      await replyAll();
       expect(mockCreateBill).toHaveBeenCalledTimes(n);
+      expect(left("1055")).toHaveLength(n);
       expect(box()).toHaveValue("1055");
     }
+    await wait(20_000); // both messages are gone
     mockCreateBill.mockImplementation((_bill, on) => on?.onSuccess?.({ id: "b1" }));
     put("");
     create();
     expect(mockCreateBill).toHaveBeenCalledTimes(3);
-    expect(screen.queryByText("The bill was created without this item.")).toBeNull();
+    expect(named()).toBeNull();
   });
 
   it.each([
-    ["fails", () => ((down = "1042"), (noList = true)), 0, "Not on the bill: 1042"],
-    ["never answers", () => (answers.push = () => 0), 6_000, "1042 was not added in time."],
-  ])("the lookup at Create %s: the bill goes and it is named", async (_n, given, ms, words) => {
+    ["fails", () => ((down = B), (noList = true)), 0],
+    ["never answers", () => (answers.push = () => 0), 6_000],
+  ])("the lookup at Create %s: the bill goes and the code is named", async (_n, given, ms) => {
     await count(A);
     given();
-    await keys("1042");
+    await keys(B);
     create();
     await replyAll();
     await wait(ms);
     expect(mockCreateBill).toHaveBeenCalledTimes(1);
     expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
-    expect(screen.getAllByText(words).length).toBeGreaterThan(0);
+    expect(left(B)).toHaveLength(1);
   });
 
-  it("a scan without an answer, then a short code, then Create: both are named", async () => {
+  it("a scan without an answer, then a short code, then Create: one message with both", async () => {
     await count(B);
     await keys(A);
     await wait(1_000);
     await keys("1042");
     create();
-    answers.length = 0;
     await wait(6_000);
     expect(sent()).toEqual(["crate 1 x 0.5"]);
-    for (const code of [A, "1042"])
-      expect(screen.getAllByText(`${code} was not added in time.`).length).toBeGreaterThan(0);
+    expect(left(`${A}1042`)).toHaveLength(1);
   });
 
   it("'Press Enter to add it.' goes when the code is cut by hand", async () => {
@@ -1130,17 +1177,7 @@ describe("a scanner that sends no end key", () => {
     expect(line()).toBe("");
   });
 
-  it("a code cut by a pause, its first part still looked up, then Create: sent as one code", async () => {
-    await keys(A.slice(0, 7));
-    await wait(400);
-    await keys(A.slice(7));
-    create();
-    await replyAll();
-    expect(sent()).toEqual(["cola 1 x 41.25 pack 5"]);
-    expect(named()).toBeNull();
-  });
-
-  it("five unknown codes and a short one, more than one lookup takes, then Create: each is named", async () => {
+  it("five unknown codes and a short one, then Create: one message with all of it", async () => {
     const unknown = [1, 2, 3, 4, 5].map((n) => `999000111222${n}`);
     for (const code of [A, ...unknown]) {
       await count(code);
@@ -1150,7 +1187,6 @@ describe("a scanner that sends no end key", () => {
     create();
     await replyAll();
     expect(mockCreateBill).toHaveBeenCalledTimes(1);
-    for (const words of [`Not on the bill: ${unknown.join(", ")}`, "Not on the bill: 1055"])
-      expect(screen.getAllByText(words).length).toBeGreaterThan(0);
+    expect(left(`${unknown.join("")}1055`)).toHaveLength(1);
   });
 });
