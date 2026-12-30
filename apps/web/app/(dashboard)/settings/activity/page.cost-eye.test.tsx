@@ -25,6 +25,7 @@ const row = (id: string, area: AuditHistoryEntry["area"], from: string, to: stri
 const ENTRIES = [
   row("bill", "SUPPLIER_BILLS", "17.43", "18.21"),
   row("cost", "COST", "27.43", "28.21"),
+  row("noArea", null, "41.43", "42.21"),
   row("sale", "INVOICES", "31.05", "32.05"),
 ];
 jest.mock("@/lib/api-client", () => ({
@@ -43,13 +44,14 @@ const open = async (mayShow = true) => {
   return container;
 };
 
-it("bill and cost amounts are not in the page until the eye; the invoice amount is", async () => {
+it("bill and cost amounts, and those of a row that names no area, are not in the page until the eye; the invoice amount is", async () => {
   const container = await open();
   expect(container.innerHTML).toContain("32.05");
-  expect(container.innerHTML).not.toMatch(/17\.43|18\.21|27\.43|28\.21/);
+  expect(container.innerHTML).not.toMatch(/17\.43|18\.21|27\.43|28\.21|41\.43|42\.21/);
   fireEvent.click(screen.getByRole("button", { name: "Show cost" }));
   expect(container.innerHTML).toContain("18.21");
   expect(container.innerHTML).toContain("28.21");
+  expect(container.innerHTML).toContain("42.21");
 });
 
 it("without the right to see cost: no eye", async () => {

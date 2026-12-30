@@ -29,8 +29,8 @@ const AREA_LABELS: Record<AuditArea, string> = {
   SETTINGS: "Settings",
 };
 
-/** Amounts in these areas are what the business paid: they follow the page's eye (W-3689). */
-const COST_AREAS: ReadonlySet<string> = new Set<AuditArea>(["SUPPLIER_BILLS", "COST"]);
+/** Amounts in these areas are what the business paid, or may be (no area named): they follow the page's eye (W-3689). */
+const COST_AREAS: ReadonlySet<AuditArea | null> = new Set(["SUPPLIER_BILLS", "COST", null]);
 
 const fieldCls = "h-10 rounded border bg-white px-3 text-sm text-navy";
 const dateCls = "h-10 w-40 rounded border bg-white px-3 text-sm text-navy";
