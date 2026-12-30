@@ -8,6 +8,7 @@ import { Badge, Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { isLicenceExpired } from "@routeflow/types";
 import { useAuth } from "@/lib/auth-context";
 import { useDeniedGroupsState, usePermissionsReadFailed } from "@/lib/api/my-permissions";
+import { CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
 import {
   useOnTenantToday,
@@ -35,10 +36,16 @@ import {
  * W-2234: values need cost permission. A pending or failed permissions read means the rights are unknown, so it reads
  * as hidden (never a $0.00 for a withheld value); the server refuses what the screen did not.
  */
-function useCostHidden(): boolean {
+function useNoCostRight(): boolean {
   const { denied, pending } = useDeniedGroupsState();
   const failed = usePermissionsReadFailed();
   return pending || failed || denied.includes("PRICING");
+}
+
+/** Values stay out of the page without the right, or while the page's eye hides them (W-3689). */
+function useCostHidden(): boolean {
+  const { shown } = useCostDisplay();
+  return useNoCostRight() || !shown;
 }
 
 function monthLabel(year: number, month: number) {
@@ -61,6 +68,9 @@ export function CompliancePackPanel({ categoryId: _categoryId }: { categoryId: s
   return (
     <Card title="Tobacco compliance pack">
       <Tabs.Root defaultValue="reports">
+        <div className="mb-2 flex justify-end">
+          <CostEye />
+        </div>
         <Tabs.List className="flex gap-1 border-b border-surface-border">
           {[
             { value: "reports", label: "Monthly reports" },
@@ -106,6 +116,7 @@ export function CompliancePackPanel({ categoryId: _categoryId }: { categoryId: s
 function ReportsTab() {
   const { toast } = useToast();
   // W-2234: stock and purchase values, and the generated files, need cost permission (the server refuses them too).
+  const mayGenerate = !useNoCostRight();
   const noCost = useCostHidden();
   const { data: reports = [], isLoading } = useTobaccoReports();
   const generate = useGenerateTobaccoReport();
@@ -155,7 +166,7 @@ function ReportsTab() {
             className="h-9 w-36 rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
-        {!noCost && (
+        {mayGenerate && (
           <Button
             size="sm"
             leftIcon={<RefreshCcw className="h-4 w-4" />}

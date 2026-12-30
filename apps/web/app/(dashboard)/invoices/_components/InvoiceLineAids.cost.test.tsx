@@ -1,8 +1,9 @@
 import * as React from "react";
 import { render, screen } from "@testing-library/react";
+import { CostPage } from "@/test-utils/cost-page";
 import { InvoiceLineCost } from "./InvoiceLineAids";
 
-/** W-1870 PR-9 (owner Q2 "Remove it"): New sale's cost follows the page's "Show cost" toggle; the Edit page keeps its eye. */
+/** W-1870 PR-9 (owner Q2 "Remove it"): the cost follows the page's one eye; no line has its own. */
 
 jest.mock("@/lib/api/cost-history", () => ({
   useCostHistory: () => ({ data: [], isLoading: false }),
@@ -15,15 +16,13 @@ describe("InvoiceLineCost costShown", () => {
   it("false: no cost text and no eye", () => {
     render(<InvoiceLineCost {...props} costShown={false} />);
     expect(screen.queryByText(/^cost \$/)).not.toBeInTheDocument();
-    expect(screen.queryByTestId("cost-eye")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("cost-eye-off")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /(show|hide) cost/i })).toBeNull();
   });
 
   it("true: the cost text, no eye either way", () => {
     render(<InvoiceLineCost {...props} costShown />);
     expect(screen.getByText(/^cost \$18.00/)).toBeVisible();
-    expect(screen.queryByTestId("cost-eye")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("cost-eye-off")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /(show|hide) cost/i })).toBeNull();
   });
 
   it("false and below the floor: the warning and its actions still show", () => {
@@ -39,7 +38,7 @@ describe("InvoiceLineCost costShown", () => {
 
   it.each([
     ["New sale (costShown)", { costShown: true }],
-    ["Edit (onDemand)", { onDemand: true }],
+    ["Edit", {}],
   ])(
     "PR-10 F12: %s: below-floor lines on load, or cost data arriving later, never scroll",
     (_n, mode) => {
@@ -68,9 +67,20 @@ describe("InvoiceLineCost costShown", () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it("undefined (the Edit page): the eye stays, with a 44px minimum width on a phone", () => {
-    const { container } = render(<InvoiceLineCost {...props} onDemand />);
-    expect(screen.getByTestId("cost-eye")).toBeVisible();
+  it("Edit: hidden with the page, shown with it, 44px wide targets on a phone", () => {
+    const { container, unmount } = render(
+      <CostPage>
+        <InvoiceLineCost {...props} />
+      </CostPage>,
+    );
+    expect(container.innerHTML).not.toContain("18.00");
     expect(container.firstElementChild!.className).toContain("max-md:[&_button]:min-w-11");
+    unmount();
+    render(
+      <CostPage start="shown">
+        <InvoiceLineCost {...props} />
+      </CostPage>,
+    );
+    expect(screen.getByText(/^cost \$18.00/)).toBeVisible();
   });
 });
