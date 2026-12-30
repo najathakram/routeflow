@@ -2,13 +2,14 @@ import { VendorBillStatus } from "@prisma/client";
 import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
 import { RECEIVED_METHOD_FILTER } from "../invoices/payment-predicates";
+import { lineReceivedQty } from "../vendor-bills/line-received-qty";
 import { chunks } from "./id-chunks";
 
 /**
  * W-3675: a stock purchase entered as an expense also makes a supplier bill (`Expense.vendorBillId`), so one purchase
  * sits in the books twice. The one rule that counts it once:
- * - profit and expense reports leave the goods out while the bill stands: they reach profit as cost when sold. What the
- *   bill holds besides goods (its lines without a product) never does, so that share stays an expense;
+ * - profit and expense reports leave the goods that came in out while the bill stands: they reach profit as cost when
+ *   sold. All the rest of the purchase never does (tax, freight, other lines, goods not received), so it stays an expense;
  * - cash flow keeps the expense and leaves out the payments on its bill, up to the expense's amount.
  * The column has no database link: a bill that was voided or deleted leaves its id behind, and then the expense counts.
  */
@@ -17,19 +18,10 @@ type Db = ReturnType<PrismaService["forTenant"]>;
 const inChunks = async <T>(ids: string[], read: (ids: string[]) => Promise<T[]>): Promise<T[]> =>
   (await Promise.all(chunks([...new Set(ids)]).map(read))).flat();
 
-/** The share of a bill that is not goods. No product line at all: 1. Below 0 when a discount line outweighs the rest. */
-function shareWithoutGoods(items: { productId: string | null; qty: unknown; unitCost: unknown }[]) {
-  const sum = (lines: typeof items) =>
-    lines.reduce((s, i) => s + Number(i.qty) * Number(i.unitCost), 0);
-  const others = items.filter((i) => !i.productId);
-  if (others.length === items.length) return 1;
-  const total = sum(items);
-  return total > 0 ? sum(others) / total : 0;
-}
-
 /**
- * The expenses a profit or expense report counts. One whose bill is void or gone, or that has none, counts in full; one
- * whose bill stands counts with the part that is not goods, and not at all when everything is.
+ * The expenses a profit or expense report counts. One whose bill is void or gone, or that has none, counts in full. One
+ * whose bill stands counts with what the purchase cost, the larger of the two amounts as in `billCashOut`, less the goods
+ * received: below 0 when a discount brought the price under the goods, and not at all when nothing is left.
  */
 export async function withoutBilledPurchases<
   T extends { vendorBillId: string | null; amount: unknown },
@@ -39,14 +31,23 @@ export async function withoutBilledPurchases<
     (ids) =>
       db.vendorBill.findMany({
         where: { tenantId, id: { in: ids }, status: { not: VendorBillStatus.VOID } },
-        select: { id: true, items: { select: { productId: true, qty: true, unitCost: true } } },
+        select: {
+          id: true,
+          totalOwed: true,
+          receivedDate: true,
+          items: { select: { productId: true, qty: true, unitCost: true, qtyReceived: true } },
+        },
       }),
   );
-  const shares = new Map(standing.map((b) => [b.id, shareWithoutGoods(b.items)]));
+  const bills = new Map(standing.map((b) => [b.id, b]));
   return expenses.flatMap((e) => {
-    const share = shares.get(e.vendorBillId ?? "") ?? 1;
-    if (share === 1) return [e];
-    const amount = roundMoney(Number(e.amount) * share);
+    const bill = bills.get(e.vendorBillId ?? "");
+    if (!bill) return [e];
+    const goods = bill.items
+      .filter((i) => i.productId)
+      .map((i) => roundMoney(Number(lineReceivedQty(bill, i)) * Number(i.unitCost)));
+    const cost = Math.max(Number(e.amount), Number(bill.totalOwed));
+    const amount = roundMoney(cost - sumSignedMoney(goods));
     return amount === 0 ? [] : [{ ...e, amount }];
   });
 }

@@ -2169,13 +2169,13 @@ export class BookkeepingService implements OnModuleInit {
     const { fromDate, toDate } = await this.reportPeriod(from, to);
     const where: any = { deletedAt: null, date: { gte: fromDate, lte: toDate } };
     if (categoryId) where.categoryId = categoryId;
-    const rows = await this.prisma.forTenant().expense.findMany({
-      where,
-      include: { category: true, supplier: { select: { id: true, name: true } } },
-      orderBy: { date: "desc" },
-    });
-    // a chosen category lists all of its own, or Inventory Purchase would come out empty
-    const expenses = categoryId ? rows : await this.countedExpenses(rows);
+    const expenses = await this.countedExpenses(
+      await this.prisma.forTenant().expense.findMany({
+        where,
+        include: { category: true, supplier: { select: { id: true, name: true } } },
+        orderBy: { date: "desc" },
+      }),
+    );
     return {
       data: expenses.map((e) => ({
         id: e.id,

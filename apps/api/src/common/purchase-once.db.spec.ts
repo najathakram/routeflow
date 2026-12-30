@@ -33,8 +33,8 @@ describeDb("W-3675 a purchase counts once (real Postgres)", () => {
     await rig.cleanup();
   }, 120_000);
 
-  /** 100.00 entered as an expense on 15 June; its bill is made by the service. `goods` of it are a product line. */
-  async function buy(label: string, goods = 100) {
+  /** 100.00 entered as an expense on 15 June; its bill is made by the service. `goods` of it are a product line, all in. */
+  async function buy(label: string, goods = 100, received = true) {
     const w = await rig.seedWorld(label);
     tenants.push(w.tenantId);
     const category = await rig.prisma.expenseCategory.create({
@@ -58,6 +58,10 @@ describeDb("W-3675 a purchase counts once (real Postgres)", () => {
     await rig.prisma.vendorBillItem.createMany({
       data: lines.filter((l) => l.unitCost > 0),
     });
+    if (received && goods > 0)
+      await rig.inTenant(w, () =>
+        rig.bills.receive(vendorBillId, { acknowledgeUnlinked: true }, w.userId),
+      );
     return { w, categoryId: category.id, expenseId: id, billId: vendorBillId };
   }
   const pay = async (w: BillUnitWorld, billId: string, amount: number, on: string) => {
@@ -85,12 +89,13 @@ describeDb("W-3675 a purchase counts once (real Postgres)", () => {
     const own = await rig.inTenant(w, () =>
       books.getExpenseDetailsReport("2026-06-01", "2026-06-30", categoryId),
     );
-    expect(own.total).toBe(100);
+    expect(own.total).toBe(0);
   });
 
   it("the part of the bill that is not goods stays an expense", async () => {
     expect(await figures((await buy("mixed", 60)).w)).toEqual([100, 40, 40]);
     expect(await figures((await buy("no goods", 0)).w)).toEqual([100, 100, 100]);
+    expect(await figures((await buy("not in yet", 100, false)).w)).toEqual([100, 100, 100]);
   });
 
   it("the bill grown to 150.00 and paid in two months: 100.00 in June, 50.00 in July", async () => {
@@ -98,7 +103,7 @@ describeDb("W-3675 a purchase counts once (real Postgres)", () => {
     await rig.prisma.vendorBill.update({ where: { id: billId }, data: { totalOwed: 150 } });
     await pay(w, billId, 60, "2026-06-20");
     await pay(w, billId, 90, "2026-07-05");
-    expect((await figures(w))[0]).toBe(100);
+    expect(await figures(w)).toEqual([100, 50, 50]); // the 50.00 added is not in the goods
     expect((await figures(w, "2026-07-01", "2026-07-31"))[0]).toBe(50);
     expect((await figures(w, "2026-06-01", "2026-07-31"))[0]).toBe(150);
   });
