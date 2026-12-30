@@ -848,25 +848,37 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     });
 
     it.each([
-      ["24", 88, 529, [B]],
-      ["24", 94, 834, [B]],
-      ["2473", 90, 500, [B]],
-      ["24", 30, 500, [B]],
-      ["24", 90, 500, [B.slice(0, 6), B.slice(6)]],
+      ["24", 88, 529, [B], 2],
+      ["24", 94, 834, [B], 2],
+      ["2473", 90, 500, [B], 2],
+      ["24", 90, 500, [B], 80],
+      ["24", 90, 500, [B.slice(0, 6), B.slice(6)], 2],
     ])(
-      "%s typed %s ms a key, a scan %s ms later (%j): both stay",
-      async (figure, gap, pause, cut) => {
+      "%s typed %s ms a key, a scan %s ms later (%j, %s ms a key): both stay",
+      async (figure, gap, pause, cut, own) => {
         await page.open();
         const { qty } = boxes(0);
         await typeOver(qty, figure, gap);
         await wait(pause);
-        await type(qty, cut[0], 2);
-        if (cut[1]) (await wait(200), await type(qty, cut[1], 2));
+        await type(qty, cut[0], own);
+        if (cut[1]) (await wait(200), await type(qty, cut[1], own));
         key(qty, "Enter");
         await reply();
         expect(shown()).toEqual([`Acme Cola | ${figure} |  | 9.99`, BAG_1]);
       },
     );
+
+    it("the end of a code whose scanner stopped is no figure: it goes with the next scan", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      for (const part of [B.slice(0, 9), B.slice(9), B]) {
+        await type(qty, part, 2);
+        await wait(part === B ? 0 : 400);
+      }
+      key(qty, "Enter");
+      await reply();
+      expect(shown()[0]).toBe(COLA_3);
+    });
 
     it("a slow scanner, 140 ms a key, counts", async () => {
       await page.open();
