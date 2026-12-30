@@ -1256,7 +1256,9 @@ export class ProductsService {
         );
       const moves = parentId !== existing.parentProductId;
       const asked = planned ?? variantNameWrite(stored, familyName, sent);
-      let names = moves && !planned ? enterFamily(asked, familyName) : asked;
+      // Only a name nobody typed in this save settles.
+      const settles = moves && !planned && asked.name === stored.name;
+      let names = settles ? enterFamily(asked, familyName) : asked;
       let keptShortName = names !== asked;
       const isStored = names.name === stored.name;
       const typed =
