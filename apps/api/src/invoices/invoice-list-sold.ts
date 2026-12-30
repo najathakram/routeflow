@@ -1,30 +1,13 @@
 import { summarizeByProduct, type FamilyRow } from "@routeflow/pricing";
 import { requireTenantContext } from "../common/require-tenant-context";
+import { PACKING_SLIP_INVOICE_LINE_SELECT } from "../orders/packing-slip-data";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { SystemConfigService } from "../system-config/system-config.service";
 import { readInvoiceLayout } from "./invoice-layout";
-import { LINE_NAME_PRODUCT_SELECT, safeParentName } from "./invoice-line-name";
+import { safeParentName } from "./invoice-line-name";
 import { invoiceLinesInOrder } from "./invoice-line-position";
 import { productSearchWords } from "./invoice-list-query";
 import { paperLineProduct } from "./paper-product-totals";
-
-/** What the count, the shown order of the lines and the search read of a line. */
-const SOLD_LINE_SELECT = {
-  id: true,
-  productId: true,
-  description: true,
-  position: true,
-  createdAt: true,
-  systemKind: true,
-  qty: true,
-  boxes: true,
-  pieces: true,
-  unitsPerBox: true,
-  unitLabel: true,
-  packLabel: true,
-  baseLabel: true,
-  product: { select: { id: true, unit: true, unitsPerBox: true, ...LINE_NAME_PRODUCT_SELECT } },
-} as const;
 
 /** One invoice's products (or confirmed product lines) and their counts: no money. */
 export type InvoiceSold = { id: string; sold: Pick<FamilyRow, "name" | "headline">[] };
@@ -43,7 +26,10 @@ export async function soldByInvoice(
   const [invoices, { productLines }] = await Promise.all([
     prisma.forTenant().invoice.findMany({
       where: { tenantId, id: { in: ids } },
-      select: { id: true, items: { where: { tenantId }, select: SOLD_LINE_SELECT } },
+      select: {
+        id: true,
+        items: { where: { tenantId }, select: PACKING_SLIP_INVOICE_LINE_SELECT },
+      },
     }),
     readInvoiceLayout(systemConfig),
   ]);
