@@ -137,7 +137,11 @@ const check = (name, got, want) => {
 // fails by the child's name. On Windows the limit ends the child, not its grandchildren.
 const CHILD_TIMEOUT_MS = 5 * 60_000;
 function spawnSync(cmd, args, options) {
-  const r = nodeSpawnSync(cmd, args, { timeout: CHILD_TIMEOUT_MS, ...options });
+  const r = nodeSpawnSync(cmd, args, {
+    timeout: CHILD_TIMEOUT_MS,
+    ...options,
+    env: options?.env ?? scrubbedGitEnv(), // a hook's GIT_DIR never reaches a child; the fixtures' own env is scrubbed
+  });
   if (r.error?.code !== "ETIMEDOUT") return r;
   const name = [cmd, ...args].join(" ").slice(0, 200);
   throw new Error(`verify-turbo self-test: child did not finish in time: ${name}`);
