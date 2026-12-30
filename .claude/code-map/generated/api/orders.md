@@ -5,6 +5,7 @@
 - `apps/api/src/orders/added-line-split.ts`: `addedBoxSplit(qty, unitsPerBox)`, `addedLineShape(item, unitsPerBox)`
 - `apps/api/src/orders/at-stop-conflicts.ts`: `CHANGE_WINDOW_ORDER_STATUS`, `CHANGE_WINDOW_RUN_NOT_ACTIVE`, `AT_STOP_CONFLICT_MESSAGES`, `type AtStopConflict`, `atStopConflict(kind)`, `paidOrderAtStop(err)`
 - `apps/api/src/orders/at-stop-mutation.ts`: `assertAtStopKeepsCredit(tx, tenantId, orderId, held, role, invoices?)`, `recordAtStopMutation(tx, {…})`
+- `apps/api/src/orders/back-to-delivered.ts`: `wayBack(prisma, order)`, `backToDelivered(orders, id, dto, user)`
 - `apps/api/src/orders/backorder-marker-writes.ts`: `writeSaleMarkers(db, markers)`, `applyEditMarkers(db, a)`, `resetMarkers(db, ids)`, `captureMarkerCarry(db, orderId)`, `applyCarriedMarkers(db, a)`
 - `apps/api/src/orders/backorder-marker.ts`: `interface SaleMarkerLine`, `saleMarkers(args)`, `interface EditMarkerLine`, `editMarkers(args)`, `carriedMarkers(args)`, `LIVE_BACKORDER_ORDER_STATUSES`
 - `apps/api/src/orders/backorder-visibility.ts`: `type BackorderVisibility`, `interface BuyerBackorderView`, `NO_BACKORDER_VIEW`, `parseBackorderVisibility(raw)`, `interface StockTriple`, `maskStockForBuyer(stock, view)`, `derivedBackordered(visibility, line)`

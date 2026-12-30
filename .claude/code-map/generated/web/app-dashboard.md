@@ -316,6 +316,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/ShippedOrderExits.tsx`: `ShippedOrderExits()`
 - `apps/web/app/(dashboard)/orders/[id]/UnmarkShippedConfirm.tsx`: `UnmarkShippedConfirm({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/ActionTier.tsx`: `type ActionTierName`, `ActionTier({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/BackToDeliveredTier.tsx`: `BackToDeliveredTier({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/CompleteAtCounter.tsx`: `CompleteAtCounterDialog(props)`, `CompleteAtCounterAction(props)`, `CompleteAtCounterButton({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/DeleteOrderTier.tsx`: `DeleteOrderTier({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/DeliverAgainTier.tsx`: `DeliverAgainTier({…})`
@@ -663,4 +664,3 @@
 - `apps/web/app/(dashboard)/settings/_components/ProductLinesPicker.tsx`: `ProductLinesPicker({…}, note?)`
 - `apps/web/app/(dashboard)/settings/_components/ProductTotalsCard.tsx`: `ProductTotalsCard()`
 - `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`
-- `apps/web/app/(dashboard)/settings/_components/RegulatedSettingsTab.tsx`: `RegulatedSettingsTab()`
