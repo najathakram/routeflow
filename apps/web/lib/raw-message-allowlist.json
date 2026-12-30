@@ -205,7 +205,7 @@
     "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
   },
   "app/(dashboard)/vendor-bills/page.tsx": {
-    "count": 2,
+    "count": 1,
     "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
   },
   "app/(platform-admin)/admin/audit-logs/page.tsx": {

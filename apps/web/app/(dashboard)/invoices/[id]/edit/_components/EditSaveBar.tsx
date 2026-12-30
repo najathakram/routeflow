@@ -1,6 +1,5 @@
 import * as React from "react";
 import { Button } from "@routeflow/ui/web";
-import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useShellLeft } from "@/lib/use-shell-left";
 import { useCloseUndo } from "./undo-save";
 
@@ -62,8 +61,6 @@ export function EditSaveBar(p: EditSaveBarProps) {
             >
               Cancel
             </Button>
-            {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
-            <DraftDockSlot />
           </div>
         </div>
       </div>

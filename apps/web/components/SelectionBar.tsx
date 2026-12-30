@@ -33,7 +33,7 @@ export function SelectionBar({
   children: React.ReactNode;
 }) {
   const barRef = React.useRef<HTMLDivElement>(null);
-  // Only fixed below md; from md up the dock ignores the variable, so publishing it there is harmless.
+  // Messages sit above it below md, where it is fixed; from md up it is an ordinary row and publishes nothing.
   useBottomBarInset(barRef);
   return (
     <div

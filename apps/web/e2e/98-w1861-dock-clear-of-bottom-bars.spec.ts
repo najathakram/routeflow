@@ -1,6 +1,6 @@
 /**
- * W-1861: at 390 px the floating parked-drafts pill must not cover any button of the fixed bottom
- * bar on the screen. Rows: 1 new-invoice action bar, 2 order edit bar, 3 product edit bar,
+ * W-1861, W-1765: at 390 px the parked-drafts button (in the dashboard header) must not cover any button of the fixed
+ * bottom bar on the screen. Rows: 1 new-invoice action bar, 2 order edit bar, 3 product edit bar,
  * 4 customers selection bar, 5 /products undo bar.
  *
  * Role: OPERATOR (pre-authed storage state). The spec parks its own draft through the API (the dock
@@ -38,12 +38,12 @@ async function expectPillClear(page: Page, bar: Locator) {
   // Every control of the bar: buttons plus the selection bar's select-all label / checkbox.
   const buttons = bar.locator("button, label, input, a");
   expect(await buttons.count()).toBeGreaterThan(0);
-  const pill = page.getByRole("button", { name: /parked draft/ }).first();
+  const pill = page.getByRole("button", { name: /^Drafts \(/ });
   await expect(pill).toBeVisible();
-  // Let the ResizeObserver publish the inset and the dock settle.
+  // Let the bar settle.
   await page.waitForTimeout(300);
   const p = (await pill.boundingBox())!;
-  // The dock also sits wholly above the bar itself, not just clear of its buttons.
+  // The button also sits wholly above the bar itself, not just clear of its buttons.
   const bb = (await bar.boundingBox())!;
   expect(p.y + p.height, "pill bottom is above the bar top").toBeLessThanOrEqual(bb.y);
   let measured = 0;

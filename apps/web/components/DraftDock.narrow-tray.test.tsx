@@ -2,11 +2,11 @@ import * as React from "react";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import { ToastProvider } from "@routeflow/ui/web";
 import { DraftDock } from "./DraftDock";
+import { DraftDockSlot } from "./DraftDockSlot";
 
 /**
- * B668: on a narrow viewport (768 / 390) the collapsed dock floated two full draft chips over page
- * content (it covered the New-unit fields). Collapsed on a narrow screen it is now one small
- * "N parked drafts" pill; one tap expands to the chips with Resume / Discard (nothing is lost).
+ * B668: on a narrow viewport (768 / 390) the closed dock floated two full draft chips over page content (it covered the
+ * New-unit fields). Closed it is one button; one tap opens the chips with Resume / Discard (nothing is lost).
  */
 const mockPush = jest.fn();
 let mockPathname = "/orders";
@@ -43,6 +43,7 @@ const setNarrow = (narrow: boolean) => {
 };
 const ui = () => (
   <ToastProvider>
+    <DraftDockSlot />
     <DraftDock />
   </ToastProvider>
 );
@@ -51,21 +52,21 @@ beforeEach(() => {
   mockPush.mockClear();
 });
 afterEach(cleanup);
-const pill = () => screen.getByRole("button", { name: /2 parked drafts/ });
+const pill = () => screen.getByRole("button", { name: "Drafts (2)" });
 const resumes = () => screen.queryAllByRole("button", { name: "Resume" });
 
 describe("DraftDock: narrow-viewport tray (B668)", () => {
   it("collapsed on a narrow screen shows only the pill, not the draft chips", () => {
     setNarrow(true);
     render(ui());
-    expect(screen.getByRole("button", { name: /2 parked drafts/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Drafts (2)" })).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: "Resume" })).toHaveLength(0);
   });
 
   it("tapping the pill reveals every draft with Resume and Discard", () => {
     setNarrow(true);
     render(ui());
-    fireEvent.click(screen.getByRole("button", { name: /2 parked drafts/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Drafts (2)" }));
     expect(screen.getAllByRole("button", { name: "Resume" })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Discard draft" })).toHaveLength(2);
   });
@@ -79,19 +80,15 @@ describe("DraftDock: narrow-viewport tray (B668)", () => {
     expect(pill()).toBeInTheDocument();
   });
 
-  it("the pill announces its state and controls the chips container", () => {
+  it("the button announces its state and opens a panel that holds the chips", () => {
     setNarrow(true);
     render(ui());
     expect(pill()).toHaveAttribute("aria-expanded", "false");
-    const controls = pill().getAttribute("aria-controls");
-    expect(controls).toBeTruthy();
+    expect(pill()).toHaveAttribute("aria-haspopup", "dialog");
     fireEvent.click(pill());
     expect(pill()).toHaveAttribute("aria-expanded", "true");
-    const region = document.getElementById(controls as string);
-    expect(region).not.toBeNull();
-    expect(within(region as HTMLElement).getAllByRole("button", { name: "Resume" })).toHaveLength(
-      2,
-    );
+    const panel = screen.getByRole("dialog", { name: "Parked drafts" });
+    expect(within(panel).getAllByRole("button", { name: "Resume" })).toHaveLength(2);
   });
 
   it("pill -> chips -> pill: a second tap collapses the tray again", () => {
@@ -137,11 +134,10 @@ describe("DraftDock: narrow-viewport tray (B668)", () => {
     expect(resumes()).toHaveLength(0);
   });
 
-  it("stacks below modals (z-40 vs the Modal overlay z-50), so an open modal owns the screen", () => {
+  it("takes its place in the header's row, above nothing (an open modal owns the screen)", () => {
     setNarrow(true);
-    const { container } = render(ui());
-    const wrapper = pill().parentElement as HTMLElement;
-    expect(container.contains(wrapper)).toBe(true);
-    expect(wrapper.className).toMatch(/(^|\s)z-40(\s|$)/);
+    render(ui());
+    expect(pill().parentElement).toBe(screen.getByTestId("draft-dock-slot"));
+    expect(pill().className).not.toMatch(/(^|\s)(z-\S+|absolute|fixed)(\s|$)/);
   });
 });

@@ -81,7 +81,6 @@ import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
-import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { editTotalsLines } from "./_components/edit-totals-lines";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
@@ -1513,10 +1512,6 @@ export default function EditInvoicePage() {
     return (
       <div className="flex items-center justify-center p-12">
         <Loader2 className="h-8 w-8 animate-spin text-navy/70" />
-        {/* Hold the parked-drafts button here, out of sight, so the dock does not float and then jump into the bar. */}
-        <div className="hidden">
-          <DraftDockSlot />
-        </div>
       </div>
     );
   }
