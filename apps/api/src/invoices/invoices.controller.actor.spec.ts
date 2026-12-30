@@ -105,6 +105,14 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     });
   });
 
+  it.each([null, "2026-12-01T09:00:00.000Z"])(
+    "W-3664: passes the last email the page showed on to the service (%s)",
+    async (shownLastSentAt) => {
+      await controller.sendEmail("inv-1", { shownLastSentAt }, { sub: "u-ops" } as JwtPayload);
+      expect(service.sendEmail.mock.calls[0][4]).toMatchObject({ shownLastSentAt });
+    },
+  );
+
   it("a sender with a ready-made access gets no copy (W-3531)", async () => {
     const user = { sub: "u-ops", access: "INVOICES_AND_PAYMENTS" } as JwtPayload;
     await controller.sendEmail("inv-1", {}, user);

@@ -1369,6 +1369,13 @@ describe("genericToastCopy: W-2474 estimate send in progress", () => {
   });
 });
 
+describe("genericToastCopy: W-3664 the invoice email went and the invoice did not follow", () => {
+  it("says the email went out, never that something failed to send", () => {
+    const copy = genericToastCopy(err(503, { code: "INVOICE_SENT_STATUS_PENDING" }));
+    expect(copy).toMatch(/^The email went out, but .* Refresh the page/);
+  });
+});
+
 describe("genericToastCopy: W-2474 the other estimate email refusals", () => {
   it("ESTIMATE_NOT_EMAILABLE says what the estimate cannot do and what to do", () => {
     expect(codedToastCopy(err(400, { code: "ESTIMATE_NOT_EMAILABLE" }))).toBe(

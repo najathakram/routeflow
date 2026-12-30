@@ -101,6 +101,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
       // transaction-scoped lock keyed on the tenant id, taken inside vendor-bills create(); it opens no lock pool.
       // "payment-ref" (2026-10-22, row 498) serialises the payment-reference duplicate check per tenant:method:normRef
       // around every InvoicePayment writer that carries a reference; a merge lock is taken BEFORE it, never after.
+      // "invoice-send" (2026-12-30, W-3664) serialises one invoice's emails across servers, keyed `tenantId:invoiceId`.
       expect(mod.LOCK_FAMILIES).toEqual([
         "order-merge",
         "cron",
@@ -122,6 +123,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
         "invoice-first-sale",
         "nav-layout",
         "customer-credit",
+        "invoice-send",
         "po-send",
         "estimate-send",
       ]);

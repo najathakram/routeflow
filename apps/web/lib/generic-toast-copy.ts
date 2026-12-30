@@ -300,6 +300,9 @@ const CODE_COPY: Record<string, string> = {
     "Email isn't set up for this workspace yet. Connect it under Settings → Email, then try again.",
   EMAIL_SEND_FAILED:
     "The email couldn't be sent. Check your email settings under Settings → Email, then try again.",
+  // W-3664: one sentence for a draft not issued, a record not updated and a draft moved meanwhile.
+  [API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING]:
+    "The email went out, but the invoice's status didn't update. Refresh the page to check it before you send it again.",
   // W-2528: shared by the invoice and estimate send, so the copy names neither.
   EMAIL_SEND_THROTTLED:
     "Too many email tries for this one just now. Wait 15 minutes, then send it again.",

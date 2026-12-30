@@ -82,6 +82,8 @@ export interface UpdateInvoiceItem extends CreateInvoiceItem {
 export interface SendInvoiceEmailResult {
   success: boolean;
   sentTo: string;
+  /** W-3664: set ONLY when nothing was emailed now, because this same invoice already went to `sentTo`. */
+  alreadyEmailed?: boolean;
   /** W-1443: the staff address that got a private copy; set ONLY when that copy was delivered. */
   copiedTo?: string;
   /** IF-8b: the business CC addresses this email was sent to copy (the send asked for them; each has its own delivery row). */
