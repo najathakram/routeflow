@@ -9,7 +9,7 @@ import type { OperatorPermissionsView, StaffAccess } from "@routeflow/types";
 import { requestAuditActor } from "../../audit/request-actor";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
-import { accessOf, withAccess } from "../access/invoices-only";
+import { accessOf, hasPrices, withAccess, withPrices } from "../access/invoices-only";
 import {
   USER_EVENTS,
   auditUserChanges,
@@ -59,6 +59,7 @@ export class OperatorPermissionsWriter {
         role: true,
         deniedPermissionGroups: true,
         deniedCapabilities: true,
+        grantedCapabilities: true,
         permissionsVersion: true,
       },
     });
@@ -74,6 +75,7 @@ export class OperatorPermissionsWriter {
       drawn: OperatorPermissionGroup[];
       expectedVersion: number;
       access?: StaffAccess | null;
+      mayChangePrices?: boolean | null;
     },
   ): Promise<OperatorPermissionsView> {
     if (body.granted.some((g) => !body.drawn.includes(g))) {
@@ -103,8 +105,11 @@ export class OperatorPermissionsWriter {
       );
       const now = accessOf(before) ?? "EVERYTHING";
       const access = body.access ?? now; // not sent: the stored value stays, whatever it is
+      const pricesNow = hasPrices(before);
+      const prices = access !== "EVERYTHING" && (body.mayChangePrices ?? pricesNow);
       const same =
         access === now &&
+        prices === pricesNow &&
         denied.length === before.deniedPermissionGroups.length &&
         denied.every((g) => before.deniedPermissionGroups.includes(g));
       if (same) return this.view(before);
@@ -120,6 +125,9 @@ export class OperatorPermissionsWriter {
           ...(access === now
             ? {}
             : { deniedCapabilities: withAccess(before.deniedCapabilities, access) }),
+          ...(prices === pricesNow
+            ? {}
+            : { grantedCapabilities: withPrices(before.grantedCapabilities, prices) }),
         },
       });
       if (count !== 1) throw permissionsVersionConflictException(before.permissionsVersion);
@@ -156,12 +164,14 @@ export class OperatorPermissionsWriter {
   private view(row: {
     deniedPermissionGroups: string[];
     deniedCapabilities: string[];
+    grantedCapabilities: string[];
     permissionsVersion: number;
   }): OperatorPermissionsView {
     return {
       groups: groupsFromDenied(row.deniedPermissionGroups as OperatorPermissionGroup[]),
       version: row.permissionsVersion,
       access: accessOf(row) ?? "EVERYTHING",
+      mayChangePrices: hasPrices(row),
       mode: PERMISSIONS_MODE,
       editable: [...EDITABLE_GROUPS],
       locked: [],

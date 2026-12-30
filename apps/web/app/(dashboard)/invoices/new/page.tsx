@@ -160,7 +160,8 @@ import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
 import { checkDraftReferences, soldFromToday, useSoldFromToday } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
-import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, usePriceFixed, useStaffAccess } from "@/lib/staff-access";
+import { FreeLineNote } from "@/app/(dashboard)/_components/staff-access/FreeLineNote";
 import { AdjustmentRow } from "./_components/AdjustmentRow";
 import {
   DRAFT_CANCELLED_COPY,
@@ -220,6 +221,7 @@ export default function NewInvoicePage() {
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [pickedBasis, setBasis] = React.useState<InvoiceBasis | null>(null);
   const { limited } = useStaffAccess();
+  const priceFixed = usePriceFixed();
   const basis = limited ? "newSale" : pickedBasis; // W-3531: a ready-made access has the New sale only
   const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
@@ -532,7 +534,7 @@ export default function NewInvoicePage() {
   const queryClient = useQueryClient();
   const { user: authUser } = useAuth();
   // SA-1034 rule 10: the server's answer decides whether a custom (typed-price) line may be added.
-  const priceEditAllowed = usePriceEditAllowed();
+  const priceEditAllowed = usePriceEditAllowed() && !limited; // W-3599: his switch opens no charge
   const staff = isStaffRole(authUser?.role);
   const unitsOn = useUnitsEnabled({ enabled: staff }) && staff;
   // a line added while the prices loaded starts its default unit only once it is priced
@@ -2369,12 +2371,13 @@ export default function NewInvoicePage() {
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) => fam.typed(item.key, v ?? 0)}
-                            readOnly={!!pendingUnitOf(item) || limited}
+                            readOnly={!!pendingUnitOf(item) || priceFixed(item)}
                             aria-disabled={!!pendingUnitOf(item) || undefined}
                             aria-label="Unit price"
                             className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
                           />
                           <StruckRegularPrice item={item} />
+                          <FreeLineNote item={item} waiting={!!pendingUnitOf(item)} />
                         </div>
                         <div
                           className={isSale ? "max-md:col-span-4 max-md:empty:hidden" : undefined}

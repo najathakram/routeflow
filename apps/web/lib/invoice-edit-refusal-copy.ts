@@ -291,6 +291,12 @@ function refusalFor(
   }
   if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.creditedTotal !== undefined)
     return { sentence: creditedTotalCopy(extra.creditedTotal), door: "invoice", named: true };
+  // The same floor without its figure: a ready-made access isn't served it (W-3599).
+  if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.uncited === false && !extra.by)
+    return {
+      sentence: "This invoice can't go below what was already credited on it.",
+      door: "invoice",
+    };
   const block = code === API_ERROR_CODES.INVOICE_EDIT_REFUSED ? extra.reason : code;
   if (block && block in INVOICE_EDIT_REFUSAL_COPY)
     return {

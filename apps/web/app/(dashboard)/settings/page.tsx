@@ -5,8 +5,8 @@ import { AddDriverModal } from "../drivers/_components/AddDriverModal";
 import { useCreateDriver } from "@/lib/api/drivers";
 import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { API_ERROR_CODES, type StaffAccess } from "@routeflow/types";
-import { useStaffAccess } from "@/lib/staff-access";
+import { API_ERROR_CODES } from "@routeflow/types";
+import { useStaffAccess, type GivenAccess } from "@/lib/staff-access";
 import { z } from "zod";
 import {
   Upload,
@@ -591,7 +591,9 @@ function AddUserModal({
 }) {
   const createOperator = useCreateOperator();
   const isAdmin = isAccountAdmin(useAuth().user);
-  const [access, setAccess] = React.useState<StaffAccess>("EVERYTHING");
+  const [given, setGiven] = React.useState<GivenAccess>({ access: "EVERYTHING" });
+  // W-3599: the team list behind this dialog says whether the API has the switch; no read of its own
+  const known = useUsers().data?.data.some((u) => u.mayChangePrices !== undefined);
   // Fleet-off (no routes / delivery addon): there are no drivers to add, so no DRIVER role option.
   const { fleet } = useFleetAccess();
   const [tempPassword, setTempPassword] = React.useState<string | null>(null);
@@ -621,7 +623,7 @@ function AddUserModal({
   React.useEffect(() => {
     if (pickedRole !== "DRIVER") return;
     onPickDriver({ contactName: nameTyped, email: emailTyped, username: usernameTyped });
-    setAccess("EVERYTHING"); // a driver has none, and the next person starts there
+    setGiven({ access: "EVERYTHING" }); // a driver has none, and the next person starts there
     reset();
     onClose();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per pick, with the values at that moment
@@ -639,7 +641,7 @@ function AddUserModal({
   const handleClose = () => {
     setTempPassword(null);
     setCopied(false);
-    setAccess("EVERYTHING");
+    setGiven({ access: "EVERYTHING" });
     reset();
     onClose();
   };
@@ -649,7 +651,7 @@ function AddUserModal({
       name: data.name,
       email: data.email,
       username: data.username,
-      ...(access !== "EVERYTHING" && { access }),
+      ...(given.access !== "EVERYTHING" && given),
     });
     setTempPassword(result.tempPassword);
     onCreated(result.tempPassword);
@@ -749,7 +751,12 @@ function AddUserModal({
             register={register("email")}
             error={errors.email?.message}
           />
-          {isAdmin && <StaffAccessChoice value={access} onChange={setAccess} />}
+          {isAdmin && (
+            <StaffAccessChoice
+              value={{ ...(known && { mayChangePrices: false }), ...given }}
+              onChange={(change) => setGiven((g) => ({ ...g, ...change }))}
+            />
+          )}
         </form>
       )}
     </Modal>
