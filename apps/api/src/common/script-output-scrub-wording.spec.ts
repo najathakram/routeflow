@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 // A script that prints through `scrubSecrets` stars out the database password wherever it occurs in the message. CI's
-// password is the word "test" (db-migrations.yml: postgresql://test:test@localhost), so "non-test tenant" reaches a DB
-// spec as "non-*** tenant" there and as plain text on a laptop whose password is random: green locally, red in the lane.
+// password was the word "test" until W-1190, so "non-test tenant" reached a DB spec as "non-*** tenant" there and as
+// plain text on a laptop whose password is random. Any lane whose password is that word still does.
 // A DB spec that runs such a script must therefore not assert a pattern with the bare word "test" in it; it asserts the
 // refusal itself (exit code, nothing written, no id printed, a count) instead.
 

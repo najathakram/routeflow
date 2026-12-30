@@ -21,6 +21,7 @@
 - `apps/api/src/vendor-bills/dto/void-vendor-bill.dto.ts`: `VoidVendorBillDto`
 - `apps/api/src/vendor-bills/invoice-scan.fingerprint.ts`: `{normalizeInvoiceNumber}`, `interface FingerprintLine`, `hashFile(buffers)`, `lineFingerprint(lines, total?)`
 - `apps/api/src/vendor-bills/last-bill-units.ts`: `LAST_UNITS_MAX_PRODUCTS`, `lastBilledUnits(prisma, supplierId, productIds)`
+- `apps/api/src/vendor-bills/line-received-qty.ts`: `lineReceivedQty(bill, item)`
 - `apps/api/src/vendor-bills/pack-size-gate.ts`: `isPackSizeGateEnforced(env)`, `interface PackSizeUnknownLine`, `interface PackSizeGateLine`, `findPackSizeUnknownLines(lines)`, `type PackSizeGateContext`, `assertPackSizeKnownOrLog(logger, tenantId, lines, acknowledged, context)`
 - `apps/api/src/vendor-bills/payables-reader.ts`: `PAYABLES_ROWS_WARN`, `interface PayablesScope`, `payablesSql(t)`, `readPayables(db, scope)`
 - `apps/api/src/vendor-bills/payables.controller.ts`: `PayablesController{getApAging()}`

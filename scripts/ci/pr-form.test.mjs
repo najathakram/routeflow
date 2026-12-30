@@ -354,3 +354,43 @@ test("W-1955: an exported-symbol change with no graph line warns now; a graph li
   });
   assert.deepEqual(script.warnings, [], "scripts/ is outside apps/ and packages/");
 });
+
+// ---- W-2038: an item id in the title must be in the body.
+const titled = (title, body = "") => ({
+  ...base,
+  title,
+  body: `## Design Gate\nok\n${body}`,
+  files: [f("docs/a.md")],
+});
+
+test("W-2038: a title id the body lacks warns for now, and is named", () => {
+  const r = evaluatePrForm(titled("fix(web): x (W-12, B1424)", "cures W-123 and B1424"));
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /title names W-12 but the body does not/);
+});
+
+test("W-2038: ids all in the body, or no id in the title, pass", () => {
+  assert.deepEqual(evaluatePrForm(titled("fix: x (W-12, B1424)", "W-12; B1424.")).warnings, []);
+  assert.deepEqual(evaluatePrForm(titled("feat: a B2B price list")).warnings, []);
+});
+
+test("W-2038: the error mode refuses it; a Dependabot PR is never read", () => {
+  const bad = titled("fix: x (I-191)");
+  assert.match(evaluatePrForm({ ...bad, titleIdMode: "error" }).errors.join(), /I-191/);
+  const bot = evaluatePrForm({ ...bad, titleIdMode: "error", actor: "dependabot[bot]" });
+  assert.deepEqual(bot.errors, []);
+});
+
+test("W-2038: run() reads the PR's title", () => {
+  const out = [];
+  const log = { log: (m) => out.push(m), error: (m) => out.push(m) };
+  const gh = (args) => {
+    const u = args[args.length - 1];
+    if (u.includes("/files")) return JSON.stringify([[f("docs/a.md")]]);
+    if (u === "repos/o/r/commits/h") return JSON.stringify({ commit: { message: "docs: x" } });
+    return JSON.stringify({ title: "docs: x (W-77)", body: "", head: { ref: "d", sha: "h" } });
+  };
+  assert.equal(run({ env: { GITHUB_REPOSITORY: "o/r", PR_NUMBER: "1" }, gh, log }), 0);
+  assert.ok(out.some((m) => /::warning title=pr-form::the PR title names W-77/.test(m)));
+});

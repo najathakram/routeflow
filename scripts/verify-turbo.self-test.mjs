@@ -133,6 +133,32 @@ const check = (name, got, want) => {
     `${ok ? "  ok  " : "  FAIL"} ${name}${ok ? "" : `\n        got  ${JSON.stringify(got)}\n        want ${JSON.stringify(want)}`}`,
   );
 };
+// W-939: a hung child used to hang the whole run with nothing said. Every child here has a limit, and running out
+// fails by the child's name. On Windows the limit ends the child, not its grandchildren.
+const CHILD_TIMEOUT_MS = 5 * 60_000;
+function runChild(cmd, args, options) {
+  const r = spawnSync(cmd, args, {
+    timeout: CHILD_TIMEOUT_MS,
+    ...options,
+    env: options?.env ?? scrubbedGitEnv(), // a hook's GIT_DIR never reaches a child; the fixtures' own env is scrubbed
+  });
+  if (r.error?.code !== "ETIMEDOUT") return r;
+  const name = [cmd, ...args].join(" ").slice(0, 200);
+  throw new Error(`verify-turbo self-test: child did not finish in time: ${name}`);
+}
+check(
+  "W-939: a child over its time limit fails by name",
+  (() => {
+    try {
+      runChild(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { timeout: 500 });
+      return "no throw";
+    } catch (e) {
+      return /did not finish in time: .*setInterval/.test(e.message);
+    }
+  })(),
+  true,
+);
+
 const scopedNames = (files) => {
   const s = computeScope(files, workspaces);
   return s.mode === "scoped" ? s.workspaces.map(shortName) : `FULL (${s.reason})`;
@@ -222,8 +248,7 @@ const fixtureEnv = () => ({
 function runMoveFixture() {
   const tmpRoot = realpathSync(tmpdir());
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "verify-scope-")));
-  const run = (...args) =>
-    spawnSync("git", args, { cwd: dir, encoding: "utf8", env: fixtureEnv() });
+  const run = (...args) => runChild("git", args, { cwd: dir, encoding: "utf8", env: fixtureEnv() });
   const out = { moved: null, unresolvable: undefined, guard: null };
   try {
     if (!isUnder(tmpRoot, dir)) throw new Error(`fixture ${dir} is not under ${tmpRoot}`);
@@ -273,7 +298,7 @@ function runMoveFixture() {
 {
   const decoy = realpathSync(mkdtempSync(join(tmpdir(), "verify-scope-decoy-")));
   const g = (...args) =>
-    spawnSync("git", args, { cwd: decoy, encoding: "utf8", env: fixtureEnv() }).stdout.trim();
+    runChild("git", args, { cwd: decoy, encoding: "utf8", env: fixtureEnv() }).stdout.trim();
   const saved = {};
   const hijack = {
     GIT_DIR: join(decoy, ".git"),
@@ -1479,7 +1504,7 @@ check(
   // the real CLI, with the ambient switches stripped (this file runs inside the pre-push hook)
   const baseEnv = cleanVerifyEnv();
   const cli = (extraEnv, ...argv) =>
-    spawnSync(process.execPath, [join(ROOT, "scripts", "verify-mode.mjs"), ...argv], {
+    runChild(process.execPath, [join(ROOT, "scripts", "verify-mode.mjs"), ...argv], {
       cwd: ROOT,
       encoding: "utf8",
       env: { ...baseEnv, ...extraEnv },
@@ -1500,13 +1525,13 @@ check(
   const sha = "a".repeat(40);
   const zero = "0".repeat(40);
   const cliRefs = (refs, ...argv) =>
-    spawnSync(
+    runChild(
       process.execPath,
       [join(ROOT, "scripts", "verify-mode.mjs"), "--refs-stdin", ...argv],
       { cwd: ROOT, encoding: "utf8", input: refs, env: baseEnv },
     ).stdout.trim();
   const cliRefsWith = (extraEnv, refs, ...argv) =>
-    spawnSync(
+    runChild(
       process.execPath,
       [join(ROOT, "scripts", "verify-mode.mjs"), "--refs-stdin", ...argv],
       {
@@ -1747,7 +1772,7 @@ check(
     writeFileSync(join(status, "F01.jsonl"), row({}) + "\n");
     const env = { ...cleanVerifyEnv(), CAMPAIGN_CHECK_STATUS_DIR: status };
     const run = (extra, ...argv) =>
-      spawnSync(
+      runChild(
         process.execPath,
         [join(ROOT, "scripts", "campaign-check.mjs"), "--runs-dir", runs, ...argv],
         { cwd: ROOT, encoding: "utf8", env: { ...env, ...extra } },
@@ -1844,7 +1869,7 @@ check(
   const block = hook.slice(start, hook.indexOf("dirty=", start));
   const keyFor = (verifyMode, fullVerify) => {
     const script = `tree=abc123\nverify_mode=${verifyMode}\n${block}\nprintf '%s' "$tree_key"`;
-    const r = spawnSync("sh", ["-c", script], {
+    const r = runChild("sh", ["-c", script], {
       encoding: "utf8",
       env: { ...cleanVerifyEnv(process.env), FULL_VERIFY: fullVerify },
     });
@@ -2011,7 +2036,7 @@ check(
     );
     const env = { ...cleanVerifyEnv(), CAMPAIGN_CHECK_STATUS_DIR: status };
     const run = (extra) =>
-      spawnSync(
+      runChild(
         process.execPath,
         [join(ROOT, "scripts", "campaign-check.mjs"), "--runs-dir", runs],
         {
@@ -2047,7 +2072,7 @@ check(
   const repo = mkdtempSync(join(tmpdir(), "sv10-hook-"));
   try {
     const git = (...a) =>
-      spawnSync("git", a, { cwd: repo, encoding: "utf8", env: cleanVerifyEnv(scrubbedGitEnv()) });
+      runChild("git", a, { cwd: repo, encoding: "utf8", env: cleanVerifyEnv(scrubbedGitEnv()) });
     git("init", "-q", "-b", "feat/x");
     writeFileSync(join(repo, "a.txt"), "a\n");
     git("add", "a.txt");
@@ -2060,7 +2085,7 @@ check(
         `  scripts/verify-mode.mjs) echo static ;;\n` +
         `  scripts/verify-gate.mjs) echo "GATE mode=$RF_VERIFY_MODE key=$6"; return ${gateExit} ;;\n` +
         `  *) return 0 ;;\nesac; }\nbranch=feat/x\n`;
-      return spawnSync("sh", ["-c", stub + section], {
+      return runChild("sh", ["-c", stub + section], {
         cwd: repo,
         encoding: "utf8",
         env: cleanVerifyEnv(scrubbedGitEnv()),
@@ -3152,7 +3177,7 @@ check(
 );
 // R-28 M1: pin the wiring. Deleting the laneRefusal call from main() leaves LN6-LN8 green, so run the real entry point.
 {
-  const r = spawnSync(process.execPath, [join(ROOT, "scripts", "verify-turbo.mjs")], {
+  const r = runChild(process.execPath, [join(ROOT, "scripts", "verify-turbo.mjs")], {
     cwd: ROOT,
     encoding: "utf8",
     env: { ...cleanVerifyEnv(), RF_VERIFY_LANE: "static" },

@@ -16,7 +16,7 @@ import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 /**
  * PATCH /vendor-bills/:id body. F4-003: types the previously untyped `@Body()
  * any`. Mirrors the web UpdateVendorBillDto (supplierId?, billDate?, dueDate?,
- * notes?, items?). Only DRAFT bills are editable — enforced in the service.
+ * notes?, items?). A received or paid bill takes only the service's POSTED_BILL_FIELDS.
  */
 export class UpdateVendorBillDto {
   @IsOptional() @IsString() supplierId?: string;
