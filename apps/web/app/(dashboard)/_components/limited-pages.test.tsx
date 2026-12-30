@@ -348,6 +348,27 @@ describe("records: a page of facts", () => {
       expect(closedReads()).toEqual([]);
     },
   );
+  it.each([true, false])(
+    "the draft of an order not delivered yet (W-3734): its lines open: %s",
+    async (open) => {
+      mockAnswers[`/invoices/${ID}`] = { ...invoice, ...sale, order: { ...sale.order, status: "PENDING" }, status: "DRAFT", editableByMe: true, editAction: "EDIT_ORDER", linesEditableBeforeDelivery: open }; // prettier-ignore
+      switchOn();
+      mockPath = `/invoices/${ID}/edit`;
+      show(
+        <StaffAccessPages limited>
+          <EditInvoicePage />
+        </StaffAccessPages>,
+        I_PRICES,
+      );
+      if (open) await waitFor(() => expect(price()).toBeEnabled());
+      else expect(await screen.findByText(STAFF_ACCESS_COPY.followsOrder)).toBeInTheDocument();
+      expect(!!screen.queryByText(STAFF_ACCESS_COPY.followsOrder)).toBe(!open);
+      if (!open) return;
+      fireEvent.click(screen.getAllByRole("button", { name: "Remove line" })[0]); // the only product
+      expect(await screen.findByText(STAFF_ACCESS_COPY.lastLine)).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/void/i); // closed to them, as the order is
+    },
+  );
   it("the edit address of an invoice that follows its order: says so, and no way to the order (W-3599)", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, ...issued, ...sale, editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED", orderId: "o1" } }; // prettier-ignore
     switchOn();
@@ -361,6 +382,21 @@ describe("records: a page of facts", () => {
     expect(await screen.findByText(STAFF_ACCESS_COPY.followsOrder)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to invoice" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open order" })).toBeNull();
+  });
+  const unitLine = { ...line, unitLabel: "Case", qty: 12, unitsPerBox: 12 };
+  it.each([
+    ["with the switch", I_PRICES, line, true],
+    ["without it", I, line, false],
+    ["with a Case line, which his Edit can't open", I_PRICES, unitLine, false],
+  ])("a draft that changed customer, %s: Check prices (W-3621)", async (_, access, item, shown) => {
+    const movedPrices = [{ id: "li-1", was: Number(line.unitPrice), price: 1 }];
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "DRAFT", editableByMe: true, orderId: null, order: null, items: [item], movedPrices }; // prettier-ignore
+    if ("pricesOpen" in access) switchOn();
+    record(`/invoices/${ID}`, access);
+    await screen.findByText("Ring the bell");
+    await settled();
+    expect(!!screen.queryByText(/^1 price is different for/)).toBe(shown);
+    expect(!!screen.queryByRole("link", { name: "Check prices" })).toBe(shown);
   });
   it("a draft that isn't his: no Edit, and who can change it", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "DRAFT", editableByMe: false };

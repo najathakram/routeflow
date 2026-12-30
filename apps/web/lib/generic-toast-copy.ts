@@ -237,6 +237,8 @@ const CODE_COPY: Record<string, string> = {
     "This estimate was already sent, so nothing new was emailed. Refresh the page to see it.",
   [API_ERROR_CODES.ESTIMATE_SEND_IN_PROGRESS]:
     "This estimate is already being sent. Wait a moment, then check its status.",
+  [API_ERROR_CODES.CREDIT_MEMO_SEND_IN_PROGRESS]:
+    "This credit memo is already being sent. Wait a moment, then check its history.",
   [API_ERROR_CODES.ESTIMATE_CHANGED]:
     "This estimate changed since you opened it, and nothing was emailed. Reload the page, then try again.",
   [API_ERROR_CODES.ESTIMATE_CHANGED_WHILE_EMAILING]:

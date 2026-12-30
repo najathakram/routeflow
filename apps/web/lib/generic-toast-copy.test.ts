@@ -1376,6 +1376,14 @@ describe("genericToastCopy: W-3664 the invoice email went and the invoice did no
   });
 });
 
+describe("genericToastCopy: W-3658 credit memo send in progress", () => {
+  it("CREDIT_MEMO_SEND_IN_PROGRESS has its own sentence, not the neutral 409", () => {
+    expect(codedToastCopy(err(409, { code: "CREDIT_MEMO_SEND_IN_PROGRESS" }))).toBe(
+      "This credit memo is already being sent. Wait a moment, then check its history.",
+    );
+  });
+});
+
 describe("genericToastCopy: W-2474 the other estimate email refusals", () => {
   it("ESTIMATE_NOT_EMAILABLE says what the estimate cannot do and what to do", () => {
     expect(codedToastCopy(err(400, { code: "ESTIMATE_NOT_EMAILABLE" }))).toBe(
