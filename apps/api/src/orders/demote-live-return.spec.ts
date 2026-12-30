@@ -24,7 +24,7 @@ const GUARDED_EXITS = [
   "REFUSED->CONFIRMED",
 ];
 
-type Event = "lock" | "count" | "write" | "marker";
+type Event = "lock" | "count" | "day" | "write" | "marker";
 
 const makeDb = (returnStatuses: string[]) => {
   const events: Event[] = [];
@@ -56,6 +56,8 @@ const makeDb = (returnStatuses: string[]) => {
       },
     },
     orderItem: { findMany: async () => [], findFirst: async () => null },
+    // W-3761: the old delivery day, written down before the status write clears it.
+    auditLog: { create: async () => void events.push("day") },
     orderRevision: {
       aggregate: async () => ({ _max: { revisionNumber: 0 } }),
       create: async () => {
@@ -123,7 +125,7 @@ describe("SA-1101 A-5 RO-28: a dead return does not block the demotion", () => {
       const db = makeDb([status]);
       const row: any = await demote(db, OrderStatus.CONFIRMED, order());
       expect(row.status).toBe("CONFIRMED");
-      expect(db.events).toEqual(["lock", "count", "write"]);
+      expect(db.events).toEqual(["lock", "count", "day", "write"]);
     },
   );
 
