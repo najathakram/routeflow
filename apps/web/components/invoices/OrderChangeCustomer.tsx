@@ -12,19 +12,23 @@ import { ChangeCustomerDialog } from "./ChangeCustomerDialog";
 interface OrderForMove {
   status: string;
   counterSale?: boolean | null;
+  routeRunId?: string | null;
   /** Set when the order sits on a delivery stop (W-1913 PR-B): only an admin moves it. */
   routeRunStopId?: string | null;
   invoices?: Array<{ id: string; status: string }>;
 }
 
 /**
- * W-1854 (amendment 1): the "Change customer" entry on the order screen's Customer card, for a New-sale order whose
- * draft invoice can move with it (delivered, one live invoice, still a draft, not a counter sale). It opens the same
+ * W-1854 (amendment 1): the "Change customer" entry on the order screen's Customer card, for an order whose draft invoice
+ * can move with it (one live invoice, still a draft, not a counter sale; W-3620: delivered, or on no run and not part-delivered). It opens the same
  * dialog and the same `POST /invoices/:id/change-customer` as the invoice screen; the server judges the rest and a
  * refusal shows inside the dialog with its next step. Hidden for every other order, and for staff without FINANCE.
  */
 export function movableDraftOf(order: OrderForMove): string | null {
-  if (order.status !== "DELIVERED" || order.counterSale) return null;
+  const onRun = !!order.routeRunId || !!order.routeRunStopId;
+  if (order.status !== "DELIVERED" && (onRun || order.status === "PARTIALLY_DELIVERED"))
+    return null;
+  if (order.counterSale) return null;
   const live = (order.invoices ?? []).filter((i) => i.status !== "VOID");
   return live.length === 1 && live[0].status === "DRAFT" ? live[0].id : null;
 }

@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils/render";
 import { fmtDate } from "@/lib/formatting";
+import { moveFailureCopy } from "@/lib/invoice-customer-move-failure-copy";
 import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 import {
   invoiceCustomerMoveCopy,
@@ -26,6 +27,16 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 jest.mock("@/lib/api/invoices", () => ({
   useChangeInvoiceCustomer: () => ({ mutate, mutateAsync, isPending: false }),
+}));
+jest.mock("@/lib/tenant-timezone", () => ({
+  ...jest.requireActual("@/lib/tenant-timezone"),
+  useTenantToday: () => "2026-12-29",
+}));
+const mockOverride = jest.fn().mockResolvedValue({});
+jest.mock("@/lib/api/authorizations", () => ({
+  ...jest.requireActual("@/lib/api/authorizations"),
+  useCreateAuthorization: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  useCreateAuthorizationOverride: () => ({ mutateAsync: mockOverride, isPending: false }),
 }));
 let mockRole: string | undefined;
 jest.mock("@/lib/auth-context", () => ({
@@ -1761,5 +1772,58 @@ describe("W-2616: Change customer on an invoice-led sale", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Ask an admin to change the customer.");
     expect(screen.queryByRole("button", { name: "Revert to draft" })).toBeNull();
+  });
+});
+
+describe("W-3620: the licence question a new order for this customer gets", () => {
+  const refused = {
+    response: {
+      status: 409,
+      data: {
+        code: "REGULATED_AUTH_REQUIRED",
+        blockedCategories: [
+          { trackedCategoryId: "cat-1", categoryName: "Tobacco", reason: "NO_AUTH" },
+        ],
+      },
+    },
+  };
+
+  it("cancel keeps the pick and the reason; taking responsibility for this order moves it", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError(refused),
+    );
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={{ ...(invoice as object), orderId: "ord-1" } as never}
+        onNextStep={jest.fn()}
+      />,
+    );
+    await pickNew();
+    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByText("Acme New has no license on file for Tobacco.")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Cancel" }).at(-1)!);
+    expect(screen.queryByText("License needed")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mutate).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    fireEvent.click(screen.getByRole("button", { name: /Sell and take responsibility/ }));
+    fireEvent.change(screen.getByLabelText("Type your business name to confirm"), {
+      target: { value: "Acme" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(3));
+    expect(mockOverride).toHaveBeenCalledWith(
+      expect.objectContaining({ trackedCategoryId: "cat-1", scope: "ORDER:ord-1" }),
+    );
+    expect(mutate.mock.calls[2][0]).toEqual(mutate.mock.calls[0][0]);
+    expect(mutate.mock.calls[2][0]).toMatchObject({ customerId: "c-new", reason: "wrong" });
+  });
+
+  it("a person who can't answer it reads what is missing", () => {
+    expect(moveFailureCopy(refused)).toContain("no verified license on file");
   });
 });

@@ -2960,7 +2960,7 @@ export class InvoicesService {
    */
   private assertOrderInvoiceUnlocked(
     inv: Parameters<typeof assertOrderInvoiceUnlockedFor>[2],
-    opts?: { allowPreDelivery?: boolean; headerOnly?: boolean },
+    opts?: Parameters<typeof assertOrderInvoiceUnlockedFor>[3],
   ): Promise<void> {
     // #2088: the body moved to invoice-send-state.ts, beside `sendLocked` - ONE predicate for both.
     return assertOrderInvoiceUnlockedFor(this.prisma, this.featureConfig, inv, opts);
@@ -2971,7 +2971,7 @@ export class InvoicesService {
     const refusal = sendRefusal(inv.status); // #2255: fast pre-tx; markSent re-checks under the lock
     if (refusal) throw new BadRequestException(refusal);
     assertInvoiceCurrent(inv, opts?.expectedUpdatedAt); // W-3358: and again under the lock
-    await this.assertOrderInvoiceUnlocked(inv, opts);
+    await this.assertOrderInvoiceUnlocked(inv, { ...opts, sending: true });
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
     // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation, idempotent on re-send; if the tx throws, the send fails (money first).
@@ -3113,7 +3113,7 @@ export class InvoicesService {
     if (!inv) throw new NotFoundException("Invoice not found");
     const refusal = sendRefusal(inv.status); // #2255: fast pre-tx; markSent re-checks under the lock
     if (refusal) throw new BadRequestException(refusal);
-    await this.assertOrderInvoiceUnlocked(inv);
+    await this.assertOrderInvoiceUnlocked(inv, { sending: true });
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
     const recipientEmail = resolveRecipientEmail(overrideEmail, inv.customer?.email);
@@ -3132,7 +3132,7 @@ export class InvoicesService {
     const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, ...send);
     const { stage, fingerprint } = await fingerprintOfSnapshot(
       this.featureConfig,
-      this.prisma.getTenantId(),
+      this.prisma,
       snapshot,
       variant,
     ); // #2088: what this email shows

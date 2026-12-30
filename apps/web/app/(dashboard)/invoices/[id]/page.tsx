@@ -62,7 +62,7 @@ import {
   type InvoicePayment,
   type CheckStatus,
 } from "@/lib/api/invoices";
-import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
+import { isPendingMirrorInvoice, mayIssueAgain } from "@/lib/invoice-pending-mirror";
 import { useInvoiceFirstBusiness, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { InvoicePreviewToggle } from "./InvoicePreviewToggle";
 import { StatusRibbon } from "./StatusRibbon";
@@ -1298,6 +1298,7 @@ export default function InvoiceDetailPage() {
   const settled = status === "PAID" && !openAgain;
   const showAdjust = status !== "VOID" && status !== "WRITTEN_OFF" && !settled && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
+  const issueAgain = mayIssueAgain(invoice); // W-3620: beside a saved sale's Mark delivered too
   const canIssue = canIssueDraft(invoice, saleUi);
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
@@ -1404,6 +1405,7 @@ export default function InvoiceDetailPage() {
             </OtherAction>
             {canIssue && (
               <IssueInvoiceAction
+                secondary={saleUi.issuable}
                 loading={sendInvoice.isPending}
                 disabled={sendInvoiceEmail.isPending}
                 onClick={() => {
@@ -1413,8 +1415,8 @@ export default function InvoiceDetailPage() {
               />
             )}
             {/* #2088: Issue and email / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
-            {!saleUi.issuable &&
-              ((status === "DRAFT" && !isPendingMirror) ||
+            {(issueAgain || !saleUi.issuable) &&
+              ((status === "DRAFT" && (issueAgain || !isPendingMirror)) ||
                 canEmailAgain(status) ||
                 invoice.sendLocked) && (
                 <EmailInvoiceAction

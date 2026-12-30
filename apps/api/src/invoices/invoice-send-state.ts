@@ -9,7 +9,8 @@ import type { EmailKind } from "../email/email-kinds";
 import { resolvePendingMirror } from "./pending-mirror";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
 import { invoiceItemCode } from "./invoice-item-code";
-import { resolveInvoiceVariant } from "./invoice-stage";
+import { CUSTOMER_MOVE_ACTION } from "./invoice-moved-from";
+import { issuedBefore, resolveInvoiceVariant } from "./invoice-stage";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 
 /**
@@ -32,6 +33,11 @@ import type { ChannelPrincipal } from "../selling-restrictions/selling-restricti
  *
  * SECOND SOURCE (W-3600): a reminder and a hand-over's other invoices leave no such row, only an EmailDelivery row
  * (`DELIVERED`). It proves the email, not what was in it, so it reads `sentBeforeTracking`; a tracked row always wins.
+ *
+ * WHOSE (W-3620): after a customer change only the emails sent while the invoice was its present customer's count, so
+ * the first customer's do again after Undo. The one rule is the SQL in `emailedByInvoice`; a page and one invoice both ask it.
+ * It decides whether the invoice was emailed, not which email is shown: emailed to A, moved to B, emailed to B and moved
+ * back to A, it names the latest email, B's, as before W-3620.
  *
  * A `sentAt` with neither row is two different things: before `TRACKING_SINCE` it is an old send we cannot check
  * (`sentBeforeTracking`); on/after it, it was only MARKED sent (`markedSentNotEmailed`: Mark as Sent, a counter sale, a
@@ -274,13 +280,15 @@ export async function invoiceFingerprintOf(
   invoiceId: string,
   variant?: string,
 ): Promise<string | null> {
-  const inv = await prisma.forTenant().invoice.findUnique({
+  const db = prisma.forTenant();
+  const inv = await db.invoice.findUnique({
     where: { id: invoiceId },
     include: FINGERPRINT_INCLUDE,
   });
   if (!inv) return null;
   const stage =
-    variant ?? (await resolveInvoiceVariant(featureConfig, prisma.getTenantId(), inv, inv.order));
+    variant ??
+    (await resolveInvoiceVariant(featureConfig, prisma.getTenantId(), inv, inv.order, db));
   return invoiceFingerprint({ ...inv, variant: stage });
 }
 
@@ -313,14 +321,19 @@ export async function emailedByInvoice(
   if (!tenantId || !ids.length) return new Map();
   try {
     const rows = (await db.$queryRaw(Prisma.sql`
-      SELECT i.id, i."sentAt", EXISTS (
-        SELECT 1 FROM "AuditLog" a
+      SELECT i.id, i."sentAt", EXISTS (SELECT 1 FROM (
+        SELECT a."createdAt" FROM "AuditLog" a
         WHERE a."tenantId" = ${tenantId} AND a."entityType" = 'invoice' AND a."entityId" = i.id
           AND a.action = ${AUDIT_ACTIONS.INVOICE_EMAILED}
-      ) OR EXISTS (
-        SELECT 1 FROM "EmailDelivery" d
+        UNION ALL
+        SELECT d."createdAt" FROM "EmailDelivery" d
         WHERE d."tenantId" = ${tenantId} AND d."entityType" = ${DELIVERED.entityType} AND d."entityId" = i.id
           AND d.status::text = ${DELIVERED.status} AND d.kind = ANY(${DELIVERED.kind.in}::text[])
+        ) e WHERE i."customerId" = COALESCE((
+          SELECT m.meta->'before'->>'customerId' FROM "AuditLog" m
+          WHERE m."tenantId" = ${tenantId} AND m."entityType" = 'invoice' AND m."entityId" = i.id
+            AND m.action = ${CUSTOMER_MOVE_ACTION} AND m."createdAt" >= e."createdAt"
+          ORDER BY m."createdAt" LIMIT 1), i."customerId")
       ) AS "hasRow"
       FROM "Invoice" i
       WHERE i."tenantId" = ${tenantId} AND i.id = ANY(${ids}::text[])`)) as Array<{
@@ -404,7 +417,10 @@ export async function readSendState(
   featureConfig: any,
   inv: { id: string; sentAt: Date | null },
 ): Promise<InvoiceSendState> {
-  const last = await lastEmailRow(prisma.forTenant(), prisma.getTenantId(), inv.id);
+  const [db, tenantId] = [prisma.forTenant(), prisma.getTenantId()];
+  if ((await emailedByInvoice(db, tenantId, [inv.id])).get(inv.id) === false)
+    return decideSendState(null, null, inv.sentAt); // W-3620: the emails on file went to another customer
+  const last = await lastEmailRow(db, tenantId, inv.id);
   const current = last ? await invoiceFingerprintOf(prisma, featureConfig, inv.id) : null;
   return decideSendState(last ?? (await lastDelivery(prisma, inv.id)), current, inv.sentAt);
 }
@@ -427,6 +443,7 @@ export async function changedSinceSentNumbers(
   const changed: string[] = [];
   try {
     for (const id of ids) {
+      if ((await emailedByInvoice(db, tenantId, [id])).get(id) === false) continue; // W-3620
       const last = await lastEmailRow(db, tenantId, id);
       const sent = last ? metaOf(last).fp : null;
       if (!sent?.startsWith(`${FINGERPRINT_VERSION}:`)) continue;
@@ -669,7 +686,9 @@ export async function sendFieldsFor(
   order: { status?: unknown; fulfillPath?: unknown } | null | undefined,
 ): Promise<{ sendState: InvoiceSendState; sendLocked: { reason: "SENDS_AFTER_DELIVERY" } | null }> {
   const tenantId = prisma.getTenantId();
-  const locked = await sendLockedByOrder({ featureConfig, tenantId }, inv, order);
+  const locked =
+    (await sendLockedByOrder({ featureConfig, tenantId }, inv, order)) &&
+    !(await issuedBefore(prisma.forTenant(), inv.id));
   return {
     sendState: await readSendState(prisma, featureConfig, inv),
     sendLocked: locked ? { reason: "SENDS_AFTER_DELIVERY" } : null,
@@ -706,13 +725,18 @@ export function headerOnlyPart<T extends object>(dto: T): Partial<T> {
 
 /**
  * The refusal behind `sendLocked`: an order-linked DRAFT that mirrors an un-delivered order cannot be sent, and takes
- * only a header-only edit (400 otherwise). `allowPreDelivery` is the narrow WP-D1 escape hatch for the deposit-collect-at-order issuance only.
+ * only a header-only edit (400 otherwise). `sending`: this is a send, which `issuedBefore` lets through. `allowPreDelivery` is the narrow WP-D1 escape hatch for the deposit-collect-at-order issuance only.
  */
 export async function assertOrderInvoiceUnlockedFor(
   prisma: PrismaLike,
   featureConfig: any,
-  inv: { orderId: string | null; status: InvoiceStatus; deliveryBatchId: string | null },
-  opts?: { allowPreDelivery?: boolean; headerOnly?: boolean },
+  inv: {
+    id: string;
+    orderId: string | null;
+    status: InvoiceStatus;
+    deliveryBatchId: string | null;
+  },
+  opts?: { allowPreDelivery?: boolean; headerOnly?: boolean; sending?: boolean },
 ): Promise<void> {
   if (!inv.orderId || inv.status !== InvoiceStatus.DRAFT || inv.deliveryBatchId != null) return;
   if (opts?.allowPreDelivery) return;
@@ -725,7 +749,8 @@ export async function assertOrderInvoiceUnlockedFor(
   });
   if (
     order &&
-    (await sendLockedByOrder({ featureConfig, tenantId: prisma.getTenantId() }, inv, order))
+    (await sendLockedByOrder({ featureConfig, tenantId: prisma.getTenantId() }, inv, order)) &&
+    !(opts?.sending && (await issuedBefore(prisma.forTenant(), inv.id)))
   ) {
     throw new BadRequestException({
       code: API_ERROR_CODES.INVOICE_SENDS_AFTER_DELIVERY,

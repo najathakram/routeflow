@@ -173,7 +173,7 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
     editRevertsSentInvoices: await editRevertsSentInvoices(self, order, user), // B1372 K2: the edit's own revert set
   } satisfies OrderReadGateFields);
   Object.assign(order, { discountTaxBase: discountModeOf(order) }); // SA-1141 R7: the footers read the mode, never the clock
-  await attachInvoiceStages(self.featureConfig, order); // fold 4: each invoice's pdfVariant
+  await attachInvoiceStages(self.featureConfig, order, self.prisma.forTenant()); // fold 4: each invoice's pdfVariant
   attachRevisionNumber(order); // row 372
   order.lineItems = withComponentViews(order.lineItems) as typeof order.lineItems; // #2717 M3
   if (user.role !== UserRole.CUSTOMER)
