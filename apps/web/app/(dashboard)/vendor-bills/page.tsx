@@ -1905,7 +1905,7 @@ function OtherExpensesTab() {
       </div>
 
       {/* Table */}
-      <div className="rounded-xl border border-surface-border bg-white">
+      <div className="overflow-x-auto rounded-xl border border-surface-border bg-white print:overflow-visible">
         {isLoading ? (
           <div className="flex h-64 items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-brand-500 border-t-transparent" />
