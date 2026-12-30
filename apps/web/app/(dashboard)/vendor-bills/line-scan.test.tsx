@@ -85,6 +85,8 @@ const FOUND: Record<string, object> = {
   [B]: BAG,
   [C]: COLA,
   [K]: { ...CRATE, scanMatch: { code: K, levels: ["BOX"] } },
+  "733000000014": BAG, // a right check digit
+  "10733000000059": BAG, // here too, but not in its last 12
   "00AB-00012345": BAG,
   "1042": BAG,
   "CRATE-1": BAG,
@@ -853,6 +855,9 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       ["2473", 90, 500, [B], 2],
       ["24", 90, 500, [B], 80],
       ["24", 90, 500, [B.slice(0, 6), B.slice(6)], 2],
+      ["24", 40, 500, [B], 2],
+      ["2473", 30, 500, [B], 2],
+      ["24", 40, 500, ["733000000014"], 2], // 24733000000014 has a right check digit too
     ])(
       "%s typed %s ms a key, a scan %s ms later (%j, %s ms a key): both stay",
       async (figure, gap, pause, cut, own) => {
@@ -868,13 +873,36 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       },
     );
 
+    it("24 typed 40 ms a key in the cost, a scan 500 ms later: both stay", async () => {
+      await page.open();
+      const { cost } = boxes(0);
+      await typeOver(cost, "24", 40);
+      await wait(500);
+      await type(cost, B, 2);
+      key(cost, "Enter");
+      await reply();
+      expect(shown()).toEqual(["Acme Cola | 3 |  | 24", BAG_1]);
+    });
+
+    it("a carton's code whose scanner stopped after 2 digits is one code", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      await type(qty, "10", 2);
+      await wait(700);
+      await type(qty, "733000000059", 2);
+      key(qty, "Enter");
+      await reply();
+      expect(shown()).toEqual([COLA_3, BAG_1]);
+    });
+
     it("the end of a code whose scanner stopped is no figure: it goes with the next scan", async () => {
       await page.open();
       const { qty } = boxes(0);
-      for (const part of [B.slice(0, 9), B.slice(9), B]) {
-        await type(qty, part, 2);
-        await wait(part === B ? 0 : 400);
-      }
+      await type(qty, "733000000", 2);
+      await wait(500);
+      await type(qty, "135", 2);
+      await wait(800);
+      await type(qty, B, 2);
       key(qty, "Enter");
       await reply();
       expect(shown()[0]).toBe(COLA_3);

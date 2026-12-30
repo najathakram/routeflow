@@ -17,9 +17,13 @@ type Line = { productId: string; description: string; qty: string; [LINE]?: Mark
 export const lineOf = (row: Line): Mark => (row[LINE] ??= {});
 const digits = (text: string) => text.replace(/\D/g, "").length;
 const rowAt = (el?: Element) => Number(el?.closest("[data-line]")?.getAttribute("data-line") ?? -1);
-/** Keys less than 0.1 s apart. `was`: the line before the first one; `behind`: a scan came just before. */
-type Piece<Row> = { text: string; was: Row; quick: boolean; behind: boolean };
+/** Keys less than 0.1 s apart. `was`: the line before the first one; ms before it: `gap` since a key, `since` a scan. */
+type Piece<Row> = { text: string; was: Row; quick: boolean; gap: number; since: number };
 const textOf = (run: Array<{ text: string }>) => run.map((p) => p.text).join("");
+/** A barcode whose last digit fits the others (GS1). */
+const gtin = (code: string) =>
+  /^(\d{8}|\d{12,14})$/.test(code) &&
+  [...code].reverse().reduce((sum, d, i) => sum + Number(d) * (i % 2 ? 3 : 1), 0) % 10 === 0;
 
 /**
  * W-3584: a scan in a line's field counts on the bill. When its keys end, the line goes back once to what it was
@@ -60,8 +64,7 @@ export function useLineScans<Row extends Line>(
     if (live.timer && gap > (whole ? PIECE_GAP_MS : REST_MS)) settle();
     if (!live.pieces.length || gap > PIECE_GAP_MS) {
       const was = newest.current[rowAt(el)];
-      const behind = at - live.end <= REST_MS;
-      live.pieces.push({ text: "", was, quick: true, behind });
+      live.pieces.push({ text: "", was, quick: true, gap, since: at - live.end });
     } else if (gap > QUICK_MS) live.pieces.at(-1)!.quick = false;
     live.pieces.at(-1)!.text += text;
     live.last = at;
@@ -74,15 +77,20 @@ export function useLineScans<Row extends Line>(
     const resting = live.timer; // not looked at yet
     live.timer = void clearTimeout(live.timer);
     const [el, pieces] = [live.el!, [...live.pieces]];
-    const isScan = ({ text, quick, behind }: Piece<Row>) => {
+    const isScan = ({ text, quick, since }: Piece<Row>) => {
       const ended = !codes.length && endAt - live.last <= PIECE_GAP_MS;
-      if (digits(text) >= 8 || (behind && text.length > 1)) return !/\s/.test(text);
+      if (digits(text) >= 8 || (since <= REST_MS && text.length > 1)) return !/\s/.test(text);
       if (!/^(?=.*\d)[^\s.]{4,}$/.test(text)) return false; // a figure with a point is a person's
       return text.length < 6 ? quick && ended : quick || ended;
     };
     /** The last pieces of one kind, when they are a code together. */
     const run = (kind: RegExp) => {
       const same = pieces.slice(pieces.findLastIndex((p) => !kind.test(p.text)) + 1);
+      // 1 to 4 digits, a rest, then a whole code: a person's figure, unless a scanner stopped in one real barcode.
+      const [first, ...rest] = same;
+      const alone = /^[1-9]\d{0,3}$/.test(first?.text ?? "") && first.since > SCAN_STALL_MAX_MS;
+      if (alone && rest[0]?.gap > REST_MS && digits(textOf(rest)) >= 12)
+        if (!gtin(textOf(same)) || gtin(textOf(rest))) return rest;
       // Slow keys before a scan are a person's figure and stay: the scan is quicker, or a whole code by itself.
       const slow = same.slice(0, -1).findLastIndex((p) => !p.quick || p.text.length < 2);
       const scan = same.slice(slow + 1);
