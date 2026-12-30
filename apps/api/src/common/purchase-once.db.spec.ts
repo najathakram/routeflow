@@ -33,8 +33,8 @@ describeDb("W-3675 a purchase counts once (real Postgres)", () => {
     await rig.cleanup();
   }, 120_000);
 
-  /** 100.00 of stock entered as an expense on 15 June; its bill is made by the service. */
-  async function buy(label: string) {
+  /** 100.00 entered as an expense on 15 June; its bill is made by the service. `goods` of it are a product line. */
+  async function buy(label: string, goods = 100) {
     const w = await rig.seedWorld(label);
     tenants.push(w.tenantId);
     const category = await rig.prisma.expenseCategory.create({
@@ -49,7 +49,16 @@ describeDb("W-3675 a purchase counts once (real Postgres)", () => {
     };
     const { id } = await rig.inTenant(w, () => books.createExpense(body, w.userId));
     const saved = await rig.prisma.expense.findUniqueOrThrow({ where: { id } });
-    return { w, categoryId: category.id, expenseId: id, billId: saved.vendorBillId as string };
+    const vendorBillId = saved.vendorBillId as string;
+    const line = { vendorBillId, tenantId: w.tenantId, qty: 1 };
+    const lines = [
+      { ...line, description: "Widget", productId: w.productId, unitCost: goods },
+      { ...line, description: "Pallets", productId: null, unitCost: 100 - goods },
+    ];
+    await rig.prisma.vendorBillItem.createMany({
+      data: lines.filter((l) => l.unitCost > 0),
+    });
+    return { w, categoryId: category.id, expenseId: id, billId: vendorBillId };
   }
   const pay = async (w: BillUnitWorld, billId: string, amount: number, on: string) => {
     const paid: any = await rig.inTenant(w, () =>
@@ -77,6 +86,11 @@ describeDb("W-3675 a purchase counts once (real Postgres)", () => {
       books.getExpenseDetailsReport("2026-06-01", "2026-06-30", categoryId),
     );
     expect(own.total).toBe(100);
+  });
+
+  it("the part of the bill that is not goods stays an expense", async () => {
+    expect(await figures((await buy("mixed", 60)).w)).toEqual([100, 40, 40]);
+    expect(await figures((await buy("no goods", 0)).w)).toEqual([100, 100, 100]);
   });
 
   it("the bill grown to 150.00 and paid in two months: 100.00 in June, 50.00 in July", async () => {

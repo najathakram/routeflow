@@ -54,10 +54,13 @@ const expense = (over: Record<string, unknown> = {}) => ({
 });
 const rent = () =>
   expense({ id: "exp-rent", amount: 40, category: RENT, categoryId: RENT.id, vendorBillId: null });
+const goods = (unitCost: number, qty = 1) => ({ productId: "p1", qty, unitCost });
+const other = (unitCost: number, qty = 1) => ({ productId: null, qty, unitCost });
 const bill = (over: Record<string, unknown> = {}) => ({
   id: "bill-1",
   tenantId: T,
   status: "RECEIVED",
+  items: [goods(10, 10)],
   ...over,
 });
 const paid = (amount: number, on = "2026-06-05", over: Record<string, unknown> = {}) => ({
@@ -204,6 +207,49 @@ describe("profit and expense reports leave a purchase out while its bill stands"
   it("4. the bill voided or deleted: the expense counts, profit -50.00 as before", async () => {
     expect(await profit({ bills: [bill({ status: "VOID" })] })).toEqual([100, 100, -50]);
     expect(await profit({ bills: [] })).toEqual([100, 100, -50]);
+  });
+
+  it("a bill without product lines brings no goods: the whole purchase stays an expense", async () => {
+    for (const items of [[], [other(100)]])
+      expect(await profit({ bills: [bill({ items })] })).toEqual([100, 100, -50]);
+  });
+
+  it("60.00 goods and 40.00 other: the 40.00 stays an expense, in every report", async () => {
+    const rows = { bills: [bill({ items: [goods(6, 10), other(40)] })] };
+    expect(await profit(rows)).toEqual([100, 40, 10]);
+    const { books } = world(rows);
+    expect((await books.getExpensesByCategoryReport(...JUNE)).grandTotal).toBe(40);
+    expect((await books.getExpensesByCustomerReport(...JUNE)).data[0].totalAmount).toBe(40);
+    const all = await books.getExpenseDetailsReport(...JUNE);
+    expect([all.data.map((e) => e.amount), all.total]).toEqual([[40], 40]);
+    const stock = await books.getExpenseDetailsReport(...JUNE, STOCK.id);
+    expect(stock.total).toBe(100);
+  });
+
+  it("the split is in cents, and tax on the bill is shared by its lines", async () => {
+    const thirds = [goods(33.33), other(33.33), other(33.34)];
+    const kept = async (amount: number, items: unknown[]) =>
+      (await profit({ expenses: [expense({ amount })], bills: [bill({ items })] }))[1];
+    expect(await kept(100, thirds)).toBe(66.67);
+    expect(await kept(110.01, thirds)).toBe(73.34); // 73.343667
+    expect(await kept(100, [goods(0)])).toBe(0);
+    const { books } = world({
+      expenses: [expense({ amount: 110.01 })],
+      bills: [bill({ items: thirds })],
+    });
+    expect((await books.getExpenseDetailsReport(...JUNE)).data[0].amount).toBe(73.34);
+  });
+
+  it("60.00 goods less a 10.00 discount: cost 60.00, expenses -10.00, profit down by the 50.00 paid", async () => {
+    const w = world({
+      expenses: [expense({ amount: 50 })],
+      bills: [bill({ items: [goods(6, 10), other(-10)] })],
+    });
+    w.prisma.stockMovement.findMany.mockResolvedValue([
+      { productId: "p1", effectiveAt: day("2026-06-05"), avgCostAfter: 6 },
+    ]);
+    const r = await w.books.getProfitAndLoss(...JUNE);
+    expect([r.cogs, r.operatingExpenses, r.netProfit]).toEqual([60, -10, 150 - 50]);
   });
 
   it("a draft bill stands: the expense stays out", async () => {

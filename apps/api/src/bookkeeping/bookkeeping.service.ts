@@ -180,7 +180,9 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   /** W-3675: a report's expenses without the stock purchases that stand as a supplier bill (purchase-once.ts). */
-  private countedExpenses<T extends { vendorBillId: string | null }>(expenses: T[]): Promise<T[]> {
+  private countedExpenses<T extends { vendorBillId: string | null; amount: unknown }>(
+    expenses: T[],
+  ): Promise<T[]> {
     return withoutBilledPurchases(this.prisma.forTenant(), this.requireTenantId(), expenses);
   }
 

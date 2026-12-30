@@ -7,7 +7,8 @@ import { chunks } from "./id-chunks";
 /**
  * W-3675: a stock purchase entered as an expense also makes a supplier bill (`Expense.vendorBillId`), so one purchase
  * sits in the books twice. The one rule that counts it once:
- * - profit and expense reports leave the expense out while its bill stands: the goods reach profit as cost when sold;
+ * - profit and expense reports leave the goods out while the bill stands: they reach profit as cost when sold. What the
+ *   bill holds besides goods (its lines without a product) never does, so that share stays an expense;
  * - cash flow keeps the expense and leaves out the payments on its bill, up to the expense's amount.
  * The column has no database link: a bill that was voided or deleted leaves its id behind, and then the expense counts.
  */
@@ -16,22 +17,38 @@ type Db = ReturnType<PrismaService["forTenant"]>;
 const inChunks = async <T>(ids: string[], read: (ids: string[]) => Promise<T[]>): Promise<T[]> =>
   (await Promise.all(chunks([...new Set(ids)]).map(read))).flat();
 
-/** The expenses a profit or expense report counts: those with no bill, or whose bill is void or gone. */
-export async function withoutBilledPurchases<T extends { vendorBillId: string | null }>(
-  db: Db,
-  tenantId: string,
-  expenses: T[],
-): Promise<T[]> {
+/** The share of a bill that is not goods. No product line at all: 1. Below 0 when a discount line outweighs the rest. */
+function shareWithoutGoods(items: { productId: string | null; qty: unknown; unitCost: unknown }[]) {
+  const sum = (lines: typeof items) =>
+    lines.reduce((s, i) => s + Number(i.qty) * Number(i.unitCost), 0);
+  const others = items.filter((i) => !i.productId);
+  if (others.length === items.length) return 1;
+  const total = sum(items);
+  return total > 0 ? sum(others) / total : 0;
+}
+
+/**
+ * The expenses a profit or expense report counts. One whose bill is void or gone, or that has none, counts in full; one
+ * whose bill stands counts with the part that is not goods, and not at all when everything is.
+ */
+export async function withoutBilledPurchases<
+  T extends { vendorBillId: string | null; amount: unknown },
+>(db: Db, tenantId: string, expenses: T[]): Promise<T[]> {
   const standing = await inChunks(
     expenses.flatMap((e) => e.vendorBillId ?? []),
     (ids) =>
       db.vendorBill.findMany({
         where: { tenantId, id: { in: ids }, status: { not: VendorBillStatus.VOID } },
-        select: { id: true },
+        select: { id: true, items: { select: { productId: true, qty: true, unitCost: true } } },
       }),
   );
-  const billIds = new Set(standing.map((b) => b.id));
-  return expenses.filter((e) => !e.vendorBillId || !billIds.has(e.vendorBillId));
+  const shares = new Map(standing.map((b) => [b.id, shareWithoutGoods(b.items)]));
+  return expenses.flatMap((e) => {
+    const share = shares.get(e.vendorBillId ?? "") ?? 1;
+    if (share === 1) return [e];
+    const amount = roundMoney(Number(e.amount) * share);
+    return amount === 0 ? [] : [{ ...e, amount }];
+  });
 }
 
 /**
