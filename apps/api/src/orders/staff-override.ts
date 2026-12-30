@@ -10,7 +10,11 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 type PricedProduct = { name?: string | null; pricePerUnit: unknown };
 
 /** The pack line's baseline: the customer layer's price when there is one, else the tier price; `decideStaffOverride`'s inputs. */
-function packBaseline(product: PricedProduct, tier: number, layer?: CustomerLayerPrice | null) {
+export function packBaseline(
+  product: PricedProduct,
+  tier: number,
+  layer?: CustomerLayerPrice | null,
+) {
   const listPrice = layer?.listPrice ?? Number(product.pricePerUnit);
   return {
     baselinePrice: layer?.price ?? Number(getTierPrice(product, tier)),

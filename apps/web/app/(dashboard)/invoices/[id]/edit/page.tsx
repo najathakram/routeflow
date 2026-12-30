@@ -97,6 +97,7 @@ import {
   type LineItemState,
 } from "./_components/edit-body";
 import { undoOffer } from "./_components/undo-save";
+import { useMovedPrices } from "./_components/useMovedPrices";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
 import { invoiceFooterTotals, wireDiscountBase } from "@/lib/discount-tax-base";
 import { displayProductName } from "@/lib/product-display";
@@ -596,15 +597,17 @@ function MobileField({
   label,
   children,
   className,
+  title,
   onFocus,
 }: {
   onFocus?: () => void;
   label: string;
   children: React.ReactNode;
   className?: string;
+  title?: string;
 }) {
   return (
-    <div onFocus={onFocus} className={cn("flex min-w-0 flex-col gap-0.5", className)}>
+    <div onFocus={onFocus} title={title} className={cn("flex min-w-0 flex-col gap-0.5", className)}>
       <span aria-hidden="true" className="text-[11px] font-medium text-navy/60 md:hidden">
         {label}
       </span>
@@ -855,19 +858,17 @@ export default function EditInvoicePage() {
   const invDiscount = parseFloat(discount) || 0;
   const shipping = parseFloat(shippingFee) || 0;
   // One rounded footer, the same arithmetic the server stores (subtotal, tax rounded once, total).
-  const {
-    subtotal,
-    tax: taxTotal,
-    total,
-  } = invoiceFooterTotals(
-    items.map((it) => toTotalsLine({ ...it, taxRate: shownRate(it) })),
-    {
-      discount: invDiscount,
-      shipping,
-      isTaxExempt: customer?.isTaxExempt === true,
-      discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
-    },
-  );
+  const footerOf = (lines: LineItemState[]) =>
+    invoiceFooterTotals(
+      lines.map((it) => toTotalsLine({ ...it, taxRate: shownRate(it) })),
+      {
+        discount: invDiscount,
+        shipping,
+        isTaxExempt: customer?.isTaxExempt === true,
+        discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
+      },
+    );
+  const { subtotal, tax: taxTotal, total } = footerOf(items);
 
   // W-1502 item 37: typed edits are never lost to a link, Back or a tab close without a question.
   const formValue = {
@@ -1067,6 +1068,15 @@ export default function EditInvoicePage() {
           }),
         ),
     },
+  });
+  // W-3621: after a customer change, this customer's prices by one press, each or all.
+  const moved = useMovedPrices({
+    items,
+    stored: invoice?.items,
+    moved: priceEditAllowed && (!mirror || mirrorEdit) ? invoice?.movedPrices : undefined,
+    who: invoice?.customer?.businessName ?? "this customer",
+    updateItem,
+    totalOf: (lines) => footerOf(lines).total,
   });
   // R-345 F6: a custom days box showing an error holds the save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
@@ -1745,6 +1755,7 @@ export default function EditInvoicePage() {
           {/* Line items */}
           <Card title="Line items" inert={held}>
             <div className="space-y-2">
+              {moved.sentence()}
               {errors.items && (
                 <p
                   ref={orderLines ? itemsErrorRef : undefined}
@@ -2038,7 +2049,11 @@ export default function EditInvoicePage() {
                         </MobileField>
                         <MobileField
                           label="Unit price"
-                          className="col-span-2 md:col-span-1"
+                          title={moved.mark(item.key)?.title}
+                          className={cn(
+                            "col-span-2 md:col-span-1",
+                            moved.mark(item.key)?.className,
+                          )}
                           onFocus={() =>
                             item.startOnDefaultUnit &&
                             updateItem(item.key, { startOnDefaultUnit: false })
@@ -2147,6 +2162,7 @@ export default function EditInvoicePage() {
                       <span className="text-[11px] font-medium text-navy/60">Line total</span>
                       <span className="font-medium text-navy">{fmt.format(lineTotal(item))}</span>
                     </div>
+                    {!fam.was(item.key) && moved.under(item.key)}
                     {fam.under(item.key)}
                   </div>
                 ))}
