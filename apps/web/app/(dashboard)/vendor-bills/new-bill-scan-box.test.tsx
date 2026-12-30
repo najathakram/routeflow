@@ -1224,4 +1224,23 @@ describe("a scan that starts in no field (W-3584)", () => {
     fireEvent.keyDown(add, { key: "c", ctrlKey: true });
     expect(document.activeElement).toBe(add);
   });
+
+  it("a scan in a date goes to the scan box and the date is put back; 8 digits by hand stay", async () => {
+    await open();
+    const date = screen.getByLabelText<HTMLInputElement>("Bill date");
+    const was = date.value;
+    at(date);
+    for (const digit of "73300000") {
+      key(digit);
+      await act(() => new Promise((next) => setTimeout(next, 60))); // slower than any scanner
+    }
+    expect(document.activeElement).toBe(date);
+    await act(() => new Promise((next) => setTimeout(next, 400)));
+    key("7");
+    fireEvent.change(date, { target: { value: "2026-07-01" } }); // what the browser makes of the 7
+    for (const digit of "3300000") key(digit);
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("73300000");
+    expect(date.value).toBe(was);
+  });
 });
