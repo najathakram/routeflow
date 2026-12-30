@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4630 files in 140 modules.
+4632 files in 140 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -17,7 +17,7 @@
 - api `apps/api/src/buyer/`: 53 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
 - api `apps/api/src/collections/`: 15 files, [collections](api/collections.md)
-- api `apps/api/src/common/`: 117 files, [common](api/common.md)
+- api `apps/api/src/common/`: 118 files, [common](api/common.md)
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 25 files, [credit-notes](api/credit-notes.md)
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
@@ -80,7 +80,7 @@
 - api `apps/api/src/units/`: 9 files, [units](api/units.md)
 - api `apps/api/src/uploads/`: 3 files, [uploads](api/uploads.md)
 - api `apps/api/src/users/`: 15 files, [users](api/users.md)
-- api `apps/api/src/vendor-bills/`: 29 files, [vendor-bills](api/vendor-bills.md)
+- api `apps/api/src/vendor-bills/`: 30 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 14 files, [app-auth](web/app-auth.md)
 - web `apps/web/app/(dashboard)/`: 740 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
