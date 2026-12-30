@@ -875,6 +875,15 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(await s.figures()).toEqual(["SENT", 120, "DELIVERED", 120, 94, []]);
   }, 180_000);
 
+  it("O6 after that cut the admin still corrects the line on the order page, with no Reopen", async () => {
+    const s = await ordered();
+    await s.t.edit(s.id, await s.to({ qty: 3 }, "KEPT"));
+    const page: any = await h.tenantCtx.run(s.t.tenantId, () => h.orders.findOne(s.orderId, s.t.admin));
+    expect(page.lineItems.map((l: any) => [l.lineEditMode, l.lockedReason])).toEqual([["CORRECT", null]]);
+    expect(await s.onOrder({ qty: 2, correctDelivered: true })).toBe("saved");
+    expect(await s.figures()).toEqual(["SENT", 40, "DELIVERED", 40, 96, []]); // one of the five came back
+  }, 180_000); // prettier-ignore
+
   it.each(["admins", "admins-and-finance"])("O7 everyone else as before (issued edits by %s)", async (setting) => {
     const s = await ordered();
     await h.tenantCtx.run(s.t.tenantId, () => h.prisma.policyValue.create({ data: { tenantId: s.t.tenantId, key: "invoicing.issuedEditBy", scopeType: "TENANT", value: setting, reason: "spec" } }));
@@ -943,4 +952,53 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect((await draft.t.read(draft.id)).linesEditableBeforeDelivery).toBe(false);
     expect(await code(draft.t.edit(draft.id, await draft.to({ unitPrice: 10 })))).toBe("INVOICE_SENDS_AFTER_DELIVERY");
   }, 120_000); // prettier-ignore
+
+  it.each([false, true])("O11 sent, order confirmed (invoice-first %s): the check says it goes back to Pending, and it does", async (on) => {
+    const s = await ordered(LATER);
+    if (on) {
+      h.switchOn.add(s.t.tenantId);
+      await h.prisma.tenantFeatureConfig.create({ data: { tenantId: s.t.tenantId, featureKey: "invoice_edit_moves_stock", mode: "on", reason: "spec" } });
+    }
+    await h.prisma.order.update({ where: { id: s.orderId }, data: { status: "CONFIRMED" } });
+    const { items } = await s.to({ unitPrice: 10 });
+    const { saleEdit } = noCost(await s.t.preview(s.id, { items }));
+    expect(saleEdit.byAnswer.KEPT.orderBackToPending).toBe(true); // red before: undefined
+    noCost(await s.t.edit(s.id, { items }));
+    expect(await s.figures()).toEqual(["SENT", 50, "PENDING", 50, 95, []]);
+    const again = await s.t.preview(s.id, await s.to({ unitPrice: 12 }));
+    expect(again.saleEdit.byAnswer.KEPT).not.toHaveProperty("orderBackToPending"); // Pending already
+  }, 180_000); // prettier-ignore
+
+  it("O12 tobacco in a filed tax month: a price is refused, nothing written", async () => {
+    const s = await ordered();
+    const own = { tenantId: s.t.tenantId };
+    const kind = await h.prisma.trackedCategory.create({ data: { ...own, name: "Excise", taxType: "EXCISE_PER_UNIT", rate: 0 } as never });
+    await h.prisma.product.update({ where: { id: s.t.product.id }, data: { trackedCategoryId: kind.id } });
+    const [sold] = await h.prisma.orderItem.findMany({ where: { orderId: s.orderId } });
+    await h.prisma.orderItem.update({ where: { id: sold!.id }, data: { trackedCategoryId: kind.id } });
+    await h.prisma.invoiceItem.updateMany({ where: { invoiceId: s.id }, data: { trackedCategoryId: kind.id } });
+    const month = { trackedCategoryId: kind.id, ...own };
+    await h.prisma.regulatedSalesLedger.create({ data: { ...month, entryType: "SALE", orderId: s.orderId, orderItemId: sold!.id, invoiceId: s.id, qty: 5, unitBasisQty: 5, netSales: 100, categoryTax: 0, soldAt: new Date("2026-09-10"), periodBucket: "2026-09" } as never });
+    await h.prisma.regulatedFiling.create({ data: { ...month, reportTemplate: "GENERIC", cadence: "MONTHLY", periodKey: "2026-09", periodStart: new Date("2026-09-01"), periodEnd: new Date("2026-10-01"), status: "LOCKED", generatedAt: new Date("2026-10-02"), lockedAt: new Date("2026-10-03"), rows: [], csvKey: "k.csv", totalCategoryTax: 0 } as never });
+    const before = await s.figures();
+    expect(noCost(await refusedWith(s.t.edit(s.id, await s.to({ unitPrice: 10 }))))).toMatchObject({ code: "FILED_PERIOD_LOCKED" });
+    expect(await s.figures()).toEqual(before);
+  }, 180_000); // prettier-ignore
+
+  it("O13 a sale split over two invoices: his change lands on the one, the other and the order stay in step", async () => {
+    const s = await ordered();
+    const extra = { productId: s.t.product.id, description: "B", qty: 2, unitPrice: 15, taxRate: 0 };
+    const { items } = await s.to({});
+    await s.t.edit(s.id, { items: [...items, extra] });
+    // as a split sale stores it: each line on its own invoice, both in one group
+    const { items: lines, ...first } = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.id }, include: { items: true } });
+    const two = lines.find((l) => Number(l.qty) === 2)!;
+    const invoiceGroupId = randomUUID();
+    const { id: other } = await h.prisma.invoice.create({ data: { ...first, id: undefined, invoiceNumber: `${first.invoiceNumber}-B`, invoiceGroupId, subtotal: 30, total: 30 } as never });
+    await h.prisma.invoiceItem.update({ where: { id: two.id }, data: { invoiceId: other } });
+    await h.prisma.invoice.update({ where: { id: s.id }, data: { invoiceGroupId, subtotal: 100, total: 100 } });
+    noCost(await s.t.edit(s.id, await s.to({ unitPrice: 10 })));
+    expect(await s.figures()).toEqual(["SENT", 50, "DELIVERED", 80, 93, []]);
+    expect(Number((await s.t.stored(other)).total)).toBe(30);
+  }, 180_000); // prettier-ignore
 });

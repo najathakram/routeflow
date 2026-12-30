@@ -450,7 +450,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           ...(await dryRunMoneyOf(db, i.sale.invoiceId)),
           stock: stockLinesOf(saleBefore ?? new Map(), await saleRowsByProduct(db, i.order.id)),
           ...excess.moved.get(i.sale.invoiceId),
-          ...(i.sale.mirror ? await backToPending(db, i.order.id, lockedStatus) : {}),
+          ...(await backToPending(db, i.order.id, lockedStatus)),
         });
       };
       // W-1726 PR1b: a runner's void-and-cut ends every exit the same way (not restated = 409; a dry run rolls back)
