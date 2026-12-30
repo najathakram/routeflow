@@ -814,14 +814,14 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
   return useMutation<
     SendInvoiceEmailResult,
     Error,
-    { shown: ShownInvoice; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
+    { shown: ShownInvoice; variant?: InvoicePdfVariant; ccRemove?: string[] }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ shown, email, variant, ccRemove }) =>
+    // W-3745: no address goes along; the server reads the customer's saved one, so a page left open can't mail an old one.
+    mutationFn: ({ shown, variant, ccRemove }) =>
       sendAsShown(qc, shown, (expectedUpdatedAt) =>
         apiClient
           .post(`/invoices/${shown.id}/send-email`, {
-            email,
             variant,
             expectedUpdatedAt,
             // W-3664: the last email the person was shown, so the server can tell a repeat from a wanted second email
@@ -839,9 +839,8 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
 
 export function useSendInvoiceReminder() {
   const qc = useQueryClient();
-  return useMutation<SendInvoiceEmailResult, Error, { id: string; email?: string }>({
-    mutationFn: ({ id, email }) =>
-      apiClient.post(`/invoices/${id}/send-reminder`, { email }).then((r) => r.data),
+  return useMutation<SendInvoiceEmailResult, Error, { id: string }>({
+    mutationFn: ({ id }) => apiClient.post(`/invoices/${id}/send-reminder`, {}).then((r) => r.data),
     // W-3600 / W-1493: the server records the email and a contact, so the invoice and Follow up re-read.
     onSuccess: (_, { id }) => invalidateInvoiceMoney(qc, id),
   });
