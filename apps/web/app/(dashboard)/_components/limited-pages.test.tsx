@@ -377,6 +377,16 @@ describe("records: a page of facts", () => {
     expect(await screen.findByRole("button", { name })).toBeInTheDocument();
     expect(button("Send")).toBeNull();
   });
+  it("Email invoice sends no address: the server mails the saved one (W-3745)", async () => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "SENT" };
+    record(`/invoices/${ID}`);
+    mockSend.mockResolvedValue({ data: { sentTo: "new@acme.test" } });
+    await userEvent.click(await screen.findByRole("button", { name: "Email invoice" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
+    expect(mockSend.mock.calls[0][1]).toBe(`/invoices/${ID}/send-email`);
+    expect(mockSend.mock.calls[0][2]).not.toHaveProperty("email");
+    expect(await screen.findAllByText("Sent to new@acme.test.")).not.toHaveLength(0);
+  });
   it.each([
     ["markedSentNotEmailed", I, {}, "Issued"],
     ["unchanged", I, {}, "Sent"],
