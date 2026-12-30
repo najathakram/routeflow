@@ -43,8 +43,8 @@ const history = {
   actor: { id: "u1", name: "Pat Admin" },
   bySupport: false,
   via: null,
-  before: { totalOwed: 119.55 },
-  after: { totalOwed: 126.42 },
+  before: { total: 119.55 },
+  after: { total: 126.42 },
   reason: null,
   refs: [],
   source: "AUDIT",
@@ -81,7 +81,7 @@ it("hidden until the eye; one press shows every amount", async () => {
   expect(screen.getAllByText("Acme Cola").length).toBeGreaterThan(0);
   for (const f of [...FIGURES, "119.55"]) expect(container.innerHTML).not.toContain(f);
   fireEvent.click(screen.getByRole("button", { name: "Show cost" }));
-  for (const f of FIGURES) expect(container.innerHTML).toContain(f);
+  for (const f of [...FIGURES, "119.55"]) expect(container.innerHTML).toContain(f);
 });
 
 it("editing a draft: a saved line's cost is hidden too, and the edit total", async () => {
