@@ -8,6 +8,7 @@ import {
   type AuditArea,
 } from "@routeflow/types";
 import { Button, Card } from "@routeflow/ui/web";
+import { CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { HistoryRow } from "@/components/audit/AuditHistoryPanel";
 import { useAuditActivity } from "@/lib/api/audit";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
@@ -27,6 +28,9 @@ const AREA_LABELS: Record<AuditArea, string> = {
   PEOPLE: "People",
   SETTINGS: "Settings",
 };
+
+/** Amounts in these areas are what the business paid, or may be (no area named): they follow the page's eye (W-3689). */
+const COST_AREAS: ReadonlySet<AuditArea | null> = new Set(["SUPPLIER_BILLS", "COST", null]);
 
 const fieldCls = "h-10 rounded border bg-white px-3 text-sm text-navy";
 const dateCls = "h-10 w-40 rounded border bg-white px-3 text-sm text-navy";
@@ -70,6 +74,7 @@ export default function ActivityPage() {
   const [actorId, setActorId] = React.useState("");
   const [from, setFrom] = React.useState("");
   const [to, setTo] = React.useState("");
+  const { shown: costShown } = useCostDisplay();
   const users = useAllUsers();
   const filters = {
     area: (area || undefined) as AuditArea | undefined,
@@ -121,7 +126,7 @@ export default function ActivityPage() {
       <>
         <ul>
           {entries.map((e) => (
-            <HistoryRow key={e.id} entry={e} />
+            <HistoryRow key={e.id} entry={e} hideMoney={!costShown && COST_AREAS.has(e.area)} />
           ))}
         </ul>
         {q.hasNextPage && (
@@ -141,7 +146,10 @@ export default function ActivityPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 p-6">
-      <h1 className="text-2xl font-bold text-navy">Activity</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-navy">Activity</h1>
+        <CostEye />
+      </div>
       <div className="flex flex-wrap items-end gap-3">
         <select
           aria-label="Area"
