@@ -256,7 +256,6 @@ it("Undo with nothing left to ask keeps the cursor on a sentence, so Escape stil
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-/** W-3657: flavors with no parent, only their names. */
 const loose = (flavor: string) => {
   const own = { name: `Acme Bar 15K 5CT - ${flavor}`, parentProductId: null, parent: null };
   return { ...line(flavor), product: { ...line(flavor).product, ...own } };

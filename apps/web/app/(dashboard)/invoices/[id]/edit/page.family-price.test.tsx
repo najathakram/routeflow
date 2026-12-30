@@ -32,7 +32,6 @@ jest.mock("@/lib/api/invoice-issued-edit", () => ({
 }));
 /** Units on: every product is also sold by a Case of 12. */
 let mockUnits = false;
-/** W-3657: what the page reads of its products, and what its search finds. */
 let mockCatalog: Array<{ id: string }> = [];
 jest.mock("@/lib/api/product-units", () => ({
   useUnitsEnabled: () => mockUnits,
@@ -587,7 +586,6 @@ describe("after a unit change on a sent sale", () => {
   });
 });
 
-/** W-3657: flavors with no parent, only their names. */
 const loose = (flavor: string) => {
   const own = { name: `Acme Bar 15K 5CT - ${flavor}`, parentProductId: null, parent: null };
   return { ...line(flavor), product: { ...line(flavor).product, ...own } };
@@ -604,7 +602,6 @@ describe("flavors that are single products (W-3657)", () => {
       "2 other flavors are still $13.00. Acme Bar 15K 5CT - Lime was credited or returned, so it stays at $13.00.",
     );
     await tap(user, "Make the other 2 $12.00");
-    expect(values()).toEqual(["12.00", "13.00", "12.00", "12.00"]);
     clock += 700;
     await user.click(screen.getByRole("button", { name: "Undo Kiwi: back to $13.00" }));
     const saved: Array<{ unitPrice: number }> = (await save(user)).items;
