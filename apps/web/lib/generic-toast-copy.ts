@@ -954,6 +954,11 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.SELLING_RESTRICTED) return sellingRestrictedCopy(data.blockedLines);
   // W-3531: the server's sentence names the product and the next step.
   if (code === API_ERROR_CODES.ACCESS_PRODUCT_RESTRICTED) return sentenceForMessage(data, AS_SENT);
+  // W-3664: the server's sentence names the address and the next step; any other text stays the fixed copy below.
+  if (code === API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING) {
+    const own = sentenceForMessage(data, AS_SENT);
+    if (own?.startsWith("Emailed to ")) return own;
+  }
   // CQ-06: the license refusal says what is wrong (expired / none on file) and where to fix it (shared with mobile).
   if (code === API_ERROR_CODES.REGULATED_AUTH_REQUIRED)
     return regulatedAuthCopy(data.blockedCategories);

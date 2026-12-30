@@ -831,8 +831,10 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
           })
           .then((r) => r.data),
       ),
-    onSuccess: (_, { shown }) => {
+    onSuccess: async (res, { shown }) => {
       invalidateInvoiceMoney(qc, shown.id);
+      // W-3664: busy until the email they did not know of is read, so the next press is a wanted second one
+      if (res.alreadyEmailed) await qc.prefetchQuery({ ...invoiceQuery(shown.id), staleTime: 0 });
     },
   });
 }

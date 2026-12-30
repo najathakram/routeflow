@@ -460,7 +460,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
       await acquireOnce("invoice-send");
 
       expect(callArgs(mockPoolCtor, 0)[0]).toMatchObject({
-        max: 8,
+        max: 4,
         connectionTimeoutMillis: 60_000,
       });
     });

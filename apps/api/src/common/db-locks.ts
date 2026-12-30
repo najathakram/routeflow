@@ -274,8 +274,9 @@ const POOL_MAX: Record<string, number | undefined> = {
   // `invoice-first-sale` (IF-1S.7 7a): staff request-path, one checkout per keyed draft/finalize call, held across create -> invoice
   // (-> deliver -> send); waiters of one key pin a slot each, so the pool is sized above `billing`'s 4 (a loser that finds none is a 503 to retry).
   "invoice-first-sale": 8,
-  // `invoice-send` (W-3664): one pinned connection per in-flight invoice email (seconds), plus one per press waiting on the same invoice. Same size as `po-send`.
-  "invoice-send": 8,
+  // `invoice-send` (W-3664): one pinned connection per in-flight invoice email (seconds), plus one per press waiting on the same invoice.
+  // 4 keeps a mass send off the connections other pages need; the rest waits in memory (INVOICE_SEND_POOL_WAIT_MS).
+  "invoice-send": 4,
   // `po-send` (B1549): staff request-path, one pinned connection per in-flight PO email (held across the SMTP / Resend call, seconds);
   // a cancel or edit waiting on the same PO pins one more. Same size as `invoice-first-sale`, which also holds across a send.
   "po-send": 8,
@@ -353,7 +354,7 @@ const POOL_MAX: Record<string, number | undefined> = {
 const DEFAULT_POOL_MAX = 8;
 /** How long a caller waits for a free slot of its family's pool before it is refused (LockUnavailableError, a 503). */
 const POOL_WAIT_MS = 5_000;
-/** W-3664: a ninth invoice email at once waits its turn (each takes seconds); the pools together already add up to about 100 connections. */
+/** W-3664: a fifth invoice email at once waits its turn (each takes seconds); the pools together already add up to about 100 connections. */
 const INVOICE_SEND_POOL_WAIT_MS = 60_000;
 function lockPool(family: string): Pool {
   let pool = pools.get(family);

@@ -1374,6 +1374,12 @@ describe("genericToastCopy: W-3664 the invoice email went and the invoice did no
     const copy = genericToastCopy(err(503, { code: "INVOICE_SENT_STATUS_PENDING" }));
     expect(copy).toMatch(/^The email went out, but .* Refresh the page/);
   });
+  it("shows the server's sentence when it sent one: it names the address and the next step", () => {
+    const message = "Emailed to ap@acme.test, but not issued yet. Refresh the page.";
+    expect(genericToastCopy(err(503, { code: "INVOICE_SENT_STATUS_PENDING", message }))).toBe(
+      message,
+    );
+  });
 });
 
 describe("genericToastCopy: W-3658 credit memo send in progress", () => {
