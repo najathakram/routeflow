@@ -39,6 +39,7 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RecordSupplierPaymentModal } from "@/components/RecordSupplierPaymentModal";
 import { fmtCalendarDate } from "@/lib/formatting";
+import { shownBillStatus } from "../../vendor-bills/bill-due";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -298,6 +299,7 @@ function EditModal({
 
 function BillRow({ bill }: { bill: VendorBill }) {
   const outstanding = Math.max(0, Number(bill.totalOwed) - Number(bill.totalPaid));
+  const status = shownBillStatus(bill);
   return (
     <tr className="border-b border-surface-border last:border-0 hover:bg-surface-raised/40 transition-colors">
       <td className="px-5 py-3">
@@ -310,7 +312,7 @@ function BillRow({ bill }: { bill: VendorBill }) {
       </td>
       <td className="px-5 py-3 text-sm text-navy/70">{fmtCalendarDate(bill.billDate)}</td>
       <td className="px-5 py-3">
-        <Badge variant={STATUS_VARIANTS[bill.status]} label={STATUS_LABELS[bill.status]} />
+        <Badge variant={STATUS_VARIANTS[status]} label={STATUS_LABELS[status]} />
       </td>
       <td className="px-5 py-3 text-right text-sm text-navy">{fmt(bill.totalOwed)}</td>
       <td className="px-5 py-3 text-right text-sm text-navy/70">{fmt(bill.totalPaid)}</td>

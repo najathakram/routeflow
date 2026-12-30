@@ -531,11 +531,13 @@ export function useActiveOrderForCustomer(
   customerId: string | null | undefined,
   /** The path the order being built is on: the merge preview must look for the same target create would. */
   fulfillPath?: FulfillPath,
+  /** Its delivery day: that day's order is offered before another day's. */
+  requestedDeliveryDate?: string,
 ) {
+  const params = { customerId, fulfillPath, requestedDeliveryDate };
   return useQuery<ActiveOrderSummary | null>({
-    queryKey: ["orders", "active", customerId, fulfillPath],
-    queryFn: () =>
-      apiClient.get("/orders/active", { params: { customerId, fulfillPath } }).then((r) => r.data),
+    queryKey: ["orders", "active", customerId, fulfillPath, requestedDeliveryDate],
+    queryFn: () => apiClient.get("/orders/active", { params }).then((r) => r.data),
     enabled: !!customerId,
   });
 }

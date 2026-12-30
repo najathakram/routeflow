@@ -60,9 +60,10 @@ jest.mock("@/lib/api/my-permissions", () => ({
   usePriceEditAllowed: () => mockRight,
 }));
 let mockLimited = false;
+let mockPricesOpen = false;
 jest.mock("@/lib/staff-access", () => ({
   ...jest.requireActual("@/lib/staff-access"),
-  useStaffAccess: () => ({ limited: mockLimited }),
+  useStaffAccess: () => ({ limited: mockLimited, pricesOpen: mockPricesOpen }),
 }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn(async () => ({ data: {} })), post: jest.fn() },
@@ -119,6 +120,7 @@ beforeEach(() => {
   mockPreview.mockReset();
   mockRight = true;
   mockLimited = false;
+  mockPricesOpen = false;
   mockUnits = false;
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
@@ -447,9 +449,9 @@ it("200 lines: one press updates them all", async () => {
 }, 60_000);
 
 it.each([
-  ["an invoice that never moved", undefined, () => undefined],
-  ["no price right", own(), () => (mockRight = false)],
-  ["a limited person", own(), () => (mockLimited = true)],
+  ["an invoice that never moved", undefined, (): void => undefined],
+  ["no price right", own(), (): void => void (mockRight = false)],
+  ["a limited person without the price switch", own(), (): void => void (mockLimited = true)],
 ])("%s: nothing new on the page", async (_name, movedPrices, given) => {
   given();
   await open([cola(18), gum()], movedPrices, {});
@@ -457,6 +459,15 @@ it.each([
   expect(button(/^(Use|Update|Undo)/)).not.toBeInTheDocument();
   expect(cell(0)).not.toHaveAttribute("title");
   expect(cell(0).className).not.toContain("purple");
+});
+
+it("a limited person with the price switch gets the buttons (W-3599)", async () => {
+  mockLimited = mockPricesOpen = true;
+  const { user } = await open([cola(), gum()], own());
+  await press(user, "Update all 2 prices");
+  expect(values()).toEqual(["18.00", "22.80"]);
+  await press(user, "Undo all");
+  expect(values()).toEqual(["20.00", "24.00"]);
 });
 
 it("keyboard: Enter on the button updates, and the next Enter presses nothing", async () => {

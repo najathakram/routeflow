@@ -74,11 +74,13 @@ const isUserRole = (r: string | undefined): r is UserRole => r != null && USER_R
  */
 export function issuedEditAsker(
   prisma: { forTenant(): unknown; getTenantId(): string | null | undefined },
-  user: { role?: string; sub?: string } | undefined,
+  user: { role?: string; sub?: string; access?: JwtPayload["access"] } | undefined,
   tenantId: string | null | undefined,
 ): () => Promise<boolean> {
-  const actor: Pick<JwtPayload, "sub" | "role"> | undefined =
-    user?.sub && isUserRole(user.role) ? { sub: user.sub, role: user.role } : undefined;
+  const actor: Pick<JwtPayload, "sub" | "role" | "access"> | undefined =
+    user?.sub && isUserRole(user.role)
+      ? { sub: user.sub, role: user.role, access: user.access }
+      : undefined;
   let answer: Promise<boolean> | undefined;
   return () => (answer ??= mayEditIssuedInvoice(prisma, actor, tenantId));
 }

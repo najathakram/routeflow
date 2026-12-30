@@ -61,13 +61,14 @@ describe("UsersService: feature-group columns", () => {
     it("W-3531: an admin's rows carry the ready-made access of an operator, never the raw column", async () => {
       const limited = { deniedCapabilities: ["ALL_EXCEPT_INVOICING"] };
       prisma.user.findMany.mockResolvedValue([
-        { id: "u1", role: "OPERATOR", ...limited },
+        { id: "u1", role: "OPERATOR", ...limited, grantedCapabilities: ["EDIT_LINE_PRICE"] },
         { id: "u2", role: "OPERATOR", deniedCapabilities: [] },
         { id: "u3", role: "TENANT_ADMIN", ...limited }, // limits nobody but an operator
       ]);
       const { data } = await service.findAll({}, UserRole.TENANT_ADMIN);
       expect(data.map((u: any) => u.access)).toEqual(["INVOICES_ONLY", "EVERYTHING", "EVERYTHING"]);
-      for (const u of data) expect(u).not.toHaveProperty("deniedCapabilities");
+      expect(data.map((u: any) => u.mayChangePrices)).toEqual([true, false, false]); // W-3599
+      for (const u of data) expect(Object.keys(u).join()).not.toMatch(/deniedCap|grantedCap/);
       prisma.user.findMany.mockResolvedValue([{ id: "u1", role: "OPERATOR" }]);
       expect((await service.findAll({}, UserRole.OPERATOR)).data[0]).not.toHaveProperty("access");
       expect(prisma.user.findMany.mock.calls[1][0].select).not.toHaveProperty("deniedCapabilities");

@@ -4,6 +4,7 @@ import { join } from "path";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { readAuditHistory } from "../audit/audit-history-query";
 import { pickCustomerInvoiceFields } from "../common/staff-only-fields";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { InvoicesService } from "./invoices.service";
 import { movedLines, movedPricesOf } from "./moved-prices";
 
@@ -156,6 +157,31 @@ describe("W-3621 T9: who gets the moved prices", () => {
     );
     expect(out).toEqual([{ id: "l1", was: 20, reason: "deal for a", ...then }]);
   });
+
+  it.each([
+    [true, undefined],
+    [false, true],
+  ])(
+    "a limited person, the price switch %s: a former price is only named without it",
+    async (on, left) => {
+      const effective = { groups: [], priceEditAllowed: on } as never;
+      jest.spyOn(OperatorPermissionsService.prototype, "effective").mockResolvedValue(effective);
+      const step = (from: string, to: string, unitPrice: number) => ({
+        meta: {
+          ...meta,
+          before: { customerId: from },
+          after: { customerId: to },
+          extra: { lines: movedLines([{ ...line, unitPrice }]) },
+        },
+      });
+      const read = jest.fn().mockResolvedValue([step("a", "b", 20), step("b", "a", 18)]);
+      const clerk = { sub: "u3", role: "OPERATOR" as const, tenantId: "t1" };
+      const out = await movedPricesOf(prismaWith(read), undefined, inv, clerk);
+      expect(out).toMatchObject([{ price: 18, back: true }]);
+      expect(out![0].left).toBe(left);
+      jest.restoreAllMocks();
+    },
+  );
 
   it("History shows the move without its lines", async () => {
     const row = {

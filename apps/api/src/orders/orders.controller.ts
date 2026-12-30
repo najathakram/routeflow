@@ -66,7 +66,11 @@ import {
   mapLockError,
 } from "./merge-contention";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "./merge-discount-guard";
+import { OWN_ORDER_INSTEAD, refusalCode, saveOrTwin } from "./merge-candidates";
+import type { CreateOrderOptions } from "./order-create-options";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { calendarStampFromInput, tenantTodayDay } from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { BatchShipDto, PackingSlipsDto } from "./dto/batch-ship.dto";
 import { OrderBatchShipService } from "./order-batch-ship";
 import { PackingSlipService } from "./packing-slip.service";
@@ -188,6 +192,8 @@ export class OrdersController {
 
     // W-762 / SA-918: an order discount on either side never merges — the order is created on its own.
     let separateForDiscount = false;
+    let beside = undefined as CreateOrderOptions["besideOrder"];
+    let own: { asDraft: boolean; requestHash?: string } | undefined; // a refused Merge, saved as its own order
     if (isStaff && dto.customerId && !offline) {
       // A merge target must share the incoming order's fulfil path (merge-candidates.ts).
       const mergeAs = {
@@ -197,10 +203,10 @@ export class OrdersController {
           await posModeDeniedGroups(this.ordersService.prisma, user, dto.fulfillPath),
         ),
       };
-      const activeOrder = await this.ordersService.findActiveOrder(dto.customerId, {
-        forMerge: true,
-        mergeAs,
-      });
+      // W-3578: that day's order first; another day's is offered too, and the question names both days.
+      const day = dto.requestedDeliveryDate;
+      const search = { forMerge: true, mergeAs, day, orOtherDay: true };
+      const activeOrder = await this.ordersService.findActiveOrder(dto.customerId, search);
       if (activeOrder && mergeBlockedByDiscount([activeOrder, dto])) {
         separateForDiscount = true;
         logDiscountedSkip("orders.create", dto.customerId);
@@ -217,6 +223,7 @@ export class OrdersController {
               itemCount: activeOrder.lineItems.length,
               total: Number(activeOrder.total),
               createdAt: activeOrder.createdAt,
+              requestedDeliveryDate: activeOrder.requestedDeliveryDate,
             },
           });
         }
@@ -248,6 +255,12 @@ export class OrdersController {
                 inlineReturn: dto.inlineReturn,
               })
             : undefined;
+          // W-3578 (owner Q57): on a Merge the typed day counts. One gone by or unreadable is left out, as before: no new refusal.
+          // Read here, before any goods move, and written in the goods' own save: both land or neither does.
+          const typed = day ? calendarStampFromInput(day) : undefined;
+          const today = typed && tenantTodayDay(await tenantTimeZone(this.ordersService.prisma));
+          const typedDay = typed && typed.toISOString().slice(0, 10) >= today! ? typed : undefined;
+          let joining = "";
           let merged:
             | { kind: "merged"; orderId: string; replayed: boolean }
             | { kind: "stale" }
@@ -263,10 +276,7 @@ export class OrdersController {
               // sweep/force paths (no client attached) take the service's 20s wait.
               { family: "order-merge", key: dto.customerId, mode: "wait", waitMs: 10_000 },
               async () => {
-                const current = await this.ordersService.findActiveOrder(dto.customerId!, {
-                  forMerge: true,
-                  mergeAs,
-                });
+                const current = await this.ordersService.findActiveOrder(dto.customerId!, search);
                 // The in-lock re-read is AUTHORITATIVE. A null here means the pre-lock snapshot
                 // is stale — the request that held this lock before us merged that order away or
                 // deleted it — so there is nothing to fold into. Folding into `activeOrder`
@@ -275,6 +285,7 @@ export class OrdersController {
                 // back instead and let the caller take the create path, exactly as it would have
                 // had the PRE-lock read returned null.
                 if (!current) return { kind: "stale" as const };
+                joining = current.id;
                 // W-762: the open order took a discount while this request queued: keep the new order separate.
                 if (mergeBlockedByDiscount([current])) return { kind: "discounted" as const };
                 // F30/R8 (B196): this branch returns without ever reaching
@@ -393,6 +404,7 @@ export class OrdersController {
                 // the request body or the order's own state.
                 await this.ordersService.updateOrderItems(current.id, foldDto, user, {
                   isCreateMerge: true,
+                  requestedDeliveryDate: typedDay,
                   ...(idempotencyKey
                     ? { idempotency: { key: idempotencyKey, responseHash: requestHash! } }
                     : {}),
@@ -429,7 +441,17 @@ export class OrdersController {
           } catch (e) {
             // 55P03 → 409 MERGE_IN_PROGRESS, no lock connection → 503, anything else rethrown.
             // This is PRE-commit: nothing has been written, so a retryable 409 is honest here.
-            mapLockError(e);
+            // W-3578: that day's order refused. Only the newest order, or the cart itself, may: else the cart is its own
+            // order (a day gone by is left out, as above), a draft if the newest is one: a draft isn't judged.
+            if (!OWN_ORDER_INSTEAD.includes(refusalCode(e))) mapLockError(e);
+            const anyDay = { forMerge: true, mergeAs };
+            const newest = await this.ordersService.findActiveOrder(dto.customerId, anyDay);
+            if (!newest || newest.id === joining) mapLockError(e);
+            merged = { kind: "stale" };
+            const joins = !mergeBlockedByDiscount([newest]);
+            if (joins) beside = newest;
+            own = { asDraft: joins && newest.status === "DRAFT", requestHash };
+            dto.requestedDeliveryDate = typedDay && day;
           }
           if (merged.kind === "discounted") {
             separateForDiscount = true;
@@ -440,7 +462,7 @@ export class OrdersController {
             // cart-mismatch 409 for a replayed merge (no second row); pre-lock-null behaviour,
             // unchanged.
             this.logger.warn(
-              `merge target vanished before the lock — creating a new order instead tenant=${user.tenantId} customer=${dto.customerId} staleOrderId=${activeOrder.id}`,
+              `merge target gone or refused — creating a new order instead tenant=${user.tenantId} customer=${dto.customerId} staleOrderId=${activeOrder.id}`,
             );
           } else {
             if (!merged.replayed) {
@@ -474,9 +496,8 @@ export class OrdersController {
       }
     }
 
-    const created = await this.ordersService.create(
-      idempotencyKey ? ({ ...dto, idempotencyKey } as CreateOrderDto) : dto,
-      user,
+    const body = idempotencyKey ? ({ ...dto, idempotencyKey } as CreateOrderDto) : dto;
+    const options =
       // SA-923: a discount keeps this order apart ONCE; persisting skipAutoMerge would opt it out of every future merge.
       // SA-1124: an offline request never asks and never merges; it is created apart and its open order is flagged.
       offline
@@ -484,8 +505,21 @@ export class OrdersController {
         : {
             skipAutoMerge: choice === "separate",
             ...(separateForDiscount && { separateOnce: true }),
-          },
-    );
+            ...(beside && { besideOrder: beside }),
+          };
+    const save = (asDraft: boolean) => {
+      const draft = { ...body, status: "DRAFT" as const, immediateDelivery: false };
+      return this.ordersService.create(asDraft ? draft : body, user, options);
+    };
+    const created = own
+      ? await saveOrTwin(this.ordersService, idempotencyKey, dto.customerId!, save, own.asDraft)
+      : await save(false);
+    // The same press sent again finds this key and gets the draft, as after a Merge. Held already: the other press did it.
+    if (own?.asDraft && idempotencyKey) {
+      const key = { key: idempotencyKey, responseHash: own.requestHash! };
+      const db = this.ordersService.prisma.forTenant();
+      await this.ordersService.recordMergeIdempotencyKey(db, created.id, key).catch(() => null);
+    }
     // SA-1063 A-1: the customer's pending orders BEFORE the sweep. The sweep keeps the newest order and deletes the
     // folded ones, so this read is how the office email can name them. It never rejects.
     const pendingBefore =
@@ -659,6 +693,8 @@ export class OrdersController {
     // (merge-candidates.ts); omitted = the customer's own path.
     @Query("fulfillPath") fulfillPath: string | undefined,
     @CurrentUser() user: JwtPayload,
+    // W-3578: the typed delivery day, so the question names the order create would pick.
+    @Query("requestedDeliveryDate") day?: string,
   ) {
     if (!customerId) return null;
     // Staff may ask for PICKUP (POS mode): the preview searches for the same target create would.
@@ -672,6 +708,8 @@ export class OrdersController {
         explicit,
         ...fulfilCaller(user, await posModeDeniedGroups(this.ordersService.prisma, user, explicit)),
       },
+      day,
+      orOtherDay: true,
     });
     if (!order) return null;
     return {
@@ -681,6 +719,7 @@ export class OrdersController {
       itemCount: order.lineItems.length,
       total: Number(order.total),
       createdAt: order.createdAt,
+      requestedDeliveryDate: order.requestedDeliveryDate,
     };
   }
 

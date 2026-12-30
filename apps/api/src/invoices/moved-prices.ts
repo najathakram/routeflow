@@ -149,7 +149,7 @@ async function readMovedPrices(
     log.warn(`invoice ${inv.id}: customer prices not read: ${(e as Error)?.message}`);
     return null; // Undo needs only what the move wrote down
   });
-  const typesPrices = await operatorDeniedGroups(prisma, user).then(
+  const typesPrices = await operatorDeniedGroups(prisma, user, "EDIT_LINE_PRICE").then(
     (denied) => mayEditPrice(user.role, denied),
     () => false,
   );

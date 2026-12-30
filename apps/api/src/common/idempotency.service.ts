@@ -114,17 +114,11 @@ export class IdempotencyService {
     tx: any,
     cutoff: Date = new Date(Date.now() - 24 * 60 * 60 * 1000),
   ): Promise<T | null> {
-    const hash = this.keyHash(key, this.scopeFor(tenantId, scopeSuffix));
     try {
       await tx.$executeRaw`SAVEPOINT idempotency_check`;
-      const rows = await tx.$queryRaw<{ response: string }[]>`
-        SELECT response FROM "IdempotencyKey"
-        WHERE "keyHash" = ${hash} AND "createdAt" >= ${cutoff}
-        LIMIT 1
-      `;
+      const found = await this.checkOrThrow<T>(key, tenantId, scopeSuffix, tx, cutoff);
       await tx.$executeRaw`RELEASE SAVEPOINT idempotency_check`;
-      if (!rows || rows.length === 0) return null;
-      return JSON.parse(rows[0].response) as T;
+      return found;
     } catch (e) {
       this.logger.warn(`idempotency check degraded (fail-open): ${(e as Error)?.message ?? e}`);
       try {
@@ -134,6 +128,25 @@ export class IdempotencyService {
       }
       return null; // table doesn't exist yet, or any other read failure — degrade gracefully
     }
+  }
+
+  /** `check`, FAILING CLOSED (W-3672): for a writer with no other guard against a duplicate, an unreadable key is an
+   *  error, never "not made". No savepoint: any error aborts the caller's transaction, by design. */
+  async checkOrThrow<T = unknown>(
+    key: string,
+    tenantId: string | null,
+    scopeSuffix: string,
+    tx: any,
+    cutoff: Date = new Date(0),
+  ): Promise<T | null> {
+    const hash = this.keyHash(key, this.scopeFor(tenantId, scopeSuffix));
+    const rows = await tx.$queryRaw<{ response: string }[]>`
+      SELECT response FROM "IdempotencyKey"
+      WHERE "keyHash" = ${hash} AND "createdAt" >= ${cutoff}
+      LIMIT 1
+    `;
+    if (!rows || rows.length === 0) return null;
+    return JSON.parse(rows[0].response) as T;
   }
 
   /** Best-effort store of this request's response under key, scoped to tenant+scopeSuffix. Runs

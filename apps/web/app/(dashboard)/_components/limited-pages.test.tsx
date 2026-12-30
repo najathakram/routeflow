@@ -77,7 +77,7 @@ const U = "[0-9a-f-]{36}";
 /** GET addresses of the handlers part A opens (apps/api/src/auth/access/invoices-only.ts). */
 const OPEN = new RegExp(
   `^/(users/me(/permissions|/preferences)?|app-links|tenants/(branding|me/addons|me/features)|settings(/invoice|/pricing-tier-labels)?` +
-    `|tracked-categories|places/.*|invoices|invoices/${U}|orders/stock-availability` +
+    `|tracked-categories|places/.*|invoices|invoices/sold|invoices/${U}|orders/stock-availability` +
     `|products|products/${U}|products/barcode/.*|products/categories|product-categories(/labels)?|products/${U}/units|product-units.*|units` +
     `|customers|customers/tags|customers/${U}(/contacts|/prices|/price-layer)?|drafts(/.*)?)$`,
 );
@@ -110,12 +110,16 @@ const invoice = {
 const I = { limited: true, mayRecordPayments: false };
 const P = { limited: true, mayRecordPayments: true };
 const ALL = { limited: false, mayRecordPayments: false };
+const I_PRICES = { ...I, pricesOpen: true };
 const show = (ui: React.ReactElement, access = I) =>
   renderWithProviders(<StaffAccessValue value={access}>{ui}</StaffAccessValue>);
 const record = (path: string, access = I) => {
   mockPath = path;
   return show(<StaffAccessPages limited={access.limited}>full page</StaffAccessPages>, access);
 };
+const switchOn = () =>
+  Object.assign(mockAnswers["/users/me/permissions"] as object, { priceEditAllowed: true });
+const price = () => screen.getAllByLabelText("Unit price")[0];
 const settled = () => new Promise((r) => setTimeout(r, 100));
 const button = (name: string | RegExp) => screen.queryByRole("button", { name });
 
@@ -171,6 +175,15 @@ describe("lists: the existing page, without the closed parts", () => {
     expect(button(/note/i)).toBeNull();
     expect(screen.queryByRole("columnheader", { name: "Note" })).toBeNull();
     expect(document.body.textContent).not.toContain("Slow payer");
+  });
+  it.each([I, P])("invoices: what was sold, names and counts (W-3656), %j", async (access) => {
+    const sold = [{ name: "Acme Bolt", headline: "3 pcs" }];
+    mockAnswers["/invoices"] = { ...page, data: [invoice] };
+    mockAnswers["/invoices/sold"] = [{ id: ID, sold }];
+    show(<InvoicesPage />, access);
+    expect(await screen.findByRole("columnheader", { name: "What was sold" })).toBeInTheDocument();
+    expect(await screen.findAllByText("Acme Bolt")).toHaveLength(2); // the table and the phone card
+    expect(closedReads()).toEqual([]);
   });
   it("invoices: the Overdue tab asks for the overdue ones", async () => {
     mockSearch = new URLSearchParams("status=OVERDUE");
@@ -271,6 +284,83 @@ describe("records: a page of facts", () => {
     ).toBeInTheDocument();
     expect(button(/send|email/i)).toBeNull();
     expect(screen.queryByText(/add an email address/i)).toBeNull();
+  });
+  it.each([
+    ["the switch", I_PRICES, "SENT", {}, true],
+    ["the switch, paid", { ...P, pricesOpen: true }, "PAID", {}, true],
+    ["no switch", I, "SENT", {}, false],
+    ["an older server", I_PRICES, "SENT", { editAction: null }, false],
+    ["void", I_PRICES, "VOID", { editAction: null }, false],
+    ["written off", I_PRICES, "WRITTEN_OFF", { editAction: null }, false],
+    ["it follows its order", I_PRICES, "SENT", { editAction: "EDIT_ORDER" }, false],
+  ])("Edit on a finished invoice (W-3599): %s", async (_, access, status, change, edit) => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status, issuedEditOn: true, editAction: "EDIT", ...change }; // prettier-ignore
+    record(`/invoices/${ID}`, access);
+    await screen.findByText("Ring the bell");
+    expect(!!screen.queryByRole("link", { name: "Edit" })).toBe(edit);
+    const follows = "editAction" in change && change.editAction === "EDIT_ORDER";
+    expect(!!screen.queryByText(STAFF_ACCESS_COPY.followsOrder)).toBe(follows);
+    const asks = !edit && !follows && status === "SENT";
+    expect(!!screen.queryByText(STAFF_ACCESS_COPY.needChange)).toBe(asks);
+  });
+  const paid = (amount: number, status: string, more = {}) =>
+    ({ status, paidAmount: amount, balanceDue: 100 - amount, payments: [{ id: "p1", amount, status: "PAID", method: "CASH", ...more }] }); // prettier-ignore
+  const sale = {
+    orderId: "o1",
+    order: { orderNumber: "1042", status: "DELIVERED" },
+    items: [{ ...line, orderItemId: "oi-1", taxRate: 0, discount: 0 }],
+  };
+  const issued = { status: "SENT", issuedEditOn: true, editAction: "EDIT", editableByMe: false };
+  const others = { status: "DRAFT", editableByMe: false };
+  it.each<[string, object, object?]>([
+    ["sent", {}],
+    ["overdue", { isOverdue: true, dueDate: "2026-12-02" }],
+    ["part-paid", paid(40, "PARTIAL")],
+    ["paid", paid(100, "PAID")],
+    ["paid by a check that hasn't cleared", paid(100, "PAID", { method: "CHECK", status: "PENDING" })], // prettier-ignore
+    ["with a credit memo", { status: "PARTIAL", creditedLineIds: ["li-1"] }],
+    ["a counter sale", { ...sale, deliveredNow: true }],
+    ["of an order", sale],
+    ["another person's draft", others, { editableByMe: true }],
+  ])(
+    "the edit address (W-3599), %s: opens with the switch, not without",
+    async (_, state, on = {}) => {
+      const edit = (access: typeof I) => {
+        mockPath = `/invoices/${ID}/edit`;
+        return show(
+          <StaffAccessPages limited>
+            <EditInvoicePage />
+          </StaffAccessPages>,
+          access,
+        );
+      };
+      mockAnswers[`/invoices/${ID}`] = { ...invoice, ...issued, editAction: null, ...state };
+      const off = edit(I);
+      expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
+      expect(screen.queryByLabelText("Unit price")).toBeNull();
+      off.unmount();
+      mockAnswers[`/invoices/${ID}`] = { ...invoice, ...issued, ...state, ...on };
+      switchOn();
+      edit(I_PRICES);
+      await waitFor(() => expect(price()).toBeEnabled());
+      expect(screen.queryByText(STAFF_ACCESS_COPY.closedPage)).toBeNull();
+      await settled();
+      expect(closedReads()).toEqual([]);
+    },
+  );
+  it("the edit address of an invoice that follows its order: says so, and no way to the order (W-3599)", async () => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, ...issued, ...sale, editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED", orderId: "o1" } }; // prettier-ignore
+    switchOn();
+    mockPath = `/invoices/${ID}/edit`;
+    show(
+      <StaffAccessPages limited>
+        <EditInvoicePage />
+      </StaffAccessPages>,
+      I_PRICES,
+    );
+    expect(await screen.findByText(STAFF_ACCESS_COPY.followsOrder)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to invoice" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open order" })).toBeNull();
   });
   it("a draft that isn't his: no Edit, and who can change it", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "DRAFT", editableByMe: false };
@@ -428,11 +518,11 @@ describe("New invoice", () => {
   });
   /** Opens the page on the customer, adds one scanned product, saves, and gives back the body. */
   type Before = (view: ReturnType<typeof show>) => void | Promise<void>;
-  const sell = async (before: Before = () => {}, access = I) => {
+  const sell = async (before: Before = () => {}, access = I, pricePerUnit = "50.00") => {
     mockAnswers["/products/barcode/012345678905"] = {
       id: PROD,
       name: "Widget",
-      pricePerUnit: "50.00",
+      pricePerUnit,
     };
     window.history.replaceState({}, "", `/invoices/new?customerId=${CUST}`);
     const user = userEvent.setup();
@@ -743,6 +833,31 @@ describe("New invoice", () => {
       for (const key of ["discountAmount", "shippingFee", "orderDate", "deliveredOn"])
         expect(body).not.toHaveProperty(key);
   });
+  it.each([I_PRICES, { ...P, pricesOpen: true }])(
+    "the price switch: a price can be typed, also put back after it goes off; no charge, discount or reason, %j",
+    async (access) => {
+      switchOn();
+      const body = await sell((view) => {
+        expect(price()).not.toHaveAttribute("readonly");
+        fireEvent.change(price(), { target: { value: "10" } });
+        expect(screen.queryByText(/add a charge|discount|reason/i)).toBeNull();
+        again(view);
+        expect(price()).not.toHaveAttribute("readonly");
+      }, access);
+      expect(body.items).toEqual([expect.objectContaining({ productId: PROD, unitPrice: 10 })]);
+      expect(closedReads()).toEqual([]);
+    },
+  );
+  it.each([
+    [I, true, "No price yet, so this line is free. Ask your admin to set one."],
+    [I_PRICES, false, "This line is free."],
+  ])("a product at $0.00 is sold, %j, price fixed %s: %s", async (access, fixed, words) => {
+    const look = () => {
+      expect(screen.getByText(words)).toBeInTheDocument();
+      expect(price().hasAttribute("readonly")).toBe(fixed);
+    };
+    expect((await sell(look, access, "0.00")).items).toHaveLength(1);
+  });
   it("a customer whose terms are served: the term goes along (control)", async () => {
     mockAnswers[`/customers/${CUST}`] = { ...customer, defaultPaymentTerms: "Net 15" };
     expect(await sell()).toMatchObject({ paymentTermsLabel: "Net 15" });
@@ -844,6 +959,45 @@ describe("Edit", () => {
     expect(items[1]).toMatchObject({ productId: OTHER, qty: 1, unitPrice: 0 });
     expect(items[1]).not.toHaveProperty("taxRate");
   });
+  it("own draft: 50.00 to 10.00, saved, opened and saved again; a charge line opens with it", async () => {
+    const charge = { id: "li-2", productId: null, description: "Gift wrap", qty: 1, unitPrice: 5 };
+    const save = async (access: typeof I, unitPrice: string, label: string, value: string) => {
+      mockAnswers[`/invoices/${ID}`] = { ...own, items: [{ ...line, unitPrice }, charge] };
+      mockSend.mockClear();
+      const { unmount } = show(<EditInvoicePage />, access);
+      await screen.findAllByLabelText("Qty");
+      const open = screen.getAllByLabelText("Unit price").map((f) => !f.matches(":disabled"));
+      expect(button(/add a charge/i)).toBeNull();
+      fireEvent.change(screen.getAllByLabelText(label)[0], { target: { value } });
+      await userEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() => expect(mockSend).toHaveBeenCalled());
+      unmount();
+      return [...open, mockSend.mock.calls[0][2].items[0].unitPrice];
+    };
+    expect(await save(I, "50.00", "Qty", "3")).toEqual([false, false, 50]);
+    switchOn();
+    expect(await save(I_PRICES, "50.00", "Unit price", "10")).toEqual([true, true, 10]);
+    expect(await save(I_PRICES, "10.00", "Qty", "3")).toEqual([true, true, 10]);
+    expect(closedReads()).toEqual([]);
+  });
+  it("the switch (W-3599): an admin's fields but Change customer; an emptied note and a discount of 0 are sent", async () => {
+    const mine = { ...invoice, status: "DRAFT", editableByMe: true, orderId: null, order: null, discount: "5.00", shippingFee: "0", issueDate: "2026-12-20T00:00:00.000Z", items: [{ ...line, discount: "0", taxRate: "0" }] }; // prettier-ignore
+    mockAnswers[`/invoices/${ID}`] = mine;
+    switchOn();
+    show(<EditInvoicePage />, I_PRICES);
+    await screen.findByLabelText("Qty");
+    for (const field of ["Issue date", "Disc. $", "Tax %", "Invoice discount ($)"])
+      expect(screen.getByLabelText(field)).toBeEnabled();
+    expect(screen.queryByText(/change customer/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Invoice discount ($)"), { target: { value: "" } });
+    fireEvent.change(screen.getByDisplayValue("Ring the bell"), { target: { value: "" } });
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalled());
+    const body = mockSend.mock.calls[0][2];
+    expect(body).toMatchObject({ notes: "", discount: 0, issueDate: "2026-12-20" });
+    expect(body.items[0]).toMatchObject({ id: "li-1", unitPrice: Number(line.unitPrice) });
+    expect(closedReads()).toEqual([]);
+  });
   it("own draft: a quantity saves, no order is read, and a field the answer left out is not sent", async () => {
     mockAnswers[`/invoices/${ID}`] = own;
     const user = userEvent.setup();
@@ -865,5 +1019,97 @@ describe("Edit", () => {
       expect(body.items[0]).not.toHaveProperty(key);
     expect(mockAsked.filter((u) => u.startsWith("/orders/") && !OPEN.test(u))).toEqual([]);
     expect(closedReads()).toEqual([]);
+  });
+
+  /** W-3599: a finished invoice, one change, "What changes" with the answer as this person is served it. */
+  const review = async (stored: object, preview: object, access = I_PRICES) => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "PAID", issuedEditOn: true, editAction: "EDIT", ...stored }; // prettier-ignore
+    switchOn();
+    mockSend.mockResolvedValue({ data: { statusBefore: "PAID", totalBefore: 100, paid: 100, stockEffect: [], ...preview } }); // prettier-ignore
+    show(<EditInvoicePage />, access);
+    fireEvent.change((await screen.findAllByLabelText("Unit price"))[0], { target: { value: "30" } }); // prettier-ignore
+    await userEvent.click(screen.getByRole("button", { name: /review|save/i }));
+    return screen.findByTestId("issued-edit-review");
+  };
+  it("below what was paid: one sentence without a figure, a way on, no Save", async () => {
+    const step = await review({}, { route: "credit_note", wouldRefuse: null, totalAfter: 60 });
+    expect(step).toHaveTextContent(STAFF_ACCESS_COPY.belowPaid);
+    expect(step).not.toHaveTextContent(/\$|less than that/);
+    expect(within(step).getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
+    expect(within(step).queryByRole("button", { name: /save/i })).toBeNull();
+  });
+  const sold = {
+    orderId: "o1",
+    order: { orderNumber: "1042", status: "DELIVERED" },
+    items: [{ ...line, orderItemId: "oi-1", taxRate: 0, discount: 0 }],
+  };
+  const held = (more: object) => {
+    const answer = {
+      route: "through_order",
+      retryable: false,
+      totalAfter: null,
+      stock: [],
+      ...more,
+    };
+    return { route: "through_order", wouldRefuse: null, saleEdit: { shippedCuts: [], byAnswer: { KEPT: answer, CAME_BACK: answer } } }; // prettier-ignore
+  };
+  const OVERPAY = "ORDER_EDIT_WOULD_OVERPAY";
+  it.each([
+    ["an uncleared check", { wouldRefuse: OVERPAY, heldBy: "UNCONFIRMED" }, {}, "Mark the check cleared, then make this change.", "helpByAdmin"],
+    ["money on a till", { wouldRefuse: OVERPAY, heldBy: "PAYMENT_ON_RUN_OR_TILL" }, {}, "This money is on a till or a driver's run", "memoByAdmin"],
+    ["a walk-in", { wouldRefuse: OVERPAY, heldBy: "WALK_IN" }, { isWalkIn: true }, "void the payment", "helpByAdmin"],
+    ["credit on the whole invoice", { wouldRefuse: "ORDER_EDIT_BELOW_CREDIT", uncited: false }, {}, "This invoice can't go below what was already credited on it.", "helpByAdmin"],
+  ] as const)("a sale held by %s: why, and who can help", async (_n, answer, who, why, copy) => {
+    const step = await review({ ...sold, customer: { ...invoice.customer, ...who } }, held(answer));
+    expect(step).toHaveTextContent(why);
+    expect(step).toHaveTextContent(STAFF_ACCESS_COPY[copy]);
+    if (copy !== "memoByAdmin") expect(step).not.toHaveTextContent(/add a credit memo/i);
+  }); // prettier-ignore
+
+  /** 2 pieces at 50.00 to 3 with a typed reason, saved. */
+  const saveWithReason = async (more: object = {}) => {
+    const stored = { ...invoice, ...sold, issuedEditOn: true, editAction: "EDIT", discount: "0", shippingFee: "0" }; // prettier-ignore
+    stored.items = [{ ...stored.items[0], priceType: "MANUAL", originalPrice: 60 }] as never;
+    mockAnswers[`/invoices/${ID}`] = stored;
+    switchOn();
+    const check = (before: number, after: number, pieces: number, cuts: object[]) => {
+      const figures = { route: "in_place", wouldRefuse: null, statusAfter: "SENT", totalAfter: after, balanceAfter: after }; // prettier-ignore
+      const answer = {
+        ...figures,
+        retryable: false,
+        stock: [{ productId: PROD, pieces }],
+        ...more,
+      };
+      return { ...figures, statusBefore: "SENT", totalBefore: before, paid: 0, stockEffect: [], saleEdit: { shippedCuts: cuts, byAnswer: { KEPT: answer, CAME_BACK: answer } } }; // prettier-ignore
+    };
+    const at = "2026-12-02T00:00:00.000Z";
+    const saved = { ...stored, updatedAt: at, items: [{ ...stored.items[0], qty: 3, overrideReason: "Old stock" }] }; // prettier-ignore
+    mockSend.mockImplementation((method: string, _url: string, body: any) => {
+      if (method === "PATCH") return Promise.resolve({ data: saved });
+      const cut = { orderItemId: "oi-1", description: "Widget", delivered: 3, qtyBefore: 3, qtyAfter: 2 }; // prettier-ignore
+      return Promise.resolve({ data: body.items[0].qty === 3 ? check(100, 150, -1, []) : check(150, 100, 1, [cut]) }); // prettier-ignore
+    });
+    show(<EditInvoicePage />, I_PRICES);
+    fireEvent.change(await screen.findByLabelText("Qty"), { target: { value: "3" } });
+    await userEvent.click(screen.getByRole("button", { name: /reason/i }));
+    await userEvent.type(screen.getByLabelText(/reason/i), "Old stock");
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save changes" }));
+  };
+  const patches = () => mockSend.mock.calls.filter(([m]) => m === "PATCH").map((c) => c[2]);
+  it("Undo after a new quantity with a reason: sends the old quantity and takes the reason off", async () => {
+    await saveWithReason();
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findAllByText("Change undone.")).not.toHaveLength(0);
+    const [first, undo] = patches();
+    expect(first.items[0]).toMatchObject({ qty: 3, overrideReason: "Old stock" });
+    expect(undo.items[0]).toMatchObject({ qty: 2, unitPrice: 50, overrideReason: "" });
+    expect(undo.shippedLines).toEqual([{ orderItemId: "oi-1", answer: "CAME_BACK" }]);
+  });
+  it("credit moved with the save: no Undo is offered", async () => {
+    await saveWithReason({ creditMoved: true });
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    await settled();
+    expect(button("Undo")).toBeNull();
   });
 });

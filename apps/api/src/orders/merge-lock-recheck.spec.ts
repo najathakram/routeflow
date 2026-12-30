@@ -387,7 +387,7 @@ describe("W-3576: RouteFlow joins waiting orders by delivery day", () => {
     ["no day, Monday, Monday: the two Mondays", [n, m, m2], undefined, ["m", "m2"]],
     ["two different later days: nothing to join", [m, order("w", day("2027-01-06"))], "m", ["m"]],
     ["Monday comes back as itself beside two for now", [m, f, n], "m", ["m"]],
-    ["yesterday's leftover joins Friday's (guard)", [f, t], "f", ["f", "t"]],
+    ["yesterday's leftover stays its own order", [f, t], "f", ["f"]],
     ["no day joins Friday's (guard)", [f, n], "f", ["f", "n"]],
     ["two for Friday (guard)", [f, order("f2", day("2027-01-01"))], "f", ["f", "f2"]],
   ])("%s", async (_name, rows, focus, ids) => {
@@ -396,13 +396,28 @@ describe("W-3576: RouteFlow joins waiting orders by delivery day", () => {
 
   it.each([
     ["Chicago, Dec 31, 7 PM", "2027-01-01T01:00:00Z", "America/Chicago", [f, t], ["f"]],
-    ["Chicago, after midnight", "2027-01-01T06:00:00Z", "America/Chicago", [f, t], ["f", "t"]],
-    ["Sydney, Saturday, 1 AM", "2027-01-01T14:00:00Z", "Australia/Sydney", [f, t], ["f", "t"]],
-    ["no zone set counts in UTC", "2027-01-01T01:00:00Z", null, [f, t], ["f", "t"]],
-    ["Monday has come", "2027-01-04T05:00:00Z", "America/New_York", [f, m], ["f", "m"]],
+    ["Chicago, after midnight", "2027-01-01T06:00:00Z", "America/Chicago", [f, t], ["f"]],
+    ["Sydney, Saturday, 1 AM", "2027-01-01T14:00:00Z", "Australia/Sydney", [f, t], ["f"]],
+    ["no zone set counts in UTC", "2027-01-01T01:00:00Z", null, [f, t], ["f"]],
+    ["Monday has come", "2027-01-04T05:00:00Z", "America/New_York", [f, m], ["f"]],
     ["one minute before Monday", "2027-01-04T04:59:00Z", "America/New_York", [f, m], ["f"]],
+    [
+      "Chicago, Dec 31, 7 PM: no day is Thursday's",
+      "2027-01-01T01:00:00Z",
+      "America/Chicago",
+      [n, f, t],
+      ["n", "t"],
+    ],
+    [
+      "Sydney, Saturday, 1 AM: no day isn't Friday's",
+      "2027-01-01T14:00:00Z",
+      "Australia/Sydney",
+      [f, n],
+      ["f"],
+    ],
+    ["no zone set: no day is Friday's in UTC", "2027-01-01T01:00:00Z", null, [n, f, t], ["n", "f"]],
   ])("the business's own calendar: %s", async (_name, now, zone, rows, ids) => {
-    expect((await joined(rows, now, "f", zone)).ids).toEqual(ids);
+    expect((await joined(rows, now, rows[0].id, zone)).ids).toEqual(ids);
   });
 
   it("no order has a day: joined as today, and the settings aren't read (guard)", async () => {

@@ -8,14 +8,13 @@ import {
   PERMISSION_GROUPS,
   type OperatorPermissionGroup as Group,
   type OperatorPermissionsView,
-  type StaffAccess,
 } from "@routeflow/types";
 import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
 import { useOperatorPermissions, useSetOperatorPermissions } from "@/lib/api/operator-permissions";
 import { useFleetAccess } from "@/lib/api/addons";
 import { useTenantFeatures } from "@/lib/tenant-features";
 import { MiniSwitch } from "./MiniSwitch";
-import { STAFF_ACCESS_COPY } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, type GivenAccess } from "@/lib/staff-access";
 import { StaffAccessChoice } from "./StaffAccessChoice";
 
 const COPY = {
@@ -66,7 +65,7 @@ export function OperatorPermissionsDialog({
   const query = useOperatorPermissions(user.id);
   const save = useSetOperatorPermissions(user.id);
   const [changes, setChanges] = React.useState<Partial<Record<Group, boolean>>>({});
-  const [picked, setPicked] = React.useState<StaffAccess | null>(null); // W-3531: this admin's own choice
+  const [picked, setPicked] = React.useState<Partial<GivenAccess>>({}); // W-3531: this admin's own choice
   const [notice, setNotice] = React.useState<string | null>(null);
   const view = query.data;
   // The add-on read shares the dialog's pending pattern: wait (Loading…) so no click lands on a group about to vanish.
@@ -123,10 +122,14 @@ export function OperatorPermissionsDialog({
   if (editable.includes("COUNTER")) drawnRows.splice(drawnRows.indexOf("ORDERS") + 1, 0, "COUNTER");
   const changed = editable.filter((g) => changes[g] !== undefined && changes[g] !== held.has(g));
   const offered = !!view.access;
-  const access = picked ?? view.access ?? "EVERYTHING";
-  const accessChanged = access !== (view.access ?? "EVERYTHING");
+  const stored = { access: view.access ?? "EVERYTHING", mayChangePrices: view.mayChangePrices };
+  const given: GivenAccess = { ...stored, ...picked };
+  const { access, mayChangePrices } = given;
+  const accessChanged = access !== stored.access;
+  const pricesChanged = access !== "EVERYTHING" && mayChangePrices !== stored.mayChangePrices;
   const off = changed.filter((g) => !isOn(g)).map(label);
   const on = changed.filter(isOn).map(label);
+  if (pricesChanged) (mayChangePrices ? on : off).push(STAFF_ACCESS_COPY.prices.label);
 
   const toggle = (g: Group) => {
     setNotice(null);
@@ -141,9 +144,10 @@ export function OperatorPermissionsDialog({
   const submit = () => {
     setNotice(null);
     const drawn = [...editable, ...locked];
+    const sent = { ...(accessChanged && { access }), ...(pricesChanged && { mayChangePrices }) };
     const granted = [...editable.filter(isOn), ...locked];
     save.mutate(
-      { drawn, granted, expectedVersion: view.version, ...(accessChanged && { access }) },
+      { drawn, granted, expectedVersion: view.version, ...sent },
       {
         onSuccess: () => {
           void qc.invalidateQueries({ queryKey: ["users"] });
@@ -245,7 +249,7 @@ export function OperatorPermissionsDialog({
             <Button
               type="button"
               onClick={submit}
-              disabled={changed.length === 0 && !accessChanged}
+              disabled={changed.length === 0 && !accessChanged && !pricesChanged}
               loading={save.isPending}
             >
               Save
@@ -256,10 +260,10 @@ export function OperatorPermissionsDialog({
     >
       {offered && (
         <StaffAccessChoice
-          value={access}
-          onChange={(next) => {
+          value={given}
+          onChange={(change) => {
             setNotice(null);
-            setPicked(next);
+            setPicked((p) => ({ ...p, ...change }));
           }}
         />
       )}

@@ -156,6 +156,7 @@ describe("mail, customers and lists", () => {
     ["InvoicesController.findAll", { isOverdue: "true", page: "1" }, {}],
     ["InvoicesController.findAll", { dueWithinDays: "7", page: "1" }, {}],
     ["InvoicesController.findAll", { search: "mint pod", searchProducts: "true" }, {}], // W-3532
+    ["InvoiceSoldController.sold", { ids: "i1,i2", search: "mint" }, { page: "1" }], // W-3656
     ["CustomersController.findAll", { sortBy: "pricingTier", sortDir: "asc" }, {}],
     [
       "CustomersController.findAll",

@@ -1,5 +1,6 @@
 import { UserRole, type Prisma } from "@prisma/client";
 import type { StaffAccess } from "@routeflow/types";
+import type { StaffCapability } from "../permissions/staff-capabilities";
 
 /**
  * W-3531: two ready-made accesses for one employee, "Invoices only" and "Invoices and payments". Both start closed: the
@@ -32,6 +33,18 @@ export function withAccess(held: readonly string[], access: StaffAccess): string
   if (access === "EVERYTHING") return kept;
   return [...kept, access === "INVOICES_ONLY" ? INVOICES_ONLY : INVOICES_AND_PAYMENTS];
 }
+
+const PRICES: StaffCapability = "EDIT_LINE_PRICE";
+
+/** W-3599: the price switch on top of a ready-made access, stored in `User.grantedCapabilities`. */
+export const hasPrices = (row: { grantedCapabilities?: readonly string[] | null }): boolean =>
+  !!row.grantedCapabilities?.includes(PRICES);
+
+/** That column's values with the switch on or off, every other entry kept. */
+export const withPrices = (held: readonly string[], on: boolean): string[] => [
+  ...held.filter((v) => v !== PRICES),
+  ...(on ? [PRICES] : []),
+];
 
 /** An API literal (the shared package ships raw TypeScript, so a runtime import would crash `node dist/main.js`). */
 export const STAFF_ACCESSES = [
@@ -80,7 +93,9 @@ export const OPEN_HANDLERS: Readonly<Record<string, { payments?: true }>> = {
   // invoices
   "InvoicesController.findAll": {},
   "InvoicesController.findOne": {},
-  "InvoicesController.update": {}, // his own saved draft only (own-draft.ts)
+  "InvoiceSoldController.sold": {}, // W-3656: names and counts
+  "InvoicesController.update": {}, // his own saved draft (own-draft.ts); with the switch any invoice
+  "InvoicesController.editPreview": {}, // with the switch only
   "InvoicesController.getPdf": {},
   "InvoicesController.send": {},
   "InvoicesController.sendEmail": {},
