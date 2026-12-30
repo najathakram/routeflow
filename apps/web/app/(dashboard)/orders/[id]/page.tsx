@@ -39,7 +39,8 @@ import { ORDERS_INLINE_RETURNS_ADDON, SALES_AGENTS_ADDON, useOrderUiV2 } from "@
 import { OrderStatusBadge } from "@/components/OrderStatusBadge";
 import { HandOverStamp } from "@/components/HandOverStamp";
 import { PackingSlipButton } from "@/components/PackingSlipButton";
-import { HeaderInvoiceButton } from "./_components/HeaderInvoiceButton";
+import { canGenerateInvoice, HeaderInvoiceButton } from "./_components/HeaderInvoiceButton";
+import { liveInvoices } from "./_components/InvoicedEditNotice";
 import { seesHandOverStamp } from "@/lib/handover-stamp";
 import { useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useFulfilmentCaps, useStaffFulfilment } from "@/lib/fulfilment-caps";
@@ -1009,7 +1010,11 @@ export default function OrderDetailPage() {
 
   const generateInvoice = () =>
     createInvoiceFromOrder.mutate(order.id, {
-      onSuccess: (made) => invoiceNotice.announce(made),
+      // Beside only void invoices the server may find nothing delivered to bill, and hands a void one back.
+      onSuccess: (made: any) =>
+        [made].flat().every((i) => i?.status === "VOID")
+          ? toast({ title: "Nothing was billed: there is nothing left to bill on this order." })
+          : invoiceNotice.announce(made),
       onError: guardError(() => generateInvoice()),
     });
 
@@ -2027,13 +2032,12 @@ export default function OrderDetailPage() {
                 );
                 // W-3788: a VOID invoice bills nothing, so beside only void ones the order is unbilled.
                 const invoices: any[] = (order as any).invoices ?? [];
-                const unbilled = invoices.every((i) => i.status === "VOID");
+                const unbilled = !liveInvoices(invoices).length;
                 const unbilledNote = invoices.length
-                  ? "This order has no live invoice."
+                  ? "The invoice for this order was voided, so nothing is billed."
                   : "No invoice has been generated for this order.";
                 if (!hasRemaining && !unbilled) return null;
-                // Goods that are all refused leave nothing to bill: no button beside a void one.
-                const canGenerate = unbilled && (hasRemaining || !invoices.length);
+                const canGenerate = canGenerateInvoice(order as any);
                 // B1134: a customer may read the invoice list above, but not bill the order.
                 if (!access.invoiceActions) {
                   // A customer's list leaves drafts out: beside a void one they can't be told.

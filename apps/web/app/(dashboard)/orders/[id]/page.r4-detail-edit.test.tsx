@@ -260,7 +260,7 @@ describe("F07: Generate Invoice says the draft was not sent", () => {
     invoiceNumber: "INV-2026-0001",
     status: "VOID",
   };
-  const NO_LIVE = "This order has no live invoice.";
+  const NO_LIVE = "The invoice for this order was voided, so nothing is billed.";
 
   it("W-3788: beside only a void invoice the page says so and both Generate buttons bill it", async () => {
     await open({ status: "CONFIRMED", invoices: [voided] });
@@ -283,6 +283,27 @@ describe("F07: Generate Invoice says the draft was not sent", () => {
       expect(screen.queryByRole("button", { name: /Generate invoice/i })).toBeNull();
     },
   );
+
+  it("W-3788: beside a void invoice with nothing left to bill, neither Generate button shows", async () => {
+    const lineItems = baseOrder.lineItems.map((li) => ({ ...li, toBill: 0 }));
+    await open({ status: "CONFIRMED", invoices: [voided], lineItems });
+    expect(screen.getByText(NO_LIVE)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Generate invoice/i })).toBeNull();
+  });
+
+  // Only the server knows what a driver recorded once the invoice is void: the press answers instead.
+  it("W-3788: a press that bills nothing says so", async () => {
+    post.mockResolvedValue({ data: voided });
+    await open({ status: "CONFIRMED", invoices: [voided] });
+    fireEvent.click(generate());
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Nothing was billed: there is nothing left to bill on this order.",
+        }),
+      ),
+    );
+  });
 
   it("the header has no Generate invoice for a DRAFT order, once out of edit mode", async () => {
     wire({ status: "DRAFT" });
