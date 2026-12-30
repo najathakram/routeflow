@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { chunks } from "../common/id-chunks";
 import { reverseAverageCost } from "../inventory/costing";
 import type { LockedStock, StockMovementRow } from "../inventory/stock-movements";
 import { scaleLotShape } from "./pack-intro";
@@ -32,16 +33,36 @@ export interface PackIntroRow {
  * need only the Boxes answers go through `boxIntrosOf`. One query on `(entityType, entityId)`.
  */
 export async function packIntrosOf(tx: IntroTx, productId: string): Promise<PackIntroRow[]> {
-  const rows = (await tx.auditLog.findMany({
-    where: {
-      entityType: "Product",
-      entityId: productId,
-      action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
-    },
-    orderBy: { createdAt: "asc" },
-    select: { id: true, createdAt: true, meta: true },
-  })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
-  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
+  return (await packIntrosByProduct(tx, [productId])).get(productId) ?? [];
+}
+
+/** `packIntrosOf` for many products, in batches, by product id. A product without an answer has no entry. */
+export async function packIntrosByProduct(
+  tx: IntroTx,
+  productIds: string[],
+): Promise<Map<string, PackIntroRow[]>> {
+  const byProduct = new Map<string, PackIntroRow[]>();
+  for (const ids of chunks(productIds)) {
+    const rows = (await tx.auditLog.findMany({
+      where: {
+        entityType: "Product",
+        entityId: { in: ids },
+        action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+      },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, entityId: true, createdAt: true, meta: true },
+    })) as {
+      id: string;
+      entityId: string;
+      createdAt: Date;
+      meta: { reading?: unknown; to?: unknown } | null;
+    }[];
+    for (const r of rows) {
+      const row = { id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to };
+      byProduct.set(r.entityId, [...(byProduct.get(r.entityId) ?? []), row]);
+    }
+  }
+  return byProduct;
 }
 
 /** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */

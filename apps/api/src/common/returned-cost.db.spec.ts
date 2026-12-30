@@ -361,9 +361,16 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
           effectiveAt: new Date(`${from}T00:00:00Z`),
         },
       });
-    /** What setting "12 per box" writes: the pack on the product and the answer in the audit trail. */
+    /** What setting "12 per box" writes: the pack, for Boxes the cost of one piece, and the answer in the audit trail. */
     const answerPack = async (reading: "box" | "piece", to: number) => {
-      await db.product.update({ where: { id: productId }, data: { unitsPerBox: to } });
+      const { averageCost } = await db.product.findUniqueOrThrow({ where: { id: productId } });
+      await db.product.update({
+        where: { id: productId },
+        data: {
+          unitsPerBox: to,
+          averageCost: reading === "box" ? Number(averageCost) / to : averageCost,
+        },
+      });
       await db.auditLog.create({
         data: {
           tenantId,
@@ -602,12 +609,23 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     expect((await b.profit()).returned).toBe(6);
   }, 60_000);
 
-  it("boxed: an old unsplit box line gives back the share it was charged, 0.50", async () => {
+  it("boxed: an old unsplit box line gives back the share it was charged, 6.00 of 12.00 (wrong: 0.50)", async () => {
     const b = await business({ cost: 0.5, unitsPerBox: 12 });
     const s = await b.sale("2026-03-05", { qty: 2 });
     await b.withProducts(s.orderId, 12);
-    // the stock record holds one box of 12 pieces; the report charged the line 2 x 0.50
-    expect((await b.profit()).returned).toBe(0.5);
+    // the stock record holds one box of 12 pieces; the report charged the line 24 x 0.50
+    expect(await b.profit()).toMatchObject({ cogs: 6, returned: 6 });
+    expect(await b.margin()).toMatchObject({ cogs: 6, returned: 6 });
+  }, 60_000);
+
+  it("boxed: 10 unsplit boxes of 12 at 2.00 a piece cost 240.00 in both reports, 0.00 when all came back", async () => {
+    const b = await business({ cost: 2, unitsPerBox: 12 });
+    const s = await b.sale("2026-03-05", { qty: 10, unitPrice: 30, unitsPerBox: 12 });
+    expect(await b.profit()).toEqual(figures(300, 240, 0, 60));
+    expect(await b.margin()).toEqual(figures(300, 240, 0, 60));
+    await b.withProducts(s.orderId, 120);
+    expect(await b.profit()).toMatchObject({ cogs: 0, returned: 240 });
+    expect(await b.margin()).toMatchObject({ cogs: 0, returned: 240 });
   }, 60_000);
 
   it("a taxed sale: cost and profit read as without tax", async () => {

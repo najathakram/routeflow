@@ -15,6 +15,7 @@ import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { returnedCost } from "../common/returned-cost";
+import { packIntrosByProduct } from "../products/pack-intro-undo";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
 import { flagUnconfirmedOverReserved } from "../invoices/confirmed-basis";
 import { lockBillRows } from "../vendor-bills/bill-locks";
@@ -1232,7 +1233,7 @@ export class BookkeepingService implements OnModuleInit {
    * cash. COGS is estimated from the SAME accrual invoice set as revenue
    * (ACCRUAL_REVENUE_STATUSES, windowed on issueDate — one collection with
    * revenue, L-119) so both sides of gross profit share a basis. Each line
-   * is costed at qty × the product's point-in-time average cost at the
+   * is costed at its pieces × the product's point-in-time average cost at the
    * invoice's issueDate (invoice lines carry no cost of their own;
    * `StockMovement type:"SALE"` rows are a stock-ledger record, not a COGS source — see common/invoiced-sales.ts).
    * W-2565: goods back on the shelf on a credit memo or a refund come out of
@@ -1267,7 +1268,7 @@ export class BookkeepingService implements OnModuleInit {
 
     const revenue = netSales.net;
     const productIds = soldProductIds(cogsLines);
-    const [costIndex, costFacts] = await Promise.all([
+    const [costIndex, costFacts, intros] = await Promise.all([
       // effectiveAt is a real instant: as of the last moment of the tenant's last day
       fetchCostIndex(
         this.prisma.forTenant(),
@@ -1275,9 +1276,10 @@ export class BookkeepingService implements OnModuleInit {
         new Date(period.instants.lt.getTime() - 1),
       ),
       fetchProductCostFacts(this.prisma.forTenant(), productIds),
+      packIntrosByProduct(this.prisma.forTenant(), productIds),
     ]);
     const cogs = sumSignedMoney([
-      roundMoney(estimateCogs(cogsLines, costIndex, costFacts)),
+      roundMoney(estimateCogs(cogsLines, costIndex, costFacts, intros)),
       landedCostTrueUpAmount,
       -returned,
     ]);

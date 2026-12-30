@@ -94,23 +94,16 @@ describe("fetchInvoicedSaleLines", () => {
   it("flattens lines, Number()s Decimals, and carries the parent invoice's dates", async () => {
     const issueDate = new Date("2026-06-10");
     const paidAt = new Date("2026-06-20");
-    const db = stubDb({
-      invoices: [
-        {
-          issueDate,
-          paidAt,
-          items: [
-            {
-              productId: "p1",
-              qty: D(27),
-              subtotal: D(43.75),
-              product: { name: "Water", isTobacco: false },
-            },
-            { productId: null, qty: D(1), subtotal: D(9.99), product: null },
-          ],
-        },
-      ],
-    });
+    const items = [
+      {
+        productId: "p1",
+        qty: D(27),
+        subtotal: D(43.75),
+        product: { name: "Water", isTobacco: false },
+      },
+      { productId: null, qty: D(1), subtotal: D(9.99), product: null },
+    ];
+    const db = stubDb({ invoices: [{ issueDate, paidAt, items }] });
 
     const lines = await fetchInvoicedSaleLines(db, { ...win, dateBasis: "issueDate" });
 
@@ -119,6 +112,7 @@ describe("fetchInvoicedSaleLines", () => {
         productId: "p1",
         qty: 27,
         pieces: 27,
+        sold: items[0],
         subtotal: 43.75,
         productName: "Water",
         isTobacco: false,
@@ -129,6 +123,7 @@ describe("fetchInvoicedSaleLines", () => {
         productId: null,
         qty: 1,
         pieces: 1,
+        sold: items[1],
         subtotal: 9.99,
         productName: null,
         isTobacco: false,
@@ -603,28 +598,31 @@ describe("estimateCogs", () => {
     ["p1", { costingMethod: "FIFO", standardCost: null, averageCost: D(99) }],
   ]);
 
+  const none = new Map();
+  const sold = (qty: number) => ({ qty, createdAt: new Date("2026-06-01") });
+
   it("costs each line at its OWN issueDate (lines straddling a snapshot differ)", () => {
     const lines = [
-      { productId: "p1", qty: 5, issueDate: new Date("2026-06-05"), isTobacco: false },
-      { productId: "p1", qty: 3, issueDate: new Date("2026-06-15"), isTobacco: false },
+      { productId: "p1", sold: sold(5), issueDate: new Date("2026-06-05"), isTobacco: false },
+      { productId: "p1", sold: sold(3), issueDate: new Date("2026-06-15"), isTobacco: false },
     ];
-    expect(estimateCogs(lines, index, facts)).toBe(19); // 5×2 + 3×3
+    expect(estimateCogs(lines, index, facts, none)).toBe(19); // 5×2 + 3×3
   });
 
   it("ad-hoc lines (null productId) contribute nothing", () => {
     const lines = [
-      { productId: null, qty: 100, issueDate: new Date("2026-06-05"), isTobacco: false },
+      { productId: null, sold: sold(100), issueDate: new Date("2026-06-05"), isTobacco: false },
     ];
-    expect(estimateCogs(lines, index, facts)).toBe(0);
+    expect(estimateCogs(lines, index, facts, none)).toBe(0);
   });
 
   it("excludeTobacco skips tobacco lines", () => {
     const lines = [
-      { productId: "p1", qty: 5, issueDate: new Date("2026-06-05"), isTobacco: true },
-      { productId: "p1", qty: 1, issueDate: new Date("2026-06-05"), isTobacco: false },
+      { productId: "p1", sold: sold(5), issueDate: new Date("2026-06-05"), isTobacco: true },
+      { productId: "p1", sold: sold(1), issueDate: new Date("2026-06-05"), isTobacco: false },
     ];
-    expect(estimateCogs(lines, index, facts, { excludeTobacco: true })).toBe(2);
-    expect(estimateCogs(lines, index, facts)).toBe(12);
+    expect(estimateCogs(lines, index, facts, none, { excludeTobacco: true })).toBe(2);
+    expect(estimateCogs(lines, index, facts, none)).toBe(12);
   });
 });
 

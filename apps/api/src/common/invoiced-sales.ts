@@ -2,6 +2,7 @@ import { CostingMethod, CreditNoteStatus, InvoiceStatus, Prisma } from "@prisma/
 import { badDebtPreTax, roundMoney, toPieces } from "@routeflow/pricing";
 import { effectiveUnitCost, standardUnitCost } from "../inventory/effective-unit-cost";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
+import type { PackIntroRow } from "../products/pack-intro-undo";
 import { attributeCreditNote, attributeExternalRefund } from "../sales-facts/sales-facts.rules";
 import { startOfLocalDay, tenantPeriod, tenantTodayDay } from "./calendar-date";
 import {
@@ -12,6 +13,7 @@ import {
   splitTax,
   sumSplitTax,
 } from "./refund-net-terms";
+import { SOLD_UNITS_SELECT, type SoldUnits, salePieces } from "./sale-line-pieces";
 
 /**
  * Invoiced-sales sourcing for the analytics / forecasting / COGS readers.
@@ -34,8 +36,8 @@ import {
  * `analytics.service.ts getProductDemand` and `bookkeeping getSalesByItem`.
  *
  * Conventions (see @routeflow/pricing):
- * - units = `Number(item.qty)` AS-IS — the same denomination order-create
- *   decrements `Product.currentStock` by; never re-derive from boxes/pieces.
+ * - units = `Number(item.qty)` AS-IS, the line's own unit: BOXES on an unsplit
+ *   line of a boxed product. Cost and stock math read pieces (`salePieces`, `pieces`).
  * - revenue = `Number(item.subtotal)` — NEVER `qty × unitPrice` (re-introduces
  *   the boxed-line overcharge by unitsPerBox).
  * - Ad-hoc lines (`productId = null`) are excluded from per-product
@@ -155,6 +157,8 @@ export interface InvoicedSaleLine {
    * (forecasting) reads this, never `qty`.
    */
   pieces: number;
+  /** The stored line and its product's pack, for its cost (`soldLineCost`). */
+  sold: SoldUnits;
   /** `Number(item.subtotal)` — authoritative, never qty × unitPrice. */
   subtotal: number;
   productName: string | null;
@@ -190,12 +194,8 @@ export async function fetchInvoicedSaleLines(
       items: {
         select: {
           productId: true,
-          qty: true,
           subtotal: true,
-          boxes: true,
-          pieces: true,
-          unitsPerBox: true,
-          unitLabel: true,
+          ...SOLD_UNITS_SELECT,
           product: { select: { name: true, isTobacco: true, unitsPerBox: true } },
         },
       },
@@ -209,6 +209,7 @@ export async function fetchInvoicedSaleLines(
         productId: item.productId ?? null,
         qty: Number(item.qty),
         pieces: toPieces(item, item.qty, item.product?.unitsPerBox),
+        sold: item,
         subtotal: Number(item.subtotal),
         productName: item.product?.name ?? null,
         isTobacco: item.product?.isTobacco ?? false,
@@ -869,21 +870,41 @@ export function resolveUnitCost(
 }
 
 /**
- * Pure: Σ qty × unit cost over lines, each costed at its own issueDate.
- * Ad-hoc lines (productId = null) contribute $0. Caller wraps in roundMoney.
+ * W-1999: what one sold line cost. Costs are kept per piece, so its pieces of the sale day at that day's cost; with no cost
+ * from that day, today's pieces at today's cost. Both profit reports and `returnedCost` price a line here.
  */
-export function estimateCogs(
-  lines: Pick<InvoicedSaleLine, "productId" | "qty" | "issueDate" | "isTobacco">[],
+export function soldLineCost(
+  line: { productId: string; issueDate: Date; sold: SoldUnits },
   index: CostIndex,
   facts: Map<string, ProductCostFacts>,
+  intros: Map<string, PackIntroRow[]>,
+): number {
+  const { productId, issueDate, sold } = line;
+  const pieces = salePieces(sold, issueDate, intros.get(productId));
+  const dated = costAt(index, productId, issueDate) != null;
+  return (
+    (dated ? pieces.onSaleDay : pieces.today) *
+    resolveUnitCost(index, productId, issueDate, facts.get(productId))
+  );
+}
+
+/**
+ * Pure: Σ `soldLineCost` over lines, each costed at its own issueDate. `intros` are the products' pack answers
+ * (`packIntrosByProduct`). Ad-hoc lines (productId = null) contribute $0. Caller wraps in roundMoney.
+ */
+export function estimateCogs(
+  lines: Pick<InvoicedSaleLine, "productId" | "sold" | "issueDate" | "isTobacco">[],
+  index: CostIndex,
+  facts: Map<string, ProductCostFacts>,
+  intros: Map<string, PackIntroRow[]>,
   opts?: { excludeTobacco?: boolean },
 ): number {
   let total = 0;
   for (const line of lines) {
-    if (!line.productId) continue;
+    const { productId, issueDate, sold } = line;
+    if (!productId) continue;
     if (opts?.excludeTobacco && line.isTobacco) continue;
-    total +=
-      line.qty * resolveUnitCost(index, line.productId, line.issueDate, facts.get(line.productId));
+    total += soldLineCost({ productId, issueDate, sold }, index, facts, intros);
   }
   return total;
 }

@@ -19,8 +19,16 @@ import { POST_DELIVERY_ORDER_STATUSES } from "./terminal-order-statuses";
  * guard that no write verb can enter either report.
  */
 const API_DIR = path.resolve(__dirname, "../..");
-const SCRIPTS = ["report-w2168-remainder-invoices", "report-w2158-advance-pairs"];
-const CORES = ["invoices/remainder-overbill-report.ts", "customers/advance-pairs-report.ts"];
+const SCRIPTS = [
+  "report-w2168-remainder-invoices",
+  "report-w2158-advance-pairs",
+  "report-w1999-lines-before-pack",
+];
+const CORES = [
+  "invoices/remainder-overbill-report.ts",
+  "customers/advance-pairs-report.ts",
+  "common/lines-before-pack-report.ts",
+];
 
 describe("allocateExtra: the extra falls on the newest invoices first", () => {
   const mirror = { invoiceId: "mirror", qty: 6, subtotal: 60 };
