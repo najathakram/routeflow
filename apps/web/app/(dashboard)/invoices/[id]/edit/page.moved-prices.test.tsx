@@ -301,7 +301,7 @@ it("Undo with nothing to offer after it keeps the cursor on a sentence", async (
   expect(screen.getByText("The earlier price is back.")).toHaveFocus();
 });
 
-it("200 lines: one press, one save", async () => {
+it("200 lines: one press updates them all", async () => {
   const many = Array.from({ length: 200 }, (_, i) => cola(20, { id: `li-${i}` }));
   const { user } = await open(
     many,

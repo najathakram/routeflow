@@ -10,7 +10,8 @@ import { mirrorState } from "../edit/_components/mirror-edit";
 /** W-3621: a draft that changed customer and still has earlier prices, with the way to the page that changes them. */
 export function MovedPricesNote(o: { invoice: Invoice; onAdjust: () => void }) {
   const { invoice } = o;
-  const mayPrice = usePriceEditAllowed() && !useStaffAccess().limited;
+  const priceEditAllowed = usePriceEditAllowed();
+  const { limited } = useStaffAccess();
   const { mirror, lines } = mirrorState(invoice);
   const offered = (invoice.movedPrices ?? []).flatMap((m) => {
     const line = invoice.items?.find((it) => it.id === m.id);
@@ -18,7 +19,14 @@ export function MovedPricesNote(o: { invoice: Invoice; onAdjust: () => void }) {
     const price = line && offerOf(m, now, m.was ?? now);
     return price === undefined ? [] : [{ name: line!.description, price }];
   });
-  if (invoice.status !== "DRAFT" || !mayPrice || (mirror && !lines) || !offered.length) return null;
+  if (
+    invoice.status !== "DRAFT" ||
+    !priceEditAllowed ||
+    limited ||
+    (mirror && !lines) ||
+    !offered.length
+  )
+    return null;
 
   const who = invoice.customer?.businessName ?? "this customer";
   // Edit can't open a draft of its own with a line sold by the Case: the prices are named here instead
