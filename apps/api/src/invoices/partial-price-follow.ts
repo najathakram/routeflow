@@ -154,6 +154,7 @@ export async function planPartialPriceFollow(
           unitsPerBox: true,
           promoFreeUnits: true, // the staleness rule compares it (BUY_N_GET_M lines)
           categoryTaxAmount: true,
+          taxRate: true, // W-3748: a charge added by hand has its own
           systemKind: true,
           lineDiscount: true, // W-3647
         },
@@ -249,12 +250,13 @@ export async function planPartialPriceFollow(
           },
         }));
         // The draft's money after the follow, by the ONE totals formula (sumInvoiceTotals, B1043): stale lines at
-        // their fresh figures, the rest as stored; the NSF fee line is untaxed (rate 0).
+        // their fresh figures, the rest as stored; the NSF fee line is untaxed (rate 0)
+        // and a line that no order line stands behind keeps the rate it was billed at (W-3748).
         const priced = rows.map((it: any) => {
           const f = fresh.get(it.id);
           return {
             subtotal: f ? f.subtotal : it.subtotal,
-            taxRate: !f && isNsfLine(it) ? 0 : rate,
+            taxRate: isNsfLine(it) ? 0 : it.orderItemId ? rate : Number(it.taxRate ?? 0),
             categoryTaxAmount: f ? f.categoryTaxAmount : it.categoryTaxAmount,
           };
         });

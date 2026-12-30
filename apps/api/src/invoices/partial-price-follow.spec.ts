@@ -195,6 +195,32 @@ describe("SA-760 Q-760-1: a DRAFT partial follows order price edits (price only)
     expect(Number(inv.total)).toBe(194.85);
   });
 
+  it.each([
+    [0, 14.85], // red before: 18.98, the order's rate on the untaxed charge
+    [0.0825, 18.98],
+  ])("W-3748: a 50.00 charge added by hand keeps its own tax rate (%s)", async (taxRate, tax) => {
+    await partialA(72);
+    db.honorItemSelect = true; // the rate must be read too
+    db.invoiceItems.push({
+      invoiceId: db.invoices[0].id,
+      id: "charge",
+      orderItemId: null,
+      productId: null,
+      description: "Pallet",
+      qty: 1,
+      unitPrice: 50,
+      subtotal: 50,
+      taxRate,
+    });
+    repriceA(); // the 72 are 180.00 now
+    Object.assign(db.orders.get("ord-1")!, { tax: 29.7, total: 389.7 }); // 8.25%
+
+    await service.followPartialPrices("ord-1");
+
+    const inv = db.invoicesOf("ord-1")[0];
+    expect([Number(inv.subtotal), Number(inv.taxAmount)]).toEqual([230, tax]);
+  });
+
   describe("a BOGO partial is not stale just because the select forgot promoFreeUnits", () => {
     // 10 boxes with 2 free (BUY_N_GET_M): paid 8 boxes = 225.60; line B is an unrelated plain line.
     const seedBogo = () => {

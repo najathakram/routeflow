@@ -28,7 +28,7 @@ import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
 import { assertInvoiceFirstSaleDoor, plainSaleOptions } from "./invoice-first-sale-gate";
 import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
-import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
+import { EditDryRun } from "./edit-dry-run"; // B1659 C1b
 import { fulfilCaller } from "./fulfil-path-resolver";
 import { posModeDeniedGroups } from "./counter-sale/till-permission.guard";
 import { ChangeRequestsService } from "./change-requests.service";
