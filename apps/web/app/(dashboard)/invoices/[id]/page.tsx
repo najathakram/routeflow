@@ -136,7 +136,7 @@ import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayR
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
 import { unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
-import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
+import { InvoiceTotalsSummary, StaffAccountRows } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
@@ -1300,6 +1300,14 @@ export default function InvoiceDetailPage() {
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
   const reloadNotice = <FailedReloadNotice query={query} />;
 
+  const accountRows = (
+    <StaffAccountRows
+      rows={invoice.accountBlock}
+      isDraft={status === "DRAFT"}
+      customerId={invoice.customerId}
+    />
+  );
+
   return (
     <div className="space-y-4 p-6">
       {reloadNotice}
@@ -1824,6 +1832,11 @@ export default function InvoiceDetailPage() {
               </div>
             </div>
 
+            {/* W-3739: the business may print the open balance top right or bottom left instead. */}
+            {invoice.accountPlace === "top" && (
+              <div className="mb-3 ml-auto max-w-72 text-sm">{accountRows}</div>
+            )}
+
             {/* Line items table — Ledger surface header */}
             <div className="-mx-4 overflow-x-auto sm:-mx-8">
               <table className="w-full text-sm">
@@ -1974,7 +1987,10 @@ export default function InvoiceDetailPage() {
             <CategorySummary invoice={invoice} />
 
             {/* Totals footer */}
-            <div className="mt-4 flex justify-end">
+            <div className="mt-4 flex flex-wrap items-end justify-end gap-4">
+              {invoice.accountPlace === "bottom" && (
+                <div className="mr-auto w-72 text-sm">{accountRows}</div>
+              )}
               <InvoiceTotalsSummary
                 subtotal={Number(invoice.subtotal)}
                 discount={discount}
@@ -1987,7 +2003,7 @@ export default function InvoiceDetailPage() {
                 balanceDue={balanceDue}
                 isDraft={status === "DRAFT"}
                 itemCount={formatInvoiceLineCounts(invoice.items ?? [])}
-                accountBlock={invoice.accountBlock}
+                accountBlock={(invoice.accountPlace ?? "due") === "due" ? invoice.accountBlock : []}
                 customerId={invoice.customerId}
               />
             </div>
