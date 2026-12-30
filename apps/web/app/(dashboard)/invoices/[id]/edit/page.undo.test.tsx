@@ -491,6 +491,16 @@ describe("W-2604 Undo after saving a sent sale", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("W-3599: no Undo when the save says credit moved on the sale's other invoice, though the check saw none", async () => {
+    checks(preview(44, 66, -2));
+    saves({ ...saved([{ ...line, qty: 6 }]), creditMoved: true });
+    undoCheck(preview(66, 44, 2, [cut(6, 4)]));
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    await noUndo();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   /** A save that turns $3 of the money paid on this invoice into credit. */
   const saveMakingCredit = async () => {
     checks(preview(44, 22, 2, [], { creditCreated: 3 }));

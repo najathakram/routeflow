@@ -1,3 +1,4 @@
+import { accessMayEdit } from "../issued-edit-permission";
 import { ConflictException, ForbiddenException } from "@nestjs/common"; // discount-source: exempt (reads no money; the draft is restated by reconcileOrderDraftInvoice)
 import { InvoiceStatus, OrderStatus, RouteRunStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
@@ -68,6 +69,7 @@ async function assertMayEditBoth(
 ): Promise<void> {
   if (isAdminInTenant(actor, tenantId)) return;
   if (actor?.role === UserRole.OPERATOR) {
+    if (await accessMayEdit(prisma, actor, tenantId)) return; // W-3599
     const { sub, role } = actor;
     const denied = await operatorDeniedGroups(prisma as PrismaService, { sub, role, tenantId });
     if (!denied.includes("ORDERS") && !denied.includes("FINANCE")) return;

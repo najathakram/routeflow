@@ -10,6 +10,7 @@ import {
 } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { reviewRefusal } from "@/lib/invoice-edit-refusal-copy";
 import { formatMoney } from "@/lib/format";
 import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
@@ -100,6 +101,7 @@ export function IssuedEditReview({
   onSave,
   onBack,
   creditMemo,
+  walkIn = creditMemo?.customer.isWalkIn,
   onRerunPreview,
   initialReason = "",
   onReason,
@@ -139,6 +141,8 @@ export function IssuedEditReview({
     /** What was paid by an applied credit note or advance (not cash); a memo is made only for cash paid beyond the total. */
     nonCashPaid?: number;
   };
+  /** A walk-in can't hold credit, so no memo is named; said here for a person who gets no `creditMemo`. */
+  walkIn?: boolean;
   /** W-1884: re-run the edit preview on the same body; called when the server refuses a memo as more than is left to credit. */
   onRerunPreview?: () => unknown;
   /** W-2583: the page holds the typed reason, so a second review still has it. */
@@ -222,7 +226,7 @@ export function IssuedEditReview({
   const refusedReason = serverPreview.wouldRefuse ?? null;
   const about = {
     paid: serverPreview.paid,
-    walkIn: creditMemo?.customer.isWalkIn,
+    walkIn,
     creditedBefore: serverPreview.creditedBefore,
     cuts,
   };
@@ -265,6 +269,7 @@ export function IssuedEditReview({
   };
   // All of it is applied credit or an advance: nobody paid.
   const nonCash = creditMemo?.nonCashPaid ?? 0;
+  const { limited } = useStaffAccess(); // W-3599: a credit memo is the admin's
   const paidLabel = preview.paid > 0 && nonCash >= preview.paid ? "Credit used" : "Paid";
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
@@ -290,6 +295,10 @@ export function IssuedEditReview({
           </Button>
         </div>
       )}
+      {preview.route === "credit_note" && limited && (
+        // `excess` is not in this person's answer (open-answers.ts), so no figure and no cause is claimed.
+        <p className="text-sm text-navy">{STAFF_ACCESS_COPY.belowPaid}</p>
+      )}
       {preview.route === "credit_note" && preview.excess > 0 && (
         <p className="text-sm text-navy" data-testid="credit-memo-sums">
           {sumsSentence(preview, creditMemo?.nonCashPaid ?? 0)}
@@ -314,7 +323,7 @@ export function IssuedEditReview({
           )}
         </>
       )}
-      {preview.route === "credit_note" && preview.excess <= 0 && (
+      {preview.route === "credit_note" && (limited || preview.excess <= 0) && (
         <Link className={DOOR_LINK} href={`/invoices/${body.id}`}>
           Open the invoice
         </Link>

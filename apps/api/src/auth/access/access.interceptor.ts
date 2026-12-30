@@ -11,7 +11,7 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { isRow, shape } from "../../common/staff-only-fields";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { JwtPayload } from "../jwt-payload.interface";
-import { accessOf, OPEN_HANDLERS, type AccessLimit } from "./invoices-only";
+import { accessOf, hasPrices, OPEN_HANDLERS, type AccessLimit } from "./invoices-only";
 import { fieldNotIncluded, plainError } from "./open-answers";
 import { listedQuery, OPEN_RULES } from "./open-rules";
 import { ownSavedDraft } from "./own-draft";
@@ -37,8 +37,9 @@ export class AccessInterceptor implements NestInterceptor {
     const open = OPEN_HANDLERS[key];
     const rule = OPEN_RULES[key];
     if (open && !open.payments && !rule) return next.handle();
-    const access = await this.limitOf(user);
-    if (!access) return next.handle();
+    const limit = await this.limitOf(user);
+    if (!limit) return next.handle();
+    const { access, mayEdit } = limit;
     if (!open || (open.payments && access !== "INVOICES_AND_PAYMENTS")) throw notIncluded();
     if (!rule) return next.handle();
 
@@ -46,30 +47,37 @@ export class AccessInterceptor implements NestInterceptor {
     const { prisma } = this;
     const params = req.params ?? {};
     const draft = rule.ownDraft ? await ownSavedDraft(prisma, user, params.id) : null;
-    const asked = { prisma, user, params, draft };
+    const asked = { prisma, user, params, draft, mayEdit };
     // Express builds `query` anew on each read, so it is replaced, not changed
     if (rule.query)
       Object.defineProperty(req, "query", { value: listedQuery(req.query, rule.query) });
     if (rule.body && !(await rule.body(req.body, asked))) throw fieldNotIncluded();
-    const who = { sub: user.sub, access, editable: !!draft };
+    const who = { sub: user.sub, access, editable: !!draft, mayEdit };
     const { answer } = rule;
     return next.handle().pipe(
       map((out) => (answer ? shape(out, (row) => answer(row, who)) : out)),
       catchError((err) =>
-        throwError(() => plainError(err, key.endsWith(".update") ? "edit" : "order", access)),
+        throwError(() => {
+          const edits = /\.(update|editPreview)$/.test(key);
+          return plainError(err, edits ? "edit" : "order", access, edits && mayEdit && !draft);
+        }),
       ),
     );
   }
 
   /** Base client with an explicit tenant, deleted rows included: someone removed keeps the limit; no row is a refusal. */
-  private async limitOf({ sub, tenantId }: JwtPayload): Promise<AccessLimit | null> {
+  private async limitOf({
+    sub,
+    tenantId,
+  }: JwtPayload): Promise<{ access: AccessLimit; mayEdit: boolean } | null> {
     if (!sub || !tenantId) throw notIncluded();
     const row = await this.prisma.user.findFirst({
       where: { id: sub, tenantId },
-      select: { deniedCapabilities: true },
+      select: { deniedCapabilities: true, grantedCapabilities: true },
     });
     if (!row) throw notIncluded();
-    return accessOf(row);
+    const access = accessOf(row);
+    return access && { access, mayEdit: hasPrices(row) };
   }
 }
 
