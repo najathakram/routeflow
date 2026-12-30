@@ -536,25 +536,57 @@ describeDb(
     describe("W-3747 round 2: the credit on the screen is the credit saved", () => {
       type Row = Record<string, unknown>;
       /** One X line as sold, on the order and on its invoice; Y stays 50.00. `rate` is the tax rate of the sale. */
-      async function sold(tag: string, line: Row, o: { rate?: number; invoiceLine?: Row } = {}) {
+      async function sold(
+        tag: string,
+        line: Row,
+        o: { rate?: number; off?: number; invoiceLine?: Row } = {},
+      ) {
         const f = await delivered(tag);
         const subtotal = Number(line.subtotal ?? 500) + 50;
         const tax = Math.round(subtotal * (o.rate ?? 0) * 100) / 100;
-        const total = subtotal + tax;
+        const levy = Number(line.categoryTaxAmount ?? 0);
+        const total = subtotal + tax + levy - (o.off ?? 0);
         const qty = line.qty ? { deliveredQty: line.qty } : {};
         await raw.orderItem.update({ where: { id: f.lineX }, data: { ...line, ...qty } as any });
-        await raw.order.update({ where: { id: f.orderId }, data: { subtotal, tax, total } });
+        await raw.order.update({
+          where: { id: f.orderId },
+          data: { subtotal, tax: tax + levy, discountAmount: o.off ?? 0, total },
+        });
         await raw.invoiceItem.updateMany({
           where: { orderItemId: f.lineX },
           data: { ...line, ...o.invoiceLine } as any,
         });
         await raw.invoiceItem.updateMany({
           where: { invoiceId: f.invoiceId },
-          data: { taxRate: o.rate ?? 0 },
+          data: { taxRate: o.invoiceLine?.taxRate ?? o.rate ?? 0 } as any,
         });
-        const sums = { subtotal, taxAmount: tax, total };
+        const sums = { subtotal, taxAmount: tax + levy, discount: o.off ?? 0, total };
         await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
         return f;
+      }
+      /** 5 of X came back and were refunded before the order was invoiced: the credit memo names no invoice. */
+      async function earlier(f: F, tag: string, amount: number) {
+        const own = { tenantId, customerId: f.customerId };
+        const note = await raw.creditNote.create({
+          data: {
+            ...own,
+            creditNoteNumber: `CN-R2-${run}-${tag}`,
+            amount,
+            status: "ISSUED",
+          } as any,
+        });
+        const item = { tenantId, productId: f.x, qty: 5, sourceOrderItemId: f.lineX };
+        const returned = {
+          ...own,
+          orderId: f.orderId,
+          returnNumber: `R2-${run}-${tag}`,
+          status: "REFUNDED",
+          kind: "STANDARD",
+          reason: "EXCESS_ORDER",
+          creditNoteId: note.id,
+          items: { create: [item] },
+        };
+        await raw.return.create({ data: returned as any });
       }
       /** The screen's credit, then the save: the two are one figure, and a second plain save moves nothing. */
       async function screenAndSave(f: F, back: Row, o: { typed?: number; items?: Row[] } = {}) {
@@ -653,6 +685,10 @@ describeDb(
         },
         120_000,
       );
+      it("4: an old invoice with its tax on the total alone, 45.00 typed: that tax follows the goods", async () => {
+        const f = await sold("r2-on-total", {}, { rate: 0.1, invoiceLine: { taxRate: 0 } });
+        expect((await screenAndSave(f, two, { typed: 45 })).credit).toBe(99);
+      }, 120_000);
       it.each([
         ["a return refunded before the invoice", 45, 0, 250, 200],
         ["the same, with tax", 45, 0.1, 275, 220],
@@ -661,28 +697,7 @@ describeDb(
         "5: %s: the other 5 are credited what is left",
         async (_t, typed, rate, given, left) => {
           const f = await sold(`r2-left-${typed}-${rate}`, {}, { rate });
-          const note = await raw.creditNote.create({
-            data: {
-              tenantId,
-              customerId: f.customerId,
-              creditNoteNumber: `CN-R2-${run}-${typed}-${rate}`,
-              amount: given,
-              status: "ISSUED",
-            } as any,
-          });
-          const item = { tenantId, productId: f.x, qty: 5, sourceOrderItemId: f.lineX };
-          const returned = {
-            tenantId,
-            customerId: f.customerId,
-            orderId: f.orderId,
-            returnNumber: `R2-${run}-${typed}-${rate}`,
-            status: "REFUNDED",
-            kind: "STANDARD",
-            reason: "EXCESS_ORDER",
-            creditNoteId: note.id,
-            items: { create: [item] },
-          };
-          await raw.return.create({ data: returned as any });
+          await earlier(f, `${typed}-${rate}`, given);
           const got = await screenAndSave(f, { boxes: 0, pieces: 5 }, { typed });
           expect(got.credit).toBe(given + left);
           expect(got.order).toBe(typed * 10 + 50); // the business charges no tax today
@@ -704,6 +719,115 @@ describeDb(
           const f = await delivered(`r2-own-${own}`);
           const back = { ...two, creditUnitPrice: own, overrideReason: "agreed" };
           expect((await screenAndSave(f, back, { typed })).credit).toBe(credit);
+        },
+        120_000,
+      );
+      it("7: all 10 back at a typed 48.00 give back no more than the goods now cost", async () => {
+        const f = await delivered("r2-own-all");
+        const back = { boxes: 0, pieces: 10, creditUnitPrice: 48, overrideReason: "agreed" };
+        const got = await screenAndSave(f, back, { typed: 45 });
+        expect(got).toMatchObject({ credit: 450, order: 500, owes: 50 });
+      }, 120_000);
+      it("7: 5 came back before the invoice, a typed 48.00 credits only what is left", async () => {
+        const f = await sold("r2-own-left", {});
+        const back = { boxes: 0, pieces: 5, creditUnitPrice: 48, overrideReason: "agreed" };
+        await earlier(f, "own", 250);
+        const got = await screenAndSave(f, back, { typed: 45 });
+        expect(got).toMatchObject({ credit: 450, order: 500 });
+      }, 120_000);
+      // Read on master's code first: a return saved without a new price leaves exactly what it left there.
+      const levy = {
+        categoryTaxType: "PERCENT_OF_SALE",
+        categoryTaxRate: 10,
+        categoryTaxAmount: 50,
+      };
+      it.each([
+        [
+          "part",
+          {},
+          {},
+          [3],
+          "credit 150 order 550 owes 400 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 0 0",
+        ],
+        [
+          "full",
+          {},
+          {},
+          [10],
+          "credit 500 order 550 owes 50 shelf 1010 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 10 500 0 0",
+        ],
+        [
+          "two returns",
+          {},
+          {},
+          [3, 4],
+          "credit 350 order 550 owes 200 shelf 1007 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 0 0 | 4 200 0 0",
+        ],
+        [
+          "free units",
+          { qty: 12, promoFreeUnits: 2, subtotal: 500 },
+          {},
+          [3],
+          "credit 125 order 550 owes 425 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 12 50 500 0 | 3 125 0 0",
+        ],
+        [
+          "tax",
+          {},
+          { rate: 0.0825 },
+          [3],
+          "credit 162.38 order 550 owes 387.62 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 12.38 0",
+        ],
+        [
+          "category tax",
+          levy,
+          {},
+          [3],
+          "credit 165 order 600 owes 435 shelf 1003 | invoice 550 50 0 600 PARTIAL | line 10 50 500 50 | 3 150 0 15",
+        ],
+        [
+          "discount",
+          {},
+          { off: 55 },
+          [3],
+          "credit 135 order 495 owes 360 shelf 1003 | invoice 550 0 55 495 PARTIAL | line 10 50 500 0 | 3 135 0 0",
+        ],
+        [
+          "tax on the total alone",
+          {},
+          { rate: 0.1, invoiceLine: { taxRate: 0 } },
+          [3],
+          "credit 165 order 550 owes 385 shelf 1003 | invoice 550 0 0 550 PARTIAL | line 10 50 500 0 | 3 150 15 0",
+        ],
+      ] as Array<
+        [string, Row, { rate?: number; off?: number; invoiceLine?: Row }, number[], string]
+      >)(
+        "no new price, %s: credit, stock and invoice as on master",
+        async (tag, line, o, returns, right) => {
+          const f = await sold(`r2-same-${tag.replace(/ /g, "-")}`, line, o);
+          for (const pieces of returns) {
+            const items = [{ productId: f.x, boxes: 0, pieces }];
+            const returnKey = `r2-${pieces}-${f.orderId}`;
+            await save(f, { items: [], inlineReturn: { items, returnKey } });
+          }
+          const inv = await raw.invoice.findUniqueOrThrow({
+            where: { id: f.invoiceId },
+            include: { items: { where: { orderItemId: f.lineX } } },
+          });
+          const rows = await raw.returnItem.findMany({
+            where: { return: { orderId: f.orderId } },
+            orderBy: { return: { createdAt: "asc" } },
+          });
+          const n = (o: any, keys: string[]) => keys.map((k) => Number(o[k])).join(" ");
+          const back = rows.map((r: any) => n(r, ["qty", "subtotal", "taxAmount", "categoryTax"]));
+          const { credit, owes, shelf, order } = await figures(f);
+          expect(
+            [
+              `credit ${credit} order ${order} owes ${owes} shelf ${shelf}`,
+              `invoice ${n(inv, ["subtotal", "taxAmount", "discount", "total"])} ${inv.status}`,
+              `line ${n(inv.items[0], ["qty", "unitPrice", "subtotal", "categoryTaxAmount"])}`,
+              ...back,
+            ].join(" | "),
+          ).toBe(right);
         },
         120_000,
       );

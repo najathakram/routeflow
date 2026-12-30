@@ -961,7 +961,28 @@ export class InlineReturnsQuoteService {
         if (result.overCap && chunk.line?.before) {
           const was = priceMatchedChunk(chunk.line.before, chunk.pieces, customer.isTaxExempt);
           const old = applyCreditOverride(was, override, basis);
-          if (!old.overCap || old.defaultUnitPrice > result.defaultUnitPrice) result = old;
+          if (old.overCap) {
+            if (old.defaultUnitPrice > result.defaultUnitPrice) result = old;
+          } else {
+            // never more in all than the line is still worth at its new price
+            const pieces = Math.max(
+              chunk.pieces,
+              chunk.line.piecesQty - (chunk.line.priorPieces ?? 0),
+            );
+            const left = priceMatchedChunk(chunk.line, pieces, customer.isTaxExempt);
+            const least = (k: "subtotal" | "taxAmount" | "categoryTax") => ({
+              [k]: Math.min(old.chunk[k], left[k]),
+            });
+            result = {
+              ...old,
+              chunk: {
+                ...old.chunk,
+                ...least("subtotal"),
+                ...least("taxAmount"),
+                ...least("categoryTax"),
+              },
+            };
+          }
         }
         if (result.overCap) {
           throw new BadRequestException({
@@ -1350,7 +1371,7 @@ export class InlineReturnsQuoteService {
             invoiceSubtotal: Number(stored.subtotal),
             invoiceTaxAmount: Number(stored.taxAmount),
             invoice: was.view,
-            invoiceTaken: undefined, // its own earlier credits bound it
+            invoiceTaken: undefined, // the line's own worth at the new price bounds it
           };
         }
       }

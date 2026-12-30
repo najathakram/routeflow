@@ -294,7 +294,9 @@ export async function preflightInlineReturn(
 ): Promise<void> {
   if (!p) return;
   p.before = order.lineItems;
-  const editedPrices = items.flatMap(({ id, unitPrice }) =>
+  // the save drops a price a driver sends
+  const typed = user?.role === "DRIVER" ? [] : items;
+  const editedPrices = typed.flatMap(({ id, unitPrice }) =>
     id && unitPrice != null ? [{ orderItemId: id, unitPrice }] : [],
   );
   p.preflightTotal = await p.svc.preflightCapture(

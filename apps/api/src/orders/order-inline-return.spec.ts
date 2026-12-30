@@ -447,4 +447,16 @@ describe("preflightInlineReturn (Opus R1)", () => {
       {}, // #2178: willRevert defaults to false, so no revertOrderId
     );
   });
+
+  it.each([
+    ["ADMIN", { editedPrices: [{ orderItemId: "l1", unitPrice: 45 }] }],
+    ["DRIVER", {}], // the save drops a price a driver sends
+  ])("W-3747: the prices the same save types, from %s", async (role, opts) => {
+    const svc = { ...svcStub(), preflightCapture: jest.fn().mockResolvedValue(undefined) };
+    const p = await prepareInlineReturn(svc as any, LINES as any, STAFF);
+    const order = { id: "ord-1", customerId: "cust-1", routeRunId: null };
+    const items = [{ id: "l1", unitPrice: 45 }, { id: "l2" }, { unitPrice: 9 }];
+    await preflightInlineReturn(p, order, { ...STAFF, role } as any, false, items);
+    expect(svc.preflightCapture.mock.calls[0][3]).toEqual(opts);
+  });
 });
