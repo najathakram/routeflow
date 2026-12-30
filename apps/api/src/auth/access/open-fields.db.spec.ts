@@ -1015,6 +1015,13 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     const { balanceDue } = await s.t.read(s.id, s.t.admin);
     return { ...r, invoice: invoice.slice(0, 4), balanceDue, revisions };
   };
+  /** The same page saved again with nothing changed: nothing moves. */
+  const again = async (s: Awaited<ReturnType<typeof ordered>>, who = s.t.admin, id = s.id) => {
+    const now = await left(s);
+    const { items } = await s.t.stored(id);
+    await s.t.edit(id, { items: items.map((l) => line(l)) }, who);
+    expect(await left(s)).toEqual(now);
+  };
   const byAdmin = async (s: Awaited<ReturnType<typeof ordered>>, change: object, answer?: Shelf) =>
     refusedWith(s.t.edit(s.id, await s.to(change, answer), s.t.admin)).then((r) => r && [r.code, r.reason]); // prettier-ignore
 
@@ -1048,6 +1055,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
       expect((await s.t.read(s.id, s.t[who])).editAction).toBe("EDIT"); // eslint-disable-line no-await-in-loop
       await s.t.edit(s.id, await s.to({ unitPrice: 10 }), s.t[who]); // eslint-disable-line no-await-in-loop
       seen.push(await left(s)); // eslint-disable-line no-await-in-loop
+      await again(s, s.t[who]); // eslint-disable-line no-await-in-loop
     }
     expect(seen[0]).toEqual(seen[1]);
     expect(seen[0]).toMatchObject({ invoice: ["PAID", 50, 0, expect.anything()], advances: [50], stock: 95 });
@@ -1090,6 +1098,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect([editAction, refused]).toEqual(grouped ? ["EDIT", null] : ["EDIT_ORDER", ["INVOICE_EDIT_REFUSED", "ORDER_LINKED"]]);
     expect(await s.figures()).toEqual(["SENT", grouped ? 50 : 100, "DELIVERED", grouped ? 80 : 130, 93, []]);
     expect(Number((await s.t.stored(other)).total)).toBe(30);
+    if (grouped) await again(s);
   }, 180_000); // prettier-ignore
 
   it.each<[string, object, unknown[]]>([
@@ -1143,6 +1152,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(await order.onOrder({ ...change, correctDelivered: true })).toBe("saved");
     expect(await here.figures()).toEqual(["SENT", 180, "DELIVERED", 180, 90, []]);
     expect(await left(here)).toEqual(await left(order));
+    await again(here);
   }, 180_000); // prettier-ignore
 
   it("A5 every price to 0.00: refused on the invoice with nothing written; the order still takes it", async () => {
@@ -1226,6 +1236,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(await code(s.t.edit(s.id, await s.body({ qty: 4 }, { qty: 6 }), them))).toBe("saved");
     expect(await s.lineA()).toEqual([[6, 20, 120], [6, 20, 120]]);
     expect(await s.figures()).toEqual(["SENT", 180, "DELIVERED", 180, 90, []]);
+    await again(s, them);
   }, 180_000); // prettier-ignore
 
   it("I4 a split sale: a change on the one invoice leaves the other as billed, though its order line says 18.00", async () => {
@@ -1237,6 +1248,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     await s.t.edit(other, { items: [line(b, { qty: 4 })] }, s.t.admin);
     expect(await s.figures()).toEqual(["SENT", 100, "DELIVERED", 160, 91, []]);
     expect(Number((await s.t.stored(other)).total)).toBe(60);
+    await again(s, s.t.admin, other);
   }, 180_000); // prettier-ignore
 
   it("I5 nothing differs: the order gets B alone, one history row, and A is not written", async () => {
@@ -1278,6 +1290,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     const draft = await differs(AT_18, {}, LATER_DRAFT);
     await draft.t.edit(draft.id, await draft.body(), draft.t.admin);
     expect([await draft.lineA(), await draft.figures()]).toEqual([[[5, 20, 100], [5, 20, 100]], ["DRAFT", 160, "PENDING", 160, 91, []]]);
+    for (const s of [box, typed, kept, draft]) await again(s); // eslint-disable-line no-await-in-loop
   }, 300_000); // prettier-ignore
 
   // W-3802: A itself typed to the count its ORDER holds. `onShelf` puts the shelf where that order left it.
@@ -1412,6 +1425,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect([Number(row.qty), row.boxes, row.pieces, row.unitsPerBox]).toEqual([27, 2, 3, 12]);
     expect((await s.figures())[1]).toBe(105);
     expect(Number((await s.figures())[4])).toBe(shelf - 24); // B alone: 2 more at 12 pieces
+    await again(s);
   }, 180_000);
 
   it("I10 order 4, invoice 5, only a new price typed on it: 5 at the new price, one more off the shelf, and a plain save moves nothing", async () => {
@@ -1433,4 +1447,89 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     await s.t.edit(s.id, await s.body({}, typed), s.t.admin);
     expect(await left(s)).toEqual(now);
   }, 180_000);
+
+  /** `differs` with what each paper stores as its own total. */
+  const totalled = async (order: object, invoice: object = {}) => {
+    const s = await differs(order, invoice);
+    const sum = (rows: { subtotal: unknown }[]) => rows.reduce((n, l) => n + Number(l.subtotal), 0);
+    const inv = sum((await s.t.stored(s.id)).items);
+    const ord = sum(await h.prisma.orderItem.findMany({ where: { orderId: s.orderId, status: { not: "CANCELLED" } } }));
+    await h.prisma.invoice.update({ where: { id: s.id }, data: { subtotal: inv, total: inv } });
+    await h.prisma.order.update({ where: { id: s.orderId }, data: { subtotal: ord, total: ord } });
+    return s;
+  }; // prettier-ignore
+  const x = { overrideReason: "x" };
+  const kept3 = (n: number) => ({
+    ...boxes(n, CASE),
+    qty: n * 5 + 3,
+    pieces: 3,
+    subtotal: n * 100 + 60,
+  });
+  const KEPT_ORDER = { ...kept3(1), deliveredQty: 8, invoicedQty: 8 };
+  it.each<[string, object, object, object, number, number[], number[]]>([
+    ["order 4, invoice 5, B to 10.00: 130.00 to 120.00", FOUR, {}, { unitPrice: 10, ...x }, 120, [119, 120, 121], []],
+    ["order at 18.00, invoice at 20.00, B to 14.00: 130.00 to 128.00", AT_18, {}, { unitPrice: 14, ...x }, 128, [127, 128], []],
+    ["order 4, invoice 5, B to 3: 130.00 to 145.00", FOUR, {}, { qty: 3 }, 145, [145], [144]],
+    ["loose pieces kept on a Case line, B to 4: 290.00 to 320.00, 60.00 of it loose", KEPT_ORDER, kept3(2), { qty: 4 }, 320, [260, 261], [259]],
+  ])("I11 credit limit, %s: only a raise is refused", async (_n, order, invoice, toB, total, saved, refused) => {
+    for (const [who, no] of [["admin", "CREDIT_LIMIT_EXCEEDED"], ["me", "CREDIT_LIMIT_REFUSED"]] as const)
+      for (const creditLimit of [...saved, ...refused]) {
+        const s = await totalled(order, invoice); // eslint-disable-line no-await-in-loop
+        const { id: productId } = s.t.product;
+        await h.prisma.productUnit.create({ data: { productId, tenantId: s.t.tenantId, label: "Case", factorToBase: 5, price: 100 } }); // eslint-disable-line no-await-in-loop
+        await h.prisma.customer.update({ where: { id: s.t.customer.id }, data: { creditLimit } }); // eslint-disable-line no-await-in-loop
+        const before = await left(s); // eslint-disable-line no-await-in-loop
+        const said = await code(s.t.edit(s.id, await s.body(toB), s.t[who])); // eslint-disable-line no-await-in-loop
+        expect([who, creditLimit, said]).toEqual([who, creditLimit, refused.includes(creditLimit) ? no : "saved"]);
+        if (said === "saved") expect((await s.figures())[1]).toBe(total); // eslint-disable-line no-await-in-loop
+        else expect(await left(s)).toEqual(before); // eslint-disable-line no-await-in-loop
+        await again(s, s.t[who]); // eslint-disable-line no-await-in-loop
+      }
+  }, 600_000); // prettier-ignore
+
+  it("I12 buy 4 get 1, 10 on both, the invoice with 2 free and the order with none: the free units stay", async () => {
+    const plain = (h.orders as any).promotionsService;
+    const promo = { id: "p", type: "BUY_N_GET_M", value: 1, minQty: 4, scope: "ALL", category: null, productIds: [] };
+    (h.orders as any).promotionsService = { activeForCatalog: async () => [promo] };
+    const list = { priceType: "STANDARD" as const, originalPrice: null, overrideReason: null, overriddenBy: null };
+    try {
+      for (const [toB, toA, total, a] of [[{ qty: 3 }, {}, 205, [10, 20, 160]], [{}, { qty: 5 }, 110, [5, 20, 80]]] as const) {
+        const s = await totalled({ ...list, qty: 10, subtotal: 200, deliveredQty: 10, invoicedQty: 10 }, { ...list, qty: 10, promoFreeUnits: 2, subtotal: 160 }); // eslint-disable-line no-await-in-loop
+        const shippedLines = [{ orderItemId: s.a.orderItemId, answer: "CAME_BACK" }];
+        await s.t.edit(s.id, { ...(await s.body(toB, toA)), ...("qty" in toA && { shippedLines }) }, s.t.admin); // eslint-disable-line no-await-in-loop
+        expect([(await s.figures())[1], await s.lineA()]).toEqual([total, [a, a]]); // eslint-disable-line no-await-in-loop
+        await again(s); // eslint-disable-line no-await-in-loop
+      }
+    } finally {
+      (h.orders as any).promotionsService = plain;
+    }
+  }, 300_000); // prettier-ignore
+
+  const TWO = {
+    qty: 24,
+    boxes: 2,
+    pieces: 0,
+    unitsPerBox: 12,
+    unitPrice: 120,
+    subtotal: 240,
+    deliveredQty: 24,
+    invoicedQty: 24,
+  };
+  const NO_SPLIT = { boxes: null, pieces: null, unitsPerBox: null, unitPrice: 120 };
+  it.each<[string, object, object, number, number]>([
+    ["27 pieces with no split, typed 24", { ...NO_SPLIT, qty: 27, subtotal: 270 }, { qty: 24 }, 270, 0],
+    ["27 pieces with no split, typed 110.00", { ...NO_SPLIT, qty: 27, subtotal: 270 }, { unitPrice: 110, ...x }, 277.5, 3],
+    ["a split that adds up to 24 beside a count of 27, typed 24", { ...NO_SPLIT, qty: 27, boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: 270 }, { qty: 24 }, 270, 0],
+    ["that same split, typed 110.00", { ...NO_SPLIT, qty: 27, boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: 270 }, { unitPrice: 110, ...x }, 277.5, 3],
+    ["3 boxes with no split, typed 2", { ...NO_SPLIT, qty: 3, subtotal: 360 }, { qty: 2 }, 270, 0],
+  ])("I13 the order holds 2 boxes of 12, the invoice %s: pieces are never billed as boxes", async (_n, invoice, typed, total, off) => {
+    const s = await totalled(TWO, invoice);
+    await h.prisma.product.update({ where: { id: s.t.product.id }, data: { unitsPerBox: 12 } });
+    const shelf = Number((await s.figures())[4]);
+    const shippedLines = "qty" in typed && [{ orderItemId: s.a.orderItemId, answer: "CAME_BACK" }];
+    await s.t.edit(s.id, { ...(await s.body({}, typed)), ...(shippedLines && { shippedLines }) }, s.t.admin);
+    const [, bill, , order, now] = await s.figures();
+    expect([bill, order, shelf - Number(now)]).toEqual([total, total, off]);
+    await again(s);
+  }, 180_000); // prettier-ignore
 });

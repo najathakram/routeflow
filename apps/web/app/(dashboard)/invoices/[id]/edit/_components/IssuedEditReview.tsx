@@ -204,6 +204,7 @@ export function IssuedEditReview({
   const sale = serverPreview.saleEdit;
   const cuts = sale?.shippedCuts ?? [];
   const answers = useAnsweredPreview(body, serverPreview, cuts);
+  const asked = cuts.filter((c) => piecesBack(c) > 0); // no pieces to put back: both answers are the same
   const chosen = sale ? answers.chosen : undefined;
   const preview: InvoiceEditPreview = chosen
     ? {
@@ -362,7 +363,7 @@ export function IssuedEditReview({
           </Link>
         </div>
       )}
-      {(answerable ? cuts : []).map((c) => (
+      {(answerable ? asked : []).map((c) => (
         <fieldset
           key={c.orderItemId}
           className="flex min-w-0 flex-col text-sm text-navy"
@@ -545,7 +546,7 @@ export function IssuedEditReview({
         </dl>
       )}
       {/* With cut lines on screen each one already says what goes back; only stock going out is added. */}
-      {canSave && chosen && (goesOut || cuts.length === 0) && (
+      {canSave && chosen && (goesOut || asked.length === 0) && (
         <p className="text-xs text-navy/70">
           {goesOut
             ? `Stock goes out: ${stockCount(out, soldAs)}.`

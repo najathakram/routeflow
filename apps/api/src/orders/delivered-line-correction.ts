@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AfterCommit } from "../common/after-commit";
@@ -183,6 +183,8 @@ export interface DeliveredLineEdit {
     creditLock?: () => Promise<unknown>,
   ): Promise<void>;
   assertLocked(tx: any, held: DeliveredModeInput["held"]): Promise<DeliveredModes>;
+  /** What the credit limit compares an edit with: on a sale edit what its invoices billed, where that is more. */
+  totalBefore(orderTotal: number): number;
   /** Call after `assertLocked` (it reads the locked status that decides the strip). */
   reduce<T extends DeliveredLockEntry>(
     modes: DeliveredModes,
@@ -314,6 +316,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   // IF-1S PR 2 / W-2574: the switch, read once per request (the facts and the engine share the answer). W-3734: a sent
   // sale's own edit follows the invoice-led rules whatever the switch says; `isSaleEdit` decided who may make one.
   let invoiceLedRead: Promise<boolean> | undefined;
+  let billedBefore = 0;
   let ledOn = false; // the read's answer, for the sync `judgeFlags`
   const ledRead = (): Promise<boolean> =>
     (invoiceLedRead ??= (
@@ -643,7 +646,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       behind = (await loadResyncInputs(tx, i.order.id, ""))?.pairs ?? [];
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
-      if (i.sale) await followInvoiceLines(tx, i.order.id, held); // W-3802
+      if (i.sale) {
+        const where = { orderId: i.order.id, status: { not: InvoiceStatus.VOID } };
+        const live = await tx.invoice.findMany({ where, select: { total: true } });
+        billedBefore = sumSignedMoney(live.map((inv: { total: unknown }) => inv.total));
+        await followInvoiceLines(tx, i.order.id, held); // W-3802
+      }
       const counted = await countsOf(tx, held, lockedStatus);
       held.forEach((l, n) => Object.assign(l, counted[n])); // the caller's rows: every later reader agrees
       untouchedOld = counted.filter(
@@ -669,6 +677,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
       return modes;
     },
+    totalBefore: (orderTotal) => Math.max(orderTotal, billedBefore),
     reduce: (modes, booked, items) => {
       const held = booked.map(asBilled);
       // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own

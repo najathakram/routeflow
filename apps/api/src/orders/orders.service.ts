@@ -3352,7 +3352,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 // computeLineSubtotal results + regular tax + category tax, cents-
                 // rounded, less the order's discount (W-762).
                 projectedTotal: total,
-                storedTotal: priorOrderTotal,
+                storedTotal: dl.totalBefore(priorOrderTotal),
                 refusalTotal: () =>
                   unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], order, {
                     taxRate,

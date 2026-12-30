@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
 import EditInvoicePage from "./page";
 
 /** W-2583: the edit page of a SENT sale invoice (server says so: order-linked and editAction EDIT). */
@@ -284,6 +285,21 @@ describe("W-2583 sent sale edit", () => {
       expect(updateMutate).not.toHaveBeenCalled();
     },
   );
+
+  it("W-3773: a price typed without the right (PRICE_EDIT_NOT_PERMITTED) says so in the shared words, and the price stays typed", async () => {
+    const cut = { route: "through_order", retryable: false, stock: [], wouldRefuse: "PRICE_EDIT_NOT_PERMITTED" }; // prettier-ignore
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(refusedBoth(cut)));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Unit price"));
+    await user.type(screen.getByLabelText("Unit price"), "18");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(PRICE_RIGHTS_COPY);
+    expect(screen.queryByText(/change less/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back to editing" }));
+    expect(screen.getByLabelText("Unit price")).toHaveValue("18.00");
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
 });
 
 describe("W-2583 what a sent sale's save sends", () => {
