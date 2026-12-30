@@ -1205,6 +1205,118 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
     );
   });
 
+  describe("a payment on a sale that 19.50 left at 185.00", () => {
+    /** The payment rows, oldest first: amount and status. */
+    const rows = async (w: World) =>
+      [...(await w.inv()).payments]
+        .sort((a: any, b: any) => +a.createdAt - +b.createdAt)
+        .map((x: any) => `${Number(x.amount)} ${x.status}`);
+    const waiting = (status: string) => async () => {
+      const w = await sent({ paid: [190, status] });
+      await w.save(to(19.5));
+      return w;
+    };
+    const draft = async () => {
+      const w = await all.world("UNDELIVERED", { ...ONE, paid: [190] });
+      await w.save(to(19.5));
+      return w;
+    };
+    const run = async () => {
+      const w = await onRun();
+      await w.save(to(19.5));
+      return w;
+    };
+    const adjusted = async () => {
+      const w = await sent({ paid: [188] });
+      await w.adjust(19.5);
+      return w;
+    };
+    it.each([
+      ["on an undelivered draft", draft, 190, "PAID"],
+      ["cash from a run", run, 190, "PAID"],
+      ["after Adjust prices", adjusted, 188, "PAID"],
+      ["waiting, put back as waiting", waiting("DRAFT"), 190, "DRAFT"],
+      ["waiting, put back as paid", waiting("DRAFT"), 190, "PAID"],
+    ] as Array<[string, () => Promise<World>, number, string]>)(
+      "voided by mistake, it goes back at its amount: %s",
+      async (_n, make, amount, status) => {
+        const w = await make();
+        const method = (await w.inv()).payments[0].method;
+        await w.editPay(amount, { status: "VOID", method });
+        expect(await rows(w)).toEqual([`${amount} VOID`]);
+        await w.editPay(amount, { status, method });
+        expect(await rows(w)).toEqual([`${amount} ${status}`]);
+        expect((await w.show()).total).toBe(185);
+      },
+      T,
+    );
+    it.each([
+      ["paid, on an undelivered draft", draft, "PAID"],
+      ["waiting", waiting("DRAFT"), "DRAFT"],
+    ] as Array<[string, () => Promise<World>, string]>)(
+      "190.00 lowered to 189.00 saves: %s",
+      async (_n, make, status) => {
+        const w = await make();
+        await w.editPay(189);
+        expect(await rows(w)).toEqual([`189 ${status}`]);
+      },
+      T,
+    );
+  });
+
+  describe("Adjust prices over a customer's two sales, 190.00 and 77.00", () => {
+    const two = async () => {
+      const w = await all.world("SENT", ONE);
+      const items = [{ productId: w.products[0].id, qty: 4 }];
+      const sale = { customerId: w.customer.id, deliveredNow: true, items };
+      await w.run(() => all.h.orders.createSale(sale, w.users.TENANT_ADMIN));
+      const invoice = await w.p.invoice.findFirstOrThrow({
+        where: { tenantId: w.tenantId },
+        orderBy: { createdAt: "desc" },
+        include: { items: true },
+      });
+      const [i, { id: line, orderItemId }] = [{ where: { id: invoice.id } }, invoice.items[0]];
+      const money = { discount: 3, subtotal: 77 };
+      await w.p.invoiceItem.update({ where: { id: line }, data: money });
+      await w.p.invoice.update({ ...i, data: { subtotal: 77, total: 77 } });
+      await w.p.orderItem.update({ where: { id: orderItemId }, data: { subtotal: 77 } });
+      const totals = { subtotal: 77, total: 77 };
+      await w.p.order.update({ where: { id: invoice.orderId }, data: totals });
+      const pay = (amount: number) =>
+        w.p.invoicePayment.create({
+          data: {
+            tenantId: w.tenantId,
+            invoiceId: i.where.id,
+            amount,
+            method: "ZELLE",
+            status: "PAID",
+          },
+        });
+      const second = async () => {
+        const { total, status } = await w.p.invoice.findUniqueOrThrow(i);
+        return `${Number(total)} ${status}`;
+      };
+      return { w, pay, second };
+    };
+    it.each([
+      ["0.50 and back", 0.5, 0, "0 PAID", "77 SENT"],
+      ["75.00 paid, 19.50 and back", 19.5, 75, "75 PAID", "77 PARTIAL"],
+    ] as Array<[string, number, number, string, string]>)(
+      "the second sale comes back too: %s",
+      async (_n, price, paid, low, back) => {
+        const { w, pay, second } = await two();
+        expect(await second()).toBe("77 SENT");
+        if (paid) await pay(paid);
+        await w.adjust(price, { bulk: true });
+        expect(await second()).toBe(low);
+        await w.adjust(20, { bulk: true });
+        expect(Number((await w.inv()).total)).toBe(190);
+        expect(await second()).toBe(back);
+      },
+      T,
+    );
+  });
+
   it(
     "a paid draft of an undelivered order, 19.50: 5.00 waits, and a note saves",
     async () => {
