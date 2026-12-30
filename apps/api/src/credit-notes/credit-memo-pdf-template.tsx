@@ -24,7 +24,11 @@ export function CreditMemoPdfTemplate({
   generatedAt: Date;
 }) {
   const { navy, styles } = statementBrand(tenant);
-  const col = { name: { flex: 4 }, money: { flex: 1.2, textAlign: "right" as const } };
+  const right = { flex: 1.2, textAlign: "right" as const };
+  const col = { name: { flex: 4 }, qty: { ...right, flex: 2 }, money: right };
+  // A column nothing would print in is not drawn.
+  const quantities = m.rows.some((r) => r.quantity);
+  const amounts = m.rows.some((r) => r.amount);
 
   return (
     <Document title={m.title} author={tenant?.businessName ?? undefined}>
@@ -52,7 +56,8 @@ export function CreditMemoPdfTemplate({
 
         <View style={styles.tableHeader}>
           <Text style={[styles.tableHeaderText, col.name]}>Description</Text>
-          <Text style={[styles.tableHeaderText, col.money]}>Amount</Text>
+          {quantities ? <Text style={[styles.tableHeaderText, col.qty]}>Quantity</Text> : null}
+          {amounts ? <Text style={[styles.tableHeaderText, col.money]}>Amount</Text> : null}
         </View>
         {m.rows.map((r, idx) => (
           <View
@@ -61,7 +66,8 @@ export function CreditMemoPdfTemplate({
             style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
           >
             <Text style={[styles.cellText, col.name]}>{r.description}</Text>
-            <Text style={[styles.cellTextRight, col.money]}>{r.amount}</Text>
+            {quantities ? <Text style={[styles.cellTextRight, col.qty]}>{r.quantity}</Text> : null}
+            {amounts ? <Text style={[styles.cellTextRight, col.money]}>{r.amount}</Text> : null}
           </View>
         ))}
         {m.linesAreBeforeTax ? (

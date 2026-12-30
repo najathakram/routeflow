@@ -19,7 +19,7 @@ const source = (over: Partial<CreditMemoPdfSource> = {}): CreditMemoPdfSource =>
   paidOut: 40,
   customer: { businessName: "Acme Market" },
   invoice: { invoiceNumber: "INV-7" },
-  lines: [{ description: "Cola 12oz", amount: "1200.00" }],
+  lines: [{ description: "Cola 12oz", quantity: "24 pcs (2 Cases)", amount: "1200.00" }],
   uses: [
     { invoiceNumber: "INV-9", amount: 20, status: "LIVE" },
     { invoiceNumber: "INV-10", amount: 10, status: "LIVE" },
@@ -44,7 +44,9 @@ describe("credit memo paper: words and figures (W-3658)", () => {
       { label: "Refunded", value: "$40.00" },
     ]);
     expect(m.remaining).toBe("$1,164.50");
-    expect(m.rows).toEqual([{ description: "Cola 12oz", amount: "$1,200.00" }]);
+    expect(m.rows).toEqual([
+      { description: "Cola 12oz", quantity: "24 pcs (2 Cases)", amount: "$1,200.00" },
+    ]);
     expect(m.linesAreBeforeTax).toBe(true);
   });
 
@@ -55,7 +57,7 @@ describe("credit memo paper: words and figures (W-3658)", () => {
 
   it("a memo with no stored lines prints one line for its whole amount", () => {
     const m = buildCreditMemoPdfModel(source({ lines: [], paidOut: 0 }), "UTC", NOW);
-    expect(m.rows).toEqual([{ description: "Credit", amount: "$1,234.50" }]);
+    expect(m.rows).toEqual([{ description: "Credit", quantity: null, amount: "$1,234.50" }]);
     expect(m.linesAreBeforeTax).toBe(false);
     expect(m.totals).toEqual([{ label: "Applied", value: "$30.00" }]);
   });
@@ -85,6 +87,49 @@ describe("credit memo paper: words and figures (W-3658)", () => {
     const late = new Date("2026-12-02T03:00:00.000Z");
     const m = buildCreditMemoPdfModel(source({ createdAt: late }), "America/Chicago", NOW);
     expect(m.dateLabel).toBe("Dec 1, 2026");
+  });
+});
+
+describe("credit memo paper: line amounts never add up to more than the memo (W-3658)", () => {
+  const line = (amount: string | null, description = "Cola 12oz", quantity = "24 pcs") => ({
+    description,
+    quantity,
+    amount,
+  });
+  const build = (amount: string, lines: CreditMemoPdfSource["lines"]) =>
+    buildCreditMemoPdfModel(source({ amount, lines }), "UTC", NOW);
+
+  it.each([
+    ["cut down by an invoice void", "40.00", ["100.00"]],
+    ["a hold approved for less", "99.99", ["60.00", "40.00"]],
+  ])("%s: names and quantities stay, line amounts and the tax words go", (_n, amount, amounts) => {
+    const m = build(
+      amount,
+      amounts.map((a) => line(a)),
+    );
+    expect(m.rows).toEqual(
+      amounts.map(() => ({ description: "Cola 12oz", quantity: "24 pcs", amount: null })),
+    );
+    expect(m.linesAreBeforeTax).toBe(false);
+    expect(m.amount).toBe(`$${amount}`);
+  });
+
+  it("lines equal to the memo print their amounts and no tax words, float dust included", () => {
+    const m = build("0.30", [line("0.10"), line("0.20")]);
+    expect(m.rows.map((r) => r.amount)).toEqual(["$0.10", "$0.20"]);
+    expect(m.linesAreBeforeTax).toBe(false);
+  });
+
+  it("a taxed return says its lines are before tax", () => {
+    const m = build("108.25", [line("100.00")]);
+    expect(m.rows[0].amount).toBe("$100.00");
+    expect(m.linesAreBeforeTax).toBe(true);
+  });
+
+  it("a line with no stored amount prints its name and quantity, with no tax words when none has one", () => {
+    const m = build("24.00", [line(null)]);
+    expect(m.rows).toEqual([{ description: "Cola 12oz", quantity: "24 pcs", amount: null }]);
+    expect(m.linesAreBeforeTax).toBe(false);
   });
 });
 
@@ -136,6 +181,21 @@ describe("credit memo paper: the drawn page (W-3658)", () => {
     ]) {
       expect(text.join("\n")).toContain(want);
     }
+  });
+
+  it("a cut memo draws names and quantities and only its own amount", () => {
+    const cut = source({ amount: "40.00", amountUsed: "40.00", amountApplied: 40, paidOut: 0 });
+    cut.lines = [{ description: "Cola 12oz", quantity: "24 pcs", amount: "100.00" }];
+    const text = drawnText(buildCreditMemoPdfModel(cut, "UTC", NOW));
+    expect(text).toEqual(expect.arrayContaining(["Cola 12oz", "Quantity", "24 pcs", "$40.00"]));
+    expect(text.join("\n")).not.toMatch(/100\.00|before tax/);
+    expect(text).not.toContain("Amount");
+  });
+
+  it("a lump sum has no quantity column", () => {
+    const text = drawnText(buildCreditMemoPdfModel(source({ lines: [] }), "UTC", NOW));
+    expect(text).toEqual(expect.arrayContaining(["Credit", "Amount"]));
+    expect(text).not.toContain("Quantity");
   });
 
   it("prints Void on a void memo and only then", () => {

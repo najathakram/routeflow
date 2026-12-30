@@ -1,3 +1,4 @@
+import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import { tenantTodayDay } from "../common/calendar-date";
 import { fmtPdfDate } from "../common/pdf-date";
 import { fmtPdfMoney } from "../common/pdf-money";
@@ -8,9 +9,11 @@ import { creditNoteRemaining } from "../customers/available-credit";
  * `credit-memo-pdf-template.tsx`; nothing there adds or rounds.
  *
  * Money is formatted, not worked out again: the amount, applied and paid-out figures are the page's own and a row prints
- * the line's stored amount. "Remaining" is the page's: the note's open remainder (0 on a void memo) with no expiry cut,
- * because the page shows what is left on an expired memo too. It is a document that gives money back, so it carries no
- * payment text. The memo's reason is the staff's own note, which no customer sees elsewhere: it stays off the paper.
+ * the line's stored amount. An invoice void or a hold approved for less cuts the memo and not its lines, so line amounts
+ * that add up to more than the memo are left off. "Remaining" is the page's: the note's open remainder (0 on a void memo)
+ * with no expiry cut, because the page shows what is left on an expired memo too. It is a document that gives money back,
+ * so it carries no payment text. The memo's reason stays off this paper: it is the staff's own note. A customer can still
+ * see it on the invoice the memo is used on, where the invoice PDF prints it beside the credit.
  */
 type Num = number | string | { toString(): string };
 
@@ -25,7 +28,7 @@ export interface CreditMemoPdfSource {
   paidOut: number;
   customer: { businessName: string } | null;
   invoice: { invoiceNumber: string } | null;
-  lines: Array<{ description: string | null; amount: Num }>;
+  lines: Array<{ description: string | null; quantity: string | null; amount: Num | null }>;
   /** As the page lists them (`toCreditUseLines`): newest first, an undone use marked. */
   uses: Array<{ invoiceNumber: string | null; amount: number; status: "LIVE" | "UNDONE" }>;
 }
@@ -38,8 +41,8 @@ export interface CreditMemoPdfModel {
   expiryLabel: string | null;
   customerName: string | null;
   againstLabel: string | null;
-  rows: Array<{ description: string; amount: string }>;
-  /** True when the rows are stored pre-tax line amounts, which need not add up to the credit amount. */
+  rows: Array<{ description: string; quantity: string | null; amount: string | null }>;
+  /** True when printed line amounts add up to less than the credit amount: the rest is tax. */
   linesAreBeforeTax: boolean;
   amount: string;
   totals: Array<{ label: string; value: string }>;
@@ -56,6 +59,13 @@ export function buildCreditMemoPdfModel(
 ): CreditMemoPdfModel {
   const voided = memo.status === "VOID";
   const expires = memo.expiresAt ? new Date(memo.expiresAt) : null;
+  const credit = roundMoney(Number(memo.amount));
+  const linesTotal = sumSignedMoney(memo.lines.map((l) => Number(l.amount ?? 0)));
+  const lines = memo.lines.map((l) => ({
+    description: l.description?.trim() || "Credit",
+    quantity: l.quantity,
+    amount: l.amount != null && linesTotal <= credit ? money(l.amount) : null,
+  }));
   return {
     title: `Credit memo ${memo.creditNoteNumber}`,
     number: memo.creditNoteNumber,
@@ -66,13 +76,10 @@ export function buildCreditMemoPdfModel(
       : null,
     customerName: memo.customer?.businessName ?? null,
     againstLabel: memo.invoice ? `Issued against invoice ${memo.invoice.invoiceNumber}` : null,
-    rows: memo.lines.length
-      ? memo.lines.map((l) => ({
-          description: l.description?.trim() || "Credit",
-          amount: money(l.amount),
-        }))
-      : [{ description: "Credit", amount: money(memo.amount) }],
-    linesAreBeforeTax: memo.lines.length > 0,
+    rows: lines.length
+      ? lines
+      : [{ description: "Credit", quantity: null, amount: money(memo.amount) }],
+    linesAreBeforeTax: linesTotal < credit && lines.some((l) => l.amount),
     amount: money(memo.amount),
     totals: [
       { label: "Applied", value: money(memo.amountApplied) },
