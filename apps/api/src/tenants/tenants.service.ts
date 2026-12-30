@@ -52,7 +52,7 @@ import { SIGNUP_RESERVED_IDS } from "../common/workspace-id";
 import { FALLBACK_ZONE } from "../common/tenant-time-zone";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
 import { createPendingFirstRun } from "../billing/first-run-marker";
-import { newTenantConfigData } from "./new-tenant-config";
+import { newTenantConfigData, newTenantCostDisplay } from "./new-tenant-config";
 
 export type SignupResendOptions = {
   /** Only this business. */
@@ -169,6 +169,7 @@ export class TenantsService {
       await tx.tenantConfig.create({
         data: newTenantConfigData({ tenantId: tenant.id, businessName, timezone }),
       });
+      await tx.policyValue.create({ data: newTenantCostDisplay(tenant.id) });
       // W1: the first question starts open for a public sign-up (no existing tenant holds this row).
       await createPendingFirstRun(tx, tenant.id);
 

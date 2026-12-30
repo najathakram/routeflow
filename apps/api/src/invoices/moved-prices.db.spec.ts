@@ -497,6 +497,16 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
     expect((await s.book(id)).total).toBe(190);
   }, 60_000);
 
+  it("T3: Undo after a save brings the kind of price back too: Special, not Discounted", async () => {
+    const s = await business();
+    const line = { productId: s.cola.id, qty: 5, unitPrice: 17, subtotal: 85 };
+    const id = await s.plain([{ ...line, priceType: "SPECIAL", originalPrice: 20 }]);
+    await s.move(id, s.b);
+    await s.useAll(id);
+    await s.undoAll(id);
+    expect(await s.book(id)).toMatchObject({ total: 85, types: ["SPECIAL"] });
+  }, 60_000);
+
   it("T9: the list and a buyer's read never carry the lines the move wrote down", async () => {
     const s = await business();
     const id = await s.make("sent sale");

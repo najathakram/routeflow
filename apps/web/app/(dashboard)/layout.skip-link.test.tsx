@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup, within } from "@testing-library/rea
 import { QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@/lib/i18n";
 import { createTestQueryClient } from "@/test-utils/render";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import DashboardLayout from "./layout";
 
 /**
@@ -77,13 +78,11 @@ jest.mock("./_components/gates/RouteGuard", () => ({
   RouteGuard: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-function renderShell() {
+function renderShell(body: React.ReactNode = <div>page body</div>) {
   return render(
     <QueryClientProvider client={createTestQueryClient()}>
       <I18nProvider>
-        <DashboardLayout>
-          <div>page body</div>
-        </DashboardLayout>
+        <DashboardLayout>{body}</DashboardLayout>
       </I18nProvider>
     </QueryClientProvider>,
   );
@@ -151,5 +150,13 @@ describe("DashboardLayout reduced motion (S4)", () => {
     const drawer = screen.getByTestId("sidebar-drawer-aside");
     expect(drawer).toHaveClass("animate-in");
     expect(drawer).toHaveClass("motion-reduce:animate-none");
+  });
+});
+
+describe("DashboardLayout holds the cost eye for every page (W-3689)", () => {
+  it("before the setting and the rights are read, costs are hidden (without the holder they would show)", () => {
+    const Probe = () => <p>{useCostDisplay().shown ? "costs shown" : "costs hidden"}</p>;
+    renderShell(<Probe />);
+    expect(screen.getByText("costs hidden")).toBeInTheDocument();
   });
 });

@@ -186,6 +186,7 @@ describe("settings registry — rules", () => {
       "orders.packingSlipAllPaths",
       "invoicing.statementGrouping",
       "invoicing.dueAlertOffsets",
+      "pricing.costDisplay",
     ];
     for (const r of policy) {
       const want = live.includes(r.key) ? "live" : "pending screen";

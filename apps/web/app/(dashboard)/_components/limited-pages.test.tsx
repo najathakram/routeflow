@@ -362,6 +362,21 @@ describe("records: a page of facts", () => {
     expect(screen.getByRole("link", { name: "Back to invoice" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open order" })).toBeNull();
   });
+  const unitLine = { ...line, unitLabel: "Case", qty: 12, unitsPerBox: 12 };
+  it.each([
+    ["with the switch", I_PRICES, line, true],
+    ["without it", I, line, false],
+    ["with a Case line, which his Edit can't open", I_PRICES, unitLine, false],
+  ])("a draft that changed customer, %s: Check prices (W-3621)", async (_, access, item, shown) => {
+    const movedPrices = [{ id: "li-1", was: Number(line.unitPrice), price: 1 }];
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "DRAFT", editableByMe: true, orderId: null, order: null, items: [item], movedPrices }; // prettier-ignore
+    if ("pricesOpen" in access) switchOn();
+    record(`/invoices/${ID}`, access);
+    await screen.findByText("Ring the bell");
+    await settled();
+    expect(!!screen.queryByText(/^1 price is different for/)).toBe(shown);
+    expect(!!screen.queryByRole("link", { name: "Check prices" })).toBe(shown);
+  });
   it("a draft that isn't his: no Edit, and who can change it", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "DRAFT", editableByMe: false };
     record(`/invoices/${ID}`);

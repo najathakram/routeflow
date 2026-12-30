@@ -1,5 +1,6 @@
 "use client";
 
+import { useCostDisplay } from "./cost/CostDisplay";
 import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, Modal } from "@routeflow/ui/web";
@@ -45,9 +46,17 @@ export const packHeld = (p: {
 };
 
 /** W-2159: the cost question names the figures (a box of n, one piece), and neither answer is pre-selected. */
-function costCopy(cost: number, n: number, step?: string) {
+function costCopy(cost: number, n: number, step?: string, hideCost?: boolean) {
+  const at = step ? `${step} · ` : "";
+  if (hideCost) {
+    return {
+      question: `${at}Is this product's cost for a box of ${n}, or for one piece?`,
+      box: { label: "A box", preview: `Cost is divided by ${n}.` },
+      piece: { label: "One piece", preview: "Cost stays as it is." },
+    };
+  }
   return {
-    question: `${step ? `${step} · ` : ""}Your cost is ${dollars(cost)}. For a box of ${n}, or for one piece?`,
+    question: `${at}Your cost is ${dollars(cost)}. For a box of ${n}, or for one piece?`,
     box: {
       label: "A box",
       preview: `Cost becomes ${dollars(cost / n)} a piece, ${dollars(cost)} a box.`,
@@ -63,15 +72,15 @@ function costCopy(cost: number, n: number, step?: string) {
  * SA-961 R1's question. With no stock to ask about, it asks about the number that would change: the cost. W-2159: stock
  * and cost both held asks twice ("1 of 2", "2 of 2"); `cost` null (none, or hidden from this user) asks stock only.
  */
-export function packReadingCopy(stock: number, n: number, cost: number | null = null) {
+/** `hideCost` (W-3689): the same questions without the figures. */
+export function packReadingCopy(
+  stock: number,
+  n: number,
+  cost: number | null = null,
+  hideCost = false,
+) {
   if (stock === 0) {
-    return cost
-      ? costCopy(cost, n)
-      : {
-          question: `Is this product's cost for a box of ${n}, or for one piece?`,
-          box: { label: "A box", preview: `Cost is divided by ${n}.` },
-          piece: { label: "One piece", preview: "Cost stays as it is." },
-        };
+    return cost ? costCopy(cost, n, undefined, hideCost) : costCopy(0, n, undefined, true);
   }
   const after = Number((stock * n).toFixed(3));
   if (cost) {
@@ -79,7 +88,7 @@ export function packReadingCopy(stock: number, n: number, cost: number | null = 
       question: `1 of 2 · Your stock shows ${count(stock)}. Boxes or pieces?`,
       box: { label: "Boxes", preview: `Stock will be ${pieces(after)} (${count(stock)} × ${n}).` },
       piece: { label: "Pieces", preview: `Stock stays ${pieces(stock)}.` },
-      cost: costCopy(cost, n, "2 of 2"),
+      cost: costCopy(cost, n, "2 of 2", hideCost),
     };
   }
   return {
@@ -118,6 +127,7 @@ function PackReadingQuestion({
 }) {
   const [asked, setAsked] = React.useState<Asked | null>(null);
   const [step, setStep] = React.useState<1 | 2>(1);
+  const { shown: costShown } = useCostDisplay();
   const [stock, setStock] = React.useState<PackReading | null>(null);
   const [ready, setReady] = React.useState(true);
   React.useEffect(() => {
@@ -132,7 +142,7 @@ function PackReadingQuestion({
     };
   }, [opener]);
   if (!asked) return null;
-  const full = packReadingCopy(asked.stock, asked.n, asked.cost);
+  const full = packReadingCopy(asked.stock, asked.n, asked.cost, !costShown);
   const copy = step === 2 && "cost" in full ? full.cost : full;
   const bills = step === 1 && asked.bills ? billsCopy(asked.bills, asked.n) : null;
   const finish = (a: PackAnswer | null) => {

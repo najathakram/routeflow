@@ -80,7 +80,8 @@ export class ProductsController {
     const { csv, filename } = await this.exporter.prepare(query, {
       userId: user?.sub ?? null,
       ip: req?.ip ?? null,
-      costVisible: await this.productsService.costVisibleFor(user),
+      // W-3689: `hideCost` only ever takes cost out; it never gives it to a person without the right
+      costVisible: !query.hideCost && (await this.productsService.costVisibleFor(user)),
     });
     await streamCsv(res, filename, csv);
   }

@@ -183,6 +183,70 @@ describe("W-3621 T9: who gets the moved prices", () => {
     },
   );
 
+  it.each([
+    ["one line, at 18.00 its own discount", "SENT", 1, 0, true],
+    ["two lines, together the invoice's discount", "SENT", 2, 20, true],
+    ["two lines, a dollar more than that", "SENT", 2, 19, undefined],
+    ["a draft, which may be 0.00", "DRAFT", 1, 0, undefined],
+  ])(
+    "prices that would bring the invoice to 0.00: %s",
+    async (_name, status, n, discount, left) => {
+      // 5 x 20.00 - 90.00 = 10.00 a line; at 18.00 nothing is left of it
+      const own = n === 1 ? 90 : 80;
+      const items = Array.from({ length: n }, (_, i) => {
+        return { ...line, id: `l${i}`, productId: `p${i}`, discount: own, subtotal: 100 - own };
+      });
+      const step = (from: string, to: string, unitPrice: number) => ({
+        meta: {
+          ...meta,
+          before: { customerId: from },
+          after: { customerId: to },
+          extra: { lines: movedLines(items.map((l) => ({ ...l, unitPrice }))) },
+        },
+      });
+      const read = jest.fn().mockResolvedValue([step("a", "b", 20), step("b", "a", 18)]);
+      const total = n * (100 - own) - discount;
+      const out = await movedPricesOf(
+        prismaWith(read),
+        undefined,
+        { ...inv, status, items, total, discount, shippingFee: 0 },
+        admin,
+      );
+      expect(out).toHaveLength(n);
+      for (const m of out!) expect([m.price, m.back, m.left]).toEqual([18, true, left]);
+    },
+  );
+
+  it("two prices that together would bring it to 0.00, though all three would not: the two are only named", async () => {
+    // 5 x 20.00 a line, 285.00 off: 15.00 left. Two go down by 10.00, one goes up by 10.00.
+    const items = ["l0", "l1", "l2"].map((id, i) => ({
+      ...line,
+      id,
+      productId: `p${i}`,
+      subtotal: 100,
+    }));
+    const step = (from: string, to: string, prices: number[]) => ({
+      meta: {
+        ...meta,
+        before: { customerId: from },
+        after: { customerId: to },
+        extra: { lines: movedLines(items.map((l, i) => ({ ...l, unitPrice: prices[i] }))) },
+      },
+    });
+    const moves = [step("a", "b", [20, 20, 20]), step("b", "a", [18, 18, 22])];
+    const out = await movedPricesOf(
+      prismaWith(jest.fn().mockResolvedValue(moves)),
+      undefined,
+      { ...inv, status: "SENT", items, total: 15, discount: 285, shippingFee: 0 },
+      admin,
+    );
+    expect(out!.map((m) => [m.price, m.left])).toEqual([
+      [18, true],
+      [18, true],
+      [22, undefined],
+    ]);
+  });
+
   it("History shows the move without its lines", async () => {
     const row = {
       id: "e1",
