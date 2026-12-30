@@ -1192,6 +1192,83 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)(
       expect(screen.getAllByText(/two parts.*the product on line 1/).length).toBeGreaterThan(0);
     });
 
+    describe("a stop of 1.5 s: the first part looks typed", () => {
+      const QTY = /two parts.*Qty on line 1/;
+      /** `first`, a stop, then `rest` with the scanner's Enter. */
+      async function parts(first: string, stop: number, rest: string, gap = 10) {
+        await pages[name].open();
+        const { qty } = boxes(0);
+        focus(qty);
+        act(() => qty.select());
+        await type(qty, first, gap);
+        await wait(stop);
+        await type(qty, rest, gap);
+        return qty;
+      }
+
+      it("the rest is not found: the field is named, one Enter is held", async () => {
+        const qty = await parts("7330", 1500, "00000035");
+        expect(submits(qty)).toBe(false);
+        await reply();
+        expect(qty.value).toBe("7330");
+        expect(screen.getAllByText(QTY)).toHaveLength(1);
+        await wait(1100);
+        expect(submits(qty)).toBe(false);
+        await wait(1100);
+        expect(submits(qty)).toBe(true);
+      });
+
+      it("Enter before the answer is held too", async () => {
+        const qty = await parts("7330", 1500, "00000035");
+        submits(qty);
+        await wait(1100);
+        expect(submits(qty)).toBe(false);
+        expect(screen.getAllByText(QTY)).toHaveLength(1);
+      });
+
+      it("neither part looks like a scan: the 12 digits are named, one Enter is held", async () => {
+        const qty = await parts("7330000", 1500, "00035", 70);
+        expect(submits(qty)).toBe(false);
+        expect(screen.getAllByText(QTY)).toHaveLength(1);
+        await wait(1100);
+        expect(submits(qty)).toBe(true);
+      });
+
+      it("the answer comes between the parts: what comes after it is named too", async () => {
+        const qty = await parts("7", 500, "7330000000");
+        await wait(400);
+        await reply();
+        expect(screen.getAllByText(QTY)).toHaveLength(1);
+        await wait(1000);
+        await type(qty, "42", 70);
+        await wait(400);
+        expect(screen.getAllByText(QTY)).toHaveLength(2);
+      });
+
+      it("a typed 12, then an unknown code: 12 stays, one question, then Enter goes", async () => {
+        const qty = await parts("12", 1200, NONE);
+        submits(qty);
+        await reply();
+        expect(qty.value).toBe("12");
+        expect(screen.getAllByText(QTY)).toHaveLength(1);
+        await wait(1100);
+        submits(qty);
+        await wait(1100);
+        expect(submits(qty)).toBe(true);
+        expect(shown()).toEqual(["Acme Cola | 12 |  | 9.99"]);
+      });
+
+      it("a typed 12, then a code that is found: no question", async () => {
+        const qty = await parts("12", 1200, B);
+        submits(qty);
+        await reply();
+        await wait(1100);
+        expect(submits(qty)).toBe(true);
+        expect(screen.queryByText(/two parts/)).toBeNull();
+        expect(shown()).toEqual(["Acme Cola | 12 |  | 9.99", BAG_1]);
+      });
+    });
+
     it("a click clears it: the next Enter goes", async () => {
       const cost = await broken();
       fireEvent.mouseDown(cost);
@@ -1220,6 +1297,37 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)(
     });
   },
 );
+
+describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, the scan box", (name) => {
+  const box = () => screen.getByRole("textbox", { name: /scan/i });
+  function scanInBox(code: string) {
+    set(box(), code);
+    key(box(), "Enter");
+  }
+
+  it("a scan while the bill is being saved isn't shown as added", async () => {
+    await pages[name].open();
+    mockSend.mockImplementation(() => new Promise(() => {}));
+    press(pages[name].save);
+    await wait(0);
+    expect(sent()).toHaveLength(1);
+    scanInBox(B);
+    scanInBox(B);
+    await reply();
+    expect([shown(), asked()]).toEqual([[COLA_3], 0]);
+  });
+
+  it("a count that was cleared: one scan is 1, two are 2", async () => {
+    await pages[name].open();
+    set(boxes(0).qty, "");
+    scanInBox(C);
+    await reply();
+    expect(shown()).toEqual(["Acme Cola | 1 |  | 9.99"]);
+    scanInBox(C);
+    await reply();
+    expect(shown()).toEqual(["Acme Cola | 2 |  | 9.99"]);
+  });
+});
 
 describe("New bill, another line's scan", () => {
   it("the empty line left alone on the bill keeps the cost typed on it", async () => {

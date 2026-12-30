@@ -222,7 +222,7 @@ function CreateBillModal({
     const blank = rows.length === 1 && !one.productId && !one.description && !figure;
     return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh);
   };
-  const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine);
+  const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine, createBill.isPending);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
@@ -591,7 +591,12 @@ function CreateBillModal({
               <p className="mt-1.5 text-navy/70">{poRefusal.advice}</p>
             </div>
           )}
-          <BillScanBox key={scans.formNo} scans={scans} onAdd={lines.count} />
+          <BillScanBox
+            key={scans.formNo}
+            scans={scans}
+            onAdd={lines.count}
+            busy={createBill.isPending}
+          />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label

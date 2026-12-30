@@ -8,6 +8,7 @@ import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 import type { useBillScans } from "./use-bill-scans";
 
+const BROKEN_MS = 2000; // a longer stop inside a code looks exactly like typing
 const QUICK_MS = 50; // nobody types six keys in a row this fast
 /** Goes along with a line's every change, so a late answer finds its line, or finds it gone. */
 const LINE = Symbol("line");
@@ -17,8 +18,8 @@ type Line = { productId: string; description: string; qty: string; [LINE]?: Mark
 export const lineOf = (row: Line): Mark => (row[LINE] ??= {});
 const digits = (text: string) => text.replace(/\D/g, "").length;
 const rowAt = (el?: Element) => Number(el?.closest("[data-line]")?.getAttribute("data-line") ?? -1);
-/** Keys less than 0.1 s apart. `was`: the line before the first one; `behind`: a scan came just before. */
-type Piece<Row> = { text: string; was: Row; quick: boolean; behind: boolean };
+/** Keys less than 0.1 s apart. `was`: the line before the first one; `behind`: a scan came just before; `after`: digits. */
+type Piece<Row> = { text: string; was: Row; quick: boolean; behind: boolean; after: boolean };
 const textOf = (run: Array<{ text: string }>) => run.map((p) => p.text).join("");
 
 /**
@@ -45,7 +46,7 @@ export function useLineScans<Row extends Line>(
     end: number;
     keyed?: boolean;
     typed?: boolean; // somebody changed the field since it was entered or highlighted
-    broken?: { said: boolean }; // a scan stopped without an end key: more of it may come, as if typed
+    broken?: { said?: boolean }; // a part of a scan may stand in the field; false: more of it may come
   }>({ pieces: [], last: -Infinity, end: -Infinity }).current;
   const clear = () => {
     live.timer = void clearTimeout(live.timer);
@@ -55,14 +56,16 @@ export function useLineScans<Row extends Line>(
 
   function key(el: HTMLInputElement, text: string, at: number) {
     const gap = at - live.last;
-    if (gap > 2 * SCAN_STALL_MAX_MS) live.broken = undefined; // a person's key
+    if (gap > BROKEN_MS) live.broken = undefined; // a person's key
     if (live.el !== el || gap > SCAN_STALL_MAX_MS) clear();
     live.el = el;
     const whole = digits(textOf(live.pieces.slice(-1))) >= 8;
     if (live.timer && gap > (whole ? PIECE_GAP_MS : REST_MS)) settle();
     if (!live.pieces.length || gap > PIECE_GAP_MS) {
       const was = newest.current[rowAt(el)];
-      live.pieces.push({ text: "", was, quick: true, behind: at - live.end <= REST_MS });
+      const behind = at - live.end <= REST_MS;
+      const after = !!live.typed && !!el.value && live.last !== live.end && gap <= BROKEN_MS;
+      live.pieces.push({ text: "", was, quick: true, behind, after });
     } else if (gap > QUICK_MS) live.pieces.at(-1)!.quick = false;
     live.pieces.at(-1)!.text += text;
     live.last = at;
@@ -72,11 +75,11 @@ export function useLineScans<Row extends Line>(
 
   /** What came after a broken scan stands in the field: that is said, so nobody saves it unseen. */
   function check(el: HTMLInputElement) {
-    if (live.broken) live.broken.said = true;
     const nth = [...el.closest("[data-line]")!.querySelectorAll("[type=number]")].indexOf(el);
     const field = ["the product", "Qty", "Pcs/case", "Unit Cost"][nth + 1];
-    const title = `A scan came in two parts. Check ${field} on line ${rowAt(el) + 1}.`;
+    const title = `A scan may have come in two parts. Check ${field} on line ${rowAt(el) + 1}.`;
     toast({ title, description: "Then press Enter or save again.", variant: "error" });
+    return true;
   }
 
   /** The keys have ended. A scan leaves the field now, once. False: plain typing, it stands as it is. */
@@ -95,7 +98,7 @@ export function useLineScans<Row extends Line>(
       return digits(textOf(same)) >= 8 ? same : undefined;
     };
     const codes: string[] = [];
-    let was: Row | undefined;
+    let [was, after]: [Row?, boolean?] = [];
     // From the last one back: a person's keys may stand before a scan.
     while (pieces.length) {
       const one = isScan(pieces.at(-1)!) ? pieces.slice(-1) : undefined;
@@ -103,15 +106,16 @@ export function useLineScans<Row extends Line>(
       const code = run(/^[^\s.]{2,}$/) ?? one ?? (el.type === "number" && run(/^\d{1,3}$/));
       if (!code) break;
       codes.unshift(textOf(code));
-      was = code[0].was;
+      ({ was, after } = code[0]);
       pieces.splice(-code.length);
     }
     const row = newest.current[rowAt(el)];
-    if (!was && pieces.length && live.broken?.said === false) check(el);
+    if (pieces.length && /^\d{8,}$/.test(el.value)) live.broken ??= { said: false };
+    if (!was && pieces.length && live.broken?.said === false) live.broken.said = check(el);
     if (!was || !row) return false;
     clear();
     live.end = live.last;
-    const broken = (live.broken = endAt === Infinity ? { said: false } : undefined);
+    const broken = (live.broken = endAt === Infinity ? { said: false } : after ? {} : undefined);
     const [line, shown] = [lineOf(row), el.value];
     if (!shown) el.value = ""; // "00-12" is no value, but a number box still shows it
     line.taken = {};
@@ -119,8 +123,9 @@ export function useLineScans<Row extends Line>(
     const back = { ...was, [LINE]: line };
     flushSync(() => setRows((prev) => prev.map((r) => (r[LINE] === line ? back : r))));
     if (el.type === "number" && document.activeElement === el) highlight(el);
+    const here = () => newest.current[rowAt(el)]?.[LINE] === line;
     const onClick = () => {
-      if (newest.current[rowAt(el)]?.[LINE] !== line) return; // the line is gone
+      if (!here()) return; // the line is gone
       el.focus();
       restoreValue(el, shown);
     };
@@ -128,9 +133,11 @@ export function useLineScans<Row extends Line>(
       if (!codes[1] && live.broken === broken && !broken?.said) live.broken = undefined; // it was whole
       count(product, line);
     };
+    // Digits typed just before a code that isn't found may be its first part.
+    const missed = (no?: object) => void (no && after && !broken?.said && here() && check(el));
     const action = shown ? { label: "Put it back", onClick } : undefined;
     for (const code of codes)
-      void scans.place(code, resolveBillScan(code, scans), found, undefined, action);
+      void scans.place(code, resolveBillScan(code, scans), found, undefined, action).then(missed);
     return true;
   }
 
@@ -198,14 +205,15 @@ export function useLineScans<Row extends Line>(
         if (e.key !== "Enter" && (e.key !== "Tab" || e.shiftKey)) return;
         const after = live.el === el && live.last === live.end ? e.timeStamp - live.end : Infinity;
         const again = e.key === "Enter" && after < SCAN_STALL_MAX_MS; // a scan's late or second Enter
+        const asked = live.broken?.said;
         if (!settle(e.timeStamp) && !again) {
           clear();
           if (e.key === "Tab" || !live.broken) return;
-          check(el); // a broken scan's Enter sends nothing, nor does a second one right behind it
+          if (asked || !live.broken.said) check(el); // a broken scan's Enter sends nothing, nor does a second one right behind it
           live.last = live.end = e.timeStamp;
           highlight(el);
+          live.broken = undefined;
         }
-        live.broken = undefined;
         e.preventDefault(); // the next scan comes here
         e.stopPropagation();
       },
