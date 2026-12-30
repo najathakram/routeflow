@@ -11,14 +11,14 @@ import { statusChangedLine } from "./order-status-lines";
 export function buildStatusUpdateData(
   order: Pick<Order, "deliveredAt" | "orderDate" | "fulfillPath" | "shippedAt" | "notes">,
   status: OrderStatus,
-  opts: { isDeliveredDemotion: boolean; reason?: string },
+  opts: { isDeliveredDemotion: boolean; reason?: string; deliveredAt?: Date },
 ) {
   return {
     status,
     // A backdated order was delivered on its business date, not on the day
     // staff got around to marking it.
     ...(status === OrderStatus.DELIVERED
-      ? { deliveredAt: order.deliveredAt ?? order.orderDate ?? new Date() }
+      ? { deliveredAt: opts.deliveredAt ?? order.deliveredAt ?? order.orderDate ?? new Date() }
       : {}),
     // A reopened order is no longer delivered — a stale deliveredAt would
     // keep it in delivered-on-date reports and reconcile passes.
