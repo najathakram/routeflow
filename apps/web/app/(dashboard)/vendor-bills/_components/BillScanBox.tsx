@@ -5,6 +5,7 @@ import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { askRest, codeLike, createScanRest, type Piece, PRESS_ALL } from "@/lib/scan-rest";
+import { startsScanRun } from "@/lib/scan-run";
 import { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 import type { useBillScans } from "./use-bill-scans";
@@ -31,6 +32,16 @@ export function BillScanBox({
   onRest.current = rested;
   const [rest] = React.useState(() => createScanRest((run) => onRest.current(run)));
   React.useEffect(() => rest.end, [rest]);
+  // A scan with the cursor in no field comes here (the till's rule, lib/scan-run).
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const box = scanInputRef.current;
+      if (!box || e.defaultPrevented || box.closest('[aria-hidden="true"]')) return;
+      if (startsScanRun(e)) box.focus(); // the browser types the key there
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [scanInputRef]);
   scans.ask.current = (late) => {
     if (!late) rest.now();
     return rest.text().trim();

@@ -1193,3 +1193,35 @@ describe("a scanner that sends no end key", () => {
     expect(left(`${unknown.join("")}1055`)).toHaveLength(1);
   });
 });
+
+describe("a scan that starts in no field (W-3584)", () => {
+  /** A key goes to the element with the cursor; what it types lands where the cursor is after it. */
+  const key = (text: string) => fireEvent.keyDown(document.activeElement!, { key: text });
+  const at = (el: HTMLElement) => act(() => el.focus());
+
+  it("a key on a button moves the cursor to the scan box; the window over it keeps its own", async () => {
+    await open();
+    at(button("Add Item"));
+    key("7");
+    expect(document.activeElement).toBe(box());
+    at(button("Add Item"));
+    const dialog = screen.getByRole("dialog");
+    dialog.setAttribute("aria-hidden", "true"); // as under another window
+    key("7");
+    expect(document.activeElement).not.toBe(box());
+    dialog.removeAttribute("aria-hidden");
+  });
+
+  it("a key in Notes stays there, and Enter and shortcuts stay with a button", async () => {
+    const dialog = await open();
+    const notes = dialog.querySelector("textarea")!;
+    at(notes);
+    key("7");
+    expect(document.activeElement).toBe(notes);
+    const add = button("Add Item");
+    at(add);
+    key("Enter");
+    fireEvent.keyDown(add, { key: "c", ctrlKey: true });
+    expect(document.activeElement).toBe(add);
+  });
+});

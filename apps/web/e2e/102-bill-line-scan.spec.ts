@@ -17,9 +17,17 @@ const [COLA, BAG, MUG] = Object.keys(CODES);
 
 const box = (page: Page, name: "qty" | "cost", line = 0) => page.locator(`#vb-${name}-${line}`);
 const names = (page: Page) => page.getByPlaceholder("Search product or scan barcode…");
-const scan = async (page: Page, code: string) => {
-  await page.keyboard.type(code, { delay: 5 });
-  await page.keyboard.press("Enter");
+/** All keys at once: a scanner doesn't wait for a slow page either. */
+const scan = (page: Page, code: string, end = "Enter") =>
+  Promise.all(
+    [...code, end]
+      .filter(Boolean)
+      .flatMap((key) => [page.keyboard.down(key), page.keyboard.up(key)]),
+  );
+/** The eye of the window, if it isn't that way already. */
+const eye = async (page: Page, name: string) => {
+  const button = page.getByRole("dialog").getByRole("button", { name, exact: true });
+  if (await button.count()) await button.click();
 };
 /** A person's keys: slower than a scanner's. */
 const type = (page: Page, figure: string) => page.keyboard.type(figure, { delay: 150 });
@@ -53,7 +61,9 @@ test.describe("Bill lines: a scan in a line's field (W-3584)", () => {
     await names(page).click();
     await scan(page, COLA);
     await expect(names(page)).toHaveValue(CODES[COLA]);
+    await page.waitForTimeout(400); // what comes sooner than 0.3 s after a scan belongs to it
     await box(page, "qty").fill("3");
+    await eye(page, "Show cost"); // a business may choose to start hidden
     await box(page, "cost").fill("9.99");
     late = 1500;
   });
@@ -109,5 +119,115 @@ test.describe("Bill lines: a scan in a line's field (W-3584)", () => {
     // The notice lies outside the open window, which hides it from roles.
     await page.locator("button", { hasText: "Put it back" }).click();
     await expect(box(page, "qty")).toHaveValue("12345678");
+  });
+
+  /** What the bill holds: each line's product and count. */
+  const bill = (page: Page) =>
+    expect.poll(() =>
+      names(page).evaluateAll((all) =>
+        (all as HTMLInputElement[]).map((name) => {
+          const line = name.closest("[data-line]")!;
+          return `${name.value} ${line.querySelector<HTMLInputElement>("[id^=vb-qty]")!.value}`;
+        }),
+      ),
+    );
+  const [C, B, M] = Object.values(CODES);
+
+  test.describe("the cursor left the line's fields", () => {
+    test.beforeEach(async ({ page }) => {
+      late = 0;
+      await eye(page, "Hide cost");
+    });
+    /** The scan puts the old cost back, so the field hides again once it is left. */
+    const scanInCost = async (page: Page) => {
+      await box(page, "cost").click();
+      await scan(page, BAG);
+      await bill(page).toEqual([`${C} 3`, `${B} 1`]);
+    };
+
+    test("a scan in a hidden cost, then Qty: the next scan counts", async ({ page }) => {
+      await scanInCost(page);
+      await box(page, "qty").click();
+      await expect(box(page, "qty")).toBeFocused();
+      await expect(box(page, "cost")).toHaveCount(0);
+      await scan(page, MUG);
+      await bill(page).toEqual([`${C} 3`, `${B} 1`, `${M} 1`]);
+    });
+
+    test("a scan in a hidden cost, then Shift+Tab: the next scan counts", async ({ page }) => {
+      await scanInCost(page);
+      await page.keyboard.press("Shift+Tab");
+      await expect(page.locator("#vb-pack-0")).toBeFocused();
+      await scan(page, MUG);
+      await bill(page).toEqual([`${C} 3`, `${B} 1`, `${M} 1`]);
+    });
+
+    test("a scan in a hidden cost, then 24 typed in Qty", async ({ page }) => {
+      await scanInCost(page);
+      await box(page, "qty").click();
+      await page.keyboard.press("Control+a");
+      await type(page, "24");
+      await bill(page).toEqual([`${C} 24`, `${B} 1`]);
+    });
+
+    test("a scan in a cost, Tab to the bin, scan: the line stays", async ({ page }) => {
+      await scanInCost(page);
+      await page.keyboard.press("Tab");
+      await scan(page, MUG);
+      await bill(page).toEqual([`${C} 3`, `${B} 1`, `${M} 1`]);
+    });
+
+    for (const end of ["Enter", ""])
+      test(`a click on empty space, then a scan ending ${end || "with no key"}`, async ({
+        page,
+      }) => {
+        await page.getByText("Line items", { exact: true }).click();
+        await scan(page, MUG, end);
+        await bill(page).toEqual([`${C} 3`, `${M} 1`]);
+      });
+
+    test("Add Item, then a scan: no extra line", async ({ page }) => {
+      await page.getByRole("button", { name: "Add Item" }).click();
+      await scan(page, MUG);
+      await bill(page).toEqual([`${C} 3`, " 1", `${M} 1`]);
+    });
+  });
+
+  test.describe("a saved draft in Edit", () => {
+    const id = "00000000-0000-4000-8000-00000000d4af";
+    const draft = {
+      id,
+      billNumber: "BILL-E2E-SCAN",
+      supplierId: "s1",
+      supplier: { id: "s1", name: "E2E Scan Supply" },
+      status: "DRAFT",
+      billDate: "2026-12-01",
+      dueDate: "2026-12-31",
+      totalOwed: 30,
+      totalPaid: 0,
+      items: [{ id: "i1", description: C, qty: 3, unitCost: 10, productId: "p1" }],
+      payments: [],
+      createdAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    };
+    const products = (page: Page) =>
+      expect.poll(() =>
+        page
+          .locator("[data-line]")
+          .evaluateAll((all) => all.map((line) => line.querySelector("input")!.value)),
+      );
+    test.beforeEach(async ({ page }) => {
+      late = 0;
+      await page.route(`**/api/v1/vendor-bills/${id}`, (route) => route.fulfill({ json: draft }));
+      await page.goto(`/vendor-bills/${id}`);
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await products(page).toEqual([C]);
+    });
+
+    test("a click on empty space, then a scan", async ({ page }) => {
+      await page.locator("label", { hasText: "Due date" }).click();
+      await scan(page, MUG);
+      await products(page).toEqual([C, M]);
+    });
   });
 });

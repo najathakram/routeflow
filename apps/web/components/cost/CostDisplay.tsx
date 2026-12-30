@@ -114,15 +114,18 @@ export function CostField({
   const [typed, setTyped] = React.useState<string | null>(null);
   // While the person is in it the field stays, also when a scan puts another value there: the next scan needs its focus
   const [inside, setInside] = React.useState(false);
+  const wrap = React.useRef<HTMLDivElement>(null);
   const current = value == null ? "" : String(value);
   if (shown || inside || current.trim() === "" || typed === current) {
     // display:contents: the wrapper only listens, it never changes the field's layout
     return (
       <div
+        ref={wrap}
         className="contents"
         onChange={(e) => setTyped((e.target as HTMLInputElement).value)}
         onFocus={() => setInside(true)}
-        onBlur={(e) => setInside(e.target === document.activeElement)} // another window in front: still in it
+        // Once the cursor has landed: a field that goes while it is on its way lets a window take it (W-3584)
+        onBlur={() => setTimeout(() => setInside(!!wrap.current?.contains(document.activeElement)))}
       >
         {children}
       </div>
