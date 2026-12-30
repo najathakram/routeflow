@@ -54,6 +54,7 @@ describe("toBuyerView", () => {
               trackedCategoryId: null,
               tenantId: "t1",
               variantName: "Mango",
+              nameIsWhole: true,
               parentProductId: "fam1",
               parent: { name: "Acme Pods", portalVisible: true, isActive: true, tenantId: "t1" },
             },
@@ -67,6 +68,7 @@ describe("toBuyerView", () => {
     );
     expect(view.items[0].product.parent).toEqual({ name: "Acme Pods" });
     expect(view.items[0].product.variantName).toBe("Mango");
+    expect(view.items[0].product.nameIsWhole).toBe(true); // W-3743: the customer sees the staff's name
   });
 });
 
@@ -105,6 +107,7 @@ const variantProduct = {
   unit: "each",
   unitsPerBox: null,
   variantName: "Mango",
+  nameIsWhole: true,
   parentProductId: "fam1",
   parent: { name: "Acme Pods", tenantId: "t1", portalVisible: true, isActive: true },
 };
@@ -118,6 +121,7 @@ describe("W-2424 buyer order read (toCustomerOrder)", () => {
     const p = out.lineItems[0].product;
     expect(p.parent).toEqual({ name: "Acme Pods" });
     expect(p.variantName).toBe("Mango");
+    expect(p.nameIsWhole).toBe(true); // W-3743: the customer sees the staff's name
     expect(p.parentProductId).toBe("fam1");
   });
   it("a plain product gains no parent", () => {

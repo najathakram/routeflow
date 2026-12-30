@@ -3,7 +3,6 @@
 import * as React from "react";
 import { useShellInsets } from "@/lib/use-shell-left";
 import { PriceReason } from "@/components/PriceReason";
-import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { avgCostText } from "@/components/CostPerBox";
 import { CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
@@ -2771,8 +2770,6 @@ export default function NewInvoicePage() {
               Cancel
             </button>
             <NewSaleBarMore actions={barActions} menuRef={moreMenuRef} />
-            {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
-            <DraftDockSlot className="max-md:[&_.dd-icon]:inline max-md:[&_.dd-word]:sr-only" />
           </div>
           {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
           <div className="shrink-0 text-right xl:hidden">

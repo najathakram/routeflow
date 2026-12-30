@@ -9,7 +9,8 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-export const STACK_PROJECT = "routeflow";
+// W-894: a second stack sets COMPOSE_PROJECT_NAME, and the guard must judge the project the command acts on.
+export const STACK_PROJECT = process.env.COMPOSE_PROJECT_NAME || "routeflow";
 const PROJECT_FILTER = `label=com.docker.compose.project=${STACK_PROJECT}`;
 const WORKING_DIR_LABEL = "com.docker.compose.project.working_dir";
 

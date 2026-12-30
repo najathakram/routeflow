@@ -178,3 +178,34 @@ describe.each([
     expect(versions()).toEqual([undefined]);
   });
 });
+
+describe("useSendInvoiceEmail names the last email the person was shown (W-3664)", () => {
+  const LAST = "2026-12-01T09:00:00.000Z";
+  const send = async (shown: object) => {
+    const { result } = renderHook(() => useSendInvoiceEmail() as unknown as Send, {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ shown });
+    });
+    return post.mock.calls.map((c) => c[1].shownLastSentAt);
+  };
+
+  it.each([
+    ["none", SHOWN, null],
+    ["one", { ...SHOWN, sendState: { ...SHOWN.sendState, lastSentAt: LAST } }, LAST],
+    ["a window that does not show it", { id: "inv-1", updatedAt: V1 }, undefined],
+  ])("%s", async (_what, shown, posted) => {
+    post.mockResolvedValue({ data: {} });
+    expect(await send(shown)).toEqual([posted]);
+  });
+
+  it("the repeat after a stale answer still names what the person saw, not the newest", async () => {
+    const shown = { ...SHOWN, sendState: { ...SHOWN.sendState, lastSentAt: LAST } };
+    post.mockRejectedValueOnce(stale()).mockResolvedValue({ data: {} });
+    get.mockResolvedValue({ data: { ...shown, updatedAt: V2 } });
+    expect(await send(shown)).toEqual([LAST, LAST]);
+  });
+});

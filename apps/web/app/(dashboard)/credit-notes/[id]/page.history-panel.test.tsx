@@ -33,7 +33,7 @@ jest.mock("@/lib/api/credit-notes", () => ({
     isLoading: false,
     isError: false,
   }),
-  useApplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
+  useApplyCreditNote: () => ({ mutateAsync: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),

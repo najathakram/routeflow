@@ -142,7 +142,9 @@ export function describeRunFailure(lastError: string): { text: string; retryable
   if (saleKey) return { text: RUN_SALE_COPY[saleKey], retryable: false };
   if (lastError.startsWith(RUN_UNFINALIZED_PREFIX)) {
     return {
-      text: "The invoice was created, but the run couldn't be finalized. Don't run it again.",
+      text: lastError.includes(API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING)
+        ? "The invoice was created and emailed, but it is still a draft. Open it and issue it. Don't run it again."
+        : "The invoice was created, but the run couldn't be finalized. Don't run it again.",
       retryable: false,
     };
   }

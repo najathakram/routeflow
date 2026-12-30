@@ -57,7 +57,8 @@ export function receiptLineDetail(l: {
     const word = unit ? (unit === "each" ? " each" : ` per ${unit}`) : "";
     return `${l.qty} × ${price}${word}`;
   }
-  const boxes = l.boxes ?? 0;
+  // no split stored at all: the quantity counts boxes, as the line's money does (computeLineSubtotal)
+  const boxes = l.boxes ?? (l.pieces == null ? l.qty : 0);
   const pieces = l.pieces ?? 0;
   const parts = [`${boxes} box${boxes === 1 ? "" : "es"}`];
   if (pieces) parts.push(`${pieces} pcs`);

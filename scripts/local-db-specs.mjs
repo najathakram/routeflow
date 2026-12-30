@@ -53,7 +53,7 @@ export function assertSpecDbName(name) {
 
 /**
  * The compose connection (same POSTGRES_USER / POSTGRES_PASSWORD defaults as docker-compose.yml and
- * scripts/local-env.mjs), always on loopback port 5432. `database` is the spec database, or the
+ * scripts/local-env.mjs), on loopback port 5432 (RF_PG_PORT, as compose). `database` is the spec database, or the
  * compose maintenance database `postgres` for CREATE/DROP.
  *
  * The host is the literal 127.0.0.1, not the name `localhost`: Prisma's engine resolves the name to
@@ -75,7 +75,7 @@ export function dbSpecHost(env) {
 export function composeConnection(env, database) {
   return {
     host: dbSpecHost(env),
-    port: 5432,
+    port: Number(env.RF_PG_PORT || 5432),
     user: env.POSTGRES_USER || "user",
     password: env.POSTGRES_PASSWORD || "pass",
     database,
@@ -175,7 +175,7 @@ const HELP = `${TAG}.mjs — run the DB spec lane on its own fresh database
 
 Usage: node scripts/local-db-specs.mjs [--keep] -- "<command string>"
 
-Creates rf_dbspec_<time>_<pid> on the local compose Postgres (127.0.0.1:5432, POSTGRES_USER /
+Creates rf_dbspec_<time>_<pid> on the local compose Postgres (127.0.0.1:5432 or RF_PG_PORT, POSTGRES_USER /
 POSTGRES_PASSWORD as in docker-compose.yml), applies every migration, runs the command with the
 compose connection pointed at it and RUN_DB_SPECS=local, then drops it (also on failure or Ctrl-C).
 Any RAILWAY_* variable is removed from the command's environment. RF_DBSPEC_HOST overrides the host
@@ -214,7 +214,7 @@ async function main() {
     await withAdmin(process.env, (c) => c.query(`CREATE DATABASE "${name}"`));
   } catch (e) {
     console.error(
-      `${TAG}: could not create ${name} on ${dbSpecHost(process.env)}:5432: ${e.message}`,
+      `${TAG}: could not create ${name} on ${dbSpecHost(process.env)}:${composeConnection(process.env, name).port}: ${e.message}`,
     );
     console.error(`${TAG}: is the compose Postgres up? (npm run db:up)`);
     return 2;

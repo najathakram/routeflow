@@ -91,6 +91,14 @@ const ALLOWED: Record<string, string> = {
     "propagates PRICE columns to recipes and moves named variants' PRICE columns; writes no name",
   "invoices/invoice-line-name.ts":
     "owner bug 2026-11-01: the shared Prisma select (variantName: true) and the composer for an invoice or estimate LINE description; it only reads a product's bare label through productDisplayName and writes no Product row",
+  "import/import-product-match.ts": "W-3743: the import matcher's product select and type (read)",
+  "selling-restrictions-admin/rule-target-read.ts":
+    "W-3743: composes a rule target's name through productDisplayName (read)",
+  "selling-restrictions-admin/rule-targets.service.ts": "W-3743: a select of variantName (read)",
+  "vendor-bills/product-matcher.ts":
+    "W-3743: composes a bill line's match name through productDisplayName (read)",
+  "vendor-bills/vendor-bills.service.ts":
+    "W-3743: two product selects for the bill line matcher (read); it writes no variant label",
 };
 
 describe("B1 variant-name writer census", () => {
