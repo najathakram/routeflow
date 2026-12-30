@@ -1801,7 +1801,7 @@ export class OrdersService implements OnApplicationBootstrap {
     ) {
       invoiceFailure = await settleOrderInvoice(this, id, this.logger, "shipped");
     }
-    if (dto.status === OrderStatus.DELIVERED && !(await opts.leaveVoided?.())) {
+    if (dto.status === OrderStatus.DELIVERED) {
       invoiceFailure = await settleOrderInvoice(
         this,
         id,

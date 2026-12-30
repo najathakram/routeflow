@@ -33,13 +33,13 @@ const back = (basis: string, more: object = {}) => ({
   ...{ day: "2026-12-03", basis, min: "2026-12-01", max: "2026-12-30" },
   ...more,
 });
-const open = async (backToDelivered: unknown, status = "CONFIRMED") => {
+const open = async (backToDelivered: unknown, status = "CONFIRMED", more: object = {}) => {
   seedSession("TENANT_ADMIN");
   const order = {
     ...{ id: "o1", orderNumber: "ORD-1", customerId: "c1", status, fulfillPath: "ROUTE" },
     ...{ customer: { id: "c1", businessName: "Acme Retail" }, editWindow: { editable: true } },
     ...{ cancelBlockedReason: null, urgent: false, subtotal: 10, tax: 0, total: 10 },
-    ...{ lineItems: [], backToDelivered },
+    ...{ lineItems: [], backToDelivered, ...more },
   };
   get.mockImplementation((url: string) =>
     Promise.resolve({ data: url === "/orders/o1" ? order : [] }),
@@ -97,6 +97,20 @@ it("no day anywhere: it says so, and a day outside the order's own is brought ba
     fireEvent.blur(field);
     expect(field).toHaveValue(kept);
   }
+});
+
+it.each([
+  ["recorded", ["VOID"], true],
+  ["orderDate", ["VOID"], true],
+  ["recorded", ["VOID", "SENT"], false],
+  ["recorded", [], false],
+])("day %s, invoices %j: says a new draft is made: %s", async (basis, statuses, said) => {
+  const invoices = statuses.map((status, i) => ({
+    ...{ id: `i${i}`, invoiceNumber: `INV-${i}`, status, total: 10 },
+  }));
+  await open(back(basis), "CONFIRMED", { invoices });
+  const text = /gets no message\. The invoice was voided, so this makes a new draft\./;
+  expect(!!screen.queryByText(text)).toBe(said);
 });
 
 it.each([

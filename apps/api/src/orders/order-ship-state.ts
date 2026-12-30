@@ -27,7 +27,6 @@ import { FulfillPath, OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import type { PrismaService } from "../prisma/prisma.service";
-import { voidedGoods } from "./back-to-delivered";
 import { appendOrderRevisionInTx } from "./order-revisions";
 import { type buildStatusUpdateData, writeStatusIfUnchanged } from "./order-status-claim";
 import { billsAtShipment } from "./order-status-invoicing";
@@ -81,8 +80,6 @@ export function shipStateMarker(
 async function guardDeliveredDemotion(
   tx: Parameters<typeof lockThenAssertNoLiveReturn>[0] & {
     auditLog: { create(args: any): Promise<unknown> };
-    invoice: { findMany(args: any): Promise<Array<{ status: string }>> };
-    order: { findUnique(args: any): Promise<unknown> };
   },
   order: Pick<ShipStateOrder, "id" | "status" | "tenantId" | "deliveredAt">,
   to: OrderStatus,
@@ -107,7 +104,6 @@ async function guardDeliveredDemotion(
           meta: {
             deliveredAt: order.deliveredAt.toISOString(),
             toStatus: to,
-            voidedGoods: await voidedGoods(tx, order.id),
           },
         },
       });

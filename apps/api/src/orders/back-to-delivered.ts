@@ -4,7 +4,7 @@
  * compare-and-set are those of "Mark delivered". Whether the order was delivered, and when, is read here, never sent.
  */
 import { BadRequestException, ConflictException } from "@nestjs/common";
-import { InvoiceStatus, type Order, OrderStatus, UserRole } from "@prisma/client";
+import { type Order, OrderStatus, UserRole } from "@prisma/client";
 import type { BackToDeliveredView } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -38,30 +38,11 @@ async function leftInFull(db: ReturnType<PrismaService["forTenant"]>, orderId: s
   return gone.some((l) => !hasDeliveryEvidence(basis, l.id));
 }
 
-/** The goods and prices of an order that was billed and has only void invoices now, else null. */
-export async function voidedGoods(
-  db: {
-    invoice: { findMany(args: any): Promise<Array<{ status: string }>> };
-    order: { findUnique(args: any): Promise<unknown> };
-  },
-  orderId: string,
-): Promise<string | null> {
-  const bills = await db.invoice.findMany({ where: { orderId }, select: { status: true } });
-  if (!bills.length || bills.some((b) => b.status !== InvoiceStatus.VOID)) return null;
-  const lines = {
-    where: { status: { not: "CANCELLED" } },
-    select: { productId: true, qty: true, unitPrice: true, subtotal: true },
-    orderBy: [{ productId: "asc" }, { qty: "asc" }, { unitPrice: "asc" }],
-  };
-  const select = { total: true, shippingFee: true, lineItems: lines };
-  return JSON.stringify(await db.order.findUnique({ where: { id: orderId }, select }));
-}
-
 /** Where a CONFIRMED order goes back to, or null when it was never delivered (a route delivery reopens at its stop). */
 export async function wayBack(
   prisma: PrismaService,
   order: ReopenedOrder,
-): Promise<{ at: Date; view: BackToDeliveredView; voided?: string | null } | null> {
+): Promise<{ at: Date; view: BackToDeliveredView } | null> {
   if (order.status !== OrderStatus.CONFIRMED || order.routeRunStopId) return null;
   const db = prisma.forTenant();
   // A cancel after the delivery ends it: the order starts afresh.
@@ -75,8 +56,7 @@ export async function wayBack(
     select: { action: true, meta: true, createdAt: true },
   });
   if (last?.action === AUDIT_ACTIONS.ORDER_CANCELLED) return null;
-  const record = last?.meta as
-    { deliveredAt: string; toStatus: string; voidedGoods: string | null } | undefined;
+  const record = last?.meta as { deliveredAt: string; toStatus: string } | undefined;
   if (record ? record.toStatus !== OrderStatus.CONFIRMED : !(await leftInFull(db, order.id)))
     return null;
   // Refused at the door since, then "Deliver again": the goods came back, so the old day is over.
@@ -95,7 +75,7 @@ export async function wayBack(
   if (record) {
     const at = new Date(record.deliveredAt);
     const view = { day: collectedDayOf(at, zone), basis: "recorded" as const, min, max };
-    return { at, view, voided: record.voidedGoods };
+    return { at, view };
   }
   const day = dated > max ? max : dated; // a till sale may be dated ahead
   const basis = order.orderDate ? "orderDate" : "none";
@@ -131,14 +111,10 @@ export async function backToDelivered(
     const picked = dto.deliveredOn.slice(0, 10);
     deliveredAt = new Date(isoFromCalendarDate(picked < min ? min : picked > max ? max : picked));
   }
-  // A void bill stays the last word only while nothing changed since the reopen; else the goods are billed as ever.
-  const leaveVoided = async () =>
-    !!back.voided && back.voided === (await voidedGoods(orders.prisma.forTenant(), id));
   try {
     return await orders.changeStatus(id, to, user, {
       silent: true,
       deliveredAt,
-      leaveVoided: () => leaveVoided().catch(() => false), // delivered by then: when in doubt, bill
     });
   } catch (e) {
     if (!changedMeanwhile(e)) throw e;

@@ -3,9 +3,9 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2 } from "lucide-react";
-import { savedWithoutInvoice, type BackToDeliveredView } from "@routeflow/types";
+import { savedWithoutInvoice } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
-import { useUpdateOrderStatus } from "@/lib/api/orders";
+import { useUpdateOrderStatus, type Order } from "@/lib/api/orders";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { useInvoiceMissing } from "./useInvoiceMissing";
 
@@ -17,7 +17,7 @@ export function BackToDeliveredTier({
   order,
   onDelivered,
 }: {
-  order: { id: string; backToDelivered?: BackToDeliveredView | null };
+  order: Pick<Order, "id" | "invoices" | "backToDelivered">;
   onDelivered: () => void;
 }) {
   const back = order.backToDelivered;
@@ -29,6 +29,8 @@ export function BackToDeliveredTier({
   if (!back) return null;
 
   const day = picked ?? back.day;
+  const allVoid = !!order.invoices?.length && order.invoices.every((i) => i.status === "VOID");
+  const after = `The customer gets no message.${allVoid ? " The invoice was voided, so this makes a new draft." : ""}`;
   // The server keeps the day inside the same two ends, so the field never shows one it would not use.
   const keepInside = () =>
     setPicked(!day ? back.day : day < back.min ? back.min : day > back.max ? back.max : day);
@@ -65,7 +67,7 @@ export function BackToDeliveredTier({
       </Button>
       {back.basis === "recorded" ? (
         <p className="text-sm text-navy/70">
-          {`Delivered on ${fmtCalendarDate(back.day)}, as before. The customer gets no message.`}
+          {`Delivered on ${fmtCalendarDate(back.day)}, as before. ${after}`}
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-2 text-sm text-navy/70">
@@ -79,9 +81,9 @@ export function BackToDeliveredTier({
             value={day}
             onChange={(e) => setPicked(e.target.value)}
             onBlur={keepInside}
-            className="h-11 rounded border border-surface-border px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+            className="h-11 w-40 rounded border border-surface-border px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
-          <p>The customer gets no message.</p>
+          <p>{after}</p>
         </div>
       )}
     </div>

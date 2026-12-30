@@ -1,6 +1,6 @@
 /**
  * W-3761: a Delivered order that was reopened goes back to Delivered as it was: one press, the old day, no customer message,
- * no credit check. The shelf and the invoice move only when the order itself was changed, as "Mark delivered" moves them.
+ * no credit check. The shelf and the invoice end as after an ordinary "Mark delivered".
  * Real OrdersService and InvoicesService over Postgres, pressed through the controller's own status route.
  *
  * Test tenants only (qa-w3761-*); acme placeholders. Run via `npm run local:test:db`.
@@ -21,6 +21,7 @@ import {
   deleteTestTenants,
 } from "../invoices/correction/testing/invoice-led-db-harness";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import { InvoiceCustomerMove } from "../invoices/invoice-customer-move";
 import { OrdersController } from "./orders.controller";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -140,7 +141,7 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
     const where = { tenantId: s.tenantId };
     const invoices = await prisma.invoice.findMany({
       where,
-      include: { items: true },
+      include: { items: true, customer: true },
       orderBy: { invoiceNumber: "asc" },
     });
     const product = await prisma.product.findUniqueOrThrow({ where: { id: s.a } });
@@ -149,6 +150,7 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
       moves: await prisma.stockMovement.count({ where }),
       invoices: invoices.map((i: any) => ({
         ...{ no: i.invoiceNumber, status: i.status, total: Number(i.total) },
+        customer: i.customer.businessName,
         lines: i.items.map((l: any) => [Number(l.qty), Number(l.unitPrice), Number(l.subtotal)]),
       })),
     };
@@ -168,8 +170,40 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
     emits.length = 0;
   };
   const voidIt = async (s: Sale) => {
-    const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: s.orderId } });
+    const invoice = await prisma.invoice.findFirstOrThrow({
+      where: { orderId: s.orderId, status: { not: "VOID" } },
+    });
     await s.inRun(() => h.invoicesService.voidInvoice(invoice.id, s.admin as any));
+  };
+
+  /** Bills `qty` of the order's one line by hand. */
+  const handBill = (s: Sale, qty: number) =>
+    s.inRun(() =>
+      h.invoicesService.createPartialFromOrder(s.orderId, {
+        items: [{ orderItemId: s.lineId, qty }],
+      } as any),
+    );
+  /** The order's void invoice, and so the order, goes to another shop. */
+  const moveToSecondShop = async (s: Sale) => {
+    const name = `second-${randomUUID()}`;
+    const { tenantId } = s;
+    const user = await prisma.user.create({
+      data: { email: `${name}@example.invalid`, username: name, role: "CUSTOMER", tenantId },
+    });
+    const to = await prisma.customer.create({
+      data: { userId: user.id, businessName: "Acme Second Shop", contactName: "T", tenantId },
+    });
+    const bill = await prisma.invoice.findFirstOrThrow({ where: { orderId: s.orderId } });
+    const mover = new InvoiceCustomerMove(
+      prisma,
+      { syncInvoiceCommissionSafe: async () => undefined } as never,
+      { assertLinesSellable: async () => undefined } as never,
+      { can: async () => false } as never,
+      { assertAuthorizedOrThrow: async () => undefined } as never,
+    );
+    const expectedUpdatedAt = bill.updatedAt.toISOString();
+    const dto = { customerId: to.id, expectedUpdatedAt, reason: "wrong shop" };
+    await s.inRun(() => mover.move(bill.id, dto as never, s.admin as never));
   };
 
   it("nothing changed: the old day to the second, no message, shelf and invoice the same", async () => {
@@ -192,19 +226,15 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
   }, 60_000);
 
   it.each([
-    ["sent", "SENT", null],
-    ["part paid", "PARTIAL", null],
-    ["voided", "VOID", null],
-    ["voided, with only a note written since the reopen", "VOID", { qty: 10, notes: "Back door" }],
+    ["sent", "SENT"],
+    ["part paid", "PARTIAL"],
   ])(
     "an invoice that is %s is neither raised, re-sent nor made a second time",
-    async (_name, status, note) => {
+    async (_name, status) => {
       const s = await sell();
-      if (status === "VOID") await voidIt(s);
-      else await prisma.invoice.updateMany({ where: { orderId: s.orderId }, data: { status } });
+      await prisma.invoice.updateMany({ where: { orderId: s.orderId }, data: { status } });
       const before = await books(s);
       await s.reopen();
-      if (note) await s.change(note);
       await s.back();
       expect(await day(s)).toBe(DAY.toISOString());
       expect(await books(s)).toEqual(before);
@@ -242,12 +272,7 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
   it("two live invoices beside a void one: all three stay as they are", async () => {
     const s = await sell();
     await voidIt(s);
-    for (const qty of [4, 6])
-      await s.inRun(() =>
-        h.invoicesService.createPartialFromOrder(s.orderId, {
-          items: [{ orderItemId: s.lineId, qty }],
-        } as any),
-      );
+    for (const qty of [4, 6]) await handBill(s, qty);
     const before = await books(s);
     expect(before.invoices.map((i: any) => i.total).sort()).toEqual([200, 300, 500]);
     await s.reopen();
@@ -256,22 +281,37 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
   }, 60_000);
 
   const SEVEN = { qty: 7, correctDelivered: true };
-  it.each([
-    ["void, then reopened, 7 instead of 10", "before", SEVEN, 350],
-    ["void, then reopened, 12 instead of 10", "before", { qty: 12, correctDelivered: true }, 600],
-    ["void, then reopened, a price of 45.00", "before", { qty: 10, unitPrice: 45 }, 450],
-    ["reopened, 7 instead of 10, then void", "after", SEVEN, 350],
-    ["reopened, then void, nothing changed", "after", null, 500],
-    ["void, nobody wrote down when", "unknown", null, 500],
+  type Since = object | ((s: Sale) => Promise<unknown>) | null;
+  it.each<[string, string, Since, number[], string?]>([
+    ["void, then reopened, nothing changed", "before", null, [500]],
+    ["void, then reopened, only a note", "before", { qty: 10, notes: "Back door" }, [500]],
+    ["void, then reopened, new customer", "before", moveToSecondShop, [500], "Acme Second Shop"],
+    [
+      "void, then reopened, billed by hand and voided again",
+      "before",
+      async (s) => {
+        await handBill(s, 10);
+        await voidIt(s);
+      },
+      [500],
+    ],
+    ["void, then reopened, 4 billed by hand", "before", (s) => handBill(s, 4), [200, 300]],
+    ["void, then reopened, 7 instead of 10", "before", SEVEN, [350]],
+    ["void, then reopened, 12 instead of 10", "before", { qty: 12, correctDelivered: true }, [600]],
+    ["void, then reopened, a price of 45.00", "before", { qty: 10, unitPrice: 45 }, [450]],
+    ["reopened, 7 instead of 10, then void", "after", SEVEN, [350]],
+    ["reopened, then void, nothing changed", "after", null, [500]],
+    ["void, nobody wrote down when", "unknown", null, [500]],
   ])(
     "the goods are billed once, as after an ordinary Mark delivered (%s)",
-    async (_name, when, change, total) => {
+    async (_name, when, change, totals, customer = "Acme Shop") => {
       const [s, twin] = [await sell(), await sell()];
       for (const x of [s, twin]) {
         if (when !== "after") await voidIt(x);
         await x.reopen();
         if (when === "unknown") await x.forget();
-        if (change) await x.change(change);
+        if (typeof change === "function") await change(x);
+        else if (change) await x.change(change);
         if (when === "after") await voidIt(x);
       }
       await twin.markDelivered();
@@ -280,12 +320,45 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
       await new Promise((r) => setTimeout(r, 50));
       const after = await books(s);
       const live = after.invoices.filter((i: any) => i.status !== "VOID");
-      expect(live.map((i: any) => i.total)).toEqual([total]);
+      expect(live.map((i: any) => [i.total, i.customer])).toEqual(totals.map((t) => [t, customer]));
       expect(after).toEqual(await books(twin));
       expect(messages()).toBe(0);
     },
     90_000,
   );
+
+  it("every invoice void, pressed by three people at once: one new draft, no error", async () => {
+    const s = await sell();
+    await voidIt(s);
+    await s.reopen();
+    await Promise.all([s.back(), s.back(), s.back()]);
+    const { invoices } = await books(s);
+    expect(invoices.map((i: any) => [i.status, i.total])).toEqual([
+      ["VOID", 500],
+      ["DRAFT", 500],
+    ]);
+  }, 60_000);
+
+  // The page's EXEMPT row in restriction-warning-wiring.pins.test.ts rests on this.
+  it("a selling rule that warns on every line is not asked on this press", async () => {
+    const s = await sell();
+    await voidIt(s);
+    await s.reopen();
+    const assertLinesSellable = jest.fn(async () => {
+      throw new ConflictException({ code: "RESTRICTION_WARNING" });
+    });
+    const getPolicy = async () => ({ enabled: true, addressPrecedence: "BILLING_FIRST" });
+    const services = [orders, h.invoicesService as any];
+    const own = services.map((x) => x.sellingRestrictions);
+    for (const x of services) x.sellingRestrictions = { getPolicy, assertLinesSellable };
+    try {
+      await s.back();
+    } finally {
+      services.forEach((x, i) => (x.sellingRestrictions = own[i]));
+    }
+    expect((await order(s)).status).toBe("DELIVERED");
+    expect(assertLinesSellable).toHaveBeenCalledTimes(0);
+  }, 60_000);
 
   it("over the credit limit: it still goes back", async () => {
     const s = await sell();
@@ -403,9 +476,7 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
       const rows = await prisma.auditLog.findMany({
         where: { entityId: s.orderId, action: REOPENED },
       });
-      expect(rows.map((r: any) => r.meta)).toEqual([
-        { deliveredAt: DAY.toISOString(), toStatus, voidedGoods: null },
-      ]);
+      expect(rows.map((r: any) => r.meta)).toEqual([{ deliveredAt: DAY.toISOString(), toStatus }]);
     },
     60_000,
   );
