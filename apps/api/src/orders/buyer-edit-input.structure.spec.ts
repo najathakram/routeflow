@@ -15,7 +15,7 @@ function sources(dir: string, out: Array<{ rel: string; src: string }> = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) {
-      if (e.name === "node_modules") continue;
+      if (e.name === "node_modules" || e.name === "testing") continue;
       sources(p, out);
     } else if (e.name.endsWith(".ts") && !/\.(spec|test)\.ts$/.test(e.name)) {
       out.push({

@@ -1,3 +1,5 @@
+import { roundMoney } from "@routeflow/pricing";
+
 /**
  * W-3647: one order line and its bills in memory, saved by the product's own functions: the copier, the draft page's plan, a
  * typed discount, the back-sync and the price follow. Real Postgres: `correction/line-discount-kept.db.spec.ts`.
@@ -237,7 +239,7 @@ export async function play(
   const amounts = () =>
     w
       .rows()
-      .map((r) => Number(r.subtotal).toFixed(2))
+      .map((r) => roundMoney(Number(r.subtotal)).toFixed(2))
       .join(" + ");
   const seen = [amounts()];
   await after?.(w, null, true);

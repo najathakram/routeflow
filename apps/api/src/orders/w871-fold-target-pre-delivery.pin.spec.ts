@@ -15,8 +15,9 @@ const SRC = path.join(__dirname, "..");
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) walk(p, out);
-    else if (e.name.endsWith(".ts") && !/\.(spec|test)\.ts$/.test(e.name)) out.push(p);
+    if (e.isDirectory()) {
+      if (e.name !== "testing") walk(p, out); // fixtures, not writers
+    } else if (e.name.endsWith(".ts") && !/\.(spec|test)\.ts$/.test(e.name)) out.push(p);
   }
   return out;
 }

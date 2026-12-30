@@ -42,15 +42,15 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
         orderBy: { createdAt: "asc" },
         include: { items: true },
       });
-    /** The bill's own page: every line as its box opens, `change` typed on the line of A. */
-    const page = async (index: number, change = {}) => {
+    /** The bill's own page: every line as its box opens, `change` typed on the line of A, `other` on the rest. */
+    const page = async (index: number, change = {}, other = {}) => {
       const inv = (await list())[index];
       const items = inv.items.map((r: any) => ({
         ...{ id: r.id, productId: r.productId, description: r.description, notes: r.notes },
         ...{ qty: Number(r.qty), unitPrice: Number(r.unitPrice), taxRate: Number(r.taxRate) },
         ...(r.boxes != null ? { boxes: r.boxes, pieces: r.pieces ?? 0 } : {}),
         discount: Number(r.lineDiscount ?? r.discount),
-        ...(w.nameOf(r) === "A" ? change : {}),
+        ...(w.nameOf(r) === "A" ? change : other),
       }));
       const expectedOrderRevisionNumber = await latestEditRevisionNumber(w.p, inv.orderId);
       const dto = { expectedUpdatedAt: inv.updatedAt.toISOString(), items };
@@ -189,13 +189,13 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
     );
 
     it(
-      "H bills of 5 and 5, 2.00 typed on the first, the second sent, another line's price changed",
+      "H bills of 5 and 5, 2.00 typed on the first, the second sent, another line's price changed on the draft",
       async () => {
-        const w = await billed({ lines: [A, { qty: 1, price: 7, less: 0 }] }, [[5, 1], [5]], false);
+        const w = await billed({ lines: [A, { qty: 1, price: 7, less: 0 }] }, [[5, 1], [5]]);
         await w.page(0, { discount: 2 });
         const { id } = (await w.list())[1];
         await w.p.invoice.update({ where: { id }, data: { status: "SENT" } });
-        await w.edit({ B: { unitPrice: 8 } });
+        await w.page(0, {}, { unitPrice: 8 });
         expect(await w.amounts()).toBe("98.00 + 95.00");
         expect(await w.line()).toBe("193.00");
       },

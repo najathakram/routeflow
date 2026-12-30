@@ -20,8 +20,9 @@ const read = (r: string) => fs.readFileSync(path.join(SRC, r), "utf8");
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) walk(p, out);
-    else if (e.name.endsWith(".ts") && !e.name.endsWith(".spec.ts") && !e.name.includes(".fake-"))
+    if (e.isDirectory()) {
+      if (e.name !== "testing") walk(p, out); // fixtures, not writers
+    } else if (e.name.endsWith(".ts") && !e.name.endsWith(".spec.ts") && !e.name.includes(".fake-"))
       out.push(p);
   }
   return out;
