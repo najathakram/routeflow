@@ -415,6 +415,7 @@ describe("assertEditCannotOverpay", () => {
       },
       invoiceItem: { findMany: async () => [{ ...doorLine, product: null }] },
       orderItem: { findMany: async (): Promise<unknown[]> => [] },
+      orderRevision: { findFirst: async (): Promise<unknown> => null },
     });
     const doorLine = { id: "ii-1", orderItemId: "oi-1", productId: "p", qty: 10, unitPrice: 10 };
     const judgeDoor = (
@@ -452,7 +453,6 @@ describe("assertEditCannotOverpay", () => {
       const run = (billed: number, projected: Parameters<typeof judgeDoor>[1] | null) => {
         const line = { ...doorLine, id: "oi-1", qty: billed, subtotal: 100 };
         tx.orderItem = { findMany: async () => [line] };
-        tx.orderRevision = { findFirst: async () => null };
         return assertNoCutBelowCredit(tx, "t", "ord-1", {
           projected: projected
             ? [{ invoiceId: "inv-1", projectedTotal: 100, lines: [{ ...doorLine, ...projected }] }]

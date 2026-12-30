@@ -21,6 +21,7 @@ const operator = {
 
 const line = (id: string, parent: { name: string; tenantId: string }) => ({
   id,
+  qty: 1,
   product: { id: `p-${id}`, name: "Mint", parentProductId: "fam", parent },
 });
 

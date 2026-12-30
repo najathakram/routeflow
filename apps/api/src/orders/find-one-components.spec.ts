@@ -44,6 +44,7 @@ describe("OrdersService.findOne components", () => {
       lineItems: [
         {
           id: "li-1",
+          qty: 12,
           components: [
             {
               id: "c1",
@@ -67,7 +68,7 @@ describe("OrdersService.findOne components", () => {
             },
           ],
         },
-        { id: "li-2" },
+        { id: "li-2", qty: 1 },
       ],
     });
     const out = (await service.findOne("o-1", operator)) as unknown as {

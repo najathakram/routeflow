@@ -77,6 +77,7 @@ export interface MergeLineWriteData extends OverrideStamp {
   unitsPerBox: number | null;
   unitPrice: number;
   subtotal: number;
+  lineDiscount: number;
   promoFreeUnits: number | null;
   priceType: PriceType;
   originalPrice: number | null;
