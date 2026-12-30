@@ -43,12 +43,15 @@ it("hidden: no cost and no margin in the page; one press shows every line", asyn
 });
 
 it("a newer bill's cost shows in the history only while costs show, and goes with them", async () => {
-  render(<CostPage start="shown">{line(31.27)}</CostPage>);
+  const { rerender } = render(<CostPage start="shown">{line(31.27)}</CostPage>);
   await userEvent.click(screen.getAllByText("cost $31.27 · 47.9%")[0]!);
   expect(screen.getByRole("dialog", { name: "Cost history" })).toHaveTextContent("$47.3100");
-  await userEvent.click(screen.getByRole("button", { name: "Hide cost" }));
+  // by keyboard: a click beside the window would close it anyway
+  screen.getByRole("button", { name: "Hide cost" }).focus();
+  await userEvent.keyboard("{Enter}");
   expect(document.body.innerHTML).not.toMatch(/47\.31|31\.27/);
-  await userEvent.click(screen.getByRole("button", { name: "Show cost" }));
+  await userEvent.keyboard("{Enter}");
+  rerender(<CostPage start="shown">{line(31.27, 61)}</CostPage>); // any next change of the line
   expect(screen.queryByRole("dialog")).toBeNull(); // closed stays closed
 });
 
