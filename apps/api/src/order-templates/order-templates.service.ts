@@ -86,6 +86,7 @@ interface CronRun {
   ban: { count: number; names: string } | null;
   placed?: boolean;
   replayed?: boolean;
+  /** The first try already suspended + audited the banned lines / told both sides about regulated skips. */
   suspended?: boolean;
   licenceTold?: boolean;
   nothingLeft?: boolean;
@@ -943,14 +944,7 @@ export class OrderTemplatesService {
     isStaffRole: boolean,
     unattended = false,
     /** Unattended runs: filled with the ban note, so the CALLER can notify after the attempt (finally). */
-    ctx?: {
-      ban: { count: number; names: string } | null;
-      placed?: boolean;
-      replayed?: boolean;
-      /** The cron's first try already suspended + audited the banned lines / told both sides about regulated skips. */
-      suspended?: boolean;
-      licenceTold?: boolean;
-      nothingLeft?: boolean;
+    ctx?: CronRun & {
       /** A buyer's manual run: the lines left out because a selling restriction hides them from this buyer. */
       restricted?: BuyerReorderSkippedLine[];
     },
@@ -1403,6 +1397,14 @@ export class OrderTemplatesService {
           },
           include: GENERATED_ORDER_INCLUDE,
         });
+        if (unattended)
+          await runKeys.saveOrThrow(
+            runKey,
+            restrictionTenantId,
+            RUN_SCOPE,
+            { tenantId: restrictionTenantId, orderId: order.id },
+            tx,
+          );
         await tGate.stampOrder(tx, restrictionDecision, order.id); // row 510: the clicker's override, same tx
         await syncOrderLineCompositions(
           tx,
@@ -1440,14 +1442,6 @@ export class OrderTemplatesService {
             customerFacing: !unattended && !isStaffRole,
           },
         );
-        if (unattended)
-          await runKeys.saveOrThrow(
-            runKey,
-            restrictionTenantId,
-            RUN_SCOPE,
-            { tenantId: restrictionTenantId, orderId: order.id },
-            tx,
-          );
         return order;
       }, STOCK_TX_OPTIONS),
     );

@@ -156,7 +156,11 @@ describeDb("W-1963 C4: standing orders meet the credit limit, real Postgres", ()
         ...INVOICE_EDIT_STUBS,
         reconcileOrderDraftInvoice: async () => undefined,
       },
-      creditNotes: { settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }) },
+      creditNotes: {
+        settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),
+        previewOrderCreditRelease: async () => [],
+        releaseOrderCreditsInTx: async () => [],
+      },
       logger: new Logger(OrdersService.name),
       inlineReturns: {},
       oversellReader: { read: async () => "off" },
@@ -255,6 +259,42 @@ describeDb("W-1963 C4: standing orders meet the credit limit, real Postgres", ()
       Number((await raw.product.findUniqueOrThrow({ where: { id: productIds[0] } })).currentStock),
     ).toBe(START_STOCK);
   });
+
+  const held = (id: string, data: object) => raw.order.update({ where: { id }, data });
+  it.each<[string, number, (id: string) => Promise<unknown>]>([
+    ["cancelled", 1, (id) => held(id, { status: "CANCELLED" })],
+    [
+      "moved to another day",
+      1,
+      (id) => held(id, { requestedDeliveryDate: new Date("2030-01-07") }),
+    ],
+    ["deleted", 0, (id) => tenantCtx.run(tenantId, () => ordersSvc.deleteOrder(id, operator))],
+  ])(
+    "W-3672: a held draft saved with its answer lost, then %s: no second order",
+    async (_what, left, change) => {
+      const real = prisma.tenantTransaction.bind(prisma);
+      const lost = jest.spyOn(prisma, "tenantTransaction").mockImplementationOnce((async (
+        ...args: Parameters<typeof real>
+      ) => {
+        await real(...args);
+        throw new Error("connection lost");
+      }) as never);
+      const mine = () => raw.order.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } });
+      const pause = jest.spyOn(cronTemplates as any, "pause").mockImplementation(async () => {
+        const [draft] = await mine();
+        expect(draft.status).toBe("DRAFT");
+        await change(draft.id);
+      });
+      try {
+        await cronTemplates.generateDailyOrders();
+        expect(pause).toHaveBeenCalledTimes(1);
+      } finally {
+        lost.mockRestore();
+        pause.mockRestore();
+      }
+      expect(await mine()).toHaveLength(left);
+    },
+  );
 
   it("block: buyer Reorder over the limit", async () => {
     const r = await outcome(generateAs(buyer));
