@@ -37,6 +37,8 @@ import { counterPay, type CounterPayOpts, type TillUser } from "./counter-paymen
 import { roundMoneyOrNull } from "./standalone-payment-writer";
 import { createPaymentRowInTx, editPaymentRowInTx } from "./payment-row-writer";
 import { withAfterCommit } from "../common/after-commit";
+import { isPaidBackCharge } from "../common/invoiced-sales";
+import { moveOrderlessCutInTx } from "./orderless-cut";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict } from "../common/tx-retry";
 import { NOT_REVERSED_ADVANCE_WHERE } from "../customers/advance-balance-write";
@@ -279,14 +281,18 @@ export async function updatePayment(
     // edit, a confirm (DRAFT → PAID) and a reopen (VOID → PAID) are real money on CONFIRMED money, through the ONE policy
     // (SA-862 rule 4: a confirm / reopen that confirmed money already covers is 409 UNCONFIRMED_PAYMENT_SUPERSEDED).
     const confirming = payment.status !== "PAID";
-    assertEditFits({
+    const fits = {
       total,
       others: otherPayments,
       amount,
       status: newPaymentStatus,
       confirming,
       checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
-    });
+    };
+    // W-3415: an edit can leave this invoice below a payment still to clear; when it clears, the rest becomes credit
+    const clears = ["DRAFT", "PENDING"].includes(payment.status) && newPaymentStatus === "PAID";
+    const spare = clears && isPaidBackCharge(inv) && amount <= Number(payment.amount);
+    assertEditFits(spare ? { ...fits, total: total + amount } : fits);
     assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write
     // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
     if (payment.status === "VOID" && newPaymentStatus !== "VOID")
@@ -317,7 +323,7 @@ export async function updatePayment(
     await guard?.recorded(tx, [paymentId], invoiceId);
     if (newPaymentStatus === "PAID") await flagUnconfirmedOverReserved(tx, inv, paymentId); // W-769: what this confirm displaced
 
-    const newPaid = othersTotal + effectiveAmount;
+    const newPaid = Math.min(othersTotal + effectiveAmount, spare ? total : Infinity);
     const newStatus = statusFromPayments(newPaid, total, inv.dueDate, inv.status, tz, "NOT_PAID");
     const updated = await tx.invoice.update({
       where: { id: invoiceId },
@@ -331,6 +337,9 @@ export async function updatePayment(
       },
       include: INVOICE_WITH_PAYMENTS,
     });
+    const by: any = { actor: opts.user, tenantId: deps.prisma.getTenantId() };
+    const locked: any = { invoice: updated, payments: updated.payments };
+    if (spare && !(await moveOrderlessCutInTx(tx, locked, updated, by))) assertEditFits(fits);
     after.defer(deps.gateway).emitInvoiceUpdated(deps.prisma.getTenantId(), {
       invoiceId: updated.id,
       invoiceNumber: updated.invoiceNumber,
@@ -355,9 +364,11 @@ export async function deletePayment(
   user: TillUser,
   body?: StaffVoidBody,
 ) {
-  return runStaffVoid(deps, invoiceId, paymentId, user, { body, door: "payment-delete" }, (tx) =>
-    tx.invoice.findUnique({ where: { id: invoiceId }, include: INVOICE_WITH_PAYMENTS }),
-  );
+  const opts = { body, door: "payment-delete" as const };
+  return runStaffVoid(deps, invoiceId, paymentId, user, opts, async (tx, undone) => ({
+    ...(await tx.invoice.findUnique({ where: { id: invoiceId }, include: INVOICE_WITH_PAYMENTS })),
+    ...(undone?.paidBack && { paidBack: undone.paidBack }),
+  }));
 }
 
 /** `voidPayment` (W-1899): the staff void, reporting what it undid when the receipt had kept credit. */
@@ -479,7 +490,7 @@ export async function setCheckStatus(
     });
     // W-1903 R4: a fee on a written-off invoice bills on its own invoice (bounce-fee: bills separately through
     // nsf-fee-invoice.ts); it needs a billable customer, the acknowledgement and a sound ledger, then the plan from above
-    const separate = fee > 0 && feeBillsSeparately(onInvoice?.status);
+    const separate = fee > 0 && !!onInvoice && feeBillsSeparately(onInvoice);
     if (separate) await assertFeeCustomerBillable(tx, onInvoice!); // before the ack gate: one confirm covers it
     const { grow } = onInvoice
       ? await gateWriteOffGrow(tx, onInvoice, payment, "bounce", dto)

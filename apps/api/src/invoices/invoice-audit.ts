@@ -171,6 +171,8 @@ export function auditIssuedInvoiceEdit(
     consented: boolean;
     /** W-1721: why the admin changed it (optional); trimmed, blank is null, cut at `AUDIT_REASON_MAX`. */
     reason?: string | null;
+    /** W-3415: the first row of an invoice this edit made, so it does not read as revised. */
+    unsent?: boolean;
   },
 ) {
   const { before, after } = p;
@@ -196,6 +198,7 @@ export function auditIssuedInvoiceEdit(
         taxBefore: num(before.taxAmount),
         taxAfter: num(after.taxAmount),
       }),
+      ...(p.unsent && { unsent: true }),
     },
   });
 }

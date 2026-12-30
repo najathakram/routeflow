@@ -249,6 +249,9 @@ export interface Invoice extends Pick<
 > {
   id: string;
   invoiceNumber: string;
+  /** W-3415: staff reads: what this invoice bills, when it was made for a bounced check or for credit paid out. */
+  feeForPaymentId?: string | null;
+  legacyDocumentId?: string | null; // an opening balance: its returned-check fee has its own invoice too
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
   routed?: boolean;
   /** W-1485: "category" = print headings over the stored line order; frozen at create, null on every older invoice. */
@@ -632,7 +635,13 @@ export function useUpdateInvoice({
   const qc = useQueryClient();
   return useMutation<
     /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
-    Invoice & { invoicesRestated?: InvoiceRestated[]; creditMoved?: true; notice?: string },
+    Invoice & {
+      invoicesRestated?: InvoiceRestated[];
+      creditMoved?: true;
+      notice?: string;
+      /** W-3415: the invoice made for what was added to one that bills paid-out credit. */
+      goodsInvoice?: { id: string; invoiceNumber: string; total: number };
+    },
     Error,
     { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
         /** null clears the due date of a sent sale. */
@@ -1112,7 +1121,7 @@ export function useUpdateInvoicePayment() {
 export function useDeleteInvoicePayment() {
   const qc = useQueryClient();
   return useMutation<
-    Invoice,
+    Invoice & { paidBack?: PaidBackCredit },
     Error,
     { invoiceId: string; paymentId: string; reason?: PaymentVoidClientReason }
   >({
@@ -1278,7 +1287,13 @@ export function useVoidPayment() {
 export function useSetCheckStatus() {
   const qc = useQueryClient();
   return useMutation<
-    { success: boolean; checkStatus: CheckStatus; check?: { paidBack?: PaidBackCredit } },
+    {
+      success: boolean;
+      checkStatus: CheckStatus;
+      check?: { paidBack?: PaidBackCredit };
+      /** The returned-check fee's own invoice, when it has one. */
+      feeInvoice?: { id: string; invoiceNumber: string };
+    },
     Error,
     SetCheckStatusDto
   >({

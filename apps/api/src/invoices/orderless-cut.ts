@@ -1,4 +1,5 @@
 import { CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
+import { isPaidBackCharge } from "../common/invoiced-sales";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { moveInvoiceExcessToCreditInTx, planExcessMoveInTx } from "./excess-to-credit";
 import {
@@ -28,6 +29,7 @@ type Invoice = {
   id: string;
   status: string;
   orderId?: string | null;
+  feeForPaymentId?: string | null;
   total: unknown;
   tenantId?: string | null;
 };
@@ -37,12 +39,14 @@ const PAID_UP: readonly string[] = [...EDITABLE_ISSUED_STATUSES, "PARTIAL", "PAI
 /** The excess of a cut this can move, judged from the invoice and its payment rows alone; 0 when it can't. */
 function excessOf(invoice: Invoice, payments: readonly Payment[], newTotal: number): number {
   if (invoice.orderId || !PAID_UP.includes(invoice.status)) return 0;
-  if (!(roundMoney(newTotal) < roundMoney(Number(invoice.total)))) return 0;
+  // W-3415: an invoice that bills paid-out credit keeps nothing over its total, a payment that clears late included
+  const paidBack = isPaidBackCharge(invoice);
+  if (!paidBack && !(roundMoney(newTotal) < roundMoney(Number(invoice.total)))) return 0;
   // Only confirmed outside money: a payment still to clear, applied credit or an advance keeps today's refusal.
   const { live, confirmed } = paymentCountsOf(payments);
   const applied = (p: Payment) =>
     p.status === "PAID" && CASH_METHOD_FILTER.notIn.includes(p.method as never);
-  if (live > confirmed || payments.some(applied)) return 0;
+  if ((live > confirmed && !paidBack) || payments.some(applied)) return 0;
   return Math.max(0, roundMoney(sumConfirmed(payments as any) - roundMoney(newTotal)));
 }
 
@@ -76,12 +80,11 @@ export async function judgeCutAgainstPaid(
   locked: LockedInvoiceForEdit,
   newTotal: number,
   mode: EditMode,
+  /** W-3415: what stays on this invoice, when the save puts the rest on another one. */
+  own: number = newTotal,
 ): Promise<void> {
   const { invoice, payments } = locked;
-  if (
-    mode === "ISSUED" &&
-    (await planOrderlessCut(tx, invoice, payments, newTotal, invoice.tenantId))
-  )
+  if (mode === "ISSUED" && (await planOrderlessCut(tx, invoice, payments, own, invoice.tenantId)))
     return;
   assertNotOverpaidByEdit(payments, newTotal, invoice.total);
 }
@@ -97,7 +100,9 @@ export async function moveOrderlessCutInTx(
   const total = roundMoney(Number(after.total));
   const plan = await planOrderlessCut(tx, before, payments, total, edit.tenantId);
   if (!plan) {
-    assertNotOverpaidByEdit(payments, total, before.total);
+    // W-3415: judged on both invoices together, so moving the added goods never refuses a save
+    const both = roundMoney(total + Number(after.goodsInvoice?.total ?? 0));
+    assertNotOverpaidByEdit(payments, both, before.total);
     return false;
   }
   const tenantId = edit.tenantId ?? null;
@@ -109,6 +114,7 @@ export async function moveOrderlessCutInTx(
     tx,
     { user: edit.actor as NonNullable<IssuedEditCtx["actor"]>, tenantId, timeZone },
     { invoiceId: before.id, rowId: plan.rowId, excess: plan.excess, body: {} },
+    { confirmedOnly: true },
   );
   const now = await tx.invoice.findUnique({
     where: { id: before.id },

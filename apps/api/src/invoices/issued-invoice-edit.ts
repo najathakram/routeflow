@@ -35,7 +35,7 @@ import { moveOrderlessCutInTx } from "./orderless-cut";
  * Under the lock, in the caller's transaction. Returns the updated invoice (with `include`), or null when the save is
  * not figure-free (or is a DRAFT) and the caller continues with its own money path.
  */
-const INCLUDE = {
+export const INCLUDE = {
   customer: { select: { id: true, businessName: true } },
   items: true,
   payments: true,
@@ -88,7 +88,7 @@ export async function afterIssuedEditInTx(
   locked: LockedInvoiceForEdit,
   after: any,
   edit: IssuedEditCtx,
-  opts: { money?: boolean } = {},
+  opts: { money?: boolean; unsent?: boolean } = {},
 ): Promise<any> {
   if (edit.mode !== "ISSUED") return after;
   const { invoice: before } = locked;
@@ -133,6 +133,7 @@ export async function afterIssuedEditInTx(
     figureFree: !opts.money,
     consented: !!edit.consented,
     reason: edit.dto.revisionReason,
+    unsent: opts.unsent,
   });
   return after;
 }

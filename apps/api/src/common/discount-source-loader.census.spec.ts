@@ -33,6 +33,8 @@ const PURE_CALLERS: Record<string, string> = {
   "invoices/stored-tax-state.ts": "defines taxStateOf; takes the loaded invoice from its caller",
   "invoices/finalize-order-recompute.ts":
     "its loader lives in invoices.service.ts (rule 1 covers it)",
+  "invoices/issued-edit-verdict.ts":
+    "asks invoice-edit-figures only which lines are pay-out lines; reads no mode",
   "invoices/manual-invoice-context.ts": "builds a NEW document (own createdAt, no source)",
   "invoices/order-backsync-lines.ts": "asks only whether the customer is exempt; reads no mode",
   "invoices/order-discount-share.ts": "reads the ORDER's own createdAt",

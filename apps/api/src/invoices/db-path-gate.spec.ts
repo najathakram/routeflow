@@ -56,6 +56,7 @@ const TX_FILES = [
   "apps/api/src/invoices/order-billing-lock.ts",
   "apps/api/src/invoices/orderless-cut.ts", // W-2600: the paid cut's move runs in the edit's tx
   "apps/api/src/invoices/overdue-sweep.service.ts",
+  "apps/api/src/invoices/paid-back-goods.ts", // W-3415: the added goods' invoice is written in the edit's tx
   "apps/api/src/invoices/payment-edit-ref.ts",
   "apps/api/src/invoices/payment-key-status.service.ts",
   "apps/api/src/invoices/payment-void-tx.ts",

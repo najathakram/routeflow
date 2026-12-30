@@ -49,3 +49,16 @@ export const paidBackDoneCopy = (amount: string, invoice: PaidBackCredit["invoic
   invoice
     ? `${amount} that was paid back is owed again on ${invoice.invoiceNumber}.`
     : `${amount} that was paid back is not billed: this customer can't be billed.`;
+
+/** W-3415: this invoice bills credit that was paid out (the mark's shape is `PAID_BACK_CHARGE_PREFIX` in the API). */
+export const billsPaidOutCredit = (invoice: { feeForPaymentId?: string | null } | undefined) =>
+  !!invoice?.feeForPaymentId?.startsWith("paid-back:");
+
+/** W-3415, on a payment still to clear that is over such an invoice (it clears into credit, never "void it"). */
+export const PAID_OUT_SPARE_COPY =
+  "This is more than the invoice needs. When it clears, the extra becomes customer credit.";
+/** W-3415, while editing such an invoice, and after a save that added something. */
+export const PAID_OUT_GOODS_COPY =
+  "This invoice bills credit that was paid out. What you add goes on its own invoice, so your sales stay right.";
+export const paidOutGoodsDoneCopy = (invoiceNumber: string, amount: string) =>
+  `${invoiceNumber} for ${amount} was created for what you added.`;

@@ -20,15 +20,26 @@ import {
   type CustomerMoveFacts,
 } from "./invoice-customer-move";
 import { isNsfLine } from "./nsf-line";
+import { isPaidBackCharge } from "../common/invoiced-sales";
+import { billsPaidOutCredit } from "@routeflow/types/payment-void-reason-copy";
 import { pickCustomerInvoiceFields } from "../common/staff-only-fields";
 
-describe("feeBillsSeparately (R1): only a WRITTEN_OFF invoice bills its fee on its own invoice", () => {
+const PLAIN = { feeForPaymentId: null, legacyDocumentId: null };
+
+describe("feeBillsSeparately (R1): a WRITTEN_OFF invoice, or one that is no sale, bills its fee on its own invoice", () => {
   it.each(Object.values(InvoiceStatus))("%s", (status) => {
-    expect(feeBillsSeparately(status)).toBe(status === InvoiceStatus.WRITTEN_OFF);
+    expect(feeBillsSeparately({ status, ...PLAIN })).toBe(status === InvoiceStatus.WRITTEN_OFF);
   });
-  it("an unknown or missing status keeps the in-invoice line", () => {
-    expect(feeBillsSeparately(undefined)).toBe(false);
-    expect(feeBillsSeparately(null)).toBe(false);
+  it.each([
+    ["bills paid-out credit (W-3415)", { feeForPaymentId: "paid-back:pay-1" }, true],
+    ["an opening balance (W-3415)", { legacyDocumentId: "doc-1" }, true],
+    ["bills a returned-check fee: a sale", { feeForPaymentId: "pay-1" }, false],
+  ])("a SENT invoice that %s", (_name, facts, separate) => {
+    expect(feeBillsSeparately({ ...PLAIN, status: "SENT", ...facts })).toBe(separate);
+  });
+  it("the web's reading of the mark is this one", () => {
+    for (const feeForPaymentId of ["paid-back:pay-1", "pay-1", null])
+      expect(billsPaidOutCredit({ feeForPaymentId })).toBe(isPaidBackCharge({ feeForPaymentId }));
   });
 });
 
@@ -159,10 +170,8 @@ describe("assertNotFeeInvoice (R7): the delete guard", () => {
       message: "This invoice bills a returned-check fee, so it can't be deleted. Void it instead.",
     });
   });
-  it("a paid-back charge is refused with its own sentence (W-3415)", () => {
-    expect(() => assertNotFeeInvoice({ feeForPaymentId: "paid-back:pay-1" })).toThrow(
-      "This invoice bills credit that was paid out before its payment failed, so it can't be deleted. Void it instead.",
-    );
+  it("a draft that bills paid-out credit can be deleted (W-3415: no payment row links to it)", () => {
+    expect(() => assertNotFeeInvoice({ feeForPaymentId: "paid-back:pay-1" })).not.toThrow();
   });
   it("lets every other invoice through", () => {
     expect(() => assertNotFeeInvoice({ feeForPaymentId: null })).not.toThrow();
@@ -314,11 +323,14 @@ function scan(read: (file: string) => string = (f) => readFileSync(f, "utf8")) {
 
 describe("one writer of the link columns and of the NSF line (L-406, test 13)", () => {
   const found = scan();
-  it("the link columns are written in two places only: the fee invoice create and the bounce's compare-and-swap (the move's facts and the sales filter only read them)", () => {
+  it("the link columns are written in the fee invoice create, the bounce's compare-and-swap, and for the paid-back mark its copy and its clearing (the rest only read them)", () => {
     expect(found.link).toEqual({
       "common/invoiced-sales.ts": 1, // W-3415: the sales filter leaves out a paid-back charge, never a write
       "invoices/nsf-fee-invoice.ts": 1, // feeForPaymentId on the fee invoice
       "invoices/invoice-payments.ts": 1, // nsfFeeInvoiceId in the bounce compare-and-swap data (no second payment update)
+      "invoices/invoice-edit-figures.ts": 1, // W-3415: the mark is cleared when no pay-out line is left
+      "invoices/issued-edit-verdict.ts": 1, // W-3415: hands the mark to the edit decision, never a write
+      "invoices/invoices.service.ts": 2, // W-3415: a copy keeps the paid-back mark (the key and its value)
       "invoices/invoice-customer-move.ts": 2, // the facts type and the facts read: a refusal, never a write
     });
   });
@@ -333,12 +345,12 @@ describe("one writer of the link columns and of the NSF line (L-406, test 13)", 
   });
   it("probes (L-377): the scan goes red on a second writer, and sees a select as a read", () => {
     const rogue = scan((f) =>
-      f.endsWith("invoices/invoices.service.ts")
+      f.split(sep).join("/").endsWith("invoices/invoices.service.ts")
         ? `${readFileSync(f, "utf8")}\ntx.invoice.update({ data: { feeForPaymentId: x } });\n` +
           `const l = { systemKind: InvoiceItemSystemKind.NSF_FEE };\n`
         : readFileSync(f, "utf8"),
     );
-    expect(rogue.link["invoices/invoices.service.ts"]).toBe(1);
+    expect(rogue.link["invoices/invoices.service.ts"]).toBe(3);
     expect(rogue.line["invoices/invoices.service.ts"]).toBe(1);
     expect(hits(LINK_KEY, "select: { feeForPaymentId: true, nsfFeeInvoiceId: false }")).toBe(0);
   });

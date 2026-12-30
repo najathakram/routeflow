@@ -114,6 +114,11 @@ export function isOpeningInvoice(invoice: { legacyDocumentId?: string | null }):
   return invoice.legacyDocumentId != null;
 }
 
+/** W-3415: this invoice bills credit that was paid out. */
+export function isPaidBackCharge(invoice: { feeForPaymentId?: string | null }): boolean {
+  return !!invoice.feeForPaymentId?.startsWith(PAID_BACK_CHARGE_PREFIX);
+}
+
 /**
  * Quantities are `Decimal(10,3)`, so they round to 3dp — NOT through `roundMoney`,
  * which is 2dp and would silently truncate a fractional imported qty. Money still

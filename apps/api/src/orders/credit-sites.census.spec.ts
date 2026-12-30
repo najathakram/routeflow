@@ -38,6 +38,8 @@ const EXEMPT: Record<string, string> = {
   "import/import.service.ts invoice.create": "an imported historical invoice, not new credit",
   "invoices/nsf-fee-invoice.ts invoice.create":
     "a bounced-check fee charged to the payer (W-1903), or cash already paid out of an undone return's credit (W-3361): a charge for money that left, not credit the business chooses to give; the limit must never refuse it, and the open balance still counts it",
+  "invoices/paid-back-goods.ts invoice.create":
+    "goods added to an invoice that bills paid-out credit (W-3415): the edit judges both halves together before it writes (assertEditableUnderLock gets the sum), so this create is never a second take",
   "legacy-import/post/opening-poster.ts invoice.create":
     "an opening-balance invoice, outside the limit's figure by rule",
 };

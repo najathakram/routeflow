@@ -36,6 +36,7 @@ import {
   editedItemsTotals,
   isFigureFreeEdit,
   planEditedLines,
+  splitPaidBack,
 } from "./invoice-edit-figures";
 import { assertEditAuthoredPrices, editedIssueDate, loadEditCatalog } from "./invoice-edit-plan";
 import { assertIssuedRaiseCredit, issuedEditCreditCheck } from "./invoice-credit-gate";
@@ -217,6 +218,7 @@ export async function previewInvoiceEdit(
     tax: taxBefore,
     total: totalBefore,
   };
+  let split: ReturnType<typeof splitPaidBack> = null;
   if (!figureFree) {
     // The save's tax step, then its totals (one body, invoice-edit-figures.ts).
     if (invoice.status === "DRAFT")
@@ -235,12 +237,15 @@ export async function previewInvoiceEdit(
     else restampEditLines(editLines, storedRows, recompute?.restampRate);
     // B1026: the save's discount-exceeds-line guard over the lines the edit writes (changed or new)
     assertNoNegativeLineSubtotal(editLines.filter((l) => !l.untouched).map((l) => l.data as any));
-    const t = editedItemsTotals(
-      editLines.map((l) => l.data),
-      invoice,
-      dto,
-      isTaxExempt,
-    );
+    split = splitPaidBack({ invoice, storedRows, isTaxExempt }, editLines, dto); // W-3415: the save's own split
+    const t =
+      split?.sum ??
+      editedItemsTotals(
+        editLines.map((l) => l.data),
+        invoice,
+        dto,
+        isTaxExempt,
+      );
     // B1030 / SA-651: not worse than stored
     assertInvoiceTotalsSane(
       { discount: t.discount, subtotal: t.subtotal, total: t.total },
@@ -278,9 +283,11 @@ export async function previewInvoiceEdit(
   });
   const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
   // W-2600: the save keeps the part paid over the new total as customer credit, so nothing is left to memo.
+  // W-3415: judged on what stays on this invoice; what goes on its own invoice is owed there.
+  const own = split?.own?.total ?? figures.total;
   const move =
-    raw.route === "credit_note" && !refused
-      ? await planOrderlessCut(db, invoice, payments, figures.total, tenantId)
+    raw.route !== "dated_note" && !refused
+      ? await planOrderlessCut(db, invoice, payments, own, tenantId)
       : null;
   const route = move
     ? { ...raw, route: "in_place" as const, excess: 0, creditCreated: move.excess }
@@ -305,7 +312,7 @@ export async function previewInvoiceEdit(
     // W-2707: after a move the payments are lower by what became credit.
     statusAfter: statusFromPayments(
       move ? roundMoney(paid - move.excess) : paid,
-      figures.total,
+      own,
       dueDate,
       invoice.status,
       zone,
@@ -315,7 +322,7 @@ export async function previewInvoiceEdit(
     subtotalAfter: figures.subtotal,
     taxAfter: figures.tax,
     taxDifference: roundMoney(figures.tax - taxBefore),
-    balanceAfter: Math.max(0, roundMoney(figures.total - paid)),
+    balanceAfter: roundMoney(Math.max(0, own - paid) + (split?.goods?.total ?? 0)),
     resyncs: {
       commission: route.route === "in_place" && roundMoney(figures.total - totalBefore) !== 0,
       ledger:

@@ -16,6 +16,8 @@ import { useInvoice, useUpdateInvoice, type Invoice } from "@/lib/api/invoices";
 import { rebaseInvoiceEdit, type RebaseServer, type SameChange } from "@/lib/invoice-edit-rebase";
 import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { emailedOf } from "@routeflow/types/invoice-send-state";
+import { billsPaidOutCredit, PAID_OUT_GOODS_COPY } from "@routeflow/types/payment-void-reason-copy";
+import { paidOutGoodsDoneCopy } from "@routeflow/types/payment-void-reason-copy";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
@@ -1304,6 +1306,8 @@ export default function EditInvoicePage() {
           const orderToo = !savedDraft && dto.expectedOrderRevisionNumber !== undefined;
           const linesMoved = JSON.stringify(items) !== JSON.stringify(opened.current?.lines);
           const status = String(saved?.status ?? "");
+          const own = saved?.goodsInvoice;
+          const added = own && paidOutGoodsDoneCopy(own.invoiceNumber, fmt.format(own.total));
           const said = [
             status && status !== invoice?.status
               ? `Saved. The invoice is now ${status.toLowerCase().replace("partial", "part paid")}.`
@@ -1311,6 +1315,7 @@ export default function EditInvoicePage() {
             creditMovedWords(saved?.invoicesRestated ?? []),
             stockWords(stockRows.current, soldLines),
             saved?.notice,
+            added,
           ];
           const done = {
             title: orderToo
@@ -1322,7 +1327,7 @@ export default function EditInvoicePage() {
               ? undefined
               : issued
                 ? said.filter(Boolean).join(" ")
-                : ["Draft invoice has been saved.", saved?.notice].filter(Boolean).join(" "),
+                : ["Draft invoice has been saved.", saved?.notice, added].filter(Boolean).join(" "),
             variant: "success" as const,
           };
           // W-2604: the one success path of a quiet and a reviewed save.
@@ -2248,6 +2253,9 @@ export default function EditInvoicePage() {
             notices={
               <>
                 {noticeBox}
+                {billsPaidOutCredit(invoice) && (
+                  <p className="text-xs text-navy/70">{PAID_OUT_GOODS_COPY}</p>
+                )}
                 {termsInvalid && (
                   <p className="text-xs text-amber-700">Fix the payment terms to save.</p>
                 )}

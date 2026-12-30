@@ -131,7 +131,8 @@ import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
-import { paidBackDoneCopy } from "@routeflow/types/payment-void-reason-copy";
+import { billsPaidOutCredit, paidBackDoneCopy } from "@routeflow/types/payment-void-reason-copy";
+import { PAID_OUT_SPARE_COPY } from "@routeflow/types/payment-void-reason-copy";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
 import { unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
@@ -1110,9 +1111,14 @@ export default function InvoiceDetailPage() {
     deletePayment.mutate(
       { invoiceId: invoice.id, paymentId: deletingPayment.id, reason },
       {
-        onSuccess: () => {
+        onSuccess: (done) => {
           setDeletingPayment(null);
-          toast({ title: "Payment voided", variant: "info" });
+          const back = done?.paidBack;
+          toast({
+            title: "Payment voided",
+            ...(back && { description: paidBackDoneCopy(fmt(back.amount), back.invoice) }),
+            variant: "info",
+          });
         },
         onError: (err: any) => {
           ownedErrorToast(toast, err, () => ({
@@ -1145,14 +1151,16 @@ export default function InvoiceDetailPage() {
         onSuccess: (done) => {
           if (checkStatus === "BOUNCED") setBouncingPayment(null);
           const paidBack = done?.check?.paidBack;
+          const said = [
+            paidBack && paidBackDoneCopy(fmt(paidBack.amount), paidBack.invoice),
+            done?.feeInvoice && `The fee is on ${done.feeInvoice.invoiceNumber}.`,
+          ].filter(Boolean);
           toast({
             title:
               checkStatus === "BOUNCED"
                 ? "Check marked as bounced"
                 : `Check marked as ${checkStatus.toLowerCase()}`,
-            ...(paidBack && {
-              description: paidBackDoneCopy(fmt(paidBack.amount), paidBack.invoice),
-            }),
+            ...(said.length && { description: said.join(" ") }),
             variant: checkStatus === "BOUNCED" ? "info" : "success",
           });
         },
@@ -2163,7 +2171,9 @@ export default function InvoiceDetailPage() {
                         </div>
                         {pmt.noLongerFits && !isVoided && (
                           <p className="mt-1 text-xs font-medium text-warning">
-                            {PAYMENT_NO_LONGER_FITS_COPY}
+                            {billsPaidOutCredit(invoice)
+                              ? PAID_OUT_SPARE_COPY
+                              : PAYMENT_NO_LONGER_FITS_COPY}
                           </p>
                         )}
                         {isVoided && (
@@ -2381,6 +2391,9 @@ export default function InvoiceDetailPage() {
         amount={Number(bouncingPayment?.amount ?? 0)}
         isPending={setCheckStatus.isPending}
         writtenOffInvoiceNumber={status === "WRITTEN_OFF" ? invoice.invoiceNumber : undefined}
+        invoiceId={id}
+        paymentId={bouncingPayment?.id}
+        feeOnOwnInvoice={billsPaidOutCredit(invoice) || !!invoice.legacyDocumentId}
       />
 
       <ConfirmDialog
