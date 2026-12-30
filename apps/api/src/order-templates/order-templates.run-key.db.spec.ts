@@ -1,0 +1,231 @@
+/**
+ * W-3672, real Postgres: a standing order was saved, the connection dropped before the answer came back, and somebody
+ * touched the order before the run's second try. The run's key commits with the order and outlives it, so the order is
+ * made once. The real run, the real merge on its lock, the real delete; only the lost answer and the pause are staged.
+ *
+ * Runs only under `npm run local:test:db`, on one throwaway `qa-w3672-<run>` tenant (assertTestTenant); afterAll deletes
+ * exactly the rows this run created.
+ */
+jest.mock("../invoices/invoices.service", () => ({
+  InvoicesService: jest.fn().mockImplementation(() => ({})),
+}));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { PrismaClient, UserRole } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { buildDbOrdersService } from "../common/testing/orders-service-db-harness";
+import { _resetLockPoolForTests } from "../common/db-locks";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
+import { OrderTemplatesService } from "./order-templates.service";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const AUTO = 10; // cases in the standing order
+const CART = 3; // cases in the customer's own cart
+
+describeDb("W-3672: a standing order saved with its answer lost is made once", () => {
+  let pool: Pool;
+  let raw: PrismaClient;
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let orders: any;
+  let templates: OrderTemplatesService;
+  const run = randomUUID().slice(0, 8);
+  const slug = assertTestTenant(`qa-w3672-${run}`, "order-templates.run-key.db.spec.ts");
+  let tenantId = "";
+  let customerId = "";
+  let productId = "";
+  let operator: any;
+  const sendToUser = jest.fn().mockResolvedValue(1);
+
+  const as = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+  const all = () =>
+    raw.order.findMany({
+      where: { tenantId },
+      include: { lineItems: true },
+      orderBy: { createdAt: "asc" },
+    });
+  const cases = async () =>
+    (await all()).map((o) => o.lineItems.reduce((sum, line) => sum + Number(line.qty), 0));
+  const stock = async () =>
+    Number((await raw.product.findUniqueOrThrow({ where: { id: productId } })).currentStock);
+  const makeTemplate = (name: string) =>
+    raw.orderTemplate.create({
+      data: {
+        tenantId,
+        customerId,
+        name,
+        daysOfWeek: [1, 2, 3, 4, 5, 6, 7],
+        createdByRole: "OPERATOR",
+        itemsEditedByRole: "OPERATOR",
+        items: { create: [{ tenantId, productId, qty: AUTO }] },
+      },
+    });
+
+  /** `runs` runs at once; the first order saved loses its answer; `between` happens before the second try. */
+  async function runWith(between: (savedId: string) => Promise<unknown>, runs = 1) {
+    const real = prisma.tenantTransaction.bind(prisma);
+    const once = jest.spyOn(prisma, "tenantTransaction").mockImplementationOnce((async (
+      ...args: Parameters<typeof real>
+    ) => {
+      await real(...args);
+      throw new Error("connection lost");
+    }) as never);
+    const pause = jest.spyOn(templates as any, "pause").mockImplementation(async () => {
+      const [saved] = await all();
+      if (saved) await between(saved.id);
+    });
+    try {
+      await Promise.all(Array.from({ length: runs }, () => templates.generateDailyOrders()));
+      expect(pause).toHaveBeenCalledTimes(1);
+    } finally {
+      once.mockRestore();
+      pause.mockRestore();
+    }
+  }
+
+  async function wipe() {
+    const where = { where: { tenantId } };
+    await raw.orderRevision.deleteMany(where);
+    await raw.auditLog.deleteMany(where);
+    await raw.stockMovement.deleteMany({ where: { productId } });
+    await raw.orderItem.deleteMany(where);
+    await raw.order.deleteMany(where);
+    await raw.idempotencyKey.deleteMany({ where: { response: { contains: tenantId } } });
+    await raw.orderTemplateItem.deleteMany(where);
+    await raw.orderTemplate.deleteMany(where);
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
+    raw = new PrismaClient({ adapter: new PrismaPg(pool) });
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    tenantId = (await raw.tenant.create({ data: { slug, name: slug, status: "ACTIVE" } })).id;
+    // The run lists the tenants of the whole database: narrow it to this one.
+    const only = new Proxy(prisma, {
+      get(target, key) {
+        if (key === "tenant") return { findMany: async () => [{ id: tenantId, status: "ACTIVE" }] };
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as PrismaService;
+    orders = buildDbOrdersService(only, tenantCtx);
+    templates = new OrderTemplatesService(
+      only,
+      tenantCtx,
+      orders,
+      { checkAuthorized: async () => ({ blocked: [] }) } as any,
+      { sendToCustomer: async () => undefined, sendToUser } as any,
+      { get: async () => "0" } as any, // settings.taxRate: 0% keeps the sums plain
+      {
+        assertLinesSellable: async () => undefined,
+        checkLinesSellable: async () => ({ outcome: "ALLOW", reasons: [] }),
+      } as any,
+      { read: async () => "off" } as any,
+      new RegulatedVisibilityService(prisma),
+    );
+    const user = (role: UserRole) =>
+      raw.user.create({
+        data: { email: `${role}-${run}@example.test`, username: `${role}-${run}`, role, tenantId },
+      });
+    const op = await user("OPERATOR");
+    operator = { sub: op.id, username: op.username, role: "OPERATOR", status: "ACTIVE", tenantId };
+    const userId = (await user("CUSTOMER")).id;
+    const customer = { userId, businessName: "acme", contactName: "acme", tenantId };
+    customerId = (await raw.customer.create({ data: customer })).id;
+    const product = { tenantId, name: `p ${run}`, unit: "each", pricePerUnit: 12 };
+    productId = (await raw.product.create({ data: product })).id;
+  });
+
+  beforeEach(async () => {
+    await wipe();
+    sendToUser.mockClear();
+    await raw.product.update({ where: { id: productId }, data: { currentStock: 100 } });
+    await makeTemplate("T1");
+  });
+
+  afterAll(async () => {
+    const swallow = () => undefined; // a failed cleanup must never mask a test's result
+    const where = { where: { tenantId } };
+    await wipe().catch(swallow);
+    await raw.product.deleteMany(where).catch(swallow);
+    await raw.customer.deleteMany(where).catch(swallow);
+    await raw.user.deleteMany(where).catch(swallow);
+    await raw.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+    await _resetLockPoolForTests();
+    await prisma?.$disconnect();
+    await raw?.$disconnect();
+    await pool?.end();
+  });
+
+  it("the customer's cart joins it: one order of 10 + 3 cases, not 20 + 3", async () => {
+    await runWith((savedId) =>
+      as(async () => {
+        const items = [{ productId, qty: CART }];
+        const { id } = await orders.create({ customerId, items }, operator, {
+          skipAutoMerge: true,
+        });
+        await raw.order.update({ where: { id }, data: { skipAutoMerge: false } });
+        await orders.mergeAllPendingForCustomer(customerId);
+        expect((await all()).map((o) => o.id)).toEqual([id]); // the standing order's own row is gone
+        expect(id).not.toBe(savedId);
+      }),
+    );
+    expect(await cases()).toEqual([AUTO + CART]);
+    expect(await stock()).toBe(100 - AUTO - CART);
+    expect(sendToUser).not.toHaveBeenCalled();
+  });
+
+  it("a person deletes it: it stays deleted, and the stock is back", async () => {
+    await runWith((id) => as(() => orders.deleteOrder(id, operator)));
+    expect(await cases()).toEqual([]);
+    expect(await stock()).toBe(100);
+    expect(sendToUser).not.toHaveBeenCalled();
+  });
+
+  it("a person cancels it: no second order", async () => {
+    await runWith((id) => raw.order.update({ where: { id }, data: { status: "CANCELLED" } }));
+    expect((await all()).map((o) => o.status)).toEqual(["CANCELLED"]);
+    expect(sendToUser).not.toHaveBeenCalled();
+  });
+
+  it("a person moves it to another day: no second order", async () => {
+    const requestedDeliveryDate = new Date("2030-01-07");
+    await runWith((id) => raw.order.update({ where: { id }, data: { requestedDeliveryDate } }));
+    expect(await cases()).toEqual([AUTO]);
+  });
+
+  it("the customer's second standing order folds it away in the same run: 20 cases for two, not 30", async () => {
+    await makeTemplate("T2");
+    await runWith(async () => undefined);
+    expect(await cases()).toEqual([2 * AUTO]);
+    expect(await stock()).toBe(100 - 2 * AUTO);
+    await templates.generateDailyOrders(); // the whole run again, the same day
+    expect(await cases()).toEqual([2 * AUTO]);
+  });
+
+  it("two runs at once, one loses its answer: each standing order once", async () => {
+    await makeTemplate("T2");
+    await runWith(async () => undefined, 2);
+    expect((await cases()).reduce((sum, qty) => sum + qty, 0)).toBe(2 * AUTO);
+    expect(await stock()).toBe(100 - 2 * AUTO);
+  });
+
+  it("the key speaks for the run only: after a delete a person's press makes the order", async () => {
+    await templates.generateDailyOrders();
+    const [{ id, templateId }] = await all();
+    await as(() => orders.deleteOrder(id, operator));
+    await as(() => templates.generateOrderForUser(templateId as string, operator));
+    expect(await cases()).toEqual([AUTO]);
+  });
+});

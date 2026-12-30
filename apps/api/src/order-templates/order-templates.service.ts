@@ -64,6 +64,8 @@ import { authorMarkerOf, orderSourceForChannel, withAuthor } from "../orders/lin
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { isoWeekdayUtc, startOfUtcDay } from "../common/utc-day";
 import { startOfCalendarDay } from "../common/calendar-date";
+import { IdempotencyService } from "../common/idempotency.service";
+import { countSuppressedByRemoval } from "../common/suppressed-by-removal";
 import { TENANT_ZONE_SELECT, tenantTimeZone, zoneFromConfig } from "../common/tenant-time-zone";
 import { retryStockTx } from "../common/tx-retry";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
@@ -76,6 +78,9 @@ import {
 import { runHourFor } from "./standing-run";
 import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
+const runKeys = new IdempotencyService();
+const RUN_SCOPE = "standing-order-run";
+
 /** What one template's run knows and already did; the second try gets the first one's. */
 interface CronRun {
   ban: { count: number; names: string } | null;
@@ -83,7 +88,7 @@ interface CronRun {
   replayed?: boolean;
   suspended?: boolean;
   licenceTold?: boolean;
-  orderId?: string;
+  nothingLeft?: boolean;
 }
 
 /** A due template as the 06:00 cron loads it (its items and the customer's name for operator notices). */
@@ -818,26 +823,13 @@ export class OrderTemplatesService {
           include: { items: true, customer: { select: { businessName: true } } },
         });
 
-        // REG-B131: a template the filter above dropped enters neither counter, so a tenant whose only
-        // due template belongs to a removed customer would log "0 created, 0 skipped" — identical to a
-        // day with no templates at all. Count the suppressed set once per tenant per tick (cron path).
-        // It feeds that log line only, so an error in it costs no orders.
-        const suppressed =
-          (await this.prisma
-            .forTenant()
-            .orderTemplate.count({
-              where: {
-                isActive: true,
-                daysOfWeek: { has: dayOfWeek },
-                customer: { deletedAt: { not: null } },
-              },
-            })
-            .catch(() => 0)) ?? 0;
-        if (suppressed > 0) {
-          this.logger.warn(
-            `[tenant:${tenant.id}] REG-B131: ${suppressed} standing-order template(s) suppressed — customer removed`,
-          );
-        }
+        const suppressed = await countSuppressedByRemoval(
+          this.prisma.forTenant().orderTemplate,
+          { isActive: true, daysOfWeek: { has: dayOfWeek } },
+          this.logger,
+          tenant.id,
+          "standing-order template(s)",
+        );
 
         for (const template of templates) {
           if (attempted.has(template.id)) continue;
@@ -858,11 +850,8 @@ export class OrderTemplatesService {
             continue;
           }
 
-          // A failed order may have been saved with its answer lost. Another order for that customer would fold it away
-          // (the merge deletes it) and the second try would make it again, so that customer's others wait behind it.
           const ctx: CronRun = { ban: null };
-          const waits = toRetry.some((r) => r.template.customerId === template.customerId);
-          const outcome = waits ? "failed" : await attemptOne(tenant.id, template, ctx, false);
+          const outcome = await attemptOne(tenant.id, template, ctx, false);
           if (outcome === "created") totalCreated++;
           else if (outcome === "skipped") totalSkipped++;
           else toRetry.push({ tenantId: tenant.id, template, ctx });
@@ -881,7 +870,7 @@ export class OrderTemplatesService {
 
     // SA-812a G-1, W-3672: an order that failed for any reason was not placed, or was saved and its answer lost. After EVERY
     // tenant has run, wait ONCE (a wide outage costs one backoff, not one per tenant) and try each once more, in order, in its own
-    // tenant scope; the check inside the order's transaction finds a saved one. What still fails is announced to that tenant's
+    // tenant scope; the run's key, saved with the order, finds a saved one. What still fails is announced to that tenant's
     // operators, once. `ctx` keeps the second try from repeating what the first already did, so the buyer gets one notice.
     if (toRetry.length > 0 || failedBusinesses.length > 0) {
       await this.pause(CUSTOMER_PRICES_RETRY_BACKOFF_MS);
@@ -961,8 +950,7 @@ export class OrderTemplatesService {
       /** The cron's first try already suspended + audited the banned lines / told both sides about regulated skips. */
       suspended?: boolean;
       licenceTold?: boolean;
-      /** The order the first try wrote: there only when its save went through, whatever day a merge gave it since. */
-      orderId?: string;
+      nothingLeft?: boolean;
       /** A buyer's manual run: the lines left out because a selling restriction hides them from this buyer. */
       restricted?: BuyerReorderSkippedLine[];
     },
@@ -1122,8 +1110,11 @@ export class OrderTemplatesService {
         // unattended and nothing left to order: no order will follow, so suspend, deactivate the
         // template once (the cron no longer selects it) and tell both sides ONCE, now, in one notice
         // that says it was deactivated and covers any banned line suspended earlier in this same run.
+        // The cron's second try finishes what the first began: the lines may be suspended, the rest not done.
+        const begun = ctx?.nothingLeft;
+        if (ctx) ctx.nothingLeft = true;
         const suspended = await this.suspendInactiveLines(template, inactiveIds);
-        if (suspended > 0) {
+        if (suspended > 0 || begun) {
           await this.deactivateForRestriction(template, "NO_ACTIVE_PRODUCTS");
           await this.notifyDeactivatedNoOrderableLines(template, banNote, inactiveCount, names);
         }
@@ -1361,23 +1352,29 @@ export class OrderTemplatesService {
         if (ctx?.replayed) ctx.replayed = false;
         if (replaySince) {
           // B1054: first statement. A concurrent twin that committed while we waited is returned as is.
-          let prior = await lockTemplateThenFindReplay(
+          const prior = await lockTemplateThenFindReplay(
             tx,
             template.id,
             restrictionTenantId,
             replaySince,
             unattended ? targetDay : undefined,
           );
-          if (!prior && ctx?.orderId)
-            prior = await tx.order.findFirst({
-              where: { id: ctx.orderId },
-              include: GENERATED_ORDER_INCLUDE,
-            });
           if (prior) {
             replayed = true;
             if (ctx) ctx.replayed = true;
             return prior;
           }
+        }
+        // The scheduled run makes one order per template and day. Its key commits with the order and outlives it, whether that
+        // order is merged, cancelled or deleted since. An unreadable key fails this try. A person's own press never reads it.
+        const runKey = `${template.id}:${targetDay.toISOString().slice(0, 10)}`;
+        if (
+          unattended &&
+          (await runKeys.checkOrThrow(runKey, restrictionTenantId, RUN_SCOPE, tx))
+        ) {
+          replayed = true;
+          if (ctx) ctx.replayed = true;
+          return null;
         }
         const authorChannel = authorMarkerOf(channel); // SA ruling (#3418): the run's judged channel
         await credit.inTx(tx); // C4: customer-credit lock (Block + a limit), judged after the replay check
@@ -1406,7 +1403,6 @@ export class OrderTemplatesService {
           },
           include: GENERATED_ORDER_INCLUDE,
         });
-        if (ctx) ctx.orderId = order.id;
         await tGate.stampOrder(tx, restrictionDecision, order.id); // row 510: the clicker's override, same tx
         await syncOrderLineCompositions(
           tx,
@@ -1444,6 +1440,14 @@ export class OrderTemplatesService {
             customerFacing: !unattended && !isStaffRole,
           },
         );
+        if (unattended)
+          await runKeys.saveOrThrow(
+            runKey,
+            restrictionTenantId,
+            RUN_SCOPE,
+            { tenantId: restrictionTenantId, orderId: order.id },
+            tx,
+          );
         return order;
       }, STOCK_TX_OPTIONS),
     );

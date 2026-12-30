@@ -101,6 +101,7 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     await raw.stockMovement.deleteMany({ where: { productId } });
     await raw.orderItem.deleteMany(where);
     await raw.order.deleteMany(where);
+    await raw.idempotencyKey.deleteMany({ where: { response: { contains: tenantId } } }); // the run's own keys
   }
 
   beforeAll(async () => {

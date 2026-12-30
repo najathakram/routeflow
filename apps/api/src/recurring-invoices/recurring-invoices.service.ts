@@ -35,6 +35,7 @@ import { loadTierBaseline } from "../invoices/invoice-line-override";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS } from "./recurring-run-issued";
 import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
+import { countSuppressedByRemoval } from "../common/suppressed-by-removal";
 
 export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS };
 /** REG-B106: RecurringInvoice.lastRunStatus values (schema comment: "SUCCESS" | "FAILED"). */
@@ -789,23 +790,13 @@ export class RecurringInvoicesService {
           include: { items: true, customer: true },
         });
 
-        // REG-B131: without this the tenant returns below before its per-tenant log whenever every due
-        // row belongs to a removed customer, leaving no line at all for that night. Count the suppressed
-        // set once per tenant per tick (cron path) so the suppression is visible and dated.
-        const suppressed =
-          (await this.prisma.forTenant().recurringInvoice.count({
-            where: {
-              isActive: true,
-              nextRunAt: { lte: today },
-              customer: { deletedAt: { not: null } },
-            },
-          })) ?? 0;
-        if (suppressed > 0) {
-          totalSuppressed += suppressed;
-          this.logger.warn(
-            `[tenant:${tenant.id}] REG-B131: ${suppressed} recurring invoice(s) suppressed — customer removed`,
-          );
-        }
+        totalSuppressed += await countSuppressedByRemoval(
+          this.prisma.forTenant().recurringInvoice,
+          { isActive: true, nextRunAt: { lte: today } },
+          this.logger,
+          tenant.id,
+          "recurring invoice(s)",
+        );
 
         if (due.length === 0) return;
         this.logger.log(`[tenant:${tenant.id}] Processing ${due.length} due recurring invoice(s)…`);

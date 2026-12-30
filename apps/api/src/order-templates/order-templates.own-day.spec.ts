@@ -17,6 +17,7 @@ import { Test } from "@nestjs/testing";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { IdempotencyService } from "../common/idempotency.service";
 import { OrdersService } from "../orders/orders.service";
 import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
 import { PrismaService } from "../prisma/prisma.service";
@@ -56,6 +57,7 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
   let service: OrderTemplatesService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let rows: Row[];
+  let keys: Map<string, unknown>; // the shared key table
   const merge = jest.fn();
   const sendToUser = jest.fn();
   const template = (id: string) => ({
@@ -71,6 +73,15 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
   beforeEach(async () => {
     jest.clearAllMocks();
     rows = [];
+    keys = new Map();
+    jest
+      .spyOn(IdempotencyService.prototype, "checkOrThrow")
+      .mockImplementation(async (key, tenant) => (keys.get(`${tenant} ${key}`) as never) ?? null);
+    jest
+      .spyOn(IdempotencyService.prototype, "saveOrThrow")
+      .mockImplementation(async (key, tenant, _scope, made) => {
+        keys.set(`${tenant} ${key}`, made);
+      });
     prisma = createMockPrisma();
     const ordersService = {
       mergeAllPendingForCustomer: merge.mockReset().mockResolvedValue(null),
@@ -189,10 +200,12 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     const alone: number[] = [];
     for (const hour of ["06", "08", "10"]) {
       rows = [];
+      keys.clear();
       alone.push(await runAt(zone, `${day}T${hour}:00:00Z`));
     }
     expect(alone).toEqual(made);
     rows = [];
+    keys.clear();
     expect(await runDay(zone, day)).toEqual(made);
   });
 
@@ -312,13 +325,36 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     expect(sendToUser).not.toHaveBeenCalled();
   });
 
-  it("saved, answer lost, and joined to a cart for another day before the second try: not made again", async () => {
+  it.each<[string, () => void]>([
+    ["joined to the customer's cart, and deleted by that", () => void (rows = [])],
+    ["deleted by a person", () => void (rows = [])],
+    ["cancelled by a person", () => void (rows[0].status = "CANCELLED")],
+    ["moved to Monday", () => void (rows[0].requestedDeliveryDate = new Date("2027-01-04"))],
+  ])("saved, answer lost, then %s before the second try: not made again", async (_what, change) => {
     answerLost();
-    (service as any).pause.mockImplementation(async () => {
-      rows[0].requestedDeliveryDate = new Date("2027-01-04");
-    });
-    expect(await runAt(null, "2027-01-01T06:00:00Z")).toBe(1);
+    (service as any).pause.mockImplementation(async () => change());
+    expect(await runAt(LA, "2027-01-01T08:00:00Z")).toBe(1);
+    expect([...keys.keys()]).toEqual(["test-tenant t1:2027-01-01"]);
     expect(sendToUser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["once: tried again and made", 1, 1, 0],
+    ["twice: not made, one notice", 2, 0, 1],
+  ])("the key can't be read, %s", async (_what, times, made, notices) => {
+    const read = jest.spyOn(IdempotencyService.prototype, "checkOrThrow");
+    for (let i = 0; i < times; i++) read.mockRejectedValueOnce(new Error("connection lost"));
+    expect(await runAt(LA, "2027-01-01T08:00:00Z")).toBe(made);
+    expect(sendToUser).toHaveBeenCalledTimes(notices);
+  });
+
+  it("the run made today's order; a person who presses the button later that day gets one too", async () => {
+    await runAt(LA, "2027-01-01T08:00:00Z");
+    jest.setSystemTime(new Date("2027-01-01T17:00:00Z"));
+    prisma.orderTemplate.findUnique.mockResolvedValue(template("t1"));
+    await service.generateOrder("t1");
+    expect(rows).toHaveLength(2);
+    expect(keys.size).toBe(1);
   });
 
   it("the cron's text and STANDING_RUN_HOURS name the same hours, in UTC, under the unchanged job name", () => {

@@ -97,6 +97,7 @@ describeDb("W-1963 C4: standing orders meet the credit limit, real Postgres", ()
     await raw.stockMovement.deleteMany({ where: { product: { tenantId } } });
     await raw.orderItem.deleteMany({ where: { tenantId } });
     await raw.order.deleteMany({ where: { tenantId } });
+    await raw.idempotencyKey.deleteMany({ where: { response: { contains: tenantId } } }); // the run's own keys
     await raw.product.updateMany({ where: { tenantId }, data: { currentStock: START_STOCK } });
   }
 
