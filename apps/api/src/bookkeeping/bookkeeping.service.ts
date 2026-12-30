@@ -14,6 +14,7 @@ import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-
 import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
+import { billCashOut, withoutBilledPurchases } from "../common/purchase-once";
 import { returnedCost } from "../common/returned-cost";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
 import { flagUnconfirmedOverReserved } from "../invoices/confirmed-basis";
@@ -176,6 +177,13 @@ export class BookkeepingService implements OnModuleInit {
       select: { id: true, businessName: true },
     });
     return new Map(rows.map((c) => [c.id, c.businessName]));
+  }
+
+  /** W-3675: a report's expenses without the stock purchases that stand as a supplier bill (purchase-once.ts). */
+  private countedExpenses<T extends { vendorBillId: string | null; amount: unknown }>(
+    expenses: T[],
+  ): Promise<T[]> {
+    return withoutBilledPurchases(this.prisma.forTenant(), this.requireTenantId(), expenses);
   }
 
   async findAll(query: ListTransactionsDto) {
@@ -1256,10 +1264,13 @@ export class BookkeepingService implements OnModuleInit {
           dateBasis: "issueDate",
           status: ACCRUAL_REVENUE_STATUSES,
         }),
-        this.prisma.forTenant().expense.findMany({
-          where: { deletedAt: null, date: { gte: fromDate, lte: toDate } },
-          include: { category: true },
-        }),
+        this.prisma
+          .forTenant()
+          .expense.findMany({
+            where: { deletedAt: null, date: { gte: fromDate, lte: toDate } },
+            include: { category: true },
+          })
+          .then((rows) => this.countedExpenses(rows)),
         fetchBadDebtExpense(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
         landedCostTrueUp(this.prisma.forTenant(), { from: fromDate, to: toDate }),
         returnedCost(this.prisma.forTenant(), { from: fromDate, to: toDate, timeZone: zone }),
@@ -1357,10 +1368,13 @@ export class BookkeepingService implements OnModuleInit {
       ),
     ]);
 
+    // W-3675: a payment on an expense's own bill is money the expense above already counts
+    const billsOut = await billCashOut(this.prisma.forTenant(), this.requireTenantId(), bills);
+
     const totalIn = payments.reduce((s, p) => s + money.amountOf(p), 0);
     const totalOut =
       expenses.reduce((s, e) => s + Number(e.amount), 0) +
-      bills.reduce((s, b) => s + Number(b.amount), 0) +
+      billsOut +
       supplierCredits.reduce((s, c) => s + Number(c.amount), 0) +
       payoutTotal(payouts);
     return {
@@ -1444,7 +1458,7 @@ export class BookkeepingService implements OnModuleInit {
         }),
         // Total collected (YTD): money received (W-2567), CONFIRMED only (F03), settledAt ?? paidAt (M2)
         money.total(settledInPeriodFilter(year)),
-        // Total expenses (YTD)
+        // Total expenses (YTD). W-3675: every one, a stock purchase too: this screen has no cost of goods.
         this.prisma.forTenant().expense.aggregate({
           where: { deletedAt: null, date: { gte: startOfYear } },
           _sum: { amount: true },
@@ -1522,6 +1536,13 @@ export class BookkeepingService implements OnModuleInit {
     ]);
     const nameOf = (id: string) => rankNames.get(id) ?? "";
     const money = await loadMoneyReceived(this.prisma.forTenant()); // W-2567: once, for all 17 windows
+    // the year's expenses, once, for the month bars and the top list
+    const expenses = await this.countedExpenses(
+      await this.prisma.forTenant().expense.findMany({
+        where: { deletedAt: null, date: { gte: startOfYear } },
+        include: { category: true },
+      }),
+    );
     const monthlyData: Array<{ month: string; sales: number; receipts: number; expenses: number }> =
       [];
     // B440: gross/creditNotes/externalRefunds summed across the 12 buckets,
@@ -1545,7 +1566,7 @@ export class BookkeepingService implements OnModuleInit {
         tz,
         now,
       );
-      const [netSales, receipts, expensesAgg] = await Promise.all([
+      const [netSales, receipts] = await Promise.all([
         // B440: sales is accrual net sales, not the inline gross aggregate.
         fetchAccrualNetSales(
           this.prisma.forTenant(),
@@ -1555,10 +1576,6 @@ export class BookkeepingService implements OnModuleInit {
         ),
         // F03/R1/T-B11s + W-2567: receipts are money received, on the settledAt ?? paidAt basis (M2)
         money.total(settledInPeriodFilter(receiptsBucket)),
-        this.prisma.forTenant().expense.aggregate({
-          where: { deletedAt: null, date: { gte: mStart, lte: mEnd } },
-          _sum: { amount: true },
-        }),
       ]);
       grossSalesYtd = roundMoney(grossSalesYtd + netSales.gross);
       creditNotesYtd = roundMoney(creditNotesYtd + netSales.creditNotes);
@@ -1567,17 +1584,15 @@ export class BookkeepingService implements OnModuleInit {
         month: mStart.toLocaleString("default", { month: "short" }),
         sales: netSales.net,
         receipts,
-        expenses: Number(expensesAgg._sum.amount ?? 0),
+        expenses: sumSignedMoney(
+          expenses.filter((e) => e.date >= mStart && e.date <= mEnd).map((e) => Number(e.amount)),
+        ),
       });
     }
     const totalSales = monthlyData.reduce((s, m) => s + m.sales, 0);
     const totalReceipts = monthlyData.reduce((s, m) => s + m.receipts, 0);
     const totalExpenses = monthlyData.reduce((s, m) => s + m.expenses, 0);
 
-    const expenses = await this.prisma.forTenant().expense.findMany({
-      where: { deletedAt: null, date: { gte: startOfYear } },
-      include: { category: true },
-    });
     const byCat: Record<string, number> = {};
     for (const e of expenses) {
       const catName = e.category?.name ?? "Uncategorized";
@@ -2154,11 +2169,13 @@ export class BookkeepingService implements OnModuleInit {
     const { fromDate, toDate } = await this.reportPeriod(from, to);
     const where: any = { deletedAt: null, date: { gte: fromDate, lte: toDate } };
     if (categoryId) where.categoryId = categoryId;
-    const expenses = await this.prisma.forTenant().expense.findMany({
-      where,
-      include: { category: true, supplier: { select: { id: true, name: true } } },
-      orderBy: { date: "desc" },
-    });
+    const expenses = await this.countedExpenses(
+      await this.prisma.forTenant().expense.findMany({
+        where,
+        include: { category: true, supplier: { select: { id: true, name: true } } },
+        orderBy: { date: "desc" },
+      }),
+    );
     return {
       data: expenses.map((e) => ({
         id: e.id,
@@ -2177,10 +2194,12 @@ export class BookkeepingService implements OnModuleInit {
 
   async getExpensesByCategoryReport(from?: string, to?: string) {
     const { fromDate, toDate } = await this.reportPeriod(from, to);
-    const expenses = await this.prisma.forTenant().expense.findMany({
-      where: { deletedAt: null, date: { gte: fromDate, lte: toDate } },
-      include: { category: true },
-    });
+    const expenses = await this.countedExpenses(
+      await this.prisma.forTenant().expense.findMany({
+        where: { deletedAt: null, date: { gte: fromDate, lte: toDate } },
+        include: { category: true },
+      }),
+    );
     const byCat: Record<
       string,
       { categoryId: string; categoryName: string; count: number; total: number }
@@ -2206,14 +2225,16 @@ export class BookkeepingService implements OnModuleInit {
 
   async getExpensesByCustomerReport(from?: string, to?: string) {
     const { fromDate, toDate } = await this.reportPeriod(from, to);
-    const expenses = await this.prisma.forTenant().expense.findMany({
-      where: {
-        deletedAt: null,
-        date: { gte: fromDate, lte: toDate },
-        customerId: { not: null },
-      },
-      include: { customer: { select: { id: true, businessName: true } } },
-    });
+    const expenses = await this.countedExpenses(
+      await this.prisma.forTenant().expense.findMany({
+        where: {
+          deletedAt: null,
+          date: { gte: fromDate, lte: toDate },
+          customerId: { not: null },
+        },
+        include: { customer: { select: { id: true, businessName: true } } },
+      }),
+    );
     const byCust: Record<
       string,
       { customerId: string; customerName: string; count: number; totalAmount: number }
