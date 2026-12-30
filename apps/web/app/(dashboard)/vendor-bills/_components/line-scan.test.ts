@@ -24,7 +24,7 @@ function typed(was: Row, keys: Partial<Row>) {
 describe("putBack", () => {
   it("takes the scan's digits out, and the mark that the cost was typed", () => {
     const { line, was, after } = typed(row("cola", "3", ""), { unitCost: "7330", costTyped: true });
-    const [back] = putBack([after], line, after, was);
+    const [back] = putBack([after], { line, after, was });
     expect(back.unitCost).toBe("");
     expect(back.costTyped).toBeUndefined();
   });
@@ -32,13 +32,19 @@ describe("putBack", () => {
   it("leaves what somebody changed since", () => {
     const { line, was, after } = typed(row("cola", "3"), { unitCost: "9.997330" });
     const now = [{ ...after, unitCost: "7.25" }];
-    expect(read(putBack(now, line, after, was))).toEqual(["cola 3 x 7.25"]);
+    expect(read(putBack(now, { line, after, was }))).toEqual(["cola 3 x 7.25"]);
+  });
+
+  it("a figure typed behind the scan stays, without the scan's digits", () => {
+    const { line, was, after } = typed(row("cola", "3"), { qty: "3733000000035" });
+    const now = [{ ...after, qty: "37330000000355" }];
+    expect(read(putBack(now, { line, after, was, typed: "5" }))).toEqual(["cola 5 x 9.99"]);
   });
 
   it("another line of the same product is not touched", () => {
     const { line, was, after } = typed(row("cola", "3"), { qty: "3733" });
     const now = [row("cola", "3733"), after];
-    expect(read(putBack(now, line, after, was))).toEqual(["cola 3733 x 9.99", "cola 3 x 9.99"]);
+    expect(read(putBack(now, { line, after, was }))).toEqual(["cola 3733 x 9.99", "cola 3 x 9.99"]);
   });
 });
 

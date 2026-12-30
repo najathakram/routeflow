@@ -6,12 +6,14 @@ import { land, LINE, type Line, lineOf, type Put, putBack } from "./line-scan";
 import type { ProductOption } from "./ProductCombobox";
 import type { useBillScans } from "./use-bill-scans";
 
+type Keys = [text: string, at: number, was?: Line]; // `was`: the line before them
 /** One field while it is typed in. `after`: its line as the last asked key left it. */
 type Field = {
   input: HTMLInputElement;
   line: object;
   rest: ReturnType<typeof createScanRest>;
   after?: Line;
+  held: string; // its text before the key
 };
 const done = () => "";
 
@@ -26,7 +28,7 @@ export function useLineScans<Row extends Line>(
   const newest = React.useRef(rows);
   newest.current = rows;
   const live = React.useRef<Field>(undefined);
-  const keyed = React.useRef(false); // the text that comes now was read from its key
+  const keyed = React.useRef<Keys>(undefined); // the text that comes now was read from this key
   const taken = React.useRef(new WeakMap<object, object>());
   scans.lines.current = {
     now: () => live.current?.rest.now(),
@@ -46,15 +48,16 @@ export function useLineScans<Row extends Line>(
   function count(product: ProductOption) {
     const f = live.current;
     const was = f?.rest.open().find((p) => p.by)?.was as Line | undefined;
-    change((prev) => put.add(f ? putBack(prev, f.line, f.after, was) : prev, product), f);
+    change((prev) => put.add(f ? putBack(prev, { ...f, was }) : prev, product), f);
   }
   /** False when it adds nothing. Without `f`: a line's camera. */
   function settle(line: object, was: Line, product: ProductOption, f?: Field, there = true) {
     const name = f?.input.type !== "number";
     const picker = !f || f.input.dataset.enter !== undefined;
+    const typed = name ? "" : f!.rest.open().reduce((all, p) => (p.asked ? all : all + p.text), "");
     let counts = true;
     change((prev) => {
-      const scan = { line, was, after: f?.after, name, picker, there };
+      const scan = { line, was, after: f?.after, typed, name, picker, there };
       const landed = land(prev, scan, product, put);
       counts = !!landed.rows;
       if (landed.shows) taken.current.set(line, {});
@@ -67,8 +70,7 @@ export function useLineScans<Row extends Line>(
   /** Asks about the keys of a field. False when they are no scan. */
   function ask(f: Field, run: Piece[], end?: "Enter" | "Tab") {
     const { type, dataset } = f.input;
-    const text = run.map((p) => p.text).join("");
-    const whole = text.trim();
+    const whole = run.reduce((all, p) => all + p.text, "").trim();
     const worth = (code: string) =>
       type === "number"
         ? codeLike(code) && code.replace(/\D/g, "").length >= 8 // no count or cost has as many
@@ -121,13 +123,17 @@ export function useLineScans<Row extends Line>(
     if (!row || busy) return;
     const line = lineOf(row);
     if (live.current?.input !== input || live.current.line !== line) {
-      const f: Field = { input, line, rest: createScanRest((run) => ask(f, run)) };
+      const f: Field = { input, line, held: "", rest: createScanRest((run) => ask(f, run)) };
       live.current = f;
     }
     return live.current;
   }
-  const push = (f: Field, text: string, at: number) =>
-    f.rest.push(f.rest.text() + text, at, find(f.line));
+  const push = (f: Field, [text, at, was]: Keys) => f.rest.push(f.rest.text() + text, at, was);
+  /** Text that is not behind what the field held went over it: a new run. A number box has no value at "12.". */
+  const typedOver = ({ input: { value }, held }: Field, text: string) =>
+    !!value && (!value.startsWith(held) || (value === held && /\w/.test(text)));
+  /** An end key, or the field is left: keys that are no code don't wait for the next ones. */
+  const endFigure = (f: Field) => f.rest.open().some((p) => p.asked) || f.rest.end();
 
   return {
     count,
@@ -142,28 +148,40 @@ export function useLineScans<Row extends Line>(
     props: {
       onKeyDownCapture(e: React.KeyboardEvent) {
         const f = fieldOf(e.target);
-        keyed.current = !!f && e.key.length === 1 && !e.ctrlKey && !e.metaKey;
+        keyed.current = undefined;
         if (!f || e.nativeEvent.isComposing) return;
-        if (keyed.current) return push(f, e.key, e.timeStamp);
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+          if (!f.input.validity.badInput) f.held = f.input.value;
+          return push(f, (keyed.current = [e.key, e.timeStamp, find(f.line)]));
+        }
         if (/^(Arrow|Back|Del|Esc|Home|End|Page)/.test(e.key)) return f.rest.end();
         if (e.key !== "Enter" && (e.key !== "Tab" || e.shiftKey)) return;
         const open = f.rest.open();
         const run = open.filter((p) => !p.by?.end);
         const asks = run.length > 0 && ask(f, run, e.key);
-        if (e.key === "Tab" || !(asks || open.some((p) => p.by?.end))) return;
-        e.preventDefault(); // also a second Enter while the first is looked up
+        if (!asks) endFigure(f);
+        const scan = (p: Piece) => e.key === "Enter" || (asks && codeLike(p.text)); // Tab: keys without a pause
+        if (!open.some((p) => p.by?.end && scan(p))) return;
+        e.preventDefault(); // the next scan comes here; also a second Enter while the first is looked up
         e.stopPropagation();
       },
       onInputCapture(e: React.FormEvent) {
-        const f = !keyed.current && fieldOf(e.target);
+        const f = fieldOf(e.target);
         // A handheld's whole code, a paste. A phone's keyboard gives the word so far with every key: no scan.
         const { data, isComposing } = e.nativeEvent as InputEvent;
-        if (f && data && !isComposing) push(f, data, e.timeStamp);
-        else if (f) f.rest.end();
-        keyed.current = false;
+        const key = keyed.current;
+        keyed.current = undefined;
+        if (!f) return;
+        const keys = key ?? (data && !isComposing ? [data, e.timeStamp, find(f.line)] : undefined);
+        const over = keys && typedOver(f, keys[0]);
+        if (!keys || over) f.rest.end();
+        if (keys && (over || !key)) push(f, keys);
+        f.held = f.input.value || f.held;
       },
       onBlurCapture(e: React.FocusEvent) {
-        if (e.target === live.current?.input) live.current.rest.now();
+        if (e.target !== live.current?.input) return;
+        live.current.rest.now();
+        endFigure(live.current);
       },
     },
   };

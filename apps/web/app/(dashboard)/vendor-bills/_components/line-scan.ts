@@ -6,9 +6,10 @@ export type Line = { productId: string; description: string; [LINE]?: object };
 export const lineOf = (row: Line) => (row[LINE] ??= {});
 
 const TYPED = ["qty", "packSize", "unitCost", "description"];
-
-/** The line as `was`, before a scan's first key; `after` its last one. What somebody changed since stays. */
-export function putBack<Row extends Line>(rows: Row[], line: object, after?: Line, was?: Line) {
+/** A `line` as it `was` before a scan's first key and `after` its last one; `typed`: a number typed behind the scan. */
+type Scan = { line: object; was?: Line; after?: Line; typed?: string };
+/** Takes the scan's text out of its line. What somebody changed since stays. */
+export function putBack<Row extends Line>(rows: Row[], { line, after, was, typed }: Scan) {
   if (!after || !was) return rows;
   const [a, w] = [after, was] as unknown as Record<string, unknown>[];
   return rows.map((row) => {
@@ -17,7 +18,8 @@ export function putBack<Row extends Line>(rows: Row[], line: object, after?: Lin
     const keys = Object.keys({ ...r, ...w });
     const same = keys.every((k) => k === "qty" || r[k] === a[k]); // one more counted is no change by hand
     for (const k of keys)
-      if (a[k] !== w[k] && r[k] === a[k] && (same || TYPED.includes(k))) r[k] = w[k];
+      if (typed && a[k] !== w[k] && TYPED.includes(k)) r[k] = typed;
+      else if (a[k] !== w[k] && r[k] === a[k] && (same || TYPED.includes(k))) r[k] = w[k];
     return r as Row;
   });
 }
@@ -35,16 +37,16 @@ export type Put<Row> = {
  */
 export function land<Row extends Line>(
   rows: Row[],
-  scan: { line: object; was: Line; after?: Line; name: boolean; picker: boolean; there: boolean },
+  scan: Scan & { was: Line; name: boolean; picker: boolean; there: boolean },
   product: ProductOption,
   { add, fill }: Put<Row>,
 ): { rows?: Row[]; shows?: boolean } {
-  const { line, was, after, name, picker, there } = scan;
+  const { line, was, name, picker, there } = scan;
   const row = rows.find((r) => r[LINE] === line);
   if (name && row && row.productId !== was.productId)
     return { rows: row.productId === product.id ? rows : add(rows, product) }; // picked by hand since
   if (name && row && !there) return {};
   if (name && row && !row.productId && (picker || !was.description))
     return { rows: rows.map((r) => (r === row ? fill(r, product) : r)), shows: true };
-  return { rows: add(putBack(rows, line, after, was), product, true), shows: true };
+  return { rows: add(putBack(rows, scan), product, true), shows: true };
 }

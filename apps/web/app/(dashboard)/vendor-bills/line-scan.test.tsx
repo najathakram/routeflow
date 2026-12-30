@@ -178,6 +178,15 @@ async function type(el: HTMLInputElement, text: string, gap = 10) {
     put(el, key);
   }
 }
+/** Types over what the box holds, as after a double click or Tab into it. */
+async function typeOver(el: HTMLInputElement, text: string, gap = 150) {
+  focus(el);
+  await wait(gap);
+  timed(createEvent.keyDown(el, { key: text[0] }), el);
+  const target = { value: text[0] };
+  timed(createEvent.input(el, { target, data: text[0], inputType: "insertText" }), el);
+  await type(el, text.slice(1), gap);
+}
 const key = (el: HTMLElement, name: string) => timed(createEvent.keyDown(el, { key: name }), el);
 /** As a browser: Tab leaves the box unless somebody stopped it. */
 const tab = (el: HTMLElement) => key(el, "Tab") && act(() => el.blur());
@@ -660,6 +669,128 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(asked()).toBe(0);
       expect(el).toHaveValue("B12345");
     });
+
+    const TWO = ["12.50", "13.75"];
+    it.each([
+      ["cost", TWO, "Tab", "cola 3 x 13.75"],
+      ["cost", TWO, "Enter", "cola 3 x 13.75"],
+      ["cost", TWO, "Save at once", "cola 3 x 13.75"],
+      ["cost", TWO, "Tab between", "cola 3 x 13.75"],
+      ["cost", ["1234.56", "1234.56"], "Tab", "cola 3 x 1234.56"],
+      ["qty", ["1200", "1300", "1400"], "Tab", "cola 1400 x 9.99"],
+    ] as Array<[Box, string[], string, string]>)(
+      "%s typed over, %j, %s: never asked, sent at the first press",
+      async (box, figures, end, line) => {
+        await page.open();
+        for (const figure of figures) {
+          await typeOver(boxes(0)[box], figure);
+          if (end === "Tab between") tab(boxes(0)[box]);
+        }
+        if (end === "Enter") key(boxes(0)[box], "Enter");
+        if (end === "Tab") tab(boxes(0)[box]);
+        save();
+        await wait(0);
+        expect(sent()).toEqual([[line]]);
+        await wait(500);
+        await reply();
+        expect(asked()).toBe(0);
+        const said = /Item not found|Not on the bill|isn't saved|without this/;
+        expect(screen.queryByText(said)).toBeNull();
+      },
+    );
+
+    it.each(["Tab", "Enter"])("a cost left with %s and typed on: never asked", async (end) => {
+      await page.open();
+      set(boxes(0).cost, "");
+      await type(boxes(0).cost, "1234", 150);
+      if (end === "Tab") tab(boxes(0).cost);
+      else key(boxes(0).cost, "Enter");
+      await type(boxes(0).cost, "5678", 150);
+      tab(boxes(0).cost);
+      await wait(500);
+      expect(asked()).toBe(0);
+    });
+
+    it("a cost pasted over another: never asked", async () => {
+      await page.open();
+      const { cost } = boxes(0);
+      focus(cost);
+      for (const value of ["1234.56", "1300.75"]) {
+        await wait(1_000);
+        timed(createEvent.input(cost, { target: { value }, data: value }), cost);
+      }
+      tab(cost);
+      await wait(500);
+      expect(asked()).toBe(0);
+      expect(cost).toHaveValue(1300.75);
+    });
+
+    it.each(["cost", "qty", "name"] as Box[])(
+      "R-5200, two scans that end with Tab in %s: the cursor stays, both count",
+      async (box) => {
+        await page.open();
+        await scan(boxes(0)[box], B, "Tab");
+        expect(boxes(0)[box]).toHaveFocus();
+        await scan(boxes(0)[box], C, "Tab");
+        await reply();
+        await reply();
+        tab(boxes(0)[box]);
+        expect(boxes(0)[box]).not.toHaveFocus();
+        expect(shown()).toEqual(["Acme Cola | 4 |  | 9.99", BAG_1]);
+      },
+    );
+
+    it("a name with digits typed by hand, then Tab: on to the next field", async () => {
+      await page.open([["", "1"]]);
+      await type(boxes(1).name, "Cup12345", 150);
+      tab(boxes(1).name);
+      expect(boxes(1).name).not.toHaveFocus();
+    });
+
+    it("a line's name typed over: never asks for both names in one", async () => {
+      await page.open([["", "1"]]);
+      await typeOver(boxes(1).name, "Cup12");
+      await typeOver(boxes(1).name, "Cup16");
+      expect(boxes(1).name).toHaveValue("Cup16");
+      tab(boxes(1).name);
+      await wait(500);
+      expect(asked()).toBe(0);
+    });
+
+    it.each(["cost", "qty"] as Box[])(
+      "a scan over a selected %s: put back, it counts",
+      async (box) => {
+        await page.open();
+        await typeOver(boxes(0)[box], "12", 150);
+        await wait(1_000);
+        await typeOver(boxes(0)[box], B, 10);
+        key(boxes(0)[box], "Enter");
+        await reply();
+        expect(shown()).toEqual([
+          box === "qty" ? "Acme Cola | 12 |  | 9.99" : "Acme Cola | 3 |  | 12",
+          BAG_1,
+        ]);
+      },
+    );
+
+    it.each([
+      ["qty", "5", "Enter", "Acme Cola | 5 |  | 9.99"],
+      ["qty", "24", "Tab", "Acme Cola | 24 |  | 9.99"],
+      ["cost", "13.75", "Enter", "Acme Cola | 3 |  | 13.75"],
+    ] as Array<[Box, string, End, string]>)(
+      "a scan in %s, then %s typed before the answer to its %s: the figure stays, the code goes",
+      async (box, figure, end, line) => {
+        await page.open();
+        await scan(boxes(0)[box], B, end);
+        await type(boxes(0)[box], figure, 150);
+        await reply();
+        await wait(400);
+        expect(shown()).toEqual([line, BAG_1]);
+        save();
+        await wait(0);
+        expect(sent()[0]).toHaveLength(2);
+      },
+    );
 
     it("another product picked from the list still changes the line", async () => {
       await page.open();
