@@ -1,5 +1,5 @@
 import { roundMoney } from "@routeflow/pricing";
-import { nameAfterSave, type StoredProductName } from "@routeflow/types";
+import { nameAfterSave, type StoredProductName } from "./name-after-save";
 import type {
   CreateFamilyRequest,
   FamilyVariantInput,

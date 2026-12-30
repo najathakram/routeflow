@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { variantNameSave } from "@routeflow/pricing";
 import ProductDetailPage from "./page";
 
 /**
@@ -84,8 +85,12 @@ const edit = (product: Record<string, unknown>) => {
   mount();
   fireEvent.click(screen.getAllByTitle("Edit product")[0]);
 };
+const field = (label: string) =>
+  label === "Variant of"
+    ? screen.getByText("None (standalone product)").closest("select")!
+    : screen.getByLabelText(label);
 const type = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.change(field(label), { target: { value } });
 const saved = () => {
   fireEvent.click(headerSave());
   return mutate.mock.calls[0][0] as Record<string, unknown>;
@@ -144,6 +149,57 @@ describe("W-3743: an old short product in edit mode", () => {
   });
 });
 
+describe("W-3743: the line is what the server stores from the body the page sends", () => {
+  /** Line and saved name of one edit, the name through the server's own rule. */
+  const run = (product: Record<string, unknown>, fields: Record<string, string>) => {
+    edit(product);
+    for (const [label, value] of Object.entries(fields)) type(label, value);
+    const said = line();
+    const body = saved();
+    const { name, variantName } = body;
+    const moves = body.parentProductId !== product.parentProductId;
+    const stored = variantNameSave(
+      product as never,
+      "Acme Bar 20K",
+      { name, variantName } as never,
+      moves,
+    );
+    return { said, body, name: stored.names.name };
+  };
+  const OUTSIDE = { ...ALONE, name: "Acme Bar 15K 5CT - Mint" };
+  const MOVED = {
+    ...MARKED,
+    name: "Acme Bar 20K - Mint",
+    parentProductId: "p9",
+    parent: { id: "p9", name: "Acme Pod" },
+  };
+
+  it("joining with a typed name and no flavor keeps the typed name", () => {
+    const r = run(OUTSIDE, { "Variant of": "p1", "Product name": "Acme Bar 20K - Mint" });
+    expect(r.body).toMatchObject({ name: "Acme Bar 20K - Mint", variantName: "" });
+    expect(r.said).toBe("Name will be: Acme Bar 20K - Mint");
+    expect(r.name).toBe("Acme Bar 20K - Mint");
+  });
+
+  it("moving to another family with a typed name: the flavor follows the typed ending", () => {
+    const r = run(MOVED, { "Variant of": "p1", "Product name": "Acme Bar 20K - Berry" });
+    expect(r.said).toBe("Name will be: Acme Bar 20K - Berry");
+    expect(r.name).toBe("Acme Bar 20K - Berry");
+  });
+
+  it.each([
+    ["joins, nothing typed", OUTSIDE, {}, "Acme Bar 15K 5CT - Mint"],
+    ["joins with a flavor", OUTSIDE, { "Flavor / variety": "Berry" }, "Acme Bar 15K 5CT - Mint"],
+    ["moves with a new flavor", MOVED, { "Flavor / variety": "Berry" }, "Acme Bar 20K - Berry"],
+    ["moves, flavor emptied", MOVED, { "Flavor / variety": "" }, "Acme Bar 20K - Mint"],
+  ])("%s", (_case, product, fields, name) => {
+    const r = run(product, { "Variant of": "p1", ...fields });
+    expect(r.name).toBe(name);
+    const stays = "The name stays as it is. You can change it above.";
+    expect(r.said).toBe(name === product.name ? stays : `Name will be: ${name}`);
+  });
+});
+
 describe("W-3743: the Edit variant window", () => {
   const NO_FLAVOR = { ...MARKED, id: "v4", name: "Acme Bar Mint 15K", variantName: null };
   const save = (variant: Record<string, unknown>, flavor: string | null, price?: string) => {
@@ -175,6 +231,19 @@ describe("W-3743: the Edit variant window", () => {
     expect(body).toMatchObject({ id: "v4", pricePerUnit: "2" });
     expect(body?.name ?? body?.variantName).toBeUndefined();
   });
+});
+
+it("the Edit variant window says which flavor is taken, in the server's words", () => {
+  const message = 'A variant named "Mint 5ct" already exists for this product';
+  mutate.mockImplementation((_p: unknown, opts: { onError: (e: unknown) => void }) =>
+    opts.onError({ response: { status: 409, data: { message } } }),
+  );
+  current = { ...FAMILY, variantName: "Original", variants: [SHORT] };
+  mount();
+  fireEvent.click(screen.getByTitle("Edit variant"));
+  fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: "Mint 5ct" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  expect(toast.mock.calls[0][0].description).toBe(message);
 });
 
 it("a product joining a family keeps its name, and the window says so before the link", () => {

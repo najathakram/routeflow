@@ -71,8 +71,6 @@ const ALLOWED: Record<string, string> = {
     "SA-823 PR-2: a Family row's new variant is built as a create() dto (the planner's name and flavor) and handed to ProductsService.create; it writes no Product row itself",
   "products/product-variant-name.ts":
     "W-3743: hands the ONE rule on from @routeflow/pricing; it touches no database",
-  "products/variant-name-census-scan.ts":
-    "this census's own scanner: a pattern with the rule's name",
   "buyer/buyer-catalog-where.ts": "a search filter on variantName (read)",
   "common/safe-text-cell.ts": "the field-label map for the formula-lead refusal copy",
   "common/text-cell-guards.ts": "the formula-lead guard: reads the candidate name, writes nothing",

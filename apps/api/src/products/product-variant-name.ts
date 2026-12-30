@@ -3,6 +3,7 @@ import {
   enterFamily,
   isPrefixOnly,
   stripParentPrefix,
+  variantNameSave,
   variantNameWrite,
   type NameDto,
   type VariantName,
@@ -10,7 +11,14 @@ import {
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /** The rule itself is shared with the web (`packages/pricing/src/product-variant-name.ts`); the api's callers take it from here. */
-export { enterFamily, isPrefixOnly, stripParentPrefix, variantNameWrite, type VariantName };
+export {
+  enterFamily,
+  isPrefixOnly,
+  stripParentPrefix,
+  variantNameSave,
+  variantNameWrite,
+  type VariantName,
+};
 
 /**
  * The ONE write-side normaliser: the bare label to store for `value` under `parentName`. A prefix-only value is a coded

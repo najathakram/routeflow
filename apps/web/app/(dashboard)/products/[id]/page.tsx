@@ -81,8 +81,8 @@ import { CountAdjustModal } from "./CountAdjustModal";
 import { FamilyVariantsEditor } from "@/components/family/FamilyVariantsEditor";
 import { NameAfterSave } from "@/components/family/NameAfterSave";
 import { displayProductName, nameInFamily } from "@/lib/product-display";
-import { nameAfterSave } from "@routeflow/types";
-import { ProductNameField, changedFlavor, nameIsBuilt } from "./ProductNameField";
+import { nameAfterSave, nameBody, nameIsBuilt } from "@/lib/name-after-save";
+import { ProductNameField } from "./ProductNameField";
 import { useReactivateFlow } from "./useReactivateFlow";
 import { ProductHeaderControls } from "./ProductHeaderControls";
 import { ProductHeaderLine } from "./ProductHeaderLine";
@@ -430,6 +430,12 @@ export default function ProductDetailPage() {
     : null;
   const typedName =
     editDraft.name === editDraft.nameWas ? undefined : (editDraft.name as string | undefined);
+  // One body: the lines above and below the fields show what Save sends.
+  const draftParentId = (editDraft.parentProductId as string) || undefined;
+  const draftFlavor = (editDraft.variantName as string) ?? "";
+  const draftNames = nameBody(product, draftParentId, draftFlavor, typedName);
+  const draftMoves = draftParentId !== product.parentProductId;
+  const draftShownName = nameAfterSave(product, draftFamily ?? "", draftNames, draftMoves);
 
   const startEdit = () => {
     packWhenEditStartedRef.current = {
@@ -520,10 +526,7 @@ export default function ProductDetailPage() {
     packSave.mutate(
       {
         id: id,
-        // W-3743: a typed name, else a changed flavor (the server then checks that it is free); never an unchanged name.
-        name:
-          (nameIsBuilt(product, draft.parentProductId) ? undefined : typedName) ??
-          (draft.parentProductId ? changedFlavor(product, draft.variantName) : undefined),
+        name: draft.parentProductId ? draftNames.name : typedName,
         unit: unitToSend,
         // SA-797a: every save carries unitsPerBox, so every save sends the pack the form opened with.
         ...expectedPackFor(
@@ -563,7 +566,7 @@ export default function ProductDetailPage() {
         ...(draft.parentProductId
           ? {
               parentProductId: draft.parentProductId,
-              variantName: draft.variantName?.trim() || undefined,
+              variantName: draftNames.variantName,
             }
           : product.parentProductId
             ? // "Variant of: None" on a linked product unlinks it: the same write as the Unlink button (audit 2026-10-14).
@@ -773,8 +776,7 @@ export default function ProductDetailPage() {
       updateProduct.mutate(
         {
           id: editingVariant.id,
-          name: changedFlavor(editingVariant, variantForm.variantName),
-          variantName: variantForm.variantName.trim() || undefined,
+          ...nameBody(editingVariant, editingVariant.parentProductId, variantForm.variantName),
           sku: variantForm.sku || undefined,
           unitSku: variantForm.unitSku || undefined,
           // Only a price the operator changed is sent (never the variant row the parent's cache embeds); untouched
@@ -1409,8 +1411,7 @@ export default function ProductDetailPage() {
                     <ProductNameField
                       product={product}
                       parentId={editDraft.parentProductId as string}
-                      family={draftFamily}
-                      flavor={(editDraft.variantName as string) ?? ""}
+                      builtName={draftShownName}
                       value={(editDraft.name as string) ?? ""}
                       onChange={(name) => setEditDraft((d) => ({ ...d, name }))}
                     />
@@ -1641,9 +1642,10 @@ export default function ProductDetailPage() {
                               stored={product}
                               family={draftFamily}
                               typedName={typedName}
-                              flavor={(editDraft.variantName as string) ?? ""}
-                              canType={!nameIsBuilt(product, editDraft.parentProductId as string)}
-                              enters={editDraft.parentProductId !== product.parentProductId}
+                              flavor={draftFlavor}
+                              body={draftNames}
+                              canType={!nameIsBuilt(product, draftParentId)}
+                              enters={draftMoves}
                             />
                           </div>
                         }
@@ -1666,10 +1668,7 @@ export default function ProductDetailPage() {
                     // AMBIGUOUS refusal below still fires untouched if the
                     // two names disagree on the count.
                     const classifyName = draftFamily
-                      ? nameAfterSave(product, draftFamily, {
-                          name: typedName,
-                          variantName: (editDraft.variantName as string) ?? "",
-                        })
+                      ? draftShownName
                       : ((editDraft.name as string) ?? product.name);
                     return (
                       <PackSizePrompt

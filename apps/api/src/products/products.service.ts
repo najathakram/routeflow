@@ -1,9 +1,9 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { productCodeInUse } from "./product-code-in-use";
 import {
-  enterFamily,
   bareVariantNames,
   stripParentPrefix,
+  variantNameSave,
   variantNameWrite,
   type VariantName,
 } from "./product-variant-name";
@@ -1255,11 +1255,9 @@ export class ProductsService {
           family,
         );
       const moves = parentId !== existing.parentProductId;
-      const asked = planned ?? variantNameWrite(stored, familyName, sent);
-      // Only a name nobody typed in this save settles.
-      const settles = moves && !planned && asked.name === stored.name;
-      let names = settles ? enterFamily(asked, familyName) : asked;
-      let keptShortName = names !== asked;
+      const saved = variantNameSave(stored, familyName, sent, moves);
+      let names = planned ?? saved.names;
+      let keptShortName = !planned && saved.settled;
       const isStored = names.name === stored.name;
       const typed =
         sent.name !== undefined &&

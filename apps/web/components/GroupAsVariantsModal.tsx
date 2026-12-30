@@ -6,7 +6,7 @@ import { X, GitBranch, AlertCircle, ArrowRight } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { groupNote } from "@/lib/kept-labels-copy";
 import { useBulkAssignParent, type BulkAssignParentResult } from "@/lib/api/products";
-import { nameAfterSave } from "@routeflow/types";
+import { nameAfterSave } from "@/lib/name-after-save";
 import { PRODUCT_NAME_SEPARATOR, displayProductName } from "@/lib/product-display";
 import { NameAfterSave } from "./family/NameAfterSave";
 import { SearchableProductPicker } from "./SearchableProductPicker";
@@ -45,7 +45,7 @@ interface GroupAsVariantsModalProps {
 const SEPARATORS = [" - ", " — ", " – ", ": ", " "];
 
 function suggestVariantName(productName: string, parentName: string): string {
-  if (!parentName) return productName;
+  if (!parentName) return "";
   const lcName = productName.toLowerCase();
   const lcParent = parentName.toLowerCase();
   if (!lcName.startsWith(lcParent)) {
@@ -92,10 +92,11 @@ export function GroupAsVariantsModal({
 
   const flavorOf = (p: ProductLite) =>
     overrides[p.id] ?? p.variantName ?? suggestVariantName(p.name, parent?.name ?? "");
+  /** What the save sends for this product; the line under its field is made from the same. */
+  const bodyOf = (p: ProductLite) => ({ variantName: flavorOf(p).trim() });
   const changesName = (p: ProductLite) =>
     !!parent &&
-    !!flavorOf(p).trim() &&
-    nameAfterSave(p, parent.name, { variantName: flavorOf(p) }, p.parentProductId !== parentId) !==
+    nameAfterSave(p, parent.name, bodyOf(p), p.parentProductId !== parentId) !==
       displayProductName(p, allProducts);
 
   // The picker should hide products that are themselves children of another
@@ -119,10 +120,7 @@ export function GroupAsVariantsModal({
       });
       return;
     }
-    const assignments = selectedProducts.map((p) => ({
-      id: p.id,
-      variantName: flavorOf(p).trim(),
-    }));
+    const assignments = selectedProducts.map((p) => ({ id: p.id, ...bodyOf(p) }));
     let result: BulkAssignParentResult;
     try {
       result = await bulkAssign.mutateAsync({
@@ -277,6 +275,7 @@ export function GroupAsVariantsModal({
                               stored={p}
                               family={parent?.name}
                               flavor={flavorOf(p)}
+                              body={bodyOf(p)}
                               enters={p.parentProductId !== parentId}
                             />
                           )}

@@ -4,9 +4,15 @@ import * as React from "react";
 import Link from "next/link";
 import { X, ArrowRightLeft, Search, CheckCircle2, AlertCircle, Plus } from "lucide-react";
 import { Button, useToast, cn } from "@routeflow/ui/web";
-import { normalizeBoxesPieces, roundUnitCost, unitWords } from "@routeflow/pricing";
+import {
+  isPrefixOnly,
+  normalizeBoxesPieces,
+  roundUnitCost,
+  stripParentPrefix,
+  unitWords,
+} from "@routeflow/pricing";
 import { Cost, useCostDisplay } from "./cost/CostDisplay";
-import { isPrefixOnly, nameAfterSave, stripParentPrefix } from "@routeflow/types";
+import { nameAfterSave } from "@/lib/name-after-save";
 import { nameInFamily } from "@/lib/product-display";
 import { NameAfterSave } from "./family/NameAfterSave";
 import { useProduct, type CostingMethod } from "@/lib/api/products";

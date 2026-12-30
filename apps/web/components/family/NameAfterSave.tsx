@@ -1,4 +1,4 @@
-import { nameAfterSave, type StoredProductName } from "@routeflow/types";
+import { nameAfterSave, type NameBody, type StoredProductName } from "@/lib/name-after-save";
 
 /**
  * W-3743: the one line under every flavor field that says the product's name before it is saved. `canType` is for the
@@ -10,6 +10,7 @@ export function NameAfterSave({
   family,
   typedName,
   flavor,
+  body = { variantName: flavor.trim() },
   canType = false,
   enters,
 }: {
@@ -19,14 +20,19 @@ export function NameAfterSave({
   /** Only a name the person typed. */
   typedName?: string;
   flavor: string;
+  /** What the save sends about the name, when that is more than the flavor. */
+  body?: NameBody;
   canType?: boolean;
-  /** Moves here from another family. */
+  /** Joins this family, or moves here from another. */
   enters?: boolean;
 }) {
-  if (!family || !flavor.trim()) return null;
-  const after = nameAfterSave(stored, family, { name: typedName, variantName: flavor }, enters);
-  const sameFlavor = stored?.parentProductId && flavor.trim() === stored.variantName;
-  if (canType && sameFlavor && after === (typedName?.trim() ?? stored.name)) return null;
+  // A blank flavor can still change the name: when the product joins or moves, or beside a typed name.
+  if (!family || (!flavor.trim() && !enters && !canType)) return null;
+  const after = nameAfterSave(stored, family, body, enters);
+  const sameFlavor =
+    enters !== true && stored?.parentProductId && flavor.trim() === (stored.variantName ?? "");
+  if (!after || (canType && sameFlavor && after === (typedName?.trim() ?? stored.name)))
+    return null;
   return (
     <p data-testid="name-after-save" className="mt-1 break-words text-xs text-navy/70">
       {canType && !typedName && after === stored?.name ? (
