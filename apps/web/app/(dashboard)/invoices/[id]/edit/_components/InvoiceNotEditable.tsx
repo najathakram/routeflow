@@ -3,6 +3,7 @@ import type { InvoiceEditBlockReason } from "@routeflow/types";
 import { invoiceLockedCopy } from "@/lib/invoice-edit-refusal-copy";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 
 /**
  * W-1722: what the edit page says for an invoice that is not a draft and has no edit to offer. When the server sent a
@@ -20,11 +21,13 @@ export function InvoiceNotEditable({
 }) {
   // The invoice page's own rule for its order link, plus the person's ORDERS permission.
   const invoiceFirst = useInvoiceFirstBusiness();
-  const mayOpen = !useDeniedGroups().includes("ORDERS") && !invoiceFirst;
+  const { limited } = useStaffAccess(); // W-3599: orders are not in a ready-made access
+  const mayOpen = !useDeniedGroups().includes("ORDERS") && !invoiceFirst && !limited;
+  const copy = reason ? invoiceLockedCopy(reason) : "Only draft invoices can be edited.";
   return (
     <div className="flex flex-col items-center gap-4 p-12 text-center">
       <p className="text-base font-medium text-navy">
-        {reason ? invoiceLockedCopy(reason) : "Only draft invoices can be edited."}
+        {limited && reason === "ORDER_LINKED" ? STAFF_ACCESS_COPY.followsOrder : copy}
       </p>
       <Button variant="secondary" href={`/invoices/${invoiceId}`}>
         Back to invoice
