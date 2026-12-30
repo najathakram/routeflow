@@ -117,6 +117,7 @@ export class InvoicePdfService {
         (inv as { tenantId?: string | null }).tenantId,
         inv,
         inv.order,
+        this.prisma.forTenant(),
       ));
 
     // Load tenant's business info (including logo + primary color) to render

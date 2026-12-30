@@ -164,6 +164,7 @@ export function routeMoveDbHarness(specFile: string) {
       commission as never,
       { assertLinesSellable: jest.fn().mockResolvedValue(undefined) } as never,
       { can: async () => false } as never,
+      { assertAuthorizedOrThrow: async () => undefined } as never,
     );
     await warmLockPool("order-merge", 2);
   }, 120_000);

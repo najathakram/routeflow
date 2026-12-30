@@ -59,6 +59,7 @@ import {
   CreditMemoForm,
   useCreditMemoModes,
 } from "@/app/(dashboard)/credit-notes/_components/CreditMemoForm";
+import { useInvoiceLicenseGuard } from "@/app/(dashboard)/invoices/new/_components/InvoiceLicenseGuard";
 import { invoiceTakesCredit } from "@/app/(dashboard)/credit-notes/_components/memo-invoice-status";
 
 /**
@@ -221,6 +222,7 @@ export function ChangeCustomerDialog({
   };
   const rw = useRestrictionWarningRetry(); // the new customer's selling restrictions: warn, acknowledge, resend
   const [picked, setPicked] = React.useState<PickedCustomer | null>(null);
+  const licence = useInvoiceLicenseGuard(picked); // W-3620: the licence question a new order for this customer gets
   const [term, setTerm] = React.useState("");
   const [reason, setReason] = React.useState("");
   const [refusal, setRefusal] = React.useState<Refusal | null>(null);
@@ -379,7 +381,8 @@ export function ChangeCustomerDialog({
           });
         },
         onError: (e) => {
-          if (rw.handle(e, submit)) return;
+          if (rw.handle(e, submit) || licence.handle(e, submit, invoice.orderId ?? undefined))
+            return;
           // W-1954: re-read the switch on close (see onClose), not now.
           if ((e as any)?.response?.data?.code === API_ERROR_CODES.CHANGE_CUSTOMER_OFF)
             switchedOff.current = true;
@@ -782,6 +785,7 @@ export function ChangeCustomerDialog({
         </div>
       )}
       {rw.dialog}
+      {licence.dialog}
     </Modal>
   );
 }
