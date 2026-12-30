@@ -599,6 +599,11 @@ const CODE_COPY: Record<string, string> = {
     "Your first try was saved, so nothing was recorded this time. Check the saved payment, then record only what's missing.",
   [API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED]:
     "The payment from your first try was moved to supplier credit, so nothing was recorded this time. Check the supplier's credit before you pay again.",
+  // W-3715: a repeated estimate, repeating invoice or agent payout.
+  [API_ERROR_CODES.CREATE_KEY_CONFLICT]:
+    "Your first try was saved, so these changes weren't saved. Open the saved one to make them.",
+  [API_ERROR_CODES.CREATE_REPLAY_TARGET_REMOVED]:
+    "What your first try saved has since been removed. Save again to enter it as a new one.",
 };
 
 /** Exact server sentences (already product text) for refusals with no `code`; matched whole, never partially. */

@@ -7,6 +7,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
+import { unkeyed } from "../common/keyed-create";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -2388,6 +2389,7 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
+    keyed = unkeyed,
   ) {
     const order = await this.prisma.forTenant().order.findUnique({
       where: { id: orderId },
@@ -2506,8 +2508,11 @@ export class InvoicesService {
       ? null
       : await this.generateInvoiceNumber(tenantId ?? undefined);
     const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: frozen at create
-    const runCreation = async (tx: any) => {
+    const locked = (write: (tx: any) => Promise<any>) => async (tx: any) => {
       await lockOrderRow(tx, tenantId, order.id); // SA-706: before the insert's FK takes KEY SHARE
+      return keyed(write)(tx);
+    };
+    const runCreation = async (tx: any) => {
       // Split numbering: under the order lock, a later invoice of this order is `<root>-<n>` (split-number.ts).
       const invoiceNumber =
         (await nextSplitNumber(tx, tenantId, order.id)) ??
@@ -2579,9 +2584,9 @@ export class InvoicesService {
       return created;
     };
 
-    const invoice = await this.prisma.tenantTransaction(runCreation);
+    const invoice = await this.prisma.tenantTransaction(locked(runCreation));
 
-    if (dto.send) {
+    if (dto.send && !invoice.twin) {
       return sendAfterCommit({ invoiceId: invoice.id }, () => this.send(invoice.id));
     }
     return invoice;
@@ -3487,7 +3492,7 @@ export class InvoicesService {
     };
   }
 
-  async duplicate(id: string, actor?: JwtPayload, ack?: iGate.Ack) {
+  async duplicate(id: string, actor?: JwtPayload, ack?: iGate.Ack, keyed = unkeyed) {
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
       include: {
@@ -3609,7 +3614,7 @@ export class InvoicesService {
       // `generateInvoiceNumber(tenantId, tx)` per fix-round-2b.md D7.
       const invoiceNumber = await this.nextInvoiceNumber();
       const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: the CURRENT setting, never the source's
-      return await this.prisma.tenantTransaction(async (tx: any) => {
+      const write = keyed(async (tx: any) => {
         const copy = await tx.invoice.create({
           data: {
             invoiceNumber,
@@ -3647,6 +3652,7 @@ export class InvoicesService {
           await this.writeCreatedInvoiceLedger(tx, copy);
         return copy;
       });
+      return await this.prisma.tenantTransaction(write);
     } catch (err: any) {
       // B100/F16b (REG-B100-E): duplicate() had no P2002 catch — a concurrent
       // duplicate's unique-constraint hit propagated as a raw 500 instead of the

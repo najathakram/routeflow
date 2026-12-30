@@ -1271,6 +1271,8 @@ export class InlineReturnsService {
     // inside the transaction), and answer with the issued row (the snapshot above predates the link).
     if (result.minted) this.emitCreditNoteCreated(tenantId, result.minted);
 
+    const replayed = result.replayed ? { replayed: true } : {}; // W-3715: the form says "already saved"
+
     // HIGH-2: a RECEIVED row with neither a credit note nor a hold is "stuck" — a REPLAY of a capture whose credit was never
     // minted (it committed before capture and mint shared a transaction). (Re-)issue idempotently before returning.
     if (
@@ -1290,9 +1292,9 @@ export class InlineReturnsService {
       // (the row vanished mid-request) refuses; a retry with the same returnKey replays and
       // returns the issued row.
       if (!reissued) throw new NotFoundException("Return not found");
-      return this.withParkedReversals(reissued);
+      return this.withParkedReversals({ ...reissued, ...replayed });
     }
-    const captured = await this.withParkedReversals(result.ret);
+    const captured = await this.withParkedReversals({ ...result.ret, ...replayed });
     // SA-727: a REFUND capture says so until the refund is recorded (a STORE_CREDIT capture's response is unchanged)
     return resolution === "REFUND"
       ? { ...captured, refundPending: isRefundPending(result.ret) }

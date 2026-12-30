@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
@@ -11,6 +21,7 @@ import { ConvertEstimateDto } from "./dto/convert-estimate.dto";
 import { SendEstimateDto } from "./dto/send-estimate.dto";
 import { EstimateSendEmailService } from "./estimate-send-email";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
+import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
@@ -28,8 +39,12 @@ export class EstimatesController {
     private readonly sendEmail: EstimateSendEmailService,
   ) {}
 
-  @Post() create(@Body() dto: CreateEstimateDto, @CurrentUser() user: JwtPayload) {
-    return this.estimatesService.create(dto, user);
+  @Post() create(
+    @Body() dto: CreateEstimateDto,
+    @CurrentUser() user: JwtPayload,
+    @Headers("idempotency-key") rawKey?: string,
+  ) {
+    return this.estimatesService.createOnce(dto, user, optionalIdempotencyKey(rawKey));
   }
   @Get() findAll(
     @Query("customerId") cId?: string,
@@ -89,15 +104,17 @@ export class EstimatesController {
     @Param("id") id: string,
     @Body() dto: ConvertEstimateDto,
     @CurrentUser() user: JwtPayload,
+    @Headers("idempotency-key") rawKey?: string,
   ) {
-    return this.estimatesService.convertToInvoice(id, user, dto);
+    return this.estimatesService.convertOnce(id, user, dto, optionalIdempotencyKey(rawKey));
   }
   @Post(":id/convert") convert(
     @Param("id") id: string,
     @Body() dto: ConvertEstimateDto,
     @CurrentUser() user: JwtPayload,
+    @Headers("idempotency-key") rawKey?: string,
   ) {
-    return this.estimatesService.convertToInvoice(id, user, dto);
+    return this.estimatesService.convertOnce(id, user, dto, optionalIdempotencyKey(rawKey));
   }
 
   @Post(":id/void") void(@Param("id") id: string) {

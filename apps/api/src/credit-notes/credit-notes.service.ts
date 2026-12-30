@@ -928,7 +928,7 @@ export class CreditNotesService {
       include: { customer: { select: { id: true, businessName: true } } },
     });
     if (!cn) throw new NotFoundException("Credit memo not found");
-    return cn;
+    return { ...cn, replayed: true };
   }
 
   async findAll(
