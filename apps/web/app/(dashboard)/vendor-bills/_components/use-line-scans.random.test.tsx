@@ -184,7 +184,7 @@ async function sequence(n: number) {
   const pick = <T,>(all: readonly T[]) => all[from(0, all.length - 1)];
   const start = pick(STARTS);
   const log: string[] = [start.map((r) => `${r.productId || "empty"} ${r.unitCost}`).join(", ")];
-  [want, at, scanned, marked] = [start.map(wanted), undefined, [], undefined];
+  [want, at, scanned, marked] = [start.map(wanted), undefined as typeof at, [], undefined];
   pieces = {};
   start.forEach((r) => piece(r.productId, Number(r.qty)));
   delete PRODUCTS[NEW];
@@ -240,7 +240,7 @@ async function sequence(n: number) {
     }
     if (end) press(end);
     else await wait(300);
-    Object.assign(at, { over: true, typed: false });
+    Object.assign(at!, { over: true, typed: false });
   };
 
   for (let step = from(5, 12); step > 0; step--) {
