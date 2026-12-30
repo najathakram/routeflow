@@ -67,7 +67,7 @@ const type = (key: string, price: number) => {
 const tap = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const undo = () => {
   clock += 700;
-  tap(/^Undo/);
+  tap(/^Undo:/);
 };
 const offer = () => screen.queryByRole("button", { name: /^Make / });
 const prices = () => items.map((i) => i.unitPrice);
@@ -87,14 +87,118 @@ it("leaves a line that is waiting for its unit", () => {
   expect(offer()).toBeNull();
 });
 
-it("offers nothing for flavors that share only a confirmed product line (W-2719: the totals only)", () => {
-  const alone = (flavor: string) => {
-    const name = `ACME KIT 30K ${flavor} 5-CT`;
-    return line(name, 13, { product: cola(name, { parentProductId: null, parent: null }) });
+/** W-3657: a flavor with no parent, only its name; list price 13. */
+const loose = (flavor: string, unitPrice = 13, over: Record<string, unknown> = {}, list = 13) => {
+  const name = `Acme Bar 15K 5CT - ${flavor}`;
+  const own = { parentProductId: null, parent: null, unitsPerBox: 5, pricePerUnit: list };
+  const product = cola(name, own);
+  return line(name, unitPrice, { key: flavor, unitsPerBox: 5, product, ...over });
+};
+const add = (...rows: any[]) => act(() => set((prev) => [...prev, ...rows]));
+
+describe("flavors that are single products (W-3657)", () => {
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+  const undoOne = (flavor: string) => {
+    clock += 700;
+    tap(new RegExp(`^Undo (Acme.* )?${flavor}: back to \\$13.00$`));
   };
-  render(<Harness start={[alone("MINT"), alone("MANGO")]} />);
-  type("ACME KIT 30K MINT 5-CT", 12);
-  expect(offer()).toBeNull();
+
+  it("asks for flavors that are single products", () => {
+    render(<Harness start={[loose("Mint"), loose("Lime"), loose("Kiwi")]} />);
+    type("Mint", 12);
+    expect(prices()).toEqual([12, 13, 13]);
+    expect(screen.getByText("The other 2 flavors are still $13.00.")).toBeTruthy();
+    expect(screen.getByText("Kiwi · Lime")).toBeTruthy();
+    tap(/^Make the other 2 \$12.00$/);
+    expect(prices()).toEqual([12, 12, 12]);
+    expect(screen.getByText("You set 2 Acme Bar 15K 5CT flavors to $12.00.")).toBeTruthy();
+  });
+
+  it("leaves other prices: another list price stays and is named, a special one stays", () => {
+    props = { customerPricesData: [{ productId: "p-Acme Bar 15K 5CT - Plum", pricingTier: 2 }] };
+    const start = [loose("Mint"), loose("Lime"), loose("Kiwi", 14, {}, 14)];
+    render(<Harness start={start} />);
+    type("Mint", 12);
+    screen.getByText(/One other flavor is .* Acme Bar 15K 5CT - Kiwi stays at \$14.00\.$/);
+    add(loose("Plum", 9), loose("Grape", 12.5)); // Grape came in at 12.50, list 13.00
+    type("Mint", 12);
+    tap(/^Make /);
+    expect(prices()).toEqual([12, 12, 14, 9, 12]);
+  });
+
+  it("a Case moves by the list price of its Case, not of its product", () => {
+    const unit = (listPrice: number) => ({ unitLabel: "Case", unitFactor: 12, listPrice });
+    const start = [loose("Mint", 26, unit(26)), loose("Lime", 25, unit(26))];
+    render(<Harness start={[...start, loose("Kiwi", 28, unit(28))]} />);
+    type("Mint", 24);
+    tap(/^Make /);
+    expect(prices()).toEqual([24, 24, 28]);
+  });
+
+  it.each([
+    [13, true],
+    [14, false],
+  ])("a flavor added later at list %s: asked %s", (list, asked) => {
+    render(<Harness start={[loose("Mint")]} />);
+    type("Mint", 12);
+    add(loose("Lime", list, {}, list));
+    expect(!!offer()).toBe(asked);
+  });
+
+  it("all names stand before the button, none in the live region", () => {
+    const toScan = jest.fn();
+    props = { toScan };
+    const names = "Mint Apple Fig Grape Kiwi Lemon Lime Mango Melon Peach Pear Plum".split(" ");
+    const turbo = "Acme Bar 15K Turbo Plum 5CT";
+    const start = names.map((n) => loose(n));
+    const product = { ...start[0].product, id: "p-t", name: turbo };
+    render(<Harness start={[...start, { ...start[0], key: "t", productId: "p-t", product }]} />);
+    type("Mint", 12);
+    const shown = screen.getByText(/ · /);
+    for (const name of [...names.slice(1), "Turbo Plum"]) expect(shown.textContent).toContain(name);
+    expect(button(/^Make /)).toHaveAccessibleDescription(shown.textContent!);
+    expect(shown.compareDocumentPosition(button(/^Make /))).toBe(4); // the button follows
+    for (const said of screen.getAllByRole("status")) expect(said.textContent).not.toMatch(/Turbo/);
+    tap(/^Make /);
+    expect(screen.getAllByText("Was $13.00.")).toHaveLength(12);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    fireEvent.keyDown(button(/^Undo Lime/), { key: "1" }); // a scan that starts there
+    expect(toScan).toHaveBeenLastCalledWith(true);
+  });
+
+  it.each([
+    ["found by name", loose],
+    ["linked", line],
+  ])("Undo for one, then for all: %s", (_, flavor) => {
+    render(<Harness start={["Mint", "Lime", "Kiwi"].map((n) => flavor(n))} />);
+    type("Mint", 12);
+    tap(/^Make /);
+    undoOne("Lime");
+    expect(prices()).toEqual([12, 13, 12]);
+    expect(offer()).toBeNull();
+    expect(screen.getByText("The earlier price is back.")).toBe(document.activeElement);
+    tap(/^Undo Kiwi/); // the second tap of a double tap
+    expect(prices()).toEqual([12, 13, 12]);
+    undo();
+    expect(prices()).toEqual([12, 13, 13]);
+    clock += 700;
+    tap(/^Make /);
+    undoOne("Lime");
+    undoOne("Kiwi");
+    expect(screen.queryByRole("button")).toBeNull(); // nothing asks by itself
+    type("Mint", 11);
+    expect(screen.getByText("Kiwi · Lime")).toBeTruthy();
+  });
+
+  it("Undo for one keeps a question open on another family", () => {
+    render(<Harness start={[loose("Mint"), loose("Lime"), line("Peach"), line("Plum")]} />);
+    type("Mint", 12);
+    tap(/^Make /);
+    type("Peach", 11);
+    undoOne("Lime");
+    expect(prices()).toEqual([12, 13, 11, 13]);
+    expect(offer()).toBeTruthy();
+  });
 });
 
 it("names a line that is waiting for its unit, and one with no box size", () => {
@@ -208,7 +312,7 @@ it("Undo leaves a row whose price is no longer the one the tap set", () => {
 it("Undo stays through an added line that brings no offer", () => {
   tapped();
   act(() => set((prev) => [...prev, line("Plum", 12, { product: cola("Plum") })]));
-  expect(screen.getByRole("button", { name: /^Undo/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Undo:/ })).toBeTruthy();
 });
 
 const bothUnder = (row: number) => {
@@ -229,7 +333,7 @@ it("Undo leaves a line typed by hand, even back at the family price", () => {
   type("Mango", 11);
   type("Mango", 12);
   clock += 700;
-  tap(/^Undo/);
+  tap(/^Undo:/);
   expect(prices()).toEqual([12, 12, 13]);
 });
 
@@ -262,7 +366,7 @@ it("a second tap: Undo goes back to before that tap, one step", () => {
   tap(/^Make /);
   undo();
   expect(prices()).toEqual([11, 12, 12]);
-  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Undo:/ })).toBeNull();
 });
 
 it("the offer ignores a second tap that lands where the last one was", () => {
@@ -302,7 +406,7 @@ it("Undo ends at every customer change: first pick, taken away, picked again", (
     props = { customer: id ? { id } : null };
     act(() => set((prev) => [...prev]));
   };
-  const gone = () => expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  const gone = () => expect(screen.queryByRole("button", { name: /^Undo:/ })).toBeNull();
   const round = () => {
     clock += 700;
     change("Mango", { unitPrice: 13, priceEdited: false });

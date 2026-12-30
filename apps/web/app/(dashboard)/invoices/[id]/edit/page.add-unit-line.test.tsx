@@ -797,7 +797,7 @@ describe("a family price beside a line just added", () => {
       await user.click(make()!);
       expect(values()).toEqual([2.5, 2.5, 2.5, 2.5, 2.5]);
       await new Promise((r) => setTimeout(r, 650)); // a second tap at once is no Undo
-      await user.click(screen.getByRole("button", { name: /^Undo/ }));
+      await user.click(screen.getByRole("button", { name: /^Undo:/ }));
       expect(values()).toEqual([2.5, 3, 3, 3, 3]);
       expect(make()).toHaveTextContent("Make the 4 $2.50");
     });
