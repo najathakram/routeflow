@@ -368,6 +368,16 @@ export { addCalendarDays } from "../common/calendar-date";
 /** What `recordStandalonePayment` returns (SA-818); the type lives beside its opts (SA-824). */
 export type { StandalonePaymentResult } from "./dto/create-invoice.dto";
 
+/** What one invoice of an order sets for itself. */
+type PerInvoiceTerms = {
+  dueDate?: string;
+  terms?: string;
+  paymentTermsLabel?: string;
+  /** Explicit per-invoice deposit — wins over the customer's defaultDepositPercent. */
+  depositPercent?: number;
+  depositDueDate?: string;
+};
+
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
@@ -2169,14 +2179,7 @@ export class InvoicesService {
   async createInvoiceFromOrderWithTenant(
     orderId: string,
     tenantId: string | null,
-    overrides?: {
-      dueDate?: string;
-      terms?: string;
-      paymentTermsLabel?: string;
-      /** Explicit per-invoice deposit — wins over the customer's defaultDepositPercent. */
-      depositPercent?: number;
-      depositDueDate?: string;
-    },
+    overrides?: PerInvoiceTerms,
     opts: {
       handOver?: boolean;
       skip?: ReadonlySet<string>; // W-2667: line, product ids
@@ -2381,14 +2384,7 @@ export class InvoicesService {
   async createPartialFromOrder(
     orderId: string,
     dto: CreatePartialInvoiceDto,
-    overrides?: {
-      dueDate?: string;
-      terms?: string;
-      paymentTermsLabel?: string;
-      /** Explicit per-invoice deposit — wins over the customer's defaultDepositPercent. */
-      depositPercent?: number;
-      depositDueDate?: string;
-    },
+    overrides?: PerInvoiceTerms,
   ) {
     const order = await this.prisma.forTenant().order.findUnique({
       where: { id: orderId },
