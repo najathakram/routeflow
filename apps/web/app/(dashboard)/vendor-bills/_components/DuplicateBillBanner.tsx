@@ -1,5 +1,6 @@
 "use client";
 
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { AlertCircle, ExternalLink } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
@@ -28,6 +29,7 @@ export function DuplicateBillBanner({
   actionLabel?: string;
 }) {
   const resumable = duplicate.resumable;
+  const { shown } = useCostDisplay();
   const seenOn = duplicate.receivedDate ?? duplicate.billDate;
   const subject = invoiceNumber?.trim() ? invoiceNumber.trim() : null;
   return (
@@ -48,9 +50,9 @@ export function DuplicateBillBanner({
             <>
               <span className="font-semibold">
                 {subject
-                  ? `${subject} is already on draft bill ${duplicate.billNumber}, `
-                  : `A draft bill for this invoice already exists — ${duplicate.billNumber}, `}
-                {fmt(duplicate.totalOwed)}.
+                  ? `${subject} is already on draft bill ${duplicate.billNumber}`
+                  : `A draft bill for this invoice already exists — ${duplicate.billNumber}`}
+                {shown && `, ${fmt(duplicate.totalOwed)}`}.
               </span>{" "}
               Finish that one instead of creating a second bill.
             </>

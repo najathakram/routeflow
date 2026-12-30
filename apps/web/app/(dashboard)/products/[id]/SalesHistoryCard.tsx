@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { Cost, useCostDisplay } from "@/components/cost/CostDisplay";
 import { ScrollShadow, Skeleton, cn } from "@routeflow/ui/web";
 import type { ProductInsightSaleLine as SaleLine } from "@routeflow/types";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
@@ -44,7 +45,15 @@ function marginPct(f: number | null): string {
   return `${Math.abs(pct) < 10 ? pct.toFixed(1) : Math.round(pct)}%`;
 }
 
-function SummaryChip({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function SummaryChip({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+}) {
   return (
     <div
       className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2"
@@ -101,6 +110,7 @@ export function SalesHistoryCard({
     [salesLines.data],
   );
   const hasMargin = lines.some((l) => "margin" in l);
+  const { shown: costShown } = useCostDisplay();
 
   const { sorted, sortKey, sortDir, requestSort } = useSortableData<SaleLine>(lines, {
     defaultKey: "date",
@@ -216,8 +226,8 @@ export function SalesHistoryCard({
                 {t.margin && (
                   <SummaryChip
                     label="Margin"
-                    value={fmt(t.margin.margin)}
-                    hint={`${marginPct(t.margin.marginFraction)} on costed lines, before returns and credits; ${t.margin.uncostedLines} ${
+                    value={<Cost>{fmt(t.margin.margin)}</Cost>}
+                    hint={`${costShown ? `${marginPct(t.margin.marginFraction)} on` : "On"} costed lines, before returns and credits; ${t.margin.uncostedLines} ${
                       t.margin.uncostedLines === 1 ? "line" : "lines"
                     } without a cost`}
                   />
@@ -336,7 +346,7 @@ export function SalesHistoryCard({
                         </td>
                         {hasMargin && (
                           <td className="money px-1 py-2 text-right text-ink-900">
-                            {l.margin != null ? fmt(l.margin) : "—"}
+                            {l.margin != null ? <Cost>{fmt(l.margin)}</Cost> : "—"}
                           </td>
                         )}
                         <td className="px-1 py-2 text-right font-mono tabular-nums text-navy/70">

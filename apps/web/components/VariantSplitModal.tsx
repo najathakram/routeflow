@@ -5,6 +5,7 @@ import Link from "next/link";
 import { X, ArrowRightLeft, Search, CheckCircle2, AlertCircle, Plus } from "lucide-react";
 import { Button, useToast, cn } from "@routeflow/ui/web";
 import { normalizeBoxesPieces, roundUnitCost, unitWords } from "@routeflow/pricing";
+import { Cost, useCostDisplay } from "./cost/CostDisplay";
 import { isPrefixOnly, stripParentPrefix } from "@routeflow/types";
 import { useProduct, type CostingMethod } from "@/lib/api/products";
 import {
@@ -124,6 +125,7 @@ function QtyCostCells({
   applyRow,
   named,
 }: QtyCostCellsProps) {
+  const { shown: costShown } = useCostDisplay();
   return (
     <>
       <td className="px-3 py-2">
@@ -186,7 +188,9 @@ function QtyCostCells({
                 step={0.0001}
                 value={row.cost}
                 onChange={(e) => applyRow(rowId, { cost: e.target.value })}
-                placeholder={parentUnitCost != null ? parentUnitCost.toFixed(4) : "0.0000"}
+                placeholder={
+                  parentUnitCost != null && costShown ? parentUnitCost.toFixed(4) : "0.0000"
+                }
                 className="w-24 rounded border border-surface-border px-1.5 py-1 text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
               />
               <button
@@ -531,7 +535,7 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                         {a.qty}
                       </td>
                       <td className="px-3 py-2 text-right font-mono tabular-nums text-navy">
-                        ${Number(a.unitCost).toFixed(4)}
+                        <Cost>${Number(a.unitCost).toFixed(4)}</Cost>
                       </td>
                     </tr>
                   ))}

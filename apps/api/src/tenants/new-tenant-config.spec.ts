@@ -7,7 +7,7 @@
  */
 import * as fs from "fs";
 import * as path from "path";
-import { newTenantConfigData } from "./new-tenant-config";
+import { newTenantConfigData, newTenantCostDisplay } from "./new-tenant-config";
 
 const SRC_ROOT = path.resolve(__dirname, "..");
 
@@ -55,6 +55,15 @@ describe("T10: every production tenant creation builds its config through newTen
     }
   });
 
+  it("each of them stores the new business's cost choice, in the same transaction (W-3689)", () => {
+    expect(creators.length).toBeGreaterThan(0);
+    for (const f of creators) {
+      expect(fs.readFileSync(f, "utf8")).toMatch(
+        /tx\.policyValue\.create\(\{ data: newTenantCostDisplay\(/,
+      );
+    }
+  });
+
   it("no other production file builds a new-tenant config through the helper (the upsert create branches stay OFF)", () => {
     const users = walk(SRC_ROOT)
       .filter((f) => /newTenantConfigData\(/.test(fs.readFileSync(f, "utf8")))
@@ -65,5 +74,16 @@ describe("T10: every production tenant creation builds its config through newTen
       "tenants/new-tenant-config.ts",
       "tenants/tenants.service.ts",
     ]);
+  });
+});
+
+describe("newTenantCostDisplay (W-3689)", () => {
+  it("a new business starts with costs hidden, stored as its own choice", () => {
+    expect(newTenantCostDisplay("t-1")).toMatchObject({
+      tenantId: "t-1",
+      key: "pricing.costDisplay",
+      scopeType: "TENANT",
+      value: "hidden",
+    });
   });
 });

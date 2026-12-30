@@ -57,8 +57,8 @@ const TABLE: Record<string, Row> = {
     "the notifications.staffCc row; the mode write goes through PolicyService.set with actorKind customer",
   ),
   "platform-admin/platform-admin.service.ts": E(
-    2,
-    "create-tenant and updateTenantConfig: platform-admin routes (the back office, kind platform)",
+    3,
+    "create-tenant (its config, and the new business's cost choice, W-3689) and updateTenantConfig: platform-admin routes (the back office, kind platform)",
   ),
   "policy/policy.service.ts": G(
     3,
@@ -79,8 +79,8 @@ const TABLE: Record<string, Row> = {
   "system-config/system-config.service.ts": G(2, "setMany checks every key before it writes any"),
   "system-config/tenant-timezone.writer.ts": G(1, "the time zone writer"),
   "tenants/tenants.service.ts": E(
-    4,
-    "signup create; the customer's own SMTP and OAuth mailbox columns, branding (name, colour, logo): the customer's profile data with no settings row, none of it in PLATFORM_ONLY_SETTING_KEYS",
+    5,
+    "signup create (its config, and the new business's cost choice, W-3689); the customer's own SMTP and OAuth mailbox columns, branding (name, colour, logo): the customer's profile data with no settings row, none of it in PLATFORM_ONLY_SETTING_KEYS",
   ),
 };
 

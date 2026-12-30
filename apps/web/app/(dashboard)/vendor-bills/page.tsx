@@ -91,6 +91,7 @@ import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
+import { Cost, CostEye, CostField } from "@/components/cost/CostDisplay";
 import { useProducts, useLineProducts } from "@/lib/api/products";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { displayProductName } from "@/lib/product-display";
@@ -730,6 +731,7 @@ function CreateBillModal({
           <div>
             <div className="mb-2 flex items-center justify-between">
               <label className="text-sm font-medium text-navy/80">Line items</label>
+              <CostEye className="ml-auto" />
               <button
                 type="button"
                 onClick={addLineItem}
@@ -824,28 +826,30 @@ function CreateBillModal({
                             ? "Case Cost ($)"
                             : "Unit Cost ($)"}
                       </label>
-                      <input
-                        id={`vb-cost-${i}`}
-                        type="number"
-                        placeholder="0.00"
-                        // B469: no `min` — a negative cost is a legitimate discount/deposit
-                        // line (mirrors mobile scan-to-bill since #791); the server-side
-                        // MONEY_INVARIANT check catches a bill that nets negative overall.
-                        step="0.0001"
-                        value={row.unitCost}
-                        {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
-                        onChange={(e) =>
-                          updateLineItem(i, {
-                            unitCost: e.target.value,
-                            touched: true,
-                            costTyped: true,
-                          })
-                        }
-                        className={cn(
-                          "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-                          errors[`cost_${i}`] ? "border-danger" : "border-surface-border",
-                        )}
-                      />
+                      <CostField value={row.unitCost} label={`Cost, line ${i + 1}`}>
+                        <input
+                          id={`vb-cost-${i}`}
+                          type="number"
+                          placeholder="0.00"
+                          // B469: no `min` — a negative cost is a legitimate discount/deposit
+                          // line (mirrors mobile scan-to-bill since #791); the server-side
+                          // MONEY_INVARIANT check catches a bill that nets negative overall.
+                          step="0.0001"
+                          value={row.unitCost}
+                          {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
+                          onChange={(e) =>
+                            updateLineItem(i, {
+                              unitCost: e.target.value,
+                              touched: true,
+                              costTyped: true,
+                            })
+                          }
+                          className={cn(
+                            "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
+                            errors[`cost_${i}`] ? "border-danger" : "border-surface-border",
+                          )}
+                        />
+                      </CostField>
                       <CaseCostHint row={row} i={i} />
                     </div>
                     <button
@@ -871,9 +875,13 @@ function CreateBillModal({
                     !Number.isNaN(parseFloat(row.unitCost)) && (
                       <div className="text-right text-xs text-navy/70">
                         Subtotal:{" "}
-                        {fmt(
-                          roundMoney((parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0)),
-                        )}
+                        <Cost>
+                          {fmt(
+                            roundMoney(
+                              (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
+                            ),
+                          )}
+                        </Cost>
                       </div>
                     )}
                 </div>
@@ -881,7 +889,9 @@ function CreateBillModal({
             </div>
             {lineItems.length > 0 && (
               <div className="mt-3 flex justify-end">
-                <span className="text-sm font-semibold text-navy">Total: {fmt(lineTotal)}</span>
+                <span className="text-sm font-semibold text-navy">
+                  Total: <Cost>{fmt(lineTotal)}</Cost>
+                </span>
               </div>
             )}
           </div>

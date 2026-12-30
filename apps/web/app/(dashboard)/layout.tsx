@@ -74,6 +74,7 @@ import { SkipToContentLink } from "@/components/SkipToContentLink";
 import { useNoShellScroll } from "@/lib/use-no-shell-scroll";
 import { useTrackEntry } from "@/lib/entry-from";
 import { useInsightsAccess } from "@/components/insights/use-insights-access";
+import { CostDisplayProvider } from "@/components/cost/CostDisplay";
 import { RouteGuard } from "./_components/gates/RouteGuard";
 import { HeaderBack } from "./_components/HeaderBack";
 import {
@@ -137,7 +138,9 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   return (
     <StaffAccessProvider pending={waiting}>
       <DashboardShell>
-        <RouteGuard>{children}</RouteGuard>
+        <RouteGuard>
+          <CostDisplayProvider>{children}</CostDisplayProvider>
+        </RouteGuard>
       </DashboardShell>
     </StaffAccessProvider>
   );

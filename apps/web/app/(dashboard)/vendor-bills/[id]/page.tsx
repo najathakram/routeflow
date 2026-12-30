@@ -63,6 +63,7 @@ import { alreadySaved, paymentFailureToast } from "@/lib/api/supplier-payments";
 import { isSpentKey } from "@/lib/create-key";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
+import { Cost, CostEye, CostField, useCostDisplay } from "@/components/cost/CostDisplay";
 import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
@@ -328,6 +329,7 @@ function MovePaymentModal({
   onConfirm: () => void;
   isPending: boolean;
 }) {
+  const { shown: costShown } = useCostDisplay();
   return (
     <Modal
       open={!!payment}
@@ -335,7 +337,7 @@ function MovePaymentModal({
       title="Move to supplier credit?"
       description={
         payment
-          ? `${fmt(Number(payment.amount))} paid on ${fmtDate(payment.paidAt ?? payment.createdAt)} comes off this bill and becomes credit with the supplier, dated the same day.`
+          ? `${costShown ? fmt(Number(payment.amount)) : "The payment"} paid on ${fmtDate(payment.paidAt ?? payment.createdAt)} comes off this bill and becomes credit with the supplier, dated the same day.`
           : ""
       }
       footer={
@@ -399,7 +401,7 @@ function UnlinkedItemsModal({
               <li key={item.id} className="flex justify-between gap-3">
                 <span className="truncate">{item.description || "(no description)"}</span>
                 <span className="shrink-0 tabular-nums text-navy/70">
-                  {item.qty} × {fmt(item.unitCost)}
+                  {item.qty} × <Cost>{fmt(item.unitCost)}</Cost>
                 </span>
               </li>
             ))}
@@ -808,19 +810,21 @@ function EditLineItems({
                   ? "Case Cost ($)"
                   : "Unit Cost ($)"}
             </label>
-            <input
-              type="number"
-              // B469: no `min` — a negative cost is a legitimate discount/deposit
-              // line (mirrors mobile scan-to-bill since #791); the server-side
-              // MONEY_INVARIANT check catches a bill that nets negative overall.
-              step="0.0001"
-              value={row.unitCost}
-              {...caseCostHintProps(row, i)}
-              onChange={(e) =>
-                update(i, { unitCost: e.target.value, touched: true, costTyped: true })
-              }
-              className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-            />
+            <CostField value={row.unitCost} label={`Cost, line ${i + 1}`}>
+              <input
+                type="number"
+                // B469: no `min` — a negative cost is a legitimate discount/deposit
+                // line (mirrors mobile scan-to-bill since #791); the server-side
+                // MONEY_INVARIANT check catches a bill that nets negative overall.
+                step="0.0001"
+                value={row.unitCost}
+                {...caseCostHintProps(row, i)}
+                onChange={(e) =>
+                  update(i, { unitCost: e.target.value, touched: true, costTyped: true })
+                }
+                className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
+              />
+            </CostField>
             <CaseCostHint row={row} i={i} />
             {costRequired && costMissing(row) && (
               <p role="alert" className="mt-1 text-xs text-danger">
@@ -899,6 +903,7 @@ function EditLineItems({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function VendorBillDetailPage() {
+  const { shown: costShown } = useCostDisplay();
   const params = useParams();
   const id = params.id as string;
   const { setTitle } = usePageTitle();
@@ -1208,7 +1213,7 @@ export default function VendorBillDetailPage() {
           setMovingPayment(null);
           toast({
             title: "Payment moved to supplier credit",
-            description: `${fmt(Number(movingPayment.amount))} is now credit with the supplier.`,
+            description: `${costShown ? fmt(Number(movingPayment.amount)) : "The payment"} is now credit with the supplier.`,
             variant: "success",
           });
         },
@@ -1396,6 +1401,7 @@ export default function VendorBillDetailPage() {
 
         {/* Action buttons based on status */}
         <div className="flex flex-wrap items-center gap-2">
+          <CostEye />
           {status === "DRAFT" && !isEditing && (
             <>
               <Button
@@ -1749,7 +1755,9 @@ export default function VendorBillDetailPage() {
                   costRequired={costRequired}
                 />
                 <div className="mt-3 flex justify-end">
-                  <span className="text-sm font-bold text-navy">Total: {fmt(editTotal)}</span>
+                  <span className="text-sm font-bold text-navy">
+                    Total: <Cost>{fmt(editTotal)}</Cost>
+                  </span>
                 </div>
               </div>
             ) : (
@@ -1853,7 +1861,9 @@ export default function VendorBillDetailPage() {
                                 )}
                             </td>
                             <td className="px-4 py-3 text-right text-navy/70">
-                              <span className="money">{fmt(Number(item.unitCost))}</span>
+                              <span className="money">
+                                <Cost>{fmt(Number(item.unitCost))}</Cost>
+                              </span>
                               {billLineUnit(item).boxed && (
                                 <span className="block text-[11px] text-navy/50">
                                   {billLineUnit(item).stated ? "per lot" : "per case"}
@@ -1862,7 +1872,7 @@ export default function VendorBillDetailPage() {
                             </td>
                             <td className="px-6 py-3 text-right text-navy">
                               <span className="money">
-                                {fmt(Number(item.qty) * Number(item.unitCost))}
+                                <Cost>{fmt(Number(item.qty) * Number(item.unitCost))}</Cost>
                               </span>
                             </td>
                           </tr>
@@ -1888,12 +1898,16 @@ export default function VendorBillDetailPage() {
                 <div className="ml-auto w-56 space-y-2 text-sm">
                   <div className="flex justify-between border-t border-surface-border pt-2 text-base font-bold text-navy">
                     <span>Total</span>
-                    <span>{fmt(total)}</span>
+                    <span>
+                      <Cost>{fmt(total)}</Cost>
+                    </span>
                   </div>
                   {amountPaid > 0 && (
                     <div className="flex justify-between text-success">
                       <span className="font-medium">Amount paid</span>
-                      <span className="font-bold">-{fmt(amountPaid)}</span>
+                      <span className="font-bold">
+                        <Cost>-{fmt(amountPaid)}</Cost>
+                      </span>
                     </div>
                   )}
                   <div
@@ -1903,7 +1917,9 @@ export default function VendorBillDetailPage() {
                     )}
                   >
                     <span>Balance due</span>
-                    <span>{fmt(balance)}</span>
+                    <span>
+                      <Cost>{fmt(balance)}</Cost>
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1937,7 +1953,7 @@ export default function VendorBillDetailPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold text-navy">
-                          {fmt(Number(pmt.amount))}
+                          <Cost>{fmt(Number(pmt.amount))}</Cost>
                         </span>
                         <span className="text-xs text-navy/70">{fmtDate(pmt.createdAt)}</span>
                       </div>
@@ -1998,7 +2014,7 @@ export default function VendorBillDetailPage() {
               <div className="flex justify-between gap-3 border-b border-surface-border py-2">
                 <dt className="text-navy/70">Total</dt>
                 <dd className="money text-right font-semibold text-navy">
-                  {fmt(isEditing ? editTotal : total)}
+                  <Cost>{fmt(isEditing ? editTotal : total)}</Cost>
                 </dd>
               </div>
               {!isEditing && (
@@ -2010,7 +2026,7 @@ export default function VendorBillDetailPage() {
                       balance > 0 ? "text-danger" : "text-success",
                     )}
                   >
-                    {fmt(balance)}
+                    <Cost>{fmt(balance)}</Cost>
                   </dd>
                 </div>
               )}
