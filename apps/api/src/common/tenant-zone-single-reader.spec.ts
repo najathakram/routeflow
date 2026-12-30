@@ -134,6 +134,7 @@ describe("SA-738r: the tenant time zone has ONE reader (common/tenant-time-zone.
     expect(callers.sort()).toEqual([
       "inventory/low-stock-digest.service.ts",
       "invoices/invoices.service.ts",
+      "order-templates/order-templates.service.ts", // W-3672: the daily run, zones with the business list
       "system-config/settings.controller.ts",
     ]);
   });

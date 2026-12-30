@@ -27,11 +27,11 @@ import { OrderTemplatesService } from "./order-templates.service";
 import { regulatedGateOpenProvider } from "./testing/regulated-gate-open-provider";
 
 /**
- * W-3672: an error in one business (its zone, templates, count or "already made today" read) never ends the standing
+ * W-3672: an error in one business (its templates or "already made today" read, or an order) never ends the standing
  * order run for the others. It gets one more try after the pause; failing again, its operators get one notice.
  * Businesses A (templates a1, a2) and B (b1), A first. The real TenantContextService says whose read it is.
  */
-type Step = "zone" | "templates" | "count" | "made:a1" | "made:a2";
+type Step = "templates" | "count" | "made:a1" | "made:a2";
 const RUN = new Date("2027-01-01T06:00:00Z");
 const pricesDown = () =>
   new ServiceUnavailableException({ code: API_ERROR_CODES.CUSTOMER_PRICES_UNAVAILABLE });
@@ -84,7 +84,6 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
     };
     prisma.getTenantId.mockImplementation(() => ctx.get());
     prisma.tenant.findMany.mockResolvedValue([{ id: "A" }, { id: "B" }]);
-    prisma.tenantConfig.findUnique.mockImplementation(async () => read("zone", { timezone: null }));
     prisma.orderTemplate.findMany.mockImplementation(async () =>
       read("templates", templates[ctx.get()]),
     );
@@ -113,12 +112,12 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
     {
       to: "op-A",
       body:
-        "Some of today's standing orders may not have been placed. Check Standing orders on your customers' pages " +
-        'and use "Generate order now" for any that are missing.',
+        "Some of today's standing orders may not have been placed. Check today's orders first, then use " +
+        '"Generate order now" on the customer\'s page for any that are missing.',
     },
   ];
 
-  it.each<Step>(["zone", "templates", "count", "made:a1", "made:a2"])(
+  it.each<Step>(["templates", "made:a1", "made:a2"])(
     "%s fails once: every order is made exactly once, nobody is told",
     async (step) => {
       failing = { [step]: 1 };
@@ -132,9 +131,7 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
   );
 
   it.each<[Step, string[]]>([
-    ["zone", ["b1"]],
     ["templates", ["b1"]],
-    ["count", ["b1"]],
     ["made:a1", ["b1"]],
     ["made:a2", ["a1", "b1"]],
   ])(
@@ -147,6 +144,14 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
       expect(Sentry.captureException).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("the count for the log line always fails: every order is made, no second try, nobody is told", async () => {
+    failing = { count: 9 };
+    await service.generateDailyOrders(RUN);
+    expect(made).toEqual(["a1", "a2", "b1"]);
+    expect((service as any).pause).not.toHaveBeenCalled();
+    expect(notices).toEqual([]);
+  });
 
   it("fails twice: B's held order is still tried again and its credit notice still sent", async () => {
     failing = { templates: 2 };
@@ -170,12 +175,33 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
     expect(notices).toEqual([]);
   });
 
-  it("stops after a failed template: one failed notice, not tried again", async () => {
+  it("stops after a failed template: that one is tried once more too, one failed notice after it", async () => {
     failing = { "made:a2": 1 };
-    createOrder.mockRejectedValueOnce(new Error("bad line"));
+    createOrder
+      .mockRejectedValueOnce(new Error("bad line")) // a1
+      .mockImplementationOnce(async () => made.push("b1") && { id: "o-b1" })
+      .mockImplementationOnce(async () => made.push("a2") && { id: "o-a2" })
+      .mockRejectedValueOnce(new Error("bad line")); // a1 again
     await service.generateDailyOrders(RUN);
-    expect([...made].sort()).toEqual(["a2", "b1"]);
+    expect(made).toEqual(["b1", "a2"]);
+    expect(createOrder).toHaveBeenCalledTimes(4);
     expect(notices).toEqual([{ to: "op-A", body: expect.stringContaining('"a1" failed') }]);
+    expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+  });
+
+  it("a draft held for credit was saved but its answer lost: the credit notice still goes out", async () => {
+    createOrder
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValueOnce({ id: "o-a2", status: "PENDING" })
+      .mockResolvedValueOnce({ id: "o-b1", status: "PENDING" })
+      .mockImplementationOnce(async (...args: any[]) => {
+        args[4].replayed = true; // the second try finds the saved draft
+        return { id: "o-a1", status: "DRAFT" };
+      });
+    await service.generateDailyOrders(RUN);
+    expect(notices).toEqual([
+      { to: "op-A", body: expect.stringContaining("1 standing order(s) were held for credit") },
+    ]);
   });
 
   it.each([
@@ -189,10 +215,9 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
     expect(summary).toHaveBeenLastCalledWith(expect.stringContaining("1 created"));
   });
 
-  it("without an error: no pause, no notice; a run without a tick reads no zone", async () => {
+  it("without an error and without a tick: no pause, no notice", async () => {
     await service.generateDailyOrders();
     expect(made).toEqual(["a1", "a2", "b1"]);
-    expect(prisma.tenantConfig.findUnique).not.toHaveBeenCalled();
     expect((service as any).pause).not.toHaveBeenCalled();
     expect(notices).toEqual([]);
   });

@@ -123,6 +123,7 @@ describe("OrderTemplatesService — selling restrictions (F-05)", () => {
       ],
     }).compile();
     service = mod.get(OrderTemplatesService);
+    jest.spyOn(service as any, "pause").mockResolvedValue(undefined);
     prisma.orderTemplate.findUnique.mockResolvedValue(template());
     prisma.product.findMany.mockResolvedValue([
       { id: "p-banned", pricePerUnit: 10, trackedCategoryId: null },
@@ -236,6 +237,18 @@ describe("OrderTemplatesService — selling restrictions (F-05)", () => {
       // ban notice (1) + the "held, use Generate now" notice (1), to the one operator
       const bodies = notifications.sendToUser.mock.calls.map((c) => c[1].body as string);
       expect(bodies.some((b) => b.includes("Generate now"))).toBe(true);
+    });
+
+    it("W-3672: the first try failed BEFORE it suspended the banned line: the second try suspends it, once", async () => {
+      restrictions.checkLinesSellable
+        .mockRejectedValueOnce(new Error("connection lost"))
+        .mockResolvedValue(block);
+      jest.spyOn(service as any, "pause").mockResolvedValue(undefined);
+      await run(template());
+      expect(prisma.order.create).toHaveBeenCalledTimes(1);
+      expect(prisma.orderTemplateItem.updateMany).toHaveBeenCalledTimes(1);
+      expect(notifications.sendToCustomer).toHaveBeenCalledTimes(1);
+      expect(notifications.sendToCustomer.mock.calls[0][2]).toContain("went ahead");
     });
 
     it("G-1: a regulated skip + a customer-prices 503, then the retry: the skip is announced ONCE", async () => {
@@ -403,8 +416,8 @@ describe("OrderTemplatesService — selling restrictions (F-05)", () => {
       const spy = jest
         .spyOn(orderStock, "decrementStockForSale")
         .mockRejectedValue(new Error("stock write failed"));
-      await run(template()); // the cron logs the failure and moves on
-      expect(prisma.order.create).toHaveBeenCalledTimes(1); // the create call ran INSIDE the tx that then failed
+      await run(template()); // the cron logs the failure and tries once more
+      expect(prisma.order.create).toHaveBeenCalledTimes(2); // the create call ran INSIDE the tx that then failed
       const text = String(notifications.sendToCustomer.mock.calls[0][2]);
       expect(text).toContain("not sent this time");
       expect(text).not.toContain("went ahead");
@@ -419,8 +432,8 @@ describe("OrderTemplatesService — selling restrictions (F-05)", () => {
         if (out?.orderNumber) throw new Error("commit failed"); // the order tx only
         return out;
       });
-      await run(template()); // the cron logs the failure and moves on
-      expect(prisma.order.create).toHaveBeenCalledTimes(1);
+      await run(template()); // the cron logs the failure and tries once more
+      expect(prisma.order.create).toHaveBeenCalledTimes(2);
       const text = String(notifications.sendToCustomer.mock.calls[0][2]);
       expect(text).toContain("not sent this time");
       expect(text).not.toContain("went ahead");

@@ -1,7 +1,7 @@
 /**
  * W-2197: under Block, a busy `customer-credit` lock (the coded 503 after the 5 s wait) must not lose a standing order's day.
  * The 06:00 cron treats it like the held-for-prices 503: one re-attempt after the backoff, never counted failed, and when the
- * retry is still busy the operators are told the order was not placed and to use Generate now. Any other error is unchanged.
+ * retry is still busy the operators are told the order was not placed and to use Generate now. Any other error, twice, is failed.
  */
 // @LeaderCron wraps the tick in a Postgres advisory lock (common/cron-lock.ts). There is no database here,
 // so the lock is a PASS-THROUGH that still runs the body (same mock as order-templates.removed-customer.spec.ts).
@@ -155,7 +155,7 @@ describe("OrderTemplatesService.generateDailyOrders: credit lock busy (W-2197)",
     );
   });
 
-  it("a 503 that is not the credit lock (another stock change) is failed as today, not retried", async () => {
+  it("a 503 that is not the credit lock (another stock change), twice, is failed", async () => {
     await boot([template("t1", "Weekly", "c1", "Acme Foods")]);
     createSpy.mockRejectedValue(
       new ServiceUnavailableException({
@@ -164,19 +164,21 @@ describe("OrderTemplatesService.generateDailyOrders: credit lock busy (W-2197)",
       }),
     );
     await service.generateDailyOrders();
-    expect(createSpy).toHaveBeenCalledTimes(1);
-    expect(pauseSpy).not.toHaveBeenCalled();
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    expect(bodies()).toHaveLength(2); // one per operator
     expect(bodies()[0]).toContain("failed and was not placed");
     expect(summary()).toMatch(
       /0 created, 0 skipped, \d+ suppressed \(customer removed\), 1 failed/,
     );
   });
 
-  it("any other error is failed as today", async () => {
+  it("any other error, twice, is failed", async () => {
     await boot([template("t1", "Weekly", "c1", "Acme Foods")]);
     createSpy.mockRejectedValue(new Error("Product p9 not found"));
     await service.generateDailyOrders();
-    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    expect(bodies()).toHaveLength(2);
     expect(bodies()[0]).toContain("failed and was not placed");
     expect(summary()).toMatch(
       /0 created, 0 skipped, \d+ suppressed \(customer removed\), 1 failed/,
