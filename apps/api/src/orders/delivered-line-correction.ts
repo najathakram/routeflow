@@ -35,6 +35,7 @@ import {
 } from "./delivered-line-facts";
 import { CORRECTABLE_STATUSES, isAdminForCorrection } from "./delivered-line-edit-mode";
 import {
+  asBilled,
   assertBillOnlyShape,
   assertDeliveredFiguresKnown,
   assertDeliveredLinesUntouched,
@@ -659,15 +660,17 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         projectedNow != null &&
         !ledByFacts(modes) &&
         [...modes.values()].some((d) => d.mode === "CORRECT");
-      await assertFigures(held, lockedStatus, modes);
+      const seen = held.map(asBilled); // W-3802
+      await assertFigures(seen, lockedStatus, modes);
       if (!returnsLockTaken && [...modes.values()].some((d) => d.mode === "CORRECT"))
         throw changedDuringEdit(); // CORRECT under the lock, but the returns lock was not the first statement: nothing is written
-      assertWith(held, lockedStatus, modes);
-      hasCorrectEntry = correctEntryOf(i.dto.items, held, modes);
+      assertWith(seen, lockedStatus, modes);
+      hasCorrectEntry = correctEntryOf(i.dto.items, seen, modes);
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
       return modes;
     },
-    reduce: (modes, held, items) => {
+    reduce: (modes, booked, items) => {
+      const held = booked.map(asBilled);
       // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own
       // quantity goes along, whatever the line is by now (a return, another box size), or the change would be dropped
       const kept = !factsOfModes(modes)?.inPlaceLineIds

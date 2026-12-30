@@ -3268,7 +3268,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
 
         if (!(user?.role === UserRole.CUSTOMER && !isDiffPayload))
-          await settleSplitFreeUnits(tx, orderId, heldItems, settlePromos);
+          await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
         const activeItems = await tx.orderItem.findMany({
@@ -3354,7 +3354,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 projectedTotal: total,
                 storedTotal: priorOrderTotal,
                 refusalTotal: () =>
-                  unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, order, {
+                  unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], order, {
                     taxRate,
                     isTaxExempt,
                     shipping: shippingFee,
