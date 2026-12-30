@@ -207,6 +207,64 @@ describe("findProductLines", () => {
     ]);
   });
 
+  it.each([
+    ["- China - @", "China"],
+    ["[China] - @", "China"],
+    ["(China) - @", "China"],
+    ["(Made in China) - @", "China"],
+    ["Made in China - @", "China"],
+    [", China - @", "China"],
+    ["/ China - @", "China"],
+    ["China Indonesia - @", "China, Indonesia"],
+    ["China/Indo - @", "China, Indo"],
+    ["(China/Indo) - @", "China, Indo"],
+    ["China - @ (China)", "China"],
+    ["China - @ (CHINA)", "CHINA"],
+    ["@ – China", "China"],
+    ["@ | China", "China"],
+    ["- China @", "China"],
+    ["- @, China", "China"],
+  ])("nothing of the country is left in the name: %s (W-3743)", (written, shown) => {
+    const of = (f: string) => `Acme Bar 15K 5CT ${written}`.replace("@", f).replace(" ,", ",");
+    const far = ["Mint", "Lime", "Kiwi"].map(of);
+    const texts = `Kiwi (${shown}) · Lime (${shown}) · Mint (${shown})`;
+    expect(offers(priced(far))).toEqual([`Acme Bar 15K 5CT [tick] ${texts}`]);
+    // and the same goods from here are in one line with them
+    const all = [...far, "Acme Bar 15K 5CT - Plum"];
+    expect(offers(priced(all))).toEqual([`Acme Bar 15K 5CT [tick] ${texts} · Plum`]);
+  });
+
+  it("a pack in one bracket with the country stays whole", () => {
+    const of = (pack: string) => ["Mint", "Lime", "Kiwi"].map((f) => `Acme Bar 15K ${pack} - ${f}`);
+    for (const pack of ["(5CT - China)", "(China - 5CT)", "(5CT, China)", "(China, 5CT)"])
+      expect(offers(priced(of(pack)))[0]).toMatch(/^Acme Bar 15K \(5CT\) \[tick\]/);
+  });
+
+  it("a line is short only of what the card would offer it (W-3743)", () => {
+    const far = ["Mint", "Lime"].map((f) => `Acme Bar 15K 5CT China - ${f}`);
+    const near = ["Mint", "Kiwi"].map((f) => `Acme Bar 15K 5CT - ${f}`);
+    const plum = "Acme Bar 15K 5CT - Plum";
+    const both = [line("Acme Bar China", far), line("Acme Bar", near)];
+    expect(rowsOf([...far, ...near, plum], both)).toEqual([
+      "Acme Bar China: 2",
+      "Acme Bar (2 of 3 lines): 2",
+      `${plum}: 1`,
+    ]);
+    expect(rowsOf([...far, plum], both)).toEqual(["Acme Bar China: 2", `${plum}: 1`]);
+    expect(offers(priced([...far, ...near, plum]), both)).toEqual(["Acme Bar [tick] known Plum"]);
+    // one line for both countries, short of one from there
+    const one = [line("Acme Bar", [far[0], near[0]])];
+    expect(rowsOf([far[0], near[0], far[1]], one)).toEqual([
+      "Acme Bar (2 of 3 lines): 2",
+      `${far[1]}: 1`,
+    ]);
+    // only the line from there is saved: the card offers it the goods from here, and it says they are missing
+    expect(rowsOf([...far, ...near], [both[0]])).toContain("Acme Bar China (2 of 4 lines): 2");
+    expect(offers(priced([...far, ...near]), [both[0]])).toEqual([
+      "Acme Bar China [tick] known Kiwi · Mint",
+    ]);
+  });
+
   it("a brand that has or begins with such a word keeps it", () => {
     const names = ["Mint", "Lime", "Kiwi"].flatMap((f) => [
       `Acme INDOBLEND 10CT - ${f}`,

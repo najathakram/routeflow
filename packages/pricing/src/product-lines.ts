@@ -64,6 +64,20 @@ function lineByProduct(picked: ReadonlyArray<ProductLine>): Map<string, string> 
   lineMaps.set(picked, map);
   return map;
 }
+/** What a name says without its flavor -> the saved line its new products go to: one without a country first. */
+const startMaps = new WeakMap<ReadonlyArray<ProductLine>, Map<string, string>>();
+function lineByStart(picked: ReadonlyArray<ProductLine>): Map<string, string> {
+  const kept = startMaps.get(picked);
+  if (kept) return kept;
+  const map = new Map<string, string>();
+  const all = picked.flatMap((l) =>
+    l.products.map((p) => ({ line: l.name, split: splitName(...withoutCountry(p)) })),
+  );
+  for (const { line, split } of [...all.filter((m) => !m.split?.country), ...all])
+    if (split && !map.has(split.key)) map.set(split.key, line);
+  startMaps.set(picked, map);
+  return map;
+}
 
 /**
  * W-2719: "Total by product". A product counts under its real family, else in the line a person confirmed it
@@ -100,7 +114,12 @@ export function summarizeByProduct<L extends CountableLine>(
     if (!row.key.startsWith("line:")) return row;
     // a product the card would offer for this line: say that the total isn't all of them
     const isMissing = (r: FamilyRow) =>
-      !r.key.startsWith("line:") && startsOf(r).some((s) => starts.get(row.key)?.has(s));
+      !r.key.startsWith("line:") &&
+      startsOf(r).some(
+        (s) =>
+          starts.get(row.key)?.has(s) &&
+          `line:${same(lineByStart(picked).get(s) ?? "")}` === row.key,
+      );
     const all = rows.reduce((n, r) => (isMissing(r) ? n + r.lines : n), row.lines);
     if (all === row.lines) return row;
     return { ...row, name: `${row.name} ${wrapBetween(`(${row.lines} of ${all} lines)`)}` };
@@ -113,9 +132,20 @@ const BARCODE =
   /(?<![\p{L}\p{N}])(?:upc(?![\p{L}\p{N}])[\s:#]*(?:[^\p{L}\p{N}]*\d{6,}(?![\p{L}\p{N}]))?|\d{11,14}(?![\p{L}\p{N}]))/giu;
 /** The last dash (or bar) with a space after it: what follows is the flavor. */
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
+const COUNTRIES = "china|indo(?:n[ea]sian?)?";
 /** Where it is from, behind the product's name: no part of the product. "INDOBLEND" and a name that begins so are brands. */
-const COUNTRY =
-  /(?<=\S\s*)(?<![\p{L}\p{N}]|\p{L}-)(china|indo(?:n[ea]sian?)?)(?![\p{L}\p{N}]|-\p{L})/iu;
+const COUNTRY = new RegExp(
+  String.raw`(?<=\S\s*)(?<![\p{L}\p{N}]|\p{L}-)(${COUNTRIES})(?![\p{L}\p{N}]|-\p{L})`,
+  "giu",
+);
+/** The same with all that would hang there without it: "(Made in China)", ", China", "- China" before a dash or the end. */
+const COUNTRY_PLACE = (() => {
+  const one = String.raw`(?:(?<!\p{L})made\s+in\s+)?${COUNTRY.source}`;
+  const run = String.raw`${one}(?:[\s,/&|–—-]*${one})*`;
+  const place = String.raw`[\s,/]*(?:[(\[]\s*${run}\s*[)\]]|${run})[\s,/]*`;
+  const before = String.raw`(?=[-–—|\uFFFD]\s|[)\]]|$)`;
+  return new RegExp(String.raw`(?:\s*[-–—|\uFFFD])?${place}${before}|${place}`, "giu");
+})();
 /** Packs at the very end ("15/Box (10/Case)") are no size to cut at. */
 const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
 const UNITS =
@@ -125,8 +155,10 @@ const NUMBER_AND_UNIT = new RegExp(`(\\d)[\\s-]*(${UNITS})(?:e?s)?(?![\\p{L}\\p{
 /** A number without a unit, and the word behind it: "5 Sacks", "1/2-yard". It may be a measure. */
 const NUMBER_AND_WORD = /(?<![\p{L}\p{N}])\d[\d.,/]*(?:[\s(]+|-)(\p{L}+)/gu;
 /** Sizes, models and kinds of goods: each makes a line of its own. */
-const KEEPS_APART =
-  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|batteries|device|refill|cartridge|charger|jar|bag|bottle|tub|coil|tank|tip|tray|display|sample|tablet|prime|slim|lite|i{2,3}|iv|vi{1,3}|ix)s?$/u;
+const KEEPS_APART = new RegExp(
+  String.raw`^(?:${COUNTRIES}|\+|\p{L}\+?|plus|pro|max|ultra|mini|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|batteries|device|refill|cartridge|charger|jar|bag|bottle|tub|coil|tank|tip|tray|display|sample|tablet|prime|slim|lite|i{2,3}|iv|vi{1,3}|ix)s?$`,
+  "u",
+);
 /** A size or strength only beside the right word, else a flavor: "King Size", but "Mango King" and "Double Apple". */
 const SIZE_NOUN = /^(?:strength|size|wide)$/;
 /** Another product when no other word stands there: "Bowl", but "Fruit Bowl" and "Double Apple". */
@@ -164,9 +196,13 @@ function flavorAt(name: string): number {
   return parts.slice(0, n).join(" ").length;
 }
 
-/** The name past its country, and that country. */
-const withoutCountry = (name: string) =>
-  [name.replace(COUNTRY, " ").replace(/\(\s*\)/, " "), COUNTRY.exec(name)?.[1]] as const;
+/** The name past its countries, and those, each once. */
+function withoutCountry(name: string): [string, string?] {
+  const found = new Map([...name.matchAll(COUNTRY)].map(([c]) => [c.toLowerCase(), c]));
+  if (!found.size) return [name];
+  const rest = name.replace(COUNTRY_PLACE, " ").replace(/(?<=[(\[])[\s–—-]+|\s+(?=[)\]])/g, "");
+  return [rest, [...found.values()].join(", ")];
+}
 
 /** "Acme Kit 30K Mint 5-CT" is the line "Acme Kit 30K 5CT" and the flavor "Mint 5-CT". Null = no idea. */
 function splitName(raw: string, country?: string) {
@@ -285,9 +321,7 @@ export function findProductLines<
   return [...groupByStart(catalog, (name) => splitName(...withoutCountry(name))).values()]
     .flatMap((all) => {
       if (all.length < 2 || !all.some(isNew)) return [];
-      const known = [...all.filter((m) => !m.country), ...all]
-        .map(({ p }) => lineOf.get(same(p.name)))
-        .find((n) => n !== undefined);
+      const known = all.every(isNew) ? undefined : lineByStart(picked).get(all[0].key);
       // a saved line is measured by what a person confirmed: many new products can't become the usual
       const base = known ? all.filter((m) => !isNew(m)) : all;
       const { name, flavorOf } = titleOf(base);
