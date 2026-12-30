@@ -142,7 +142,7 @@ describeDb("SA-1082 A-1: a family save asks, and moves only what it names", () =
       } as any,
     });
   const familyIn = (tenantId: string, data: Record<string, unknown> = {}) =>
-    productIn(tenantId, `Family ${randomUUID().slice(0, 4)}`, {
+    productIn(tenantId, `Family ${randomUUID().slice(0, 8)}`, {
       kind: "FAMILY",
       priceTier2: "22.00",
       ...data,
@@ -151,7 +151,7 @@ describeDb("SA-1082 A-1: a family save asks, and moves only what it names", () =
     family: { id: string; tenantId: string | null },
     data: Record<string, unknown>,
   ) =>
-    productIn(family.tenantId as string, `Variant ${randomUUID().slice(0, 4)}`, {
+    productIn(family.tenantId as string, `Variant ${randomUUID().slice(0, 8)}`, {
       kind: "VARIANT",
       parentProductId: family.id,
       ...data,

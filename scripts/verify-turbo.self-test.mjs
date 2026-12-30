@@ -33,7 +33,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -133,6 +133,28 @@ const check = (name, got, want) => {
     `${ok ? "  ok  " : "  FAIL"} ${name}${ok ? "" : `\n        got  ${JSON.stringify(got)}\n        want ${JSON.stringify(want)}`}`,
   );
 };
+// W-939: a hung child used to hang the whole run with nothing said. Every child here has a limit, and running out
+// fails by the child's name. On Windows the limit ends the child, not its grandchildren.
+const CHILD_TIMEOUT_MS = 5 * 60_000;
+function spawnSync(cmd, args, options) {
+  const r = nodeSpawnSync(cmd, args, { timeout: CHILD_TIMEOUT_MS, ...options });
+  if (r.error?.code !== "ETIMEDOUT") return r;
+  const name = [cmd, ...args].join(" ").slice(0, 200);
+  throw new Error(`verify-turbo self-test: child did not finish in time: ${name}`);
+}
+check(
+  "W-939: a child over its time limit fails by name",
+  (() => {
+    try {
+      spawnSync(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { timeout: 500 });
+      return "no throw";
+    } catch (e) {
+      return /did not finish in time: .*setInterval/.test(e.message);
+    }
+  })(),
+  true,
+);
+
 const scopedNames = (files) => {
   const s = computeScope(files, workspaces);
   return s.mode === "scoped" ? s.workspaces.map(shortName) : `FULL (${s.reason})`;

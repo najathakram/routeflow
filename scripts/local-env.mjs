@@ -90,6 +90,9 @@ Flags:
                only, --force is the guard's. db:down, local:down and local:reset run through it.
   --help       Print this help and exit 0.
 
+The ports named above are docker-compose.yml's defaults. RF_PG_PORT, RF_API_PORT, RF_WEB_PORT, RF_SMTP_PORT and
+RF_MAILPIT_UI_PORT move them for a second stack (with COMPOSE_PROJECT_NAME), exported in the shell.
+
 Everything after \`--\` is one command string, run through the platform shell (so \`&&\`
 chains work under both cmd.exe and sh). The child's exit status is this script's status.
 `;
@@ -132,6 +135,10 @@ if (unknown.length) {
 }
 
 const env = { ...process.env };
+// W-894: the host ports docker-compose.yml publishes; a second stack moves them (`||` as compose's `:-`).
+const pgPort = process.env.RF_PG_PORT || "5432";
+const apiUrl = `http://localhost:${process.env.RF_API_PORT || "3000"}`;
+const webUrl = `http://localhost:${process.env.RF_WEB_PORT || "3001"}`;
 
 // I-191 (lead ruling 12-03): compose pins one "routeflow" project per machine, so down/reset from
 // any folder act on the one stack. Run only when the stack is provably this folder's; an unknown
@@ -176,13 +183,13 @@ if (flags.has("--db")) {
   const user = process.env.POSTGRES_USER || "user";
   const password = process.env.POSTGRES_PASSWORD || "pass";
   const database = process.env.POSTGRES_DB || "routeflow_dev";
-  env.DATABASE_URL = `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@localhost:5432/${encodeURIComponent(database)}`;
+  env.DATABASE_URL = `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@localhost:${pgPort}/${encodeURIComponent(database)}`;
   // POSTGRES_* are kept (the compose defaults above are derived from them), but the proxy
   // pair they pair with is gone, so the proxy branch can no longer trigger.
 }
 
 if (flags.has("--smoke")) {
-  env.SMOKE_BASE_URL = "http://localhost:3000";
+  env.SMOKE_BASE_URL = apiUrl;
   env.SMOKE_TENANT_SLUG = "test";
   env.SMOKE_WAIT_RETRIES = "30";
 }
@@ -194,12 +201,12 @@ if (flags.has("--db-specs")) {
 if (flags.has("--smtp-specs")) {
   env.RUN_SMTP_SPECS = "local";
   env.SMTP_TEST_HOST ||= "127.0.0.1";
-  env.SMTP_TEST_PORT ||= "1025";
+  env.SMTP_TEST_PORT ||= process.env.RF_SMTP_PORT || "1025";
   // The credential compose gives mailpit (MP_SMTP_AUTH) and the api service (SMTP_USER/PASS) —
   // a local throwaway, never a real mailbox.
   env.SMTP_TEST_USER ||= "local@routeflow.info";
   env.SMTP_TEST_PASS ||= "local-mailpit-secret";
-  env.MAILPIT_API_URL ||= "http://127.0.0.1:8025";
+  env.MAILPIT_API_URL ||= `http://127.0.0.1:${process.env.RF_MAILPIT_UI_PORT || "8025"}`;
   env.NODE_EXTRA_CA_CERTS = path.join(REPO_ROOT, "docker", "mailpit-tls", "cert.pem");
 }
 
@@ -210,10 +217,13 @@ if (flags.has("--e2e")) {
   const user = process.env.POSTGRES_USER || "user";
   const password = process.env.POSTGRES_PASSWORD || "pass";
   const database = process.env.POSTGRES_DB || "routeflow_dev";
-  env.PLAYWRIGHT_BASE_URL = "http://localhost:3001";
-  env.SMOKE_BASE_URL = "http://localhost:3000";
+  env.PLAYWRIGHT_BASE_URL = webUrl;
+  env.SMOKE_BASE_URL = apiUrl;
   env.PLAYWRIGHT_TENANT_SLUG = "e2e-routeflow";
-  env.E2E_SEED_DATABASE_URL = `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@localhost:5432/${encodeURIComponent(database)}`;
+  // The e2e mail helpers read MAILPIT_URL (default :8025, the main copy's).
+  if (process.env.RF_MAILPIT_UI_PORT)
+    env.MAILPIT_URL ||= `http://localhost:${process.env.RF_MAILPIT_UI_PORT}`;
+  env.E2E_SEED_DATABASE_URL = `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@localhost:${pgPort}/${encodeURIComponent(database)}`;
   // playwright.config.ts hardcodes `outputFile: "../../.campaign/runs/web-e2e.json"` (matches
   // master — never read PLAYWRIGHT_JSON_OUTPUT_NAME, that var only feeds the OUTPUT_DIR/
   // OUTPUT_NAME fallback path for a reporter's output *directory*, not its file). The var that

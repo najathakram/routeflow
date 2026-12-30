@@ -43,19 +43,21 @@ function killQuietly(pid: number): void {
 }
 
 describe("runWithIdleTimeout", () => {
+  // W-1802: a loaded machine takes longer than 400 ms just to start Node, so these windows are 3 s, and a child that
+  // must outlive its window prints for 4 s.
   it("lets a child run far longer than the idle window as long as it keeps printing", async () => {
-    const res = await runWithIdleTimeout(node, ticker(60, 12), { idleMs: 400 });
+    const res = await runWithIdleTimeout(node, ticker(100, 40), { idleMs: 3_000 });
     expect(res.timedOut).toBeNull();
     expect(res.status).toBe(0);
-    expect(res.stdout).toContain("line 12");
-    expect(res.elapsedMs).toBeGreaterThan(400); // ran past the idle window: total time is not the limit
-  });
+    expect(res.stdout).toContain("line 40");
+    expect(res.elapsedMs).toBeGreaterThan(3_000); // ran past the idle window: total time is not the limit
+  }, 30_000);
 
   it("ends a child that stops producing output, and says it was the idle window", async () => {
     const res = await runWithIdleTimeout(
       node,
       ["-e", 'console.log("started");setTimeout(()=>{},60000);'],
-      { idleMs: 300 },
+      { idleMs: 3_000 },
     );
     expect(res.timedOut).toBe("idle");
     expect(res.stdout).toContain("started");
@@ -67,13 +69,14 @@ describe("runWithIdleTimeout", () => {
       node,
       [
         "-e",
-        'let n=0;const t=setInterval(()=>{console.error("e"+(++n));if(n>=8)process.exit(0)},80);',
+        'let n=0;const t=setInterval(()=>{console.error("e"+(++n));if(n>=40)process.exit(0)},100);',
       ],
-      { idleMs: 400 },
+      { idleMs: 3_000 },
     );
     expect(res.timedOut).toBeNull();
     expect(res.status).toBe(0);
-  });
+    expect(res.elapsedMs).toBeGreaterThan(3_000); // else nothing proves stderr was counted
+  }, 30_000);
 
   it("passes the child's exit status and both streams through", async () => {
     const res = await runWithIdleTimeout(
