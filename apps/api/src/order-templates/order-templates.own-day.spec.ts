@@ -12,6 +12,7 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { ConflictException } from "@nestjs/common";
+import { TenantStatus } from "@prisma/client";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { Test } from "@nestjs/testing";
@@ -168,12 +169,19 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
   afterEach(() => jest.useRealTimers());
 
   /** One run of the job at `at`; the answer is how many orders THIS run made. */
-  const runAt = async (zone: string | null, at: string): Promise<number> => {
+  const runAt = async (
+    zone: string | null,
+    at: string,
+    status: TenantStatus = "ACTIVE",
+  ): Promise<number> => {
     jest.useFakeTimers({
       now: new Date(at),
       doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
     });
-    prisma.tenant.findMany.mockResolvedValue([{ id: "test-tenant", config: { timezone: zone } }]);
+    prisma.tenant.findMany.mockImplementation((async ({ where }: any) =>
+      [{ id: "test-tenant", status, config: { timezone: zone } }].filter((t) =>
+        where.status.not ? t.status !== where.status.not : t.status === where.status,
+      )) as never);
     const before = prisma.order.create.mock.calls.length;
     const stop = new Promise<void>((resolve) => (stopped = resolve));
     await Promise.race([service.runDailyOrders(), stop]);
@@ -394,6 +402,39 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     expect([...keys.keys()]).toEqual([RUN_KEY("t1"), MARK]);
   });
 
+  it.each<[string, (row: Row) => void]>([
+    ["left alone", () => {}],
+    ["joined to a cart", () => void (rows = [])],
+    ["cancelled", (row) => void (row.status = "CANCELLED")],
+    ["moved to another day", (row) => void (row.requestedDeliveryDate = new Date("2027-01-05"))],
+    ["deleted", () => void (rows = [])],
+  ])(
+    "the run was missed, a person pressed the button and that order was %s: the catch-up makes no second one",
+    async (_what, change) => {
+      jest.useFakeTimers({
+        now: new Date("2027-01-01T09:00:00Z"),
+        doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
+      });
+      prisma.orderTemplate.findUnique.mockResolvedValue(template("t1"));
+      await service.generateOrder("t1");
+      expect(rows).toHaveLength(1);
+      change(rows[0]);
+      expect(await runAt(LA, "2027-01-01T10:00:00Z")).toBe(0);
+    },
+  );
+
+  it("Sydney, pressed at 09:00 on Friday (still Thursday in UTC): its own run at 17:00 makes no second one", async () => {
+    jest.useFakeTimers({
+      now: new Date("2026-12-31T22:00:00Z"),
+      doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
+    });
+    prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: "Australia/Sydney" });
+    prisma.orderTemplate.findUnique.mockResolvedValue(template("t1"));
+    await service.generateOrder("t1");
+    expect(rows[0].requestedDeliveryDate).toEqual(new Date("2027-01-01T00:00:00Z"));
+    expect(await runAt("Australia/Sydney", "2027-01-01T06:00:00Z")).toBe(0);
+  });
+
   // W-3673: a run that never came, or stopped half way (a restart, a busy lock pool), is caught up by the day's later runs.
   describe("catch-up (W-3673)", () => {
     const CHICAGO = "America/Chicago";
@@ -421,6 +462,9 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     };
     const madeFor = () => prisma.order.create.mock.calls.map(([a]: any[]) => a.data.templateId);
     const told = () => sendToUser.mock.calls.map(([, note]: any[]) => note.body);
+    const MADE_LATE = expect.stringContaining(
+      "made later than usual. Check for any you had already typed in",
+    );
 
     beforeEach(() => {
       stored = [];
@@ -466,7 +510,7 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
       for (const hour of hours) got.push(await runAt(zone, at(hour)));
       expect(got).toEqual(made);
       for (const row of rows) expect(row.requestedDeliveryDate).toEqual(new Date(at("00")));
-      expect(told()).toEqual([]);
+      expect(told()).toEqual(rows.length ? [MADE_LATE] : []);
     });
 
     it("12:00 is no business's own run hour: Pago Pago keeps 10:00", () => {
@@ -482,7 +526,7 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
         expect(stopAt).toBeNull();
         for (const hour of ["08", "10", "12"]) await runAt(CHICAGO, at(hour));
         expect(rows.map((row) => row.templateId).sort()).toEqual(["t1", "t2", "t3"]);
-        expect(told()).toEqual([]);
+        expect(told()).toEqual(where === "save done" ? [] : [MADE_LATE]);
       },
     );
 
@@ -579,6 +623,23 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
       expect(told()).toEqual([]);
     });
 
+    it.each<TenantStatus>(["TRIAL", "READ_ONLY", "SUSPENDED", "CANCELLED"])(
+      "%s at its own hour, active at 09:00: nothing for today, the next due day as usual",
+      async (status) => {
+        add("t1");
+        expect(await runAt(NY, at("06"), status)).toBe(0);
+        expect(await runAt(NY, at("10"))).toBe(0);
+        expect(await runAt(NY, at("12"))).toBe(0);
+        expect(await runAt(NY, "2027-01-08T06:00:00Z")).toBe(1);
+      },
+    );
+
+    it("not active at a later run only: that run leaves no mark, a missed order is still made", async () => {
+      add("t1");
+      expect(await runAt(NY, at("08"), "SUSPENDED")).toBe(0);
+      expect(await runAt(NY, at("10"))).toBe(1);
+    });
+
     it("the mark is for one day: the next Friday's order is made", async () => {
       add("t1");
       await runAt(CHICAGO, at("06"));
@@ -613,7 +674,7 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
 
     it.each([
       ["told: left to the operators", false, 0, 1],
-      ["nobody could be told: the next run makes it", true, 1, 0],
+      ["nobody could be told: the next run makes it and says so", true, 1, 1],
     ])("the whole business failed twice, %s", async (_what, untold, made, notices) => {
       add("t1");
       const down = new Error("connection lost");

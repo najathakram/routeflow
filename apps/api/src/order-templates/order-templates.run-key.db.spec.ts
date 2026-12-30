@@ -115,7 +115,11 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     // The run lists the tenants of the whole database: narrow it to this one.
     const only = new Proxy(prisma, {
       get(target, key) {
-        if (key === "tenant") return { findMany: async () => [{ id: tenantId, status: "ACTIVE" }] };
+        if (key === "tenant")
+          return {
+            findMany: (args: any) =>
+              raw.tenant.findMany({ ...args, where: { ...args.where, id: tenantId } }),
+          };
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -247,7 +251,24 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     for (const hour of [8, 10, 12]) await templates.generateDailyOrders(tick(hour));
     expect((await cases()).reduce((sum, qty) => sum + qty, 0)).toBe(2 * AUTO + CART);
     expect(await stock()).toBe(100 - 2 * AUTO - CART);
-    expect(sendToUser).not.toHaveBeenCalled();
+    expect(sendToUser.mock.calls.map(([, note]) => note.body)).toEqual([
+      expect.stringContaining("made later than usual"), // from the run that made it, once
+    ]);
+  });
+
+  it("W-3673: on trial at its own hour, active before the next run: nothing for today", async () => {
+    const tick = (hour: number) => new Date(new Date().setUTCHours(hour, 0, 0, 0));
+    const status = (to: "TRIAL" | "ACTIVE") =>
+      raw.tenant.update({ where: { id: tenantId }, data: { status: to } });
+    await status("TRIAL");
+    try {
+      await templates.generateDailyOrders(tick(6)); // no zone on record: 06:00 is its own hour
+    } finally {
+      await status("ACTIVE");
+    }
+    for (const hour of [8, 10, 12]) await templates.generateDailyOrders(tick(hour));
+    expect(await all()).toEqual([]);
+    expect(await stock()).toBe(100);
   });
 
   it("the key speaks for the run only: after a delete a person's press makes the order", async () => {

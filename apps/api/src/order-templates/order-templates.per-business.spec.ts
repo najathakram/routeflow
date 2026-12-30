@@ -84,7 +84,8 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
       B: [template("b1")],
     };
     prisma.getTenantId.mockImplementation(() => ctx.get());
-    prisma.tenant.findMany.mockResolvedValue([{ id: "A" }, { id: "B" }]);
+    prisma.tenant.findMany.mockImplementation((async ({ where }: any) =>
+      where.status === "ACTIVE" ? [{ id: "A" }, { id: "B" }] : []) as never);
     prisma.orderTemplate.findMany.mockImplementation(async () =>
       read("templates", templates[ctx.get()]),
     );

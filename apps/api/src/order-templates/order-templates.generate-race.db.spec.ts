@@ -132,6 +132,7 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
         tenantId,
         customerId,
         name,
+        createdAt: new Date("2026-01-01T00:00:00Z"), // a catch-up run skips a template newer than the missed run
         daysOfWeek: ALL_WEEKDAYS,
         createdByRole: UserRole.OPERATOR,
         itemsEditedByRole: UserRole.OPERATOR,
@@ -190,7 +191,8 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
       get(target, key) {
         if (key === "tenant")
           return {
-            findMany: (args: any) => raw.tenant.findMany({ ...args, where: { id: tenantId } }),
+            findMany: (args: any) =>
+              raw.tenant.findMany({ ...args, where: { ...args.where, id: tenantId } }),
           };
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
@@ -331,6 +333,62 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
         [RUN, JAN_1],
       ]);
       expect(await stock()).toBe(START_STOCK - 2 * TEMPLATE_QTY);
+    });
+
+    it.each<[string, (id: string, otherTemplateId: string) => Promise<unknown>]>([
+      [
+        "joined to another order",
+        async (_id, otherTemplateId) => {
+          await generate(otherTemplateId); // the customer's waiting orders become one
+          expect(await orders()).toHaveLength(1);
+        },
+      ],
+      [
+        "moved to Monday",
+        (id) =>
+          raw.order.update({
+            where: { id },
+            data: { status: "CONFIRMED", requestedDeliveryDate: new Date("2027-01-04") },
+          }),
+      ],
+      [
+        "deleted",
+        async (id) => {
+          await raw.orderItem.deleteMany({ where: { orderId: id } });
+          await raw.order.delete({ where: { id } });
+        },
+      ],
+    ])("pressed after midnight and %s: no run of the day makes it again", async (_what, change) => {
+      const total = async () => (await orders()).reduce((sum, o) => sum + qtyOf(o), 0);
+      const otherTemplateId = (await makeTemplate(`T2 ${run}`, otherProductId)).id;
+      try {
+        // not due on any day, so only the press uses it
+        await raw.orderTemplate.update({
+          where: { id: otherTemplateId },
+          data: { daysOfWeek: [] },
+        });
+        clockAt("2027-01-01T08:10:00Z"); // 00:10 on Friday in Los Angeles
+        const { id } = await generate();
+        await change(id, otherTemplateId);
+        const before = await total();
+        for (const hour of ["10", "12"])
+          await cronTemplates.generateDailyOrders(new Date(`2027-01-01T${hour}:00:00Z`));
+        expect(await total()).toBe(before);
+      } finally {
+        await reset();
+        await raw.orderTemplateItem.deleteMany({ where: { templateId: otherTemplateId } });
+        await raw.orderTemplate.delete({ where: { id: otherTemplateId } });
+      }
+    });
+
+    it("pressed twice on purpose: two orders, and the runs add none", async () => {
+      clockAt("2027-01-01T08:10:00Z");
+      const { id } = await generate();
+      await raw.order.update({ where: { id }, data: { status: "CONFIRMED" } });
+      jest.setSystemTime(new Date("2027-01-01T08:20:00Z"));
+      await generate();
+      await cronTemplates.generateDailyOrders(new Date("2027-01-01T10:00:00Z"));
+      expect(await orders()).toHaveLength(2);
     });
 
     it("two copies of the run at once, then the run again: one order", async () => {

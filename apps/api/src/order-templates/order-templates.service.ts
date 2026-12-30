@@ -731,6 +731,21 @@ export class OrderTemplatesService {
 
     this.logger.log(`Running daily order generation for day ${dayOfWeek}`);
 
+    const day = startOfUtcDay(today);
+    const markKey = runDayKey("done", day);
+    // Nothing is due today for a business that isn't active at its own hour. Its mark keeps the later runs from taking it for a
+    // missed one when it is opened meanwhile. Read before the active ones, so one opened in between is in both, never in neither.
+    if (tick) {
+      const notActive = await this.prisma.tenant.findMany({
+        where: { status: { not: "ACTIVE" } },
+        select: { id: true, config: { select: TENANT_ZONE_SELECT } },
+      });
+      for (const t of notActive) {
+        const turn = runTurn(tick, zoneFromConfig(t.config, { tenantId: t.id }).zone);
+        if (turn && !turn.missed) await this.saveRunKey(markKey, t.id, { done: true });
+      }
+    }
+
     // RF-008: cron has no HTTP request context so ALS is empty. Fetch all
     // active tenants and run each in its own ALS scope so forTenant() works.
     // The zones come with the list, so whose run this is never hangs on a read of one business.
@@ -742,8 +757,6 @@ export class OrderTemplatesService {
       const turn = tick ? runTurn(tick, zoneFromConfig(t.config, { tenantId: t.id }).zone) : {};
       return turn ? [{ id: t.id, ...turn }] : [];
     });
-    const day = startOfUtcDay(today);
-    const markKey = runDayKey("done", day);
     const noMark = new Set<string>(); // already marked, or failed with nobody told: the next run tries again
 
     let totalCreated = 0;
@@ -752,6 +765,7 @@ export class OrderTemplatesService {
     let totalFailed = 0;
 
     const heldForCredit = new Map<string, number>(); // W-1963 C4: tenant -> orders saved as held drafts this run
+    const madeLate = new Set<string>(); // businesses whose missed run made an order now
     const toRetry: Array<{ tenantId: string; template: DueTemplate; ctx: CronRun }> = [];
     // One unattended attempt for one template. The caller tries everything but "created" and "skipped" once more, with the same `ctx`
     // (what the first try already did); only the `last` try tells anyone. "held" = the coded customer-prices 503, "busy" = a busy credit lock.
@@ -802,6 +816,7 @@ export class OrderTemplatesService {
         if (last) Sentry.captureException(err);
         return "failed";
       } finally {
+        if (ctx.placed) madeLate.add(tenantId);
         // A replay means today's order exists (a manual run placed it; that path sends no ban
         // notice), so the customer is told it went ahead, not that it was held. A first attempt
         // that is being retried says nothing yet: the retry's outcome decides the ONE notice
@@ -949,6 +964,15 @@ export class OrderTemplatesService {
           `${n} standing order(s) were held for credit and saved as drafts. Open the orders review list to release them.`,
         ).catch(() => {}),
       );
+
+    // Nobody can tell an order somebody typed in by hand meanwhile from an extra one.
+    for (const { id, missed } of activeTenants)
+      if (missed && madeLate.has(id))
+        await this.tenantCtx.run(id, () =>
+          this.notifyOperators(
+            "Today's standing orders were made later than usual. Check for any you had already typed in yourself.",
+          ).catch(() => {}),
+        );
 
     // Last of all, for a business with nothing due too: a weekday added or a template switched on later is not for today.
     if (tick)
@@ -1416,7 +1440,8 @@ export class OrderTemplatesService {
           }
         }
         // The scheduled run makes one order per template and day. Its key commits with the order and outlives it, whether that
-        // order is merged, cancelled or deleted since. An unreadable key fails this try. A person's own press never reads it.
+        // order is merged, cancelled or deleted since. An unreadable key fails this try. A person's own press
+        // leaves it too, so no run repeats that day's order, but never reads it: a person may press again on purpose.
         const runKey = runDayKey(template.id, targetDay);
         if (
           unattended &&
@@ -1453,14 +1478,13 @@ export class OrderTemplatesService {
           },
           include: GENERATED_ORDER_INCLUDE,
         });
-        if (unattended)
-          await runKeys.saveOrThrow(
-            runKey,
-            restrictionTenantId,
-            RUN_SCOPE,
-            { tenantId: restrictionTenantId, orderId: order.id },
-            tx,
-          );
+        await runKeys.saveOrThrow(
+          runKey,
+          restrictionTenantId,
+          RUN_SCOPE,
+          { tenantId: restrictionTenantId, orderId: order.id },
+          tx,
+        );
         await tGate.stampOrder(tx, restrictionDecision, order.id); // row 510: the clicker's override, same tx
         await syncOrderLineCompositions(
           tx,
