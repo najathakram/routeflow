@@ -861,10 +861,10 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       backspace(boxes(0).qty);
       backspace(boxes(0).qty);
       const left = boxes(0).qty.value;
-      await type(boxes(0).qty, "5", 150);
+      await type(boxes(0).qty, "7", 150); // no digit of the code: with it the box holds the scan again
       await reply();
       await wait(400);
-      expect(boxes(0).qty).toHaveValue(Number(left + "5"));
+      expect(boxes(0).qty).toHaveValue(Number(left + "7"));
     });
 
     it.each(["qty", "pack", "cost"] as Box[])(
