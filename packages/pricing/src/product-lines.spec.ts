@@ -1,6 +1,7 @@
 import {
   changeProductLines,
   findProductLines,
+  flavorGroups,
   parseProductLines,
   summarizeByProduct,
   type ProductLine,
@@ -128,6 +129,54 @@ describe("summarizeByProduct", () => {
       [line("Acme Mints", ["Mint"])],
     );
     expect(rows.map((r) => `${r.name}: ${r.lines}`)).toEqual(["Acme Shot: 2", "Acme Mints: 1"]);
+  });
+});
+
+describe("summarizeByProduct with singles: a list of invoices (W-3656)", () => {
+  const POD = "Acme Pod 30K 5-CT";
+  const picked = [line(POD, pod("Mint", "Grape"))];
+  const sale = (name: string | null | undefined, qty: number, more: object = {}) => ({
+    qty,
+    unit: "each",
+    unitsPerBox: 1,
+    product: name == null ? (name as null | undefined) : product(name),
+    ...more,
+  });
+  const rows = (lines: Array<ReturnType<typeof sale>>, singles = true) =>
+    summarizeByProduct(lines, (l) => l.product, picked, { singles }).map(
+      (r) => `${r.name}: ${r.headline}`,
+    );
+  const invoice = [
+    sale(`${POD} - Mint`, 20),
+    sale(`${POD} - Grape`, 5),
+    sale("Acme Bolt", 3),
+    sale(null, 1),
+  ];
+
+  it("a product on one line has its own row; lines without a product stay last", () => {
+    expect(rows(invoice)).toEqual([`${POD}: 25 pcs`, "Acme Bolt: 3 pcs", "Other lines: 1 line"]);
+  });
+
+  it("one line answers one row, under its full name; none without the option", () => {
+    expect(rows([sale(`${POD} - Mint`, 20)])).toEqual([`${POD} - Mint: 20 pcs`]);
+    expect(rows([sale(`${POD} - Mint`, 20)], false)).toEqual([]);
+    const flavor = { id: "m", name: "Mint", parentProductId: "f", parent: { name: "Acme Shot" } };
+    const read = { ...flavor, fullName: "Acme Shot - Mint" };
+    const one = summarizeByProduct([sale(null, 2)], () => read, [], { singles: true });
+    expect(one.map((r) => r.name)).toEqual(["Acme Shot - Mint"]);
+  });
+
+  it("only charges, no line, and a product nobody could read", () => {
+    expect(rows([sale(null, 1), sale(null, 1)])).toEqual(["Other lines: 2 lines"]);
+    expect(rows([])).toEqual([]);
+    expect(rows([...invoice, sale(undefined, 1)])).toEqual([]);
+  });
+
+  it("an unclear line shows its lines, as on the invoice page", () => {
+    const packed = { unitsPerBox: 10 };
+    expect(rows([sale("Acme Bolt", 3, packed), sale("Acme Bolt", 2, packed)])).toEqual([
+      "Acme Bolt: 2 lines",
+    ]);
   });
 });
 
@@ -589,4 +638,41 @@ describe("the stored list", () => {
     "reads %s as none",
     (raw) => expect(parseProductLines(raw)).toEqual([]),
   );
+});
+
+describe("flavorGroups (W-3657)", () => {
+  const groupsOf = (...names: string[]) => [...flavorGroups(names.map((n) => product(n))).values()];
+
+  const bars = (flavors: string) => flavors.split(", ").map((f) => `Acme Bar 15K 5CT - ${f}`);
+
+  it("never groups another model, size, count or strength", () => {
+    const others =
+      "Acme Pulse 2 5CT - Mint, Acme Bar X 5CT - Mint, Acme Bar 25K 5CT - Mint, Acme Bar 15K 10CT - Mint, Acme Bar 15K 5CT China - Mint, Acme Kit 15K 5CT - Mint";
+    const flavors =
+      "Lime, Mint 6mg, Slim, King Size, King Red, Light, Lite Mint, III Mint, Mint IV, Regular Strength Red, Double Strength Red, Double Wide, Regular Light, Coils, Tank, Tips, Tray, Mint Display, Sample, Tablets, Single, Double, Triple, Bowl, Electric, Infused, Shot, Prime Lime";
+    expect(groupsOf(...bars(flavors), ...others.split(", "))).toEqual([]); // no two of them
+    expect(groupsOf("Acme 32PK - Cones", "Acme 32PK - Grinder")).toEqual([]);
+    expect(groupsOf("Acme - Cola", "Acme - Chips")).toEqual([]);
+  });
+
+  it("takes the same words for a flavor where they are one", () => {
+    const flavors =
+      "Mint, Double Apple, Double Mint, Triple Berry, Light Blue Razz, Lights Out, Northern Lights, Mango King, King Cake, King of Mint, Regular, Ivy Berry, Vivid Lime, Electric Lemonade, Fruit Bowl, Espresso Shot, Single Malt, Honey Infused";
+    expect(groupsOf(...bars(flavors)).map((g) => g.flavor)).toEqual(flavors.split(", "));
+  });
+
+  it("groups the ways people type it", () => {
+    const names = "Acme Kit 30K Mint 5-CT, Acme Kit 30K - Moon Mist 5ct, ACME KIT 30K LIME 5 CT";
+    const found = groupsOf(...names.split(", "));
+    expect(new Set(found.map((g) => g.key)).size).toBe(1);
+    expect(found.map((g) => g.name)).toEqual(Array(3).fill("Acme Kit 30K 5CT"));
+  });
+
+  it("leaves out a linked flavor, a parent and one product on two lines", () => {
+    const [mint, lime] = bars("Mint, Lime").map((n) => product(n));
+    expect(flavorGroups([mint, mint]).size).toBe(0);
+    expect(flavorGroups([mint, { ...lime, parentProductId: "fam" }]).size).toBe(0);
+    const child = product("Acme Cola", { parentProductId: mint.id });
+    expect(flavorGroups([mint, lime, child]).size).toBe(0);
+  });
 });

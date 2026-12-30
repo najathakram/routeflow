@@ -124,6 +124,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "writes deliveredQty on the product-less lines the same sale edit just added",
   },
+  "invoices/invoice-customer-move.ts::writeMove": {
+    kind: "not-a-lock-column",
+    reason:
+      "W-3620: the four restrictionOverride* columns only, on an order that isn't delivered (a part-delivered one is refused)",
+  },
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": {
     kind: "not-a-lock-column",
     reason: "resets deliveredQty to 0 only",

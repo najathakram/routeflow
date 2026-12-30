@@ -1590,7 +1590,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     );
   });
 
-  it("W-3138: the order names its line that has a credit memo, once two lines share a family", async () => {
+  it("W-3138: the order names its line that has a credit memo, with or without a family", async () => {
     const s = await seed({ withB: { d: 5 } });
     const billed = await prisma.invoiceItem.findFirstOrThrow({
       where: { invoiceId: s.invoice!.id, orderItemId: s.lineB.id },
@@ -1613,7 +1613,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
         const read: any = await orders.findOne(s.order.id, s.principal("OPERATOR"));
         return read.creditedLineIds;
       });
-    expect(await named()).toEqual([]);
+    expect(await named()).toEqual([s.lineB.id]); // W-3657: flavors known only by their names
     const family = await prisma.product.create({
       data: { tenantId: s.tenantId, name: "Cola", unit: "ea", pricePerUnit: 5 },
     });

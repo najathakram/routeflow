@@ -26,7 +26,7 @@ const WORDS: Record<UpdateFromOrderRefusal, string> = {
   PAYMENT:
     "A payment is recorded on this invoice, so it can't be updated from the order. Open the payment, void or move it, then update the invoice again.",
   NOT_DRAFT:
-    "This invoice has been sent, so it can't be updated from the order. Change it with a credit memo, or void it.",
+    "This invoice has been issued, so it can't be updated from the order. Change it with a credit memo, or void it.",
   NO_ORDER: "This invoice has no order to update from.",
   BATCH:
     "This invoice is part of a delivery batch, so it can't be updated from the order. Change its lines on the invoice.",

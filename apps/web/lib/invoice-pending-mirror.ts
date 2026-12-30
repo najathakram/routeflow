@@ -27,6 +27,14 @@ export function isPendingMirrorInvoice(inv: {
 }
 
 /**
+ * W-3620: a pending mirror that was issued before and came back to draft (its customer changed) goes out again without
+ * waiting for delivery. The server says so: `sendLocked` is null; undefined (an older read) claims nothing.
+ */
+export const mayIssueAgain = (
+  inv: Parameters<typeof isPendingMirrorInvoice>[0] & { sendLocked?: unknown },
+): boolean => isPendingMirrorInvoice(inv) && inv.sendLocked === null;
+
+/**
  * The note under the pending-mirror header: a delivery order is reviewed and sent "after delivery"; a pickup order (or a
  * store-only, POS-forced business) has no delivery at all, so the same draft is ready "after pickup". Until the moment is
  * known (`null`) neither is claimed. Pure, so the page and its test cannot drift. The reason beside the locked Send is

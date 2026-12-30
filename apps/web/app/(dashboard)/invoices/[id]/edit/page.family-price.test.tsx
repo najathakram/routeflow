@@ -32,6 +32,7 @@ jest.mock("@/lib/api/invoice-issued-edit", () => ({
 }));
 /** Units on: every product is also sold by a Case of 12. */
 let mockUnits = false;
+let mockCatalog: Array<{ id: string }> = [];
 jest.mock("@/lib/api/product-units", () => ({
   useUnitsEnabled: () => mockUnits,
   useUnitsFlag: () => ({ enabled: mockUnits, isLoading: false, isError: false }),
@@ -59,9 +60,9 @@ jest.mock("@/lib/api/products", () => ({
           parentProductId: "fam",
           parent: { id: "fam", name: "Cola" },
         }))
-      : [],
+      : mockCatalog.filter((p) => ids.includes(p.id)),
   }),
-  useProducts: () => ({ data: undefined }),
+  useProducts: () => ({ data: { data: mockCatalog } }),
 }));
 let mockRight = true;
 jest.mock("@/lib/api/my-permissions", () => ({
@@ -144,6 +145,7 @@ beforeEach(() => {
   mockPrices = { data: [], isLoading: false };
   mockRight = true;
   mockUnits = false;
+  mockCatalog = [];
   mockFresh = undefined;
   mockPreview.mockReset();
   jest.spyOn(Date, "now").mockImplementation(() => clock);
@@ -171,7 +173,7 @@ const offer = () => screen.queryByRole("button", { name: /^Make / });
 const tap = async (user: User, name: string | RegExp) => {
   clock += 700;
   const button = screen.getByRole("button", { name });
-  const sentence = button.previousElementSibling;
+  const sentence = button.parentElement!.querySelector("[role=status]");
   await user.click(button);
   await waitFor(() => expect(sentence).toHaveFocus());
 };
@@ -341,7 +343,7 @@ it("a discount over the new total: saved as before without the tap; after it the
   await save(user);
   expect(mockUpdate).toHaveBeenCalledTimes(1);
   expect(screen.getByText("Line discount cannot exceed the line total.")).toBeInTheDocument();
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   expect(await save(user)).toEqual(without);
   expect(mockUpdate).toHaveBeenCalledTimes(2);
 });
@@ -363,7 +365,7 @@ describe("a colleague saved in between", () => {
     mockPreview.mockImplementationOnce((_dto, o) => o.onError(stale));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await screen.findByText(/Mango changed while you were editing\. Yours is kept\./);
-    expect(screen.queryByRole("button", { name: /^Undo/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Undo:/ })).not.toBeInTheDocument();
     const kept = [
       ["", 12],
       ["", 12],
@@ -401,7 +403,7 @@ it("Undo, then Save: the body of a save without the tap, and its reason link is 
   expect(reasons()).toBe(1);
   await tap(user, "Make it $12.00 too");
   expect(reasons()).toBe(2);
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   expect(reasons()).toBe(1);
   expect(await save(user)).toEqual(without);
 });
@@ -412,7 +414,7 @@ it("Undo leaves a price typed after the tap, and a line removed after it stays r
   await tap(user, "Make the other 3 $12.00");
   await type(user, 1, "12.5");
   await user.click(screen.getAllByRole("button", { name: "Remove line" })[3]);
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   expect(values()).toEqual(["12.00", "12.50", "13.00"]);
   expect((await save(user)).items.map((i: any) => [i.id, i.unitPrice])).toEqual([
     ["li-Lime", 12],
@@ -434,7 +436,7 @@ it("Escape in the price box, on the sentence and on the button changes nothing",
   await tap(user, "Make it $12.00 too");
   await user.keyboard("{Escape}");
   expect(values()).toEqual(["12.00", "12.00"]);
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   expect(values()).toEqual(["12.00", "13.00"]);
 });
 
@@ -446,7 +448,7 @@ it("2 boxes and 5 pieces: the amount shown follows the tap and the Undo", async 
   await type(user, 0, "12");
   await tap(user, "Make it $12.00 too");
   expect(amounts()).toEqual(["$24.00", "$29.00"]);
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   expect(amounts()).toEqual(["$24.00", "$31.50"]);
 });
 
@@ -497,11 +499,11 @@ it("a scan after the press changes no price and presses nothing, also from the b
   await wedge(user);
   expect(values()).toEqual(["12.00", "12.00"]);
   await user.tab();
-  expect(screen.getByRole("button", { name: /^Undo/ })).toHaveFocus();
+  expect(screen.getByRole("button", { name: /^Undo:/ })).toHaveFocus();
   await wedge(user);
   expect(said).toHaveFocus();
   expect(values()).toEqual(["12.00", "12.00"]);
-  expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Undo:/ })).toBeInTheDocument();
 });
 
 it("after Undo of a second change the cursor is on the sentence and Tab reaches the button", async () => {
@@ -510,7 +512,7 @@ it("after Undo of a second change the cursor is on the sentence and Tab reaches 
   await tap(user, "Make it $12.00 too");
   await type(user, 0, "11");
   await tap(user, "Make it $11.00 too");
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   await waitFor(() => expect(screen.getByText("The other flavor is still $12.00.")).toHaveFocus());
   await user.tab();
   expect(screen.getByRole("button", { name: "Make it $11.00 too" })).toHaveFocus();
@@ -575,11 +577,65 @@ describe("after a unit change on a sent sale", () => {
     await type(user, 0, "30");
     await tap(user, "Make the other 2 $30.00");
     await sellBy(user, "Mango", "Case");
-    await tap(user, /^Undo/);
+    await tap(user, /^Undo:/);
     expect(await sent(user)).toEqual([
       ["", 30],
       ["Case", 30],
       ["", 13],
     ]);
+  });
+});
+
+const loose = (flavor: string) => {
+  const own = { name: `Acme Bar 15K 5CT - ${flavor}`, parentProductId: null, parent: null };
+  return { ...line(flavor), product: { ...line(flavor).product, ...own } };
+};
+
+describe("flavors that are single products (W-3657)", () => {
+  const row = (flavor: string) => ({ ...loose(flavor).product, pricePerUnit: 13 });
+
+  it("moves the flavor at the old price, leaves the credited one, and saves the Undo of one", async () => {
+    const lines = [loose("Mint"), loose("Lime"), loose("Kiwi"), loose("Plum")];
+    const user = await open(lines, { creditedLineIds: ["li-Lime"] });
+    await type(user, 0, "12");
+    expect(said()).toContain(
+      "2 other flavors are still $13.00. Acme Bar 15K 5CT - Lime was credited or returned, so it stays at $13.00.",
+    );
+    await tap(user, "Make the other 2 $12.00");
+    expect(values()).toEqual(["12.00", "13.00", "12.00", "12.00"]);
+    clock += 700;
+    await user.click(screen.getByRole("button", { name: "Undo Kiwi: back to $13.00" }));
+    const saved: Array<{ unitPrice: number }> = (await save(user)).items;
+    expect(saved.map((i) => i.unitPrice)).toEqual([12, 13, 13, 12]);
+  });
+
+  it("asks for a flavor added at the same list price", async () => {
+    mockCatalog = [row("Mint"), row("Kiwi")];
+    const user = await open([loose("Mint")]);
+    await type(user, 0, "12");
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    const search = screen.getAllByPlaceholderText(/search for a product|description \/ product/i);
+    await user.type(search.at(-1)!, "Kiwi");
+    await user.click(await screen.findByRole("button", { name: /^Acme Bar 15K 5CT - Kiwi/ }));
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00"]);
+  });
+});
+
+describe("a line with a discount", () => {
+  it.each([0, 10])("a sale's line stays and is named, recorded as %s", async (discount) => {
+    const lines = [line("Lime"), line("Mango"), line("Peach", 13, { subtotal: 16, discount })];
+    const user = await open(lines, mirrored);
+    await type(user, 0, "12");
+    expect(said().join()).toContain("Peach has a discount, so it stays at $13.00.");
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+  });
+
+  it("the invoice's own line sends its discount, so it takes the price", async () => {
+    const user = await open([line("Lime"), line("Peach", 13, { subtotal: 16, discount: 10 })]);
+    await type(user, 0, "12");
+    await tap(user, "Make it $12.00 too");
+    expect((await save(user)).items[1]).toMatchObject({ unitPrice: 12, discount: 10 });
   });
 });

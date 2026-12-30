@@ -184,6 +184,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   "OrdersController.finalizeSell": { body: finishes, answer: answers.invoice },
   "InvoiceIssueSaleController.issueSale": { body: finishes, answer: answers.invoice },
   "InvoicesController.findAll": { query: INVOICE_LIST, answer: answers.invoicePage },
+  "InvoiceSoldController.sold": { query: any("ids search"), answer: answers.sold },
   "InvoicesController.findOne": { ownDraft: true, answer: answers.invoiceDetail },
   "InvoicesController.update": { ownDraft: true, body: draftEdit, answer: answers.savedInvoice },
   "InvoicesController.editPreview": { body: (_, who) => who.mayEdit, answer: answers.editPreview },

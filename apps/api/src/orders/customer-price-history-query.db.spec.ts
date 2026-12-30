@@ -64,6 +64,7 @@ describeDb("W-1870 the remembered price carries its day and pack — real Postgr
                 qty: 1,
                 unitPrice: opts.price,
                 originalPrice: opts.original,
+                priceType: "DISCOUNTED",
                 unitsPerBox: opts.unitsPerBox,
                 subtotal: opts.price,
               } as never,
@@ -80,7 +81,7 @@ describeDb("W-1870 the remembered price carries its day and pack — real Postgr
     original: number;
     dated: string;
     unitsPerBox?: number;
-    priceType?: "MANUAL" | "STANDARD";
+    priceType?: "MANUAL" | "DISCOUNTED";
   }) {
     seq += 1;
     return (
@@ -101,7 +102,7 @@ describeDb("W-1870 the remembered price carries its day and pack — real Postgr
                 unitPrice: opts.price,
                 originalPrice: opts.original,
                 unitsPerBox: opts.unitsPerBox,
-                priceType: opts.priceType ?? "STANDARD",
+                priceType: opts.priceType ?? "DISCOUNTED",
                 subtotal: opts.price,
               } as never,
             ],

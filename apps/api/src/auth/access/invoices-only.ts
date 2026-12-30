@@ -93,6 +93,7 @@ export const OPEN_HANDLERS: Readonly<Record<string, { payments?: true }>> = {
   // invoices
   "InvoicesController.findAll": {},
   "InvoicesController.findOne": {},
+  "InvoiceSoldController.sold": {}, // W-3656: names and counts
   "InvoicesController.update": {}, // his own saved draft (own-draft.ts); with the switch any invoice
   "InvoicesController.editPreview": {}, // with the switch only
   "InvoicesController.getPdf": {},

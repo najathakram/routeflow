@@ -6,7 +6,12 @@
 import type { FulfillPath, InvoiceStatus, OrderStatus } from "@prisma/client";
 import { resolveInvoiceVariant } from "../invoices/invoice-stage";
 
-type StageInvoice = { status: InvoiceStatus; deliveryBatchId?: string | null; pdfVariant?: string };
+type StageInvoice = {
+  id: string;
+  status: InvoiceStatus;
+  deliveryBatchId?: string | null;
+  pdfVariant?: string;
+};
 
 export async function attachInvoiceStages(
   featureConfig: Parameters<typeof resolveInvoiceVariant>[0],
@@ -18,13 +23,15 @@ export async function attachInvoiceStages(
     shippedAt?: Date | null;
     invoices?: StageInvoice[] | null;
   },
+  db: Parameters<typeof resolveInvoiceVariant>[4],
 ): Promise<void> {
   for (const inv of order.invoices ?? []) {
     inv.pdfVariant = await resolveInvoiceVariant(
       featureConfig,
       order.tenantId,
-      { orderId: order.id, status: inv.status, deliveryBatchId: inv.deliveryBatchId ?? null },
+      { ...inv, orderId: order.id, deliveryBatchId: inv.deliveryBatchId ?? null },
       order,
+      db,
     );
   }
 }

@@ -59,6 +59,7 @@ describeDb(
         { syncInvoiceCommissionSafe: jest.fn().mockResolvedValue(undefined) } as never,
         restrictions,
         { can: async () => false } as never,
+        { assertAuthorizedOrThrow: async () => undefined } as never,
       );
       w = await seedOverrideWorld(raw, RUN, "invoice-customer-move.restriction.db.spec.ts");
       await warmLockPool("order-merge", 2);

@@ -244,6 +244,8 @@ describe("InvoicesService.findOne (staff page, buyer portal, mobile all read thi
       prisma: {
         getTenantId: () => null,
         forTenant: () => ({
+          creditNote: { findMany: async () => [] }, // W-3657: staff read each product line's credits
+          returnItem: { findMany: async () => [] },
           invoice: { findUnique },
           auditLog: {
             groupBy: jest.fn().mockResolvedValue([]),

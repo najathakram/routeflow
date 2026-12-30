@@ -337,7 +337,7 @@ export function assertModeUnderLock(
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_STALE,
       message:
-        "Reload this invoice, then save again. A sent invoice can only be changed from its current copy.",
+        "Reload this invoice, then save again. An issued invoice can only be changed from its current copy.",
     });
   }
 }

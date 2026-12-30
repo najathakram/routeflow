@@ -4,7 +4,7 @@ import {
   type FamilyRow,
   type ProductLine,
 } from "@routeflow/pricing";
-import { safeParentName, type LooseLineProduct } from "./invoice-line-name";
+import { lineProductName, safeParentName, type LooseLineProduct } from "./invoice-line-name";
 
 /** A stored line as a paper reads it (W-2719). */
 export type PaperLine = Omit<CountableLine, "product"> & {
@@ -12,6 +12,20 @@ export type PaperLine = Omit<CountableLine, "product"> & {
   product?:
     (LooseLineProduct & { id?: string; unit?: string | null; unitsPerBox?: unknown }) | null;
 };
+
+/** The product a stored line counts under, through the same-business guard. Null = none, undefined = not read. */
+export function paperLineProduct({ productId, product: p }: PaperLine) {
+  if (!productId && !p) return null;
+  if (!p?.id || !p.name) return undefined;
+  const name = safeParentName(p);
+  return {
+    id: p.id,
+    name: p.name,
+    fullName: lineProductName({ ...p, name: p.name }),
+    parentProductId: p.parentProductId,
+    parent: p.parent === undefined ? undefined : name ? { name } : null,
+  };
+}
 
 /**
  * W-2719: "Total by product" for a paper (invoice PDF, packing slip, receipt): the screens' own count,
@@ -23,17 +37,6 @@ export function paperProductTotals(
   lines: ReadonlyArray<PaperLine>,
   picked: ReadonlyArray<ProductLine> = [],
 ): FamilyRow[] {
-  const productOf = ({ productId, product: p }: PaperLine) => {
-    if (!productId && !p) return null;
-    if (!p?.id || !p.name) return undefined;
-    const name = safeParentName(p);
-    return {
-      id: p.id,
-      name: p.name,
-      parentProductId: p.parentProductId,
-      parent: p.parent === undefined ? undefined : name ? { name } : null,
-    };
-  };
-  const rows = summarizeByProduct(lines, productOf, picked);
+  const rows = summarizeByProduct(lines, paperLineProduct, picked);
   return rows.some((r) => r.unclear) ? [] : rows;
 }

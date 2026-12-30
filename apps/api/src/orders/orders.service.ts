@@ -3545,7 +3545,7 @@ export class OrdersService implements OnApplicationBootstrap {
       routing,
       actor,
       staffEdit,
-      { db: this.prisma.forTenant(), logger: this.logger }, // B1659: a bailed update is reported
+      { db: this.prisma.forTenant(), logger: this.logger, tenantId: this.prisma.getTenantId() }, // B1659
     );
     if (!routing.skipInvoiceSync)
       await this.syncAndSettleOrderCredits(orderId, customerId, appliedCreditNotes); // W-2172: an answer moves no money

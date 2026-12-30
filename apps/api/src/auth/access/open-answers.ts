@@ -57,6 +57,7 @@ export const invoice = only(
     ),
   },
 );
+export const sold = only("id", { sold: only("name headline") }); // W-3656: names and counts
 export const customer = only(CUSTOMER, {
   user: only("status"),
   addresses: only("id label line1 line2 city state zip isDefault addressType"),
