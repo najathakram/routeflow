@@ -1621,12 +1621,13 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     await again(s);
   }, 180_000); // prettier-ignore
 
-  it.each<[string, object | null, number, number]>([
-    ["typed 24", { qty: 24 }, 270, 0],
-    ["only B changed", null, 260, 0],
-  ])("I15 27 pieces for 270.00 with no split, the order 24, no pack on either line but 12 on the product, %s: as on master", async (_n, typed, total, off) => {
+  it.each<[string, number | null, object | null, number, number]>([
+    ["typed 24", 12, { qty: 24 }, 270, 0],
+    ["typed 24", null, { qty: 24 }, 270, 0],
+    ["only B changed", 12, null, 260, 0],
+  ])("I15 27 pieces for 270.00 with no split, the order 24, no pack on either line, %s, the product's pack %s: as on master", async (_n, unitsPerBox, typed, total, off) => {
     const s = await totalled({ ...TWO, ...NO_SPLIT, qty: 24, subtotal: 240 }, { ...NO_SPLIT, qty: 27, subtotal: 270 });
-    await h.prisma.product.update({ where: { id: s.t.product.id }, data: { unitsPerBox: 12 } });
+    await h.prisma.product.update({ where: { id: s.t.product.id }, data: { unitsPerBox } });
     const shelf = Number((await s.figures())[4]);
     const shippedLines = typed && [{ orderItemId: s.a.orderItemId, answer: "CAME_BACK" }];
     const body = typed ? await s.body({}, typed) : await s.body({ unitPrice: 10, ...x });

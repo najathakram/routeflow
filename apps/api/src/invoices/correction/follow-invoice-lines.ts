@@ -7,13 +7,12 @@ const SPLIT = ["boxes", "pieces"];
 const same = (a: any, b: any) => String(a ?? "") === String(b ?? "");
 const pick = (row: any, keys: string[]) => Object.fromEntries(keys.map((k) => [k, row[k]]));
 
-/** A box line whose count can't be read: its split doesn't add up, or it has none and its amount isn't count x price. */
+/** A line whose count can't be read: its split doesn't add up, or it has none and its amount isn't count x price. */
 const unreadable = (row: any, line: any, amount: number) => {
   const pack = row.unitsPerBox ?? line.unitsPerBox ?? row.orderItem.product?.unitsPerBox; // the product's only decides this
   const unitsPerBox = Number(pack ?? 0);
-  if (!(unitsPerBox > 1)) return false;
   const count = { qty: Number(row.qty), boxes: row.boxes, pieces: row.pieces, unitsPerBox };
-  if (row.boxes != null || row.pieces != null) return !splitMatchesQty(count);
+  if (row.boxes != null || row.pieces != null) return unitsPerBox > 1 && !splitMatchesQty(count);
   const money = { unitPrice: Number(row.unitPrice), freeUnits: Number(row.promoFreeUnits ?? 0) };
   return Math.abs(computeLineSubtotal({ ...count, ...money }) - amount) > 0.01;
 };
