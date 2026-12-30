@@ -31,7 +31,7 @@ const cfg = (mode: string | Error) => ({
   }),
 });
 const mover = (featureConfig?: ReturnType<typeof cfg>) =>
-  new InvoiceCustomerMove(prisma, {} as any, {} as any, {} as any, featureConfig as any);
+  new InvoiceCustomerMove(prisma, {} as any, {} as any, {} as any, {} as any, featureConfig as any);
 const dto = { customerId: "c-2", expectedUpdatedAt: "2026-12-12T00:00:00.000Z" } as any;
 const as = (role: UserRole) =>
   ({ userId: "u1", tenantId: "t-acme", role }) as unknown as JwtPayload;

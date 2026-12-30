@@ -7,7 +7,6 @@ import type {
   InvoiceSettingsDto,
   InvoiceStatus,
   LineComponentView,
-  MovedPrice,
   OverrideStampView,
   PaymentListReceipt,
   PaymentVoidClientReason,
@@ -65,6 +64,7 @@ import type {
   SendInvoiceEmailResult,
   SetCheckStatusDto,
   InvoiceMovedFrom,
+  MovedPrice,
   StandalonePaymentDto,
   UpdateInvoiceItem,
   VoidSaleRequest,
@@ -254,8 +254,6 @@ export interface Invoice extends Pick<
   toCollect?: ToCollectState;
   /** W-1949: list reads, staff only: the customer this invoice was last moved in from (shared type); absent/null = none. */
   movedFrom?: InvoiceMovedFrom | null;
-  /** W-3621: detail read, staff only: the lines of an invoice that changed customer, with both prices. */
-  movedPrices?: MovedPrice[];
   /** P-4: derived by the API; absent = never revised (no badge). */
   revisedAt?: string | null;
   /** P-4: > 0 only when overpaid; absent = nothing shown. */
@@ -271,6 +269,8 @@ export interface Invoice extends Pick<
   issuedEditOn?: boolean;
   /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
   creditedLineIds?: string[];
+  /** W-3621: after a customer change, each line's price before and this customer's own (staff only). */
+  movedPrices?: MovedPrice[];
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
   voidSaleOffered?: boolean;
   /** W-2592: this person may change this draft's lines here before delivery; read only under `EDIT_ORDER`. */

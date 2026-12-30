@@ -18,6 +18,8 @@ const invoices = (): Inv[] => [
   { id: "i3", status: InvoiceStatus.VOID, deliveryBatchId: null },
 ];
 
+const history = (row: object | null) => ({ auditLog: { findFirst: async () => row } });
+const never = history(null); // no invoice was issued before
 const cfg = (mode: string) => ({ getEffectiveMode: jest.fn().mockResolvedValue(mode) });
 const order = (over: { invoices?: Inv[] | undefined } = { invoices: invoices() }) => ({
   id: "ord-1",
@@ -32,18 +34,24 @@ const order = (over: { invoices?: Inv[] | undefined } = { invoices: invoices() }
 describe("attachInvoiceStages", () => {
   it("a shipped SHIP order of a shipping business: its draft shipment invoice and its issued invoice are final", async () => {
     const o = order();
-    await attachInvoiceStages(cfg("ship"), o);
+    await attachInvoiceStages(cfg("ship"), o, never);
     expect((o.invoices ?? []).map((i) => i.pdfVariant)).toEqual(["final", "final", "final"]);
   });
 
   it("unchanged: an unset-mode business keeps the draft a draft (issued stays final)", async () => {
     const o = order();
-    await attachInvoiceStages(cfg("unset"), o);
+    await attachInvoiceStages(cfg("unset"), o, never);
     expect((o.invoices ?? []).map((i) => i.pdfVariant)).toEqual(["draft", "final", "final"]);
+  });
+
+  it("W-3620: a draft that was issued before and came back is final: it may go out again", async () => {
+    const o = order();
+    await attachInvoiceStages(cfg("unset"), o, history({ id: "h1" }));
+    expect((o.invoices ?? []).map((i) => i.pdfVariant)).toEqual(["final", "final", "final"]);
   });
 
   it("an order with no invoices is untouched", async () => {
     const o = order({ invoices: undefined });
-    await expect(attachInvoiceStages(cfg("ship"), o)).resolves.toBeUndefined();
+    await expect(attachInvoiceStages(cfg("ship"), o, never)).resolves.toBeUndefined();
   });
 });

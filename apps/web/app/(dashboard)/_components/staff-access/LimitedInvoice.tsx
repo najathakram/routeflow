@@ -22,7 +22,7 @@ import { downloadCsvBlob } from "@/lib/export";
 import { fmtCalendarDate, isInternalEmail } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
-import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
+import { isPendingMirrorInvoice, mayIssueAgain } from "@/lib/invoice-pending-mirror";
 import { sendFailedCopy } from "@/lib/invoice-send-refusal";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
 import { SEND_STOPPED_TOAST, isInvoiceStale } from "@/lib/invoice-stale";
@@ -89,10 +89,11 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
   const email = invoice.customer?.email;
   const noEmail = !email || isInternalEmail(email);
   const maySend =
-    !sale.issuable &&
-    ((isDraft && !isPendingMirrorInvoice(invoice)) ||
-      canEmailAgain(invoice.status) ||
-      !!invoice.sendLocked);
+    mayIssueAgain(invoice) ||
+    (!sale.issuable &&
+      ((isDraft && !isPendingMirrorInvoice(invoice)) ||
+        canEmailAgain(invoice.status) ||
+        !!invoice.sendLocked));
   const canIssue = canIssueDraft(invoice, sale);
   const sendLine = invoiceSendStateLine(invoice.sendState);
 
@@ -177,6 +178,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
           {sale.button}
           {canIssue && (
             <IssueInvoiceAction
+              secondary={sale.issuable}
               loading={issue.isPending}
               disabled={sendEmail.isPending}
               onClick={issueOnly}

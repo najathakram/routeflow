@@ -2,24 +2,30 @@
 
 import * as React from "react";
 import type { Invoice } from "@/lib/api/invoices";
-import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
+import { isPendingMirrorInvoice, mayIssueAgain } from "@/lib/invoice-pending-mirror";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 
-/** W-3600: issue without emailing; a draft sale has its own button, a waiting draft can't be issued yet. */
+/** W-3600: issue without emailing; a draft sale has its own button, a waiting draft can't be issued yet, unless it was before (W-3620). */
 export const canIssueDraft = (invoice: Invoice, sale: { issuable: boolean }) =>
-  invoice.status === "DRAFT" &&
-  !isPendingMirrorInvoice(invoice) &&
-  !invoice.sendLocked &&
-  !sale.issuable;
+  mayIssueAgain(invoice) ||
+  (invoice.status === "DRAFT" &&
+    !isPendingMirrorInvoice(invoice) &&
+    !invoice.sendLocked &&
+    !sale.issuable);
 
-export function IssueInvoiceAction(props: {
+export function IssueInvoiceAction({
+  secondary,
+  ...props
+}: {
+  /** "Mark delivered" beside it is the main action. */
+  secondary: boolean;
   loading: boolean;
   disabled: boolean;
   onClick: () => void;
 }) {
   return (
     <>
-      <WriteButton size="sm" {...props}>
+      <WriteButton size="sm" variant={secondary ? "secondary" : undefined} {...props}>
         Issue invoice
       </WriteButton>
       <ReadOnlyHint />
