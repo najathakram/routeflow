@@ -1297,6 +1297,7 @@ export default function EditInvoicePage() {
           if (invoice) rememberSavedCredit(id, invoice.customerId, before, saved);
           // only a mirror's line save carries the order's revision
           const orderToo = !savedDraft && dto.expectedOrderRevisionNumber !== undefined;
+          const linesMoved = JSON.stringify(items) !== JSON.stringify(opened.current?.lines);
           const status = String(saved?.status ?? "");
           const said = [
             status && status !== invoice?.status
@@ -1307,7 +1308,11 @@ export default function EditInvoicePage() {
             saved?.notice,
           ];
           const done = {
-            title: orderToo ? "Saved. The order changed too." : "Invoice updated",
+            title: orderToo
+              ? "Saved. The order changed too."
+              : saleEdit && linesMoved
+                ? "Invoice updated. The order changed too."
+                : "Invoice updated",
             description: orderToo
               ? undefined
               : issued
@@ -1578,7 +1583,8 @@ export default function EditInvoicePage() {
         preview={review.preview}
         emailed={emailedOf(invoice.sendState)}
         body={review.dto}
-        orderNumber={mirror ? orderNo : undefined}
+        orderNumber={orderNo}
+        mirror={mirror}
         soldAs={soldLines}
         onStock={(rows) => (stockRows.current = rows)}
         hideBalance={hideBalance}

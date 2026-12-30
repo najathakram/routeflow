@@ -28,6 +28,8 @@ const movedLine = (i: any) => ({
   unitsPerBox: i.unitsPerBox,
   unitPrice: Number(i.unitPrice),
   reason: (i.overrideReason ?? null) as string | null,
+  priceType: i.priceType,
+  originalPrice: i.originalPrice == null ? null : Number(i.originalPrice),
 });
 type MovedLine = ReturnType<typeof movedLine>;
 
@@ -80,11 +82,30 @@ async function customerPrices(
   return new Map(lines.map((l) => [l.id, roundMoney(priceOf(l) ?? 0) || null]));
 }
 
+const amountAt = (l: any, unitPrice: number) =>
+  computeLineSubtotal({ ...l, qty: Number(l.qty), freeUnits: 0, unitPrice });
+
+/** An issued invoice can't go to 0.00 either, by any of the lower prices together: those are only named. */
+function aboveZero(inv: any, rows: MovedPrice[]): MovedPrice[] {
+  const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
+  const now =
+    sum(inv.items.map((l: any) => Number(l.subtotal))) +
+    Number(inv.shippingFee ?? 0) -
+    Number(inv.discount ?? 0);
+  const losses = rows.map((m) => {
+    if (m.price === undefined || m.left) return 0;
+    const l = inv.items.find((i: any) => i.id === m.id);
+    return Math.min(0, amountAt(l, m.price) - Number(l.discount ?? 0) - Number(l.subtotal));
+  });
+  if (roundMoney(now + sum(losses)) > 0) return rows;
+  return rows.map((m, i) => (losses[i] < 0 ? { ...m, left: true } : m));
+}
+
 /** Can a new price on this line be put back to exactly the amount it has now? */
 function putsBack(l: any, orderId: string | null, price: number): boolean {
   const figures = { ...l, qty: Number(l.qty), freeUnits: 0 };
   const discount = Number(l.discount ?? 0);
-  const at = (unitPrice: number) => computeLineSubtotal({ ...figures, unitPrice });
+  const at = (unitPrice: number) => amountAt(l, unitPrice);
   const subtotal = Number(l.subtotal);
   const tax = recomputeCategoryTax({
     trackedCategoryId: l.trackedCategoryId,
@@ -154,7 +175,7 @@ async function readMovedPrices(
     () => false,
   );
   const zero = inv.status !== "DRAFT" && !Number(inv.total); // an issued invoice can't go back to 0.00
-  return lines.map((l: any): MovedPrice => {
+  const rows = lines.map((l: any): MovedPrice => {
     const now = Number(l.unitPrice);
     const was = records[0](l);
     const then = theirs(l);
@@ -178,4 +199,5 @@ async function readMovedPrices(
       ...(left && { left }),
     };
   });
+  return inv.status === "DRAFT" ? rows : aboveZero(inv, rows);
 }
