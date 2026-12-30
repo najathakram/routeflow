@@ -733,13 +733,6 @@ const ALLOW: Allow[] = [
     note: "a stock quantity after receiving, not an amount",
   },
   {
-    file: "apps/web/app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx",
-    form: "F4",
-    count: 1,
-    why: "pending:PR-2",
-    note: "a web money site that PR-2 converts",
-  },
-  {
     file: "apps/web/app/(dashboard)/orders/[id]/_components/own-replay.ts",
     form: "F3",
     count: 1,

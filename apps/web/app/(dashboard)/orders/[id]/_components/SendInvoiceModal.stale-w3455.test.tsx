@@ -113,6 +113,14 @@ describe("SendInvoiceModal: the invoice changed since the window opened (W-3455)
     expect(screen.queryByText(/No email was sent/)).toBeNull();
   });
 
+  it("the address was corrected after the window opened: none is sent, and it names the one it went to (W-3745)", async () => {
+    post.mockResolvedValue({ data: { sentTo: "new@acme.test" } });
+    mount();
+    await press(/^email invoice/i);
+    await screen.findByText("Email sent to new@acme.test");
+    expect(post.mock.calls[0][1]).not.toHaveProperty("email");
+  });
+
   it.each([
     [/^issue invoice/i, /^issue and email/i],
     [/^issue and email/i, /^issue invoice/i],

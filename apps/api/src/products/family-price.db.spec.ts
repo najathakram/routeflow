@@ -180,6 +180,45 @@ describeDb("#2717 M2 family price write-through — real Postgres", () => {
     }
   });
 
+  it("W-3743: a bulk link leaves the product's own five prices, writes no price history, and a later family price edit leaves it too", async () => {
+    const tenantId = await seedTenant("link");
+    const family = await seedFamily(tenantId, "link");
+    const own = {
+      pricePerUnit: "40.00",
+      priceTier2: "39.00",
+      priceTier3: "38.00",
+      priceTier4: "37.00",
+      priceTier5: "36.00",
+    };
+    const loose = await prisma.product.create({
+      data: { tenantId, name: "Loose", sku: `L-${randomUUID().slice(0, 6)}`, unit: "case", ...own },
+    });
+    const prices = async () => {
+      const row = await prisma.product.findUniqueOrThrow({ where: { id: loose.id } });
+      return familyPrice.FAMILY_PRICE_COLUMNS.map((col) => Number(row[col]));
+    };
+
+    const result = await inTenant(tenantId, () =>
+      service.bulkAssignParent({
+        parentProductId: family.id,
+        assignments: [{ id: loose.id, variantName: "Loose" }],
+      } as any),
+    );
+
+    expect(result.succeeded).toEqual([loose.id]);
+    expect(await prices()).toEqual([40, 39, 38, 37, 36]);
+    expect(
+      await prisma.auditLog.count({
+        where: { tenantId, action: "PRODUCT_ADOPTED_FAMILY_PRICE" },
+      }),
+    ).toBe(0);
+
+    await inTenant(tenantId, () =>
+      service.update(family.id, { pricePerUnit: "12.00" } as any, { packPrecondition: "internal" }),
+    );
+    expect(await prices()).toEqual([40, 39, 38, 37, 36]);
+  });
+
   it("tenant scope: a corrupt tenant-B row whose parentProductId is A's family is untouched by A's family save", async () => {
     const tenantA = await seedTenant("scope-a");
     const tenantB = await seedTenant("scope-b");

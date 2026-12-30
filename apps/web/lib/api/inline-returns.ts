@@ -88,7 +88,9 @@ function refreshAfterHold(
   qc.invalidateQueries({ queryKey: ["returns"] });
   qc.invalidateQueries({ queryKey: ["orders"] });
   qc.invalidateQueries({ queryKey: ["customers", data.customerId] });
-  if (mintsCredit) qc.invalidateQueries({ queryKey: ["credit-notes"] });
+  if (!mintsCredit) return;
+  qc.invalidateQueries({ queryKey: ["credit-notes"] });
+  invalidateInvoiceMoney(qc); // W-3745: the credit comes off the order's invoice
 }
 
 /**
