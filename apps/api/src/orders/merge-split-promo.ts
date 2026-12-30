@@ -98,22 +98,10 @@ export function allocateSplitFreeUnits(
   if (changes.size === 0) return writes;
   const byKey = new Map(finals.map((f) => [f.key, f]));
   const out = writes.map((w, i) => {
-    if (w.kind === "create") {
-      const c = changes.get(`create:${i}`);
-      if (!c) return w;
-      changes.delete(`create:${i}`);
-      return {
-        ...w,
-        data: {
-          ...w.data,
-          promoFreeUnits: c.free > 0 ? c.free : null,
-          ...lessDiscount(c.subtotal, w.data.lineDiscount),
-        },
-      } as MergeLineWrite;
-    }
-    const c = changes.get(w.lineId);
+    const key = w.kind === "create" ? `create:${i}` : w.lineId;
+    const c = changes.get(key);
     if (!c) return w;
-    changes.delete(w.lineId);
+    changes.delete(key);
     return {
       ...w,
       data: {
