@@ -126,6 +126,22 @@ describe("useBuyerNotifications — order.statusChanged (B104, #2095)", () => {
     );
   });
 
+  it("W-3761: a silent change refreshes the order and leaves the bell alone", async () => {
+    const invalidate = jest.spyOn(client, "invalidateQueries");
+    const { result } = await mounted();
+    act(() => {
+      fakeSocket.emit("order.statusChanged", {
+        orderId: "ord-9",
+        customerId: "c-mine",
+        orderNumber: "ORD-9",
+        status: "DELIVERED",
+        silent: true,
+      });
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["buyer", "order", "ord-9"] });
+    expect(result.current.notifications).toEqual([]);
+  });
+
   it("another seller's event refreshes caches but does not land in this portal's list", async () => {
     const invalidate = jest.spyOn(client, "invalidateQueries");
     const { result } = await mounted();

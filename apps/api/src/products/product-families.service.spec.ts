@@ -557,6 +557,10 @@ describe("Tier 1 money: an explicit null is never a silent $0 (#2881 r3)", () =>
     expect(await messages(UpdateFamilyVariantsDto, { update: [{ id: "k1", name: "X" }] })).toEqual(
       [],
     );
+    // W-3743: a product linked without a flavor has a blank cell; blank = unchanged
+    expect(await messages(UpdateFamilyVariantsDto, { update: [{ id: "k1", name: " " }] })).toEqual(
+      [],
+    );
     expect(
       await messages(UpdateFamilyVariantsDto, {
         update: [{ id: "k1", pricePerUnit: "2", standardCost: "1" }],

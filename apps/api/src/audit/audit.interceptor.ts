@@ -23,12 +23,15 @@ const READ_ONLY_POST_PATH = /\/invoices\/[^/]+\/edit-preview\/?$/i;
 /**
  * B1659 C1b (R-1600): `PATCH /orders/:id/items` carrying `invoiceUpdate.dryRun === true` is a dry run. The edit rolls
  * back and nothing is written, so a generic mutation row would record an edit that never happened. Strict boolean
- * `true` only: a missing, string or numeric `dryRun` is a real save and keeps its row.
+ * `true` only: a missing, string or numeric `dryRun` is a real save and keeps its row. `previewReturn` (W-3747) likewise.
  */
 const ORDER_ITEMS_PATH = /\/orders\/[^/]+\/items\/?$/i;
 function isDryRunOrderEdit(req: Request, path: string): boolean {
   if (req.method !== "PATCH" || !ORDER_ITEMS_PATH.test(path)) return false;
-  const iu = (req.body as { invoiceUpdate?: { dryRun?: unknown } } | undefined)?.invoiceUpdate;
+  const body = req.body as
+    { invoiceUpdate?: { dryRun?: unknown }; previewReturn?: unknown } | undefined;
+  if (body?.previewReturn === true) return true;
+  const iu = body?.invoiceUpdate;
   return typeof iu === "object" && iu !== null && iu.dryRun === true;
 }
 

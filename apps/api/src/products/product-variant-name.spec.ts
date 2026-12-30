@@ -4,6 +4,7 @@ import {
   bareRowNames,
   bareVariantLabel,
   bareVariantNames,
+  enterFamily,
   isPrefixOnly,
   stripParentPrefix,
   variantNameWrite,
@@ -241,6 +242,22 @@ describe("variantNameWrite (W-3743): the variation map, one row per case", () =>
     ],
     ["link, name equals flavor", alone("mint"), { variantName: "Mint" }, "Mint", "Mint", false],
     ["link without a flavor", alone("Acme Mint Bar"), {}, "Acme Mint Bar", null, true],
+    [
+      "link with a blank flavor beside its own name",
+      alone("Acme Mint Bar"),
+      { name: "Acme Mint Bar", variantName: "" },
+      "Acme Mint Bar",
+      null,
+      true,
+    ],
+    [
+      "a complete name without a flavor, sent back in the flavor cell",
+      { ...whole, variantName: null },
+      old(whole.name),
+      whole.name,
+      null,
+      true,
+    ],
     // a product with a complete name
     ["old tab saves the flavor as name", whole, { name: "Mint" }, whole.name, "Mint", true],
     ["old tab changes the flavor", whole, old("Berry"), `${F} China - Berry`, "Berry", true],
@@ -304,7 +321,6 @@ describe("variantNameWrite (W-3743): the variation map, one row per case", () =>
     ],
     // an old short row
     ["short row renamed", short, { name: "Berry" }, "Berry", "Berry", false],
-    ["short row, flavor edited", short, { variantName: "Berry" }, "Berry", "Berry", false],
     ["short row, composed name sent back", short, { name: `${F} - Mint` }, "Mint", "Mint", false],
     ["short row, nothing sent", short, {}, "Mint", "Mint", false],
     // a new product
@@ -332,5 +348,34 @@ describe("variantNameWrite (W-3743): the variation map, one row per case", () =>
     expect(variantNameWrite({ ...out, parentProductId: "fam" }, F, { name, variantName })).toEqual(
       out,
     );
+  });
+
+  it("short row, only the flavor sent: the name stays, as before (a blank one changes nothing)", () => {
+    const berry = { name: "Mint", variantName: "Berry", nameIsWhole: false };
+    expect(variantNameWrite(short, F, { variantName: "Berry" })).toEqual(berry);
+    expect(variantNameWrite(short, F, { variantName: "" }).variantName).toBe("Mint");
+  });
+});
+
+describe("enterFamily (W-3743): a product settles its own name when it enters a family", () => {
+  const F = "Acme Bar";
+  it.each([
+    ["another flavor", "Acme Bar - Mint", "Mint plain", "Acme Bar - Mint plain"],
+    ["another flavor, other case", "ACME  bar - Mint", "Berry", "Acme Bar - Berry"],
+    ["a word that is no flavor", "Acme Bar - 12 pack", "Cola", "Acme Bar - Cola"],
+    ["the flavor is only part of a word", "Acme Bar - Minty", "Mint", "Acme Bar - Mint"],
+    ["says the flavor and more", "Acme Bar - Mint 5ct", "Mint", "Acme Bar - Mint 5ct"],
+    ["says the flavor last", "Acme Bar - Cool MINT", "Mint", "Acme Bar - Cool MINT"],
+    ["another name in front", "Acme Bar China - Mint", "Mint", "Acme Bar China - Mint"],
+    ["not the family's own form", "Acme Bar 12 pack", "Cola", "Acme Bar 12 pack"],
+    ["no flavor", "Acme Bar - Mint", null, "Acme Bar - Mint"],
+  ])("%s", (_case, name, variantName, after) => {
+    const names = { name, variantName, nameIsWhole: true };
+    expect(enterFamily(names, F)).toEqual({ ...names, name: after });
+  });
+
+  it("a short row stays short", () => {
+    const names = { name: "Mint", variantName: "Mint", nameIsWhole: false };
+    expect(enterFamily(names, F)).toEqual(names);
   });
 });

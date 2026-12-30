@@ -1365,6 +1365,7 @@ export default function ProductDetailPage() {
                   Details
                 </h3>
                 <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
+                  <CostEye />
                   {isEditing ? (
                     <>
                       <EditActionButtons
@@ -1377,7 +1378,6 @@ export default function ProductDetailPage() {
                   ) : (
                     <>
                       <EditButton onClick={startEdit} />
-                      <CostEye />
                       <ProductHeaderControls
                         product={product}
                         reactivateFlow={reactivateFlow}

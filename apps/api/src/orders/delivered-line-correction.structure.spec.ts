@@ -91,7 +91,7 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
     const resyncs = callsOf(glue, /invoicesService!?/).filter(
       (c) => c.method === "resyncOrderInvoicesForEdit",
     );
-    expect(resyncs).toHaveLength(1); // the one in-tx call
+    expect(resyncs).toHaveLength(2); // both in the tx: the restate, and W-3747's new price beside a return
   });
 
   it("every invoice call inside the edit tx passes the edit's tx (service callback, correction glue, judge)", () => {
@@ -104,10 +104,12 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
     const methods = inTx.map((c) => c.method).sort();
     expect(methods).toEqual(
       [
+        "followPartialPrices", // W-3747: an order billed in parts, a new price beside a return
         "projectEditedInvoiceTotals",
         "projectEditedInvoiceTotals", // W-2635: the credit floor's read, on the edit's tx too
         "projectEditedInvoiceTotals", // W-2667: the hand-split drafts as the rebuild would leave them, read before it
         "resyncOrderInvoicesForEdit",
+        "resyncOrderInvoicesForEdit", // W-3747: the invoice at the new price, before the return is credited from it
         "revertLinkedInvoicesForOrderEdit",
         "voidInvoiceInTx", // W-1726 PR1b: the runner's void, in lockFirst
       ].sort(),
@@ -117,10 +119,12 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
   });
 
   it("the resync in the glue also carries an after-commit queue and the actor (gatewayFor refuses an emit without one)", () => {
-    const [call] = callsOf(glue, /invoicesService!?/).filter(
+    const calls = callsOf(glue, /invoicesService!?/).filter(
       (c) => c.method === "resyncOrderInvoicesForEdit",
     );
-    expect(call.args.replace(/\s+/g, " ")).toMatch(/tx,\s*after,\s*i\.user\?\.sub/);
+    expect(calls).toHaveLength(2);
+    for (const call of calls)
+      expect(call.args.replace(/\s+/g, " ")).toMatch(/tx,\s*after,\s*i\.user\?\.sub/);
   });
 
   it("the budget is dl.txOptions(), not a literal: no `timeout: 15_000` beside the edit tx call", () => {

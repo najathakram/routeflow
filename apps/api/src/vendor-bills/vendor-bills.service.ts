@@ -15,6 +15,7 @@ import {
 } from "@nestjs/common";
 import { createReplay } from "../common/create-replay";
 import { IdempotencyService } from "../common/idempotency.service";
+import { lineReceivedQty } from "./line-received-qty";
 import { lockBillRows, lockSupplierCredits } from "./bill-locks";
 import {
   billHasPoChargesMessage,
@@ -109,6 +110,7 @@ import { hashFile, lineFingerprint } from "./invoice-scan.fingerprint";
 import { CheckVendorBillDuplicateDto } from "./dto/check-vendor-bill-duplicate.dto";
 import { ReceiveVendorBillDto } from "./dto/receive-vendor-bill.dto";
 import { SaveProductMappingDto } from "./dto/save-product-mapping.dto";
+import { UpdateVendorBillDto } from "./dto/update-vendor-bill.dto";
 import { RecordSupplierPaymentDto } from "./dto/supplier-payment.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
@@ -282,6 +284,18 @@ function withSupplierNumber<
   return { ...bill, supplierInvoiceNumber: stored ?? null };
 }
 
+/** W-3628: what a received or paid bill still takes; none of them moves stock or money. */
+const POSTED_BILL_FIELDS = ["supplierInvoiceNumber", "notes", "dueDate", "termsLabel"] as const;
+
+const billNotEditable = (status: string) =>
+  new BadRequestException({
+    code: API_ERROR_CODES.BILL_NOT_EDITABLE,
+    message:
+      status === "VOID"
+        ? "A void bill can't be changed."
+        : "Lines, costs, tax, supplier and bill date can be changed only on a DRAFT bill. Revert to draft first.",
+  });
+
 /** What POST :id/receive answers with, first time or replayed. */
 const { supplier, items } = BILL_WITH_PAYMENTS_INCLUDE;
 const RECEIVED_BILL_VIEW = { supplier, items };
@@ -433,25 +447,6 @@ export class VendorBillsService {
       items.map((i) => this.billLineToPieces(i)),
     );
     return po.id;
-  }
-
-  /**
-   * How much of a line has actually been received, in BILL denomination.
-   * Null `qtyReceived` is ambiguous: on a bill received before per-line
-   * tracking existed (receivedDate set, EVERY line null) it means fully
-   * received; on a bill with tracking (any line non-null) it means that line
-   * was never received. Receive, revert and void all read through this one
-   * helper so top-ups and reversals stay consistent with what was applied.
-   */
-  private lineReceivedQty(
-    bill: { receivedDate: Date | null; items: { qtyReceived: Prisma.Decimal | null }[] },
-    item: { qty: Prisma.Decimal; qtyReceived: Prisma.Decimal | null },
-  ): Prisma.Decimal {
-    if (item.qtyReceived != null) return new Prisma.Decimal(item.qtyReceived);
-    const tracked = bill.items.some((i) => i.qtyReceived != null);
-    return bill.receivedDate != null && !tracked
-      ? new Prisma.Decimal(item.qty)
-      : new Prisma.Decimal(0);
   }
 
   /**
@@ -1261,57 +1256,61 @@ export class VendorBillsService {
   }
 
   /**
-   * W-2214 C1: the only write a RECEIVED, PARTIAL or PAID bill accepts. It touches the one column
-   * and writes the audit row; totals, lines, stock, credits and payments are never read or moved.
+   * W-2214 C1, W-3628: the only write a RECEIVED, PARTIAL or PAID bill accepts: POSTED_BILL_FIELDS and one
+   * audit row. Lines, stock, credits and payments are never read or moved.
    */
-  private async updateSupplierInvoiceNumber(
-    bill: {
-      id: string;
-      billNumber: string;
-      status: string;
-      supplierId: string | null;
-      supplierInvoiceNumber?: string | null;
-      totalOwed: unknown;
-      totalPaid?: unknown;
-      billDate: Date | null;
-    },
-    dto: { supplierInvoiceNumber?: string; allowDuplicate?: boolean },
+  private async updatePostedBillDetails(
+    bill: Parameters<VendorBillsService["assertEditKeepsNumberUnique"]>[0],
+    dto: UpdateVendorBillDto,
+    dueDate: Date | null,
     performedById?: string,
   ) {
     await this.assertEditKeepsNumberUnique(bill, dto);
-    const next = this.resolveSupplierInvoiceNumber({
-      supplierInvoiceNumber: dto.supplierInvoiceNumber,
-    });
-    if (next === (bill.supplierInvoiceNumber ?? null)) return this.findOne(bill.id);
-    return this.prisma.tenantTransaction(async (tx) => {
+    const typed: Record<string, string | Date | null> = {
+      supplierInvoiceNumber: this.resolveSupplierInvoiceNumber({
+        supplierInvoiceNumber: dto.supplierInvoiceNumber,
+      }),
+      notes: dto.notes?.trim() || null,
+      dueDate,
+      termsLabel: dto.termsLabel?.trim() || null,
+    };
+    const plain = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v || null);
+    const saved = await this.prisma.tenantTransaction(async (tx) => {
       await lockBillRows(tx, this.prisma.getTenantId(), [bill.id]);
+      const fresh = await tx.vendorBill.findUnique({ where: { id: bill.id } });
       // A void that landed after the read above closes the bill: it takes no edit.
-      const fresh = await tx.vendorBill.findUnique({
-        where: { id: bill.id },
-        select: { status: true },
-      });
-      if (!fresh || fresh.status === "VOID") {
-        throw new BadRequestException({
-          code: API_ERROR_CODES.BILL_NOT_EDITABLE,
-          message: "Only DRAFT bills can be edited. Revert to draft first.",
-        });
-      }
+      if (!fresh || fresh.status === "VOID") throw billNotEditable("VOID");
+      const changed = POSTED_BILL_FIELDS.filter(
+        (k) => dto[k] !== undefined && plain(typed[k]) !== plain(fresh[k]),
+      );
+      if (changed.length === 0) return null;
+      const pick = (from: Record<string, unknown>) =>
+        Object.fromEntries(changed.map((k) => [k, plain(from[k])]));
       const updated = await tx.vendorBill.update({
         where: { id: bill.id },
-        data: { supplierInvoiceNumber: next },
+        data: {
+          ...Object.fromEntries(changed.map((k) => [k, typed[k]])),
+          // An older row keeps its number only in the note: a new note must not lose it.
+          ...(changed.includes("notes") &&
+            dto.supplierInvoiceNumber === undefined &&
+            !fresh.supplierInvoiceNumber && {
+              supplierInvoiceNumber: this.resolveSupplierInvoiceNumber({ notes: fresh.notes }),
+            }),
+        },
         include: BILL_WITH_PAYMENTS_INCLUDE,
       });
       await auditBillEvent(tx, {
         tenantId: this.prisma.getTenantId(),
-        action: "supplier-bill.invoice-number-edited",
-        bill,
+        action: "supplier-bill.details-edited",
+        bill: { id: bill.id, billNumber: fresh.billNumber },
         actor: staffActor(performedById),
-        before: bill,
+        before: fresh,
         after: updated,
-        extra: { from: bill.supplierInvoiceNumber ?? null, to: next },
+        details: { before: pick(fresh), after: pick(typed) },
       });
       return updated;
     });
+    return saved ? withSupplierNumber(saved) : this.findOne(bill.id);
   }
 
   private parseDate(value?: string | Date | null): Date | null {
@@ -1393,16 +1392,11 @@ export class VendorBillsService {
     });
     if (!bill) throw new NotFoundException("Bill not found");
     if (bill.status !== "DRAFT") {
-      // W-2214 C1: a posted (not VOID) bill may take ONLY the supplier's invoice number. Any other
-      // key keeps today's refusal; no stock, money, credit or line path runs.
-      const keys = Object.keys(dto).filter((k) => dto[k] !== undefined && k !== "allowDuplicate");
-      if (bill.status === "VOID" || keys.length !== 1 || keys[0] !== "supplierInvoiceNumber") {
-        throw new BadRequestException({
-          code: API_ERROR_CODES.BILL_NOT_EDITABLE,
-          message: "Only DRAFT bills can be edited. Revert to draft first.",
-        });
-      }
-      return this.updateSupplierInvoiceNumber(bill, dto, performedById);
+      const other = Object.keys(dto).some(
+        (k) => dto[k] !== undefined && ![...POSTED_BILL_FIELDS, "allowDuplicate"].includes(k),
+      );
+      if (bill.status === "VOID" || other) throw billNotEditable(bill.status);
+      return this.updatePostedBillDetails(bill, dto, dueDate, performedById);
     }
     if (
       bill.purchaseOrderId &&
@@ -1534,7 +1528,12 @@ export class VendorBillsService {
           }),
           ...(dto.dueDate !== undefined && { dueDate }),
           ...(dto.termsLabel !== undefined && { termsLabel: dto.termsLabel }),
-          ...(dto.notes !== undefined && { notes: dto.notes }),
+          ...(dto.notes !== undefined && { notes: dto.notes || null }),
+          // As on a posted bill: a number that stands only in the old note is not lost with it.
+          ...(dto.notes !== undefined &&
+            !bill.supplierInvoiceNumber && {
+              supplierInvoiceNumber: this.resolveSupplierInvoiceNumber({ notes: bill.notes }),
+            }),
           ...(dto.supplierInvoiceNumber !== undefined && {
             supplierInvoiceNumber: this.resolveSupplierInvoiceNumber({
               supplierInvoiceNumber: dto.supplierInvoiceNumber,
@@ -1650,7 +1649,7 @@ export class VendorBillsService {
     // tracking shows quantity still outstanding (partial-receipt top-up).
     const linked = bill.items.filter((i) => i.productId && i.product);
     const remainingOf = (item: (typeof bill.items)[number]) => {
-      const remaining = new Prisma.Decimal(item.qty).sub(this.lineReceivedQty(bill, item));
+      const remaining = new Prisma.Decimal(item.qty).sub(lineReceivedQty(bill, item));
       return remaining.gt(0) ? remaining : new Prisma.Decimal(0);
     };
     if (bill.receivedDate != null) {
@@ -1744,7 +1743,7 @@ export class VendorBillsService {
         this.logger,
         this.prisma.getTenantId(),
         plan
-          .filter(({ item }) => item.productId && this.lineReceivedQty(bill, item).lte(0))
+          .filter(({ item }) => item.productId && lineReceivedQty(bill, item).lte(0))
           .map(({ item }) => ({
             id: item.id,
             // Opus review (B743 PR A, finding 3): this array is FILTERED
@@ -1773,7 +1772,7 @@ export class VendorBillsService {
     // receipt truth lives in receivedDate + per-line qtyReceived.
     const fullyReceived = linked.every((item) => {
       const adding = plan.find((p) => p.item.id === item.id)?.receiveQty ?? new Prisma.Decimal(0);
-      return this.lineReceivedQty(bill, item).add(adding).gte(new Prisma.Decimal(item.qty));
+      return lineReceivedQty(bill, item).add(adding).gte(new Prisma.Decimal(item.qty));
     });
 
     // SA-767 L-1: re-run the whole tx on a 40P01 / 40001 / P2034. Every local the body fills
@@ -1921,7 +1920,7 @@ export class VendorBillsService {
           items: {
             update: plan.map(({ item, receiveQty }) => ({
               where: { id: item.id },
-              data: { qtyReceived: this.lineReceivedQty(bill, item).add(receiveQty) },
+              data: { qtyReceived: lineReceivedQty(bill, item).add(receiveQty) },
             })),
           },
         },
@@ -2054,7 +2053,7 @@ export class VendorBillsService {
     }[] = [];
     for (const item of movesStock ? bill.items : []) {
       if (!item.productId) continue;
-      const receivedQty = this.lineReceivedQty(bill, item);
+      const receivedQty = lineReceivedQty(bill, item);
       if (receivedQty.lte(0)) continue;
       const { qty, unitCost } = this.lineInventoryDelta({
         qty: receivedQty,
@@ -3863,7 +3862,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
     if (totalPaid > 0.001) return "PARTIAL";
     const fullyReceived = bill.items
       .filter((i) => i.productId)
-      .every((i) => this.lineReceivedQty(bill, i).gte(new Prisma.Decimal(i.qty)));
+      .every((i) => lineReceivedQty(bill, i).gte(new Prisma.Decimal(i.qty)));
     return fullyReceived ? "RECEIVED" : "PARTIAL";
   }
 

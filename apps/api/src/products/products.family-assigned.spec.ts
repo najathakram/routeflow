@@ -373,7 +373,7 @@ describe("ProductsService: a parent change writes one product.family_assigned ro
       it("an old tab that saves the flavor as the name does not lose the whole name", async () => {
         member(whole);
         await save({ name: "Mint", variantName: "Mint", parentProductId: "fam" });
-        expect(written().name ?? whole.name).toBe(whole.name);
+        expect(written()).not.toHaveProperty("name"); // a name another save typed meanwhile stays
         expect(written().nameIsWhole).not.toBe(false);
       });
 

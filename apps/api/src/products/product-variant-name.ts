@@ -152,21 +152,18 @@ export function variantNameWrite(
         }
       : { name: flavor, variantName: flavor, nameIsWhole: false };
   }
-  // An old short row: as before W-3743, one label in both fields.
+  // An old short row: as before W-3743, a sent name goes in both fields and a flavor alone leaves the name.
   if (stored.parentProductId && !stored.nameIsWhole) {
-    const label = sent.name !== undefined ? bare(sent.name) : sentFlavor;
-    if (label === undefined || (sent.name === undefined && label === stored.variantName)) {
-      return {
-        name: stored.name,
-        variantName: sent.variantName === undefined ? stored.variantName : sent.variantName,
-        nameIsWhole: false,
-      };
-    }
-    return { name: label, variantName: label, nameIsWhole: false };
+    const label = sent.name === undefined ? undefined : bare(sent.name);
+    const flavor = sent.variantName === null ? null : (sentFlavor ?? stored.variantName);
+    return { name: label ?? stored.name, variantName: label ?? flavor, nameIsWhole: false };
   }
   if (!stored.parentProductId) {
-    // Joining a family. A name sent alone that the stored name ends with is the flavor.
-    const alone = sent.name !== undefined && beforeFlavor(stored.name, bare(sent.name)) !== null;
+    // Joining a family. A name sent alone that the stored name ends with is the flavor; beside a blank flavor it isn't.
+    const alone =
+      sent.variantName?.trim() !== "" &&
+      sent.name !== undefined &&
+      beforeFlavor(stored.name, bare(sent.name)) !== null;
     const flavor =
       sentFlavor ?? (alone && sent.name !== undefined ? bare(sent.name) : stored.variantName);
     // older clients link with "<family> - <flavor>" as the name: that is the flavor too, not a rename
@@ -176,7 +173,9 @@ export function variantNameWrite(
       ? { name: flavor, variantName: flavor, nameIsWhole: false }
       : { name, variantName: flavor, nameIsWhole: true };
   }
-  const flavor = sent.variantName === null ? null : (sentFlavor ?? stored.variantName);
+  // A row without a flavor shows its name in the family's flavor cell: that cell sent back is no flavor.
+  const echo = stored.variantName === null && sameName(sent.variantName, stored.name);
+  const flavor = sent.variantName === null || echo ? null : (sentFlavor ?? stored.variantName);
   const flavorMoved = flavor !== stored.variantName;
   const before = beforeFlavor(stored.name, stored.variantName);
   if (
@@ -199,6 +198,20 @@ export function variantNameWrite(
       ? name.slice(before.length).trim()
       : "";
   return { name, variantName: ending || flavor, nameIsWhole: true };
+}
+
+/**
+ * W-3743: a product that enters a family settles its own name, once. "<family> - X" that doesn't say its flavor would
+ * show one thing and store another, so the flavor takes X's place; any other name stays as it is.
+ */
+export function enterFamily(names: VariantName, family: string | null): VariantName {
+  const label = stripParentPrefix(names.name, family);
+  const flavor = parentPattern(names.variantName);
+  if (!names.nameIsWhole || !flavor || label === names.name) return names;
+  const says = new RegExp(`(^|[^\\p{L}\\p{N}])${flavor}($|[^\\p{L}\\p{N}])`, "iu").test(label);
+  return says
+    ? names
+    : { ...names, name: `${family}${PRODUCT_NAME_SEPARATOR}${names.variantName}` };
 }
 
 /**

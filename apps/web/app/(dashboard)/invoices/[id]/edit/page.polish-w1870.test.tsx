@@ -90,7 +90,7 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     document.getElementById("main-content")?.remove();
   });
 
-  it("row 1: the parked-drafts pill lives in the Save bar's slot, so the page reserves no pill room", () => {
+  it("row 1: the page reserves the Save bar's height only; the drafts button is in the header, not here (W-1765)", () => {
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
       configurable: true,
       get: () => 80,
@@ -102,8 +102,7 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     renderWithProviders(<EditInvoicePage />);
     expect(main.style.getPropertyValue("scroll-padding-bottom")).toBe("96px");
     expect(screen.getByTestId("edit-page-root").style.paddingBottom).toBe("104px");
-    const slot = screen.getByTestId("draft-dock-slot");
-    expect(screen.getByTestId("edit-save-bar")).toContainElement(slot);
+    expect(screen.queryByTestId("draft-dock-slot")).toBeNull();
   });
 
   it("row 2: the md row aligns its cells to the top, so Unit price aids do not drag the input off the row", () => {
@@ -191,11 +190,10 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     expect(screen.getByText("Shipping fee ($)").className.split(/\s+/)).toContain("mb-1.5");
   });
 
-  it("row 10: while the invoice loads the drafts slot is already mounted (hidden), so the dock never floats then jumps", () => {
+  it("row 10: while the invoice loads the page takes no place for the drafts button (it stays in the header)", () => {
     mockLoading = true;
     mockInvoice = undefined;
     renderWithProviders(<EditInvoicePage />);
-    const slot = screen.getByTestId("draft-dock-slot");
-    expect(slot.parentElement!.className.split(/\s+/)).toContain("hidden");
+    expect(screen.queryByTestId("draft-dock-slot")).toBeNull();
   });
 });

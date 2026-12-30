@@ -28,7 +28,7 @@ import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
 import { assertInvoiceFirstSaleDoor, plainSaleOptions } from "./invoice-first-sale-gate";
 import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
-import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
+import { EditDryRun } from "./edit-dry-run"; // B1659 C1b
 import { fulfilCaller } from "./fulfil-path-resolver";
 import { posModeDeniedGroups } from "./counter-sale/till-permission.guard";
 import { ChangeRequestsService } from "./change-requests.service";
@@ -54,6 +54,7 @@ import { UpdateFulfillPathDto } from "./dto/update-fulfill-path.dto";
 import { ReopenOrderDto } from "./dto/reopen-order.dto";
 import { CreateChangeRequestDto } from "./dto/create-change-request.dto";
 import { ResolveChangeRequestDto } from "./dto/resolve-change-request.dto";
+import { backToDelivered } from "./back-to-delivered";
 import { foldMergeItems } from "./merge-items";
 import { assertNoUnitAwareLines } from "./unit-aware-guard";
 import { mergeRequestHash } from "./merge-idempotency";
@@ -810,7 +811,9 @@ export class OrdersController {
     // SA-1063: a customer's cancel tells the office; a draft cancel does not (read before the cancel).
     const customerCancel = user.role === UserRole.CUSTOMER && dto.status === OrderStatus.CANCELLED;
     const wasDraft = customerCancel ? await this.staffOrderEmail?.orderIsDraft(id) : undefined;
-    const changed = await this.ordersService.changeStatus(id, dto, user);
+    const changed = dto.backToDelivered
+      ? await backToDelivered(this.ordersService, id, dto, user) // W-3761
+      : await this.ordersService.changeStatus(id, dto, user);
     if (customerCancel) {
       void this.staffOrderEmail?.notifyBuyerOrderCancelled(id, { wasDraft: wasDraft ?? true });
     }

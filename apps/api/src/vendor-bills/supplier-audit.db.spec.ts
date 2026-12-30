@@ -249,6 +249,79 @@ describeDb("Supplier-bill audit rows (W-1504 PR-4) — real Postgres", () => {
     expect(rows[0].meta).toMatchObject({ before: { status: "DRAFT", total: 75 }, after: null });
   });
 
+  it("W-3628: a paid bill takes a new due date, terms and note; stock, payments and credit stay as they were", async () => {
+    const w = await world("details");
+    const b = await w.bill("1", { status: "RECEIVED", totalOwed: 500, received: true });
+    await prisma.billPayment.create({
+      data: { vendorBillId: b.id, amount: 500, method: "CASH", tenantId: w.tenantId },
+    });
+    await prisma.supplierCredit.create({
+      data: {
+        supplierId: w.supplierId,
+        amount: 50,
+        balance: 50,
+        method: "CASH",
+        tenantId: w.tenantId,
+      },
+    });
+    const product = await prisma.product.create({
+      data: {
+        name: "Acme Cola",
+        sku: `W3628-${RUN}`,
+        pricePerUnit: 1,
+        unit: "each",
+        tenantId: w.tenantId,
+      },
+    });
+    await prisma.stockMovement.create({
+      data: {
+        productId: product.id,
+        type: "PURCHASE",
+        quantity: 5,
+        reference: b.billNumber,
+        tenantId: w.tenantId,
+      },
+    });
+    await prisma.vendorBill.update({
+      where: { id: b.id },
+      data: { status: "PAID", totalPaid: 500, dueDate: new Date("2027-01-05T00:00:00.000Z") },
+    });
+    const where = { tenantId: w.tenantId };
+    const rest = async () =>
+      JSON.stringify([
+        await prisma.stockMovement.findMany({ where }),
+        await prisma.billPayment.findMany({ where }),
+        await prisma.supplierCredit.findMany({ where }),
+        await prisma.product.findMany({ where }),
+        await prisma.vendorBill.findMany({
+          where,
+          select: { status: true, totalOwed: true, totalPaid: true, billDate: true },
+        }),
+      ]);
+    const before = await rest();
+    const typed = { dueDate: "2027-01-20", termsLabel: "Net 30", notes: "Call Acme first" };
+
+    await w.run(() => bills.update(b.id, typed, w.userId));
+    await w.run(() => bills.update(b.id, typed, w.userId)); // the same again: no second row
+
+    expect(await rest()).toBe(before);
+    expect(await prisma.vendorBill.findUnique({ where: { id: b.id } })).toMatchObject({
+      ...typed,
+      dueDate: new Date("2027-01-20T00:00:00.000Z"),
+    });
+    const rows = await w.rows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action: "supplier-bill.details-edited",
+      userId: w.userId,
+      entityId: b.id,
+      meta: {
+        before: { status: "PAID", dueDate: "2027-01-05", termsLabel: null, notes: null },
+        after: { status: "PAID", ...typed },
+      },
+    });
+  });
+
   it("reverting a RECEIVED bill to draft writes supplier-bill.reverted", async () => {
     const w = await world("revert");
     const b = await w.bill("1", { status: "RECEIVED", totalOwed: 500, received: true });

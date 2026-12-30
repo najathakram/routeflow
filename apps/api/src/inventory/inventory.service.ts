@@ -87,7 +87,7 @@ import {
   writeReceipt,
 } from "./po-receipt-writer";
 import { bareVariantLabel, variantNameWrite } from "../products/product-variant-name";
-import { sameNameWhere } from "../products/product-name-rules";
+import { nameHolder } from "../products/product-name-rules";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
 import { writeStockAdjusted, writeStockCounted } from "./stock-audit";
@@ -1190,10 +1190,14 @@ export class InventoryService {
                 );
               }
               seenNewVariantNames.add(nameKey);
-              const nameTaken = await tx.product.findFirst({
-                where: sameNameWhere(parent.id, `${parent.name} - ${bare}`, parent.name),
-                select: { id: true },
-              });
+              // a product with this flavor holds it here, as it always did, whatever its name says
+              const inFamily = { tenantId: parent.tenantId, parentProductId: parent.id };
+              const variantName = { equals: bare, mode: "insensitive" as const };
+              const shows = { ...inFamily, isActive: true, variantName };
+              const named = { ...inFamily, name: `${parent.name} - ${bare}`, family: parent.name };
+              const nameTaken =
+                (await tx.product.findFirst({ where: shows, select: { id: true } })) ??
+                (await nameHolder(tx, named));
               if (nameTaken) {
                 throw new BadRequestException(
                   `A variant named "${input.newVariant.name}" already exists for this product`,

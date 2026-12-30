@@ -71,7 +71,6 @@ const ALLOWED: Record<string, string> = {
     "SA-823 PR-2: a Family row's new variant is built as a create() dto (the planner's name and flavor) and handed to ProductsService.create; it writes no Product row itself",
   "products/product-variant-name.ts":
     "W-3743: the ONE rule itself; it returns name, flavor and mark and touches no database",
-  "products/product-name-rules.ts": "W-3743: the name check's where clause on variantName (read)",
   "buyer/buyer-catalog-where.ts": "a search filter on variantName (read)",
   "common/safe-text-cell.ts": "the field-label map for the formula-lead refusal copy",
   "common/text-cell-guards.ts": "the formula-lead guard: reads the candidate name, writes nothing",

@@ -33,8 +33,6 @@ import { CreateRouteLeftPanel } from "./CreateRouteLeftPanel";
 import { startPointHint } from "./start-point-hint";
 import { CreateRouteMap } from "./CreateRouteMap";
 import { newClientId } from "@/lib/new-client-id";
-import { DraftDockSlot } from "@/components/DraftDockSlot";
-import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 
 // ─── Schema ────────────────────────────────────────────────────────────────────
 
@@ -199,7 +197,6 @@ export default function CreateRoutePage() {
   const queryClient = useQueryClient();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
-  const phone = useBelowBreakpoint("md");
 
   React.useEffect(() => {
     setTitle("Create route");
@@ -435,8 +432,6 @@ export default function CreateRoutePage() {
       <div className="shrink-0 border-b border-surface-border bg-white px-6 py-4">
         <div className="flex items-center gap-4">
           <h2 className="text-2xl font-bold text-navy">Create route</h2>
-          {/* DraftDock portals the parked-drafts button here on a phone, where it floated over Cancel and Create (W-2964). */}
-          {phone && <DraftDockSlot className="ml-auto" />}
         </div>
       </div>
 

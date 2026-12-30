@@ -1539,8 +1539,7 @@ export class OrdersService implements OnApplicationBootstrap {
   }
 
   /**
-   * `opts` (I-120, SA-861 rules 5-6; set only by the counter hand-over): `silent` skips the transition's customer
-   * messages (push + messaging event); `creditPaidNow` nets the till tender at the B585 delivery gate (the S1 rule).
+   * `opts`: each is documented on `ChangeStatusOpts`.
    */
   async changeStatus(
     id: string,
@@ -1615,7 +1614,8 @@ export class OrdersService implements OnApplicationBootstrap {
       (dto.status === OrderStatus.OUT_FOR_DELIVERY &&
         order.status !== OrderStatus.PARTIALLY_DELIVERED) ||
       (dto.status === OrderStatus.DELIVERED && !alreadyOut);
-    if (goodsLeaving) await this.assertDeliveryCreditGate(order, user, opts, "order.dispatch");
+    if (goodsLeaving && !opts.deliveredAt)
+      await this.assertDeliveryCreditGate(order, user, opts, "order.dispatch");
 
     // Refuse the cancel BEFORE writing the status — a rejection must leave the order exactly as it
     // was. A DRAFT demotion is refused the same way (#3207 D1): it credits all the stock back and a
@@ -1629,6 +1629,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const statusUpdateData = buildStatusUpdateData(order, dto.status, {
       isDeliveredDemotion,
       reason: dto.reason,
+      deliveredAt: opts.deliveredAt,
     });
 
     const isDraftToPendingPromotion =
@@ -1785,6 +1786,7 @@ export class OrdersService implements OnApplicationBootstrap {
       customerId: order.customerId,
       status: dto.status,
       previousStatus: order.status,
+      ...(opts.deliveredAt && { silent: true }), // W-3761
     });
 
     // B105 (REG-B105): a failed auto-invoice is reported to the operator, but only
@@ -1837,9 +1839,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
       }
     }
-    // DRAFT→PENDING and PENDING→DRAFT (B283 F1) are handled above, atomically
-    // with the status write, inside the `updated` transaction — nothing left
-    // to do for them here.
+    // DRAFT→PENDING and PENDING→DRAFT (B283 F1) are handled above, inside the `updated` transaction.
 
     // The customer notifications (push + messaging event): order-status-notify.ts (SA-861 commit 1, moved verbatim).
     const notifyDeps = {
@@ -2027,7 +2027,7 @@ export class OrdersService implements OnApplicationBootstrap {
       (await cancelledLines.planCancelledLines(this.prisma, order, dto, user, isDiffPayload)).noop
     )
       return cancelledLines.readEditedOrder(this.prisma, orderId);
-    const inlineRet = await prepareInlineReturn(this.inlineReturns, dto.inlineReturn, user);
+    const inlineRet = await prepareInlineReturn(this.inlineReturns, dto.inlineReturn, user, dto);
     let inlineMinted: any = null; // #2094: emitted after the commit
     // units_v1: every branch below re-derives factor + price from the LIVE product (see the guard).
     const findOwner = () =>
@@ -2093,7 +2093,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // order's lines onto that sent mirror. Re-judged under the row lock (order-edit-restrictions.ts).
     let restrictionPlan: rGate.EditPlan | null = null;
     const judgeEdit = await rGate.editIsJudged(this.prisma, order, orderId);
-    if (judgeEdit) {
+    if (judgeEdit && !inlineRet?.preview) {
       const tenant = rGate.tenantId(this.prisma, user, order.tenantId);
       restrictionPlan = await rGate.editPlan(
         { restrictions: this.sellingRestrictions, prisma: this.prisma },
@@ -2133,7 +2133,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // mutation so a block can't leave a half-edited order. Categories resolve from
     // the incoming products — the same snapshot the created/substituted lines now
     // persist below. orderId is passed so ORDER-scoped §8 overrides apply.
-    if (order.status !== "DRAFT") {
+    if (order.status !== "DRAFT" && !inlineRet?.preview) {
       const pids = (dto.items ?? []).map((i) => i.productId).filter(Boolean) as string[];
       const products = pids.length
         ? await this.prisma.forTenant().product.findMany({
@@ -3366,7 +3366,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 principal: user,
               },
             );
-          await creditGate();
+          if (!inlineRet?.preview) await creditGate();
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
@@ -3417,7 +3417,7 @@ export class OrdersService implements OnApplicationBootstrap {
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
-        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
+        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, inlineRet); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
         if (opts?.idempotency) {

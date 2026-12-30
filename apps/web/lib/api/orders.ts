@@ -28,6 +28,7 @@ import type {
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import type {
+  BackToDeliveredView,
   FulfillPath,
   OrderEditRevertsSentField,
   OverrideStampView,
@@ -97,6 +98,8 @@ export interface Order {
   handedOverBy?: string | null;
   /** Row 342: the moment the hand-over moved the order to DELIVERED (the stamp line's time). */
   deliveredAt?: string | null;
+  /** W-3761, staff reads only: the way back of a reopened order (server-judged); null = it was never delivered. */
+  backToDelivered?: BackToDeliveredView | null;
   /** Row 342, staff reads only: the cashier relation (the API selects the username). */
   soldBy?: HandOverSoldBy | null;
   urgent: boolean;
@@ -586,7 +589,13 @@ export function useUpdateOrderStatus(options?: LocalErrorToastOption) {
   return useMutation<
     Order,
     Error,
-    { id: string; status: string; reason?: string } & RestrictionAck
+    {
+      id: string;
+      status: string;
+      reason?: string;
+      backToDelivered?: boolean; // W-3761
+      deliveredOn?: string;
+    } & RestrictionAck
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: ({ id, status, reason, ...ack }) =>
@@ -638,72 +647,56 @@ export interface ItemUpdate {
   overrideReason?: string; // optional note explaining the override
 }
 
+export type OrderItemsSave = {
+  id: string;
+  items: ItemUpdate[];
+  /** Sent once in place of `items` when the server refuses a price in them (403, nothing written). */
+  withoutPriceRight?: ItemUpdate[];
+  orderNotes?: string;
+  replaceAll?: boolean;
+  shippingFee?: number;
+  /**
+   * Full desired credit-note selection (server diffs against the stored
+   * intents) — undefined = leave credits untouched, [] = remove all.
+   * Staff-only (operator/tenant-admin); the server ignores it otherwise.
+   */
+  appliedCreditNotes?: { creditNoteId: string; amount?: number }[];
+  /** #2406: an inline return to capture in the SAME write as this edit — `customerId`/
+   *  `orderId` are DERIVED server-side from the order being edited, never sent here (see
+   *  UpdateOrderItemsDto.inlineReturn). */
+  inlineReturn?: InlineReturnLinesRequest;
+  /** Row 372: the `revisionNumber` the editor loaded; behind the server's latest it is 409 ORDER_REVISION_STALE. */
+  expectedRevisionNumber?: number;
+  /** B1372 N2: the staff confirmed the edit turns a sent invoice back into a draft (else 409 ORDER_EDIT_REVERTS_SENT_INVOICE). */
+  ackSentRevert?: boolean;
+  /** B1659 PR-C2: "Update invoice and save" (the order edit and the invoice update, all or nothing). */
+  invoiceUpdate?: UpdateFromOrderInvoiceBlock;
+} & RestrictionAck;
+
+/** The one items PATCH: the save, and (W-3747) the same save asked only for its return's credit. */
+export function patchOrderItems<T = Order>({
+  id,
+  items,
+  withoutPriceRight,
+  ...rest
+}: OrderItemsSave & { previewReturn?: true }): Promise<T> {
+  const send = (lines: ItemUpdate[]) =>
+    apiClient.patch<T>(`/orders/${id}/items`, { items: lines, ...rest }).then((r) => r.data);
+  return send(items).catch((err) => {
+    if (withoutPriceRight && isPriceEditRefusal(err)) return send(withoutPriceRight);
+    throw err;
+  });
+}
+
 export function useUpdateOrderItems(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<
-    Order,
-    Error,
-    {
-      id: string;
-      items: ItemUpdate[];
-      /** Sent once in place of `items` when the server refuses a price in them (403, nothing written). */
-      withoutPriceRight?: ItemUpdate[];
-      orderNotes?: string;
-      replaceAll?: boolean;
-      shippingFee?: number;
-      /**
-       * Full desired credit-note selection (server diffs against the stored
-       * intents) — undefined = leave credits untouched, [] = remove all.
-       * Staff-only (operator/tenant-admin); the server ignores it otherwise.
-       */
-      appliedCreditNotes?: { creditNoteId: string; amount?: number }[];
-      /** #2406: an inline return to capture in the SAME write as this edit — `customerId`/
-       *  `orderId` are DERIVED server-side from the order being edited, never sent here (see
-       *  UpdateOrderItemsDto.inlineReturn). */
-      inlineReturn?: InlineReturnLinesRequest;
-      /** Row 372: the `revisionNumber` the editor loaded; behind the server's latest it is 409 ORDER_REVISION_STALE. */
-      expectedRevisionNumber?: number;
-      /** B1372 N2: the staff confirmed the edit turns a sent invoice back into a draft (else 409 ORDER_EDIT_REVERTS_SENT_INVOICE). */
-      ackSentRevert?: boolean;
-      /** B1659 PR-C2: "Update invoice and save" (the order edit and the invoice update, all or nothing). */
-      invoiceUpdate?: UpdateFromOrderInvoiceBlock;
-    } & RestrictionAck
-  >({
+  return useMutation<Order, Error, OrderItemsSave>({
     meta: {
       // B1234: a delivered line's 409 LINE_ALREADY_DELIVERED is toasted here (mutation-error-toast).
       lineDeliveredToast: true,
       ...(options?.localErrorToast ? { localErrorToast: options.localErrorToast } : {}),
     },
-    mutationFn: ({
-      id,
-      items,
-      withoutPriceRight,
-      orderNotes,
-      replaceAll,
-      shippingFee,
-      appliedCreditNotes,
-      inlineReturn,
-      expectedRevisionNumber,
-      ...ack
-    }) => {
-      const send = (lines: ItemUpdate[]) =>
-        apiClient
-          .patch<Order>(`/orders/${id}/items`, {
-            items: lines,
-            orderNotes,
-            replaceAll,
-            shippingFee,
-            appliedCreditNotes,
-            inlineReturn,
-            expectedRevisionNumber,
-            ...ack,
-          })
-          .then((r) => r.data);
-      return send(items).catch((err) => {
-        if (withoutPriceRight && isPriceEditRefusal(err)) return send(withoutPriceRight);
-        throw err;
-      });
-    },
+    mutationFn: (save) => patchOrderItems(save),
     onSuccess: (data, variables) => {
       // B93: the response lacks fields the detail read has; merge, never replace (the refetch below completes it).
       qc.setQueryData<Order>(["orders", data.id], (old) => ({ ...old, ...data }));

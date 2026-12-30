@@ -15,6 +15,7 @@ import { formatDate, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { newClientId } from "@/lib/new-client-id";
 import { orderBuilderTotals } from "@/lib/order-builder-totals";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { PENDING, TotalsSummary } from "@/components/money/TotalsSummary";
 import { useProducts } from "@/lib/api/products";
 import { useNewOrderLineStock } from "@/lib/api/stock-availability";
@@ -639,20 +640,6 @@ export function CreateOrderModal({
     (tempId: string) => setFloorAcked((prev) => new Set(prev).add(tempId)),
     [],
   );
-  // Cost eye: lines whose cost/margin the operator revealed. OFF by default on
-  // every line and NEVER serialized into parked drafts — privacy at the counter.
-  const [costRevealed, setCostRevealed] = React.useState<Set<string>>(new Set());
-  const toggleCostRevealed = React.useCallback(
-    (tempId: string) =>
-      setCostRevealed((prev) => {
-        const next = new Set(prev);
-        if (next.has(tempId)) next.delete(tempId);
-        else next.add(tempId);
-        return next;
-      }),
-    [],
-  );
-
   // Debounce customer search
   React.useEffect(() => {
     const t = setTimeout(() => setDebouncedCustomerSearch(customerSearch), 300);
@@ -1755,7 +1742,7 @@ export function CreateOrderModal({
       const parkedId = autosave.getDraftId();
       toast({
         title: "Draft saved",
-        description: "Tap the parked draft chip, bottom left, to resume.",
+        description: "Tap Drafts at the top of the page to resume.",
         variant: "success",
         ...(parkedId
           ? {
@@ -2417,7 +2404,6 @@ export function CreateOrderModal({
       category={lineCategory(li) ?? null}
       marginFloor={floorForCategory(marginConfig, li.category)}
       floorAcked={floorAcked.has(li.tempId)}
-      costRevealed={costRevealed.has(li.tempId)}
       // the remembered price is a PACK price (the server excludes unit lines from it, B606)
       priceHistoryEntry={li.unitLabel ? undefined : priceHistory?.[li.productId]}
       // Main list only. The scan screen has its own window-level Escape handler that would close
@@ -2457,7 +2443,6 @@ export function CreateOrderModal({
       onSetDiscountedPrice={(value) => familyPrice.typed(li.tempId, value ?? NaN)}
       onSetToFloor={(floorPrice) => familyPrice.used(li.tempId, floorPrice)}
       onAckFloor={() => ackFloor(li.tempId)}
-      onToggleCostRevealed={() => toggleCostRevealed(li.tempId)}
       below={familyPrice.under(li.tempId)}
       onToggleNoteOpen={() => toggleNoteOpen(li.tempId)}
       onSetNote={(note) => setLineNote(li.tempId, note)}
@@ -2491,7 +2476,6 @@ export function CreateOrderModal({
       line={li}
       marginFloor={floorForCategory(marginConfig, li.category)}
       floorAcked={floorAcked.has(li.tempId)}
-      costRevealed={costRevealed.has(li.tempId)}
       priceHistoryEntry={priceHistory?.[li.productId]}
       pendingUnit={pendingUnitOf(li)}
       onQtyDelta={(delta) => updateQty(li.tempId, delta)}
@@ -2502,7 +2486,6 @@ export function CreateOrderModal({
       onSetDiscountedPrice={(value) => familyPrice.typed(li.tempId, value ?? NaN)}
       onSetToFloor={(floorPrice) => familyPrice.typed(li.tempId, floorPrice)}
       onAckFloor={() => ackFloor(li.tempId)}
-      onToggleCostRevealed={() => toggleCostRevealed(li.tempId)}
       onClose={close}
       onLeave={familyPrice.leave}
       onSetOverrideReason={(reason) => setOverrideReason(li.tempId, reason)}
@@ -2910,7 +2893,12 @@ export function CreateOrderModal({
 
           {/* ── Products / Line Items ── */}
           <section className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">Products</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
+                Products
+              </p>
+              {lineItems.some((l) => l.unitCost != null) && <CostEye />}
+            </div>
 
             {/* Product search */}
             <div className="relative flex items-center gap-1.5">

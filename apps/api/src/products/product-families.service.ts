@@ -644,9 +644,9 @@ export class ProductFamiliesService {
           parentProductId: familyId,
           ...(excludeId ? { excludeId } : {}),
         });
-        const flavorOnly = (name: string) => ({ variantName: name.trim() });
+        const cell = (name: string) => ({ name: name.trim(), variantName: name.trim() });
         nameInputs = addRows.map((r) =>
-          inputOf(r.row, shown(variantNameWrite(null, family.name, flavorOnly(r.name)))),
+          inputOf(r.row, shown(variantNameWrite(null, family.name, cell(r.name)))),
         );
         const shownBefore = new Set<number>();
         for (const r of updRows) {
@@ -655,7 +655,7 @@ export class ProductFamiliesService {
           const next = variantNameWrite(
             { ...stored, parentProductId: familyId },
             family.name,
-            flavorOnly(r.name),
+            cell(r.name),
           );
           renamed.set(r.id, next);
           nameInputs.push(inputOf(r.row, shown(next), r.id));

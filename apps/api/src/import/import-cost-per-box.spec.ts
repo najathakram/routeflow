@@ -224,6 +224,7 @@ describe("products import: Cost per box column (W-2407)", () => {
             existing: null,
             target: { key: "acme-soda", name: "Acme Soda", id, state: id ? "existing" : "new" },
             label: "Cola",
+            regroups: true,
             names: { name: "Acme Soda - Cola", variantName: "Cola", nameIsWhole: true },
             shown: "Acme Soda - Cola",
             info: {
@@ -717,6 +718,7 @@ describe("products import: Cost per box column (W-2407)", () => {
               existing: null,
               target,
               label: "Cola",
+              regroups: true,
               names: { name: "Acme Soda - Cola" },
               info: {},
             },

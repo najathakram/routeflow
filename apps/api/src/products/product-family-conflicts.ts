@@ -2,7 +2,7 @@ import type { FamilyRowConflict } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { CatalogTx } from "./product-catalog-sync";
 import { findCodeHolders, type CodeField } from "./product-code-release";
-import { sameNameWhere } from "./product-name-rules";
+import { nameHolder } from "./product-name-rules";
 import { stripParentPrefix } from "./product-variant-name";
 
 /** One value a families write wants to put on a row. `row` = the variant index, or "family". */
@@ -119,18 +119,14 @@ export async function nameTakenBy(
   opts?: { excludeProductIds?: readonly string[] },
 ): Promise<FamilyRowConflict[]> {
   const out: FamilyRowConflict[] = [];
-  const gone = [...(opts?.excludeProductIds ?? [])];
+  const gone = opts?.excludeProductIds ?? [];
   for (const n of names) {
     // eslint-disable-next-line no-await-in-loop
-    const holder: { id: string } | null = await tx.product.findFirst({
-      where: {
-        tenantId,
-        ...sameNameWhere(n.parentProductId, n.name.trim(), n.family),
-        ...(n.excludeId || gone.length > 0
-          ? { id: { notIn: [...gone, ...(n.excludeId ? [n.excludeId] : [])] } }
-          : {}),
-      },
-      select: { id: true },
+    const holder = await nameHolder(tx, {
+      ...n,
+      tenantId,
+      name: n.name.trim(),
+      excludeIds: gone.concat(n.excludeId ?? []),
     });
     if (holder) {
       out.push({

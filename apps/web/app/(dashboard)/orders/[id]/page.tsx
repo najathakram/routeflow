@@ -110,6 +110,7 @@ import { ReadyEmailLine } from "./_components/ReadyEmailLine";
 import { DeleteOrderTier } from "./_components/DeleteOrderTier";
 import { ReopenDeliveredTier } from "./_components/ReopenDeliveredTier";
 import { DeliverAgainTier } from "./_components/DeliverAgainTier";
+import { BackToDeliveredTier } from "./_components/BackToDeliveredTier";
 import { FulfillPathMoveConfirm } from "./_components/FulfillPathMoveConfirm";
 import { OrderStaffFlags } from "./_components/OrderStaffFlags";
 import { EditClosedChip } from "./_components/EditClosedChip";
@@ -624,31 +625,51 @@ export default function OrderDetailPage() {
     ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice),
   ];
 
+  /** W-3747: the change as Save, Publish and the return's credit send it. */
+  const pendingEdit = () => {
+    const items = lineUpdates(priceEditAllowed);
+    // Only send shippingFee when it actually changed — avoids no-op churn (and
+    // matches the API's "no dto.shippingFee ⇒ keep the stored fee" rule).
+    const feeChanged = stale.feeChanged(editShippingFee, order!.shippingFee);
+    return {
+      feeChanged,
+      changed: items.length > 0 || feeChanged || creditsTouched,
+      // replaceAll:false — this screen sends an incremental diff (new items have no
+      // id, a fee-only save sends []). F30/R10 (B198) made the flag explicit-only, so omitting
+      // it would merge too; sending false states the intent rather than relying on the server default.
+      body: {
+        id: order!.id,
+        items,
+        withoutPriceRight: lineUpdates(false),
+        replaceAll: false,
+        expectedRevisionNumber: stale.expected(), // row 372: the revision this editor loaded
+        ...(feeChanged ? { shippingFee: editShippingFee } : {}),
+        // Credit-note selection: only sent when the operator actually touched
+        // the picker — undefined on the wire leaves the server's stored
+        // intents untouched (see CreditNotePicker / syncOrderCreditSelections).
+        ...(creditsTouched ? { appliedCreditNotes: editCredits } : {}),
+      },
+    };
+  };
+
   function handleSaveItems() {
     // Row 698 (F23): ONE write per Save. `isPending` is stale for the second tap of a double tap, so a synchronous latch
     // holds until the write settles; a replayed second write would be judged against the revision the first just moved.
     if (saveLatchRef.current) return;
     if (refuseLockedUnitLineEdit()) return;
 
-    const updates = lineUpdates(priceEditAllowed);
-
-    // Only send shippingFee when it actually changed — avoids no-op churn (and
-    // matches the API's "no dto.shippingFee ⇒ keep the stored fee" rule).
-    const feeChanged = stale.feeChanged(editShippingFee, order!.shippingFee);
+    const { body, changed, feeChanged } = pendingEdit();
+    const updates = body.items;
 
     // #2406: fold in whatever the operator has typed into the edit-mode Returns section.
     const inlineReturn = returnSave.prepare(order!.customerId, order!.id);
     if (inlineReturn === null) return;
 
-    if (updates.length === 0 && !feeChanged && !creditsTouched && !inlineReturn) {
+    if (!changed && !inlineReturn) {
       setIsEditing(false);
       return;
     }
 
-    // replaceAll:false — this screen sends an incremental diff (new items have no
-    // id). F30/R10 (B198) made the flag explicit-only, so omitting it would merge
-    // too; sending false states the intent at the call site rather than relying on
-    // the server default.
     if (sentEdit.ask(() => handleSaveItems())) return; // B1372 K2: an already-sent invoice turns back into a draft
     saveLatchRef.current = true;
     const onSaved = (res?: Parameters<typeof orderEditSavedToast>[1]) => {
@@ -663,17 +684,8 @@ export default function OrderDetailPage() {
     };
     updateItems.mutate(
       rw.attach({
-        id: order!.id,
-        items: updates,
-        withoutPriceRight: lineUpdates(false),
-        replaceAll: false,
-        expectedRevisionNumber: stale.expected(), // row 372: the revision this editor loaded
+        ...body,
         ...{ ...sentEdit.ack(), ...overpay.ack() }, // B1372 N2 revert; B1659 C2 invoiceUpdate
-        ...(feeChanged ? { shippingFee: editShippingFee } : {}),
-        // Credit-note selection: only sent when the operator actually touched
-        // the picker — undefined on the wire leaves the server's stored
-        // intents untouched (see CreditNotePicker / syncOrderCreditSelections).
-        ...(creditsTouched ? { appliedCreditNotes: editCredits } : {}),
         ...(inlineReturn ? { inlineReturn } : {}),
       }),
       {
@@ -960,6 +972,13 @@ export default function OrderDetailPage() {
       .reduce((s, li) => s + Number(li.categoryTaxAmount ?? 0), 0),
   );
   const editTotal = editSubtotal + editTax + orderCategoryTax + editShippingFee;
+  // what Save refuses is not built here: a locked line's edit would throw while the page draws
+  const edit =
+    isEditing &&
+    !findLockedUnitLineEdit(editItems, stale.baseLines() ?? order!.lineItems) &&
+    !refusedAmountOffTitle(editItems)
+      ? pendingEdit()
+      : null;
 
   // B64: cancelling an order now marks every surviving line CANCELLED, so the
   // usual "active lines" filter would report "Line items 0 / Total quantity 0"
@@ -1245,11 +1264,12 @@ export default function OrderDetailPage() {
           {/* CONFIRMED actions */}
           {access.staff && localStatus === "CONFIRMED" && !isEditing && (
             <>
+              <BackToDeliveredTier order={order} onDelivered={() => setLocalStatus("DELIVERED")} />
               <DeliveryStepsAbsentNote reason={deliveryAbsent} />
               {!isPos && (
                 <ConfirmedPrimaryAction
                   fulfillPath={order.fulfillPath}
-                  v2={orderUiV2.enabled}
+                  v2={orderUiV2.enabled && !order.backToDelivered}
                   onMarkShipped={handleMarkShipped}
                   pending={updateStatus.isPending || ready.pending}
                 />
@@ -1526,6 +1546,7 @@ export default function OrderDetailPage() {
                   ref={returnsRef}
                   customerId={order.customerId}
                   entryOrderId={order.id}
+                  edit={edit?.changed ? edit.body : undefined}
                   refusalMessage={returnSave.refusalMessage}
                   refusalReturn={returnSave.refusalReturn}
                 />
@@ -1557,7 +1578,7 @@ export default function OrderDetailPage() {
                             // "Save Draft" sends — deletes and prices included — so
                             // publishing straight from edit mode can't bill differently.
                             if (refuseLockedUnitLineEdit()) return;
-                            const updates = lineUpdates(priceEditAllowed);
+                            const { body, changed } = pendingEdit();
                             const doPublish = () =>
                               updateStatus.mutate(
                                 rw.attach({ id: order!.id, status: "PENDING" as any }),
@@ -1577,13 +1598,6 @@ export default function OrderDetailPage() {
                                   onError: guardError(() => doPublish()),
                                 },
                               );
-                            // Carry a shipping-fee edit into the publish save the same
-                            // way handleSaveItems does — otherwise publishing straight
-                            // from edit mode silently drops the fee the operator typed.
-                            const feeChanged = stale.feeChanged(
-                              editShippingFee,
-                              order!.shippingFee,
-                            );
                             // #2406: the Returns section rides this save too, never silently dropped.
                             const inlineReturn = returnSave.prepare(order!.customerId, order!.id);
                             if (inlineReturn === null) return;
@@ -1591,32 +1605,11 @@ export default function OrderDetailPage() {
                               // Row 698: same one-write latch as handleSaveItems.
                               if (saveLatchRef.current) return;
                               saveLatchRef.current = true;
-                              if (
-                                updates.length > 0 ||
-                                feeChanged ||
-                                creditsTouched ||
-                                inlineReturn
-                              ) {
+                              if (changed || inlineReturn) {
                                 updateItems.mutate(
                                   rw.attach({
-                                    id: order!.id,
-                                    items: updates,
-                                    withoutPriceRight: lineUpdates(false),
-                                    // replaceAll:false — this is an incremental diff (new
-                                    // items have no id, and a fee-only save sends []).
-                                    // Without it the API's add-only/empty heuristic treats
-                                    // the payload as a full replace and deletes untouched
-                                    // lines. Mirrors handleSaveItems.
-                                    replaceAll: false,
-                                    expectedRevisionNumber: stale.expected(), // row 372 MF4
+                                    ...body,
                                     ...sentEdit.ack(), // B1372 N2
-                                    ...(feeChanged ? { shippingFee: editShippingFee } : {}),
-                                    // Same dual-path threading as handleSaveItems — the
-                                    // line payload is shared (buildItemUpdates) but this
-                                    // flow still assembles its own mutation, so credits
-                                    // need the explicit carry-through (shippingFee had
-                                    // this exact miss last PR — do not repeat it).
-                                    ...(creditsTouched ? { appliedCreditNotes: editCredits } : {}),
                                     ...(inlineReturn ? { inlineReturn } : {}),
                                   }),
                                   {

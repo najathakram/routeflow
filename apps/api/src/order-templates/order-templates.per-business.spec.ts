@@ -15,6 +15,7 @@ import * as Sentry from "@sentry/node";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AuditService } from "../audit/audit.service";
+import { IdempotencyService } from "../common/idempotency.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { OrdersService } from "../orders/orders.service";
 import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
@@ -83,7 +84,8 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
       B: [template("b1")],
     };
     prisma.getTenantId.mockImplementation(() => ctx.get());
-    prisma.tenant.findMany.mockResolvedValue([{ id: "A" }, { id: "B" }]);
+    prisma.tenant.findMany.mockImplementation((async ({ where }: any) =>
+      where.status === "ACTIVE" ? [{ id: "A" }, { id: "B" }] : []) as never);
     prisma.orderTemplate.findMany.mockImplementation(async () =>
       read("templates", templates[ctx.get()]),
     );
@@ -213,6 +215,25 @@ describe("OrderTemplatesService: one business's error stays its own (W-3672)", (
     await expect(service.generateDailyOrders(RUN)).resolves.toBeUndefined();
     expect(made).toEqual(["b1"]);
     expect(summary).toHaveBeenLastCalledWith(expect.stringContaining("1 created"));
+  });
+
+  it("W-3673: B finished, A failed twice with nobody told: the next run takes A only", async () => {
+    const keys = new Set<string>();
+    jest
+      .spyOn(IdempotencyService.prototype, "checkOrThrow")
+      .mockImplementation(async (key, tenant) => (keys.has(`${tenant} ${key}`) as never) || null);
+    jest
+      .spyOn(IdempotencyService.prototype, "saveOrThrow")
+      .mockImplementation(async (key, tenant) => void keys.add(`${tenant} ${key}`));
+    failing = { templates: 2 };
+    prisma.user.findMany.mockRejectedValueOnce(new Error("db down"));
+    await service.generateDailyOrders(RUN);
+    expect(made).toEqual(["b1"]);
+    expect([...keys]).toEqual(["B done:2027-01-01"]);
+    await service.generateDailyOrders(new Date("2027-01-01T08:00:00Z"));
+    expect(made).toEqual(["b1", "a1", "a2"]);
+    expect(notices).toEqual([]);
+    jest.restoreAllMocks();
   });
 
   it("without an error and without a tick: no pause, no notice", async () => {

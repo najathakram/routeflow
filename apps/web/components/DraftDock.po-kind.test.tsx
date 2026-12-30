@@ -2,6 +2,7 @@ import * as React from "react";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { ToastProvider } from "@routeflow/ui/web";
 import { DraftDock } from "./DraftDock";
+import { DraftDockSlot } from "./DraftDockSlot";
 
 /**
  * SA-1222 PR-A (R3): a PURCHASE_ORDER draft resumes into the Create PO surface (`/purchase-orders`), reads
@@ -58,10 +59,11 @@ describe("DraftDock: a PURCHASE_ORDER draft", () => {
   it("R3: reads 'PO draft · Acme Supply · 3 items' with no money figure, and resumes to the Create PO surface", () => {
     render(
       <ToastProvider>
+        <DraftDockSlot />
         <DraftDock />
       </ToastProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /1 parked draft/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Drafts (1)" }));
     expect(screen.getByText("PO draft · Acme Supply · 3 items")).toBeInTheDocument();
     expect(screen.queryByText(/\$/)).toBeNull();
     expect(screen.queryByText(/NaN/)).toBeNull();

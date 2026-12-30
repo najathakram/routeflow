@@ -143,6 +143,8 @@ const CODE_COPY: Record<string, string> = {
     "This item was already returned. Add a reason to confirm another return.",
   INLINE_RETURN_KEY_CONFLICT: "This return was already submitted. Refresh to see it.",
   INLINE_RETURN_KEY_TAKEN: "This return was already submitted. Refresh to see it.",
+  INLINE_RETURN_PREVIEW_NOT_ALLOWED:
+    "Nothing was saved. Ask the office to check this return's credit.",
   INLINE_RETURN_ORDER_CANCELLED:
     "That order is cancelled, so it can't take a return. Nothing was recorded. Pick another order for this credit.",
   INLINE_RETURN_ORDER_CUSTOMER_MISMATCH:
@@ -302,6 +304,9 @@ const CODE_COPY: Record<string, string> = {
     "Email isn't set up for this workspace yet. Connect it under Settings → Email, then try again.",
   EMAIL_SEND_FAILED:
     "The email couldn't be sent. Check your email settings under Settings → Email, then try again.",
+  // W-3664: one sentence for a draft not issued, a record not updated and a draft moved meanwhile.
+  [API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING]:
+    "The email went out, but the invoice's status didn't update. Refresh the page to check it before you send it again.",
   // W-2528: shared by the invoice and estimate send, so the copy names neither.
   EMAIL_SEND_THROTTLED:
     "Too many email tries for this one just now. Wait 15 minutes, then send it again.",
@@ -372,7 +377,7 @@ const CODE_COPY: Record<string, string> = {
     "This line was already received, so its unit can't change. Revert the bill to draft first.",
   // Row 648: vendor bill refusals the page used to explain by rendering the server message.
   [API_ERROR_CODES.BILL_NOT_EDITABLE]:
-    "Only draft bills can be edited. Revert the bill to draft first.",
+    "Nothing was saved. A void bill can't be changed. On a received or paid bill, lines, costs, tax, supplier and bill date are locked. Revert it to draft to change them.",
   [API_ERROR_CODES.BILL_PO_SUPPLIER_LOCKED]:
     "This bill is linked to a purchase order, so its supplier can't be changed. Nothing was saved. Choose the original supplier, then save again.",
   [API_ERROR_CODES.BILL_TAX_UNKNOWN]:
@@ -951,6 +956,11 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.SELLING_RESTRICTED) return sellingRestrictedCopy(data.blockedLines);
   // W-3531: the server's sentence names the product and the next step.
   if (code === API_ERROR_CODES.ACCESS_PRODUCT_RESTRICTED) return sentenceForMessage(data, AS_SENT);
+  // W-3664: the server's sentence names the address and the next step; any other text stays the fixed copy below.
+  if (code === API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING) {
+    const own = sentenceForMessage(data, AS_SENT);
+    if (own?.startsWith("Emailed to ")) return own;
+  }
   // CQ-06: the license refusal says what is wrong (expired / none on file) and where to fix it (shared with mobile).
   if (code === API_ERROR_CODES.REGULATED_AUTH_REQUIRED)
     return regulatedAuthCopy(data.blockedCategories);

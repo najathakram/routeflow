@@ -6,6 +6,7 @@ import { EditCreditNoteModal } from "./EditCreditNoteModal";
 import type { CreditNote } from "@/lib/api/credit-notes";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { CREDIT_NOTE_ERROR_COPY } from "@/lib/credit-note-error-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 
 const push = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -29,8 +30,14 @@ let previewData: any = {
 };
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
-  useUpdateCreditNote: () => ({ mutate: updateMutate, isPending: false }),
-  useReissueCreditNote: () => ({ mutate: reissueMutate, isPending: false }),
+  useUpdateCreditNote: () => ({
+    mutateAsync: async (...a: unknown[]) => updateMutate(...a),
+    isPending: false,
+  }),
+  useReissueCreditNote: () => ({
+    mutateAsync: async (...a: unknown[]) => reissueMutate(...a),
+    isPending: false,
+  }),
   useVoidPreview: (_id: string, enabled: boolean) => ({
     data: enabled ? previewData : undefined,
     isLoading: false,
@@ -287,7 +294,7 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     "a failed reissue (409 code %s) toasts fixed copy and never the server message",
     async (code) => {
       previewData = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
-      reissueMutate.mockImplementation((_vars: unknown, opts: any) => opts.onError(apiError(code)));
+      reissueMutate.mockRejectedValue(apiError(code));
       const user = userEvent.setup();
       open(note());
       const dialog = within(await screen.findByRole("dialog"));
@@ -298,16 +305,14 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
 
       const expected = code
         ? CREDIT_NOTE_ERROR_COPY[code as keyof typeof CREDIT_NOTE_ERROR_COPY]
-        : "Nothing was changed. Please try again.";
+        : genericToastCopy(apiError(code));
       expect(await screen.findByText(expected)).toBeInTheDocument();
       expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
     },
   );
 
   it("a failed in-place save toasts fixed copy and never the server message", async () => {
-    updateMutate.mockImplementation((_vars: unknown, opts: any) =>
-      opts.onError(apiError(API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE)),
-    );
+    updateMutate.mockRejectedValue(apiError(API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE));
     const user = userEvent.setup();
     open(note());
     const dialog = within(await screen.findByRole("dialog"));

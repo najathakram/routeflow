@@ -25,8 +25,8 @@ export function nameTakenMessage(name: string, hasParent: boolean): string {
 }
 
 /**
- * W-3743: who already has this name. In a family names are compared as people SEE them: `name` is the shown name, and an
- * old short row ("Mint") is seen with the `family`'s name in front. The stored-name indexes stay the backstop.
+ * W-3743: who already has this name. `name` is the shown name; an old short row holds it by its stored label ("Mint"), as
+ * it always did, whatever flavor stands beside that.
  */
 export function sameNameWhere(
   parentProductId: string | null,
@@ -39,8 +39,26 @@ export function sameNameWhere(
   return {
     isActive: true,
     parentProductId,
-    OR: [{ name: is(name) }, { name: is(label) }, { nameIsWhole: false, variantName: is(label) }],
+    OR: [{ name: is(name) }, { name: is(label), nameIsWhole: false }],
   };
+}
+
+export interface NameInput {
+  tenantId: string;
+  parentProductId: string | null;
+  name: string; // as people see it
+  family?: string | null;
+}
+
+/** Who has this name, or null. `excludeIds`: rows that don't count. */
+export async function nameHolder(
+  tx: CatalogTx,
+  input: NameInput & { excludeIds?: readonly string[] },
+): Promise<{ id: string; name: string } | null> {
+  const { tenantId, parentProductId, name, family, excludeIds } = input;
+  const scope = { tenantId, ...(excludeIds?.length ? { id: { notIn: [...excludeIds] } } : {}) };
+  const where = { ...scope, ...sameNameWhere(parentProductId, name, family) };
+  return tx.product.findFirst({ where, select: { id: true, name: true } });
 }
 
 export async function lockProductName(
@@ -59,28 +77,13 @@ export async function lockProductName(
  */
 export async function assertNameFree(
   tx: CatalogTx,
-  input: {
-    tenantId: string;
-    parentProductId: string | null;
-    /** The name as people see it; `family` is the family's own name when there is one. */
-    name: string;
-    family?: string | null;
-    excludeId: string | null;
-    reactivating?: boolean;
-  },
+  input: NameInput & { excludeId: string | null; reactivating?: boolean },
 ): Promise<void> {
   const { tenantId, parentProductId, excludeId } = input;
   // Locked and reported by the label, as before; "<family> - <label>" is the same name.
   const name = parentProductId ? stripParentPrefix(input.name, input.family) : input.name;
   await lockProductName(tx, tenantId, parentProductId, name);
-  const holder: { id: string; name: string } | null = await tx.product.findFirst({
-    where: {
-      tenantId,
-      ...sameNameWhere(parentProductId, input.name, input.family),
-      ...(excludeId ? { id: { not: excludeId } } : {}),
-    },
-    select: { id: true, name: true },
-  });
+  const holder = await nameHolder(tx, { ...input, excludeIds: excludeId ? [excludeId] : [] });
   if (!holder) return;
   throw new ConflictException({
     code: API_ERROR_CODES.NAME_TAKEN,

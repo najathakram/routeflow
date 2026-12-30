@@ -25,6 +25,7 @@ import { productDisplayName, sameName } from "../products/product-display-name";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { assertValidParent, HAS_VARIANTS_MESSAGE, type ParentDb } from "../products/product-parent";
 import {
+  enterFamily,
   bareVariantLabel,
   isPrefixOnly,
   stripParentPrefix,
@@ -32,6 +33,7 @@ import {
   type VariantName,
 } from "../products/product-variant-name";
 import type { CatalogTx } from "../products/product-catalog-sync";
+import { nameHolder } from "../products/product-name-rules";
 import { ProductsService } from "../products/products.service";
 
 /** SA-823 section 5: the most rows a file with a Family column may carry (it fits the largest known catalog, 2,202). */
@@ -78,7 +80,7 @@ export type FamilyDecision =
       skip?: undefined;
       existing: Product | null;
       target: FamilyTarget;
-      /** The flavor. */
+      /** The flavor; blank = none can be read, the name says it all. */
       label: string;
       /** What the product's name becomes (W-3743: the file's name stays the name), and how people see it. */
       names: VariantName;
@@ -86,6 +88,8 @@ export type FamilyDecision =
       /** The row moves, renames or creates a variant. */
       regroups: boolean;
       info: ImportFamilyRowInfo;
+      /** The same row under its next best name, for when this one is taken. */
+      next?: FamilyDecision;
     };
 
 interface NewFamily {
@@ -191,11 +195,12 @@ export class ProductFamilyImportService {
     const ids = [...new Set(live.flatMap((r) => (r.id ? [r.id] : [])))];
     const skus = [...new Set(live.flatMap((r) => (!r.id && r.sku ? [r.sku] : [])))];
     const barcodes = [...new Set(live.flatMap((r) => (!r.id && r.barcode ? [r.barcode] : [])))];
-    /** An old short row is stored bare, a complete name as the file has it. */
-    const spellings = (r: (typeof live)[number]) =>
-      !r.id && r.nameCell
-        ? [...new Set([stripParentPrefix(r.nameCell, r.family), r.nameCell])]
-        : [];
+    /** An old short row is stored bare, a complete name as the file has it or with the family in front. */
+    const spellings = (r: (typeof live)[number]) => {
+      if (r.id || !r.nameCell) return [];
+      const bare = stripParentPrefix(r.nameCell, r.family);
+      return [...new Set([bare, r.nameCell, `${r.family} - ${bare}`])];
+    };
     const bares = [...new Set(live.flatMap(spellings))];
     const [byId, bySku, byBarcode, byBare] = await Promise.all([
       ids.length ? db.findMany({ where: { id: { in: ids } }, select }) : [],
@@ -234,9 +239,11 @@ export class ProductFamilyImportService {
       if (r.sku) hit = skuMap.get(r.sku) ?? null;
       if (!hit && r.barcode) hit = barcodeMap.get(r.barcode) ?? null;
       if (!hit) {
-        // a name matches only when it is unique
+        // a name matches only when it is unique among the products in a family
         const keys = new Set(spellings(r).map((n) => n.toLowerCase()));
-        const same = [...keys].flatMap((k) => nameMap.get(k) ?? []);
+        const same = [...keys]
+          .flatMap((k) => nameMap.get(k) ?? [])
+          .filter((h) => h.parentProductId);
         if (same.length === 1) hit = same[0];
       }
       return hit;
@@ -255,7 +262,10 @@ export class ProductFamilyImportService {
       if (!hit || !parentId) continue;
       const parentName = parentNames.get(parentId);
       if (parentName && parentName.trim().toLowerCase() === r.family.trim().toLowerCase()) {
-        const isFlavor = !!r.nameCell && sameName(r.nameCell, hit.variantName);
+        const isFlavor =
+          !!r.nameCell &&
+          (sameName(r.nameCell, hit.variantName) ||
+            sameName(`${r.family} - ${r.nameCell}`, hit.name));
         const asFiled = isFlavor ? hit.name : r.nameCell;
         out.set(
           r.index,
@@ -311,20 +321,44 @@ export class ProductFamilyImportService {
       plan.decisions.set(r.index, await this.decide(r, tenantId, resolveFamily, parentName));
     }
 
-    // A2: two rows that would show one name in a family are BOTH skipped
-    const byLabel = new Map<string, number[]>();
-    for (const r of rows) {
-      const d = plan.decisions.get(r.index)!;
-      if (d.skip !== undefined) continue;
-      const k = `${d.target.key}\u0000${d.shown.toLowerCase()}`;
-      byLabel.set(k, [...(byLabel.get(k) ?? []), r.index]);
+    // A2: a name another row or product of the family has makes way for the row's next one ("Family - flavor" at last);
+    // two rows that would still show one name are BOTH skipped
+    // one item name on several rows of a family names none of its new flavors
+    const cells = rows.map((r) => `${r.family}\u0000${r.nameCell}`.toLowerCase());
+    const again = new Set(cells.filter((c, n) => cells.indexOf(c) !== n));
+    const repeated = new Set(rows.filter((_, n) => again.has(cells[n])).map((r) => r.index));
+    let byLabel = new Map<string, number[]>();
+    for (let moved = true; moved;) {
+      moved = false;
+      byLabel = new Map();
+      for (const r of rows) {
+        const d = plan.decisions.get(r.index)!;
+        if (d.skip !== undefined) continue;
+        const k = `${d.target.key}\u0000${d.shown.toLowerCase()}`;
+        byLabel.set(k, [...(byLabel.get(k) ?? []), r.index]);
+      }
+      for (const i of [...byLabel.values()].flat()) {
+        const d = plan.decisions.get(i) as Extract<FamilyDecision, { target: FamilyTarget }>;
+        if (!d.next) continue;
+        const { id, key, name } = d.target;
+        const shared =
+          (!d.existing && repeated.has(i)) ||
+          byLabel.get(`${key}\u0000${d.shown.toLowerCase()}`)!.length > 1;
+        const excludeIds = d.existing ? [d.existing.id] : [];
+        const q = { tenantId, parentProductId: id, name: d.shown, family: name, excludeIds };
+        // eslint-disable-next-line no-await-in-loop -- only a row that has another name to go to
+        if (shared || (id && (await nameHolder(this.prisma.forTenant(), q)))) {
+          plan.decisions.set(i, d.next);
+          moved = true;
+        }
+      }
     }
     for (const indexes of byLabel.values()) {
       if (indexes.length < 2) continue;
       for (const i of indexes) {
         const d = plan.decisions.get(i) as Extract<FamilyDecision, { target: FamilyTarget }>;
         plan.decisions.set(i, {
-          skip: `Another row gives ${d.target.name} the same variant name (${d.label}). Give each item in a family its own variant name.`,
+          skip: `Another row gives ${d.target.name} the same variant name (${d.label || d.shown}). Give each item in a family its own variant name.`,
         });
       }
     }
@@ -519,8 +553,12 @@ export class ProductFamilyImportService {
       }
     }
     if (!existing && r.nameCell) {
+      // a complete name in a family is no reason: only the family's own check judges it, as when it was stored short
       const byName = await db.findMany({
-        where: { name: { equals: r.nameCell, mode: "insensitive" } },
+        where: {
+          name: { equals: r.nameCell, mode: "insensitive" },
+          OR: [{ parentProductId: null }, { nameIsWhole: false }],
+        },
         take: 1,
       });
       if (byName.length > 0) return { skip: IMPORT_FAMILY_NAME_ONLY_REASON };
@@ -560,6 +598,7 @@ export class ProductFamilyImportService {
 
     const raw = (r.variantCell ?? r.nameCell ?? existing?.name ?? "").trim();
     if (!raw) return { skip: "Name is required" };
+    const isShort = !!existing?.parentProductId && !existing.nameIsWhole;
     let label: string;
     try {
       label = bareVariantLabel(raw, target.name).trim();
@@ -567,13 +606,21 @@ export class ProductFamilyImportService {
         // no cell of its own: the flavor stored beside a complete name, else what the name itself says
         const kept = existing?.nameIsWhole && sameName(raw, existing.name) && existing.variantName;
         label = kept || (label === raw ? (flavorInName(raw) ?? label) : label);
+        // "Acme Cola 12oz" in "Acme Cola" is complete already, and so is "Acme Ice 15K": the rest is the flavor, or none is
+        const start = (v: string) => v.toLowerCase().split(/\s+/)[0];
+        if (label === raw && !isShort && raw.includes(" ") && start(raw) === start(target.name)) {
+          const inFront = raw.toLowerCase().startsWith(`${target.name.toLowerCase()} `);
+          const rest = inFront ? raw.slice(target.name.length).trim() : "";
+          label = /^[\p{L}\p{N}]/u.test(rest) ? rest : "";
+        }
       }
     } catch (e) {
       return { skip: e instanceof HttpException ? e.message : "That variant name can't be used." };
     }
+    const own = label || raw;
     const violation =
       productNameViolation(
-        { name: label, variantName: label },
+        { name: own, variantName: own },
         existing
           ? { name: existing.name, variantName: existing.variantName ?? undefined }
           : undefined,
@@ -585,49 +632,72 @@ export class ProductFamilyImportService {
       );
     if (violation) return { skip: violation };
 
-    // A name cell that can't be stored never cost a row its variant cell; it still doesn't.
-    const usable =
-      !!r.nameCell &&
+    // A name cell that can't be stored, or is just the family's name, never cost a row its variant cell; it still doesn't.
+    const cell =
+      r.nameCell &&
       !productNameViolation({ name: r.nameCell }) &&
-      !isPrefixOnly(r.nameCell, target.name);
-    const isShort = !!existing?.parentProductId && !existing.nameIsWhole;
-    const names = variantNameWrite(existing, target.name, {
-      name: usable && !isShort ? r.nameCell : undefined,
-      variantName: label,
-    });
-    const shown = productDisplayName(
-      { ...names, parentProductId: target.id ?? "new" },
-      target.name,
-    );
-    const flavor = names.variantName ?? label;
+      !isPrefixOnly(r.nameCell, target.name) &&
+      !sameName(r.nameCell, target.name)
+        ? r.nameCell
+        : undefined;
+    const write = (name?: string) => {
+      const names = variantNameWrite(existing, target.name, { name, variantName: label });
+      const inside = !!existing?.parentProductId && existing.parentProductId === target.id;
+      return inside ? names : enterFamily(names, target.name);
+    };
+    // The file's name, else the product's own, else the flavor alone, as before W-3743 (a new row: "Family - flavor").
+    const short = existing
+      ? { name: own, variantName: own, nameIsWhole: false }
+      : variantNameWrite(null, target.name, { variantName: own });
+    const choices = isShort || !existing ? [short] : [write(), short];
+    if (cell && !isShort) {
+      const named = existing || label ? write(cell) : null;
+      choices.unshift(named ?? { name: cell, variantName: null, nameIsWhole: true });
+      const { name, variantName } = choices[0];
+      const is = (equals: string) => ({ equals, mode: "insensitive" as const });
+      const same = { name: is(name), variantName: variantName && is(variantName) };
+      const where = { ...same, parentProductId: target.id, isActive: true, nameIsWhole: true };
+      if (!existing && target.id && (await db.findFirst({ where, select: { id: true } }))) {
+        return {
+          skip: `${name} is already in this family. Add its id, SKU or barcode to change it.`,
+        };
+      }
+    }
 
     let movesFrom: string | null = null;
     if (existing?.parentProductId && existing.parentProductId !== target.id) {
       movesFrom = await parentName(existing.parentProductId);
     }
     const stock = existing && existing.currentStock != null ? Number(existing.currentStock) : null;
-    return {
-      existing,
-      target,
-      label: flavor,
-      names,
-      shown,
-      regroups:
-        !existing ||
-        target.id === null ||
-        existing.parentProductId !== target.id ||
-        existing.name !== names.name ||
-        (names.nameIsWhole && existing.variantName !== flavor),
-      info: {
-        matchedBy,
-        name: target.name,
-        state: target.state,
-        variantName: flavor,
-        displayName: shown,
-        movesFrom,
-        stock,
-      },
+    const decision = (names: VariantName, next?: FamilyDecision): FamilyDecision => {
+      const parentProductId = target.id ?? "new";
+      const shown = productDisplayName({ ...names, parentProductId }, target.name);
+      const flavor = names.variantName ?? "";
+      return {
+        existing,
+        target,
+        label: flavor,
+        names,
+        shown,
+        regroups:
+          !existing ||
+          target.id === null ||
+          existing.parentProductId !== target.id ||
+          existing.name !== names.name ||
+          (names.nameIsWhole && (existing.variantName ?? "") !== flavor),
+        info: {
+          matchedBy,
+          name: target.name,
+          state: target.state,
+          variantName: flavor,
+          displayName: shown,
+          movesFrom,
+          stock,
+        },
+        next,
+      };
     };
+    return choices.reduceRight<FamilyDecision | undefined>((n, c) => decision(c, n), undefined)!;
   }
 
   /** SA-823 section 2 (a)-(d): the family a name resolves to among the tenant's root products. */

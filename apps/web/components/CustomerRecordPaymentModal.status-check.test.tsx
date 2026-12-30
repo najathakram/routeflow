@@ -268,6 +268,22 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
     const imageCalls = () =>
       mockPost.mock.calls.filter((c) => String(c[0]).includes("/image")).map((c) => c[0]);
 
+    it("a saved payment whose photo is too big says so", async () => {
+      mockPost
+        .mockResolvedValueOnce({ data: { payments: [{ id: "p1" }] } })
+        .mockRejectedValueOnce(httpErr(413));
+      const { onClose } = await open();
+      pickPhoto();
+      save();
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Payment saved, image upload failed",
+          description: expect.stringContaining("That's too big. Use a smaller file"),
+        }),
+      );
+    });
+
     it("uploads it against the found payment's id, same call as the 2xx path", async () => {
       mockPost.mockRejectedValueOnce(httpErr(503));
       const { onClose } = await open();
@@ -336,11 +352,15 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
       mockResolve.mockResolvedValue({
         data: { state: "found", paymentGroupId: "g1", payments: [{ id: "p1" }] },
       });
-      mockPost.mockRejectedValue(httpErr(500, { message: "RAW SERVER TEXT" }));
+      mockPost.mockRejectedValue(httpErr(413, { message: "RAW SERVER TEXT" }));
       check();
       await waitFor(() => expect(onClose).toHaveBeenCalled());
       expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Payment saved, image upload failed" }),
+        expect.objectContaining({
+          title: "Payment saved, image upload failed",
+          description:
+            "That's too big. Use a smaller file, or fewer lines. You can attach it later from the payment detail page.",
+        }),
       );
     });
   });
