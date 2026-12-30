@@ -152,7 +152,7 @@
 - `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping, storedSubtotal?)`, `invoiceCategorySummary(items, lineGrouping, storedSubtotal)`
 - `apps/web/lib/invoice-line-unit.ts`: `{invoiceLineQtyText}`, `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`
 - `apps/web/lib/invoice-list-filter.ts`: `OVERDUE_FILTER`, `invoiceListStatusParams(statusFilter)`
-- `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly, linesHere)`, `paidInAdvance(inv)`
+- `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `mayIssueAgain(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly, linesHere)`, `paidInAdvance(inv)`
 - `apps/web/lib/invoice-reminder.ts`: `canSendReminder(inv)`
 - `apps/web/lib/invoice-revision.ts`: `revisedBadgeText(revisedAt?, timeZone?)`, `overpaidText(overpaidBy?)`, `ORDER_REVISIONS_HASH`, `orderRevisionLogHref(orderId?)`
 - `apps/web/lib/invoice-sale-terms.ts`: `{AT_SALE_WINDOW_MS, isPaidAtSale, isPaymentTermsText, termsAndConditionsToShow} from @routeflow/pricing`, `{PaidAtSaleInvoice} from @routeflow/pricing`
@@ -191,7 +191,7 @@
 - `apps/web/lib/order-cancel-copy.ts`: `cancelToastCopy(err)`, `cancelErrorToastProps(err, open)`
 - `apps/web/lib/order-created-echo.ts`: `ECHO_GRACE_MS`, `markOrderCreatedHere(orderNumber)`, `wasCreatedHere(orderNumber, orderId?)`, `SALE_ECHO_CAP_MS`, `beginSaleInFlight()`, `endSaleInFlight(sale, reply?)`, `holdOrderEcho(echo)`
 - `apps/web/lib/order-date-copy.ts`: `type OrderDateNoun`, `interface OrderDateCopy`, `ORDER_DATE_COPY`
-- `apps/web/lib/order-edit-saved-toast.ts`: `INVOICE_NOT_UPDATED_TITLE`, `OTHER_INVOICE_KEPT_TITLE`, `INVOICE_RESTATED_TITLE`, `DRAFT_FOLLOWS_TITLE`, `orderEditSavedToast(title, saved, router, order?)`
+- `apps/web/lib/order-edit-saved-toast.ts`: `INVOICE_NOT_UPDATED_TITLE`, `OTHER_INVOICE_KEPT_TITLE`, `INVOICE_RESTATED_TITLE`, `INVOICE_FOLLOWS_TITLE`, `DRAFT_FOLLOWS_TITLE`, `orderEditSavedToast(title, saved, router, order?)`
 - `apps/web/lib/order-error-text.ts`: `orderErrorText(err)`, `DEMOTE_HAS_RETURN_COPY`, `DEMOTE_WALK_IN_PAID_COPY`, `DEMOTE_ON_ROUTE_RUN_COPY`, `isDemoteRefusal(err)`, `demoteErrorText(err)`, `bulkDeleteResultTitle(deleted, kept)`, `markSentErrorText(err)`, `sendEmailErrorText(err)`
 - `apps/web/lib/order-line-lock.ts`: `DELIVERED_LINE_LOCK_HINT`, `correctableLineNote(qty, unit?)`, `takeOffTitle(item)`, `TAKE_OFF_BODY`, `CORRECTED_SAVED_TITLE`, `isLineDeliveredLocked(orderStatus, line)`, `isLineCorrectable(line)`, `takeOffFields(line)`, `correctedQtyFields(line, qtyChanged)`, `deleteUpdates(lines, ids)`, `deliveredLockedLineIds(orderStatus, lines)`, `lockedLineHint(line, itemName?)`, `savedTitle(order, items, pendingDeletes)`
 - `apps/web/lib/order-line-unit.ts`: `interface PackBase`, `interface UnitLine`, `applyLineUnit(li, option, ctx)`, `customerLineSpecial(lp, keep?)`, `interface LayerFrom`, `interface LayerPricedLine`, `masterLayerFrom(tierPrices, tier)`, `repriceLineFromLayer(li, ctx)`, `unitPickerValueOf(li)`, `ladderProductOf(li)`, `unitLabelPayload(li)`, `sameProductUnit(a, b)`, `mergeSameLine(into, add)`, `lineIsSpecialAt(i)`, `isLayerManualLine(line, layer?)`
