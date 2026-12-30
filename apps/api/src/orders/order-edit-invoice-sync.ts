@@ -2,7 +2,7 @@ import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { InvoiceOutOfStepReason, InvoiceRestated } from "@routeflow/types";
-import { changedLines } from "../invoices/partial-price-follow";
+import { changedLines } from "./line-discounts";
 import { emailedByInvoice } from "../invoices/invoice-send-state";
 import { staleDraftsOf } from "../invoices/split-draft-reconcile";
 import { shortDraftOf, type HeldCounts } from "./merge-idempotency";

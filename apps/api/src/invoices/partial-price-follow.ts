@@ -52,27 +52,6 @@ export interface FollowDeps {
 }
 export type FollowArgs = [string, any?, string[]?, number?, string[]?, boolean?];
 
-/** W-3647: the order's lines this save changed (`before`: as it found them): a bill of any other line keeps its own figures. */
-export async function changedLines(db: any, orderId: string, before: ReadonlyArray<any>) {
-  const figures = (l: any) => [l.unitPrice, l.originalPrice ?? l.unitPrice, l.qty, l.subtotal];
-  const key = (l: any) =>
-    [
-      l.productId ?? l.name,
-      l.priceType,
-      l.boxes,
-      +l.promoFreeUnits,
-      ...figures(l).map(Number),
-    ].join();
-  const less = (a: any, b: any) =>
-    a.lineDiscount == null || b.lineDiscount == null || +a.lineDiscount === +b.lineDiscount;
-  const now: any[] = await db.orderItem.findMany({ where: { orderId } });
-  const same = (l: any) => {
-    const own = before.filter((w) => w.id === l.id); // a full list makes its lines again, under new ids
-    return (own.length ? own : before).some((w) => key(w) === key(l) && less(w, l));
-  };
-  return now.filter((l) => !same(l)).map((l): string => l.id);
-}
-
 /** B1461: the ONE regulated-ledger funnel's own signature (INVOICE_BILLED -> syncInvoiceEntries). */
 type ResyncInvoiceLedger = InvoicesService["resyncInvoiceLedger"];
 /**

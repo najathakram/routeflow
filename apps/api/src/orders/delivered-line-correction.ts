@@ -116,7 +116,7 @@ import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { unbilledDiscount } from "../invoices/order-discount-share";
-import { changedLines } from "../invoices/partial-price-follow";
+import { changedLines } from "./line-discounts";
 import { loadResyncInputs } from "../invoices/resync-plan";
 
 /**

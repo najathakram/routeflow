@@ -26,7 +26,6 @@ import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
 import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
-import { changedLines } from "../invoices/partial-price-follow";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import {
@@ -36,7 +35,13 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
-import { gross, LINE_DISCOUNT_INCLUDE, takenDiscount, type HeldOrderLine } from "./line-discounts";
+import {
+  changedLines,
+  gross,
+  LINE_DISCOUNT_INCLUDE,
+  takenDiscount,
+  type HeldOrderLine,
+} from "./line-discounts";
 import { EditDryRun } from "./edit-dry-run";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
