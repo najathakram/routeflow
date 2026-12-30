@@ -71,7 +71,7 @@ export function RecordPaymentModal({
   const [file, setFile] = React.useState<File | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const owed = balanceDue > 0 ? balanceDue.toFixed(2) : "";
+  const owed = balanceDue > 0 ? roundMoney(balanceDue).toFixed(2) : "";
   const touched = React.useRef(false); // someone typed or chose something in this form
   React.useEffect(() => {
     if (isOpen) {
