@@ -81,20 +81,57 @@ describe("RecordPaymentModal: the balance moves while the form is open (W-3745)"
     expect(screen.getByText("This is more than the $100.00 owed.")).toBeInTheDocument();
   });
 
-  it("an amount nobody touched follows it, and nothing else changes", () => {
-    const { rerender } = renderWithProviders(form(500));
-    const notes = screen.getByPlaceholderText("Additional payment notes…");
-    type(notes, "at the door");
+  it.each([{}, { staysOpen: true }])("a form nobody touched follows it (%j)", (more) => {
+    const { rerender } = renderWithProviders(form(500, more));
     expect(amount().value).toBe("500.00");
     for (const [owed, shown] of [
       [400, "400.00"],
       [0, ""],
       [250, "250.00"],
     ] as const) {
-      rerender(form(owed));
+      rerender(form(owed, more));
       expect(amount().value).toBe(shown);
     }
-    expect(notes).toHaveValue("at the door");
+  });
+
+  const pick = (label: RegExp, value: string) => type(screen.getByLabelText(label), value);
+  it.each<[string, () => void]>([
+    ["the method", () => pick(/Payment method/, "CHECK")],
+    [
+      "a check number",
+      () => {
+        pick(/Payment method/, "CHECK");
+        pick(/Check number/i, "1042");
+      },
+    ],
+    ["notes", () => type(screen.getByPlaceholderText("Additional payment notes…"), "at the door")],
+    [
+      "a date",
+      () => type(document.querySelector<HTMLElement>('input[type="date"]')!, "2026-12-01"),
+    ],
+    [
+      "a photo",
+      () =>
+        fireEvent.change(document.querySelector('input[type="file"]')!, {
+          target: { files: [new File(["x"], "check.png", { type: "image/png" })] },
+        }),
+    ],
+    [
+      "500.00 again",
+      () => {
+        type(amount(), "");
+        type(amount(), "500.00");
+      },
+    ],
+  ])("after %s the 500.00 stays, and the form says it is too much", (_, touch) => {
+    for (const more of [{}, { staysOpen: true }]) {
+      const { rerender, unmount } = renderWithProviders(form(500, more));
+      touch();
+      rerender(form(400, more));
+      expect(amount().value).toBe("500.00");
+      expect(screen.getByText("This is more than the $400.00 owed.")).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it("an amount typed on purpose stays through a second move, also when the first one met it", () => {

@@ -72,10 +72,10 @@ export function RecordPaymentModal({
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const owed = balanceDue > 0 ? balanceDue.toFixed(2) : "";
-  const filled = React.useRef(owed); // the amount this form put in
+  const touched = React.useRef(false); // someone typed or chose something in this form
   React.useEffect(() => {
     if (isOpen) {
-      filled.current = owed;
+      touched.current = false;
       setForm({
         method: "ACH",
         amount: owed,
@@ -90,10 +90,9 @@ export function RecordPaymentModal({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
   }, [isOpen, prefill]);
-  // W-3745: the page can be read again under the open form: only an amount nobody touched follows the balance
+  // W-3745: the page can be read again under the open form: only in a form nobody touched the amount follows the balance
   React.useEffect(() => {
-    if (!isOpen || prefill?.amount || form.amount !== filled.current) return;
-    filled.current = owed;
+    if (!isOpen || prefill?.amount || touched.current) return;
     setForm((f) => ({ ...f, amount: owed }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the balance moves, not on each key
   }, [owed]);
@@ -140,7 +139,13 @@ export function RecordPaymentModal({
         </>
       }
     >
-      <form id="invoice-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form
+        id="invoice-payment-form"
+        onSubmit={handleSubmit}
+        onChange={() => (touched.current = true)}
+        noValidate
+        className="space-y-4"
+      >
         {notice}
         <PaymentStatusCheck status={statusCheck} />
         <PaymentMethodPicker
