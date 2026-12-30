@@ -297,7 +297,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     const { orderId } = await h.prisma.invoice.update({ where: { id }, data: zero });
     await h.prisma.invoiceItem.updateMany({ where: { invoiceId: id }, data: { discount: 100, lineDiscount: 150, subtotal: 0 } });
     await h.prisma.orderItem.updateMany({ where: { orderId: orderId! }, data: { lineDiscount: 150, subtotal: 0 } });
-    await h.prisma.order.update({ where: { id: orderId! }, data: { subtotal: 0, tax: 0, total: 0 } });
+    await h.prisma.order.update({ where: { id: orderId! }, data: { subtotal: 0, tax: 0, total: 0, ...(led ? {} : { status: "DELIVERED" }) } });
     const seen = [];
     for (const qty of [5, 5, 10, 10]) {
       const [line] = ((await t.read(id)) as any).items; // eslint-disable-line no-await-in-loop

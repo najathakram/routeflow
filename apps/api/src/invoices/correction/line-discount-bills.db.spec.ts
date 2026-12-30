@@ -405,18 +405,34 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
     );
 
     it(
-      "the same, the new bill of 5 sent, then the order's price to 11.00: 0.00 + 44.00",
+      "the same, the new bill of 5 sent, then the line at 11.00 with its free unit kept: 0.00 + 44.00",
       async () => {
         const w = await billed({ lines: [FREE] }, [[5], [1]], led);
         await w.voidAt(0);
         await w.bill(5);
         await send(w, 1);
+        await w.p.orderItem.updateMany({ where: w.where, data: { unitPrice: 11, subtotal: 49 } });
+        const { id } = await w.order();
+        await w.run(() => all.h.invoicesService.followPartialPrices(id));
+        expect(await twice(w)).toBe("0.00 + 44.00");
+      },
+      T,
+    );
+
+    it(
+      "the same with 11.00 typed on the order: a typed price ends the free unit, so 11.00 + 49.00",
+      async () => {
+        const w = await billed({ lines: [FREE] }, [[5], [1]], led);
+        await w.voidAt(0);
+        await w.bill(5);
         await w.p.order.updateMany({ where: w.where, data: { status: "CONFIRMED" } });
         const save = w.price.order(11);
+        // where invoice edits move stock such an order is changed on its invoices: refused, as on master
         if (led) await expect(save).rejects.toMatchObject({ status: 409 });
         else await save;
         await w.p.order.updateMany({ where: w.where, data: { status: "DELIVERED" } });
-        expect(await twice(w)).toBe("0.00 + 44.00");
+        expect(await twice(w)).toBe(led ? "0.00 + 44.00" : "11.00 + 49.00");
+        expect(await w.line()).toBe(led ? "44.00" : "60.00");
       },
       T,
     );
@@ -446,7 +462,7 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       return money(lineShare(line, billQty, li.billLeft).subtotal);
     };
     it(
-      "the Split window shows what the bill gets: 76.00 after 3.00 typed on the first, 44.00 after a void",
+      "the Split window shows what the bill gets, after 3.00 typed on the first bill of 6 and after a void",
       async () => {
         const typed = await billed(ONE, [[6]], led);
         await typed.page(0, { discount: 3 });
@@ -457,10 +473,9 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
         left.push(await shown(free, 5));
         await free.bill(5);
         const made = [typed, free].map(async (w) => (await w.amounts()).split(" + ")[1]);
-        expect([left, await Promise.all(made)]).toEqual([
-          ["76.00", "44.00"],
-          ["76.00", "44.00"],
-        ]);
+        // where the invoice leads, a discount typed on a line's only draft moves what isn't billed yet with it: 2.00 left
+        const right = [led ? "78.00" : "76.00", "44.00"];
+        expect([left, await Promise.all(made)]).toEqual([right, right]);
       },
       T,
     );
