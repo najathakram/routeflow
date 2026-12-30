@@ -11,6 +11,7 @@ const NO_DISCOUNT_TO_KEEP: Record<string, string> = {
   "line-discounts.ts": "1: keepLineDiscount itself",
   "orders.service.ts": "8: new lines, and lines without a stored one",
   "product-free-units.ts": "1: its two callers take the discount off after",
+  "same-size-lines.ts": "1: compares two amounts, writes nothing",
 };
 
 it("order lines are rewritten through keepLineDiscount", () => {
