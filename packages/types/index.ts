@@ -253,6 +253,7 @@ export * from "./api/order-tracking-view";
 export * from "./api/error-codes";
 export * from "./api/cost-unit"; // W-2207: UnitRef + the per / expectedFactor / unitConfirmed fields of a cost write
 export * from "./api/invoice-customer-move"; // W-1850: move a draft invoice to another customer
+export * from "./api/moved-prices"; // W-3621: a moved invoice's earlier and own prices
 export * from "./api/audit-events";
 export * from "./api/app-links";
 export * from "./api/ai-allowance";

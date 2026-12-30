@@ -1,0 +1,337 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import type { MovedPrice } from "@routeflow/types";
+import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import EditInvoicePage from "./page";
+
+/** W-3621 T8: after a customer change, this customer's prices by one press, each or all, with Undo. */
+
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "inv-1" }),
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+let mockInvoice: Record<string, unknown>;
+const mockUpdate = jest.fn();
+jest.mock("@/lib/api/invoices", () => ({
+  useInvoice: () => ({
+    data: mockInvoice,
+    isLoading: false,
+    isError: false,
+    refetch: async () => ({ data: mockInvoice, isError: false }),
+  }),
+  useUpdateInvoice: () => ({ mutate: mockUpdate, mutateAsync: jest.fn(), isPending: false }),
+  useVoidInvoice: () => ({ mutate: jest.fn(), isPending: false }),
+  useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}));
+const mockPreview = jest.fn();
+jest.mock("@/lib/api/invoice-issued-edit", () => ({
+  useInvoiceEditPreview: () => ({ mutate: mockPreview, isPending: false }),
+}));
+jest.mock("@/lib/api/product-units", () => ({
+  useUnitsEnabled: () => false,
+  useUnitsFlag: () => ({ enabled: false, isLoading: false, isError: false }),
+  useProductUnits: () => ({ data: undefined, isLoading: false, isError: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({ data: undefined }),
+  useCustomer: () => ({ data: { id: "c2", businessName: "acme-b" }, isLoading: false }),
+  useCustomerPrices: () => ({ data: [], isLoading: false }),
+}));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
+let mockRight = true;
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  usePriceEditAllowed: () => mockRight,
+}));
+let mockLimited = false;
+jest.mock("@/lib/staff-access", () => ({
+  ...jest.requireActual("@/lib/staff-access"),
+  useStaffAccess: () => ({ limited: mockLimited }),
+}));
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: jest.fn(async () => ({ data: {} })), post: jest.fn() },
+}));
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: () => null,
+}));
+jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+jest.mock("@/components/invoices/ChangeCustomerDialog", () => ({
+  ChangeCustomerCard: ({ dirty }: { dirty: boolean }) => (
+    <button disabled={dirty}>Change customer</button>
+  ),
+}));
+
+const line = (name: string, unitPrice: number, over: Record<string, unknown>) => ({
+  id: `li-${name}`,
+  orderItemId: `oi-${name}`,
+  productId: `p-${name}`,
+  description: name,
+  boxes: null,
+  pieces: null,
+  unitsPerBox: null,
+  unitPrice,
+  discount: 0,
+  taxRate: 0,
+  priceType: "STANDARD",
+  product: { id: `p-${name}`, name, unit: "Piece", unitsPerBox: 1 },
+  ...over,
+});
+/** 5 x 20.00, 2 boxes and 6 of 12 at 24.00, 3 Cases at 120.00: 520.00; at acme-b's prices 489.00. */
+const cola = (p = 20, over = {}) => line("Cola", p, { qty: 5, ...over });
+const gum = (p = 24, over = {}) =>
+  line("Gum", p, { qty: 30, boxes: 2, pieces: 6, unitsPerBox: 12, ...over });
+const water = (p = 120, over = {}) =>
+  line("Water", p, { qty: 72, boxes: 3, pieces: 0, unitsPerBox: 24, unitLabel: "Case", ...over });
+const own = (over: Record<string, Partial<MovedPrice>> = {}): MovedPrice[] => [
+  { id: "li-Cola", was: 20, price: 18, ...over.Cola },
+  { id: "li-Gum", was: 24, price: 22.8, ...over.Gum },
+  { id: "li-Water", was: 120, price: 114, ...over.Water },
+];
+/** The draft of an open order: it can be edited with a Case line. */
+const mirrored = {
+  orderId: "o1",
+  order: { status: "PENDING", orderNumber: "1042" },
+  pendingMirror: true,
+  editAction: "EDIT_ORDER",
+  linesEditableBeforeDelivery: true,
+};
+
+let clock = 1_000_000;
+beforeEach(() => {
+  Element.prototype.scrollIntoView = jest.fn();
+  mockUpdate.mockReset();
+  mockPreview.mockReset();
+  mockRight = true;
+  mockLimited = false;
+  jest.spyOn(Date, "now").mockImplementation(() => clock);
+});
+afterEach(() => jest.restoreAllMocks());
+
+async function open(
+  items: unknown[],
+  movedPrices: MovedPrice[] | undefined,
+  over: Record<string, unknown> = mirrored,
+) {
+  mockInvoice = {
+    id: "inv-1",
+    invoiceNumber: "INV-0001",
+    customerId: "c2",
+    customer: { id: "c2", businessName: "acme-b" },
+    status: "DRAFT",
+    issueDate: "2026-12-20T00:00:00.000Z",
+    dueDate: "2027-01-19T00:00:00.000Z",
+    updatedAt: "2026-12-21T10:00:00.000Z",
+    discount: 0,
+    shippingFee: 0,
+    items,
+    movedPrices,
+    payments: [],
+    ...over,
+  };
+  const user = userEvent.setup();
+  const page = renderWithProviders(<EditInvoicePage />);
+  await screen.findAllByLabelText("Unit price");
+  return { user, ...page };
+}
+type User = ReturnType<typeof userEvent.setup>;
+const fields = () => screen.getAllByLabelText("Unit price") as HTMLInputElement[];
+const values = () => fields().map((r) => r.value);
+const cell = (row: number) => fields()[row].parentElement!;
+const button = (name: string | RegExp) => screen.queryByRole("button", { name });
+const press = async (user: User, name: string | RegExp, nth = 0) => {
+  clock += 700;
+  await user.click(screen.getAllByRole("button", { name })[nth]);
+  await act(() => new Promise((r) => setTimeout(r, 0)));
+};
+async function type(user: User, row: number, price: string) {
+  await user.click(fields()[row]);
+  await user.keyboard(price);
+  await user.tab();
+  await act(() => new Promise((r) => setTimeout(r, 0)));
+}
+
+it("all: the total before the press, the colour, the hover text, and Undo all", async () => {
+  const { user } = await open([cola(), gum(), water()], own());
+  expect(values()).toEqual(["20.00", "24.00", "120.00"]); // nothing moves by itself
+  expect(
+    screen.getByText(
+      "3 prices are different for acme-b. If you update them, the total goes from $520.00 to $489.00.",
+    ),
+  ).toBeInTheDocument();
+  expect(cell(0)).not.toHaveAttribute("title");
+
+  await press(user, "Update all 3 prices");
+  expect(values()).toEqual(["18.00", "22.80", "114.00"]);
+  const after = screen.getByText(
+    "3 prices updated. The total was $520.00 and is now $489.00. Not saved yet.",
+  );
+  expect(after).toHaveFocus(); // off the button: a scan that follows presses nothing
+  expect(cell(0)).toHaveAttribute("title", "Changed from $20.00 to $18.00 for acme-b.");
+  expect(cell(0).className).toContain("border-purple-500");
+  expect(screen.getByText("Was $24.00.")).toBeInTheDocument();
+  expect(screen.queryByText(/flavor/)).not.toBeInTheDocument(); // no family question
+
+  await press(user, "Undo all");
+  expect(values()).toEqual(["20.00", "24.00", "120.00"]);
+  expect(cell(0)).not.toHaveAttribute("title");
+  expect(button("Update all 3 prices")).toBeInTheDocument();
+});
+
+it("a second press right after the first is not an Undo", async () => {
+  const { user } = await open([cola(), gum()], own());
+  clock += 700;
+  await user.click(button("Update all 2 prices")!);
+  await user.click(button("Undo all")!);
+  expect(values()).toEqual(["18.00", "22.80"]);
+});
+
+it("each: one line, its own Undo, and the rest still offered", async () => {
+  const { user } = await open([cola(), gum(), water()], own());
+  expect(screen.getByText("acme-b's price is $18.00.")).toBeInTheDocument();
+  await press(user, "Use $18.00");
+  expect(values()).toEqual(["18.00", "24.00", "120.00"]);
+  expect(screen.getByText("Was $20.00.")).toHaveFocus();
+  expect(button("Update all 2 prices")).toBeInTheDocument();
+  // the first Undo is the sentence's, the second the line's
+  await press(user, "Undo", 1);
+  expect(values()).toEqual(["20.00", "24.00", "120.00"]);
+  expect(screen.getByText("acme-b's price is $18.00.")).toHaveFocus();
+});
+
+it("Undo all leaves the form as it was: Change customer opens again", async () => {
+  const { user } = await open([cola(), gum()], own(), {});
+  const change = () => screen.getByRole("button", { name: "Change customer" });
+  expect(change()).toBeEnabled();
+  await press(user, "Update all 2 prices");
+  expect(change()).toBeDisabled();
+  await press(user, "Undo all");
+  expect(change()).toBeEnabled();
+});
+
+it("a price typed by hand keeps its own Undo, and Undo all leaves it alone", async () => {
+  const { user } = await open([cola(), gum(), water()], own(), mirrored);
+  await type(user, 0, "19");
+  expect(cell(0)).toHaveAttribute("title", "Changed from $20.00 to $19.00 for acme-b.");
+  await press(user, "Update all 2 prices");
+  await press(user, "Undo all");
+  expect(values()).toEqual(["19.00", "24.00", "120.00"]);
+  await press(user, "Undo");
+  expect(values()).toEqual(["20.00", "24.00", "120.00"]);
+});
+
+it("one save sends the new prices; the next day Undo all puts the earlier ones and the reason back", async () => {
+  const first = await open([cola(), gum()], own(), {});
+  await press(first.user, "Update all 2 prices");
+  await first.user.click(screen.getByRole("button", { name: "Save changes" }));
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
+  expect(mockUpdate.mock.calls[0][0].items.map((i: any) => i.unitPrice)).toEqual([18, 22.8]);
+  first.unmount();
+
+  const { user } = await open(
+    [cola(18), gum(22.8, { priceType: "MANUAL", overrideReason: "old box" })],
+    own({ Gum: { reason: "old box" } }),
+    {},
+  );
+  expect(screen.getByText("2 prices were updated for acme-b.")).toBeInTheDocument();
+  expect(cell(0)).toHaveAttribute("title", "Changed from $20.00 to $18.00 for acme-b.");
+  await press(user, "Undo all");
+  expect(values()).toEqual(["20.00", "24.00"]);
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  const sent = mockUpdate.mock.calls[1][0].items;
+  expect(sent.map((i: any) => i.unitPrice)).toEqual([20, 24]);
+  expect(sent[0]).not.toHaveProperty("overrideReason");
+  expect(sent[1].overrideReason).toBe("old box");
+});
+
+it("the next day a price typed by hand and saved is not part of Undo all", async () => {
+  const { user } = await open(
+    [cola(19, { priceType: "MANUAL" }), gum(22.8)],
+    own({ Gum: { price: 21 } }), // today's price moved on; the saved one is still the customer's
+    {},
+  );
+  expect(screen.getByText("1 price was updated for acme-b.")).toBeInTheDocument();
+  await press(user, "Undo");
+  expect(values()).toEqual(["19.00", "24.00"]);
+});
+
+it("back at a former customer: the price it had there", async () => {
+  const { user } = await open([cola(18)], [{ id: "li-Cola", was: 18, price: 20, back: true }]);
+  expect(
+    screen.getByText("It was $20.00 when this invoice was last with acme-b."),
+  ).toBeInTheDocument();
+  expect(button("Update the price")).toBeInTheDocument();
+  await press(user, "Put back $20.00");
+  expect(values()).toEqual(["20.00"]);
+});
+
+it("no record of the move: Undo until Save, and the page says so", async () => {
+  const { user } = await open([cola()], [{ id: "li-Cola", price: 18 }]);
+  await press(user, "Update the price");
+  expect(
+    screen.getByText(
+      "1 price updated. The total was $100.00 and is now $90.00. Not saved yet. Save keeps the new prices. The earlier ones aren't kept.",
+    ),
+  ).toBeInTheDocument();
+  await press(user, "Undo");
+  expect(values()).toEqual(["20.00"]);
+});
+
+it("left out: named once, no button; a line whose price is already right is not named", async () => {
+  const { user } = await open(
+    [cola(), gum(), water()],
+    own({ Cola: { left: true }, Gum: { left: true, price: undefined }, Water: { price: 120 } }),
+  );
+  expect(
+    screen.getByText("Not changed: Cola, Gum. Type their price if it should change."),
+  ).toBeInTheDocument();
+  expect(button(/^(Use|Update|Undo)/)).not.toBeInTheDocument();
+  await type(user, 0, "18");
+  expect(cell(0)).toHaveAttribute("title", "Changed from $20.00 to $18.00 for acme-b.");
+  expect(button(/^Undo/)).not.toBeInTheDocument();
+});
+
+it("Undo with nothing to offer after it keeps the cursor on a sentence", async () => {
+  const { user } = await open([cola()], [{ id: "li-Cola", was: 20, price: 20 }]);
+  await type(user, 0, "19");
+  await press(user, "Undo");
+  expect(screen.getByText("The earlier price is back.")).toHaveFocus();
+});
+
+it("200 lines: one press, one save", async () => {
+  const many = Array.from({ length: 200 }, (_, i) => cola(20, { id: `li-${i}` }));
+  const { user } = await open(
+    many,
+    many.map((l) => ({ id: l.id, was: 20, price: 18 })),
+  );
+  await press(user, "Update all 200 prices");
+  expect(new Set(values())).toEqual(new Set(["18.00"]));
+}, 60_000);
+
+it.each([
+  ["an invoice that never moved", undefined, () => undefined],
+  ["no price right", own(), () => (mockRight = false)],
+  ["a limited person", own(), () => (mockLimited = true)],
+])("%s: nothing new on the page", async (_name, movedPrices, given) => {
+  given();
+  await open([cola(18), gum()], movedPrices, {});
+  expect(screen.queryByText(/acme-b/)).not.toBeInTheDocument();
+  expect(button(/^(Use|Update|Undo)/)).not.toBeInTheDocument();
+  expect(cell(0)).not.toHaveAttribute("title");
+  expect(cell(0).className).not.toContain("purple");
+});
+
+it("keyboard: Enter on the button updates, and the next Enter presses nothing", async () => {
+  const { user } = await open([cola(), gum()], own());
+  clock += 700;
+  button("Update all 2 prices")!.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(values()).toEqual(["18.00", "22.80"]));
+  clock += 700;
+  await user.keyboard("{Enter}");
+  expect(values()).toEqual(["18.00", "22.80"]);
+  expect(within(document.body).getByText(/^2 prices updated\./)).toHaveFocus();
+});

@@ -7,6 +7,7 @@ import type {
   InvoiceSettingsDto,
   InvoiceStatus,
   LineComponentView,
+  MovedPrice,
   OverrideStampView,
   PaymentListReceipt,
   PaymentVoidClientReason,
@@ -253,6 +254,8 @@ export interface Invoice extends Pick<
   toCollect?: ToCollectState;
   /** W-1949: list reads, staff only: the customer this invoice was last moved in from (shared type); absent/null = none. */
   movedFrom?: InvoiceMovedFrom | null;
+  /** W-3621: detail read, staff only: the lines of an invoice that changed customer, with both prices. */
+  movedPrices?: MovedPrice[];
   /** P-4: derived by the API; absent = never revised (no badge). */
   revisedAt?: string | null;
   /** P-4: > 0 only when overpaid; absent = nothing shown. */
