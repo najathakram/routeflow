@@ -62,6 +62,7 @@ import { ProductCombobox, type ProductOption } from "./_components/ProductCombob
 import { BillScanBox } from "./_components/BillScanBox";
 import { withScanned } from "./_components/bill-scan";
 import { useBillScans } from "./_components/use-bill-scans";
+import { useLineScans } from "./_components/use-line-scans";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
@@ -92,6 +93,7 @@ import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts, useLineProducts } from "@/lib/api/products";
 import { sellableFlat } from "@/lib/product-search-groups";
+import { displayProductName } from "@/lib/product-display";
 import { isTouchFirst } from "@/lib/touch-first";
 import {
   useExpenses,
@@ -210,6 +212,20 @@ function CreateBillModal({
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
   const scans = useBillScans(false);
+  const lines = useLineScans<LineItemRow>(scans, lineItems, setLineItems, {
+    add(rows, product, inLine) {
+      // Replace a single empty item if present
+      const [one, more] = rows;
+      const blank = one && !more && !one.productId && !one.description;
+      const typed = inLine && blank && (one.unitCost || one.qty !== "1");
+      return withScanned<LineItemRow>(blank && !typed ? [] : rows, product, (fresh) => fresh);
+    },
+    fill: (row, product) =>
+      patchLine(row, {
+        ...pickLineUpdate(product, row),
+        description: displayProductName(product),
+      }),
+  });
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
@@ -399,7 +415,7 @@ function CreateBillModal({
         onSuccess: (bill) => {
           kept.clear(bill);
           billSaved(supplierId, purchaseOrderId, items, bill);
-          scans.sayLeftOut();
+          scans.sayLeftOut(items);
           onClose();
         },
         onError: (err: unknown) => {
@@ -578,17 +594,7 @@ function CreateBillModal({
               <p className="mt-1.5 text-navy/70">{poRefusal.advice}</p>
             </div>
           )}
-          <BillScanBox
-            key={scans.formNo}
-            scans={scans}
-            onAdd={(product) =>
-              setLineItems((prev) => {
-                // Replace a single empty item if present
-                const blank = prev.length === 1 && !prev[0].productId && !prev[0].description;
-                return withScanned<LineItemRow>(blank ? [] : prev, product, (fresh) => fresh);
-              })
-            }
-          />
+          <BillScanBox key={scans.formNo} scans={scans} onAdd={lines.count} />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label
@@ -731,10 +737,11 @@ function CreateBillModal({
               </button>
             </div>
             {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
-            <div className="space-y-3">
+            <div className="space-y-3" {...lines.props}>
               {lineItems.map((row, i) => (
                 <div
                   key={i}
+                  data-line={i}
                   className="rounded-lg border border-surface-border bg-surface-raised p-3 space-y-2"
                 >
                   <div>
@@ -747,6 +754,8 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
+                      camera={() => lines.camera(i)}
+                      taken={lines.taken(row)}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);

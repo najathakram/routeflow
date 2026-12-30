@@ -54,6 +54,7 @@ import {
 import { BillScanBox } from "../_components/BillScanBox";
 import { withScanned } from "../_components/bill-scan";
 import { useBillScans } from "../_components/use-bill-scans";
+import { useLineScans } from "../_components/use-line-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
@@ -690,14 +691,25 @@ const costMissing = (row: EditLineItemRow) =>
   parseFloat(row.qty) > 0 &&
   (row.unitCost === "" || Number.isNaN(parseFloat(row.unitCost)));
 
+/** The line with a picked product on it. */
+const pickedRow = (row: EditLineItemRow, product: Parameters<typeof linePrefillFor>[0]) =>
+  patchRow(row, { ...linePrefillFor(product, row), filled: !row.touched });
+const patchRow = (row: EditLineItemRow, patch: Partial<EditLineItemRow>): EditLineItemRow => ({
+  ...row,
+  ...tappedPackLeaves(row, patch, ""),
+  ...patch,
+});
+
 function EditLineItems({
   items,
+  lines,
   onChange,
   supplierName,
   costRequired,
   orderId,
 }: {
   items: EditLineItemRow[];
+  lines: ReturnType<typeof useLineScans<EditLineItemRow>>;
   /** The state setter itself: a change is made on the newest lines, a scan may have just added one. */
   onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
@@ -714,21 +726,18 @@ function EditLineItems({
   const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
-    onChange((prev) =>
-      prev.map((row, idx) =>
-        idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
-      ),
-    );
+    onChange((prev) => prev.map((row, idx) => (idx === i ? patchRow(row, patch) : row)));
   };
 
   const remove = (i: number) => onChange((prev) => prev.filter((_, idx) => idx !== i));
   const add = () => onChange((prev) => [...prev, emptyRow()]);
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" {...lines.props}>
       {items.map((row, i) => (
         <div
           key={i}
+          data-line={i}
           className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[1fr_72px_72px_100px_32px]"
         >
           <div>
@@ -736,6 +745,7 @@ function EditLineItems({
               async
               value={row.productId}
               selectedLabel={row.description}
+              taken={lines.taken(row)}
               placeholder="Search products… (or leave as custom item)"
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
@@ -954,6 +964,14 @@ export default function VendorBillDetailPage() {
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
   const scans = useBillScans(true); // W-3341: Save waits for the scans that are still being looked up
+  const add = (rows: EditLineItemRow[], product: Parameters<typeof withScanned>[1]) =>
+    withScanned(rows, product, ({ packSize, ...fresh }) => ({
+      ...fresh,
+      packSize: packSize ? String(packSize) : "",
+      filled: true,
+    }));
+  const put = { add, fill: pickedRow };
+  const lines = useLineScans(scans, editItems, setEditItems, put, updateBill.isPending);
   const { restart } = scans;
   const setEditing = React.useCallback(
     (on: boolean) => {
@@ -1296,6 +1314,7 @@ export default function VendorBillDetailPage() {
       },
       {
         onSuccess: () => {
+          scans.sayLeftOut(items);
           setEditing(false);
           toast({ title: "Bill updated", variant: "success" });
         },
@@ -1725,23 +1744,12 @@ export default function VendorBillDetailPage() {
                   Line items
                 </p>
                 <div className="mb-3 space-y-2">
-                  <BillScanBox
-                    scans={scans}
-                    onAdd={(product) =>
-                      setEditItems((prev) =>
-                        withScanned(prev, product, ({ packSize, ...fresh }) => ({
-                          ...fresh,
-                          packSize: packSize ? String(packSize) : "",
-                          filled: true,
-                        })),
-                      )
-                    }
-                    busy={updateBill.isPending}
-                  />
+                  <BillScanBox scans={scans} onAdd={lines.count} busy={updateBill.isPending} />
                 </div>
                 <EditLineItems
                   orderId={bill.purchaseOrder?.id}
                   items={editItems}
+                  lines={lines}
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}
                   costRequired={costRequired}

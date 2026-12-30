@@ -197,13 +197,16 @@ describe("a line's own field is as before", () => {
     expect(shown()).toEqual(["Freight in | 1 |  | "]);
   });
 
-  it("a code scanned in it takes the line; Create does not wait for it", async () => {
+  it("a code scanned in it takes the line; the next one counts, and Create waits for it (W-3584)", async () => {
     await open();
     scan(fields()[0], "BAG-01");
     await answer();
     expect(shown()).toEqual(["Acme Bag | 1 |  | 2.5000"]);
     scan(fields()[0], "COLA-CASE");
     create();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+    await answer();
+    expect(sent()).toEqual(["bag 1 x 2.5", "cola 1 x 41.25 pack 5"]);
     expect(mockCreateBill).toHaveBeenCalledTimes(1);
   });
 });
