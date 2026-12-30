@@ -6,6 +6,7 @@ import type { AuditEntityType, AuditHistoryEntry, AuditSnapshot } from "@routefl
 import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
 import { Button, Card, badgeStatusLabel } from "@routeflow/ui/web";
 import { useAuditHistory } from "@/lib/api/audit";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
@@ -124,7 +125,7 @@ function dateLines({ before, after }: AuditHistoryEntry): string[] {
     });
 }
 
-function valueLines(entry: AuditHistoryEntry): string[] {
+function valueLines(entry: AuditHistoryEntry, hideMoney = false): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
   // before the legacy check: the price table's rows are older-shaped rows with added values
@@ -141,7 +142,7 @@ function valueLines(entry: AuditHistoryEntry): string[] {
     // W-3600: SENT is the stored word for issued; only the email's own line (factLines) says "Sent"
     /^invoice\./.test(entry.action) && v === "SENT" ? "Issued" : valueText(v, f.key, f.money);
   return about.concat(
-    VALUE_FIELDS.filter((f) => f.key in before || f.key in after).map(
+    VALUE_FIELDS.filter((f) => !(hideMoney && f.money) && (f.key in before || f.key in after)).map(
       (f) => `${f.label}: ${text(before[f.key], f)} → ${text(after[f.key], f)}`,
     ),
   );
@@ -217,8 +218,18 @@ function Subjects({ entry }: { entry: AuditHistoryEntry }) {
   );
 }
 
-/** `own`: shown on the record's own page, which already names the customer. */
-export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
+/**
+ * `own`: shown on the record's own page, which already names the customer. `hideMoney` (W-3689): leave the amounts out.
+ */
+export function HistoryRow({
+  entry,
+  own,
+  hideMoney,
+}: {
+  entry: AuditHistoryEntry;
+  own?: boolean;
+  hideMoney?: boolean;
+}) {
   return (
     <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm [overflow-wrap:anywhere] last:border-b-0">
       <p className="font-medium text-navy" data-testid="audit-history-label">
@@ -244,7 +255,7 @@ export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boo
       {entry.action === "customer.price-tier-changed" && (
         <TierChangeLines entry={entry} own={own} />
       )}
-      {valueLines(entry).map((line) => (
+      {valueLines(entry, hideMoney).map((line) => (
         <p key={line} className="money text-xs text-navy/70">
           {line}
         </p>
@@ -260,6 +271,8 @@ export function AuditHistoryPanel(props: {
   pageSize?: number;
 }) {
   const q = useAuditHistory(props.entityType, props.entityId, props.pageSize);
+  // A supplier bill's amounts are what the business paid: they follow the page's eye
+  const hideMoney = !useCostDisplay().shown && props.entityType === "VendorBill";
   if (q.isError && isForbidden(q.error)) return null;
 
   let body: React.ReactNode;
@@ -291,7 +304,7 @@ export function AuditHistoryPanel(props: {
         <>
           <ul>
             {entries.map((e) => (
-              <HistoryRow key={e.id} entry={e} own />
+              <HistoryRow key={e.id} entry={e} own hideMoney={hideMoney} />
             ))}
           </ul>
           {q.hasNextPage && (

@@ -164,6 +164,18 @@ describe("Credit memo page, refund history (SA-1552 PR5)", () => {
     );
   });
 
+  it("W-3658: the header carries Email credit memo, Print and PDF, a void memo no Email", async () => {
+    const view = renderWithProviders(<CreditNoteDetailPage />);
+    for (const name of ["Email credit memo", "Print", "PDF"]) {
+      expect(await screen.findByRole("button", { name })).toBeInTheDocument();
+    }
+    view.unmount();
+    mockCn = { ...baseCn, status: "VOID" };
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByRole("button", { name: "Print" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Email credit memo" })).toBeNull();
+  });
+
   it("partly applied and partly refunded says both; fully refunded has its own badge word", async () => {
     mockCn = {
       ...baseCn,

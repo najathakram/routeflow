@@ -75,7 +75,8 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus();
  */
 export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
   const [open, setOpen] = React.useState(false);
-  const mayVoid = !useDeniedGroups().includes("FINANCE");
+  const { limited } = useStaffAccess();
+  const mayVoid = !useDeniedGroups().includes("FINANCE") && !limited;
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
   const { toast } = useToast();
   const router = useRouter();
@@ -91,10 +92,13 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
       className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
     >
       <p>
-        {only} on this invoice.{" "}
-        {invoice.voidCancelsSale
-          ? "To cancel the sale, void this invoice: the goods go back in stock."
-          : `Void this invoice, then take ${them} off on the order.`}
+        {limited
+          ? STAFF_ACCESS_COPY.lastLine
+          : `${only} on this invoice. ${
+              invoice.voidCancelsSale
+                ? "To cancel the sale, void this invoice: the goods go back in stock."
+                : `Void this invoice, then take ${them} off on the order.`
+            }`}
       </p>
       {mayVoid && (
         <WriteButton size="sm" variant="secondary" onClick={() => setOpen(true)}>

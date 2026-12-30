@@ -324,15 +324,14 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     plannedSurface,
     adminOnly: true,
   })),
-  // W-2207: the cost display choice; the Settings > Costing card comes with the web PR (4b).
+  // W-3689: how pages with cost figures start (Settings > Costing > Costs on screen).
   {
     key: "pricing.costDisplay",
     home: "policy",
     editableBy: "tenant",
     kind: "behaviour",
-    status: "pending screen",
-    plannedSurface: "W-2207 4b: Settings > Costing (/settings?tab=costing)",
-    adminOnly: true,
+    status: "live",
+    screen: "/settings?tab=costing",
   },
   // The out-of-stock card also holds the backorder-visibility switch; the packing slip card holds its scope.
   ...(

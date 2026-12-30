@@ -19,6 +19,7 @@ import { useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { costWarning, dropEarlyClick, useCostSave } from "@/lib/use-cost-save";
 import { UnitCostInput } from "./UnitCostInput";
+import { Cost, useCostDisplay } from "./cost/CostDisplay";
 
 /**
  * Minimal shape `SetCostModal` needs to render and submit. Satisfied
@@ -47,13 +48,15 @@ export interface CostBasisTarget {
 export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose: () => void }) {
   const setCostBasis = useSetCostBasis();
   const { toast } = useToast();
+  const { shown: costShown } = useCostDisplay();
   const boxed = Number(item.unitsPerBox ?? 0) > 1;
   const unitsEnabled = useUnitsEnabled();
   const ladder = useProductUnits(item.id, unitsEnabled);
   const sizes = costSizes(item, (unitsEnabled && ladder.data) || [], item.averageCost);
   // The stored cost in one size: a box to the cent (10.00, not 9.9996), a piece as stored. Untouched, it saves as stored.
   const storedIn = (per: string): CostEntry => {
-    if (item.averageCost == null) return { figure: "", per };
+    // Costs hidden: the field opens empty, so the stored cost is never put in front of a customer
+    if (item.averageCost == null || !costShown) return { figure: "", per };
     const size = sizeOf({ figure: "", per }, sizes);
     return {
       figure: size.factor > 1 ? (size.cost ?? 0).toFixed(2) : String(item.averageCost),
@@ -238,11 +241,15 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
           )}
           <p className="mt-1 text-xs text-navy/70">
             Current:{" "}
-            {item.averageCost != null
-              ? boxed
-                ? `${formatMoney(costPerSellingUnit(item.averageCost, item.unitsPerBox))} per box`
-                : `$${Number(item.averageCost).toFixed(4)}`
-              : "none"}{" "}
+            {item.averageCost != null ? (
+              <Cost>
+                {boxed
+                  ? `${formatMoney(costPerSellingUnit(item.averageCost, item.unitsPerBox))} per box`
+                  : `$${Number(item.averageCost).toFixed(4)}`}
+              </Cost>
+            ) : (
+              "none"
+            )}{" "}
             · Stock: {unitsLabel(item.currentStock, item.unitsPerBox, item.unit)}
           </p>
         </div>

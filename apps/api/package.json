@@ -203,7 +203,8 @@
       "^./statement-pdf-template$": "<rootDir>/../test/__mocks__/statement-pdf-template.js",
       "^../customers/account-statement-pdf-template$": "<rootDir>/../test/__mocks__/account-statement-pdf-template.js",
       "^./purchase-order-pdf-template$": "<rootDir>/../test/__mocks__/purchase-order-pdf-template.js",
-      "^./estimate-pdf-template$": "<rootDir>/../test/__mocks__/estimate-pdf-template.js"
+      "^./estimate-pdf-template$": "<rootDir>/../test/__mocks__/estimate-pdf-template.js",
+      "^./credit-memo-pdf-template$": "<rootDir>/../test/__mocks__/credit-memo-pdf-template.js"
     },
     "collectCoverageFrom": [
       "**/*.(t|j)s"
