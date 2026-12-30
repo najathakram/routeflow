@@ -206,6 +206,11 @@ export class UpdateOrderItemsDto extends RestrictionAckDto {
   @IsBoolean()
   ackSentRevert?: boolean;
 
+  /** W-3747, staff only: answer with the credit `inlineReturn` would get from this save (200), then roll everything back. */
+  @IsOptional()
+  @IsBoolean()
+  previewReturn?: boolean;
+
   /**
    * B1659 C1b (amendments 3 and 4), STAFF only: bring the order's DRAFT invoice in step with this edit in the SAME
    * transaction (the confirm), or price the choices without saving (`dryRun: true`, answered 200 and rolled back).

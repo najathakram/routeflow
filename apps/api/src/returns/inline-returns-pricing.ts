@@ -36,6 +36,8 @@ export interface CandidateInvoiceLine {
   sourceOrderId: string;
   sourceInvoiceItemId: string;
   sourceOrderItemId: string | null;
+  invoiceId?: string; // W-3747
+  given?: number; // W-3747: money already given back on this line, its taxes included, by any memo or return
   productId: string;
   /** InvoiceItem.qty — the line's own axis (pieces for a box-split line, selling units
    * otherwise). Used ONLY as the proration axis inside `priceMatchedChunk` — never for

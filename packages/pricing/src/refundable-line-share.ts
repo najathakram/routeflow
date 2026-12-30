@@ -346,3 +346,26 @@ export function lastPaidCapSubtotal(input: {
   const whole = pool(poolPieces);
   return whole.refusal ? null : roundMoney((whole.net * pieces) / poolPieces);
 }
+
+/** W-3747: brings the parts of a refund down to `total` of its net, or of its gross, each in proportion and to the cent. */
+export function holdCredit(
+  parts: Array<{ subtotal: number; taxAmount: number; categoryTax: number }>,
+  total: number,
+  of: "net" | "gross",
+): void {
+  const keys = ["subtotal", "taxAmount", "categoryTax"] as const;
+  const cents = (n: number) => Math.round(n * 100);
+  const sum = (ks: readonly (typeof keys)[number][]) =>
+    parts.reduce((t, p) => t + ks.reduce((u, k) => u + cents(p[k]), 0), 0) / 100;
+  const spread = (ks: readonly (typeof keys)[number][], to: number) => {
+    const got = allocateCentsLargestRemainder(
+      roundMoney(to),
+      parts.flatMap((p) => ks.map((k) => cents(p[k]))),
+    );
+    parts.forEach((p, i) => ks.forEach((k, j) => (p[k] = got[i * ks.length + j])));
+  };
+  const left = Math.max(0, total);
+  if (of === "gross") return spread(keys, left);
+  const rate = left / (sum(["subtotal"]) || 1);
+  for (const k of keys) spread([k], k === "subtotal" ? left : sum([k]) * rate);
+}

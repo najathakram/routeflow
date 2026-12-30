@@ -27,7 +27,9 @@ describe("order edit sends expectedRevisionNumber (row 372)", () => {
       sites.push(page.slice(open, end + 1));
     }
     expect(sites.length).toBeGreaterThanOrEqual(2); // a silent no-match cannot pass
-    for (const body of sites) expect(body).toContain("expectedRevisionNumber: stale.expected()");
+    // W-3747: both spread the one body, which carries it
+    for (const body of sites) expect(body).toContain("...body,");
+    expect(page.match(/const \{ body, [^}]*\} = pendingEdit\(\);/g)).toHaveLength(sites.length);
   });
   it("every save diffs against the lines captured at edit-open, never the live refetch (MF3)", () => {
     const calls = page.match(/buildItemUpdates\(\s*editItems,[^)]*\)/g) ?? [];
@@ -35,15 +37,15 @@ describe("order edit sends expectedRevisionNumber (row 372)", () => {
     for (const c of calls) expect(c).toContain("stale.baseLines()");
     // W-3175: a removal is judged on the same lines
     expect(page).toContain("deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes)");
-    // Save and Publish both build with the one call
-    expect(page.match(/const updates = lineUpdates\(/g)).toHaveLength(2);
+    // Save, Publish and the return's credit all send what the one call builds
+    expect(page.match(/lineUpdates\(priceEditAllowed\)/g)).toHaveLength(1);
   });
   it("Reload re-bases the edit through the shared rebase helpers (MF3)", () => {
     expect(page).toContain("rebaseOnReload(");
   });
-  it("feeChanged is judged against the fee the editor loaded at BOTH save sites, never the live refetch (MF3)", () => {
+  it("feeChanged is judged against the fee the editor loaded once for BOTH save sites, never the live refetch (MF3)", () => {
     const sites = page.match(/const feeChanged =[^;]*;/g) ?? [];
-    expect(sites.length).toBeGreaterThanOrEqual(2);
+    expect(sites).toHaveLength(1);
     for (const s of sites) expect(s).toContain("stale.feeChanged(");
   });
   it("a stale 409 is captured by the notice and owns the toast", () => {
@@ -52,8 +54,7 @@ describe("order edit sends expectedRevisionNumber (row 372)", () => {
     expect(page).toContain("{stale.node}");
   });
   it("the mutation puts the field on the PATCH body", () => {
-    expect(api).toMatch(
-      /\.patch<Order>\(`\/orders\/\$\{id\}\/items`, \{[^}]*expectedRevisionNumber/,
-    );
+    expect(api).toMatch(/\.patch<T>\(`\/orders\/\$\{id\}\/items`, \{ items: lines, \.\.\.rest \}/);
+    expect(api).toContain("mutationFn: (save) => patchOrderItems(save),");
   });
 });
