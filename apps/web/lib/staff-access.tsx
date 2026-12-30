@@ -39,7 +39,6 @@ export const STAFF_ACCESS_COPY = {
     label: "Can change any invoice",
     detail:
       "Lines, prices, amounts, dates and notes. Sees what was paid on that invoice. Every change is in its history. Costs stay hidden.",
-    onOrders: "Invoices that follow an order are changed on the order.",
   },
   followsOrder: "This invoice follows its order. Ask your admin.",
   memoByAdmin: "Ask your admin to add a credit memo.",

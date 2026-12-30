@@ -348,6 +348,27 @@ describe("records: a page of facts", () => {
       expect(closedReads()).toEqual([]);
     },
   );
+  it.each([true, false])(
+    "the draft of an order not delivered yet (W-3734): its lines open: %s",
+    async (open) => {
+      mockAnswers[`/invoices/${ID}`] = { ...invoice, ...sale, order: { ...sale.order, status: "PENDING" }, status: "DRAFT", editableByMe: true, editAction: "EDIT_ORDER", linesEditableBeforeDelivery: open }; // prettier-ignore
+      switchOn();
+      mockPath = `/invoices/${ID}/edit`;
+      show(
+        <StaffAccessPages limited>
+          <EditInvoicePage />
+        </StaffAccessPages>,
+        I_PRICES,
+      );
+      if (open) await waitFor(() => expect(price()).toBeEnabled());
+      else expect(await screen.findByText(STAFF_ACCESS_COPY.followsOrder)).toBeInTheDocument();
+      expect(!!screen.queryByText(STAFF_ACCESS_COPY.followsOrder)).toBe(!open);
+      if (!open) return;
+      fireEvent.click(screen.getAllByRole("button", { name: "Remove line" })[0]); // the only product
+      expect(await screen.findByText(STAFF_ACCESS_COPY.lastLine)).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/void/i); // closed to them, as the order is
+    },
+  );
   it("the edit address of an invoice that follows its order: says so, and no way to the order (W-3599)", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, ...issued, ...sale, editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED", orderId: "o1" } }; // prettier-ignore
     switchOn();
