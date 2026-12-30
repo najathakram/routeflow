@@ -58,6 +58,11 @@ jest.mock("@/lib/use-duplicate-invoice-action", () => ({
   useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
 }));
 
+jest.mock("@/lib/api/invoice-cc", () => ({
+  ...jest.requireActual("@/lib/api/invoice-cc"),
+  useInvoiceCc: () => ({ data: { recipients: [], automaticSends: false }, isLoading: false }),
+}));
+
 const draftMirror = () => ({
   id: "inv-1",
   invoiceNumber: "INV-0015",
@@ -147,6 +152,26 @@ describe("invoice page: the pending-mirror wording follows the order, then the c
     expect(send).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Issue invoice" })).toBeNull(); // W-3600: nor issued early
     expect(send).toHaveAccessibleDescription("Sends after delivery");
+  });
+});
+
+/** W-3620: an invoice that was already out, back in draft after "Change customer", with its order still not delivered. */
+describe("invoice page: issued before, its order not delivered", () => {
+  it.each([
+    [false, []],
+    [true, ["Mark delivered"]],
+  ])("issue and email are open again (a saved sale: %s)", (issueSaleOffered, also) => {
+    mockInvoice = {
+      ...draftMirror(),
+      sendLocked: null,
+      customer: { ...draftMirror().customer, email: "ap@acme.test" },
+      deliverLater: issueSaleOffered,
+      issueSaleOffered,
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    for (const name of ["Issue invoice", "Issue and email", ...also])
+      expect(screen.getByRole("button", { name })).toBeEnabled();
+    expect(document.body.textContent).not.toMatch(/sends after|sends once/i);
   });
 });
 

@@ -120,9 +120,9 @@ describe("a refusal never names a step the server refuses", () => {
   });
 
   it("ORDER_STATUS carries the order's own status, so a client can tell an open order from a cancelled one", () => {
-    const order = { status: "CONFIRMED", otherLiveInvoices: 0 };
+    const order = { status: "PARTIALLY_DELIVERED", otherLiveInvoices: 0 };
     const b = body("ORDER_LINKED" as never, "VOID", facts({ order: order as never }));
-    expect(b).toMatchObject({ detail: "ORDER_STATUS", orderStatus: "CONFIRMED" });
+    expect(b).toMatchObject({ detail: "ORDER_STATUS", orderStatus: "PARTIALLY_DELIVERED" });
   });
 
   it("a PAID invoice with cash names Reopen invoice first (Void payment is hidden on PAID); PARTIAL keeps Void payment", () => {
