@@ -12,7 +12,8 @@ import { computeInvoiceTotals, saleTotals } from "@routeflow/pricing";
 import { heldAfterSale } from "@routeflow/types/sale-attempt";
 import type { JwtPayload } from "../jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
-import { recorderOf } from "../../invoices/payment-row-writer";
+import { CreditNotesService } from "../../credit-notes/credit-notes.service";
+import { recorderOf, SYSTEM_RECORDER } from "../../invoices/payment-row-writer";
 import {
   buildInvoiceLedHarness,
   deleteTestTenants,
@@ -684,5 +685,57 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
       return { id, codes: [await code(t.edit(id, undo, who))] };
     });
     expect([got.codes, got.invoice[1], got.stock, got.lines[0]!.at(-1)]).toEqual([["saved"], 80, 95, null]);
+  }, 180_000); // prettier-ignore
+
+  it.each([
+    ["the second invoice, sent", ["SENT"]],
+    ["the third invoice, sent", ["PAID", "SENT"]],
+  ] as const)("R13 one order on several invoices, the first at 24.00: the picked memo pays %s, and the save says credit moved", async (_n, others) => {
+    const none: any = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : jest.fn()) });
+    const { orders } = h as any;
+    const plain = orders.creditNotes;
+    orders.creditNotes = new CreditNotesService(h.prisma as never, none, none, { syncInvoiceCommissionSafe: async () => undefined } as never, none);
+    try {
+      const got = await asTwins(INVOICES_ONLY, async (t, who) => {
+        const own = { tenantId: t.tenantId, customerId: t.customer.id };
+        const more = await Promise.all(others.map((_s, i) =>
+          h.prisma.product.create({ data: { name: `B${i} ${t.tenantId}`, unit: "ea", pricePerUnit: 4, currentStock: 100, tenantId: t.tenantId } })));
+        const { id } = await t.sell(t.sale(5, { items: [t.product, ...more].map((p) => ({ productId: p.id, qty: 5 })) }));
+        const { orderId, issueDate } = await t.stored(id);
+        const invoiceGroupId = randomUUID();
+        const ids: string[] = [];
+        for (const [i, status] of others.entries()) {
+          const b = await h.prisma.invoice.create({ data: { ...own, orderId, invoiceGroupId, issueDate, status, invoiceNumber: `AAA${i}-${t.tenantId}`, subtotal: 20, total: 20 } as never }); // eslint-disable-line no-await-in-loop
+          await h.prisma.invoiceItem.updateMany({ where: { invoiceId: id, productId: more[i]!.id }, data: { invoiceId: b.id } }); // eslint-disable-line no-await-in-loop
+          if (status === "PAID") await money(t, b.id, "CASH", 20); // eslint-disable-line no-await-in-loop
+          ids.push(b.id);
+        }
+        await h.prisma.invoice.update({ where: { id }, data: { invoiceGroupId, subtotal: 100, total: 100, status: "PAID" } });
+        await money(t, id, "CASH", 100);
+        const memo = await h.prisma.creditNote.create({ data: { ...own, creditNoteNumber: `CM-${t.tenantId}`, amount: 20, status: "ISSUED" } as never });
+        await h.prisma.orderCreditNote.create({ data: { tenantId: t.tenantId, orderId: orderId!, creditNoteId: memo.id } });
+        // the last one was paid by check when the memo was picked, and the check bounced
+        const last = ids.at(-1)!;
+        const inTenant = (job: () => Promise<unknown>) => h.tenantCtx.run(t.tenantId, job);
+        const by = recorderOf(t.admin, "STAFF");
+        await inTenant(() => h.invoicesService.recordPayment(last, { amount: 20, method: "CHECK", reference: "1001" } as never, { by } as never));
+        await inTenant(() => h.prisma.tenantTransaction((tx: any) => orders.creditNotes.settleOrderCreditsInTx(tx, orderId, SYSTEM_RECORDER, t.tenantId)));
+        const check = await h.prisma.invoicePayment.findFirstOrThrow({ where: { invoiceId: last } });
+        await inTenant(() => h.invoicesService.setCheckStatus(last, check.id, { status: "BOUNCED", nsfFeeAmount: 0 } as never, t.admin));
+        const change = { items: (await t.stored(id)).items.map((l) => line(l, { unitPrice: 24 })) };
+        expect((await t.preview(id, change, who)).saleEdit.byAnswer.KEPT).not.toHaveProperty("creditMoved");
+        const saved = await t.edit(id, change, who);
+        const byMemo = await h.prisma.invoicePayment.findMany({ where: { invoiceId: last, method: "CREDIT_NOTE" } });
+        expect(byMemo.map((x) => Number(x.amount))).toEqual([20]);
+        if (who === t.me) {
+          expect(saved.creditMoved).toBe(true);
+          expect(saved).not.toHaveProperty("invoicesRestated");
+        } else expect(saved.invoicesRestated).toContainEqual(expect.objectContaining({ invoiceId: last, memoUsed: 20 }));
+        return { id, codes: ["saved"] };
+      });
+      expect(got.invoice.slice(0, 2)).toEqual(["PARTIAL", 120]);
+    } finally {
+      orders.creditNotes = plain;
+    }
   }, 180_000); // prettier-ignore
 });

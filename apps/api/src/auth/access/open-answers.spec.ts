@@ -381,7 +381,14 @@ describe("errors", () => {
         notice: "“A” stayed on the invoice. $45.00 was credited.",
         invoicesRestated: [{ creditCreated: 45 }],
       };
-      expect(await as([access], save, saved, SWITCH)).toEqual({ id: "i1", status: "SENT", items: [{ id: "l1", overrideReason: "Deal" }], notice: STAYED }); // prettier-ignore
+      const told = { id: "i1", status: "SENT", items: [{ id: "l1", overrideReason: "Deal" }], notice: STAYED }; // prettier-ignore
+      expect(await as([access], save, saved, SWITCH)).toEqual({ ...told, creditMoved: true });
+      // any of the four, on any invoice of the sale; a changed total alone moves none
+      const other = { invoiceId: "i2", totalBefore: 100, totalAfter: 120 };
+      for (const key of ["creditCreated", "creditReturned", "creditUsed", "memoUsed"])
+        expect(await as([access], save, { ...saved, invoicesRestated: [other, { ...other, [key]: 45 }] }, SWITCH)).toEqual({ ...told, creditMoved: true }); // prettier-ignore
+      for (const invoicesRestated of [[other], [], undefined])
+        expect(await as([access], save, { ...saved, invoicesRestated }, SWITCH)).toEqual(told); // eslint-disable-line no-await-in-loop
       const draft = { id: "i1", status: "DRAFT" };
       expect(await as([access], key, draft, SWITCH)).toEqual({ ...draft, editableByMe: true });
     });

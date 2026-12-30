@@ -114,9 +114,20 @@ const stayed = (row: Row) =>
   row.notice
     ? { notice: "A line can't be taken off here, so it stayed on the invoice. Ask your admin." }
     : {};
-/** A save's answer. With the switch also each line's reason, which Undo puts back. */
+/** That credit moved, on any of these, not how much: Undo can't give it back. */
+const creditMoved = (rows: Row[]) =>
+  rows.some((r) => r.creditCreated || r.creditReturned || r.creditUsed || r.memoUsed)
+    ? { creditMoved: true }
+    : {};
+/** A save's answer. With the switch also each line's reason, which Undo puts back, and if credit moved on any invoice of the sale. */
 export const savedInvoice: Answer = (row, who) =>
-  who.mayEdit ? { ...withReasons(invoice(row), row), ...stayed(row) } : invoice(row);
+  who.mayEdit
+    ? {
+        ...withReasons(invoice(row), row),
+        ...stayed(row),
+        ...creditMoved((row.invoicesRestated ?? []) as Row[]),
+      }
+    : invoice(row);
 export const recordedPayment: Answer = (row, who) => ({
   ...withFigures(row, who),
   ...pick(row, ["createdPaymentId"]),
@@ -140,8 +151,7 @@ const saleFigures = only(
 const saleAnswer = (row: Row): Row => ({
   ...saleFigures(row),
   ...stayed(row),
-  // that credit moved, not how much: Undo can't give it back
-  ...(row.creditReturned || row.creditUsed || row.memoUsed ? { creditMoved: true } : {}),
+  ...creditMoved([row]),
 });
 /**
  * W-3599: "What changes" of this one invoice. The customer's credit, credit limit and credit memos are not in it, nor

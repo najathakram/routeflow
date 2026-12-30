@@ -294,6 +294,62 @@ describe("records: a page of facts", () => {
     const asks = !edit && !follows && status === "SENT";
     expect(!!screen.queryByText(STAFF_ACCESS_COPY.needChange)).toBe(asks);
   });
+  const paid = (amount: number, status: string, more = {}) =>
+    ({ status, paidAmount: amount, balanceDue: 100 - amount, payments: [{ id: "p1", amount, status: "PAID", method: "CASH", ...more }] }); // prettier-ignore
+  const sale = {
+    orderId: "o1",
+    order: { orderNumber: "1042", status: "DELIVERED" },
+    items: [{ ...line, orderItemId: "oi-1", taxRate: 0, discount: 0 }],
+  };
+  const issued = { status: "SENT", issuedEditOn: true, editAction: "EDIT", editableByMe: false };
+  const others = { status: "DRAFT", editableByMe: false };
+  it.each<[string, object, object?]>([
+    ["sent", {}],
+    ["overdue", { isOverdue: true, dueDate: "2026-12-02" }],
+    ["part-paid", paid(40, "PARTIAL")],
+    ["paid", paid(100, "PAID")],
+    ["paid by a check that hasn't cleared", paid(100, "PAID", { method: "CHECK", status: "PENDING" })], // prettier-ignore
+    ["with a credit memo", { status: "PARTIAL", creditedLineIds: ["li-1"] }],
+    ["a counter sale", { ...sale, deliveredNow: true }],
+    ["of an order", sale],
+    ["another person's draft", others, { editableByMe: true }],
+  ])("the edit address (W-3599), %s: opens with the switch, not without", async (_, state, on) => {
+    const edit = (access: typeof I) => {
+      mockPath = `/invoices/${ID}/edit`;
+      return show(
+        <StaffAccessPages limited>
+          <EditInvoicePage />
+        </StaffAccessPages>,
+        access,
+      );
+    };
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, ...issued, editAction: null, ...state };
+    const off = edit(I);
+    expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Unit price")).toBeNull();
+    off.unmount();
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, ...issued, ...state, ...on };
+    switchOn();
+    edit(I_PRICES);
+    await waitFor(() => expect(price()).toBeEnabled());
+    expect(screen.queryByText(STAFF_ACCESS_COPY.closedPage)).toBeNull();
+    await settled();
+    expect(closedReads()).toEqual([]);
+  });
+  it("the edit address of an invoice that follows its order: says so, and no way to the order (W-3599)", async () => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, ...issued, ...sale, editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED", orderId: "o1" } }; // prettier-ignore
+    switchOn();
+    mockPath = `/invoices/${ID}/edit`;
+    show(
+      <StaffAccessPages limited>
+        <EditInvoicePage />
+      </StaffAccessPages>,
+      I_PRICES,
+    );
+    expect(await screen.findByText(STAFF_ACCESS_COPY.followsOrder)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to invoice" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open order" })).toBeNull();
+  });
   it("a draft that isn't his: no Edit, and who can change it", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "DRAFT", editableByMe: false };
     record(`/invoices/${ID}`);

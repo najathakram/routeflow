@@ -161,6 +161,16 @@ describe.each(["INVOICES_ONLY", "INVOICES_AND_PAYMENTS"])("row 2: the addresses 
     expect(await screen.findByText(STAFF_ACCESS_COPY.closedPage)).toBeInTheDocument();
   });
 
+  it("with the switch the edit address opens a finished invoice and anyone's draft (W-3599)", async () => {
+    const edit = `/invoices/${ID}/edit`;
+    const perms = { access, priceEditAllowed: true };
+    const sent = open(edit, perms, { id: ID, status: "SENT", editableByMe: false });
+    expect(await screen.findByText("his page")).toBeInTheDocument();
+    sent.unmount();
+    open(edit, perms, { id: ID, status: "DRAFT", editableByMe: true });
+    expect(await screen.findByText("his page")).toBeInTheDocument();
+  });
+
   it("asks for no subscription, only the plan flags", async () => {
     open("/invoices", { access });
     await screen.findByText("his page");
