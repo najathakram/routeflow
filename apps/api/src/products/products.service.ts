@@ -1464,11 +1464,10 @@ export class ProductsService {
       data.barcode !== undefined ? data.barcode : existing.barcode;
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("No tenant context");
-    // #2717 M2 (SA-574 Q2): only a price write or an adoption into a family consults the mode.
-    const familyMode =
-      hasPriceColumns(dto) || dto.parentProductId
-        ? await readFamilyPriceMode(this.featureConfig, tenantId)
-        : "off";
+    // #2717 M2 (SA-574 Q2): only a price write consults the mode.
+    const familyMode = hasPriceColumns(dto)
+      ? await readFamilyPriceMode(this.featureConfig, tenantId)
+      : "off";
     // Set when an old client's pack echo was stripped from the write; a PATCH left with nothing else to write
     // then writes no row at all (no UPDATE, no event) and answers with the stored row.
     let packEchoStripped = false;

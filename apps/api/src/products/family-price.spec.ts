@@ -502,25 +502,36 @@ describe("ProductsService family price authority (tests 16, 18-22)", () => {
   });
 
   // 21
-  it("ON: bulkAssignParent adopting a product with other tiers takes the family's five columns and audits the adopted price AND the assignment", async () => {
+  it("ON: bulkAssignParent leaves the linked product's own five prices and writes only the assignment row (W-3743)", async () => {
     const service = await build("on");
+    rows.fam = { ...rows.fam, pricePerUnit: D("45.00") };
+    rows.loose = { ...rows.loose, pricePerUnit: D("40.00") };
     const result = await service.bulkAssignParent({
       parentProductId: "fam",
       assignments: [{ id: "loose", variantName: "Loose" }],
     } as any);
     expect(result.succeeded).toEqual(["loose"]);
-    const data = written("loose");
-    for (const col of FAMILY_PRICE_COLUMNS)
-      expect(String(data[col])).toBe(String(FAMILY_PRICES[col]));
-    expect(prisma.auditLog.create).toHaveBeenCalledTimes(2);
-    const audited = prisma.auditLog.create.mock.calls.map((c: any[]) => c[0].data);
-    expect(audited.find((d: any) => d.entityType === "product")).toMatchObject({
-      entityId: "loose",
+    const stored = { ...rows.loose, ...written("loose") };
+    expect(Number(stored.pricePerUnit)).toBe(40);
+    for (const col of FAMILY_PRICE_COLUMNS) expect(written("loose")[col]).toBeUndefined();
+    expect(prisma.auditLog.create.mock.calls.map((c: any[]) => c[0].data)).toEqual([
+      expect.objectContaining({
+        action: "product.family_assigned",
+        entityId: "loose",
+        meta: expect.objectContaining({ toParentId: "fam", via: "bulk_assign" }),
+      }),
+    ]);
+  });
+
+  it("ON: a price typed in the same save as the link is stored, and only that one (W-3743)", async () => {
+    const service = await build("on");
+    await service.update("loose", { parentProductId: "fam", pricePerUnit: "42.00" } as any, {
+      packPrecondition: "internal",
+      reparentVia: "editor",
     });
-    expect(audited.find((d: any) => d.action === "product.family_assigned")).toMatchObject({
-      entityId: "loose",
-      meta: { toParentId: "fam", via: "bulk_assign" },
-    });
+    expect(Number(written("loose").pricePerUnit)).toBe(42);
+    expect(written("loose").priceTier2).toBeUndefined();
+    expect(prisma.product.updateMany).not.toHaveBeenCalled();
   });
 
   it("OFF: bulkAssignParent leaves the adopted product's own prices, writes no price-adoption row and exactly one product.family_assigned {via: bulk_assign}", async () => {

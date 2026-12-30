@@ -13,6 +13,11 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { ORDER_LINE_ORDER_BY } from "./line-position";
+import { PackingSlipService } from "./packing-slip.service";
+
+jest.mock("@react-pdf/renderer", () => ({
+  renderToBuffer: jest.fn(async () => Buffer.from("pdf")),
+}));
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -51,6 +56,7 @@ describeDb(
     }, 120_000);
 
     afterAll(async () => {
+      await raw.invoice.deleteMany({ where: { tenantId } }); // its lines go with it
       await raw.orderItem.deleteMany({ where: { orderId: { in: orderIds } } });
       await raw.order.deleteMany({ where: { id: { in: orderIds } } });
       await raw.customer.deleteMany({ where: { id: customerId } });
@@ -112,6 +118,64 @@ describeDb(
         await raw.orderItem.findMany({ where: { orderId: id }, orderBy: ORDER_LINE_ORDER_BY })
       ).map((l) => l.id);
       expect(ids).toEqual([...ids].sort());
+    });
+
+    it("W-3737: an invoice's slip reads its order line's count and its order's notes", async () => {
+      const orderId = await orderWith([0, 1]);
+      await raw.order.update({ where: { id: orderId }, data: { notes: "Gate 4" } });
+      await raw.orderItem.updateMany({ where: { orderId }, data: { qty: "10" } });
+      const [kept, removed] = await raw.orderItem.findMany({
+        where: { orderId },
+        orderBy: ORDER_LINE_ORDER_BY,
+      });
+      const bill = (n: number, lines: [typeof kept, string][]) =>
+        raw.invoice.create({
+          data: {
+            tenantId,
+            customerId,
+            orderId,
+            invoiceNumber: `INV-${run}-${n}`,
+            subtotal: "8.00",
+            total: "8.00",
+            items: {
+              create: lines.map(([li, qty], position) => ({
+                tenantId,
+                description: li.name!,
+                orderItemId: li.id,
+                qty,
+                unitPrice: "1.00",
+                subtotal: qty,
+                position,
+              })),
+            },
+          },
+        });
+      const invoice = await bill(1, [
+        [kept, "4"],
+        [removed, "4"],
+      ]);
+      const whole = await bill(2, [
+        [kept, "6"],
+        [kept, "4"],
+      ]);
+      await raw.orderItem.delete({ where: { id: removed.id } });
+      const prisma = {
+        forTenant: () => raw,
+        getTenantId: () => tenantId,
+        tenantConfig: raw.tenantConfig,
+      };
+      const storage = { upload: jest.fn(), presignedUrl: jest.fn(async () => "https://signed") };
+      const policies = {
+        resolve: async (_t: string, key: string) =>
+          key === "orders.packingSlipNotes" ? "show" : "all_paths",
+      };
+      const slips = new PackingSlipService(prisma as never, storage as never, policies as never);
+      await slips.generate([], [invoice.id, whole.id]);
+      const render = jest.requireMock("@react-pdf/renderer").renderToBuffer as jest.Mock;
+      const [page, together] = render.mock.calls[0][0].props.pages;
+      expect(page.lines.map((l: { qtyText: string }) => l.qtyText)).toEqual(["4 of 10", "4"]);
+      expect(together.lines.map((l: { qtyText: string }) => l.qtyText)).toEqual(["6", "4"]);
+      expect(page.notes).toBe("Gate 4");
     });
   },
 );

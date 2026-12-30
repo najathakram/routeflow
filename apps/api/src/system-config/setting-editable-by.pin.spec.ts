@@ -77,7 +77,7 @@ describe("no row changes hands on merge", () => {
   });
 
   it("PUT /policies/:key takes every registry key; the one marked platform is credit.limitMode (W-1963), which W1b refuses to a customer", () => {
-    expect(POLICY_REGISTRY.length).toBe(15);
+    expect(POLICY_REGISTRY.length).toBe(16);
     expect(notTenant(POLICY_REGISTRY.map((e) => e.key))).toEqual(["credit.limitMode"]);
   });
 
