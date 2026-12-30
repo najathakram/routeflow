@@ -65,7 +65,7 @@ import { takesReason } from "../../orders/staff-override";
  *
  * This file holds no transaction, takes no row lock and never names the Order lock (order-lock-callers.guard.spec.ts):
  * its reads are plain and unlocked, and the engine re-judges everything under its own locks. With the switch off it
- * answers `null` and the save gets today's 409 ORDER_LINKED.
+ * answers `null` and the save gets today's 409 ORDER_LINKED, except to a person who may edit any invoice (`isSaleEdit`).
  */
 
 const EPS = 0.0005;
@@ -641,7 +641,7 @@ async function editOrderOfSale(
   return send(items);
 }
 
-/** `null`: not a sale correction (no order, a draft, switch off, or only a fee line left out): today's answer. */
+/** `null`: not a sale correction (`readSaleEdit`), or only a fee line left out: today's answer. */
 export async function translateInvoiceEdit(
   deps: SaleEditDeps,
   inv: Record<string, any>,
@@ -788,7 +788,7 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
  * run, once with the lines' own answers when the request sends them (W-2581), else once per answer to a shipped cut (once
  * when nothing shipped is cut), each as a dry run the engine rolls back after restating the invoice (`SaleRevisionInput.dryRun`), so the figures are the order engine's own, never a second planner.
  * A refusal the save would answer (HttpException with a code) is `wouldRefuse`, not an error. `null`: not a sale edit
- * (switch off, a draft): the caller's answer stands. W-2580: with every line as stored it is the details' own dry run.
+ * (`readSaleEdit`): the caller's answer stands. W-2580: with every line as stored it is the details' own dry run.
  */
 export async function previewSaleEdit(
   deps: SaleEditDeps,

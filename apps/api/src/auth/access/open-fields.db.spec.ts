@@ -741,7 +741,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
 
   // W-3734: invoices with an order, on a business without the switch `invoice_edit_moves_stock` (no row at all).
   type Shelf = "KEPT" | "CAME_BACK";
-  /** An answer to the person: no cost, margin or profit in it, at any level. */
+  /** An answer to the person: no cost, margin or profit in it, at any level; a refusal too. */
   const noCost = <T>(answer: T): T => {
     expect(JSON.stringify(answer ?? null)).not.toMatch(/cost|margin|profit/i);
     return answer;
@@ -863,7 +863,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     noCost(await s.t.edit(s.id, await s.to({ qty: 7 })));
     const before = await s.figures();
     expect(before).toEqual(["SENT", 70, "DELIVERED", 70, 93, []]);
-    const refused = await refusedWith(s.t.edit(s.id, await s.to({ qty: 3 }, "CAME_BACK")));
+    const refused = noCost(await refusedWith(s.t.edit(s.id, await s.to({ qty: 3 }, "CAME_BACK"))));
     expect(refused).toMatchObject({ code: "LINE_ALREADY_DELIVERED" });
     expect(await s.figures()).toEqual(before);
   }, 180_000);
@@ -910,11 +910,13 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(await code(other.t.edit(s.id, body))).toBe("404");
     for (const status of ["VOID", "WRITTEN_OFF"] as const) {
       await h.prisma.invoice.update({ where: { id: s.id }, data: { status } }); // eslint-disable-line no-await-in-loop
-      expect(await refusedWith(s.t.edit(s.id, body))).toMatchObject({ code: "INVOICE_EDIT_REFUSED", reason: status }); // eslint-disable-line no-await-in-loop
+      expect(noCost(await refusedWith(s.t.edit(s.id, body)))).toMatchObject({ code: "INVOICE_EDIT_REFUSED", reason: status }); // eslint-disable-line no-await-in-loop
     } // prettier-ignore
     await h.prisma.invoice.update({ where: { id: s.id }, data: { status: "SENT" } });
     await h.prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { qty: 8, invoicedQty: 5 } }); // prettier-ignore
-    expect(await refusedWith(s.t.edit(s.id, body))).toMatchObject({ reason: "PART_OF_ORDER" });
+    expect(noCost(await refusedWith(s.t.edit(s.id, body)))).toMatchObject({
+      reason: "PART_OF_ORDER",
+    });
     expect((await s.figures()).slice(0, 2)).toEqual(["SENT", 100]);
   }, 180_000);
 
