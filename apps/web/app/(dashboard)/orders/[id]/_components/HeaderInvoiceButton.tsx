@@ -5,8 +5,9 @@ import { Button } from "@routeflow/ui/web";
 import { isPosOrder } from "@routeflow/types";
 
 /**
- * W-2082: "Generate invoice" in the order header, for an order with no invoice yet, so the next step is where the eye
- * lands after creating it. The Invoice card keeps its own button; both call the same handler.
+ * W-2082: "Generate invoice" in the order header, for an order with no live invoice (none, or only
+ * void ones), so the next step is where the eye lands. The Invoice card keeps its own button; both
+ * call the same handler.
  */
 export function HeaderInvoiceButton({
   order,
@@ -14,7 +15,7 @@ export function HeaderInvoiceButton({
   loading,
   onGenerate,
 }: {
-  order: Parameters<typeof isPosOrder>[0] & { invoices?: unknown[]; status?: string };
+  order: Parameters<typeof isPosOrder>[0] & { invoices?: { status?: string }[]; status?: string };
   allowed: boolean;
   loading: boolean;
   onGenerate: () => void;
@@ -22,7 +23,8 @@ export function HeaderInvoiceButton({
   // A POS order has its own Create invoice in PosOrderActions.
   // Same gate as the Invoice card: no invoice from a draft or cancelled order.
   if (order.status === "DRAFT" || order.status === "CANCELLED") return null;
-  if (!allowed || isPosOrder(order) || order.invoices?.length) return null;
+  if (!allowed || isPosOrder(order) || order.invoices?.some((i) => i.status !== "VOID"))
+    return null;
   return (
     <Button
       size="sm"

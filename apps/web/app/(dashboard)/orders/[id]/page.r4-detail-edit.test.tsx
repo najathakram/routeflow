@@ -254,6 +254,36 @@ describe("F07: Generate Invoice says the draft was not sent", () => {
     );
   });
 
+  const voided = {
+    ...draftInvoice,
+    id: "inv-void",
+    invoiceNumber: "INV-2026-0001",
+    status: "VOID",
+  };
+  const NO_LIVE = "This order has no live invoice.";
+
+  it("W-3788: beside only a void invoice the page says so and both Generate buttons bill it", async () => {
+    await open({ status: "CONFIRMED", invoices: [voided] });
+    const bar = screen.getByTestId("order-actions");
+    expect(screen.getByText(NO_LIVE)).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Generate invoice" })).toBeInTheDocument();
+    expect(generate().className.split(" ")).toContain("min-h-11");
+
+    fireEvent.click(generate());
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/invoices/from-order/o1"));
+    await waitFor(() => expect(screen.queryByText(NO_LIVE)).toBeNull());
+    expect(within(bar).queryByRole("button", { name: "Generate invoice" })).toBeNull();
+  });
+
+  it.each(["DRAFT", "SENT", "PAID"])(
+    "W-3788: a %s invoice beside a void one is a live invoice: no sentence, no Generate",
+    async (status) => {
+      await open({ status: "CONFIRMED", invoices: [voided, { ...draftInvoice, status }] });
+      expect(screen.queryByText(NO_LIVE)).toBeNull();
+      expect(screen.queryByRole("button", { name: /Generate invoice/i })).toBeNull();
+    },
+  );
+
   it("the header has no Generate invoice for a DRAFT order, once out of edit mode", async () => {
     wire({ status: "DRAFT" });
     render(

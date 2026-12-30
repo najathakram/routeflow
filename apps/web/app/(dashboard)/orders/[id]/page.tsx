@@ -2025,14 +2025,20 @@ export default function OrderDetailPage() {
                 const hasRemaining = items.some(
                   (li: any) => (li.toBill ?? Number(li.qty) - Number(li.invoicedQty ?? 0)) > 0.001,
                 );
-                const hasNoInvoiceYet = !((order as any).invoices?.length > 0);
-                if (!hasRemaining && !hasNoInvoiceYet) return null;
+                // W-3788: a VOID invoice bills nothing, so beside only void ones the order is unbilled.
+                const invoices: any[] = (order as any).invoices ?? [];
+                const unbilled = invoices.every((i) => i.status === "VOID");
+                const unbilledNote = invoices.length
+                  ? "This order has no live invoice."
+                  : "No invoice has been generated for this order.";
+                if (!hasRemaining && !unbilled) return null;
+                // Goods that are all refused leave nothing to bill: no button beside a void one.
+                const canGenerate = unbilled && (hasRemaining || !invoices.length);
                 // B1134: a customer may read the invoice list above, but not bill the order.
                 if (!access.invoiceActions) {
-                  return hasNoInvoiceYet ? (
-                    <p className="mt-3 text-xs text-navy/70">
-                      No invoice has been generated for this order.
-                    </p>
+                  // A customer's list leaves drafts out: beside a void one they can't be told.
+                  return unbilled && (!invoices.length || seesStaffControls(user?.role)) ? (
+                    <p className="mt-3 text-xs text-navy/70">{unbilledNote}</p>
                   ) : null;
                 }
                 // apple-ux r3 Q27: an invoice made now bills the SAVED lines, not the edit in front of the
@@ -2047,25 +2053,21 @@ export default function OrderDetailPage() {
                         Save your changes first, then invoice this order.
                       </p>
                     )}
-                    {hasNoInvoiceYet && (
-                      <>
-                        <p className="text-xs text-navy/70">
-                          No invoice has been generated for this order.
-                        </p>
-                        <Button
-                          id={GENERATE_INVOICE_ID}
-                          size="sm"
-                          variant={createInvoiceVariant(localStatus, isEditing, isPos)}
-                          className="w-full justify-center"
-                          leftIcon={<FileText className="h-4 w-4" />}
-                          disabled={isEditing}
-                          aria-describedby={invoiceHold}
-                          loading={createInvoiceFromOrder.isPending}
-                          onClick={generateInvoice}
-                        >
-                          Generate Invoice (full order)
-                        </Button>
-                      </>
+                    {unbilled && <p className="text-xs text-navy/70">{unbilledNote}</p>}
+                    {canGenerate && (
+                      <Button
+                        id={GENERATE_INVOICE_ID}
+                        size="sm"
+                        variant={createInvoiceVariant(localStatus, isEditing, isPos)}
+                        className="min-h-11 w-full justify-center"
+                        leftIcon={<FileText className="h-4 w-4" />}
+                        disabled={isEditing}
+                        aria-describedby={invoiceHold}
+                        loading={createInvoiceFromOrder.isPending}
+                        onClick={generateInvoice}
+                      >
+                        Generate Invoice (full order)
+                      </Button>
                     )}
                     {hasRemaining && (
                       <Button
