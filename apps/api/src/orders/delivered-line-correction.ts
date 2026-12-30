@@ -56,6 +56,7 @@ import {
 import { markRaised, sameLines, stampAddedCharges } from "./delivered-stamp";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
+import { followInvoiceLines } from "../invoices/correction/follow-invoice-lines";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
 import {
   assertEachSiblingKeepsALine,
@@ -641,6 +642,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       behind = (await loadResyncInputs(tx, i.order.id, ""))?.pairs ?? [];
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
+      if (i.sale) await followInvoiceLines(tx, i.order.id, held); // W-3802
       const counted = await countsOf(tx, held, lockedStatus);
       held.forEach((l, n) => Object.assign(l, counted[n])); // the caller's rows: every later reader agrees
       untouchedOld = counted.filter(
