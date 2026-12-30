@@ -40,7 +40,6 @@ export const invoice = only(
   {
     customer: only(CUSTOMER),
     order: only("orderNumber status"),
-    sold: only("name headline"), // W-3656: the invoice list's names and counts
     sendState: only("state lastSentAt lastSentTo"),
     items: only(
       `id productId description lineCode qty boxes pieces unitsPerBox unitLabel baseLabel packLabel unitPrice originalPrice
@@ -56,6 +55,7 @@ export const invoice = only(
     ),
   },
 );
+export const sold = only("id", { sold: only("name headline") }); // W-3656: names and counts
 export const customer = only(CUSTOMER, {
   user: only("status"),
   addresses: only("id label line1 line2 city state zip isDefault addressType"),

@@ -30,12 +30,11 @@ const mockEmpty = { rows: false, late: false, status: "SENT" };
 const FIVE = ["Acme Pod 30K 5-CT", "Acme Bolt", "Acme Nut", "Acme Tea", "Other lines"].map(
   (name, i) => ({ name, headline: `${i + 3} pcs` }),
 );
-let mockSold: typeof FIVE | undefined = FIVE;
-const mockAsked = jest.fn();
+let sold: typeof FIVE | "late" | "fails" | "unread" = FIVE;
+const soldReads = () => mockGet.mock.calls.filter(([url]) => url === "/invoices/sold");
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
-  useInvoices: (params: object, options: { enabled: boolean }) => {
-    if (options.enabled) mockAsked(params);
+  useInvoices: () => {
     const rows = mockEmpty.rows
       ? []
       : [
@@ -52,7 +51,6 @@ jest.mock("@/lib/api/invoices", () => ({
             dueDate: "2099-02-05T00:00:00.000Z",
             customer: { businessName: "Acme Foods" },
             staffNote: "Call Acme first",
-            sold: mockSold,
           },
         ];
     return {
@@ -77,8 +75,7 @@ jest.mock("@/components/list-kit/useListPageSize", () => ({
 let stored: string[] = [];
 beforeEach(() => {
   mockRole = "TENANT_ADMIN";
-  mockSold = FIVE;
-  mockAsked.mockReset();
+  sold = FIVE;
   mockPush.mockReset();
   mockEmpty.rows = false;
   mockEmpty.late = false;
@@ -86,9 +83,15 @@ beforeEach(() => {
   stored = [];
   mockGet.mockReset();
   mockPatch.mockReset();
-  mockGet.mockImplementation((url: string) =>
-    Promise.resolve({ data: url === "/settings" ? { listColumns: { invoices: stored } } : {} }),
-  );
+  mockGet.mockImplementation((url: string) => {
+    if (url === "/invoices/sold" && sold === "late") return new Promise(() => {});
+    if (url === "/invoices/sold" && sold === "fails") return Promise.reject(new Error("offline"));
+    if (url === "/invoices/sold")
+      return Promise.resolve({ data: sold === "unread" ? [] : [{ id: "inv-1", sold }] });
+    return Promise.resolve({
+      data: url === "/settings" ? { listColumns: { invoices: stored } } : {},
+    });
+  });
   mockPatch.mockImplementation((_url: string, body: { hidden: string[] }) => {
     stored = body.hidden;
     return Promise.resolve({ data: body });
@@ -168,7 +171,8 @@ describe("invoices list: the business's columns", () => {
     const user = userEvent.setup();
     const { container } = renderWithProviders(<InvoicesPage />);
     await ready();
-    expect(mockAsked.mock.calls.map(([p]) => p.withSold)).not.toContain(undefined); // one kind of read
+    expect(await screen.findAllByText("Acme Bolt")).toHaveLength(2);
+    expect(soldReads()).toEqual([["/invoices/sold", { params: { ids: "inv-1" } }]]);
     for (const where of [row(), card(container)]) {
       const products = () =>
         within(where)
@@ -203,23 +207,26 @@ describe("invoices list: the business's columns", () => {
     renderWithProviders(<InvoicesPage />);
     await ready();
     expect(headers()).toContain(header);
-    expect(row()).toHaveTextContent(shown);
+    await waitFor(() => expect(row()).toHaveTextContent(shown));
     expect(row()).not.toHaveTextContent(gone);
-    expect(mockAsked.mock.calls.map(([p]) => !!p.withSold)).toEqual(
-      mockAsked.mock.calls.map(() => hidden[0] !== "sold"), // off = never asked for
-    );
+    expect(soldReads()).toHaveLength(hidden[0] === "sold" ? 0 : 1); // off = never asked for
   });
 
-  it("W-3656: a product that couldn't be read says where to look; nothing sold says nothing", async () => {
-    mockSold = undefined;
-    const { unmount } = renderWithProviders(<InvoicesPage />);
-    await ready();
-    expect(row()).toHaveTextContent("Open to see the lines");
-    unmount();
-    mockSold = [];
+  it.each([
+    ["late", ""],
+    ["fails", "Open to see the lines"],
+    ["unread", "Open to see the lines"],
+    [[], ""],
+    [FIVE.slice(0, 1), "Acme Pod 30K 5-CT · 3\u00a0pcs"],
+  ])("W-3656: %j: the list stands, the cell keeps its height and says %j", async (answer, says) => {
+    sold = answer as typeof sold;
+    stored = ["note"];
     renderWithProviders(<InvoicesPage />);
     await ready();
-    expect(row()).not.toHaveTextContent(/Open to see|more/);
+    const cell = () => within(row()).getAllByRole("cell")[3]!;
+    await waitFor(() => expect(cell().textContent).toBe(says), { timeout: 5000 });
+    expect(cell().firstChild).toHaveClass("min-h-[56px]");
+    expect(row()).toHaveTextContent("INV1001");
   });
 
   it("the empty row spans the columns that show", async () => {
@@ -258,7 +265,7 @@ describe("invoices list: the business's columns", () => {
     renderWithProviders(<InvoicesPage />);
     expect(headers()).toEqual(HEADED.map((c) => c.label).filter((l) => l !== "What was sold"));
     expect(row()).not.toHaveTextContent("Acme Pod"); // W-3656: the same
-    expect(mockAsked.mock.calls.every(([p]) => !p.withSold)).toBe(true);
+    expect(soldReads()).toEqual([]);
     expect(row()).not.toHaveTextContent("Call Acme first"); // W-3530: staff only, whatever the answer holds
     expect(row()).toHaveTextContent("$40.00");
     expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();

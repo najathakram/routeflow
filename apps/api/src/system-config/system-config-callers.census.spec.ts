@@ -79,7 +79,7 @@ const TABLE: Record<string, Row> = {
   ),
   "invoices/invoice-list-sold.ts": R(
     1, // W-3656: readInvoiceLayout, the confirmed product lines behind "What was sold"
-    "InvoicesService.findAll via InvoicesController",
+    "InvoiceSoldController.sold (tenant JWT)",
     "REQUEST",
   ),
   "invoices/invoices.service.ts": R(

@@ -1,6 +1,12 @@
-import { listInvoices, type InvoiceListDeps } from "./invoice-list";
+import { Test } from "@nestjs/testing";
+import { ExecutionContext, INestApplication, ValidationPipe } from "@nestjs/common";
+import request from "supertest";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { PrismaService } from "../prisma/prisma.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { InvoiceSoldController } from "./invoice-sold.controller";
 
-/** W-3656: "What was sold" on a list row: one read of the lines for the page, staff only, no other business's name. */
+/** W-3656: GET /invoices/sold: one read for the ids asked for, staff only, no other business's name. */
 const POD = "Acme Pod 30K 5-CT";
 const line = (
   invoiceId: string,
@@ -15,39 +21,58 @@ const line = (
     ...{ variantName: null, parentProductId: null, parent: null, ...product },
   },
 });
-function harness(ids: string[], written: object[]) {
-  const lines = written.map((l, position) => ({ ...l, position }));
-  const invoices = ids.map((id) => ({
-    id,
-    status: "SENT",
-    total: 10,
-    dueDate: null,
-    payments: [],
-  }));
-  const readLines = jest.fn().mockResolvedValue(lines);
-  const db = {
-    invoice: { findMany: async () => invoices, count: async () => invoices.length },
-    invoiceItem: { findMany: readLines },
-    customer: { findFirst: async () => ({ id: "c1" }), findMany: async () => [] },
-  };
-  const productLines = [{ name: POD, products: [`${POD} - Mint`, `${POD} - Grape`] }];
-  const getAll = jest
-    .fn()
-    .mockResolvedValue({ "invoice.productLines": JSON.stringify(productLines) });
-  const deps = {
-    prisma: { forTenant: () => db, getTenantId: () => "t1", $queryRaw: async () => [] },
-    systemConfig: { getAll },
-    resolveTenantInvoiceDefaults: async () => ({ timezone: null }),
-  } as unknown as InvoiceListDeps;
-  const list = async (query: object = { withSold: true }, user: object = { role: "OPERATOR" }) =>
-    (await listInvoices(deps, query as never, user as never)).data as Array<{ sold?: unknown }>;
-  const rows = async (query?: object) =>
-    (await list(query)).map((r) =>
-      (r.sold as { name: string; headline: string }[] | undefined)?.map(
-        (s) => `${s.name}: ${s.headline}`,
-      ),
-    );
-  return { list, rows, readLines, getAll };
+let app: INestApplication;
+let user: object;
+const findMany = jest.fn();
+const productLines = [{ name: POD, products: [`${POD} - Mint`, `${POD} - Grape`] }];
+beforeAll(async () => {
+  const module = await Test.createTestingModule({
+    controllers: [InvoiceSoldController],
+    providers: [
+      {
+        provide: PrismaService,
+        useValue: { forTenant: () => ({ invoice: { findMany } }), getTenantId: () => "t1" },
+      },
+      {
+        provide: SystemConfigService,
+        useValue: {
+          getAll: async () => ({ "invoice.productLines": JSON.stringify(productLines) }),
+        },
+      },
+    ],
+  })
+    .overrideGuard(JwtAuthGuard)
+    .useValue({
+      canActivate: (c: ExecutionContext) => !!(c.switchToHttp().getRequest().user = user),
+    })
+    .compile();
+  app = module.createNestApplication();
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  await app.init();
+});
+afterAll(() => app.close());
+beforeEach(() => {
+  user = { sub: "u1", tenantId: "t1", role: "OPERATOR" };
+  findMany.mockReset();
+});
+
+const ask = (query: object) => request(app.getHttpServer()).get("/invoices/sold").query(query);
+/** What the route answers for invoices with these lines, as "id: name: count" texts. */
+async function rows(lines: Array<ReturnType<typeof line>>, query: object = {}, ids = ["i1"]) {
+  findMany.mockResolvedValue(
+    ids.map((id) => ({
+      id,
+      items: lines
+        .filter((l) => l.invoiceId === id)
+        .map((l, position) => ({ ...l, position }))
+        .reverse(),
+    })),
+  );
+  const { body } = await ask({ ids: ids.join(","), ...query }).expect(200);
+  return (body as Array<{ id: string; sold: { name: string; headline: string }[] }>).map((r) => [
+    r.id,
+    ...r.sold.map((s) => `${s.name}: ${s.headline}`),
+  ]);
 }
 const sale = [
   line("i1", `${POD} - Mint`, 20),
@@ -56,37 +81,40 @@ const sale = [
   line("i1", "Delivery", 1, null),
 ];
 
-describe("W-3656 what was sold, on the invoice list", () => {
+describe("W-3656 what was sold on the invoices of a page", () => {
   it("each product and its count; a charge last; an invoice with no line has an empty list", async () => {
-    expect(await harness(["i1", "i2"], sale).rows()).toEqual([
-      [`${POD}: 25 pcs`, "Acme Bolt: 3 pcs", "Other lines: 1 line"],
-      [],
+    expect(await rows(sale, {}, ["i1", "i2"])).toEqual([
+      ["i1", `${POD}: 25 pcs`, "Acme Bolt: 3 pcs", "Other lines: 1 line"],
+      ["i2"],
     ]);
   });
 
-  it("20 invoices: one read of the lines, naming the tenant", async () => {
+  it("20 invoices: one read, the invoices and their lines both held to the tenant", async () => {
     const ids = Array.from({ length: 20 }, (_, i) => `i${i}`);
-    const h = harness(ids, sale);
-    await h.rows();
-    expect(h.readLines).toHaveBeenCalledTimes(1);
-    expect(h.readLines.mock.calls[0][0].where).toEqual({ tenantId: "t1", invoiceId: { in: ids } });
+    await rows(sale, {}, ids);
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany.mock.calls[0][0].where).toEqual({ tenantId: "t1", id: { in: ids } });
+    expect(findMany.mock.calls[0][0].select.items.where).toEqual({ tenantId: "t1" });
   });
 
   it.each([
-    ["not asked for", {}, { role: "TENANT_ADMIN" }],
-    ["a customer", { withSold: true }, { role: "CUSTOMER", sub: "u1" }],
-    ["the buyer portal", { withSold: true }, { role: "OPERATOR", type: "BUYER" }],
-  ])("%s: no key, no read", async (_name, query, user) => {
-    const h = harness(["i1"], sale);
-    expect((await h.list(query, user))[0]).not.toHaveProperty("sold");
-    expect(h.readLines).not.toHaveBeenCalled();
-    expect(h.getAll).not.toHaveBeenCalled();
+    [100, 200],
+    [101, 400],
+  ])("%s ids: %s", async (count, status) => {
+    findMany.mockResolvedValue([]);
+    await ask({ ids: Array.from({ length: count }, (_, i) => `i${i}`).join(",") }).expect(status);
+  });
+
+  it.each(["CUSTOMER", "DRIVER"])("a %s is refused before any read", async (role) => {
+    user = { sub: "u1", tenantId: "t1", role };
+    await ask({ ids: "i1" }).expect(403);
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it("the products a search was for come first, every word on one line", async () => {
     const lines = [line("i1", "Acme Bolt", 3), line("i1", "Acme Tea Mint", 1), ...sale.slice(0, 2)];
-    expect(await harness(["i1"], lines).rows({ withSold: true, search: "MINT pod" })).toEqual([
-      [`${POD}: 25 pcs`, "Acme Bolt: 3 pcs", "Acme Tea Mint: 1 pc"],
+    expect(await rows(lines, { search: "MINT pod" })).toEqual([
+      ["i1", `${POD}: 25 pcs`, "Acme Bolt: 3 pcs", "Acme Tea Mint: 1 pc"],
     ]);
   });
 
@@ -95,17 +123,14 @@ describe("W-3656 what was sold, on the invoice list", () => {
       ...{ name: "Mint", variantName: "Mint", parentProductId: "f" },
       parent: { name: "Acme Shot", tenantId },
     });
-    expect(await harness(["i1"], [line("i1", "a", 2, flavor("t1"))]).rows()).toEqual([
-      ["Acme Shot - Mint: 2 pcs"],
+    expect(await rows([line("i1", "a", 2, flavor("t1"))])).toEqual([
+      ["i1", "Acme Shot - Mint: 2 pcs"],
     ]);
-    expect(await harness(["i1"], [line("i1", "a", 2, flavor("t2"))]).rows()).toEqual([
-      ["Mint: 2 pcs"],
-    ]);
+    expect(await rows([line("i1", "a", 2, flavor("t2"))])).toEqual([["i1", "Mint: 2 pcs"]]);
   });
 
   it("a product that couldn't be read: no answer for that invoice only", async () => {
     const lines = [...sale, line("i2", "Acme Nut", 1, { name: null }), line("i2", "Acme Bolt", 1)];
-    const [one, two] = await harness(["i1", "i2"], lines).rows();
-    expect([one?.length, two]).toEqual([3, undefined]);
+    expect((await rows(lines, {}, ["i1", "i2"])).map(([id]) => id)).toEqual(["i1"]);
   });
 });

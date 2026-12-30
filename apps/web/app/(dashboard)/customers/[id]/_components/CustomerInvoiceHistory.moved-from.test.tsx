@@ -11,6 +11,7 @@ jest.mock("@/lib/api/invoices", () => ({
 jest.mock("@/lib/hooks/useBusinessColumns", () => ({
   useBusinessColumns: () => ({ show: () => false, loading: false, picker: null }),
 }));
+jest.mock("@/lib/api/invoices-sold", () => ({ useInvoicesSold: () => () => undefined }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn() } }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),

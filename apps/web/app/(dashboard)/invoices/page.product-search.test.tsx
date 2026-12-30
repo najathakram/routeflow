@@ -66,7 +66,6 @@ describe("InvoicesPage: product search (W-3532)", () => {
     const csv = () => mockGet.mock.calls.find(([url]) => url === "/invoices");
     await waitFor(() => expect(csv()).toBeDefined());
     expect(csv()![1].params).toEqual(expect.objectContaining(same));
-    expect([list().withSold, csv()![1].params.withSold]).toEqual([true, undefined]); // W-3656
   });
 
   it("an API that refuses the flag (400): the CSV is asked for once more without it", async () => {

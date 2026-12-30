@@ -59,6 +59,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { InvoiceNoteCell } from "@/components/InvoiceNote";
+import { useInvoicesSold } from "@/lib/api/invoices-sold";
 import { InvoiceSoldCell } from "@/components/InvoiceSoldCell";
 import { INVOICE_COLUMNS } from "./invoice-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
@@ -596,6 +597,8 @@ export default function InvoicesPage() {
     sortBy,
     sortOrder,
   };
+  const invoicesQuery = useInvoices({ ...listParams, page, limit }, { enabled: pageSize.ready });
+  const { data, isError } = invoicesQuery;
   // W-2863: the columns the business shows (display only; a CUSTOMER sees everything).
   const columns = useBusinessColumns("invoices", INVOICE_COLUMNS);
   const show = columns.show;
@@ -604,12 +607,6 @@ export default function InvoicesPage() {
   const showStatusCell = show("status") || showToCollect;
   const showNote = !isCustomer && show("note"); // W-3530: staff only
   const showSold = !isCustomer && show("sold"); // W-3656: staff only; shares the note's cell
-  // Asked once the columns are known, so the lines are read only for a list that shows them.
-  const invoicesQuery = useInvoices(
-    { ...listParams, withSold: showSold || undefined, page, limit },
-    { enabled: pageSize.ready && !columns.loading },
-  );
-  const { data, isError } = invoicesQuery;
   // With Status hidden nothing else says "late", "Void" or "Draft" in words (Due Date may be hidden
   // too): the word moves next to the Invoice #.
   const lateMark = (inv: Invoice) => {
@@ -637,6 +634,13 @@ export default function InvoicesPage() {
   const isLoading = invoicesQuery.isLoading || (!pageSize.ready && !data) || columns.loading;
 
   const invoices = data?.data ?? [];
+  // Asked once the columns are known, so only a list that shows the column asks.
+  const soldOf = useInvoicesSold(
+    showSold && !columns.loading ? invoices.map((inv) => inv.id) : [],
+    listParams.search,
+  );
+  const soldCell = (inv: Invoice, card?: boolean) =>
+    showSold && <InvoiceSoldCell sold={soldOf(inv.id)} of={inv.invoiceNumber} card={card} />;
   const meta = data?.meta;
   const totalPages = meta?.totalPages ?? 1;
   useClampPage(setPage, page, meta?.totalPages);
@@ -994,7 +998,7 @@ export default function InvoicesPage() {
               }
               extra={
                 <>
-                  {showSold && <InvoiceSoldCell inv={inv} card />}
+                  {soldCell(inv, true)}
                   {showNote && <InvoiceNoteCell inv={inv} card />}
                 </>
               }
@@ -1217,7 +1221,7 @@ export default function InvoicesPage() {
                             showSold ? "min-w-[14rem]" : "min-w-[9rem]",
                           )}
                         >
-                          {showSold && <InvoiceSoldCell inv={inv} />}
+                          {soldCell(inv)}
                           {showNote && <InvoiceNoteCell inv={inv} />}
                         </td>
                       )}

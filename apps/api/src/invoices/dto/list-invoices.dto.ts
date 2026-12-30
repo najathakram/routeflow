@@ -24,8 +24,6 @@ export class ListInvoicesDto {
   @IsOptional() @IsString() search?: string;
   /** W-3532: `search` also finds invoices by a product on one line. Staff only: ignored for a buyer. */
   @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() searchProducts?: boolean;
-  /** W-3656: each row also answers what was sold, names and counts. Staff only: ignored for a buyer. */
-  @IsOptional() @Transform(({ value }) => value === "true") @IsBoolean() withSold?: boolean;
   @IsOptional() @IsString() dateFrom?: string;
   @IsOptional() @IsString() dateTo?: string;
   @IsOptional() @IsDateString() dueFrom?: string;

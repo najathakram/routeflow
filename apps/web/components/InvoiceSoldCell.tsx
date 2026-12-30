@@ -3,22 +3,35 @@
 import * as React from "react";
 import { wrapBetween } from "@routeflow/pricing";
 import { cn } from "@routeflow/ui/web";
-import type { Invoice } from "@/lib/api/invoices";
+import type { SoldRow } from "@/lib/api/invoices-sold";
 
 const FIRST = 2;
 
 /** W-3656: what an invoice sold, in a list: two products, then "+3 more" opens the rest in the row, never the invoice. */
-export function InvoiceSoldCell({ inv, card }: { inv: Invoice; card?: boolean }) {
+export function InvoiceSoldCell({
+  sold,
+  of,
+  card,
+}: {
+  /** undefined = still loading, null = couldn't be read */
+  sold: SoldRow[] | null | undefined;
+  /** the invoice's number */
+  of: string;
+  card?: boolean;
+}) {
   const [open, setOpen] = React.useState(false);
-  if (!inv.sold) return <p className="text-sm text-navy/70">Open to see the lines</p>;
-  if (!inv.sold.length) return null;
-  const more = inv.sold.length - FIRST;
+  const rows = sold ?? [];
+  const more = rows.length - FIRST;
   const word = open ? "Show less" : `+${more} more`;
   return (
-    // w-0 min-w-full: a long name never widens the table
-    <div className="w-0 min-w-full text-sm text-navy">
+    // w-0 min-w-full: a long name never widens the table; min-h: two products and the button, so no row jumps
+    <div
+      aria-busy={sold === undefined}
+      className={cn("w-0 min-w-full text-sm text-navy", card ? "min-h-[84px]" : "min-h-[56px]")}
+    >
+      {sold === null && <p className="text-navy/70">Open to see the lines</p>}
       <ul>
-        {(open ? inv.sold : inv.sold.slice(0, FIRST)).map(({ name, headline }, i) => (
+        {(open ? rows : rows.slice(0, FIRST)).map(({ name, headline }, i) => (
           <li key={i} className="flex gap-1">
             <span title={name} className={open ? "min-w-0 break-words" : "truncate"}>
               {name}
@@ -31,7 +44,7 @@ export function InvoiceSoldCell({ inv, card }: { inv: Invoice; card?: boolean })
         <button
           type="button"
           aria-expanded={open}
-          aria-label={`${word}, what was sold on ${inv.invoiceNumber}`}
+          aria-label={`${word}, what was sold on ${of}`}
           onClick={(e) => {
             e.stopPropagation();
             setOpen(!open);

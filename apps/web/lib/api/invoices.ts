@@ -302,8 +302,6 @@ export interface Invoice extends Pick<
   internalNotes?: string;
   /** W-3530: the staff's private note; staff reads only (absent for a customer or driver). */
   staffNote?: string | null;
-  /** W-3656: list rows asked for with `withSold`; staff only. Absent = a product couldn't be read. */
-  sold?: { name: string; headline: string }[];
   referenceNumber?: string;
   subject?: string;
   terms?: string;
@@ -403,19 +401,16 @@ interface PaginatedResponse<T> {
 export const invoicesKey = (params?: unknown) => ["invoices", params] as const;
 
 /**
- * W-3532: the invoice list, for the page and its CSVs. An older API answers 400 to a flag it doesn't know; ask again
- * without it, the newest first, so the list still opens and the search works by number, customer and tracking.
+ * W-3532: the invoice list, for the page and its CSVs. An older API answers 400 to `searchProducts`; ask once more
+ * without it, so the search still works by number, customer and tracking.
  */
-export async function getInvoiceList(
-  params?: object & { searchProducts?: boolean; withSold?: boolean },
-): Promise<{ data: any }> {
+export async function getInvoiceList<P extends { searchProducts?: boolean }>(params?: P) {
   try {
     return await apiClient.get("/invoices", { params });
   } catch (err) {
     const status = (err as { response?: { status?: number } })?.response?.status;
-    const flag = (["withSold", "searchProducts"] as const).find((f) => params?.[f]);
-    if (!flag || status !== 400) throw err;
-    return getInvoiceList({ ...params, [flag]: undefined });
+    if (!params?.searchProducts || status !== 400) throw err;
+    return apiClient.get("/invoices", { params: { ...params, searchProducts: undefined } });
   }
 }
 
@@ -433,8 +428,6 @@ export function useInvoices(
     search?: string;
     /** W-3532: `search` also finds invoices by a product on one line; staff only, honoured by the server. */
     searchProducts?: boolean;
-    /** W-3656: each row also answers what was sold; staff only, honoured by the server. */
-    withSold?: boolean;
     dateFrom?: string;
     dateTo?: string;
     /** Due-date window (YYYY-MM-DD, inclusive) — the invoices-page due-soon chips. */

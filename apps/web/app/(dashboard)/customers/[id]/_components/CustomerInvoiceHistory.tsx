@@ -41,6 +41,7 @@ import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { WriteLink } from "@/lib/read-only-gate";
+import { useInvoicesSold } from "@/lib/api/invoices-sold";
 import { InvoiceSoldCell } from "@/components/InvoiceSoldCell";
 import { MovedFromLabel } from "@/components/invoices/MovedFromLabel";
 import { INVOICE_COLUMNS } from "../../../invoices/invoice-columns";
@@ -101,15 +102,15 @@ export function CustomerInvoiceHistory({
     isError: invoicesFailed,
     refetch,
   } = useInvoices(
-    {
-      ...historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page, limit }),
-      withSold: showSold || undefined,
-    },
-    { enabled: pageSize.ready && !columns.loading },
+    historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page, limit }),
+    { enabled: pageSize.ready },
   );
-  const invoicesLoading =
-    invoicesQueryLoading || ((!pageSize.ready || columns.loading) && !invoicesData);
+  const invoicesLoading = invoicesQueryLoading || (!pageSize.ready && !invoicesData);
   const invoices = invoicesData?.data ?? [];
+  const soldOf = useInvoicesSold(
+    showSold && !columns.loading ? invoices.map((inv) => inv.id) : [],
+    search || undefined,
+  );
   const meta = invoicesData?.meta;
   const total = meta?.total ?? invoices.length;
   const totalPages = meta?.totalPages ?? 1;
@@ -419,7 +420,7 @@ export function CustomerInvoiceHistory({
                       </td>
                       {showSold && (
                         <td className="min-w-[14rem] max-w-[16rem] px-4 py-3">
-                          <InvoiceSoldCell inv={inv} />
+                          <InvoiceSoldCell sold={soldOf(inv.id)} of={inv.invoiceNumber} />
                         </td>
                       )}
                       <td className="px-6 py-3">

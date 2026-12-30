@@ -1,5 +1,6 @@
-import { summarizeByProduct, type FamilyProduct, type FamilyRow } from "@routeflow/pricing";
+import { summarizeByProduct, type FamilyProduct } from "@routeflow/pricing";
 import { describeDb } from "../common/testing/db-spec";
+import { soldByInvoice } from "./invoice-list-sold";
 import { issuedEditDbHarness } from "./testing/issued-edit-db-harness";
 
 jest.mock("./invoice-pdf.service", () => ({ InvoicePdfService: jest.fn() }));
@@ -11,7 +12,7 @@ describeDb("W-3656: what was sold, list and page - real Postgres", () => {
 
   it("mixed units, a confirmed line, old lines and a charge: the list says what the page says", async () => {
     const { prisma, invoicesService } = h.ctx;
-    const { tenantId, customerId, inv, actor } = await h.seed("mine", { lines: [] });
+    const { tenantId, inv, actor } = await h.seed("mine", { lines: [] });
     const foreign = await h.newTenant("other");
     const base = { unit: "each", pricePerUnit: 10, unitsPerBox: 10 };
     const make = (name: string, more: object = {}) =>
@@ -43,10 +44,9 @@ describeDb("W-3656: what was sold, list and page - real Postgres", () => {
     const config = invoicesService["systemConfig"] as unknown as { getAll: jest.Mock };
     config.getAll.mockResolvedValue({ "invoice.productLines": JSON.stringify(productLines) });
 
-    const ask = (query: object, user: unknown) =>
-      h.run(tenantId, () => invoicesService.findAll(query as never, user as never));
-    const { data } = await ask({ withSold: true, customerId }, actor("OPERATOR"));
-    const sold = (data[0] as unknown as { sold: FamilyRow[] }).sold;
+    const ask = (as: string) =>
+      h.run(as, () => soldByInvoice(prisma, invoicesService["systemConfig"], [inv.id]));
+    const [{ sold }] = await ask(tenantId);
     const page = await h.run(tenantId, () => invoicesService.findOne(inv.id, actor("OPERATOR")));
     // as ProductTotals counts them on the web, from the JSON it gets
     const items = JSON.parse(JSON.stringify(page.items)) as { product: FamilyProduct | null }[];
@@ -62,10 +62,6 @@ describeDb("W-3656: what was sold, list and page - real Postgres", () => {
     expect(sold.map((r) => r.headline)).toEqual(rows.map((r) => r.headline));
     expect(JSON.stringify(sold)).not.toContain("Foreign");
 
-    const buyers = [actor("CUSTOMER"), { ...actor("OPERATOR"), type: "BUYER" }];
-    for (const user of buyers) {
-      // eslint-disable-next-line no-await-in-loop
-      expect(JSON.stringify(await ask({ withSold: true }, user))).not.toMatch(/"sold"|Acme Pod/);
-    }
+    expect(await ask(foreign)).toEqual([]); // the id of another business: nothing
   });
 });
