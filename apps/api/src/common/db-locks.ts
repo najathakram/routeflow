@@ -146,6 +146,8 @@ export const LOCK_FAMILIES = [
   "po-send",
   // W-2474: `<tenantId>:<estimateId>` serialises one estimate email send (stale check -> PDF -> email -> claim), try mode: a second send is refused.
   "estimate-send",
+  // W-3658: `<tenantId>:<creditNoteId>` serialises one credit memo email send (cap -> PDF -> email), try mode: a second send is refused.
+  "credit-memo-send",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**
@@ -273,6 +275,8 @@ const POOL_MAX: Record<string, number | undefined> = {
   "po-send": 8,
   // `estimate-send` (W-2474): staff request-path, one pinned connection per in-flight estimate email (held across the send, seconds); try mode, no waiters.
   "estimate-send": 4,
+  // `credit-memo-send` (W-3658): the same shape as `estimate-send`.
+  "credit-memo-send": 4,
   "tenant-mirror": 4,
   // Public, anonymous, request-path and short (check-slot-then-create), same
   // shape as `billing`'s reasoning — but reachable by anyone on the internet

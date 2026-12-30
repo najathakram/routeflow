@@ -18,7 +18,7 @@ import type {
   ToCollectState,
 } from "@routeflow/types";
 import { API_ERROR_CODES } from "@routeflow/types";
-import type { ProductLine, ProductTotalsPlace } from "@routeflow/pricing";
+import type { CategoryTaxType, ProductLine, ProductTotalsPlace } from "@routeflow/pricing";
 import type { InvoiceSendLock, InvoiceSendState } from "@/lib/invoice-send-state";
 import {
   isAlreadyBilledRunError,
@@ -170,7 +170,9 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   /** The levy this line billed (a Decimal arrives as a string); 0 for an exempt customer. CQ-03 names it. */
   categoryTaxAmount?: number | string | null;
   /** The category's tax type frozen on the line at sale time (B297). Null on a line billed before that migration. */
-  categoryTaxType?: string | null;
+  categoryTaxType?: CategoryTaxType | null;
+  categoryTaxRate?: number | string | null;
+  categoryPriceIncludesTax?: boolean | null;
   /** The category row `GET /invoices/:id` includes: its name and type name the levy charge ("CRV deposit"). */
   trackedCategory?: {
     id: string;

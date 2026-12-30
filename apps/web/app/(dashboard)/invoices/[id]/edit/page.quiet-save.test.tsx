@@ -226,6 +226,27 @@ describe("W-2602 quiet save", () => {
     expect(reviewStep()).toBeNull();
   });
 
+  it("W-3734: a confirmed order: the review says it goes back to Pending, the message that it changed", async () => {
+    mockInvoice = invoice({ order: { status: "CONFIRMED", orderNumber: "1042" } });
+    answers(preview({}, { orderBackToPending: true }));
+    updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "SENT" }));
+    renderWithProviders(<EditInvoicePage />);
+    const user = await press("6");
+    expect(screen.getByText("Order #1042 goes back to Pending.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(toast.mock.calls.at(-1)?.[0].title).toBe("Invoice updated. The order changed too.");
+  });
+
+  it("W-3734: only the notes changed: nothing is said of the order", async () => {
+    answers(preview({}, { totalAfter: 44, stock: [] }));
+    updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "SENT" }));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText(/add any notes/i), "Ring twice");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(toast.mock.calls.at(-1)?.[0].title).toBe("Invoice updated");
+  });
+
   it("lowering a delivered line shows the review and saves nothing", async () => {
     const cut = {
       orderItemId: "oi-1",

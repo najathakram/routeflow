@@ -304,7 +304,7 @@
 - `apps/web/lib/site-raw-path.ts`: `type SitePathClass`, `classifySitePath(rawPath)`
 - `apps/web/lib/socket.ts`: `interface SocketAuthRecovery`, `isJwtExpired(token, nowMs)`, `connectSocket(token, recovery?)`, `disconnectSocket()`
 - `apps/web/lib/split-invoice-line.ts`: `interface SplitInvoiceLine`, `interface SplitSourceLine`, `toSplitInvoiceLine(li, productName)`, `previewSplitLineTotal(line, billQty)`
-- `apps/web/lib/staff-access.tsx`: `STAFF_ACCESS_COPY`, `ACCESS_CHANGED_TOAST`, `staffAccessOf(perms)`, `type GivenAccess`, `useStaffAccess()`, `usePriceFixed()`, `StaffAccessProvider({…})`, `StaffAccessValue`
+- `apps/web/lib/staff-access.tsx`: `STAFF_ACCESS_COPY`, `ACCESS_CHANGED_TOAST`, `staffAccessOf(perms)`, `type GivenAccess`, `useStaffAccess()`, `usePriceFixed()`, `usePricesOpen()`, `StaffAccessProvider({…})`, `StaffAccessValue`
 - `apps/web/lib/staff-price-override.ts`: `interface OverridableLine`, `applyTypedPrice(li, typed, opts?)`
 - `apps/web/lib/static-site-page.ts`: `{STATIC_SITE_PAGES, STATIC_SITE_PAGE_NAMES, StaticSitePage}`, `ANALYTICS_SRC`, `FIRST_TOUCH_SRC`, `FIRST_TOUCH_TAG`, `BRAND_TOKENS_ID`, `brandTokensTag(palette)`, `renderSitePage(html, brand, palette)`, `visitCountTags(page, websiteId)`, `withVisitCount(html, page, websiteId)`, `withFirstTouch(html)`
 - `apps/web/lib/static-site-pages.ts`: `STATIC_SITE_PAGES`, `type StaticSitePage`, `STATIC_SITE_PAGE_NAMES`
@@ -351,7 +351,7 @@
 - `apps/web/lib/use-no-shell-scroll.ts`: `useNoShellScroll(ref)`
 - `apps/web/lib/use-order-line-order.ts`: `LINE_ORDER_BUSY`, `LINE_ORDER_CLOSED`, `LINE_ORDER_CHANGED`, `useOrderLineOrder({…})`
 - `apps/web/lib/use-payment-status-check.ts`: `useHolderUnknown(holder, isOpen)`, `usePaymentStatusCheck(holder, onRecorded?, isOpen)`, `type PaymentStatusCheck`
-- `apps/web/lib/use-print-invoice.ts`: `usePrintInvoice()`
+- `apps/web/lib/use-print-invoice.ts`: `offerOpenPdf(toast, blob, index, total)`, `usePrintInvoice()`
 - `apps/web/lib/use-reduced-motion.ts`: `useReducedMotion()`
 - `apps/web/lib/use-reset-on-open.ts`: `useResetOnOpen(open, today, reset)`
 - `apps/web/lib/use-restriction-warning-retry.tsx`: `useRestrictionWarningRetry()`
