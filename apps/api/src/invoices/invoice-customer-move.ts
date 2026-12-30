@@ -53,6 +53,7 @@ import { confirmInvoiceLed } from "../orders/delivered-line-facts";
 import { returnToDraftInTx } from "./invoice-draft-return";
 import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
+import { movedLines } from "./moved-prices";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 
 /**
@@ -653,16 +654,7 @@ async function isUndoTarget(
   invoiceId: string,
   targetId: string,
 ): Promise<boolean> {
-  const last = await db.auditLog.findFirst({
-    where: {
-      tenantId,
-      entityType: "invoice",
-      entityId: invoiceId,
-      action: "invoice.customer-changed",
-    },
-    orderBy: { createdAt: "desc" },
-    select: { meta: true },
-  });
+  const last = await lastCustomerMove(db, tenantId, invoiceId);
   return (
     (last?.meta as { before?: { customerId?: string } } | null)?.before?.customerId === targetId
   );
@@ -1251,13 +1243,14 @@ export class InvoiceCustomerMove {
         before: { customerId: fromCustomerId },
         after: { customerId: now.targetId },
         reason: moveReason(now.facts, dto.reason),
-        ...(paidMove
-          ? {
-              extra: now.facts.undoOf ? { undoOf: now.facts.undoOf } : { paidBy: now.facts.paidBy },
-            }
-          : now.facts.undoExempt
-            ? { extra: { undoOf: now.facts.undoExempt } }
-            : {}),
+        extra: {
+          lines: movedLines(now.inv.items),
+          ...(paidMove
+            ? now.facts.undoOf
+              ? { undoOf: now.facts.undoOf }
+              : { paidBy: now.facts.paidBy }
+            : now.facts.undoExempt && { undoOf: now.facts.undoExempt }),
+        },
         refs: [
           { type: "Invoice", id, label: now.inv.invoiceNumber },
           { type: "Customer", id: fromCustomerId },

@@ -119,7 +119,7 @@ const str = (v: unknown): string | null => {
   return (v as { toString(): string }).toString();
 };
 const log = new Logger("invoice-line-override");
-const ladderProduct = (p: PricedProduct): LadderProduct => ({
+export const ladderProduct = (p: PricedProduct): LadderProduct => ({
   unit: p.unit,
   unitsPerBox: p.unitsPerBox,
   pricePerUnit: str(p.pricePerUnit) ?? "0",
@@ -255,6 +255,41 @@ export function priceInvoiceLine(args: {
   };
 }
 
+/** A unit's list and tier price: the ladder's, or the customer layer's own when it has a row. */
+export function unitPrices(
+  ctx: Pick<LineOverrideCtx, "ladders" | "layerOf">,
+  product: PricedProduct,
+  label: string,
+  tier: number,
+) {
+  const lp = ladderProduct(product);
+  const units = ctx.ladders.get(String(product.id)) ?? [];
+  const layer = ctx.layerOf?.({ ...product, id: String(product.id) }, label) ?? null;
+  try {
+    // the ladder is still resolved (unknown unit / invalid tier refused as master); the layer row's own list and price win
+    const ladderList = resolveUnitPrice(lp, units, label, 1);
+    const ladderTier = resolveUnitPrice(lp, units, label, tier);
+    return {
+      listPrice: layer ? layer.listPrice : ladderList,
+      tierPrice: layer ? layer.price : ladderTier,
+      layer,
+    };
+  } catch (e) {
+    if (e instanceof InvalidTierError) {
+      throw new BadRequestException(
+        "This customer's pricing tier is invalid (must be 1-5) — fix it on the customer first.",
+      );
+    }
+    if (e instanceof UnknownUnitError) {
+      throw new BadRequestException({
+        code: API_ERROR_CODES.UNIT_NOT_OFFERED,
+        message: `The ${e.unitLabel} is no longer offered for this product — choose another unit, or ask an admin to add it back.`,
+      });
+    }
+    throw e;
+  }
+}
+
 /** A unit line: the ladder's tier-1 (list) and tier unit prices, then the one rule. */
 function decideUnit(
   ctx: LineOverrideCtx,
@@ -266,8 +301,6 @@ function decideUnit(
 ) {
   const lp = ladderProduct(product);
   const units = ctx.ladders.get(String(product.id)) ?? [];
-  let listPrice: number;
-  let tierPrice: number;
   // SA-1044: a held row whose level the ladder deleted or resized bills at its own snapshot (list and tier),
   // the customer layer ignored; a NEW row on a missing level still gets the 400 below.
   const snap: HeldLevel | null = held
@@ -285,31 +318,9 @@ function decideUnit(
     );
   }
   const keep = snap != null && (state === "gone" || state === "resized");
-  const layer = keep
-    ? null
-    : (ctx.layerOf?.({ ...product, id: String(product.id) }, label) ?? null);
-  if (keep) ({ tierPrice, listPrice } = heldSnapshotPrices(snap));
-  else
-    try {
-      // the ladder is still resolved (unknown unit / invalid tier refused as master); the layer row's own list and price win
-      const ladderList = resolveUnitPrice(lp, units, label, 1);
-      const ladderTier = resolveUnitPrice(lp, units, label, tier);
-      listPrice = layer ? layer.listPrice : ladderList;
-      tierPrice = layer ? layer.price : ladderTier;
-    } catch (e) {
-      if (e instanceof InvalidTierError) {
-        throw new BadRequestException(
-          "This customer's pricing tier is invalid (must be 1-5) — fix it on the customer first.",
-        );
-      }
-      if (e instanceof UnknownUnitError) {
-        throw new BadRequestException({
-          code: API_ERROR_CODES.UNIT_NOT_OFFERED,
-          message: `The ${e.unitLabel} is no longer offered for this product — choose another unit, or ask an admin to add it back.`,
-        });
-      }
-      throw e;
-    }
+  const { listPrice, tierPrice, layer } = keep
+    ? { ...heldSnapshotPrices(snap), layer: null }
+    : unitPrices(ctx, product, label, tier);
   const d = decideStaffOverride({
     overridePrice: typed,
     baselinePrice: tierPrice,

@@ -94,6 +94,7 @@ export const customerPage = page(customer);
 /** W-3599: what the edit page reads beside the open fields, with the switch only. */
 const editFields = only("issuedEditOn creditedLineIds", {
   editBlocked: only("reason orderId orderNumber draft"),
+  movedPrices: only("id was reason price back left unread"), // W-3621
 });
 const withReasons = (out: Row, row: Row): Row => {
   const reasons = only("", { items: only("id overrideReason") })(row).items as Row[] | undefined;

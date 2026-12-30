@@ -470,7 +470,7 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
       where: { tenantId: s.tenantId, action: "invoice.customer-changed" },
       orderBy: { createdAt: "asc" },
     });
-    expect((rows[1].meta as any).extra).toEqual({ undoOf: rows[0].id });
+    expect((rows[1].meta as any).extra).toEqual({ undoOf: rows[0].id, lines: expect.any(String) });
     await expect(move(s, b.id, { paidBy: undefined })).rejects.toMatchObject({
       response: { reason: "NOT_DRAFT" },
     });
