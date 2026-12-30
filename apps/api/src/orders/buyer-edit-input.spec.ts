@@ -63,6 +63,7 @@ const VALUE: Record<string, unknown> = {
   shippingFee: 1,
   appliedCreditNotes: [],
   inlineReturn: {},
+  previewReturn: true, // W-3747: staff only; a buyer body carrying it is refused
   restrictionOverrides: [],
   warningHash: "x",
   invoiceUpdate: { invoiceId: "x", choices: {} }, // B1659 C1b: staff only; a buyer body carrying it is refused

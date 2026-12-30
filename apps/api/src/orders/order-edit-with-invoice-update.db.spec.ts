@@ -27,7 +27,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "../invoices/invoices.service";
 import { writeOffInvoice } from "../invoices/invoice-write-off";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
-import { EditDryRun } from "./edit-overpay-judge";
+import { EditDryRun } from "./edit-dry-run";
 import { NumberingService } from "../import/numbering.service";
 import { NSF_FEE_DESCRIPTION_PREFIX } from "@routeflow/pricing";
 

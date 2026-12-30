@@ -33,7 +33,7 @@ import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { writeOffInvoice } from "../invoices/invoice-write-off";
 import { OUT_OF_STEP_EDIT_COPY } from "../invoices/invoice-order-match";
-import { EditDryRun } from "./edit-overpay-judge";
+import { EditDryRun } from "./edit-dry-run";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
