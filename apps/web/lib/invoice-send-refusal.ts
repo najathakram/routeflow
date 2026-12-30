@@ -1,5 +1,5 @@
 import { API_ERROR_CODES } from "@routeflow/types";
-import { CODED_COPY } from "./generic-toast-copy";
+import { CODED_COPY, LONG_TOAST_MS, genericToastCopy } from "./generic-toast-copy";
 import { isInvoiceStale } from "./invoice-stale";
 import { useMutedWhileOpen } from "./use-muted-while-open";
 
@@ -13,12 +13,25 @@ export const isSendOutOfStep = (err: unknown): boolean =>
   (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code ===
   API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW;
 
+/** W-3664: the email went out and the invoice did not follow. Never worded as a failed email. */
+export const isEmailedNotRecorded = (err: unknown): boolean =>
+  (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code ===
+  API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING;
+
+export const emailedNotRecordedToast = (err: unknown, draft: boolean) =>
+  ({
+    title: draft ? "The email went out. The invoice is not issued yet." : "The email went out.",
+    description: genericToastCopy(err),
+    variant: "warning",
+    duration: LONG_TOAST_MS,
+  }) as const;
+
 /**
  * W-2549: every send refusal the invoice page words itself (the out-of-step toast, the "Email isn't set up" toast, the
  * send-failed modal). The page's send hooks opt the app-wide toast out for exactly these.
  */
 export const invoicePageExplainsSendError = (err: unknown): boolean => {
-  if (isSendOutOfStep(err) || isInvoiceStale(err)) return true;
+  if (isSendOutOfStep(err) || isInvoiceStale(err) || isEmailedNotRecorded(err)) return true;
   const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
   return (
     code === API_ERROR_CODES.EMAIL_NOT_CONFIGURED || code === API_ERROR_CODES.EMAIL_SEND_FAILED

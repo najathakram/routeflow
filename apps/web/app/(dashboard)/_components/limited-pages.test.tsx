@@ -494,6 +494,45 @@ describe("records: a page of facts", () => {
     expect(/issue it without an email/.test(said.textContent!)).toBe(offered);
     expect(!!button("Issue invoice")).toBe(offered);
   });
+  it("a colleague emailed it, this old page presses Email: nothing new; Email again sends a second (W-3664)", async () => {
+    const sendState = { state: "never", lastSentAt: null, lastSentTo: null };
+    const at = "2026-12-02T00:00:00.000Z";
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, sendState };
+    mockSend.mockImplementationOnce(async () => {
+      const theirs = { state: "unchanged", lastSentAt: at, lastSentTo: "jo@acme.test" };
+      mockAnswers[`/invoices/${ID}`] = { ...invoice, updatedAt: at, sendState: theirs };
+      return { data: { success: true, sentTo: "jo@acme.test", alreadyEmailed: true } };
+    });
+    mockSend.mockResolvedValue({ data: { success: true, sentTo: "jo@acme.test" } });
+    record(`/invoices/${ID}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Email invoice" }));
+    const said = await screen.findAllByText(
+      "Already emailed to jo@acme.test. Nothing new was sent.",
+    );
+    expect(said).not.toHaveLength(0);
+    expect(screen.queryByText("Invoice emailed")).toBeNull();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Email again" }));
+    const ask = await screen.findByRole("dialog");
+    await userEvent.click(within(ask).getByRole("button", { name: "Email again" }));
+    expect(await screen.findAllByText("Invoice emailed")).not.toHaveLength(0);
+    expect(mockSend.mock.calls.map((c) => c[2].shownLastSentAt)).toEqual([null, at]);
+    expect(mockSend.mock.calls[1][2].expectedUpdatedAt).toBe(at);
+  });
+  it.each([
+    ["a draft", draft, "Issue and email", "The email went out. The invoice is not issued yet."],
+    ["an issued invoice", invoice, "Email invoice", "The email went out."],
+  ])("the email went, %s did not follow: a true title (W-3664)", async (_n, shown, name, title) => {
+    mockAnswers[`/invoices/${ID}`] = shown;
+    const message = "Emailed to jo@acme.test. The next step.";
+    const data = { code: "INVOICE_SENT_STATUS_PENDING", message };
+    mockSend.mockRejectedValue(Object.assign(new Error("x"), { response: { status: 503, data } }));
+    record(`/invoices/${ID}`);
+    await userEvent.click(await screen.findByRole("button", { name }));
+    expect(await screen.findAllByText(title)).not.toHaveLength(0);
+    expect(screen.getAllByText(message)).not.toHaveLength(0);
+    expect(screen.queryByText("Couldn't email this invoice")).toBeNull();
+  });
   it("with payments access Paid and Balance due are the served figures", async () => {
     mockAnswers[`/invoices/${ID}`] = { ...invoice, paidAmount: 30, balanceDue: 70 };
     record(`/invoices/${ID}`, P);

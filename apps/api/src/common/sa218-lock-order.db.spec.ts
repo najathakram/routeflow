@@ -301,6 +301,7 @@ describeDb(
         "invoice-first-sale",
         "order-merge",
         "returns-customer",
+        "invoice-send",
         "customer-credit",
         "payment-ref",
         "counter-tender",

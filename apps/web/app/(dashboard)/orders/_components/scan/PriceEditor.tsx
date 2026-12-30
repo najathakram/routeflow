@@ -4,6 +4,7 @@ import * as React from "react";
 import { X } from "lucide-react";
 import { Button, cn } from "@routeflow/ui/web";
 import { computeLineSubtotal, perUnitPrice, pillLabel, unitWords } from "@routeflow/pricing";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { MarginHint } from "@/components/MarginHint";
 import { MoneyInput } from "@/components/MoneyInput";
 import { PriceReason } from "@/components/PriceReason";
@@ -20,7 +21,6 @@ export interface PriceEditorProps {
   /** `floorForCategory(marginConfig, line.category)` — resolved by the caller, as for the row. */
   marginFloor: number;
   floorAcked: boolean;
-  costRevealed: boolean;
   priceHistoryEntry?: { lastPrice: number };
   onQtyDelta: (delta: number) => void;
   /** #2865 case c (SA-632): set while the line's default selling unit is not yet resolved: the qty controls are locked. */
@@ -32,7 +32,6 @@ export interface PriceEditorProps {
   onSetDiscountedPrice: (value: number | null) => void;
   onSetToFloor: (floorPrice: number) => void;
   onAckFloor: () => void;
-  onToggleCostRevealed: () => void;
   onClose: () => void;
   /** The sheet is gone, whatever closed it. */
   onLeave?: () => void;
@@ -57,7 +56,6 @@ export function PriceEditor({
   line: li,
   marginFloor,
   floorAcked,
-  costRevealed,
   priceHistoryEntry,
   onQtyDelta,
   pendingUnit,
@@ -68,7 +66,6 @@ export function PriceEditor({
   onSetDiscountedPrice,
   onSetToFloor,
   onAckFloor,
-  onToggleCostRevealed,
   onClose,
   onLeave,
   onSetOverrideReason,
@@ -341,9 +338,8 @@ export function PriceEditor({
           acked={floorAcked}
           onSetToFloor={onSetToFloor}
           onSellAnyway={onAckFloor}
-          concealed={!costRevealed}
-          onToggleConcealed={onToggleCostRevealed}
         />
+        {li.unitCost != null && <CostEye className="-mt-2" />}
 
         <div className="flex items-center justify-between border-t border-surface-border pt-3">
           <div>

@@ -424,7 +424,7 @@ export const POLICY_REGISTRY = [
     default: "standard",
     scopes: ["TENANT"],
     description:
-      "How pages with cost figures start: 'standard' = nothing chosen (New sale hidden, other pages shown); " +
+      "How pages with cost figures start: 'standard' = nothing chosen (New sale, invoice edit and orders hidden, other pages shown); " +
       "'shown' = shown; 'hidden' = behind an eye the person taps; 'off' = not shown on those screens. " +
       "This hides cost from people looking at the screen; it does not change who may see cost.",
     added: "2026-12-15",
