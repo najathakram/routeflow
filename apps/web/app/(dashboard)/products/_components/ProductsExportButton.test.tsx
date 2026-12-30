@@ -1,5 +1,6 @@
 import * as React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { CostPage } from "@/test-utils/cost-page";
 import { ProductsExportButton } from "./ProductsExportButton";
 
 const toast = jest.fn();
@@ -115,6 +116,21 @@ describe("ProductsExportButton", () => {
     fireEvent.click(screen.getByTestId("products-export-download"));
     await waitFor(() => expect(downloadCsvBlob).toHaveBeenCalledTimes(1));
     expect(get.mock.calls[0][1].params).toMatchObject({ portalVisible: false });
+  });
+
+  it.each([
+    ["hidden", "true"],
+    ["shown", undefined],
+  ] as const)("costs %s on the page: hideCost is sent as %s (W-3689)", async (start, sent) => {
+    render(
+      <CostPage start={start}>
+        <ProductsExportButton total={3} filters={{}} />
+      </CostPage>,
+    );
+    open();
+    fireEvent.click(screen.getByTestId("products-export-download"));
+    await waitFor(() => expect(downloadCsvBlob).toHaveBeenCalledTimes(1));
+    expect(get.mock.calls[0][1].params.hideCost).toBe(sent);
   });
 
   it("no portal filter -> portalVisible is not sent at all", async () => {

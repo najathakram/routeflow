@@ -1,5 +1,6 @@
 "use client";
 
+import { useCostDisplay } from "./cost/CostDisplay";
 import { useCatalogWhenOpen } from "@/lib/api/catalog-when-open";
 import { useEscapeClosesInner } from "@/lib/use-escape-closes-inner";
 import * as React from "react";
@@ -91,6 +92,7 @@ export function InlineCreateProductModal({
   onCancelWithInput,
 }: InlineCreateProductModalProps) {
   const { toast } = useToast();
+  const { shown: costShown } = useCostDisplay();
   // The read-only line after a refused save: a Modal shows it, but this window covers the Modal.
   const notice = React.useContext(ModalNoticeContext);
   const w = unitWords();
@@ -529,8 +531,10 @@ export function InlineCreateProductModal({
               </div>
               {initialCost != null && initialCost > 0 && (
                 <p className="mt-1 text-[11px] text-navy/70">
-                  Suggested from invoice cost ${initialCost.toFixed(2)} + 30%. Cost is saved to the
-                  product — finish setup later from its page.
+                  {costShown
+                    ? `Suggested from invoice cost $${initialCost.toFixed(2)} + 30%.`
+                    : "Suggested from the invoice cost."}{" "}
+                  Cost is saved to the product — finish setup later from its page.
                 </p>
               )}
             </div>
