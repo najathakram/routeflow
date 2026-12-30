@@ -160,7 +160,7 @@ describe("W-3547: what keeps its stored answer", () => {
   });
 });
 
-describe("W-3547: a line stored without a split keeps its pack only as the fallback", () => {
+describe("W-3547: a line stored without a split uses its own size only where the sent count adds up to it", () => {
   const boxed = (unitsPerBox: number | null) =>
     new Map([["prod-box", { id: "prod-box", unitsPerBox, trackedCategoryId: "cat-lv" }]]) as never;
   const today24 = boxed(24);
@@ -168,11 +168,19 @@ describe("W-3547: a line stored without a split keeps its pack only as the fallb
     row({ productId: "prod-box", unitsPerBox, categoryTaxAmount: 12, ...over });
   const sent = (over: Record<string, unknown>) => [item({ boxes: 2, pieces: 0, ...over })];
 
+  const noCount = { boxes: undefined, pieces: undefined };
+
   // The same request on a line stored with no pack at all is what the line answered before W-3547.
   it.each([
     ["a split at today's 24", { qty: 48 }, { boxes: 2, subtotal: 62 }],
     ["a split at a size of its own, 18", { qty: 36 }, { unitsPerBox: 18, categoryTaxAmount: 18 }],
     ["a split and its size", { qty: 48, unitsPerBox: 24 }, { boxes: 2, subtotal: 62 }],
+    ["a new size alone", { qty: 3, ...noCount, unitsPerBox: 24 }, { boxes: null, subtotal: 93 }],
+    [
+      "a new size alone and a price",
+      { qty: 2, ...noCount, unitsPerBox: 24, unitPrice: 32 },
+      { subtotal: 64, categoryTaxAmount: 24 },
+    ],
     ["under one box and the size", { qty: 6, boxes: 0, pieces: 6, unitsPerBox: 24 }, { pieces: 6 }],
   ])("%s is saved as before, money included", (_what, over, want) => {
     const saved24 = edit(sent(over), [at(12)], today24);
@@ -193,15 +201,10 @@ describe("W-3547: a line stored without a split keeps its pack only as the fallb
     });
   });
 
-  it("a count that names no size falls back on the line's own; with none it is refused", () => {
-    expect(edit(sent({ qty: 25 }), [at(12)], today24)).toMatchObject({
-      unitsPerBox: 12,
-      qty: 25,
-      boxes: 2,
-      subtotal: 62,
-      categoryTaxAmount: 12.5,
-    });
-    expect(() => edit(sent({ qty: 25 }), [at(null)], today24)).toThrow("set the box and piece");
+  it("a count that does not add up and names no size is refused, as on a line with no pack", () => {
+    for (const qty of [2, 25])
+      for (const pack of [12, null])
+        expect(() => edit(sent({ qty }), [at(pack)], today24)).toThrow("set the box and piece");
   });
 
   it("a size that contradicts the sent count is refused", () => {
