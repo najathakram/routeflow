@@ -734,10 +734,11 @@ export class OrderTemplatesService {
     const day = startOfUtcDay(today);
     const markKey = runDayKey("done", day);
     // Nothing is due today for a business that isn't active at its own hour. Its mark keeps the later runs from taking it for a
-    // missed one when it is opened meanwhile. Read before the active ones, so one opened in between is in both, never in neither.
+    // missed one when it is opened meanwhile. Read before the active ones, so one opened in between is in both: it runs, as at its
+    // own hour nobody asks for the mark.
     if (tick) {
       const notActive = await this.prisma.tenant.findMany({
-        where: { status: { not: "ACTIVE" } },
+        where: { status: { not: "ACTIVE" }, deletedAt: null },
         select: { id: true, config: { select: TENANT_ZONE_SELECT } },
       });
       for (const t of notActive) {
@@ -839,7 +840,7 @@ export class OrderTemplatesService {
     const attempted = new Set<string>(); // templates this run already dealt with: a business's second try passes them by
     const runBusiness = (tenant: { id: string; missed?: Date }) =>
       this.tenantCtx.run(tenant.id, async () => {
-        if (tick && (await this.isRunFinished(markKey, tenant.id))) {
+        if (tenant.missed && (await this.isRunFinished(markKey, tenant.id))) {
           noMark.add(tenant.id);
           return;
         }
@@ -970,7 +971,7 @@ export class OrderTemplatesService {
       if (missed && madeLate.has(id))
         await this.tenantCtx.run(id, () =>
           this.notifyOperators(
-            "Today's standing orders were made later than usual. Check for any you had already typed in yourself.",
+            "Some of today's standing orders were made later than usual. Check for any you had already typed in yourself.",
           ).catch(() => {}),
         );
 

@@ -184,7 +184,9 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
     }) as OrdersService;
     templates = buildTemplatesService(prisma, ordersService);
 
-    tenantId = (await raw.tenant.create({ data: { slug, name: `B1054 race ${slug}` } })).id;
+    tenantId = (
+      await raw.tenant.create({ data: { slug, name: `B1054 race ${slug}`, status: "ACTIVE" } })
+    ).id;
     // The cron lists ACTIVE tenants from the whole database; narrow that one read to ours. Every
     // other member is forwarded to the real PrismaService, bound to it (its internals are private).
     const scoped = new Proxy(prisma, {
@@ -339,6 +341,7 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
       [
         "joined to another order",
         async (_id, otherTemplateId) => {
+          jest.setSystemTime(new Date("2027-01-01T08:11:00Z"));
           await generate(otherTemplateId); // the customer's waiting orders become one
           expect(await orders()).toHaveLength(1);
         },

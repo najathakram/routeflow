@@ -729,6 +729,18 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
       expect(await runAt(LA, at("08"))).toBe(0);
     });
 
+    it("the mark speaks to a missed run only: marked, then at its own hour, its order is made", async () => {
+      add("t1");
+      expect(await runAt(NY, at("06"), "TRIAL")).toBe(0);
+      expect(await runAt(LA, at("08"))).toBe(1); // active since, and in a later zone
+    });
+
+    it("a deleted business is not read for a mark", async () => {
+      await runAt(NY, at("06"));
+      const wheres = prisma.tenant.findMany.mock.calls.map(([args]: any) => args.where);
+      expect(wheres).toContainEqual({ status: { not: "ACTIVE" }, deletedAt: null });
+    });
+
     it("Los Angeles moves to New York time between the runs: made at the next one", async () => {
       add("t1");
       expect(await runAt(LA, at("06"))).toBe(0);
