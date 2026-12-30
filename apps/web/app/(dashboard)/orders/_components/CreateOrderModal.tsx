@@ -2388,7 +2388,6 @@ export function CreateOrderModal({
   const familyPrice = useNewOrderFamilyPrice({
     lineItems,
     setLineItems,
-    // the remembered prices too: an Undo must not bring back a price from before they arrived
     hold:
       !priceEditAllowed ||
       priceLayerUnconfirmed ||
@@ -2398,13 +2397,7 @@ export function CreateOrderModal({
     tierOverrides: cpMap,
     layerOf: priceLayer.layerOf,
     withPrice,
-    // the scan screen has no search field: there the cursor goes to the sentence
-    toScan: scanScreenActive
-      ? undefined
-      : (now) => {
-          if (now) productSearchRef.current?.focus();
-          else scheduleScannerRefocus(productSearchRef, 50, { preventScroll: true });
-        },
+    searchRef: scanScreenActive ? undefined : productSearchRef,
   });
 
   // The same LineItemRow for the create-order list and the scan screen, so the two can never drift.

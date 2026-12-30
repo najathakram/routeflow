@@ -14,6 +14,7 @@ import {
   type FamilyLine,
 } from "@/lib/hooks/useFamilyPriceOffer";
 import { ladderProductOf } from "@/lib/order-line-unit";
+import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import type { TotalsProduct } from "@/lib/totals-product";
 
 /** W-3659: New order's lines and writers for the family price. */
@@ -54,18 +55,22 @@ export function useNewOrderFamilyPrice<T extends OrderLine>({
   tierOverrides,
   layerOf,
   withPrice,
-  toScan,
+  searchRef,
 }: {
   lineItems: T[];
   setLineItems: React.Dispatch<React.SetStateAction<T[]>>;
-  /** No price right, or the customer's prices are unread: who is special is unknown. */
+  /**
+   * No price right, or the customer's prices are unread: who is special is unknown. The remembered
+   * prices count too: an Undo must not bring back a price from before they arrived.
+   */
   hold: boolean;
   customerId: string | undefined;
   tierOverrides: Map<string, number | null>;
   layerOf: (productId: string) => readonly CustomerLayerUnit[] | undefined;
   /** The window's one writer of a typed price; null clears it. */
   withPrice: (li: T, price: number | null) => T;
-  toScan?: (now?: boolean) => void;
+  /** The product search; the scan screen has none, there the cursor goes to the sentence. */
+  searchRef?: React.RefObject<HTMLInputElement | null>;
 }) {
   // the customer's price for the line's OWN unit
   const agreed = (li: T) =>
@@ -104,7 +109,12 @@ export function useNewOrderFamilyPrice<T extends OrderLine>({
     lines: lineItems.map(lineOf),
     hold,
     customerId,
-    toScan,
+    toScan: searchRef
+      ? (now) => {
+          if (now) searchRef.current?.focus();
+          else scheduleScannerRefocus(searchRef, 50, { preventScroll: true });
+        }
+      : undefined,
     write: familyPriceWriters<T>({
       setLines: setLineItems,
       keyOf: (li) => li.tempId,
