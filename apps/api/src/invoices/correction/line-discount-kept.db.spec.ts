@@ -282,16 +282,17 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
     T,
   );
 
+  // a line billed in parts works as before this change; W-3783 makes its bills keep their share
   describe("part bills", () => {
     it.each([
-      ["T12 price 18.00", { unitPrice: 18 }, "A 6x18 less 6 = 102", 170],
-      ["T22 raised to 12", { qty: 12 }, "A 6x20 less 5 = 115", 230],
+      ["T12 price 18.00", { unitPrice: 18 }, "A 6x18 less 0 = 108", 180],
+      ["T22 raised to 12", { qty: 12 }, "A 6x20 less 0 = 120", 240],
     ])(
       "%s: a draft of 6 of 10",
       async (_n, change, bill, orderTotal) => {
         const w = await world("NO_BILL", ONE);
         await w.part(6);
-        expect(await w.bills()).toEqual(["A 6x20 less 6 = 114"]);
+        expect(await w.bills()).toEqual(["A 6x20 less 0 = 114"]);
         await w.edit({ A: change });
         expect(await w.bills()).toEqual([bill]);
         expect(Number((await w.order()).total)).toBe(orderTotal);
@@ -300,7 +301,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
     );
 
     it(
-      "T13 three bills of 3, 3 and 4 give 190.00 and 10.00 in all",
+      "T13 three bills of 3, 3 and 4 give 190.00 in all, and record no discount",
       async () => {
         const w = await world("NO_BILL", ONE);
         for (const n of [3, 3, 4]) await w.part(n);
@@ -308,7 +309,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
         const sum = (k: string) => items.reduce((n: number, r: any) => n + Number(r[k]), 0);
         expect([sum("subtotal"), sum("discount")].map((n) => n.toFixed(2))).toEqual([
           "190.00",
-          "10.00",
+          "0.00",
         ]);
       },
       T,
@@ -637,11 +638,11 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       await w.part(6);
       await w.part(4);
       await w.adjust(0.5, { index: 0 });
-      expect(await w.bills()).toEqual(["A 6x0.5 less 3 = 0", "A 4x20 less 4 = 76"]);
+      expect(await w.bills()).toEqual(["A 6x0.5 less 0 = 3", "A 4x20 less 0 = 76"]);
       await w.adjust(20, { index: 0 });
-      expect(await w.bills()).toEqual(["A 6x20 less 6 = 114", "A 4x20 less 4 = 76"]);
+      expect(await w.bills()).toEqual(["A 6x20 less 0 = 120", "A 4x20 less 0 = 76"]);
       const o = await w.order();
-      expect([o.total, o.lineItems[0].lineDiscount].map(Number)).toEqual([190, 10]);
+      expect(Number(o.total)).toBe(196); // the bills' own sum, as before this change
     },
     T,
   );
@@ -711,6 +712,39 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       expect(Number(merged.total)).toBe(first.length ? 0 : 380);
       await w.edit({ A: { unitPrice: to } });
       expect(Number((await w.order()).total)).toBe(total);
+    },
+    T,
+  );
+
+  it(
+    "5 less 5.00 merged into a line billed 6 of 10: 300.00 as today (W-3783)",
+    async () => {
+      const w = await world("NO_BILL", ONE);
+      await w.part(6);
+      const { lineItems, id, orderNumber: _n, ...one } = await w.order();
+      const { id: _l, orderId: _o, components: _c, ...li } = lineItems[0];
+      await w.p.order.update({ where: { id }, data: { status: "PENDING" } });
+      const money = { status: "PENDING" as const, subtotal: 95, total: 95 };
+      const createdAt = new Date(one.createdAt.getTime() - 60_000); // the newest order takes the others in
+      const two = await w.p.order.create({ data: { ...one, ...money, createdAt } });
+      const base = {
+        ...li,
+        orderId: two.id,
+        qty: 5,
+        subtotal: 95,
+        lineDiscount: 5,
+        invoicedQty: 0,
+      };
+      await w.p.orderItem.create({ data: base });
+      await w.p.order.updateMany({
+        where: { tenantId: w.tenantId },
+        data: { updatedAt: new Date(Date.now() - 60_000) },
+      });
+      await w.run(() => all.h.orders.forceConsolidateCustomer(w.customer.id));
+      const live = await w.p.order.findMany({
+        where: { tenantId: w.tenantId, status: { not: "CANCELLED" } },
+      });
+      expect(live.map((o: any) => Number(o.total))).toEqual([300]);
     },
     T,
   );

@@ -151,7 +151,7 @@ export async function planPartialPriceFollow(
   const orderMode = discountModeOf(order); // SA-1141 R4: a derived draft takes the ORDER's mode
 
   const billedBefore = new Map<string, number>(); // orderItemId -> qty billed by EARLIER live invoices
-  const givenBefore = new Map<string, number>(); // orderItemId -> discount given by those invoices
+  const rowsBefore = new Map<string, any[]>(); // orderItemId -> the rows of those invoices, as this plan leaves them
   const plan: FollowPlan = { drafts: [], issuedPartialsUnchanged: [], hand: new Map() };
   for (const inv of invoices) {
     const priorOf = (orderItemId: string) => billedBefore.get(orderItemId) ?? 0;
@@ -169,7 +169,7 @@ export async function planPartialPriceFollow(
       try {
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
           priorBilledQty: priorOf(it.orderItemId),
-          priorDiscount: givenBefore.get(it.orderItemId) ?? 0,
+          earlier: rowsBefore.get(it.orderItemId) ?? [],
           priorPack: it.unitsPerBox,
         });
       } catch (err) {
@@ -250,8 +250,7 @@ export async function planPartialPriceFollow(
       if (!it.orderItemId) continue;
       billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
       const row = (inv.status === InvoiceStatus.DRAFT && fresh.get(it.id)) || it;
-      const given = givenBefore.get(it.orderItemId) ?? 0;
-      givenBefore.set(it.orderItemId, given + Number(row.discount ?? 0));
+      rowsBefore.set(it.orderItemId, [...(rowsBefore.get(it.orderItemId) ?? []), row]);
     }
   }
   // W-3086: each discount follows its goods: cut to fit, or back where a save cut it

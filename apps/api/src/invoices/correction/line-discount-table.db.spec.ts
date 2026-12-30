@@ -179,6 +179,147 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
     600_000,
   );
 
+  /** Counted units typed on the draft's page, as the page sends them. */
+  type Typed = { unitPrice?: number; units?: number; discount?: number; bill?: number };
+  type Step = Typed | { order: number } | { delivered: number };
+  /** Bills of these units, then the steps; every bill's amount after each. A part bill's are live's own (82deae1f7e). */
+  const SAVES: Array<
+    [string, { unit?: string; less?: number; bills: number[] }, Step[], string[]]
+  > = [
+    [
+      "whole bill, 10 x 20.00 less 10.00: quantity 2 and back",
+      { bills: [10] },
+      [{ units: 2 }, { units: 10 }],
+      ["30.00", "190.00"],
+    ],
+    [
+      "whole bill, less 100.00: quantity 2, then 10",
+      { less: 100, bills: [10] },
+      [{ units: 2 }, { units: 10 }],
+      ["0.00", "100.00"],
+    ],
+    [
+      "whole bill, less 30.00: quantity 1, then 10",
+      { less: 30, bills: [10] },
+      [{ units: 1 }, { units: 10 }],
+      ["0.00", "170.00"],
+    ],
+    [
+      "whole bill, less 10.00: 5 at 0.50, then 20.00, then 10",
+      { bills: [10] },
+      [{ units: 5, unitPrice: 0.5 }, { unitPrice: 20 }, { units: 10 }],
+      ["0.00", "90.00", "190.00"],
+    ],
+    [
+      "10 boxes of 12 less 30.00: 1 box, then 10",
+      { unit: "box", less: 30, bills: [10] },
+      [{ units: 1 }, { units: 10 }],
+      ["0.00", "170.00"],
+    ],
+    [
+      "7 of 10 delivered, plain save, 18.00, 20.00",
+      { bills: [7] },
+      [{ delivered: 7 }, {}, { unitPrice: 18 }, { unitPrice: 20 }],
+      ["133.00", "133.00", "119.00", "133.00"],
+    ],
+    [
+      "bill of 6: 0.50 and back",
+      { bills: [6] },
+      [{ unitPrice: 0.5 }, { unitPrice: 20 }],
+      ["3.00", "120.00"],
+    ],
+    [
+      "bill of 6: 0.50, 3.00 typed, 20.00",
+      { bills: [6] },
+      [{ unitPrice: 0.5 }, { discount: 3 }, { unitPrice: 20 }],
+      ["3.00", "0.00", "117.00"],
+    ],
+    [
+      "bill of 5: 0.50, 2.50 typed, 20.00",
+      { bills: [5] },
+      [{ unitPrice: 0.5 }, { discount: 2.5 }, { unitPrice: 20 }],
+      ["2.50", "0.00", "97.50"],
+    ],
+    [
+      "bills of 6 and 4, the second at 0.00, 1.00 typed on the first, 19.00",
+      { bills: [6, 4] },
+      [{ bill: 1, unitPrice: 0 }, { discount: 1 }, { unitPrice: 19 }],
+      ["114.00 + 0.00", "119.00 + 0.00", "113.00 + 0.00"],
+    ],
+    [
+      "bill of 6: 2 at 0.50, then 6 at 20.00",
+      { bills: [6] },
+      [
+        { units: 2, unitPrice: 0.5 },
+        { units: 6, unitPrice: 20 },
+      ],
+      ["1.00", "120.00"],
+    ],
+    [
+      "a discount typed as 0.00 on a whole bill stays gone at 19.50",
+      { bills: [10] },
+      [{ discount: 0 }, { unitPrice: 19.5 }],
+      ["200.00", "195.00"],
+    ],
+    [
+      "whole bill on a draft, the order's price to 18.00",
+      { bills: [10] },
+      [{ order: 18 }],
+      ["170.00"],
+    ],
+  ];
+  it.each(SAVES.flatMap(([name, ...row]) => [true, false].map((led) => ({ name, led, row }))))(
+    "$name (invoice edits move stock: $led)",
+    async ({ led, row: [{ unit = "piece", less = 10, bills }, steps, want] }) => {
+      const t = await table(unit, { led, old: false });
+      await t.fresh(less);
+      for (const units of bills) await t.w.part(units * t.size);
+      const got: string[] = [];
+      for (const step of steps) {
+        if ("order" in step) await t.w.edit({ A: { unitPrice: step.order } });
+        else if ("delivered" in step) {
+          const { id: orderId, lineItems } = await t.w.order();
+          const at = { tenantId: t.w.tenantId, orderId, orderItemId: lineItems[0].id };
+          const data = { ...at, type: "PARTIAL", quantityDelivered: step.delivered };
+          await t.w.p.deliveryMutation.create({ data });
+        } else {
+          const { bill = 0, units, ...typed } = step;
+          const split = t.size > 1 ? { boxes: units, pieces: 0 } : {};
+          await t.save(bill, { ...typed, ...(units ? { qty: units * t.size, ...split } : {}) });
+        }
+        got.push((await t.rows()).map((r) => cents(+r.subtotal)).join(" + "));
+      }
+      expect(got).toEqual(want);
+    },
+    120_000,
+  );
+
+  it.each([true, false])(
+    "10 sent, order raised to 12, the last 2 carry none of the 10.00 (invoice edits move stock: %s)",
+    async (led) => {
+      const t = await table("piece", { led, old: false });
+      await t.fresh(10);
+      await t.w.part(10);
+      const where = { tenantId: t.w.tenantId };
+      await t.w.p.invoice.updateMany({ where, data: { status: "SENT" } });
+      await t.w.p.orderItem.updateMany({ where, data: { qty: 12, subtotal: 230 } });
+      await t.w.p.order.updateMany({ where, data: { subtotal: 230, total: 230 } });
+      await t.w.part(2);
+      expect((await t.rows()).map((r) => cents(+r.subtotal))).toEqual(["190.00", "40.00"]);
+      expect(Number((await t.w.order()).total)).toBe(230);
+    },
+    120_000,
+  );
+
+  it("bill of 6, Adjust prices to 18.00, switch on: the back-sync reads the line's bills", async () => {
+    const t = await table("piece", { led: true, old: false });
+    await t.fresh(10);
+    await t.w.part(6);
+    await t.w.adjust(18);
+    expect((await t.rows()).map((r) => cents(+r.subtotal))).toEqual(["108.00"]);
+    expect(cents(+(await t.w.order()).lineItems[0].subtotal)).toBe("180.00");
+  });
+
   /** One delivered order of ten at 20.00, and the draft's own page. */
   const draft = async (lines: Line[], n: number) => {
     const w = await all.world("NO_BILL", { lines });
@@ -216,6 +357,44 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
     await w.save({ A: { unitPrice: 20 } });
     expect(await w.show()).toMatchObject({ total: 95, order: ["A 5x20 = 95"], orderTotal: 95 });
   });
+
+  it.each([true, false])(
+    "a bill cut to 7 of 10 keeps its line's 10.00 when the sale's other bill is saved (invoice edits move stock: %s)",
+    async (led) => {
+      const w = await draft([A, B], 10);
+      if (led) all.h.switchOn.add(w.tenantId);
+      const { id, lineItems } = await w.order();
+      const b = lineItems.find((l: any) => w.nameOf(l) === "B");
+      const item = { orderItemId: b.id, qty: 5 };
+      await w.run(() => all.h.invoicesService.createPartialFromOrder(id, { items: [item] }));
+      const where = { tenantId: w.tenantId };
+      const save = async (index: number, change = {}) => {
+        const orderBy = { createdAt: "asc" as const };
+        const bill = (await w.p.invoice.findMany({ where, orderBy, include: { items: true } }))[
+          index
+        ];
+        const items = (await withLineDiscounts(w.p, id, bill.items as any[])).map((r) => ({
+          ...{ id: r.id, productId: r.productId, description: r.description, taxRate: 0 },
+          ...{ qty: Number(r.qty), unitPrice: Number(r.unitPrice), notes: r.notes },
+          ...{ discount: Number(r.lineDiscount ?? r.discount), ...change },
+        }));
+        const dto = { expectedUpdatedAt: bill.updatedAt.toISOString(), items };
+        await w.run(() => all.h.invoicesService.update(bill.id, dto, w.users.TENANT_ADMIN));
+      };
+      const held = async () => {
+        const line = (await w.order()).lineItems.find((l: any) => w.nameOf(l) === "A");
+        return [line.qty, line.subtotal, line.lineDiscount].map(Number);
+      };
+      await save(0, { qty: 7 });
+      const before = await held();
+      expect(before[2]).toBe(10);
+      await save(1, { notes: "hello" });
+      expect(await held()).toEqual(before);
+      await save(0, { qty: 10 });
+      expect((await w.bills())[0]).toBe("A 10x20 less 10 = 190");
+    },
+    120_000,
+  );
 
   it("a discount typed on a draft of the whole line makes an open order page out of date", async () => {
     const w = await draft([A], 10);

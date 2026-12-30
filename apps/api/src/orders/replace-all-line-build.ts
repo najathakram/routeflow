@@ -81,7 +81,8 @@ export function buildExistingLineMaps(
       originalPrice: unknown;
       overrideReason?: string | null;
       overriddenBy?: string | null;
-    } & CarriedCategorySource
+    } & CarriedCategorySource &
+      HeldOrderLine
   >,
   preEditLinesByProduct: Map<string, number>,
   incomingLinesByProduct: Map<string, number>,

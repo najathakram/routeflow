@@ -37,7 +37,9 @@ import * as unitAware from "./unit-aware-guard";
 import { ORDER_LINE_ORDER_BY } from "./line-position";
 
 export type MergeKind = "auto" | "force";
-export type MergeOrder = Prisma.OrderGetPayload<{ include: { lineItems: true } }>;
+export type MergeOrder = Prisma.OrderGetPayload<{
+  include: { lineItems: { include: typeof LINE_DISCOUNT_INCLUDE } };
+}>;
 
 /** Wait budget for the WRITE phase only; the acquisition itself never waits (NOWAIT). */
 export const MERGE_WRITE_LOCK_TIMEOUT = "3s";

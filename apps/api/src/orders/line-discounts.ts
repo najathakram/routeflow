@@ -7,13 +7,19 @@ import {
   type LineSubtotalInput,
 } from "@routeflow/pricing";
 
-/** The invoice rows of an order line, with the discount each one records. */
+/** The invoice rows of an order line, with their money: `tookAll` reads what each one took of the discount. */
 export const LINE_INVOICE_ROWS = {
   select: {
     id: true,
     invoiceId: true,
     invoice: { select: { status: true, createdAt: true } },
     qty: true,
+    boxes: true,
+    pieces: true,
+    unitsPerBox: true,
+    unitPrice: true,
+    promoFreeUnits: true,
+    subtotal: true,
     discount: true,
   },
 } as const;
@@ -24,39 +30,55 @@ export const LINE_DISCOUNT_INCLUDE = {
   product: { select: { unitsPerBox: true } },
 } as const;
 
+type LineInvoiceRow = Required<Omit<HeldLineMoney, "product">> & {
+  discount: unknown;
+  invoice?: { status: string; createdAt?: unknown } | null;
+};
 export interface HeldOrderLine extends HeldLineMoney {
-  invoiceItems?: ReadonlyArray<{
-    qty?: unknown;
-    discount?: unknown;
-    invoice?: { status: string; createdAt?: unknown } | null;
-  }> | null;
+  /** Required: without its rows, or without their money, a part bill reads as a whole one (W-3647). */
+  invoiceItems: ReadonlyArray<LineInvoiceRow>;
   /** An invoice row's own: the part really taken off. */
   discount?: unknown;
   /** An order line's own, always in full; null on a line saved before the column. */
   lineDiscount?: unknown;
 }
 
-/**
- * W-3647: a line's discount is the one its order line holds. An old line holds none yet: then it is the one its invoice
- * rows recorded. An amount below price x quantity alone proves none (bills at two prices, an old box line). The rows are
- * the live ones, then the newest void ones, until they cover the line; a part bill records its share.
- */
-export function orderLineDiscount(line: HeldOrderLine): number {
-  const own = line.discount ?? line.lineDiscount;
-  if (own != null) return Number(own);
-  const isVoid = (r: any) => Number(r.invoice?.status === "VOID");
+const covers = (r: any, line: any) => Math.abs(Number(r.qty) - Number(line.qty)) < 0.001;
+export const liveRows = (line: HeldOrderLine): any[] =>
+  (line.invoiceItems ?? []).filter((r) => r.invoice?.status !== "VOID"); // scan-ok: draft-payment-not-void (invoices, not payments)
+
+/** The column. An old line has none yet: then what its one whole bill (else its newest void one) recorded, if its amount lacks just that. */
+export function storedDiscount(line: HeldOrderLine): number {
+  if (line.lineDiscount != null) return Number(line.lineDiscount);
   const at = (r: any) => Number(r.invoice?.createdAt ?? 0);
-  const rows = [...(line.invoiceItems ?? [])];
-  let [billed, given] = [0, 0];
-  for (const r of rows.sort((a, b) => isVoid(a) - isVoid(b) || at(b) - at(a))) {
-    if (isVoid(r) && billed >= Number(line.qty)) break;
-    billed += Number(r.qty);
-    given += Number(r.discount ?? 0);
-  }
-  if (!given) return 0;
-  const gap = heldLineDiscount(line, (given * Number(line.qty)) / billed);
-  // more than those bills explain (a cent each way): the rest of the gap is no discount
-  return gap <= ((given + 0.01) * Number(line.qty)) / billed ? gap : Math.min(gap, given);
+  const live = liveRows(line);
+  const rows = live.length
+    ? live
+    : [...(line.invoiceItems ?? [])].sort((a, b) => at(b) - at(a)).slice(0, 1);
+  const recorded = rows.length === 1 && covers(rows[0], line) ? Number(rows[0].discount ?? 0) : 0;
+  return recorded && heldLineDiscount(line, recorded) === recorded ? recorded : 0;
+}
+
+/** W-3647: did this invoice row take the line's whole discount (or all the row is worth)? A copied part row took a share: no. */
+export function tookAll(row: any, line: HeldOrderLine, full = storedDiscount(line)): boolean {
+  const gap = heldLineDiscount(row, full);
+  // less than all: the row is worth no more, or its line gave way to the order's own discount and the row records just that
+  const less = Number(row.subtotal) === 0 || (gap > 0 && gap === Number(row.discount));
+  const all = Math.abs(gap - full) < 0.011 || (gap < full && less);
+  return all && (covers(row, line) || Number(row.discount) > 0);
+}
+
+/** Is the line on no bill, or on one that took its whole discount? Only such a line keeps it; any other is as it was before. */
+export const wholeLine = (line: HeldOrderLine): boolean => {
+  const live = liveRows(line);
+  return !live.length || (live.length === 1 && tookAll(live[0], line));
+};
+
+/** A line's discount in full: what every writer of its amount takes off. */
+export function orderLineDiscount(line: HeldOrderLine | null | undefined): number {
+  if (!line) return 0;
+  if (line.discount != null) return Number(line.discount);
+  return wholeLine(line) ? storedDiscount(line) : 0;
 }
 
 /** The part of its discount a line's amount really lacks: all of it, unless the line is worth less. */
@@ -72,7 +94,7 @@ export const lessDiscount = (amount: number, lineDiscount = 0) => ({
 
 /** A rewritten line: its new figures less the discount the stored line holds. */
 export const keepLineDiscount = (held: HeldOrderLine | null | undefined, next: LineSubtotalInput) =>
-  lessDiscount(computeLineSubtotal(next), held ? orderLineDiscount(held) : 0);
+  lessDiscount(computeLineSubtotal(next), orderLineDiscount(held));
 
 /** An order's total with its lines' discounts added back: a kept discount never makes a check on paid money refuse. */
 export function gross(total: number, tax: number, lines: ReadonlyArray<any>): number {
@@ -98,7 +120,7 @@ export async function refit(
   const off = Number(order.discountAmount ?? 0);
   const lines: any[] = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
-    include: off > 0 ? { product: { select: { unitsPerBox: true } } } : undefined,
+    include: LINE_DISCOUNT_INCLUDE,
   });
   if (!(off > 0)) return lines;
   /** What the order's discount takes beyond the goods of these lines. */
@@ -138,30 +160,9 @@ export async function withLineDiscounts<R extends { id: string; qty: unknown }>(
   return rows.map((r: any) => {
     const line = order.lineItems.find((l: any) => l.id === (r.orderItemId ?? r.id));
     if (!line) return r;
-    return { ...r, lineDiscount: r.orderItemId ? rowDiscount(line, r) : orderLineDiscount(line) };
+    return !r.orderItemId || wholeLine(line) ? { ...r, lineDiscount: orderLineDiscount(line) } : r;
   });
 }
-
-/**
- * A bill's part of its line's discount, in full. The row says it, unless the row or its line gave way (worth less than the
- * discount): then it is the row's share by quantity, as far as the line's other bills leave it.
- */
-export function rowDiscount(line: any, row: any): number {
-  const own = Number(row.discount ?? 0);
-  const full = orderLineDiscount(line);
-  if (Number(row.subtotal) > 0 && takenDiscount(line, full) >= full) return own;
-  const others = (line.invoiceItems ?? []).filter((o: any) => o.id !== row.id);
-  const share = roundMoney((full * Number(row.qty)) / (Number(line.qty) || 1));
-  return Math.max(own, Math.min(share, roundMoney(full - liveDiscounts(others))));
-}
-
-/** What these invoice rows of a line give, on bills that stand. */
-export const liveDiscounts = (rows: ReadonlyArray<any>): number =>
-  roundMoney(
-    rows
-      .filter((r) => r.invoice?.status !== "VOID") // scan-ok: draft-payment-not-void (invoices, not payments)
-      .reduce((n, r) => n + Number(r.discount ?? 0), 0),
-  );
 
 /** Before a new price can cut an old line's discount on its only record, the invoice row: its order line takes it. */
 export async function fillLineDiscounts(tx: any, orderId: string): Promise<void> {

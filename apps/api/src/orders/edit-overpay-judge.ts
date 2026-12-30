@@ -35,7 +35,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
-import { gross, LINE_DISCOUNT_INCLUDE, takenDiscount } from "./line-discounts";
+import { gross, LINE_DISCOUNT_INCLUDE, takenDiscount, type HeldOrderLine } from "./line-discounts";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
@@ -742,7 +742,7 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
 });
 
 /** W-3647: the discount these lines keep. A credited line is judged on its figures before it, as it always was. */
-const discountOf = (lines: ReadonlyArray<OrderLine>) =>
+const discountOf = (lines: ReadonlyArray<HeldOrderLine>) =>
   roundMoney(lines.reduce((n, l) => n + takenDiscount(l), 0));
 
 const REBUILD = { resync: true, partials: false };
@@ -827,7 +827,7 @@ async function judgeCreditFloor(
       },
       orderBy: { id: "asc" },
     })) ?? [];
-  let after: ReadonlyArray<OrderLine> | undefined;
+  let after: ReadonlyArray<OrderLine & HeldOrderLine> | undefined;
   let planned: Promise<Projected[]> | undefined; // W-2635: asked once per edit, figures only
   // W-2601: the fee is the one figure typed on this door that isn't a line; the edit has already written it on the order
   const order = invoices.length
@@ -865,14 +865,16 @@ async function judgeCreditFloor(
         };
         changes[s.id] = {
           ...heirs,
-          subtotal: roundMoney(heirs.subtotal + discountOf(planned)),
+          subtotal: roundMoney(
+            heirs.subtotal + discountOf(planned.map((l) => ({ ...l, invoiceItems: [] }))),
+          ),
           productChanged: heirs.productId !== (s.productId ?? null),
           // B1595 M2 (R-1781): another axis under a cited line is refused, never converted (`by: "unit"`)
           unitChanged: !!planned[0] && !sameAxis(s, planned[0]),
         };
         continue;
       }
-      const rows: ReadonlyArray<OrderLine> = (after ??=
+      const rows: ReadonlyArray<OrderLine & HeldOrderLine> = (after ??=
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];

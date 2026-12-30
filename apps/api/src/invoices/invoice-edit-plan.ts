@@ -239,7 +239,7 @@ export interface EditedLine {
   /** The operator's explicit pack when it was the ONLY source of this line's pack (SA-189: audited). */
   attestedPack?: number;
   /** W-3647: a person changed the discount of this order-linked line; what its box showed. */
-  typedOver?: number;
+  typed?: "whole" | "part";
   /** Every column the line writes (create shape minus tenantId, which the caller adds). */
   data: Record<string, any>;
 }
@@ -425,8 +425,14 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     // W-3647: a box left alone keeps its discount, as far as the new figures are worth it (`worth`: before discount)
     const keepsDiscount = keepsRow && row.lineDiscount != null && same(box, shownDiscount(row));
     const discountOf = (worth: () => number) => (keepsDiscount ? Math.min(box, worth()) : box);
-    const typedOver =
-      row?.lineDiscount != null && !keepsDiscount ? Number(shownDiscount(row)) : undefined;
+    const typed =
+      row?.lineDiscount == null
+        ? Number(box) > 0
+          ? "part"
+          : undefined
+        : keepsDiscount
+          ? undefined
+          : "whole";
     if (product && unitRes && isUnitAware(unitRes)) {
       // VU-4a (D3): the SAME builder create() uses for a unit line; a changed line writes its whole data.
       const category = product.trackedCategoryId
@@ -464,7 +470,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         categoryTaxAmount: levy.amount,
         ...levy.categoryTrio,
       };
-      return { rowId: row?.id ?? null, untouched: false, typedOver, data };
+      return { rowId: row?.id ?? null, untouched: false, typed, data };
     }
     const livePack = product?.unitsPerBox ?? null;
     // A unit row re-sent as a pack line with a bare count: the count is boxes at the LIVE pack (as the unit count was);
@@ -547,7 +553,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       rowId: row?.id ?? null,
       untouched: false,
       attestedPack,
-      typedOver,
+      typed,
       data: {
         description: displayLineDescription(item.description, product), // a bare variant name is stored composed
         productId: item.productId,

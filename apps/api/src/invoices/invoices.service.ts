@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
 import * as share from "./line-discount-share";
-import type { BillOpts } from "./line-discount-share";
+import type { BillOpts, LineDiscounts } from "./line-discount-share";
 import * as ld from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
@@ -876,7 +876,7 @@ export class InvoicesService {
     const billedThrough = (cumQty: number) =>
       onPaidBasis ? cumQty - freeUnitsThrough(cumQty) * freeUnitSize : cumQty;
 
-    let [subtotal, off] = [0, 0];
+    let [subtotal, discount] = [0, 0];
     if (storedSubtotal == null || orderQty <= 0) {
       // Legacy/degenerate line with no stored money: fall back to the shared helper
       // using the STORED split (never a live re-split).
@@ -901,7 +901,7 @@ export class InvoicesService {
       // Unreachable at freeUnitSize 1; a full bill still copies the stored subtotal verbatim.
       const through = (whole: number, qty: number) =>
         roundMoney((whole * Math.min(billedThrough(qty), basisQty)) / basisQty);
-      ({ subtotal, off } = share.billedShare(li, { ...opts, qty: billQty, prior }, (whole) =>
+      ({ subtotal, discount } = share.billedShare(li, { ...opts, qty: billQty, prior }, (whole) =>
         roundMoney(through(whole, prior + billQty) - through(whole, prior)),
       ));
     }
@@ -945,11 +945,8 @@ export class InvoicesService {
       // `unitPrice` is ALREADY the net (post-override) price: the order stores the override as a reduced unitPrice
       // plus `originalPrice` for the strikethrough. Re-deriving a `discount` from originalPrice double-counts it:
       // every invoice consumer computes `computeLineSubtotal(unitPrice) - discount`, so {unitPrice 90, discount 10}
-      // would bill 80 for a 100→90 override. W-3647: only the gap the order line's own amount holds is a discount.
-      discount: share.recordedDiscount(li, off, {
-        ...split,
-        ...{ unitsPerBox, unitPrice, promoFreeUnits, subtotal },
-      }),
+      // would bill 80 for a 100→90 override. W-3647: a bill of the whole line records the line's own discount.
+      discount,
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
       priceType: li.priceType ?? "STANDARD",
       overrideReason: li.overrideReason ?? null, // H3b: verbatim with the override price; STAFF-ONLY
@@ -2135,13 +2132,18 @@ export class InvoicesService {
    * BACKWARD SYNC (inverse of reconcileOrderDraftInvoice): see order-backsync.ts (R-1711 PR-1: moved there verbatim;
    * this delegate keeps the name and signature every caller uses).
    */
-  async recomputeOrderFromInvoices(orderId: string, tx?: any, by?: string | null, typed = false) {
+  async recomputeOrderFromInvoices(
+    orderId: string,
+    tx?: any,
+    by?: string | null,
+    lines?: LineDiscounts,
+  ) {
     return recomputeOrderFromInvoices(
       { prisma: this.prisma, logger: this.logger, featureConfig: this.featureConfig },
       orderId,
       tx,
       by,
-      typed,
+      lines,
     );
   }
 
@@ -2722,9 +2724,9 @@ export class InvoicesService {
       );
       await primeIssuedDisplay(this.prisma, edit, inv, items, this.entitlements); // A1-M1
 
-      let typed = false; // W-3647: this save types a line's discount
+      const ownLines: LineDiscounts = { typed: false }; // W-3647
       const syncOrder = async (tx: any) =>
-        inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub, typed);
+        inv.orderId && this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub, ownLines);
       const { updated } = await saveWithOrder(this.prisma, syncOrder, async (tx: any) => {
         // Serialize concurrent saves of this invoice: rows are read AFTER the lock, so a second save
         // sees the first's rows and totals instead of writing over them (no P2025, total = its lines).
@@ -2754,6 +2756,7 @@ export class InvoicesService {
         if (inv.orderId && [...locked.storedRows, ...items].some((r) => Number(r.discount) > 0))
           await ld.fillLineDiscounts(tx, inv.orderId);
         const storedRows = await ld.withLineDiscounts(tx, inv.orderId, locked.storedRows);
+        ownLines.whole = new Map(storedRows.map((r) => [r.orderItemId, r.lineDiscount != null]));
         // IF-2p: the line build is ONE body with the "What changes" preview (invoice-edit-figures.ts); the refusals that
         // judge the matches run first, before any line is built and before any write.
         const { matches, editLines } = await planEditedLines({
@@ -2864,7 +2867,7 @@ export class InvoicesService {
             payments: true,
           },
         });
-        typed = await share.saveTyped(tx, this.featureConfig, cur, editLines);
+        ownLines.typed = await share.saveTyped(tx, cur, editLines);
         await overridden?.stamp(tx, id);
         const said = await moveCut(tx, { ...cur, items: storedRows }, u, cut); // W-3086
         const syncLines = orderSyncLines(editLines, storedRows, cur, invDiscount, shipping);

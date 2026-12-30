@@ -18,7 +18,7 @@ import {
   requestsUnit,
   type UnitLineProduct,
 } from "./unit-line-build";
-import { keepLineDiscount, orderLineDiscount } from "./line-discounts";
+import { keepLineDiscount, orderLineDiscount, type HeldOrderLine } from "./line-discounts";
 import {
   asLadderProduct,
   normalizeDerivedBaseLine,
@@ -359,7 +359,7 @@ export interface UnitWriteContext {
   /** SA-1034: the acting user's price-edit capability (`staffMay(role, "EDIT_LINE_PRICE", deniedGroups)`). */
   priceEditAllowed: boolean;
   /** H3: the order's lines as held under the edit's row lock, by id: the stored side of a re-sent price. */
-  held?: ReadonlyMap<string, unknown>;
+  held?: ReadonlyMap<string, HeldOrderLine>;
   /**
    * IF-1S PR 6: the edit's own per-line decisions (`dl.assertLocked`'s map, real facts), so an invoice-led unit line is
    * judged CORRECT / BILL_ONLY like a plain one. Absent: the no-order facts, i.e. a delivered unit line is LOCKED UNIT.
@@ -387,10 +387,10 @@ export function pairedStoredLine(
   ctx: Pick<UnitWriteContext, "held">,
   item: { sourceLineId?: string },
   productId: string,
-): StoredUnitLine | null {
+): (StoredUnitLine & HeldOrderLine) | null {
   const line = item.sourceLineId ? ctx.held?.get(item.sourceLineId) : undefined;
   return line && (line as { productId?: string | null }).productId === productId
-    ? (line as StoredUnitLine)
+    ? (line as StoredUnitLine & HeldOrderLine)
     : null;
 }
 
@@ -448,7 +448,7 @@ export async function createUnitLine(
     // units P0b: the line's own snapshot, so a rewrite re-resolves a unit the ladder lost; ONLY for the same product
     // (a replace-all entry naming another product under a held line's id must not be billed at that line's price)
     existing: snapshotOfHeldLine(ctx, item.id, product.id),
-    lineDiscount: orderLineDiscount(pairedStoredLine(ctx, item, product.id) ?? {}),
+    lineDiscount: orderLineDiscount(pairedStoredLine(ctx, item, product.id)),
   });
   // Row 373b: a line paired with a stored line (the ONE pairing helper sets `carriedLine`) keeps that line's
   // category, trio and createdAt: a re-created unit line is not a new sale.
@@ -522,7 +522,7 @@ export async function updateUnitLine(
     priceEditAllowed: ctx.priceEditAllowed,
     // a substitute is a new sale: judged against the tier price, never against the line it replaces
     stored: isSubstitute ? null : (ctx.held?.get(lineId) as StoredUnitLine | undefined),
-    lineDiscount: isSubstitute ? 0 : orderLineDiscount(ctx.held?.get(lineId) ?? {}),
+    lineDiscount: isSubstitute ? 0 : orderLineDiscount(ctx.held?.get(lineId)),
     repriceTierOnQtyOnly: ctx.repriceTierOnQtyOnly,
     // units P0b: a SUBSTITUTE is a different product: the old line's snapshot says nothing about it
     existing: isSubstitute ? undefined : (ctx.held?.get(lineId) as UnitSnapshotLine | undefined),
