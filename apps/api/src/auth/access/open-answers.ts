@@ -141,11 +141,11 @@ const saleAnswer = (row: Row): Row => ({
   ...saleFigures(row),
   ...stayed(row),
   // that credit moved, not how much: Undo can't give it back
-  ...((row.creditReturned || row.creditUsed || row.memoUsed) && { creditMoved: true }),
+  ...(row.creditReturned || row.creditUsed || row.memoUsed ? { creditMoved: true } : {}),
 });
 /**
  * W-3599: "What changes" of this one invoice. The customer's credit, credit limit and credit memos are not in it, nor
- * `excess`: beside what was paid and the new total it gives the amount of an earlier credit memo.
+ * `excess`: the page says one sentence without it.
  */
 export const editPreview = only(
   `${FIGURES} orderId periodKey stockOwner statusBefore totalBefore taxBefore paid`,

@@ -595,7 +595,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     ["100.00 cash and an earlier memo of 15.00, to 60.00", [["CASH", 100]], 15, 12, 25],
     ["60.00 cash and 40.00 credit, to 30.00", [["CASH", 60], ["CREDIT_NOTE", 40]], 0, 6, 30],
     ["100.00 credit alone, to 80.00", [["CREDIT_NOTE", 100]], 0, 16, 0],
-  ] as const)("R8 no order, paid by %s: refused for both, and no figure gives the memo away", async (_n, paid, memo, unitPrice, room) => {
+  ] as const)("R8 no order, paid by %s: refused for both, `excess` for the admin only", async (_n, paid, memo, unitPrice, room) => {
     const got = await asTwins(INVOICES_ONLY, async (t, who) => {
       const own = { tenantId: t.tenantId, customerId: t.customer.id };
       const { id } = await h.prisma.invoice.create({
