@@ -60,6 +60,10 @@ const NOT_LEDGER_EVENTS: Record<string, [number, string]> = {
     1,
     "stockMovement.updateMany: supplier-delete unlink (supplierId: null), no quantity or cost change",
   ],
+  "src/orders/order-merge-fold.ts": [
+    1,
+    "stockMovement.updateMany, a joined order's rows go to the kept order: reference only, no quantity or cost change",
+  ],
 };
 
 /** Today's ledger writers with no v1 audit envelope (some write a legacy auditLog row). Shrink-only. */

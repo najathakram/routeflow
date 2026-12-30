@@ -664,9 +664,12 @@ const OTHER_WRITERS: Record<string, string> = {
   // Not a stock-value write: it nulls a link on the stock tables only.
   "suppliers/suppliers.service.ts::SuppliersService.remove":
     "link null: nulls StockMovement.supplierId only; no quantity, cost or lot changes",
+  // W-3487: the stock rows of a joined order go to the kept order.
+  "orders/order-merge-fold.ts::moveStockRows":
+    "link move: reference only, no quantity or cost change",
 };
 
-const OTHER_REASON = /^(?:SA-767 L-[45]\b|new-row create\b|row delete\b|link null\b)/;
+const OTHER_REASON = /^(?:SA-767 L-[45]\b|new-row create\b|row delete\b|link (?:null|move)\b)/;
 /** The lock call as written anywhere in the tree (`this.inventory.lockProducts(...)` included). */
 const WIDE_LOCK_CALL = /(?:^|\.)(?:lockProducts|lockProductsForStock|applyStockMovements)$/;
 /** Test support, not production code. */

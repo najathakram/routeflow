@@ -37,8 +37,8 @@ export async function goodsStillOut(
     include: { parent: true },
     orderBy: { name: "asc" },
   });
-  // Lines and stock rows differ after a merge or a second take, and a line without its own pack can't be sized once
-  // the product has one: the figure is unknown then, so the product isn't named.
+  // Lines and stock rows differ after a merge made before W-3487 or a second take, and a line without its own pack can't be
+  // sized once the product has one: the figure is unknown then, so the product isn't named.
   const products = found.filter((p) => {
     const lines = order.lineItems.filter((l) => l.productId === p.id);
     return [p.unitsPerBox, null].every(

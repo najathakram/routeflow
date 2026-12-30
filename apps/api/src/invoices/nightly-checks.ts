@@ -114,7 +114,7 @@ function totalsDiffer(o: OrderRow): NightlyCode[] {
  * through a return, on its own reference. So that is counted (PIECES_OVER); a voided sale's goods have to be back.
  */
 function piecesDiffer(o: OrderRow, moved: ReadonlyMap<string, number>): NightlyCode[] {
-  if (o.revisions.length > 0) return []; // it took over another order, whose stock rows stay under that order
+  if (o.revisions.length > 0) return []; // before W-3487 the stock rows of the order it took over stayed under that one
   const cancelled = o.status === OrderStatus.CANCELLED;
   const off = new Map(moved); // signed as the rows are: out is negative
   // A box line that kept no pack size of its own is sized by today's pack, which may not be the pack it left with. For

@@ -49,6 +49,8 @@ type Setup = {
   short?: "line" | "order";
   /** A named unit of A: label, pieces in it, price. */
   unit?: [string, number, number];
+  /** W-3487: two waiting orders of 6 and 4, joined by this door, then handed over. */
+  joined?: "mergeAllPendingForCustomer" | "forceConsolidateCustomer";
 };
 type Count = { qty?: number; boxes?: number; pieces?: number };
 type Change = Count & { price?: number; remove?: boolean; add?: number };
@@ -73,6 +75,20 @@ describeDb("W-3175: a Delivered order is corrected without Reopen", () => {
     await deleteTestTenants(prisma, tenantIds);
     await prisma?.$disconnect();
   }, 120_000);
+
+  /** W-3487: what joining two orders must leave alone: stock on hand, average cost, and the log's rows but for their order. */
+  async function stockFacts(productId: string) {
+    const p = await prisma.product.findUniqueOrThrow({ where: { id: productId } });
+    const rows = await prisma.stockMovement.findMany({
+      where: { productId },
+      orderBy: { id: "asc" },
+    });
+    return {
+      ...{ onHand: Number(p.currentStock), averageCost: Number(p.averageCost) },
+      ledger: [rows.length, rows.reduce((n: number, r: any) => n + Number(r.quantity), 0)],
+      rows: rows.map(({ reference: _moved, ...rest }: any) => rest),
+    };
+  }
 
   /** A sale handed over on DAY: 10 of A at 50.00 (and 5 of C at 10.00), 1000 of each on the shelf before it. */
   async function sell(sold: Sold, setup: Setup = {}) {
@@ -123,12 +139,34 @@ describeDb("W-3175: a Delivered order is corrected without Reopen", () => {
     const { pack: _pack, ...count } = sold;
     const items = [{ productId: a, ...count }, ...(setup.two ? [{ productId: c, qty: 5 }] : [])];
     const inRun = <T>(fn: () => Promise<T>): Promise<T> => h.tenantCtx.run(tenantId, fn);
-    const invoice: any = await inRun(() =>
+    const joinedSale = async (door: NonNullable<Setup["joined"]>) => {
+      await prisma.product.update({ where: { id: a }, data: { averageCost: 20 } });
+      for (const qty of [6, 4]) {
+        const items = [{ productId: a, qty }];
+        // eslint-disable-next-line no-await-in-loop -- the second order is the newer one, the one kept
+        const o: any = await inRun(() =>
+          orders.create({ customerId: customer.id, items }, admin, { skipAutoMerge: true }),
+        );
+        // eslint-disable-next-line no-await-in-loop
+        await prisma.order.update({ where: { id: o.id }, data: { skipAutoMerge: false } });
+      }
+      const before = await stockFacts(a);
+      await inRun(() => orders[door](customer.id));
+      expect([before, await stockFacts(a)]).toEqual([before, before]);
+      expect(before).toMatchObject({ onHand: 880, averageCost: 20, ledger: [2, -120] });
+      const { id } = await prisma.order.findFirstOrThrow({ where: { tenantId } });
+      for (const status of ["CONFIRMED", "DELIVERED"])
+        // eslint-disable-next-line no-await-in-loop -- one step after the other
+        await inRun(() => orders.changeStatus(id, { status }, admin));
+      const bill = await prisma.invoice.findFirstOrThrow({ where: { orderId: id } });
+      return prisma.invoice.update({ where: { id: bill.id }, data: { status: "SENT" } });
+    };
+    const oneSale = () =>
       orders.createSale(
         { customerId: customer.id, items, deliveredNow: true, orderDate: "2026-12-01" },
         admin,
-      ),
-    );
+      );
+    const invoice: any = setup.joined ? await joinedSale(setup.joined) : await inRun(oneSale);
     const orderId = invoice.orderId as string;
     await prisma.order.update({ where: { id: orderId }, data: { deliveredAt: DAY } });
     if (setup.packAfter)
@@ -301,6 +339,25 @@ describeDb("W-3175: a Delivered order is corrected without Reopen", () => {
       expect((await prisma.invoice.findFirstOrThrow({ where })).status).toBe("PAID");
       const advances = await prisma.advancePayment.findMany({ where });
       expect(advances.map((a: any) => Number(a.amount))).toEqual([credit]);
+    },
+    60_000,
+  );
+
+  it.each(["mergeAllPendingForCustomer", "forceConsolidateCustomer"] as const)(
+    "W-3487: 6 and 4 boxes of 12 joined by %s, delivered, then 10 boxes to 7 in one save",
+    async (joined) => {
+      const s = await sell({ pack: 12, qty: 10 }, { joined });
+      const rows = await prisma.stockMovement.findMany({
+        where: { tenantId: s.tenantId },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
+      expect(rows.map((r: any) => [r.reference, Number(r.quantity), r.notes])).toEqual([
+        [`ORDER:${s.orderId}`, -72, "CREATE"],
+        [`ORDER:${s.orderId}`, -48, "CREATE"],
+      ]);
+      expect(await state(s)).toMatchObject({ shelf: 880, order: 500, invoice: [500] });
+      expect((await pageLine(s)).lineEditMode).toBe("CORRECT"); // was "Reopen the order"
+      await endsAt(s, () => change(s, { boxes: 7 }), 916, 350);
     },
     60_000,
   );

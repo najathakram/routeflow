@@ -2121,26 +2121,26 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     };
 
     it.each(["hand", "hourly"] as const)(
-      "C-13 two orders merged by the %s merge (A 10; A 5, B 4): 15 of A are out, so A isn't named; B 4 is",
+      "C-13 two orders merged by the %s merge (A 10; A 5, B 4): 15 of A and 4 of B are named (W-3487)",
       async (merge) => {
         const { t, out } = await realSale([[{ qty: 10 }], [{ qty: 5 }, { qty: 4, b: true }]], {
           merge,
         });
-        expect([out, await sign(t)]).toEqual([15, ["B 4"]]);
-        expect(await field(t)).toMatchObject({ othersUnknown: true });
+        expect([out, await sign(t)]).toEqual([15, ["A 15", "B 4"]]);
+        expect(await field(t)).toMatchObject({ othersUnknown: false });
       },
       90_000,
     );
 
-    it("C-13 merged boxes, a merged order cut before delivery, a box size given after it: A isn't named", async () => {
+    it("C-13 merged boxes and a merged order cut before delivery are named; a box size given after it: A isn't", async () => {
       const box = { qty: 24, boxes: 1, pieces: 0 };
       const boxes = await realSale([[box], [box]], { merge: "hand", pack: 24 });
-      expect([boxes.out, await sign(boxes.t)]).toEqual([48, null]);
+      expect([boxes.out, await sign(boxes.t)]).toEqual([48, ["A 48"]]);
       const cut = await realSale([[{ qty: 10 }], [{ qty: 5 }]], {
         merge: "hand",
         between: cutTo(12),
       });
-      expect([cut.out, await sign(cut.t)]).toEqual([12, null]);
+      expect([cut.out, await sign(cut.t)]).toEqual([12, ["A 12"]]);
       const later = await realSale([[{ qty: 10 }], [{ qty: 5 }]], { merge: "hand" });
       await h.prisma.product.update({ where: { id: later.t.pA.id }, data: { unitsPerBox: 12 } });
       expect([later.out, await sign(later.t)]).toEqual([15, null]);

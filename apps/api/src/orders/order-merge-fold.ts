@@ -37,11 +37,30 @@ import type { MergePush, MergeWarnOpts } from "./merge-restriction-warning";
 import { collectUnlistedLoserItems, createUnlistedLoserLine } from "./merge-unlisted-lines";
 import { clearLoserDraftForDelete } from "./merge-loser-draft";
 import { deleteOrderInvoice } from "./order-invoice-delete";
+import { orderStockReference } from "./order-stock";
 import { carryStaffNote } from "../invoices/invoice-staff-note";
 import { noteLineWrites, shortLinesOf } from "./invoice-owed";
 import type { LineBeforeEdit } from "./held-short-counts";
 import { heldLinesOf } from "./order-edit-restrictions";
 import type { OrdersService } from "./orders.service";
+
+/**
+ * W-3487: the stock rows of orders joined into another go with their lines to the kept order, so its log says what left for
+ * it. Only the reference changes: the goods are already off the shelf. Call it in the join's transaction, orders locked.
+ */
+async function moveStockRows(
+  tx: { stockMovement: { updateMany(args: object): Promise<unknown> } },
+  from: ReadonlyArray<{ id: string }>,
+  kept: { id: string; tenantId: string | null },
+): Promise<void> {
+  await tx.stockMovement.updateMany({
+    where: {
+      tenantId: kept.tenantId,
+      reference: { in: from.map((o) => orderStockReference(o.id)) },
+    },
+    data: { reference: orderStockReference(kept.id) },
+  });
+}
 
 /**
  * Consolidate every unassigned PENDING order for a customer into a single
@@ -278,6 +297,7 @@ export async function mergeAllPendingForCustomerImpl(
             tx,
             losers.map((o) => o.id),
           ); // W-3530
+          await moveStockRows(tx, losers, winner);
           for (const loser of losers) {
             // B215: a loser's merge keys follow its cart onto the winner. The FK cascade would
             // otherwise delete them with the loser, and a retry of that merge would fold the
@@ -503,6 +523,7 @@ export async function forceConsolidateCustomerImpl(
             tx,
             losers.map((o) => o.id),
           );
+          await moveStockRows(tx, losers, winner);
           const winnerDraft = await self.invoicesService.findOpenOrderDraft(winner.id, tx);
           for (const loser of losers) {
             // Remove a loser's pending mirror draft (and its items) before deleting the order. The
