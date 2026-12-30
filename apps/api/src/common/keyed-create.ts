@@ -1,3 +1,4 @@
+import { HttpException } from "@nestjs/common";
 import { API_ERROR_CODES } from "./api-error-codes";
 import { createReplay } from "./create-replay";
 
@@ -50,9 +51,13 @@ export async function keyedCreate(
       return { ...created, more: o.keep?.(created) };
     });
   // The first try may commit between the look and a check of `make`, which then refuses: look once more. An error
-  // after this request's own write (its email failed) is its own.
+  // after this request's own write (its email failed) is its own, and so is one no second look can follow.
   const made = await o.make(keyed).catch(async (err) => {
-    const late = wrote ? null : await replay.before();
+    const late = wrote
+      ? null
+      : await replay.before().catch((e) => {
+          throw e instanceof HttpException ? e : err;
+        });
     if (late) return { late };
     throw err;
   });
