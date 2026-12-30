@@ -10,11 +10,13 @@ import { ShieldCheck } from "lucide-react";
 import { Button, cn, useToast } from "@routeflow/ui/web";
 import type { MemoAutoApplyResult } from "@routeflow/types";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
+import { savedTry } from "@/lib/create-key";
 import { creditNoteErrorCopy, isExcessBoundRefusal } from "@/lib/credit-note-error-copy";
 import { isInvoiceStale } from "@/lib/invoice-stale";
 import { memoPlanGateLine } from "./memo-plan-gate";
 import { useInvoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
 
 interface CreateFormState {
   amount: string;
@@ -90,6 +92,7 @@ export function CreditAmountPane({
   });
   const [errors, setErrors] = React.useState<Partial<Record<keyof CreateFormState, string>>>({});
   const [confirming, setConfirming] = React.useState(false);
+  const firstTry = savedTry(createCreditNote.error); // W-3715: the lost first try did save a memo
   const [settling, setSettling] = React.useState(false); // the host's re-read after the create is still out
   const [refusal, setRefusal] = React.useState("");
   React.useEffect(() => {
@@ -389,10 +392,14 @@ export function CreditAmountPane({
         </p>
       </div>
 
-      {refusal && (
-        <p role="alert" className="text-sm text-danger">
-          {refusal}
-        </p>
+      {firstTry ? (
+        <SavedTryNotice saved={firstTry} />
+      ) : (
+        refusal && (
+          <p role="alert" className="text-sm text-danger">
+            {refusal}
+          </p>
+        )
       )}
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={onCancel}>

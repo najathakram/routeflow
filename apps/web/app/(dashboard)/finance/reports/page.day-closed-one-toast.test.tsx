@@ -96,7 +96,7 @@ describe("finance/reports Ledger: a closed-day refusal raises exactly one toast 
   });
 
   it("any other failure keeps the page's own toast, and ONLY it (row 353)", async () => {
-    mockPost.mockRejectedValue(refusal(500, { message: "boom" }));
+    mockPost.mockRejectedValue(refusal(400, { message: "boom" }));
     renderWithProviders(<FinanceReportsPage />, {
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
     });
@@ -106,7 +106,7 @@ describe("finance/reports Ledger: a closed-day refusal raises exactly one toast 
     fireEvent.click(within(modal).getByRole("button", { name: "Record" }));
 
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
-      title: `Failed to record payment. ${genericToastCopy(refusal(500, { message: "boom" }))}`,
+      title: `Failed to record payment. ${genericToastCopy(refusal(400, { message: "boom" }))}`,
     });
   });
 });

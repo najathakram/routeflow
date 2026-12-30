@@ -7,6 +7,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Optional,
   Param,
   Patch,
   Post,
@@ -35,6 +36,8 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
 import { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
 import { UpdateFromOrderApplyDto, UpdateFromOrderPreviewDto } from "./dto/update-from-order.dto";
 import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
+import { IdempotencyService } from "../common/idempotency.service";
+import { keyedInvoice } from "./invoice-door-replay";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { InvoiceReminderEmailService } from "./invoice-reminder-email";
 import {
@@ -73,6 +76,7 @@ export class InvoicesController {
     private readonly customerMove: InvoiceCustomerMove,
     private readonly reminderEmail: InvoiceReminderEmailService,
     private readonly prisma: PrismaService,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   @Post()
@@ -105,8 +109,21 @@ export class InvoicesController {
   @RequirePermission("FINANCE", "ORDERS", "DISPATCH")
   @Post("from-order/:orderId/partial")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  createPartialFromOrder(@Param("orderId") orderId: string, @Body() dto: CreatePartialInvoiceDto) {
-    return this.invoicesService.createPartialFromOrder(orderId, dto);
+  createPartialFromOrder(
+    @Param("orderId") orderId: string,
+    @Body() dto: CreatePartialInvoiceDto,
+    // W-3715: optional; a retry with the same key and body answers the first split and bills nothing more.
+    @Headers("idempotency-key") rawKey?: string,
+  ) {
+    return keyedInvoice({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: optionalIdempotencyKey(rawKey),
+      scope: "invoicePartial",
+      body: { orderId, ...dto },
+      make: (keyed) => this.invoicesService.createPartialFromOrder(orderId, dto, undefined, keyed),
+      send: dto.send ? (id) => this.invoicesService.send(id) : undefined,
+    });
   }
 
   @Get()
@@ -393,9 +410,19 @@ export class InvoicesController {
     @Param("id") id: string,
     @Body() dto: DuplicateInvoiceDto,
     @CurrentUser() user: JwtPayload,
+    @Headers("idempotency-key") rawKey?: string,
   ) {
-    await assertDuplicateTakesNoProducts(this.prisma, id); // W-2587 G1
-    return this.invoicesService.duplicate(id, user, dto);
+    return keyedInvoice({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: optionalIdempotencyKey(rawKey),
+      scope: "invoiceDuplicate",
+      body: { id }, // never the acknowledgement: it is not another copy
+      make: async (keyed) => {
+        await assertDuplicateTakesNoProducts(this.prisma, id); // W-2587 G1
+        return this.invoicesService.duplicate(id, user, dto, keyed);
+      },
+    });
   }
 
   @RequirePermission("FINANCE", "ORDERS")

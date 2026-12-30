@@ -43,6 +43,7 @@ import {
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
+import { newCreateKeys, postWithKey, targetKeys } from "../create-key";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
 import { isVoidReasonRequired } from "../void-reason-required";
@@ -612,11 +613,7 @@ export function useDuplicateInvoice() {
   return useMutation<Invoice, Error, IdWithAck>({
     mutationFn: (v) => {
       const { id, ack } = splitIdAck(v); // row 510: a duplicate is re-judged, so it can carry an ack
-      return (
-        ack
-          ? apiClient.post(`/invoices/${id}/duplicate`, ack)
-          : apiClient.post(`/invoices/${id}/duplicate`)
-      ).then((r) => r.data);
+      return postWithKey(`/invoices/${id}/duplicate`, ack, targetKeys(`duplicate:${id}`));
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),
   });
@@ -1351,8 +1348,9 @@ export function useRecurringInvoice(id: string) {
 
 export function useCreateRecurringInvoice() {
   const qc = useQueryClient();
+  const [keys] = useState(newCreateKeys);
   return useMutation<RecurringInvoice, Error, CreateRecurringInvoiceDto>({
-    mutationFn: (dto) => apiClient.post("/recurring-invoices", dto).then((r) => r.data),
+    mutationFn: (dto) => postWithKey("/recurring-invoices", dto, keys),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),
   });
 }
@@ -1485,7 +1483,7 @@ export function useCreatePartialInvoiceFromOrder(options?: LocalErrorToastOption
   return useMutation<Invoice, Error, CreatePartialInvoiceDto>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: ({ orderId, ...dto }) =>
-      apiClient.post(`/invoices/from-order/${orderId}/partial`, dto).then((r) => r.data),
+      postWithKey(`/invoices/from-order/${orderId}/partial`, dto, targetKeys(`partial:${orderId}`)),
     onSuccess: (_, { orderId }) => {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["orders"] });

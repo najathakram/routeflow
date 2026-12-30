@@ -64,8 +64,8 @@ it("warns on the copy, then re-posts the duplicate with the ack as its body", as
   await user.type(await screen.findByLabelText(/reason/i), "Owner approved");
   await user.click(screen.getByRole("button", { name: "Sell anyway" }));
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-  expect(post.mock.calls[0]).toEqual(["/invoices/inv-1/duplicate"]);
-  expect(post.mock.calls[1]).toEqual([
+  expect(post.mock.calls[0].slice(0, 2)).toEqual(["/invoices/inv-1/duplicate", undefined]);
+  expect(post.mock.calls[1].slice(0, 2)).toEqual([
     "/invoices/inv-1/duplicate",
     {
       restrictionOverrides: [{ lineKey: "l:item-1", reason: "Owner approved" }],

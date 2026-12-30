@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EstimateTaxBasis } from "../estimate-tax-basis";
 import { apiClient } from "../api-client";
+import { newCreateKeys, postWithKey, targetKeys } from "../create-key";
 import type { Estimate, EstimateStatus, SendEstimateRequest } from "@routeflow/types";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
 
@@ -66,8 +68,9 @@ export interface CreateEstimateDto {
 
 export function useCreateEstimate() {
   const qc = useQueryClient();
+  const [keys] = useState(newCreateKeys);
   return useMutation<Estimate, Error, CreateEstimateDto>({
-    mutationFn: (dto) => apiClient.post("/estimates", dto).then((r) => r.data),
+    mutationFn: (dto) => postWithKey("/estimates", dto, keys),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["estimates"] }),
   });
 }
@@ -139,11 +142,7 @@ export function useConvertEstimateToInvoice() {
   return useMutation<{ id: string; taxBasis?: EstimateTaxBasis }, Error, IdWithAck>({
     mutationFn: (v) => {
       const { id, ack } = splitIdAck(v); // row 510: the new invoice is judged, so a convert can carry an ack
-      return (
-        ack
-          ? apiClient.post(`/estimates/${id}/convert`, ack)
-          : apiClient.post(`/estimates/${id}/convert`)
-      ).then((r) => r.data);
+      return postWithKey(`/estimates/${id}/convert`, ack, targetKeys(`convert:${id}`));
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["estimates"] });

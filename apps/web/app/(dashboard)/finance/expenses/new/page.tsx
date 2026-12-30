@@ -14,10 +14,12 @@ import { useSuppliers } from "@/lib/api/suppliers";
 import { useCustomers } from "@/lib/api/customers";
 import { useOnTenantToday } from "@/lib/tenant-timezone";
 import { useToast } from "@routeflow/ui/web";
+import { API_ERROR_CODES } from "@routeflow/types";
+import { KEYED_UNCONFIRMED_COPY, outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import { SavedTryNotice } from "@/components/SavedTryNotice";
-import { newCreateKeys, savedTry, type SavedTry } from "@/lib/create-key";
+import { newCreateKeys, SAVED_EXPENSE, savedTry, type SavedTry } from "@/lib/create-key";
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
 
 // ─── Shared field styles ───────────────────────────────────────────────────────
@@ -751,7 +753,7 @@ function RecordMileageTab({ onSaved }: { onSaved: () => void }) {
 // ─── Bulk Add Expenses tab ────────────────────────────────────────────────────
 
 interface BulkRow {
-  id: string;
+  id: string; // also the row's one-time key: it stays while the row does
   date: string;
   categoryId: string;
   amount: string;
@@ -776,6 +778,9 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
   });
 
   const [rows, setRows] = React.useState<BulkRow[]>(() => Array.from({ length: 5 }, emptyRow));
+  /** W-3715: rows a first try saved with other figures; sending them again saves nothing. */
+  const [savedIds, setSavedIds] = React.useState<string[]>([]);
+  const savedRows = rows.filter((r) => savedIds.includes(r.id)).length;
   const today = useOnTenantToday((day) =>
     setRows((prev) => prev.map((r) => (r.date ? r : { ...r, date: day }))),
   );
@@ -796,7 +801,8 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
       return;
     }
 
-    const expenses: CreateExpenseDto[] = validRows.map((r) => ({
+    const expenses = validRows.map((r) => ({
+      rowKey: r.id,
       date: r.date,
       categoryId: r.categoryId,
       amount: Number(r.amount),
@@ -815,14 +821,32 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
           title: `${result.errors.length} ${result.errors.length === 1 ? "row" : "rows"} failed`,
           variant: "error",
         });
+        // Only the rows that still need saving stay, so the saved ones are not entered again.
+        const failed = new Map((result.failed ?? []).map((f) => [f.rowKey, f.code]));
+        const sent = new Set(validRows.map((r) => r.id));
+        if (failed.size > 0)
+          setRows((prev) =>
+            prev
+              .filter((r) => failed.has(r.id) || !sent.has(r.id))
+              .map((r) =>
+                failed.get(r.id) === API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED
+                  ? { ...r, id: crypto.randomUUID() }
+                  : r,
+              ),
+          );
+        setSavedIds(
+          validRows
+            .filter((r) => failed.get(r.id) === API_ERROR_CODES.EXPENSE_KEY_CONFLICT)
+            .map((r) => r.id),
+        );
       } else {
         onSaved();
       }
     } catch (err: unknown) {
       // Rows 348 / 353: the global toast is quiet for this save (localErrorToast), so this is the only one; fixed copy, never raw.
       toast({
-        title: "Failed to save expenses",
-        description: genericToastCopy(err),
+        title: outcomeUnknown(err) ? "Expenses not confirmed" : "Failed to save expenses",
+        description: outcomeUnknown(err) ? KEYED_UNCONFIRMED_COPY : genericToastCopy(err),
         variant: "error",
       });
     }
@@ -854,7 +878,10 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
           </thead>
           <tbody className="divide-y divide-surface-border">
             {rows.map((row, idx) => (
-              <tr key={row.id} className="hover:bg-surface-raised/40">
+              <tr
+                key={row.id}
+                className={savedIds.includes(row.id) ? "bg-amber-50" : "hover:bg-surface-raised/40"}
+              >
                 <td className="px-2 py-1.5">
                   <input
                     type="date"
@@ -926,6 +953,16 @@ function BulkAddTab({ onSaved }: { onSaved: () => void }) {
           </tbody>
         </table>
       </div>
+      {savedRows > 0 && (
+        <div className="px-4 pt-3">
+          <SavedTryNotice
+            saved={{
+              text: `Your first try saved ${savedRows === 1 ? "the marked row" : `the ${savedRows} marked rows`}, so the changes weren't saved. Make them in your expenses, then remove the marked ${savedRows === 1 ? "row" : "rows"} here.`,
+              link: SAVED_EXPENSE,
+            }}
+          />
+        </div>
+      )}
       <div className="border-t border-surface-border px-4 py-3">
         <button
           type="button"

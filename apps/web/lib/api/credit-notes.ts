@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { postWithKey, targetKeys } from "../create-key";
 import { invalidateInvoiceMoney } from "./invoices";
 import { auditHistoryKey } from "./audit";
 import type {
@@ -150,12 +151,18 @@ export function useCreateCreditNote(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
   return useMutation<CreatedCreditNote, Error, CreateCreditNoteDto & { idempotencyKey?: string }>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    // W-1722: an optional key makes a retry of the same prompt a replay (IF-2c0); without one the request is as before.
+    // W-1722: a prompt that brings its own key keeps it. W-3715: any other form gets one per customer and invoice, held
+    // until the outcome is known, so closing and opening the form again cannot save the same memo twice.
     mutationFn: ({ idempotencyKey, ...dto }) =>
-      (idempotencyKey
-        ? apiClient.post("/credit-notes", dto, { headers: { "Idempotency-Key": idempotencyKey } })
-        : apiClient.post("/credit-notes", dto)
-      ).then((r) => r.data),
+      idempotencyKey
+        ? apiClient
+            .post("/credit-notes", dto, { headers: { "Idempotency-Key": idempotencyKey } })
+            .then((r) => r.data)
+        : postWithKey(
+            "/credit-notes",
+            dto,
+            targetKeys(`credit-memo:${dto.customerId}:${dto.invoiceId ?? ""}`),
+          ),
     // B343: the customer statement's outstanding/available-credit figures come from a
     // separate query (useCustomerStatement) that this mutation never invalidated — a
     // statement left open showed pre-credit-note numbers until an unrelated remount.

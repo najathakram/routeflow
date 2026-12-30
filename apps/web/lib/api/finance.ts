@@ -457,9 +457,16 @@ export function useCreateExpense(options?: LocalErrorToastOption) {
   });
 }
 
+/** W-3715: `rowKey` is the row's own one-time key, so a row sent again is answered and never saved twice. */
+export interface BulkExpensesAnswer {
+  created: number;
+  errors: string[];
+  failed?: { rowKey?: string; code?: string }[];
+}
+
 export function useBulkCreateExpenses(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<{ created: number; errors: string[] }, Error, CreateExpenseDto[]>({
+  return useMutation<BulkExpensesAnswer, Error, (CreateExpenseDto & { rowKey: string })[]>({
     mutationFn: (expenses) =>
       apiClient.post("/bookkeeping/expenses/bulk", { expenses }).then((r) => r.data),
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,

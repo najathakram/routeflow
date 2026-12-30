@@ -26,7 +26,7 @@ import { RefundHistoryReport } from "@/components/RefundHistoryReport";
 import { BadDebtsReport } from "./_components/BadDebtsReport";
 import { exportReportCSV, printReport } from "@/lib/report-export";
 import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
-import { paymentMethodLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
+import { paymentMethodLabel } from "@/lib/payment-methods";
 import {
   BarChart,
   Bar,
@@ -51,7 +51,7 @@ import {
   Download,
   Printer,
 } from "lucide-react";
-import { Badge, badgeStatusLabel, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
+import { Badge, badgeStatusLabel, cn, useToast } from "@routeflow/ui/web";
 import { INVOICE_STATUS_VALUES, type ToCollectState } from "@routeflow/types";
 import { InvoiceStatusPill } from "@/lib/invoice-status-display";
 import {
@@ -62,7 +62,6 @@ import {
   depositOverdueLine,
   toCollectLookup,
 } from "@/lib/ar-aging-rows";
-import { LastMethodSelect } from "@/components/LastMethodSelect";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import {
   receivableSummaryBalanceTotal,
@@ -70,11 +69,7 @@ import {
 } from "@/lib/receivable-summary-total";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import Link from "next/link";
-import { useTransactions, useRecordPayment, owedOn, type Transaction } from "@/lib/api/bookkeeping";
-import { dayClosedCopy } from "@/lib/day-closed-copy";
-import { genericToastCopy } from "@/lib/generic-toast-copy";
-import { useAuth } from "@/lib/auth-context";
-import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
+import { useTransactions, owedOn, type Transaction } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { useIsoDate } from "@/lib/day-label";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
@@ -86,6 +81,7 @@ import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport
 import { BackorderReport } from "./_components/BackorderReport";
 import { ErrorState } from "./_components/ErrorState";
 import { ApAgingReport } from "./_components/ApAgingReport";
+import { LedgerPaymentForm } from "./_components/LedgerPaymentForm";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 
 const CHART_COLORS = [
@@ -1967,14 +1963,7 @@ const TX_STATUS_COLORS: Record<string, string> = {
 function LedgerReport() {
   const [statusFilter, setStatusFilter] = React.useState("");
   const [page, setPage] = useUrlPage();
-  const [paymentModal, setPaymentModal] = React.useState<Transaction | null>(null);
-  const [payAmount, setPayAmount] = React.useState("");
-  const [payMethod, setPayMethod] = React.useState<SelectablePaymentMethod>("CASH");
-  const [payRef, setPayRef] = React.useState("");
-  // Rows 348 / 353: this report toasts every failure itself, so the global toast stays quiet (one toast).
-  const recordPayment = useRecordPayment({ localErrorToast: true });
-  const { toast } = React.useContext(ToastContext);
-  const { user } = useAuth();
+  const [opened, setOpened] = React.useState<Transaction | null>(null);
 
   const { data, isLoading } = useTransactions({
     status: statusFilter || undefined,
@@ -1985,45 +1974,8 @@ function LedgerReport() {
   const meta = data?.meta;
   useClampPage(setPage, page, meta?.totalPages);
 
-  const duplicate = useDuplicatePaymentWarning(paymentModal?.customerId); // W-2937
-  const openPayment = (tx: Transaction) => {
-    setPaymentModal(tx);
-    setPayAmount(owedOn(tx).toFixed(2));
-    setPayMethod("CASH");
-    setPayRef("");
-  };
-
-  const handleRecordPayment = async (e: React.FormEvent | null, recordAnyway = false) => {
-    e?.preventDefault();
-    if (!paymentModal) return;
-    const amount = parseFloat(payAmount);
-    if (isNaN(amount) || amount <= 0) {
-      toast({ title: "Please enter a valid amount greater than 0", variant: "error" });
-      return;
-    }
-    duplicate.drop(); // W-2937: a new save takes the old message away
-    try {
-      await recordPayment.mutateAsync({
-        id: paymentModal.id,
-        amount,
-        method: payMethod,
-        reference: payRef || undefined,
-        ...(recordAnyway ? { recordAnyway: true } : {}),
-      });
-      toast({ title: "Payment recorded", variant: "success" });
-      setPaymentModal(null);
-    } catch (err: unknown) {
-      // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      if (duplicate.warn(err, user?.role, () => void handleRecordPayment(null, true))) return;
-      // The global toast is quiet for a closed-day refusal (the hook's option): this one says why, once.
-      const closedDay = dayClosedCopy(err);
-      // The page's toast has no description line, and the global one is quiet: the fixed reason rides the title.
-      toast({
-        title: closedDay ?? `Failed to record payment. ${genericToastCopy(err)}`,
-        variant: "error",
-      });
-    }
-  };
+  // The row as last read, so a balance that moved while the form is open is the one shown and sent.
+  const paying = transactions.find((t) => t.id === opened?.id) ?? opened;
 
   return (
     <div className="space-y-4">
@@ -2124,7 +2076,7 @@ function LedgerReport() {
                   </td>
                   <td className="px-4 py-2.5">
                     {tx.status !== "PAID" && (
-                      <WriteButton size="sm" variant="secondary" onClick={() => openPayment(tx)}>
+                      <WriteButton size="sm" variant="secondary" onClick={() => setOpened(tx)}>
                         Record payment
                       </WriteButton>
                     )}
@@ -2161,79 +2113,10 @@ function LedgerReport() {
         </div>
       )}
 
-      {/* Payment Modal */}
-      {paymentModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
-            <h3 className="text-base font-semibold text-navy mb-1">Record payment</h3>
-            <p className="text-sm text-navy/70 mb-4">
-              {paymentModal.customer?.businessName} &middot; Balance: {fmt(owedOn(paymentModal))}
-            </p>
-            <form onSubmit={handleRecordPayment} className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-navy/70">Amount</label>
-                <input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-navy/70">Method</label>
-                <LastMethodSelect
-                  method={payMethod}
-                  onMethodChange={setPayMethod}
-                  customerId={paymentModal.customerId}
-                  settled={!!payRef || recordPayment.isPending}
-                  className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-navy/70">
-                  Reference <span className="text-navy/70">(optional)</span>
-                </label>
-                <input
-                  type="text"
-                  value={payRef}
-                  onChange={(e) => setPayRef(e.target.value)}
-                  placeholder="Check #, transaction ID..."
-                  className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-              <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setPaymentModal(null)}
-                  className="flex-1 rounded-lg border border-surface-border py-2 text-sm font-medium text-navy hover:bg-surface-raised transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={recordPayment.isPending}
-                  className="flex-1 rounded-lg bg-brand-500 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50 transition-colors"
-                >
-                  {recordPayment.isPending ? "Saving…" : "Record"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {paying && <LedgerPaymentForm key={paying.id} tx={paying} onClose={() => setOpened(null)} />}
     </div>
   );
 }
-
-// ─── Toast context shim ───────────────────────────────────────────────────────
-
-const ToastContext = React.createContext<{
-  toast: (opts: { title: string; variant?: ToastVariant }) => void;
-}>({
-  toast: () => {},
-});
 
 // ─── Report Viewer ────────────────────────────────────────────────────────────
 
@@ -2447,109 +2330,104 @@ function FinanceReportsContent() {
   }, [activeInfo, toast]);
 
   return (
-    <ToastContext.Provider value={{ toast }}>
-      <div data-testid="reports-layout" className="flex h-full flex-col md:flex-row">
-        {/* Below md: a native picker replaces the rail (same selectReport as the rail buttons) */}
-        <ReportPicker
-          groups={reportGroups}
-          value={activeReport}
-          onSelect={(id) => selectReport(id)}
-        />
-        {/* Left: Report catalog (md and up) */}
-        <div
-          data-testid="reports-rail"
-          className="hidden w-72 shrink-0 overflow-y-auto border-r border-surface-border bg-white md:block"
-        >
-          <div className="border-b border-surface-border px-4 py-4">
-            <h2 className="text-sm font-semibold text-navy">All reports</h2>
-          </div>
-          <div className="py-2">
-            {reportGroups.map((group) => {
-              const Icon = group.icon;
-              return (
-                <div key={group.id} className="mb-1">
-                  <div className="flex items-center gap-2 px-4 py-2">
-                    <span
-                      className={cn(
-                        "flex h-6 w-6 items-center justify-center rounded",
-                        group.color,
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                    </span>
-                    <span className="text-xs font-semibold uppercase tracking-wide text-navy/70">
-                      {group.label}
-                    </span>
-                  </div>
-                  {group.reports.map((report) => (
-                    <button
-                      key={report.id}
-                      onClick={() => selectReport(report.id)}
-                      className={cn(
-                        "w-full px-4 py-2 pl-12 text-left text-sm transition-colors hover:bg-surface-raised",
-                        activeReport === report.id
-                          ? "bg-brand-50 text-brand-600 font-medium"
-                          : "text-navy/70",
-                      )}
-                    >
-                      {report.label}
-                    </button>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
+    <div data-testid="reports-layout" className="flex h-full flex-col md:flex-row">
+      {/* Below md: a native picker replaces the rail (same selectReport as the rail buttons) */}
+      <ReportPicker
+        groups={reportGroups}
+        value={activeReport}
+        onSelect={(id) => selectReport(id)}
+      />
+      {/* Left: Report catalog (md and up) */}
+      <div
+        data-testid="reports-rail"
+        className="hidden w-72 shrink-0 overflow-y-auto border-r border-surface-border bg-white md:block"
+      >
+        <div className="border-b border-surface-border px-4 py-4">
+          <h2 className="text-sm font-semibold text-navy">All reports</h2>
         </div>
-
-        {/* Right: Report viewer */}
-        <div className="flex-1 overflow-y-auto">
-          {false ? null : (
-            <div className="space-y-5 p-4 md:p-6">
-              {/* Report header */}
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-lg font-semibold text-navy">
-                    {activeInfo?.label ?? activeReport}
-                  </h2>
-                  <p className="text-sm text-navy/70">{activeInfo?.description}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeReport === "profit-loss" && <CostEye />}
-                  <button
-                    onClick={handleExport}
-                    className="flex items-center gap-1.5 rounded border border-surface-border px-3 py-1.5 text-sm font-medium text-navy/70 hover:bg-surface-raised"
+        <div className="py-2">
+          {reportGroups.map((group) => {
+            const Icon = group.icon;
+            return (
+              <div key={group.id} className="mb-1">
+                <div className="flex items-center gap-2 px-4 py-2">
+                  <span
+                    className={cn("flex h-6 w-6 items-center justify-center rounded", group.color)}
                   >
-                    <Download className="h-4 w-4" /> Export CSV
-                  </button>
-                  <button
-                    onClick={() => printReport()}
-                    className="flex items-center gap-1.5 rounded border border-surface-border px-3 py-1.5 text-sm font-medium text-navy/70 hover:bg-surface-raised"
-                  >
-                    <Printer className="h-4 w-4" /> Print
-                  </button>
+                    <Icon className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="text-xs font-semibold uppercase tracking-wide text-navy/70">
+                    {group.label}
+                  </span>
                 </div>
+                {group.reports.map((report) => (
+                  <button
+                    key={report.id}
+                    onClick={() => selectReport(report.id)}
+                    className={cn(
+                      "w-full px-4 py-2 pl-12 text-left text-sm transition-colors hover:bg-surface-raised",
+                      activeReport === report.id
+                        ? "bg-brand-50 text-brand-600 font-medium"
+                        : "text-navy/70",
+                    )}
+                  >
+                    {report.label}
+                  </button>
+                ))}
               </div>
-              {/* Date toolbar */}
-              {needsDates && <ReportToolbar from={from} to={to} onChange={changeRange} />}
-              {/* Report content */}
-              <div
-                id="report-content-area"
-                className="rounded-xl border border-surface-border bg-white overflow-hidden"
-              >
-                <ReportViewer
-                  reportId={activeReport}
-                  from={needsDates ? from : undefined}
-                  to={needsDates ? to : undefined}
-                  onSelectReport={selectReport}
-                  contextCustomerId={contextCustomerId}
-                  contextCategoryId={contextCategoryId}
-                />
-              </div>
-            </div>
-          )}
+            );
+          })}
         </div>
       </div>
-    </ToastContext.Provider>
+
+      {/* Right: Report viewer */}
+      <div className="flex-1 overflow-y-auto">
+        {false ? null : (
+          <div className="space-y-5 p-4 md:p-6">
+            {/* Report header */}
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-navy">
+                  {activeInfo?.label ?? activeReport}
+                </h2>
+                <p className="text-sm text-navy/70">{activeInfo?.description}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {activeReport === "profit-loss" && <CostEye />}
+                <button
+                  onClick={handleExport}
+                  className="flex items-center gap-1.5 rounded border border-surface-border px-3 py-1.5 text-sm font-medium text-navy/70 hover:bg-surface-raised"
+                >
+                  <Download className="h-4 w-4" /> Export CSV
+                </button>
+                <button
+                  onClick={() => printReport()}
+                  className="flex items-center gap-1.5 rounded border border-surface-border px-3 py-1.5 text-sm font-medium text-navy/70 hover:bg-surface-raised"
+                >
+                  <Printer className="h-4 w-4" /> Print
+                </button>
+              </div>
+            </div>
+            {/* Date toolbar */}
+            {needsDates && <ReportToolbar from={from} to={to} onChange={changeRange} />}
+            {/* Report content */}
+            <div
+              id="report-content-area"
+              className="rounded-xl border border-surface-border bg-white overflow-hidden"
+            >
+              <ReportViewer
+                reportId={activeReport}
+                from={needsDates ? from : undefined}
+                to={needsDates ? to : undefined}
+                onSelectReport={selectReport}
+                contextCustomerId={contextCustomerId}
+                contextCategoryId={contextCategoryId}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 

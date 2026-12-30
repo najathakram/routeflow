@@ -13,7 +13,7 @@ import {
   buildCaptureRequest,
   DEFAULT_RETURN_REASON,
   extractRefusalMessage,
-  mintReturnKey,
+  keyReusedReturnOf,
   restocksForReason,
 } from "@routeflow/returns";
 import {
@@ -32,6 +32,9 @@ import { useCustomer, useCustomers } from "@/lib/api/customers";
 import { useInvoice, useInvoiceSettings, useInvoices } from "@/lib/api/invoices";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
+import type { SavedTry } from "@/lib/create-key";
+import { KEYED_UNCONFIRMED_COPY, outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
 import { fmt } from "@/lib/formatting";
 import {
   InlineReturnSection,
@@ -163,6 +166,7 @@ export function CreditMemoForm({
   const autoAmount = React.useRef(false);
   const [paneConfirming, setPaneConfirming] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [firstTry, setFirstTry] = React.useState<SavedTry | null>(null); // W-3715: the lost first try did save a memo
   const [done, setDone] = React.useState<{
     record: InlineReturnRecord;
     stocked: boolean;
@@ -170,7 +174,6 @@ export function CreditMemoForm({
     settledInvoiceNumber?: string;
   } | null>(null);
   const [seq, setSeq] = React.useState(0);
-  const returnKey = React.useRef("");
   const busy = React.useRef(false);
   const reasonRef = React.useRef<ReturnReason>(DEFAULT_RETURN_REASON);
   const basePrice = React.useRef<Record<string, number>>({});
@@ -249,10 +252,10 @@ export function CreditMemoForm({
     setRefused(undefined);
     setConfirmNew(false);
     setError("");
+    setFirstTry(null);
     setDone(null);
     setAmountDone(null);
     setSeq((n) => n + 1);
-    returnKey.current = "";
     busy.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, customer?.id, invoice?.id]);
@@ -377,13 +380,13 @@ export function CreditMemoForm({
     busy.current = true;
     setConfirmNew(false);
     setError("");
-    if (!returnKey.current) returnKey.current = mintReturnKey();
+    setFirstTry(null);
     const body = buildCaptureRequest({
       customerId: picked.id,
       orderId: quote.carryingOrderId,
       sourceOrderId,
       lines: lines.map((l) => ({ ...l, alreadyReturnedReason: again[l.productId] ?? "" })),
-      returnKey: returnKey.current,
+      returnKey: "", // useCreateCreditMemo fills it
       reason: sec.captureReason,
     });
     const stocked = products.some((l) => ticked(l.productId, l.reason));
@@ -404,14 +407,25 @@ export function CreditMemoForm({
           setDone({ record, stocked, settledInvoiceNumber: chosen?.invoiceNumber }),
         onError: (err) => {
           busy.current = false;
+          const saved = keyReusedReturnOf(err);
+          if (saved) {
+            setFirstTry({
+              text: "Your first try was saved, so these changes weren't saved.",
+              link: { href: `/returns/${saved.returnId}`, text: "Open the saved one" },
+            });
+            return;
+          }
           const data = (err as { response?: { data?: { code?: string; productId?: string } } })
             .response?.data;
           if (data?.code === API_ERROR_CODES.INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED) {
-            // a definite refusal, nothing written: ask for the reason on that product and retry on a fresh key
-            returnKey.current = "";
+            // a definite refusal, nothing written: ask for the reason on that product
             setRefused(data.productId ? [...(refused ?? []), data.productId] : null);
           }
-          setError(extractRefusalMessage(asMemoRefusal(err)));
+          setError(
+            outcomeUnknown(err)
+              ? KEYED_UNCONFIRMED_COPY
+              : extractRefusalMessage(asMemoRefusal(err)),
+          );
         },
       },
     );
@@ -827,6 +841,7 @@ export function CreditMemoForm({
                       {QUOTE_ERROR}
                     </p>
                   )}
+                  {eff === "products" && firstTry && <SavedTryNotice saved={firstTry} />}
                   {eff === "products" && error && (
                     <p role="alert" className="text-sm text-danger">
                       {error}

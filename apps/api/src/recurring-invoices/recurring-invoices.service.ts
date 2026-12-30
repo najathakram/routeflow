@@ -3,6 +3,8 @@ import type { RestrictionAck } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { LeaderCron } from "../common/cron-lock";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { createReplay } from "../common/create-replay";
+import { IdempotencyService } from "../common/idempotency.service";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -99,6 +101,7 @@ export class RecurringInvoicesService {
     @Optional() private readonly featureConfig?: FeatureConfigService,
     // IF-1S.R PR 3: the order engine of the recurring sale; absent only in a spec's module (recurring-sale.ts throws for an invoice-led tenant)
     @Optional() private readonly orders?: OrdersService,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   // ─── Next run calculation ──────────────────────────────────────────────────
@@ -120,7 +123,30 @@ export class RecurringInvoicesService {
 
   // ─── CRUD ─────────────────────────────────────────────────────────────────
 
-  async create(dto: CreateRecurringInvoiceDto, actor: JwtPayload) {
+  /** `idempotencyKey` (W-3715): a repeat of the same create answers the first template. */
+  async create(dto: CreateRecurringInvoiceDto, actor: JwtPayload, idempotencyKey?: string) {
+    const include = { customer: { select: { id: true, businessName: true } }, items: true };
+    const replay = createReplay<any>({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: idempotencyKey,
+      scope: "recurringInvoiceCreate",
+      body: dto,
+      conflict: {
+        code: API_ERROR_CODES.CREATE_KEY_CONFLICT,
+        idField: "savedRecurringInvoiceId",
+        message:
+          "Your first try was saved as a repeating invoice, so these changes were not saved.",
+      },
+      gone: {
+        code: API_ERROR_CODES.CREATE_REPLAY_TARGET_REMOVED,
+        message: "The repeating invoice saved from your first try has since been removed.",
+      },
+      load: (id) => this.prisma.forTenant().recurringInvoice.findUnique({ where: { id }, include }),
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+
     assertNsfLinesUntaxed(dto.items ?? []); // #2656: a template's NSF-described line is never taxed
     // 681 (R5-5): the template stores its customer and each item's productId; prove both in this tenant first.
     await assertRefsInTenant(this.prisma, {
@@ -143,32 +169,37 @@ export class RecurringInvoicesService {
       "RecurringInvoicesService.create",
     );
 
-    return this.prisma.forTenant().recurringInvoice.create({
-      data: {
-        customerId: dto.customerId,
-        frequency: dto.frequency,
-        dayOfWeek: dto.dayOfWeek,
-        dayOfMonth: dto.dayOfMonth,
-        autoSend: dto.autoSend ?? false,
-        notes: dto.notes,
-        terms: dto.terms,
-        discount: dto.discount ?? 0,
-        shippingFee: dto.shippingFee ?? 0,
-        nextRunAt: new Date(dto.nextRunAt),
-        items: {
-          create: dto.items.map((i) => ({
-            description: i.description,
-            productId: i.productId,
-            qty: i.qty,
-            unitPrice: i.unitPrice,
-            discount: i.discount ?? 0,
-            taxRate: i.taxRate ?? 0,
-            tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
-          })),
-        },
-      },
-      include: { customer: { select: { id: true, businessName: true } }, items: true },
-    });
+    const made: any = await this.prisma.tenantTransaction((tx) =>
+      replay.inTx(tx, () =>
+        tx.recurringInvoice.create({
+          data: {
+            customerId: dto.customerId,
+            frequency: dto.frequency,
+            dayOfWeek: dto.dayOfWeek,
+            dayOfMonth: dto.dayOfMonth,
+            autoSend: dto.autoSend ?? false,
+            notes: dto.notes,
+            terms: dto.terms,
+            discount: dto.discount ?? 0,
+            shippingFee: dto.shippingFee ?? 0,
+            nextRunAt: new Date(dto.nextRunAt),
+            items: {
+              create: dto.items.map((i) => ({
+                description: i.description,
+                productId: i.productId,
+                qty: i.qty,
+                unitPrice: i.unitPrice,
+                discount: i.discount ?? 0,
+                taxRate: i.taxRate ?? 0,
+                tenantId: this.prisma.getTenantId(), // nested creates bypass forTenant() extension
+              })),
+            },
+          },
+          include,
+        }),
+      ),
+    );
+    return made.twin ? replay.replay(made.twin) : made;
   }
 
   /**

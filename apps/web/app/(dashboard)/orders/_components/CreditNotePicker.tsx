@@ -13,6 +13,8 @@ import { MoneyInput } from "@/components/MoneyInput";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
+import { savedTry } from "@/lib/create-key";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -71,6 +73,7 @@ export function CreditNotePicker({
 
   // Inline "+ New credit note" create form state.
   const createCreditNote = useCreateCreditNote({ localErrorToast: true });
+  const firstTry = savedTry(createCreditNote.error); // W-3715: the lost first try did save a memo
   const [createOpen, setCreateOpen] = React.useState(false);
   const [createAmount, setCreateAmount] = React.useState<number | null>(null);
   const [createReason, setCreateReason] = React.useState("");
@@ -238,7 +241,11 @@ export function CreditNotePicker({
               {createCreditNote.isPending ? "Creating…" : "Create"}
             </button>
           </div>
-          {createError && <p className="text-xs text-danger">{createError}</p>}
+          {firstTry ? (
+            <SavedTryNotice saved={firstTry} />
+          ) : (
+            createError && <p className="text-xs text-danger">{createError}</p>
+          )}
         </div>
       )}
       {rows.length === 0 ? (

@@ -3,6 +3,7 @@ import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { costAskOf } from "@/lib/cost-entry";
 import * as React from "react";
 import { apiClient } from "../api-client";
+import { isSavedTry, newCreateKeys, postWithKey } from "../create-key";
 import { singleFlight } from "./single-flight";
 import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
 import { outcomeUnknown } from "../credit-note-error-copy";
@@ -405,9 +406,11 @@ export function useStockPositions(productIds: string[], opts?: { excludePoId?: s
 
 export function useCreatePurchaseOrder() {
   const qc = useQueryClient();
+  const [keys] = React.useState(newCreateKeys);
   return useMutation({
     mutationFn: (data: CreatePurchaseOrderInput) =>
-      apiClient.post("/inventory/purchase-orders", data).then((r) => r.data),
+      postWithKey<{ id: string }>("/inventory/purchase-orders", data, keys),
+    meta: { localErrorToast: isSavedTry }, // the form says this one itself, with the link
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });

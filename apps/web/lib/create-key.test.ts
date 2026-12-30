@@ -1,4 +1,10 @@
-import { newCreateKeys, postWithKey } from "./create-key";
+import { newCreateKeys, postWithKey, savedTry } from "./create-key";
+import {
+  creditNoteErrorCopy,
+  KEYED_UNCONFIRMED_COPY,
+  UNCONFIRMED_COPY,
+} from "./credit-note-error-copy";
+import { genericToastCopy } from "./generic-toast-copy";
 
 /** W-3295: one key sent twice, both answered "gone": only one of them books again. */
 const mockPost = jest.fn();
@@ -48,4 +54,31 @@ it("PIN: a resend that is refused, then another count, saves", async () => {
   await expect(postWithKey("/x", { qty: 4 }, keys)).rejects.toBe(unlinked);
   await expect(postWithKey("/x", { qty: 5 }, keys)).resolves.toEqual({ ok: 1 });
   expect(mockPost).toHaveBeenCalledTimes(3);
+});
+
+describe("W-3715: the words of a keyed create", () => {
+  it("no answer: press again, it won't be saved twice; the shared sentence of the other screens stays", async () => {
+    const dropped = Object.assign(new Error("Network Error"), { request: {} });
+    mockPost.mockRejectedValue(dropped);
+    await expect(postWithKey("/x", {}, newCreateKeys())).rejects.toBe(dropped);
+    expect(genericToastCopy(dropped)).toBe(KEYED_UNCONFIRMED_COPY);
+    expect(creditNoteErrorCopy(dropped, "f")).toBe(KEYED_UNCONFIRMED_COPY);
+    const other = Object.assign(new Error("Network Error"), { request: {} });
+    expect(genericToastCopy(other)).toBe(UNCONFIRMED_COPY);
+  });
+
+  it.each([
+    [{ savedCreditNoteId: "cn1" }, "/credit-notes/cn1"],
+    [{ savedPurchaseOrderId: "po1" }, "/purchase-orders/po1"],
+    [{}, undefined],
+  ])("a used key links the record the first try saved (%j)", (named, href) => {
+    const err = { response: { data: { code: "IDEMPOTENCY_KEY_CONFLICT", ...named } } };
+    expect(savedTry(err)?.text).toContain("Your first try was saved");
+    expect(savedTry(err)?.link?.href).toBe(href);
+  });
+
+  it("the same code with a reason belongs to another door", () => {
+    const data = { code: "IDEMPOTENCY_KEY_CONFLICT", reason: "PAYMENT_MISMATCH" };
+    expect(savedTry({ response: { data } })).toBeNull();
+  });
 });

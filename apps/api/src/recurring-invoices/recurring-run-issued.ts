@@ -24,6 +24,7 @@ export async function clearIssuedRunError(
     "RECURRING_SALE_CREDIT",
     "RECURRING_SALE_RESTRICTED",
     "RECURRING_SALE_FAILED",
+    "RECURRING_SALE_UNCHECKED",
   ];
   try {
     await db.recurringInvoice.updateMany({

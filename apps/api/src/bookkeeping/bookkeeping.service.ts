@@ -38,6 +38,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { readCustomerCreditHeld } from "./customer-credit-held";
 import { readBackorderReport } from "./backorder-report";
 import type { BackorderReportQueryDto } from "./dto/backorder-report-query.dto";
+import type { BulkExpenseRowDto } from "./dto/create-expense.dto";
 import {
   CheckStatus,
   InvoiceStatus,
@@ -721,13 +722,21 @@ export class BookkeepingService implements OnModuleInit {
     return expense;
   }
 
-  async bulkCreateExpenses(dtos: any[], userId: string) {
-    const results = await Promise.allSettled(dtos.map((dto) => this.createExpense(dto, userId)));
-    const created = results.filter((r) => r.status === "fulfilled").length;
-    const errors = results
-      .filter((r): r is PromiseRejectedResult => r.status === "rejected")
-      .map((r) => r.reason?.message ?? "Unknown error");
-    return { created, errors };
+  async bulkCreateExpenses(rows: BulkExpenseRowDto[], userId: string) {
+    let created = 0;
+    const errors: string[] = [];
+    const failed: { rowKey?: string; code?: string }[] = [];
+    // One after another: a keyed row holds a connection for its own transaction.
+    for (const { rowKey, ...dto } of rows) {
+      try {
+        await this.createExpense(dto, userId, rowKey);
+        created++;
+      } catch (e: any) {
+        errors.push(e?.message ?? "Unknown error");
+        failed.push({ rowKey, code: e?.response?.code });
+      }
+    }
+    return { created, errors, failed };
   }
 
   async updateExpense(id: string, dto: any) {

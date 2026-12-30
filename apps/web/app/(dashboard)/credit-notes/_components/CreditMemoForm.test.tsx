@@ -341,7 +341,6 @@ describe("test 3: save posts the memo routes only", () => {
       resolution: "STORE_CREDIT",
       items: [{ productId: "prod-1", pieces: 1 }],
     });
-    expect(mockCreateMutate.mock.calls[0][0].returnKey).toBeTruthy();
     expect(mockQuoteMutate).toHaveBeenCalled();
     expect(mockInlineQuoteMutate).not.toHaveBeenCalled();
   });
@@ -548,12 +547,11 @@ describe("the server's already-credited refusal (B961) when the quote did not fl
     },
   });
 
-  it("shows the sentence in the form, opens the reason field, and a retry carries the reason on a fresh key", async () => {
+  it("shows the sentence in the form, opens the reason field, and a retry carries the reason", async () => {
     renderForm();
     await addProduct();
     mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(refusal("prod-1")));
     fireEvent.click(giveButton());
-    const firstKey = mockCreateMutate.mock.calls[0][0].returnKey;
     expect(screen.getByRole("alert").textContent).toBe(SENTENCE);
     expect(screen.getByText("Already credited")).toBeTruthy();
     expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
@@ -566,7 +564,39 @@ describe("the server's already-credited refusal (B961) when the quote did not fl
     expect(retry.items[0].alreadyReturnedReason).toBe(
       "Rang to say the replacement box was bad too",
     );
-    expect(retry.returnKey).not.toBe(firstKey);
+  });
+
+  it("W-3715: the lost first try did save a memo: said so, with the link to it", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) =>
+      opts.onError({
+        response: {
+          status: 409,
+          data: {
+            code: "INLINE_RETURN_KEY_REUSED_WITH_DIFFERENT_ITEMS",
+            message: "RAW",
+            returnId: "ret-1",
+          },
+        },
+      }),
+    );
+    fireEvent.click(giveButton());
+    expect(screen.getByRole("alert")).toHaveTextContent("Your first try was saved");
+    expect(screen.getByRole("link", { name: "Open the saved one" })).toHaveAttribute(
+      "href",
+      "/returns/ret-1",
+    );
+  });
+
+  it("W-3715: no answer: pressing again is safe, and the form says so", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) =>
+      opts.onError({ message: "Network Error" }),
+    );
+    fireEvent.click(giveButton());
+    expect(screen.getByRole("alert")).toHaveTextContent("it won't be saved twice");
   });
 
   it("with no product named, every product asks for its reason", async () => {

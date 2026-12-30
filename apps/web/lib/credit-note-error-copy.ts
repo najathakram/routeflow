@@ -93,6 +93,16 @@ export function isExcessBoundRefusal(err: unknown): boolean {
 export const UNCONFIRMED_COPY =
   "We couldn't confirm whether this went through. Refresh and check before trying again.";
 
+/** W-3715: the same moment on a form whose create carries a one-time key: pressing again is the way to find out. */
+export const KEYED_UNCONFIRMED_COPY =
+  "We couldn't confirm whether this was saved. Press the button again to check: it won't be saved twice.";
+
+/** The errors of keyed creates (`postWithKey` puts them here), so every form words a lost answer the same way. */
+export const keyedErrors = new WeakSet<object>();
+
+export const unconfirmedCopy = (err: unknown): string =>
+  keyedErrors.has(err as object) ? KEYED_UNCONFIRMED_COPY : UNCONFIRMED_COPY;
+
 /** A request that left but got no HTTP response (timeout / network error): the server may have committed. */
 export function noResponse(err: unknown): boolean {
   const e = err as {
@@ -132,7 +142,7 @@ export function creditNoteErrorCopy(err: unknown, fallback: string): string {
     Object.prototype.hasOwnProperty.call(CREDIT_NOTE_ERROR_COPY, code)
   )
     return CREDIT_NOTE_ERROR_COPY[code as CreditNoteErrorCode];
-  return noResponse(err) ? UNCONFIRMED_COPY : fallback;
+  return noResponse(err) ? unconfirmedCopy(err) : fallback;
 }
 
 /** The fixed copy for a void-preview `refusalCode`; a missing/unknown code is the generic refusal line. */

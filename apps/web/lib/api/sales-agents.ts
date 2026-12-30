@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "../api-client";
+import { postWithKey, targetKeys } from "../create-key";
 import { ownedErrorToast } from "../read-only-refusal";
 
 // ─── Sales agents & commissions (PR-D) ─────────────────────────────────────
@@ -470,7 +471,7 @@ export function useRecordCommissionPayout() {
     }
   >({
     mutationFn: ({ id, ...data }) =>
-      apiClient.post(`/commission-statements/${id}/payouts`, data).then((r) => r.data),
+      postWithKey(`/commission-statements/${id}/payouts`, data, targetKeys(`payout:${id}`)),
     onSuccess: (_d, vars) => {
       qc.invalidateQueries({ queryKey: ["commission-statements", vars.id] });
       qc.invalidateQueries({ queryKey: ["commission-statements"] });

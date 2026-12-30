@@ -190,6 +190,61 @@ describe("runRecurringSale reads the switch strictly from the database", () => {
   });
 });
 
+// W-3715: the sale may be saved and its answer lost; when the lookup after it cannot say, a second bill is worse than a gap.
+describe("a run whose sale fails gives the period back only when no order is known to exist", () => {
+  const due = new Date("2026-12-01T00:00:00Z");
+  async function run(lookup: () => Promise<unknown>) {
+    const { service, prisma, featureConfig } = await build("on");
+    prisma.tenantFeatureConfig.findUnique.mockResolvedValue({ mode: "on" });
+    prisma.recurringInvoice.updateMany.mockResolvedValue({ count: 1 });
+    prisma.order.findFirst.mockImplementation(lookup as any);
+    (service as any).orders = {
+      prisma,
+      featureConfig,
+      createSale: jest.fn().mockRejectedValue(new Error("connection lost")),
+    };
+    const monthly = template([line(1)], {
+      autoSend: true,
+      frequency: "MONTHLY",
+      dayOfWeek: null,
+      dayOfMonth: 1,
+      nextRunAt: due,
+    });
+    const out = await (service as any).generateInvoiceFromTemplate(monthly).then(
+      () => "kept",
+      (e: Error) => e.message,
+    );
+    const givenBack = prisma.recurringInvoice.updateMany.mock.calls.some(
+      ([a]: any) => a.data.nextRunAt?.getTime() === due.getTime(),
+    );
+    const recorded = prisma.recurringInvoice.update.mock.calls.at(-1)?.[0].data.lastError;
+    return { out, givenBack, recorded };
+  }
+
+  it("the lookup fails too: the period stays spent and the template says to look first", async () => {
+    await expect(run(() => Promise.reject(new Error("connection lost")))).resolves.toEqual({
+      out: "kept",
+      givenBack: false,
+      recorded: "RECURRING_SALE_UNCHECKED",
+    });
+  });
+
+  it("the lookup finds no order: the period is given back, as before", async () => {
+    await expect(run(async () => null)).resolves.toMatchObject({
+      out: "connection lost",
+      givenBack: true,
+    });
+  });
+
+  it("the lookup finds the order: the period stays spent, as before", async () => {
+    await expect(run(async () => ({ id: "ord-1", status: "DRAFT" }))).resolves.toEqual({
+      out: "kept",
+      givenBack: false,
+      recorded: "RECURRING_SALE_DRAFT_KEPT",
+    });
+  });
+});
+
 describe("the batched context: one read per kind, the customer's own deposit rule", () => {
   it("reads customers, products and settings once for any number of templates, and folds each customer's deposit", async () => {
     const { service, prisma } = await build("on");

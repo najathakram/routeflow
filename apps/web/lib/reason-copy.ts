@@ -130,6 +130,8 @@ const RUN_SALE_COPY: Record<RecurringSaleRunKey, string> = {
     "This sale was saved, but it couldn't be finished. Open the draft in Invoices and issue it. Don't run it again.",
   RECURRING_SALE_DRAFT_KEPT:
     "The order was saved, but its invoice wasn't made. In Orders, open this customer's draft order, publish it and finish the order. That makes the invoice; then send it. Don't run it again.",
+  RECURRING_SALE_UNCHECKED:
+    "We couldn't confirm whether this sale was saved. Look for it in Invoices and in Orders. If it isn't in either, make this invoice yourself. Don't run it again.",
 };
 
 /**

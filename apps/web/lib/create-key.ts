@@ -1,7 +1,8 @@
 import { useRef } from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
+import { createAttemptKeyHolder, namesCommittedSale } from "@routeflow/types/sale-attempt";
 import { apiClient } from "./api-client";
+import { keyedErrors } from "./credit-note-error-copy";
 import { CODED_COPY } from "./generic-toast-copy";
 
 /**
@@ -11,7 +12,7 @@ import { CODED_COPY } from "./generic-toast-copy";
 export const newCreateKeys = () => createAttemptKeyHolder();
 export type CreateKeys = ReturnType<typeof newCreateKeys>;
 
-/** W-3005: one holder per paid bill / supplier / received bill for the session, so Cancel -> reopen keeps an unknown key. */
+/** W-3005: one holder per paid bill / supplier / received bill (W-3715: split order, copied invoice, memo) for the session, so Cancel -> reopen keeps an unknown key. */
 const targetHolders = new Map<string, CreateKeys>();
 export const targetKeys = (target: string): CreateKeys => {
   const keys = targetHolders.get(target) ?? newCreateKeys();
@@ -19,14 +20,27 @@ export const targetKeys = (target: string): CreateKeys => {
   return keys;
 };
 
-/** Payment and receipt key answers that prove the first try landed: only a new key can record another. */
+/** Key answers that prove the first try landed: only a new key can record another. */
 const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
   API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
+  API_ERROR_CODES.CREATE_KEY_CONFLICT,
+  API_ERROR_CODES.INLINE_RETURN_KEY_REUSED_WITH_DIFFERENT_ITEMS,
 ]);
+type KeyAnswer = { code?: string; reason?: unknown; [k: string]: unknown };
+const answerOf = (err: unknown) =>
+  (err as { response?: { data?: KeyAnswer } } | null | undefined)?.response?.data;
+
+/** The credit memo and purchase order creates' 409 for a used key: the shared code, with no `reason`. */
+const isPlainKeyConflict = (data: KeyAnswer | undefined) =>
+  data?.code === "IDEMPOTENCY_KEY_CONFLICT" && !data.reason;
+
+/** `namesCommittedSale`: the invoice was saved and only its sending failed, so the next press is another invoice. */
 export const isSpentKey = (err: unknown) =>
-  KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
+  KEY_SPENT.has(answerOf(err)?.code) ||
+  isPlainKeyConflict(answerOf(err)) ||
+  namesCommittedSale(err);
 
 /** One form's or scanned invoice's holders. "anyway" ("Create anyway") is a second bill on purpose. */
 export const newKeySet = () => ({
@@ -56,12 +70,25 @@ const ROW_GONE = new Set<string | undefined>([
   API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.CREATE_REPLAY_TARGET_REMOVED,
 ]);
 
-const SAVED_EXPENSE = { href: "/vendor-bills?tab=other", text: "See your expenses" };
+export const SAVED_EXPENSE = { href: "/vendor-bills?tab=other", text: "See your expenses" };
 
-function savedTryOf(data: { code?: string; [k: string]: unknown }): SavedTry | null {
+const FIRST_TRY_SAVED = "Your first try was saved, so these changes weren't saved.";
+
+function savedTryOf(data: KeyAnswer): SavedTry | null {
   const { code } = data;
+  if (isPlainKeyConflict(data))
+    return {
+      text: FIRST_TRY_SAVED,
+      link: data.savedPurchaseOrderId
+        ? { href: `/purchase-orders/${data.savedPurchaseOrderId}`, text: "Open the saved order" }
+        : data.savedCreditNoteId
+          ? { href: `/credit-notes/${data.savedCreditNoteId}`, text: "Open the saved credit memo" }
+          : undefined,
+    };
   const link =
     code === API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT
       ? { href: `/vendor-bills/${data.savedBillId}`, text: "Open the saved bill" }
@@ -72,7 +99,7 @@ function savedTryOf(data: { code?: string; [k: string]: unknown }): SavedTry | n
 }
 
 export const savedTry = (err: unknown): SavedTry | null => {
-  const data = (err as { response?: { data?: { code?: string } } } | null)?.response?.data;
+  const data = answerOf(err);
   return data ? savedTryOf(data) : null;
 };
 
@@ -97,8 +124,8 @@ export async function postWithKey<T>(
     keys.settle(key, { ok: true });
     return res.data as T;
   } catch (error) {
-    const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
-    const gone = ROW_GONE.has(data?.code);
+    if (error && typeof error === "object") keyedErrors.add(error);
+    const gone = ROW_GONE.has(answerOf(error)?.code);
     const mine = keys.peek() === key;
     keys.settle(key, gone || isSpentKey(error) ? { ok: true } : { ok: false, error });
     // The saved row is gone: send once more under a new key. Only the call whose key was still held does,

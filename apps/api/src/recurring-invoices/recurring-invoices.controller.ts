@@ -5,6 +5,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
@@ -21,6 +22,7 @@ import { RecurringInvoicesService } from "./recurring-invoices.service";
 import { CreateRecurringInvoiceDto } from "./dto/create-recurring-invoice.dto";
 import { UpdateRecurringInvoiceDto } from "./dto/update-recurring-invoice.dto";
 import { RunRecurringInvoiceDto } from "./dto/run-recurring-invoice.dto";
+import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
 // WP5a (R3b.3, R3b.5): flag.recurring_invoices ships dark (PREPIN_DARK_FLAGS in
@@ -35,8 +37,12 @@ export class RecurringInvoicesController {
   constructor(private readonly recurringInvoicesService: RecurringInvoicesService) {}
 
   @Post()
-  create(@Body() dto: CreateRecurringInvoiceDto, @CurrentUser() user: JwtPayload) {
-    return this.recurringInvoicesService.create(dto, user);
+  create(
+    @Body() dto: CreateRecurringInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+    @Headers("idempotency-key") rawKey?: string,
+  ) {
+    return this.recurringInvoicesService.create(dto, user, optionalIdempotencyKey(rawKey));
   }
 
   @Get()

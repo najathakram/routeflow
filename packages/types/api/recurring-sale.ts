@@ -38,17 +38,19 @@ export const RECURRING_SALE_REASON_VALUES = [
 export type RecurringSaleReasonCode = (typeof RECURRING_SALE_REASON_VALUES)[number];
 
 /**
- * The four keys a recurring sale run is recorded under in `lastError` (a stable key, never raw text, #1965). PR 3 writes them:
+ * The five keys a recurring sale run is recorded under in `lastError` (a stable key, never raw text, #1965). PR 3 writes them:
  *  - RECURRING_SALE_CREDIT      finalize was refused for credit at the promote; the draft is kept, the cycle is spent.
  *  - RECURRING_SALE_RESTRICTED  finalize was refused for a restriction (SELLING_RESTRICTED or 409 RESTRICTION_WARNING).
  *  - RECURRING_SALE_FAILED      finalize was refused for any other reason; the draft is kept.
  *  - RECURRING_SALE_DRAFT_KEPT  the order was saved but the invoice step failed; the cycle is spent.
+ *  - RECURRING_SALE_UNCHECKED   the run failed and the database could not say whether its order was saved; the cycle is spent (W-3715).
  */
 export const RECURRING_SALE_RUN_KEY_VALUES = [
   "RECURRING_SALE_CREDIT",
   "RECURRING_SALE_RESTRICTED",
   "RECURRING_SALE_FAILED",
   "RECURRING_SALE_DRAFT_KEPT",
+  "RECURRING_SALE_UNCHECKED",
 ] as const;
 export type RecurringSaleRunKey = (typeof RECURRING_SALE_RUN_KEY_VALUES)[number];
 

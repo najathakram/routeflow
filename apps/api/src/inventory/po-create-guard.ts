@@ -77,6 +77,7 @@ export async function createPurchaseOrderGuarded<T>(opts: {
               if (hit.fingerprint !== fingerprint) {
                 throw new ConflictException({
                   code: IDEMPOTENCY_KEY_CONFLICT,
+                  savedPurchaseOrderId: hit.poId,
                   message: "That Idempotency-Key was used for a different purchase order.",
                 });
               }

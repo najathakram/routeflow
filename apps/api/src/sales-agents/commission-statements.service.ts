@@ -3,7 +3,11 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { createReplay } from "../common/create-replay";
+import { IdempotencyService } from "../common/idempotency.service";
 import { numberYear } from "../common/number-year";
 import { PrismaService } from "../prisma/prisma.service";
 import { roundMoney } from "@routeflow/pricing";
@@ -38,7 +42,10 @@ type PendingLine = {
  */
 @Injectable()
 export class CommissionStatementsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly idempotency?: IdempotencyService,
+  ) {}
 
   async findAll(query: ListCommissionStatementsDto) {
     const where: any = {};
@@ -334,10 +341,31 @@ export class CommissionStatementsService {
     });
   }
 
-  async recordPayout(id: string, dto: RecordCommissionPayoutDto) {
+  /** `idempotencyKey` (W-3715): a repeat of the same payout answers the first one, also on a statement it paid in full. */
+  async recordPayout(id: string, dto: RecordCommissionPayoutDto, idempotencyKey?: string) {
+    const replay = createReplay<any>({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: idempotencyKey,
+      scope: "commissionPayout",
+      body: { id, ...dto },
+      conflict: {
+        code: API_ERROR_CODES.CREATE_KEY_CONFLICT,
+        idField: "savedPayoutId",
+        message: "Your first try was saved as a payout, so nothing was recorded this time.",
+      },
+      gone: {
+        code: API_ERROR_CODES.CREATE_REPLAY_TARGET_REMOVED,
+        message: "The payout saved from your first try has since been removed.",
+      },
+      load: (payoutId) =>
+        this.prisma.forTenant().commissionPayout.findUnique({ where: { id: payoutId } }),
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+
     const tz = await tenantTimeZone(this.prisma); // SA-943: once per request, outside the tx
-    return this.prisma.tenantTransaction(async (tx) => {
-      await lockCommissionStatement(tx, this.prisma.getTenantId(), id);
+    const write = async (tx: any) => {
       const statement = await tx.commissionStatement.findUnique({
         where: { id },
         include: { agent: { select: { name: true } } },
@@ -410,7 +438,12 @@ export class CommissionStatementsService {
       });
 
       return payout;
+    };
+    const made: any = await this.prisma.tenantTransaction(async (tx) => {
+      await lockCommissionStatement(tx, this.prisma.getTenantId(), id);
+      return replay.inTx(tx, () => write(tx));
     });
+    return made?.twin ? replay.replay(made.twin) : made;
   }
 
   async listPayouts(id: string) {

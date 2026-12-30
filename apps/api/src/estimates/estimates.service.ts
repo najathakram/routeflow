@@ -4,8 +4,12 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { createReplay } from "../common/create-replay";
+import { IdempotencyService } from "../common/idempotency.service";
+import { keyedInvoice, unkeyed } from "../invoices/invoice-door-replay";
 import { numberYear } from "../common/number-year";
 import { assertSellableLines } from "../products/sellable-lines";
 import { EstimateStatus, PriceType } from "@prisma/client";
@@ -119,6 +123,7 @@ export class EstimatesService {
     private readonly sellingRestrictions: SellingRestrictionsService,
     // #2198/SA-397: flag.msrp asks the same evaluation point as the route guard.
     private readonly authority: EntitlementAuthority,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   private readonly logger = new Logger(EstimatesService.name);
@@ -187,7 +192,33 @@ export class EstimatesService {
     return this.numbering.reserveNext("ESTIMATE", { year, tenantId });
   }
 
-  async create(dto: CreateEstimateDto, actor: JwtPayload) {
+  /** `idempotencyKey` (W-3715): a repeat of the same create answers the first estimate and uses no number. */
+  async create(dto: CreateEstimateDto, actor: JwtPayload, idempotencyKey?: string) {
+    const include = { customer: { select: { id: true, businessName: true } }, items: true };
+    const replay = createReplay<any>({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: idempotencyKey,
+      scope: "estimateCreate",
+      body: dto,
+      conflict: {
+        code: API_ERROR_CODES.CREATE_KEY_CONFLICT,
+        idField: "savedEstimateId",
+        message: "Your first try was saved as an estimate, so these changes were not saved.",
+      },
+      gone: {
+        code: API_ERROR_CODES.CREATE_REPLAY_TARGET_REMOVED,
+        message: "The estimate saved from your first try has since been voided.",
+      },
+      load: (id) =>
+        this.prisma.forTenant().estimate.findFirst({
+          where: { id, status: { not: "VOID" } },
+          include,
+        }),
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+
     const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const issueDate = parseIssueDate(dto.issueDate);
     const priced = await this.priceEstimate(dto.customerId, dto.items ?? [], actor, [], {
@@ -196,28 +227,34 @@ export class EstimatesService {
     });
 
     try {
-      return await this.prisma.forTenant().estimate.create({
-        data: {
-          createdAt: discountStamp.createdAt, // W-989
-          estimateNumber: await this.nextEstNumber(),
-          customerId: dto.customerId,
-          status: "DRAFT",
-          subtotal: priced.subtotal,
-          taxAmount: priced.tax,
-          discount: priced.discount,
-          total: priced.total,
-          issueDate,
-          expiresAt: dto.expiresAt
-            ? new Date(dto.expiresAt)
-            : dto.expiryDate
-              ? new Date(dto.expiryDate)
-              : null,
-          notes: dto.notes,
-          terms: dto.terms,
-          items: { create: priced.itemsData },
-        },
-        include: { customer: { select: { id: true, businessName: true } }, items: true },
-      });
+      const estimateNumber = await this.nextEstNumber();
+      const made: any = await this.prisma.tenantTransaction((tx) =>
+        replay.inTx(tx, () =>
+          tx.estimate.create({
+            data: {
+              createdAt: discountStamp.createdAt, // W-989
+              estimateNumber,
+              customerId: dto.customerId,
+              status: "DRAFT",
+              subtotal: priced.subtotal,
+              taxAmount: priced.tax,
+              discount: priced.discount,
+              total: priced.total,
+              issueDate,
+              expiresAt: dto.expiresAt
+                ? new Date(dto.expiresAt)
+                : dto.expiryDate
+                  ? new Date(dto.expiryDate)
+                  : null,
+              notes: dto.notes,
+              terms: dto.terms,
+              items: { create: priced.itemsData },
+            },
+            include,
+          }),
+        ),
+      );
+      return made.twin ? await replay.replay(made.twin) : made;
     } catch (err: any) {
       // B277 pin (cause-ruling.md §2 D5): reserveNext is already collision-guarded,
       // so this is a zero-risk consistency catch — same shape as convertToInvoice's
@@ -647,7 +684,19 @@ export class EstimatesService {
     return this.prisma.forTenant().estimate.findUniqueOrThrow({ where: { id } });
   }
 
-  async convertToInvoice(id: string, actor?: JwtPayload, ack?: iGate.Ack) {
+  /** W-3715: a repeat of a convert whose answer was lost gives the invoice it made, not "Only ACCEPTED estimates". */
+  convertOnce(id: string, actor: JwtPayload, ack: iGate.Ack | undefined, key?: string) {
+    return keyedInvoice({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key,
+      scope: "estimateConvert",
+      body: { id },
+      make: (keyed) => this.convertToInvoice(id, actor, ack, keyed),
+    });
+  }
+
+  async convertToInvoice(id: string, actor?: JwtPayload, ack?: iGate.Ack, keyed = unkeyed) {
     // D9 (fix-round-2b.md): validate BEFORE reserving. Every reservation commits on
     // its own (see below), so a convert rejected AFTER one burns a number for good —
     // and "estimate missing" / "not ACCEPTED" is the ordinary rejection here, not a
@@ -734,7 +783,7 @@ export class EstimatesService {
     // starves the pool under concurrent mints (REG-B100-C).
     const year = await numberYear(this.prisma, this.prisma.getTenantId());
     const invoiceNumber = await this.numbering.reserveNext("INVOICE", { year });
-    return this.prisma.tenantTransaction(async (tx) => {
+    const write = keyed(async (tx) => {
       // Claim before creating anything: two concurrent converts both passed the
       // old read-then-check and both minted an invoice. Claiming inside the tx
       // means a later failure rolls the claim back too.
@@ -913,5 +962,6 @@ export class EstimatesService {
         throw err;
       }
     });
+    return this.prisma.tenantTransaction(write);
   }
 }

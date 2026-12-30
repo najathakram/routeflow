@@ -165,7 +165,8 @@ describe("staff write hooks carry the ack as top-level body fields", () => {
     const { result } = renderHook(hook, { wrapper });
     act(() => result.current.mutate(vars.id));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(post.mock.calls[0]).toEqual([url]);
+    const [sentUrl, body] = post.mock.calls[0]; // W-3715: a create may add its one-time key as a header
+    expect([sentUrl, body]).toEqual([url, undefined]);
   });
 
   it("W-2594: recurring Run now posts the period seen, on the first press too", async () => {

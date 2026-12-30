@@ -5,6 +5,8 @@ import { Plus, X } from "lucide-react";
 import { Button, Modal, ScrollShadow, useToast } from "@routeflow/ui/web";
 import { formatMoney } from "@/lib/format";
 import { useCreatePurchaseOrder, useStockPositions } from "@/lib/api/inventory";
+import { savedTry } from "@/lib/create-key";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
 import { POLineStock } from "./POLineStock";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
 import { usePurchaseOrderScan } from "./use-po-scan";
@@ -42,6 +44,7 @@ export function CreatePOModal({
   initialLines?: POLineItem[];
 }) {
   const createPO = useCreatePurchaseOrder();
+  const firstTry = savedTry(createPO.error); // W-3715: the lost first try did save an order
   const { toast } = useToast();
   const [supplierId, setSupplierId] = React.useState(defaultSupplierId ?? "");
   const [supplierError, setSupplierError] = React.useState(false);
@@ -153,7 +156,10 @@ export function CreatePOModal({
           toast({ title: "Purchase order created.", variant: "success" });
           onClose();
         },
-        onError: () => toast({ title: "Failed to create purchase order.", variant: "error" }),
+        onError: (err) => {
+          if (!savedTry(err))
+            toast({ title: "Failed to create purchase order.", variant: "error" });
+        },
       },
     );
   };
@@ -187,6 +193,7 @@ export function CreatePOModal({
         }}
       >
         <div className="space-y-4">
+          {firstTry && <SavedTryNotice saved={firstTry} />}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label htmlFor="po-supplier" className="mb-1 block text-xs text-navy">

@@ -40,7 +40,7 @@ describe("useDuplicateInvoiceAction", () => {
     act(() => result.current.duplicate("inv-1"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
 
-    expect(post.mock.calls[0]).toEqual(["/invoices/inv-1/duplicate"]); // exactly one argument: no body
+    expect(post.mock.calls[0].slice(0, 2)).toEqual(["/invoices/inv-1/duplicate", undefined]); // no body
     expect(post.mock.calls.some(([url]) => url === "/invoices")).toBe(false);
   });
 

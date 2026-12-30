@@ -414,22 +414,24 @@ export async function runRecurringSale(
     await record(null);
     return { invoice }; // W-2594: the invoice, never the email send's receipt: "Run now" answers with what it made
   } catch (err: any) {
-    const order = await db.order.findFirst({
-      where: { idempotencyKey: key },
-      select: { id: true, status: true },
-    });
-    if (!order) throw err; // nothing was written: today's give-back
+    // W-3715: undefined = the database could not say. The order may be saved, so the cycle counts as spent.
+    const order = await db.order
+      .findFirst({ where: { idempotencyKey: key }, select: { id: true, status: true } })
+      .catch(() => undefined);
+    if (order === null) throw err; // nothing was written: today's give-back
     // spent. Which step failed is known by where it stopped, not by the error's shape
     const reason = err?.response?.code ?? err?.message ?? "unknown error";
     d.logger.warn(
-      `Recurring invoice ${ri.id}: sale ${key} stopped after the order was saved (${reason})`,
+      `Recurring invoice ${ri.id}: sale ${key} ${order ? "stopped after the order was saved" : "has an unknown outcome"} (${reason})`,
     );
     await record(
-      !invoice
-        ? "RECURRING_SALE_DRAFT_KEPT"
-        : order.status === "DELIVERED"
-          ? `${RUN_SEND_FAILED_ERROR} (invoice ${invoice.id}): ${reason}` // B1251: delivered, billed, not emailed
-          : refusalKey(err),
+      !order
+        ? "RECURRING_SALE_UNCHECKED"
+        : !invoice
+          ? "RECURRING_SALE_DRAFT_KEPT"
+          : order.status === "DELIVERED"
+            ? `${RUN_SEND_FAILED_ERROR} (invoice ${invoice.id}): ${reason}` // B1251: delivered, billed, not emailed
+            : refusalKey(err),
     );
     return { invoice };
   }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Param, Post, Query, UseGuards } from "@nestjs/common";
 import {
   IsDateString,
   IsEnum,
@@ -16,6 +16,7 @@ import { Roles } from "../auth/decorators/roles.decorator";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { CommissionStatementsService } from "./commission-statements.service";
+import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
 // ─── DTOs ────────────────────────────────────────────────────────────────────
@@ -84,8 +85,12 @@ export class CommissionStatementsController {
   }
 
   @Post(":id/payouts")
-  recordPayout(@Param("id") id: string, @Body() dto: RecordCommissionPayoutDto) {
-    return this.statementsService.recordPayout(id, dto);
+  recordPayout(
+    @Param("id") id: string,
+    @Body() dto: RecordCommissionPayoutDto,
+    @Headers("idempotency-key") rawKey?: string,
+  ) {
+    return this.statementsService.recordPayout(id, dto, optionalIdempotencyKey(rawKey));
   }
 
   @Get(":id/payouts")

@@ -5,6 +5,7 @@
 // The quote is shown exactly as sent: no money math here or in the form.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { isSpentKey, targetKeys } from "../create-key";
 import { invalidateInvoiceMoney } from "./invoices";
 import type {
   CaptureInlineReturnRequest,
@@ -31,11 +32,25 @@ export function useCreditMemoQuote() {
   });
 }
 
-/** POST /credit-memos. `returnKey` is minted once per attempt by the caller and kept across a retry. */
+/**
+ * POST /credit-memos. The `returnKey` is filled here (W-3715): one per customer and sale, held until the outcome is known,
+ * so closing and opening the form again cannot save the same memo twice, and a wanted second memo gets a new one.
+ */
 export function useCreateCreditMemo() {
   const qc = useQueryClient();
   return useMutation<InlineReturnRecord, Error, CaptureInlineReturnRequest>({
-    mutationFn: (dto) => apiClient.post("/credit-memos", dto).then((r) => r.data),
+    mutationFn: async (dto) => {
+      const keys = targetKeys(`product-memo:${dto.customerId}:${dto.sourceOrderId ?? ""}`);
+      const returnKey = keys.keyFor(JSON.stringify(dto));
+      try {
+        const res = await apiClient.post("/credit-memos", { ...dto, returnKey });
+        keys.settle(returnKey, { ok: true });
+        return res.data;
+      } catch (error) {
+        keys.settle(returnKey, isSpentKey(error) ? { ok: true } : { ok: false, error });
+        throw error;
+      }
+    },
     // the form shows every refusal inline in its own words; a global toast would repeat it
     meta: { localErrorToast: true },
     onSuccess: (data) => {
