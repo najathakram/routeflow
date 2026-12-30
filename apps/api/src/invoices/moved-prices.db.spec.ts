@@ -83,7 +83,7 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
     await prisma.tenantFeatureConfig.create({
       data: { tenantId, featureKey: INVOICE_EDIT_BEFORE_DELIVERY_KEY, mode: "on", reason: "test" },
     });
-    const mkUser = async (tag: string, role: string) =>
+    const mkUser = async (tag: string, role: string, deniedPermissionGroups: string[] = []) =>
       (
         await prisma.user.create({
           data: {
@@ -91,6 +91,7 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
             username: `${tag}-${slug}`,
             role,
             tenantId,
+            deniedPermissionGroups,
           },
         })
       ).id;
@@ -114,6 +115,11 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
       forcePasswordChange: false,
       tenantId,
       tenantSlug: slug,
+    } as JwtPayload;
+    const clerk = {
+      ...user,
+      sub: await mkUser("clerk", "OPERATOR", ["PRICING"]),
+      role: "OPERATOR",
     } as JwtPayload;
     const [a, b, c] = [
       await mkCustomer("a", 2),
@@ -248,7 +254,8 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
       if (road === "paid sale") await pay(id, 520);
       return id;
     };
-    const read = (id: string): Promise<any> => run(() => h.invoicesService.findOne(id, user));
+    const read = (id: string, who = user): Promise<any> =>
+      run(() => h.invoicesService.findOne(id, who));
     /** A sent invoice comes back as a draft (one step), so it is sent again, as a person does. */
     const move = async (id: string, customerId: string, sendAgain = true) => {
       const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
@@ -267,8 +274,12 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
       if (inv.status === "SENT" && sendAgain) await run(() => h.invoicesService.send(id));
     };
     /** The edit page's save: every line back as read, with the change. Its answer is the invoice as read after it. */
-    const save = async (id: string, change: (l: any, p: MovedPrice | undefined) => object) => {
-      const inv = await read(id);
+    const save = async (
+      id: string,
+      change: (l: any, p: MovedPrice | undefined) => object,
+      who = user,
+    ) => {
+      const inv = await read(id, who);
       return run(() =>
         h.invoicesService.update(
           id,
@@ -292,12 +303,12 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
               ),
             })),
           } as never,
-          user,
+          who,
         ),
       );
     };
-    const useAll = (id: string) =>
-      save(id, (_l, p) => (p?.price != null && !p.left ? { unitPrice: p.price } : {}));
+    const useAll = (id: string, who = user) =>
+      save(id, (_l, p) => (p?.price != null && !p.left ? { unitPrice: p.price } : {}), who);
     const undoAll = (id: string) =>
       save(id, (_l, p) =>
         p?.was != null && !p.left
@@ -326,8 +337,8 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
       };
     };
     /** `movedPrices` in the order Cola, Gum, Water, without the ids. */
-    const shown = async (id: string) => {
-      const inv = await read(id);
+    const shown = async (id: string, who = user) => {
+      const inv = await read(id, who);
       const lineOf = (p: { id: string }) => inv.items.find((l: any) => l.productId === p.id);
       return [cola, gum, water].filter(lineOf).map((p) => {
         const line = lineOf(p);
@@ -346,6 +357,7 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
     return {
       tenantId,
       user,
+      clerk,
       a,
       b,
       c,
@@ -531,18 +543,28 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
       expect((await s.shown(id))[0]).toEqual({ was: 18, reason: null, price: 20, back: true });
     }, 60_000);
 
-    it("a, b by mistake, a at 19.00, b: 18.00 is acme-b's; the 20.00 it came with was acme-a's", async () => {
-      const s = await business();
-      const id = await s.make("draft, no order");
-      await s.move(id, s.b);
-      await s.move(id, s.a);
-      await s.save(id, (l) => (l.productId === s.cola.id ? { unitPrice: 19 } : {}));
-      await s.move(id, s.b);
-      expect((await s.shown(id))[0]).toMatchObject({ was: 19, price: 18 });
-      expect(await s.book(id)).toMatchObject({ total: 515, prices: [19, 24, 120] });
-      await s.useAll(id); // Cola: 95.00 becomes 90.00, not 100.00
-      expect(await s.book(id)).toMatchObject({ total: 489, prices: [18, 22.8, 114] });
-    }, 60_000);
+    it.each([
+      ["", false],
+      [", its lines made again under new ids at acme-b", true],
+    ])(
+      "a, b by mistake%s, a at 19.00, b: 18.00 is acme-b's; the 20.00 it came with was acme-a's",
+      async (_how, again) => {
+        const s = await business();
+        const id = await s.make("draft, no order");
+        await s.move(id, s.b);
+        if (again)
+          for (const l of (await s.read(id)).items)
+            await s.prisma.invoiceItem.update({ where: { id: l.id }, data: { id: `${l.id}-2` } });
+        await s.move(id, s.a);
+        await s.save(id, (l) => (l.productId === s.cola.id ? { unitPrice: 19 } : {}));
+        await s.move(id, s.b);
+        expect((await s.shown(id))[0]).toMatchObject({ was: 19, price: 18 });
+        expect(await s.book(id)).toMatchObject({ total: 515, prices: [19, 24, 120] });
+        await s.useAll(id); // Cola: 95.00 becomes 90.00, not 100.00
+        expect(await s.book(id)).toMatchObject({ total: 489, prices: [18, 22.8, 114] });
+      },
+      60_000,
+    );
 
     it("a, b, a, b untouched: acme-b's own prices, as on the first move", async () => {
       const s = await business();
@@ -572,6 +594,36 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
       expect(await s.shown(id)).toEqual([{ price: 18 }, { price: 22.8 }, { price: 114 }]);
     }, 60_000);
   });
+
+  it("a clerk who can't change prices: the customer's own price only, and no way back that the save would refuse", async () => {
+    const s = await business();
+    const id = await s.make("draft, no order");
+    await s.move(id, s.b);
+    expect(await s.shown(id, s.clerk)).toEqual(MOVED);
+    await s.useAll(id, s.clerk);
+    expect((await s.book(id)).total).toBe(489);
+    expect((await s.shown(id, s.clerk))[0]).toMatchObject({ was: 20, price: 18, left: true });
+    expect((await s.shown(id))[0]).not.toHaveProperty("left");
+    await expect(
+      s.save(id, (l) => (l.productId === s.cola.id ? { unitPrice: 20 } : {}), s.clerk),
+    ).rejects.toMatchObject({ status: 403 });
+    await s.move(id, s.a); // Cola's 20.00 was typed there; Gum's 24.00 is acme-a's own
+    const [cola, gum] = await s.shown(id, s.clerk);
+    expect(cola).toMatchObject({ price: 20, back: true, left: true });
+    expect(gum).toEqual({ was: 22.8, reason: null, price: 24, back: true });
+    await s.useAll(id, s.clerk);
+    expect(await s.book(id)).toMatchObject({ prices: [18, 24, 120] });
+  }, 60_000);
+
+  it("a sent invoice of 0.00: named only, because it can't go back to zero", async () => {
+    const s = await business();
+    const id = await s.plain(
+      [{ productId: s.cola.id, qty: 5, unitPrice: 17, discount: 85, subtotal: 0 }],
+      { status: "SENT" },
+    );
+    await s.move(id, s.b);
+    expect(await s.shown(id)).toEqual([{ was: 17, reason: null, price: 18, left: true }]);
+  }, 60_000);
 
   it("T7: two lines of one product keep their own; a swapped product and a Case turned into pieces have none", async () => {
     const s = await business();

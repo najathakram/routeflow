@@ -164,7 +164,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
           // a buyer's read comes without a user
           movedPrices:
             user && user.role !== UserRole.DRIVER
-              ? await movedPricesOf(deps.prisma, deps.entitlements, inv)
+              ? await movedPricesOf(deps.prisma, deps.entitlements, inv, user)
               : undefined,
         }),
     // W-2592: the order's edit revision, sent back as `expectedOrderRevisionNumber` with a line edit before delivery
