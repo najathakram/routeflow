@@ -531,6 +531,35 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
       expect((await s.shown(id))[0]).toEqual({ was: 18, reason: null, price: 20, back: true });
     }, 60_000);
 
+    it("a, b by mistake, a at 19.00, b: 18.00 is acme-b's; the 20.00 it came with was acme-a's", async () => {
+      const s = await business();
+      const id = await s.make("draft, no order");
+      await s.move(id, s.b);
+      await s.move(id, s.a);
+      await s.save(id, (l) => (l.productId === s.cola.id ? { unitPrice: 19 } : {}));
+      await s.move(id, s.b);
+      expect((await s.shown(id))[0]).toMatchObject({ was: 19, price: 18 });
+      expect(await s.book(id)).toMatchObject({ total: 515, prices: [19, 24, 120] });
+      await s.useAll(id); // Cola: 95.00 becomes 90.00, not 100.00
+      expect(await s.book(id)).toMatchObject({ total: 489, prices: [18, 22.8, 114] });
+    }, 60_000);
+
+    it("a, b, a, b untouched: acme-b's own prices, as on the first move", async () => {
+      const s = await business();
+      const id = await s.make("draft, no order");
+      for (const to of [s.b, s.a, s.b]) await s.move(id, to);
+      expect(await s.shown(id)).toEqual(MOVED);
+    }, 60_000);
+
+    it("a, b saved at 18.00, a untouched, b, a: the 20.00 set at acme-a, not the 18.00 that passed through", async () => {
+      const s = await business();
+      const id = await s.make("draft, no order");
+      await s.move(id, s.b);
+      await s.useAll(id);
+      for (const to of [s.a, s.b, s.a]) await s.move(id, to);
+      expect((await s.shown(id))[0]).toEqual({ was: 18, reason: null, price: 20, back: true });
+    }, 60_000);
+
     it("a move from before the prices were written down: this customer's price only", async () => {
       const s = await business();
       const id = await s.make("draft, no order");
