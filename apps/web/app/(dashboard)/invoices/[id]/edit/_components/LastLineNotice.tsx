@@ -15,7 +15,7 @@ import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { GiveCreditAction } from "../../GiveCreditAction";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { useVoidSaleMenu } from "../../VoidSaleDialog";
-import { EditOnOrderLink, useEditOnOrder } from "../../_components/EditOnOrder";
+import { EditOnOrderLink, useTakenOnOrder } from "../../_components/EditOnOrder";
 
 /**
  * W-2583: a sent sale can't be saved with no lines. ONE home for that message and its way out (M3+W3 replaces it):
@@ -82,7 +82,7 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus();
 export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
   const [open, setOpen] = React.useState(false);
   const { limited } = useStaffAccess();
-  const orderWay = useEditOnOrder(invoice);
+  const orderWay = useTakenOnOrder(invoice);
   const mayVoid = !useDeniedGroups().includes("FINANCE") && !limited;
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
   const { toast } = useToast();

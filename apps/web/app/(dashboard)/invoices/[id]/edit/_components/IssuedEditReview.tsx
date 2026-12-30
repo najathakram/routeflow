@@ -71,7 +71,7 @@ const ASK_AGAIN = new Set<string>([
   "INVOICE_BUSY",
 ]);
 /** W-3773: refused on the invoice, saved on the order. */
-const TAKEN_ON_ORDER = new Set(["ZERO_TOTAL", "ORDER_EDIT_EMPTIES_INVOICE"]);
+const TAKEN_ON_ORDER = new Set<string>(["ZERO_TOTAL", API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]);
 
 /**
  * W-1884: the money sentence over a credit-note route with something left to credit. Every figure is the server's (`paid`,

@@ -412,6 +412,17 @@ describe("pending mirror: lines editable", () => {
     expect(screen.getByPlaceholderText(/add any notes/i)).toHaveValue("gate code 4");
   });
 
+  it("W-3773: one of a split order's drafts: void first, no link to an order that refuses it", async () => {
+    mockLed = false;
+    mockInvoice = invoice({ invoiceGroupId: "g1" });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(refused("ORDER_EDIT_EMPTIES_INVOICE")));
+    renderWithProviders(<EditInvoicePage />);
+    await removeFirst();
+    await press("Save changes");
+    await screen.findByText(ONLY);
+    expect(screen.queryByRole("link", { name: "Edit on order" })).toBeNull();
+  });
+
   it("thrown at the save, the emptied refusal shows the same notice", async () => {
     previewMutate.mockImplementation((_d, o) => o.onSuccess(preview()));
     renderWithProviders(<EditInvoicePage />);

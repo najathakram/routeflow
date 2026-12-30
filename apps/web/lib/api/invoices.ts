@@ -334,6 +334,8 @@ export interface Invoice extends Pick<
   /** Null for a legacy write-off with no timestamp (the column is nullable and the detail endpoint returns it as is). */
   writtenOffAt?: string | null;
   orderId?: string;
+  /** Shared by the invoices one order was split into; null on a single one. */
+  invoiceGroupId?: string | null;
   /** Set on per-batch delivery invoices; null/absent on the order-level "pending mirror" draft. */
   deliveryBatchId?: string | null;
   /** Linked order summary (present on the detail endpoint) — used to gate the pending-mirror draft. */
