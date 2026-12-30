@@ -14,8 +14,21 @@ import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { BILL_TERMS_OPTIONS, getDaysForBillTerms } from "./bill-line";
 import { DuplicateBillBanner } from "./DuplicateBillBanner";
 
-/** W-3628: what a received or paid bill still takes, edited in place. Sends only what the person changed. */
-export function BillDetailsForm({ bill, onClose }: { bill: VendorBill; onClose: () => void }) {
+export type BillDetails = Partial<
+  Record<"supplierInvoiceNumber" | "termsLabel" | "dueDate" | "notes", string>
+>;
+
+/**
+ * W-3628: what a received or paid bill still takes, edited in place. Sends only what the person changed.
+ * `typed`: what they had already typed on the draft before it was received.
+ */
+export function BillDetailsForm(props: {
+  bill: VendorBill;
+  typed: BillDetails;
+  onClose: () => void;
+}) {
+  const { bill, onClose } = props;
+  const formBox = React.useRef<HTMLFormElement>(null);
   const updateBill = useUpdateVendorBill();
   const { toast } = useToast();
   // Kept from the moment it opened: a re-read of the bill must not count as the person's change.
@@ -25,9 +38,9 @@ export function BillDetailsForm({ bill, onClose }: { bill: VendorBill; onClose: 
     dueDate: bill.dueDate?.slice(0, 10) ?? "",
     notes: bill.notes ?? "",
   });
-  const [form, setForm] = React.useState(opened);
+  const [form, setForm] = React.useState({ ...opened, ...props.typed });
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
-  const set = (patch: Partial<typeof opened>) => setForm((prev) => ({ ...prev, ...patch }));
+  const set = (patch: BillDetails) => setForm((prev) => ({ ...prev, ...patch }));
 
   // Terms from a scan or an import may not be in the list: keep them choosable.
   const termsOptions = BILL_TERMS_OPTIONS.some((o) => o.value === opened.termsLabel)
@@ -41,21 +54,20 @@ export function BillDetailsForm({ bill, onClose }: { bill: VendorBill; onClose: 
   };
 
   const save = async (allowDuplicate = false) => {
-    const changed: Partial<typeof opened> = {};
+    if (!formBox.current?.reportValidity()) return; // "Save anyway" too: a half-typed date reads as empty
+    const changed: BillDetails = {};
     for (const key of Object.keys(opened) as (keyof typeof opened)[]) {
       if (form[key].trim() !== opened[key].trim()) changed[key] = form[key].trim();
     }
     if (Object.keys(changed).length === 0) return onClose();
     try {
-      const saved = await updateBill.mutateAsync({
+      await updateBill.mutateAsync({
         id: bill.id,
         ...changed,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
       });
       onClose();
-      // A number that also stands in the note can't be cleared here: the bill still shows it, so say nothing.
-      const cleared = changed.supplierInvoiceNumber !== "" || !saved?.supplierInvoiceNumber;
-      if (cleared) toast({ title: "Bill updated", variant: "success" });
+      toast({ title: "Bill updated", variant: "success" });
     } catch (err) {
       const dup = getDuplicateVendorBillError(err);
       if (dup) return setDuplicate(dup.duplicate);
@@ -69,6 +81,7 @@ export function BillDetailsForm({ bill, onClose }: { bill: VendorBill; onClose: 
 
   return (
     <form
+      ref={formBox}
       className="mb-6 space-y-4"
       onSubmit={(e) => {
         e.preventDefault();

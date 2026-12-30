@@ -149,6 +149,64 @@ describe("VendorBillDetailPage: details of a posted bill (W-3628)", () => {
     );
   });
 
+  /** Another person receives the bill (and moves its due date) while this one edits the draft. */
+  const refusedDraftSave = async (typeFirst: () => void) => {
+    bill = { ...bill, status: "DRAFT" };
+    mockPatch.mockImplementationOnce(() => {
+      bill = { ...bill, status: "RECEIVED", dueDate: "2027-01-20T00:00:00.000Z" };
+      return Promise.reject({ response: { status: 400, data: { code: "BILL_NOT_EDITABLE" } } });
+    });
+    await open();
+    typeFirst();
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /save changes/i })).not.toBeInTheDocument(),
+    );
+  };
+
+  it("a draft received meanwhile: the draft fields go, and the details Edit shows", async () => {
+    await refusedDraftSave(() => {});
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("old note")).not.toBeInTheDocument();
+  });
+
+  it("a draft received meanwhile: only what the person typed is carried into the details form", async () => {
+    await refusedDraftSave(() =>
+      fireEvent.change(screen.getByDisplayValue("old note"), { target: { value: "typed note" } }),
+    );
+    expect(await screen.findByLabelText("Notes")).toHaveValue("typed note");
+    expect(screen.getByLabelText("Due date")).toHaveValue("2027-01-20");
+    save();
+    await waitFor(() => expect(mockPatch.mock.calls[1]?.[1]).toEqual({ notes: "typed note" }));
+    // Closed: the next Edit starts from the bill again.
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    type("Notes", "other");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Notes")).toHaveValue("typed note");
+  });
+
+  it("a half-typed due date on a draft holds the save, with the field's own message", async () => {
+    bill = { ...bill, status: "DRAFT" };
+    await open();
+    const due = screen.getByDisplayValue("2027-01-05") as HTMLInputElement;
+    // jsdom can't half-type a date: a browser gives the value "" and refuses the field.
+    due.reportValidity = jest.fn(() => false);
+    fireEvent.change(due, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(due.reportValidity).toHaveBeenCalled();
+  });
+
+  it("an emptied number that also stands in the note says Bill updated", async () => {
+    mockPatch.mockImplementationOnce(() => Promise.resolve({ data: bill }));
+    await open();
+    type(/Supplier's invoice no\./, "");
+    save();
+    expect((await screen.findAllByText("Bill updated")).length).toBeGreaterThan(0);
+  });
+
   it("History names each change, from and to", async () => {
     history = [
       {

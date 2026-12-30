@@ -2001,6 +2001,12 @@ describe("VendorBillsService", () => {
         },
       );
 
+      it("a draft's emptied note is stored as null too", async () => {
+        posted({ status: "DRAFT" });
+        await service.update("bill-1", { notes: "" });
+        expect(prisma.vendorBill.update.mock.calls[0]![0].data).toMatchObject({ notes: null });
+      });
+
       it("an emptied note and due date are empty afterwards", async () => {
         posted();
         await service.update("bill-1", { notes: "", dueDate: "" });

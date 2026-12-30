@@ -55,7 +55,7 @@ import { withScanned } from "../_components/bill-scan";
 import { isOverdue, shownBillStatus } from "../bill-due";
 import { useBillScans } from "../_components/use-bill-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
-import { BillDetailsForm } from "../_components/BillDetailsForm";
+import { BillDetailsForm, type BillDetails } from "../_components/BillDetailsForm";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
@@ -948,15 +948,18 @@ export default function VendorBillDetailPage() {
   >(undefined);
 
   // Edit mode state
-  const [isEditing, setIsEditing] = React.useState(false);
+  const [editOn, setIsEditing] = React.useState(false);
+  const isEditing = editOn && bill?.status === "DRAFT";
   const [costRequired, setCostRequired] = React.useState(false);
   const [editSupplierId, setEditSupplierId] = React.useState("");
   const [editBillDate, setEditBillDate] = React.useState("");
   const [editDueDate, setEditDueDate] = React.useState("");
   const [editNotes, setEditNotes] = React.useState("");
   const [editInvoiceNo, setEditInvoiceNo] = React.useState("");
-  // W-3628: null = never opened; false = just closed, so the focus goes back to its Edit button.
-  const [detailsOpen, setDetailsOpen] = React.useState<boolean | null>(null);
+  // W-3628: null = never opened; false = just closed, so the focus goes back to its Edit button; else open with this typed.
+  const [detailsOpen, setDetailsOpen] = React.useState<BillDetails | false | null>(null);
+  const [editedFrom, setEditedFrom] = React.useState<VendorBill | null>(null);
+  const dueDateBox = React.useRef<HTMLInputElement>(null);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
   const scans = useBillScans(true); // W-3341: Save waits for the scans that are still being looked up
@@ -973,9 +976,24 @@ export default function VendorBillDetailPage() {
     if (bill) setTitle(bill.billNumber);
   }, [bill, setTitle]);
 
+  // The bill was received while its draft was being edited: what was typed moves to the details form.
+  React.useEffect(() => {
+    if (!editOn || !bill || bill.status === "DRAFT") return;
+    const typed: BillDetails = {};
+    if (editNotes !== (editedFrom?.notes ?? "")) typed.notes = editNotes;
+    if (editInvoiceNo !== (editedFrom?.supplierInvoiceNumber ?? ""))
+      typed.supplierInvoiceNumber = editInvoiceNo;
+    // An empty box may be a half-typed date: the bill keeps its own.
+    if (editDueDate && editDueDate !== editedFrom?.dueDate?.slice(0, 10))
+      typed.dueDate = editDueDate;
+    setDetailsOpen(Object.keys(typed).length > 0 ? typed : null);
+    setEditing(false);
+  }, [editOn, bill, editedFrom, editNotes, editInvoiceNo, editDueDate, setEditing]);
+
   // Initialise edit form from bill data
   const startEditing = React.useCallback(() => {
     if (!bill) return;
+    setEditedFrom(bill);
     setEditSupplierId(bill.supplierId);
     setEditBillDate(bill.billDate ? bill.billDate.slice(0, 10) : "");
     setEditDueDate(bill.dueDate ? bill.dueDate.slice(0, 10) : "");
@@ -1231,6 +1249,8 @@ export default function VendorBillDetailPage() {
   };
 
   const handleSaveEdit = (allowDuplicate = false) => {
+    // A half-typed date reads as empty: the field says so itself, and nothing is sent.
+    if (!dueDateBox.current?.reportValidity()) return;
     if (scans.waits(allowDuplicate)) return;
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
     if (editItems.some(costMissing)) {
@@ -1496,7 +1516,7 @@ export default function VendorBillDetailPage() {
         {/* ── Bill detail (2/3) ── */}
         <div className="space-y-5 lg:col-span-2">
           <Card>
-            {duplicate && (
+            {isEditing && duplicate && (
               <div className="mb-4">
                 <DuplicateBillBanner
                   duplicate={duplicate}
@@ -1563,6 +1583,7 @@ export default function VendorBillDetailPage() {
                         Due date
                       </label>
                       <input
+                        ref={dueDateBox}
                         type="date"
                         value={editDueDate}
                         onChange={(e) => setEditDueDate(e.target.value)}
@@ -1585,7 +1606,11 @@ export default function VendorBillDetailPage() {
                 </div>
               </div>
             ) : isPosted && detailsOpen ? (
-              <BillDetailsForm bill={bill} onClose={() => setDetailsOpen(false)} />
+              <BillDetailsForm
+                bill={bill}
+                typed={detailsOpen}
+                onClose={() => setDetailsOpen(false)}
+              />
             ) : (
               <div className="mb-6 grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
@@ -1628,7 +1653,7 @@ export default function VendorBillDetailPage() {
                         variant="secondary"
                         className="max-sm:min-h-11"
                         autoFocus={detailsOpen === false}
-                        onClick={() => setDetailsOpen(true)}
+                        onClick={() => setDetailsOpen({})}
                       >
                         Edit
                       </Button>

@@ -1546,7 +1546,7 @@ export class VendorBillsService {
           }),
           ...(dto.dueDate !== undefined && { dueDate }),
           ...(dto.termsLabel !== undefined && { termsLabel: dto.termsLabel }),
-          ...(dto.notes !== undefined && { notes: dto.notes }),
+          ...(dto.notes !== undefined && { notes: dto.notes || null }),
           ...(dto.supplierInvoiceNumber !== undefined && {
             supplierInvoiceNumber: this.resolveSupplierInvoiceNumber({
               supplierInvoiceNumber: dto.supplierInvoiceNumber,
