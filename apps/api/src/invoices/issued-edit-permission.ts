@@ -1,4 +1,4 @@
-import { UserRole } from "@prisma/client";
+import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
@@ -6,7 +6,13 @@ import { isAdminInTenant } from "../common/admin-in-tenant";
 import { PolicyService } from "../policy/policy.service";
 import type { IssuedEditBy } from "../policy/policy-registry";
 import type { PrismaService } from "../prisma/prisma.service";
-import { hasLineDiscount } from "./correction/sale-invoice-links";
+import {
+  billsWholeOrder,
+  hasLineDiscount,
+  liveInvoicesOfSale,
+} from "./correction/sale-invoice-links";
+import { isEditableSaleGroup } from "./correction/sibling-group";
+import { readCorrectIssued } from "./invoice-edit-policy";
 
 type EditActor = Pick<JwtPayload, "sub" | "role" | "access">;
 
@@ -67,17 +73,32 @@ export async function accessMayEdit(
 }
 
 /**
- * W-3734: may this person change an invoice that has an order, on a business without the invoice-first switches? The same
- * `accessMayEdit`; an invoice with a line discount still follows its order, because the edit would drop the discount.
+ * W-3734 / W-3773: may this person change this order's invoice on the invoice, on a business without the invoice-first
+ * switches? The ONE rule the save, the detail read and the draft door ask. An invoice with a line discount still follows
+ * its order, because the edit would drop the discount (W-3647). A ready-made access has no order page to go to, so any
+ * other sale is theirs. Whoever else may edit an issued invoice keeps the order's way where the invoice's would refuse: a
+ * draft, a sale on invoices that aren't one group, a part-delivered order, an invoice of part of its order, issued
+ * corrections switched off.
  */
-export async function accessMayEditSale(
-  prisma: { forTenant(): unknown },
+export async function mayEditSaleOnInvoice(
+  prisma: Parameters<typeof mayEditIssuedInvoice>[0],
   actor: EditActor | null | undefined,
   tenantId: string | null | undefined,
-  orderId: string,
+  inv: { orderId?: string | null; status?: unknown },
 ): Promise<boolean> {
-  if (!actor || !tenantId || !(await accessMayEdit(prisma, actor, tenantId))) return false;
-  return !(await hasLineDiscount(prisma.forTenant() as never, orderId));
+  if (!actor || !tenantId || !inv.orderId) return false;
+  if (!actor.access && inv.status === InvoiceStatus.DRAFT) return false;
+  if (!(await mayEditIssuedInvoice(prisma, actor, tenantId))) return false;
+  const db = prisma.forTenant() as any;
+  if (await hasLineDiscount(db, inv.orderId)) return false;
+  if (actor.access) return true;
+  const order = await db.order.findUnique({ where: { id: inv.orderId }, select: { status: true } }); // discount-source: exempt (status only)
+  return (
+    order?.status !== OrderStatus.PARTIALLY_DELIVERED &&
+    (await readCorrectIssued(db, tenantId)) &&
+    isEditableSaleGroup(await liveInvoicesOfSale(db, inv.orderId)) &&
+    (await billsWholeOrder(db, inv.orderId))
+  );
 }
 
 /** The pure rule behind `mayEditIssuedInvoice`, for one role, tenant, setting and set of denied groups. */

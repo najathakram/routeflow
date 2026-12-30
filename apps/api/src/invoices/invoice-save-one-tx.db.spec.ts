@@ -348,15 +348,16 @@ describeDb("W-3424: an invoice's lines, its order and the stock are one save", (
       return s;
     };
 
-    it.each([12, 10])(
-      "of an order is refused as before (count %d), and nothing is saved",
-      async (qty) => {
+    it.each([
+      [12, 1],
+      [10, 0],
+    ])(
+      "of an order, saved by the admin (W-3773): count %d, %d stock move(s)",
+      async (qty, moves) => {
         const s = await sent();
-        expect(await failed(save(s, qty))).toMatchObject({
-          code: "INVOICE_EDIT_REFUSED",
-          reason: "ORDER_LINKED",
-        });
-        expect(await state(s)).toEqual(before);
+        await save(s, qty);
+        const after = { bill: [qty], billed: qty * 5, order: [qty], ordered: qty * 5, moves };
+        expect(await state(s)).toMatchObject({ ...after, out: [qty] });
       },
     );
 

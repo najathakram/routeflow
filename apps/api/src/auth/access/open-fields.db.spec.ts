@@ -794,13 +794,13 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
   const LATER = { deliveredNow: false, send: true, sent: true }; // sent before the goods left
   const LATER_DRAFT = { deliveredNow: false, send: false };
 
-  it("O1 the button: the person's Edit opens, the admin's and an Everything employee's stay on the order", async () => {
+  it("O1 the button: the person's Edit and the admin's open (W-3773); an Everything employee and a colleague have none", async () => {
     const { t, id } = await ordered();
     const all = await everything(t);
     const seen: unknown[] = [];
     for (const who of [t.me, t.admin, all, t.colleague])
       seen.push((await t.read(id, who)).editAction ?? null); // eslint-disable-line no-await-in-loop
-    expect(seen).toEqual(["EDIT", "EDIT_ORDER", null, null]);
+    expect(seen).toEqual(["EDIT", "EDIT", null, null]);
     noCost(await t.read(id));
   }, 120_000);
 
@@ -884,20 +884,19 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(await s.figures()).toEqual(["SENT", 40, "DELIVERED", 40, 96, []]); // one of the five came back
   }, 180_000); // prettier-ignore
 
-  it.each(["admins", "admins-and-finance"])("O7 everyone else as before (issued edits by %s)", async (setting) => {
+  it.each(["admins", "admins-and-finance"])("O7 who else saves it there (issued edits by %s): the admin, and an Everything employee where the setting lets them", async (setting) => {
     const s = await ordered();
     await h.tenantCtx.run(s.t.tenantId, () => h.prisma.policyValue.create({ data: { tenantId: s.t.tenantId, key: "invoicing.issuedEditBy", scopeType: "TENANT", value: setting, reason: "spec" } }));
     const all = await everything(s.t);
     const before = await s.figures();
-    const body = await s.to({ unitPrice: 10 });
-    const got: unknown[] = [];
-    for (const who of [s.t.admin, all, s.t.colleague]) got.push(await refusedWith(s.t.edit(s.id, body, who)).then((r) => [r?.code, r?.reason])); // eslint-disable-line no-await-in-loop
-    expect(got).toEqual([
-      ["INVOICE_EDIT_REFUSED", "ORDER_LINKED"],
-      ["INVOICE_EDIT_REFUSED", setting === "admins" ? "NOT_ADMIN" : "ORDER_LINKED"],
-      [NOT_HIS, undefined],
-    ]);
+    const save = async (who: JwtPayload, unitPrice: number) =>
+      refusedWith(s.t.edit(s.id, await s.to({ unitPrice }), who)).then((r) => r && [r.code, r.reason]);
+    expect(await save(s.t.colleague, 10)).toEqual([NOT_HIS, undefined]);
     expect(await s.figures()).toEqual(before);
+    expect(await save(all, 12)).toEqual(setting === "admins" ? ["INVOICE_EDIT_REFUSED", "NOT_ADMIN"] : null);
+    expect(await s.figures()).toEqual(setting === "admins" ? before : ["SENT", 60, "DELIVERED", 60, 95, []]);
+    expect(await save(s.t.admin, 14)).toBeNull();
+    expect(await s.figures()).toEqual(["SENT", 70, "DELIVERED", 70, 95, []]);
     // and their own road, the order page
     expect(await s.onOrder({ qty: 5, unitPrice: 10 })).toBe("saved");
     expect(await s.figures()).toEqual(["SENT", 50, "DELIVERED", 50, 95, []]);
@@ -985,20 +984,136 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(await s.figures()).toEqual(before);
   }, 180_000); // prettier-ignore
 
-  it("O13 a sale split over two invoices: his change lands on the one, the other and the order stay in step", async () => {
-    const s = await ordered();
+  /** As a split sale stores it: a second product line on its own invoice. */
+  const split = async (s: Awaited<ReturnType<typeof ordered>>, grouped = true) => {
     const extra = { productId: s.t.product.id, description: "B", qty: 2, unitPrice: 15, taxRate: 0 };
     const { items } = await s.to({});
     await s.t.edit(s.id, { items: [...items, extra] });
-    // as a split sale stores it: each line on its own invoice, both in one group
     const { items: lines, ...first } = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.id }, include: { items: true } });
     const two = lines.find((l) => Number(l.qty) === 2)!;
-    const invoiceGroupId = randomUUID();
+    const invoiceGroupId = grouped ? randomUUID() : null;
     const { id: other } = await h.prisma.invoice.create({ data: { ...first, id: undefined, invoiceNumber: `${first.invoiceNumber}-B`, invoiceGroupId, subtotal: 30, total: 30 } as never });
     await h.prisma.invoiceItem.update({ where: { id: two.id }, data: { invoiceId: other } });
     await h.prisma.invoice.update({ where: { id: s.id }, data: { invoiceGroupId, subtotal: 100, total: 100 } });
+    return other;
+  }; // prettier-ignore
+
+  it("O13 a sale split over two invoices: his change lands on the one, the other and the order stay in step", async () => {
+    const s = await ordered();
+    const other = await split(s);
     noCost(await s.t.edit(s.id, await s.to({ unitPrice: 10 })));
     expect(await s.figures()).toEqual(["SENT", 50, "DELIVERED", 80, 93, []]);
     expect(Number((await s.t.stored(other)).total)).toBe(30);
   }, 180_000); // prettier-ignore
+
+  // W-3773: the admin on the invoice, beside a twin sale changed the same way on its order.
+  const off = (s: { t: World }) =>
+    h.prisma.systemConfig.create({ data: { tenantId: s.t.tenantId, key: "invoices.correctIssued", value: "false" } }); // prettier-ignore
+  /** Everything a save leaves behind: both papers, lines, payments, customer credit, stock and its moves, both histories. */
+  const left = async (s: { t: World; id: string; orderId: string }) => {
+    const { invoice, ...r } = await rows(s.t, s.id);
+    const revisions = await h.prisma.orderRevision.count({ where: { orderId: s.orderId } });
+    const { balanceDue } = await s.t.read(s.id, s.t.admin);
+    return { ...r, invoice: invoice.slice(0, 4), balanceDue, revisions };
+  };
+  const byAdmin = async (s: Awaited<ReturnType<typeof ordered>>, change: object, answer?: Shelf) =>
+    refusedWith(s.t.edit(s.id, await s.to(change, answer), s.t.admin)).then((r) => r && [r.code, r.reason]); // prettier-ignore
+
+  it.each<[string, number, unknown[]]>([
+    ["unpaid", 0, ["SENT", 30, "DELIVERED", 30, 97, []]],
+    ["part paid", 40, ["PAID", 30, "DELIVERED", 30, 97, [10]]],
+    ["paid", 100, ["PAID", 30, "DELIVERED", 30, 97, [70]]],
+  ])("A1 %s, 5 at 20.00 to 3 at 10.00, two came back: as on the order, and a plain save moves nothing", async (_n, paid, after) => {
+    const change = { qty: 3, unitPrice: 10, overrideReason: "x" };
+    const [here, order] = [await ordered(), await ordered()];
+    for (const s of [here, order]) if (paid) await s.paid(paid); // eslint-disable-line no-await-in-loop
+    expect((await here.t.read(here.id, here.t.admin)).editAction).toBe("EDIT");
+    expect(await byAdmin(here, change, "CAME_BACK")).toBeNull();
+    expect(await order.onOrder({ ...change, correctDelivered: true })).toBe("saved");
+    expect(await here.figures()).toEqual(after);
+    const now = await left(here);
+    expect(now).toEqual(await left(order));
+    expect(await byAdmin(here, {})).toBeNull();
+    expect(await left(here)).toEqual(now);
+  }, 180_000); // prettier-ignore
+
+  it.each<[string, boolean]>([
+    ["paid before delivery", false],
+    ["delivered, paid, then reopened", true],
+  ])("A2 %s: the admin's Edit opens and saves what the person's does", async (_n, reopened) => {
+    const seen: unknown[] = [];
+    for (const who of ["admin", "me"] as const) {
+      const s = await ordered(reopened ? {} : LATER); // eslint-disable-line no-await-in-loop
+      await s.paid(100); // eslint-disable-line no-await-in-loop
+      if (reopened) await h.prisma.order.update({ where: { id: s.orderId }, data: { status: "PENDING", deliveredAt: null } }); // eslint-disable-line no-await-in-loop
+      expect((await s.t.read(s.id, s.t[who])).editAction).toBe("EDIT"); // eslint-disable-line no-await-in-loop
+      await s.t.edit(s.id, await s.to({ unitPrice: 10 }), s.t[who]); // eslint-disable-line no-await-in-loop
+      seen.push(await left(s)); // eslint-disable-line no-await-in-loop
+    }
+    expect(seen[0]).toEqual(seen[1]);
+    expect(seen[0]).toMatchObject({ invoice: ["PAID", 50, 0, expect.anything()], advances: [50], stock: 95 });
+  }, 180_000); // prettier-ignore
+
+  it("A3 where the invoice can't take it, the admin keeps today's way through the order", async () => {
+    const answers = async (s: Awaited<ReturnType<typeof ordered>>) => {
+      const before = await left(s);
+      const { editAction, editBlocked } = await s.t.read(s.id, s.t.admin);
+      const refused = await byAdmin(s, { unitPrice: 10 });
+      expect(await left(s)).toEqual(before);
+      return [editAction, editBlocked?.reason, refused?.[1]];
+    };
+    const correctionsOff = await ordered();
+    await off(correctionsOff);
+    expect(await answers(correctionsOff)).toEqual(["EDIT_ORDER", "ORDER_LINKED", "ORDER_LINKED"]);
+    expect(await correctionsOff.onOrder({ unitPrice: 10 })).toBe("saved");
+
+    const part = await ordered();
+    await h.prisma.orderItem.updateMany({ where: { orderId: part.orderId }, data: { qty: 8, invoicedQty: 5 } }); // prettier-ignore
+    expect(await answers(part)).toEqual([null, "PART_OF_ORDER", "ORDER_LINKED"]);
+
+    const partDelivered = await ordered();
+    await partDelivered.paid(100);
+    await h.prisma.orderItem.updateMany({ where: { orderId: partDelivered.orderId }, data: { deliveredQty: 2 } }); // prettier-ignore
+    await h.prisma.order.update({ where: { id: partDelivered.orderId }, data: { status: "PARTIALLY_DELIVERED", deliveredAt: null } }); // prettier-ignore
+    expect(await answers(partDelivered)).toEqual([null, "PART_OF_ORDER", "ORDER_LINKED"]);
+
+    const discounted = await ordered();
+    await h.prisma.invoiceItem.updateMany({ where: { invoiceId: discounted.id }, data: { discount: 20, subtotal: 80 } }); // prettier-ignore
+    await h.prisma.invoice.update({ where: { id: discounted.id }, data: { subtotal: 80, total: 80 } }); // prettier-ignore
+    expect(await answers(discounted)).toEqual(["EDIT_ORDER", "ORDER_LINKED", "ORDER_LINKED"]);
+  }, 180_000);
+
+  it.each([true, false])("A4 two invoices on one order (made as one group: %s)", async (grouped) => {
+    const s = await ordered();
+    const other = await split(s, grouped);
+    const { editAction } = await s.t.read(s.id, s.t.admin);
+    const refused = await byAdmin(s, { unitPrice: 10 });
+    expect([editAction, refused]).toEqual(grouped ? ["EDIT", null] : ["EDIT_ORDER", ["INVOICE_EDIT_REFUSED", "ORDER_LINKED"]]);
+    expect(await s.figures()).toEqual(["SENT", grouped ? 50 : 100, "DELIVERED", grouped ? 80 : 130, 93, []]);
+    expect(Number((await s.t.stored(other)).total)).toBe(30);
+  }, 180_000); // prettier-ignore
+
+  it("A6 a line sold by the box, 1 box at 100.00 to 2 at 90.00: as on the order", async () => {
+    const [here, order] = [await ordered(), await ordered()];
+    const box = { boxes: 1, pieces: 0, unitsPerBox: 5, unitPrice: 100 };
+    for (const s of [here, order]) {
+      await h.prisma.product.update({ where: { id: s.t.product.id }, data: { unitsPerBox: 5, pricePerUnit: 100 } }); // eslint-disable-line no-await-in-loop
+      await h.prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: box }); // eslint-disable-line no-await-in-loop
+      await h.prisma.invoiceItem.updateMany({ where: { invoiceId: s.id }, data: box }); // eslint-disable-line no-await-in-loop
+    }
+    const change = { qty: 10, boxes: 2, pieces: 0, unitPrice: 90, overrideReason: "x" };
+    expect(await byAdmin(here, change)).toBeNull();
+    expect(await order.onOrder({ ...change, correctDelivered: true })).toBe("saved");
+    expect(await here.figures()).toEqual(["SENT", 180, "DELIVERED", 180, 90, []]);
+    expect(await left(here)).toEqual(await left(order));
+  }, 180_000); // prettier-ignore
+
+  it("A5 every price to 0.00: refused on the invoice with nothing written; the order still takes it", async () => {
+    const s = await ordered();
+    const before = await left(s);
+    expect(await byAdmin(s, { unitPrice: 0 })).toEqual(["INVOICE_EDIT_REFUSED", "ZERO_TOTAL"]);
+    expect(await left(s)).toEqual(before);
+    expect(await s.onOrder({ unitPrice: 0 })).toBe("saved");
+    expect((await s.figures()).slice(0, 4)).toEqual(["PAID", 0, "DELIVERED", 0]);
+  }, 120_000);
 });

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { isNsfLine } from "@routeflow/pricing";
-import type { VoidInvoiceResult } from "@routeflow/types";
+import { isPostDeliveryOrderStatus, type VoidInvoiceResult } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useReadOnlyGate, WriteButton } from "@/lib/read-only-gate";
 import { useVoidInvoice, type Invoice } from "@/lib/api/invoices";
@@ -15,6 +15,7 @@ import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { GiveCreditAction } from "../../GiveCreditAction";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { useVoidSaleMenu } from "../../VoidSaleDialog";
+import { EditOnOrderLink } from "../../_components/EditOnOrder";
 
 /**
  * W-2583: a sent sale can't be saved with no lines. ONE home for that message and its way out (M3+W3 replaces it):
@@ -60,6 +61,11 @@ export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: 
           label="Give credit memo"
           onGiven={onDone}
         />
+      )}
+      {!isPostDeliveryOrderStatus(invoice.order?.status) && (
+        <p>
+          <EditOnOrderLink invoice={invoice} />
+        </p>
       )}
       {voidSale.dialog}
     </div>

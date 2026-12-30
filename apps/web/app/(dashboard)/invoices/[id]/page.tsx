@@ -142,6 +142,7 @@ import { RemoveCreditButton } from "./RemoveCreditButton";
 import { MarkBouncedModal } from "./MarkBouncedModal";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
 import { BarEditLink } from "./_components/BarEditLink";
+import { editOnOrder, useEditOnOrder } from "./_components/EditOnOrder";
 import {
   PAYMENT_METHOD_COLORS,
   paymentSourceLabel,
@@ -537,6 +538,7 @@ export default function InvoiceDetailPage() {
   const isStaff = seesStaffControls(user?.role);
   const invoiceFirst = useInvoiceFirstBusiness({ enabled: isStaff }); // W-2557: hides order words only
   const invoiceLed = useInvoiceLedSwitch({ enabled: isStaff });
+  const orderWay = useEditOnOrder(invoice, isStaff);
   const saleUi = useIssueDraftSale(invoice, { invoiceFirst, rw, credit }); // W-2627, and Void sale
   const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
   const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
@@ -1279,10 +1281,7 @@ export default function InvoiceDetailPage() {
       : issuedEditOn && invoice.editAction === "EDIT"
         ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
         : issuedEditOn && invoice.editAction === "EDIT_ORDER"
-          ? {
-              label: "Edit on order",
-              href: `/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`,
-            }
+          ? editOnOrder(invoice)
           : null;
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
@@ -1559,6 +1558,9 @@ export default function InvoiceDetailPage() {
                       onAdjustChosen: adjustMenu.onAdjustChosen,
                       onAdjust: () => setShowAdjustPanel((v) => !v),
                     })
+                  : []),
+                ...(orderWay && barEdit?.label === "Edit"
+                  ? [{ label: orderWay.label, onSelect: () => router.push(orderWay.href) }]
                   : []),
                 // B13: apply a customer's advance-payment wallet balance (web had no way; only mobile did). Same gate as
                 // Record payment; the server also refuses a settled/dead/forgiven invoice (CREDIT_NOT_APPLICABLE).

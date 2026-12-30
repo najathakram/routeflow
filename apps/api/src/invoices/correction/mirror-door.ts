@@ -1,4 +1,4 @@
-import { accessMayEdit, accessMayEditSale } from "../issued-edit-permission";
+import { accessMayEdit, mayEditSaleOnInvoice } from "../issued-edit-permission";
 import { ConflictException, ForbiddenException } from "@nestjs/common"; // discount-source: exempt (reads no money; the draft is restated by reconcileOrderDraftInvoice)
 import { InvoiceStatus, OrderStatus, RouteRunStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
@@ -10,7 +10,6 @@ import { ORDER_CHANGED_DURING_EDIT_MESSAGE } from "../../orders/delivered-line-c
 import { holdsLiveDeliveredLine } from "../../orders/delivered-line-lock";
 import { assertRevisionCurrent } from "../../orders/locked-edit-guards";
 import { issueSaleOffered, type IssuableInvoice } from "../../orders/invoice-issue-offer";
-import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
 import { billsAtShipment } from "../../orders/order-status-invoicing";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
@@ -24,9 +23,8 @@ import {
 import { RECONCILE_PARTIALS } from "../invoice-partition";
 import type { InvoicesService } from "../invoices.service";
 import { assertInvoiceCurrent } from "../locked-invoice-edit";
-import { loadResyncInputs } from "../resync-plan";
 import { readOnlySplitDeps, splitDraftPairs } from "../split-draft-reconcile";
-import { liveInvoicesOfSale } from "./sale-invoice-links";
+import { billsWholeOrder, liveInvoicesOfSale } from "./sale-invoice-links";
 import { isEditableSaleGroup } from "./sibling-group";
 import type { SaleRevision, SaleRevisionInput } from "./sale-revision";
 
@@ -80,12 +78,6 @@ async function assertMayEditBoth(
   });
 }
 
-/** The sale's invoices bill every line of the order in full, each row linked: a restatement can stand in for them. */
-export async function billsWholeOrder(db: any, orderId: string): Promise<boolean> {
-  const plan = await loadResyncInputs(db, orderId);
-  return !!plan && !shouldSkipInPlaceResync(plan.order.lineItems);
-}
-
 /**
  * May this person change this invoice's lines before delivery? Asked by the save, the preview and the offer below.
  * `false` is today's answer (the 400 that points to the order). A caller the door is not for is refused with 403.
@@ -109,7 +101,7 @@ export async function mirrorDoorOpen(
   } else {
     if (
       !(await readModeStrict(db, tenantId, INVOICE_EDIT_BEFORE_DELIVERY_KEY)) &&
-      !(await accessMayEditSale(deps.prisma, actor, tenantId, inv.orderId))
+      !(await mayEditSaleOnInvoice(deps.prisma, actor, tenantId, inv))
     )
       return false;
     const order = await undeliveredOrder(db, inv.orderId);
