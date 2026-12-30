@@ -601,7 +601,7 @@ describe("flavorGroups (W-3657)", () => {
     const others =
       "Acme Pulse 2 5CT - Mint, Acme Bar X 5CT - Mint, Acme Bar 25K 5CT - Mint, Acme Bar 15K 10CT - Mint, Acme Bar 15K 5CT China - Mint, Acme Kit 15K 5CT - Mint";
     const flavors =
-      "Lime, Mint 6mg, Slim, King Size, King Red, Light, Lite Mint, III Mint, Mint IV, Regular Strength Red, Double Strength Red, Double Wide, Regular Light";
+      "Lime, Mint 6mg, Slim, King Size, King Red, Light, Lite Mint, III Mint, Mint IV, Regular Strength Red, Double Strength Red, Double Wide, Regular Light, Coils, Tank, Tips, Tray, Mint Display, Sample, Tablets, Single, Double, Triple, Bowl, Electric, Infused, Shot, Prime Lime";
     expect(groupsOf(...bars(flavors), ...others.split(", "))).toEqual([]); // no two of them
     expect(groupsOf("Acme 32PK - Cones", "Acme 32PK - Grinder")).toEqual([]);
     expect(groupsOf("Acme - Cola", "Acme - Chips")).toEqual([]);
@@ -609,7 +609,7 @@ describe("flavorGroups (W-3657)", () => {
 
   it("takes the same words for a flavor where they are one", () => {
     const flavors =
-      "Mint, Double Apple, Double Mint, Triple Berry, Light Blue Razz, Lights Out, Northern Lights, Mango King, King Cake, King of Mint, Regular, Ivy Berry, Vivid Lime";
+      "Mint, Double Apple, Double Mint, Triple Berry, Light Blue Razz, Lights Out, Northern Lights, Mango King, King Cake, King of Mint, Regular, Ivy Berry, Vivid Lime, Electric Lemonade, Fruit Bowl, Espresso Shot, Single Malt, Honey Infused";
     expect(groupsOf(...bars(flavors)).map((g) => g.flavor)).toEqual(flavors.split(", "));
   });
 
