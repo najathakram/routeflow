@@ -9,6 +9,7 @@ import { FulfillPath, OrderStatus } from "@prisma/client";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";
+import { roundQty } from "../common/invoiced-sales";
 import { notesWithoutStatusLines } from "./order-status-lines";
 import {
   LINE_NAME_PRODUCT_SELECT,
@@ -128,7 +129,7 @@ export interface PackingSlipInvoiceLike {
     systemKind: string | null;
     product?: (LooseLineProduct & { sku?: string | null; unitSku?: string | null }) | null;
     /** The order line it bills; null for a line typed on the invoice, or when that order line is gone. */
-    orderItem?: (SlipCount & { productId: string | null; status: string }) | null;
+    orderItem?: (SlipCount & { id: string; productId: string | null; status: string }) | null;
   }[];
 }
 
@@ -161,6 +162,7 @@ export const PACKING_SLIP_INVOICE_LINE_SELECT = {
 
 /** W-3737: the order line an invoice line bills. Apart from the select above, which the invoice list reads too. */
 export const PACKING_SLIP_ORDERED_SELECT = {
+  id: true,
   productId: true,
   qty: true,
   boxes: true,
@@ -234,12 +236,24 @@ const qtyTextOf = (l: SlipCount) => invoiceLineQtyText({ ...l, qty: num(l.qty) }
 /** A line with a split or a named unit stores its qty in pieces; a bare one counts in the unit it was sold by. */
 const isInPieces = (l: SlipCount) => l.boxes != null || l.pieces != null || !!l.unitLabel?.trim();
 
-/** W-3737: the order line this invoice line is only a part of, or null (all of it, more, or not comparable). */
+/**
+ * W-3737: the order line this invoice is only a part of, or null (all of it, more, or not comparable). The invoice's
+ * lines count together: those of this order line, and those of its product that name none (the back-sync adds them up too).
+ */
 function partOf({ order, items }: PackingSlipInvoiceLike, line: (typeof items)[number]) {
   const o = line.orderItem;
   if (!o || o.status === "CANCELLED" || order?.status === OrderStatus.CANCELLED) return null;
-  if (o.productId !== line.productId || isInPieces(o) !== isInPieces(line)) return null;
-  return num(line.qty) < num(o.qty) ? o : null;
+  if (o.productId !== line.productId) return null;
+  const together = items.filter(
+    (i) =>
+      i === line ||
+      (!i.systemKind &&
+        i.productId === o.productId &&
+        (i.orderItem ? i.orderItem.id === o.id : !!i.productId)),
+  );
+  if (together.some((i) => isInPieces(i) !== isInPieces(o))) return null;
+  const billed = together.reduce((sum, i) => sum + num(i.qty), 0);
+  return roundQty(billed) < num(o.qty) ? o : null;
 }
 
 /** R-893 (SA-1058): the invoice's ONE shown order, the PDF's (A-Z for a legacy invoice), never the read order. */

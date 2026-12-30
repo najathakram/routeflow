@@ -128,27 +128,36 @@ describeDb(
         where: { orderId },
         orderBy: ORDER_LINE_ORDER_BY,
       });
-      const invoice = await raw.invoice.create({
-        data: {
-          tenantId,
-          customerId,
-          orderId,
-          invoiceNumber: `INV-${run}`,
-          subtotal: "8.00",
-          total: "8.00",
-          items: {
-            create: [kept, removed].map((li, position) => ({
-              tenantId,
-              description: li.name!,
-              orderItemId: li.id,
-              qty: "4",
-              unitPrice: "1.00",
-              subtotal: "4.00",
-              position,
-            })),
+      const bill = (n: number, lines: [typeof kept, string][]) =>
+        raw.invoice.create({
+          data: {
+            tenantId,
+            customerId,
+            orderId,
+            invoiceNumber: `INV-${run}-${n}`,
+            subtotal: "8.00",
+            total: "8.00",
+            items: {
+              create: lines.map(([li, qty], position) => ({
+                tenantId,
+                description: li.name!,
+                orderItemId: li.id,
+                qty,
+                unitPrice: "1.00",
+                subtotal: qty,
+                position,
+              })),
+            },
           },
-        },
-      });
+        });
+      const invoice = await bill(1, [
+        [kept, "4"],
+        [removed, "4"],
+      ]);
+      const whole = await bill(2, [
+        [kept, "6"],
+        [kept, "4"],
+      ]);
       await raw.orderItem.delete({ where: { id: removed.id } });
       const prisma = {
         forTenant: () => raw,
@@ -161,10 +170,11 @@ describeDb(
           key === "orders.packingSlipNotes" ? "show" : "all_paths",
       };
       const slips = new PackingSlipService(prisma as never, storage as never, policies as never);
-      await slips.generate([], [invoice.id]);
+      await slips.generate([], [invoice.id, whole.id]);
       const render = jest.requireMock("@react-pdf/renderer").renderToBuffer as jest.Mock;
-      const [page] = render.mock.calls[0][0].props.pages;
+      const [page, together] = render.mock.calls[0][0].props.pages;
       expect(page.lines.map((l: { qtyText: string }) => l.qtyText)).toEqual(["4 of 10", "4"]);
+      expect(together.lines.map((l: { qtyText: string }) => l.qtyText)).toEqual(["6", "4"]);
       expect(page.notes).toBe("Gate 4");
     });
   },

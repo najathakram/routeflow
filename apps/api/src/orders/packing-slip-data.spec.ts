@@ -510,6 +510,7 @@ describe("W-2719 Total by product on a slip", () => {
 
 describe("W-3737 packed of ordered", () => {
   const ordered = (over: object = {}) => ({
+    id: "li1",
     productId: "p1",
     qty: 10,
     boxes: null,
@@ -579,6 +580,51 @@ describe("W-3737 packed of ordered", () => {
     expect(page.qtyTitle).toBe("To pack");
   });
 
+  const two = { qty: 2, orderItem: null };
+  it.each([
+    // staff add a second line of the product; the back-sync raises the order line to 12
+    ["a second line added on the invoice", ordered({ qty: 12 }), { qty: 10 }, two, ["10", "2"]],
+    ["two lines of one order line", ordered(), { qty: 6 }, { qty: 4 }, ["6", "4"]],
+    ["part weights", ordered({ qty: 0.8 }), { qty: 0.7 }, { qty: 0.1 }, ["0.7", "0.1"]],
+    ["pieces beside boxes", ordered(cases(2)), cases(1), each(12), ["1 Case", "12 Piece"]],
+    ["together still a part", ordered(), { qty: 4 }, two, ["4 of 10", "2"]],
+    [
+      "another order line of the product",
+      ordered(),
+      { qty: 4 },
+      { qty: 6, orderItem: ordered({ id: "li2", qty: 6 }) },
+      ["4 of 10", "6"],
+    ],
+    [
+      "another product",
+      ordered(),
+      { qty: 4 },
+      { ...two, productId: "p2", qty: 6 },
+      ["4 of 10", "6"],
+    ],
+    [
+      "a line RouteFlow wrote",
+      ordered(),
+      { qty: 4 },
+      { ...two, qty: 6, systemKind: "NSF_FEE" },
+      ["4 of 10"],
+    ],
+    [
+      "one can't be compared",
+      ordered(),
+      { qty: 4 },
+      { ...each(2), orderItem: null },
+      ["4", "2 Piece"],
+    ],
+  ])("one invoice, two lines: %s", (_, orderItem, first, second, want) => {
+    const items = [first, second].map((l, position) =>
+      invItem({ id: `ii${position}`, position, productId: "p1", orderItem, ...l }),
+    );
+    const page = slip({}, null, { items });
+    expect(page.lines.map((l) => l.qtyText)).toEqual(want);
+    expect(page.qtyTitle).toBe(want[0].includes(" of ") ? "Packed of ordered" : "To pack");
+  });
+
   it("a cancelled order has nothing more to come: the billed count alone", () => {
     const order = { ...invoice().order, status: OrderStatus.CANCELLED };
     expect(slip({ qty: 4 }, ordered(), { order }).lines[0].qtyText).toBe("4");
@@ -615,6 +661,14 @@ describe("W-3737 order notes", () => {
         expect(page).not.toHaveProperty("notes");
     },
   );
+
+  it("on, RouteFlow's own first line: only what was typed below it", () => {
+    const own = "Auto-generated from standing order: Acme weekly";
+    for (const page of buildSlipPages(docs(own), seller, { notes: true }))
+      expect(page).not.toHaveProperty("notes");
+    for (const page of buildSlipPages(docs(`${own}\nGate 4`), seller, { notes: true }))
+      expect(page.notes).toBe("Gate 4");
+  });
 
   it("on, an invoice without an order: nothing", () => {
     const doc = { kind: "invoice" as const, invoice: invoice({ order: null }) };
