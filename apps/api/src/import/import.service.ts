@@ -1454,7 +1454,7 @@ export class ImportService {
                 },
               });
             }
-            return made;
+            return made as { id: string };
           });
           autoCreatedCustomers.add(customer.id);
         } catch (e: any) {
@@ -1569,7 +1569,7 @@ export class ImportService {
       let priorMismatch = false;
       try {
         // The invoice this row re-imports: by its source number, else by the CSV's own "Invoice ID".
-        let existing: Invoice | null = numbered;
+        let existing: Omit<Invoice, "staffNote"> | null = numbered;
         if (!numberFromSource) {
           // No source number: this row is a live mint, not a preserved import.
           // Re-import idempotency therefore keys on the CSV's own "Invoice ID"

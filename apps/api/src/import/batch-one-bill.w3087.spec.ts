@@ -323,7 +323,8 @@ describe("W-3478: the tax is owed, and one refused bill doesn't stop the others"
 
   it("a bill made before the tax was sent is taken as the row's own", async () => {
     const w = world("A-1");
-    taxed(w.row, "i1", "A-1").extractedPayload.tax = null;
+    taxed(w.row, "i1", "A-1");
+    w.row.extractedPayload.tax = null;
     await w.loseTheAnswer();
     w.row.extractedPayload.tax = 8;
     await expect(w.post()).resolves.toMatchObject({ adopted: 1, failed: 0 });
