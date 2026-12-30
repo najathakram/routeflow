@@ -19,4 +19,6 @@ it("refreshes the customer's History without waiting for it", async () => {
     await result.current.mutateAsync({ id: "c1", pricingTier: 3 });
   });
   expect(spy).toHaveBeenCalledWith({ queryKey: ["audit-history", "Customer", "c1"] });
+  // W-3745: an open invoice shows the corrected email address
+  expect(spy).toHaveBeenCalledWith({ queryKey: ["invoices"] });
 });
