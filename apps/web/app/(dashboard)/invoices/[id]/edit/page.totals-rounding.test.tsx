@@ -108,6 +108,44 @@ describe("invoice edit footer — rounded like the server", () => {
   });
 });
 
+describe("invoice edit footer: category tax (W-3746)", () => {
+  const taxed = {
+    id: "li-7",
+    productId: "p-7",
+    description: "Tea",
+    qty: 10,
+    unitPrice: 20,
+    subtotal: 200,
+    taxRate: 0,
+    discount: 0,
+    trackedCategoryId: "cat",
+    categoryTaxType: "PERCENT_OF_SALE",
+    categoryTaxRate: "0.1",
+    categoryPriceIncludesTax: false,
+    categoryTaxAmount: "20",
+  };
+
+  it("10 x $20.00 with 10%: $220.00, and $198.00 at $18.00", async () => {
+    mockInvoice = draft([taxed]);
+    const user = userEvent.setup();
+    renderWithProviders(<EditInvoicePage />);
+    expect(row("Tax")).toHaveTextContent("$20.00");
+    expect(row("Total")).toHaveTextContent("$220.00");
+    await user.click(screen.getByLabelText("Unit price"));
+    await user.keyboard("18");
+    await user.tab();
+    expect(row("Total")).toHaveTextContent("$198.00");
+  });
+
+  it("a tax-exempt customer owes none of it", () => {
+    mockCustomer = { id: "c1", businessName: "Acme", isTaxExempt: true };
+    mockInvoice = draft([taxed]);
+    renderWithProviders(<EditInvoicePage />);
+    mockCustomer = undefined;
+    expect(row("Total")).toHaveTextContent("$200.00");
+  });
+});
+
 describe("invoice edit — a line discount above its line", () => {
   const overDiscounted = () =>
     draft([
