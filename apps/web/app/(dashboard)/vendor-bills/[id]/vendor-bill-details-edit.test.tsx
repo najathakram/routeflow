@@ -194,7 +194,7 @@ describe("VendorBillDetailPage: details of a posted bill (W-3628)", () => {
       for (const value of ["55", "typed note", "2027-02-01"])
         expect(screen.getByDisplayValue(value)).toBeInTheDocument();
     };
-    const revert = async () => {
+    const revert = async (thenShows = "Save changes") => {
       mockPost.mockImplementationOnce(() => {
         bill = { ...bill, status: "DRAFT", receivedDate: null };
         return Promise.resolve({ data: bill });
@@ -202,7 +202,10 @@ describe("VendorBillDetailPage: details of a posted bill (W-3628)", () => {
       fireEvent.click(screen.getByRole("button", { name: "Revert to draft" }));
       const dialog = await screen.findByRole("dialog");
       fireEvent.click(within(dialog).getByRole("button", { name: "Revert to draft" }));
-      await waitFor(() => expect(draftSave()).toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Revert to draft" })).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole("button", { name: thenShows })).toBeInTheDocument();
     };
 
     it.each([
@@ -222,29 +225,6 @@ describe("VendorBillDetailPage: details of a posted bill (W-3628)", () => {
       expect(screen.getByLabelText("Notes")).toHaveValue("old note");
     });
 
-    it.each([
-      [
-        "voided",
-        { status: "VOID" },
-        "This bill was voided while you were editing. Your changes can't be saved. Press Cancel to see the bill.",
-      ],
-      [
-        "paid",
-        { status: "PAID", totalPaid: 40 },
-        "A payment was recorded while you were editing. Your changes can't be saved. Press Cancel to see the bill.",
-      ],
-      [
-        "paid in part, never received",
-        { status: "PARTIAL", totalPaid: 10 },
-        "A payment was recorded while you were editing. Your changes can't be saved. Press Cancel to see the bill.",
-      ],
-    ])("%s: says so and promises no revert", async (_what, over, notice) => {
-      await reread(over);
-      expect(screen.getByText(notice)).toBeInTheDocument();
-      typedIsThere();
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    });
-
     it("after a revert Save is back, sends what stands in the form, and no older text returns", async () => {
       await refusedSave(received);
       await revert();
@@ -262,21 +242,131 @@ describe("VendorBillDetailPage: details of a posted bill (W-3628)", () => {
       await waitFor(() => expect(draftSave()).not.toBeInTheDocument());
     });
 
-    it("a details form open at a revert does not open by itself when the bill is received again", async () => {
+    it("text typed in the details form stays through a revert, and Save sends only it", async () => {
+      bill = { ...bill, ...received };
+      await open();
+      type(/Supplier's invoice no\./, "INV-9");
+      await revert("Save");
+      expect(screen.getByLabelText(/Supplier's invoice no\./)).toHaveValue("INV-9");
+      save();
+      await waitFor(() =>
+        expect(mockPatch.mock.calls.map((c) => c[1])).toEqual([{ supplierInvoiceNumber: "INV-9" }]),
+      );
+    });
+
+    it("details form, revert, Edit, Save, received again: no form opens by itself", async () => {
       bill = { ...bill, ...received };
       const { queryClient } = renderWithProviders(<VendorBillDetailPage />);
       fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-      for (const over of [{ status: "DRAFT", receivedDate: null }, received]) {
-        bill = { ...bill, ...over };
-        await act(() => queryClient.invalidateQueries());
-        await waitFor(() =>
-          expect(screen.queryAllByRole("button", { name: "Mark received" })).toHaveLength(
-            over.status === "DRAFT" ? 1 : 0,
-          ),
-        );
-      }
+      type("Due date", "2027-02-01");
+      await revert("Save");
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      expect(screen.queryByDisplayValue("2027-02-01")).not.toBeInTheDocument();
+      fireEvent.change(screen.getByDisplayValue("2027-01-20"), { target: { value: "2027-02-15" } });
+      fireEvent.click(draftSave()!);
+      await waitFor(() => expect(draftSave()).not.toBeInTheDocument());
+      bill = { ...bill, status: "RECEIVED", receivedDate: received.receivedDate };
+      await act(() => queryClient.invalidateQueries());
+      expect(await screen.findByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
       expect(screen.queryByLabelText("Notes")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    });
+
+    const paid = (method: string) => [
+      {
+        id: "pay-1",
+        method,
+        amount: 10,
+        supplierCreditId: method === "CREDIT_NOTE" ? "credit-1" : null,
+        createdAt: "2027-01-09T00:00:00.000Z",
+      },
+    ];
+    const PAYMENT =
+      "A payment was recorded while you were editing. Your changes can't be saved. Press Cancel to see the bill.";
+    const VOIDED =
+      "This bill was voided while you were editing. Your changes can't be saved. Press Cancel to see the bill.";
+    /**
+     * Every state a bill can be in, by payment. The server's answer to a revert for the same rows is in
+     * apps/api/src/vendor-bills/vendor-bills.cash-payments.spec.ts ("which bills go back to draft").
+     */
+    const STATES: [status: string, receipt: boolean, payment: string, notice: string | null][] = [
+      ["DRAFT", false, "none", null],
+      ["DRAFT", false, "CREDIT_NOTE", null],
+      ["RECEIVED", true, "none", RECEIVED],
+      ["RECEIVED", true, "CREDIT_NOTE", RECEIVED],
+      ["RECEIVED", true, "CASH", PAYMENT],
+      ["PARTIAL", true, "none", RECEIVED],
+      ["PARTIAL", true, "CREDIT_NOTE", RECEIVED],
+      ["PARTIAL", true, "CASH", PAYMENT],
+      ["PARTIAL", false, "CASH", PAYMENT],
+      ["PAID", true, "CREDIT_NOTE", PAYMENT],
+      ["PAID", true, "CASH", PAYMENT],
+      ["PAID", false, "CASH", PAYMENT],
+      ["VOID", true, "none", VOIDED],
+      ["VOID", false, "none", VOIDED],
+    ];
+    const stateOf = (status: string, receipt: boolean, payment: string) => ({
+      status,
+      receivedDate: receipt ? received.receivedDate : null,
+      payments: payment === "none" ? [] : paid(payment),
+      totalPaid: payment === "none" ? 0 : status === "PAID" ? 40 : 10,
+    });
+    const buttons = () =>
+      ["Edit", "Cancel", "Save", "Save changes", "Revert to draft"].filter(
+        (name) => screen.queryAllByRole("button", { name }).length > 0,
+      );
+    const REVERTS = ["RECEIVED", "PARTIAL"];
+
+    it.each(STATES)("table, no form open: %s, receipt %s, payment %s", async (...row) => {
+      const [status, receipt, payment] = row;
+      bill = { ...bill, ...stateOf(status, receipt, payment) };
+      renderWithProviders(<VendorBillDetailPage />);
+      await screen.findByText("Bill Details");
+      expect(buttons()).toEqual([
+        ...(status === "VOID" ? [] : ["Edit"]),
+        ...(REVERTS.includes(status) ? ["Revert to draft"] : []),
+      ]);
+      expect(screen.queryByText(/while you were editing/)).not.toBeInTheDocument();
+    });
+
+    it.each(STATES)("table, draft form open: %s, receipt %s, payment %s", async (...row) => {
+      const [status, receipt, payment, notice] = row;
+      const queryClient = await editDraft();
+      bill = { ...bill, ...stateOf(status, receipt, payment) };
+      await act(() => queryClient.invalidateQueries());
+      await waitFor(() => expect(draftSave() === null).toBe(status !== "DRAFT"));
+      expect(screen.queryByText(/while you were editing/)?.textContent ?? null).toBe(notice);
+      typedIsThere();
+      const shown = buttons();
+      expect(shown).toEqual([
+        "Cancel",
+        ...(status === "DRAFT" ? ["Save changes"] : []),
+        ...(REVERTS.includes(status) ? ["Revert to draft"] : []),
+      ]);
+      // Each way out the notice names is on the page.
+      for (const name of ["Cancel", "Revert to draft"])
+        if (notice?.includes(name.replace(" to draft", " the bill to draft")))
+          expect(shown).toContain(name);
+    });
+
+    it.each(STATES)("table, details form open: %s, receipt %s, payment %s", async (...row) => {
+      const [status, receipt, payment] = row;
+      bill = { ...bill, ...received };
+      const { queryClient } = renderWithProviders(<VendorBillDetailPage />);
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      type("Notes", "typed note");
+      bill = { ...bill, ...stateOf(status, receipt, payment) };
+      await act(() => queryClient.invalidateQueries());
+      await waitFor(() =>
+        expect(buttons()).toEqual([
+          ...(status === "DRAFT" ? ["Edit"] : []),
+          "Cancel",
+          "Save",
+          ...(REVERTS.includes(status) ? ["Revert to draft"] : []),
+        ]),
+      );
+      expect(screen.getByLabelText("Notes")).toHaveValue("typed note");
+      expect(screen.queryByText(/while you were editing/)).not.toBeInTheDocument();
     });
   });
 

@@ -2030,6 +2030,12 @@ describe("VendorBillsService", () => {
         expect(written()).toEqual([{ notes: "called the driver", supplierInvoiceNumber: "INV7" }]);
       });
 
+      it("a number kept only in the note survives a new note on a draft too", async () => {
+        posted({ status: "DRAFT", supplierInvoiceNumber: null, notes: "Supplier invoice #INV7" });
+        await service.update("bill-1", { notes: "called the driver" });
+        expect(written()[0]).toMatchObject({ supplierInvoiceNumber: "INV7" });
+      });
+
       it.each([
         { items: [{ description: "Acme Cola", qty: 1, unitCost: 1 }] },
         { supplierId: "sup-2" },

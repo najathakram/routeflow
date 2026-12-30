@@ -1529,6 +1529,11 @@ export class VendorBillsService {
           ...(dto.dueDate !== undefined && { dueDate }),
           ...(dto.termsLabel !== undefined && { termsLabel: dto.termsLabel }),
           ...(dto.notes !== undefined && { notes: dto.notes || null }),
+          // As on a posted bill: a number that stands only in the old note is not lost with it.
+          ...(dto.notes !== undefined &&
+            !bill.supplierInvoiceNumber && {
+              supplierInvoiceNumber: this.resolveSupplierInvoiceNumber({ notes: bill.notes }),
+            }),
           ...(dto.supplierInvoiceNumber !== undefined && {
             supplierInvoiceNumber: this.resolveSupplierInvoiceNumber({
               supplierInvoiceNumber: dto.supplierInvoiceNumber,

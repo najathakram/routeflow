@@ -603,8 +603,9 @@ function ReceiveBillModal({
 }
 
 /** W-3628: the bill stopped being a draft under an open draft form. Names the revert only where the server takes it. */
-function closedWhileEditing({ status, receivedDate }: VendorBill) {
-  if ((status === "RECEIVED" || status === "PARTIAL") && receivedDate)
+function closedWhileEditing({ status, receivedDate, payments }: VendorBill) {
+  const cash = payments?.some(isMovableBillPayment);
+  if ((status === "RECEIVED" || status === "PARTIAL") && receivedDate && !cash)
     return "This bill was received while you were editing. Your changes aren't saved. Revert the bill to draft to save them, or press Cancel to see the bill as it is now.";
   const what = status === "VOID" ? "This bill was voided" : "A payment was recorded";
   return `${what} while you were editing. Your changes can't be saved. Press Cancel to see the bill.`;
@@ -982,14 +983,10 @@ export default function VendorBillDetailPage() {
     if (bill) setTitle(bill.billNumber);
   }, [bill, setTitle]);
 
-  // A draft has no details form: one left open must not come back when the bill is received again.
-  React.useEffect(() => {
-    if (bill?.status === "DRAFT") setDetailsOpen(null);
-  }, [bill?.status]);
-
   // Initialise edit form from bill data
   const startEditing = React.useCallback(() => {
     if (!bill) return;
+    setDetailsOpen(null); // or it comes back with old text when the bill is received again
     setEditSupplierId(bill.supplierId);
     setEditBillDate(bill.billDate ? bill.billDate.slice(0, 10) : "");
     setEditDueDate(bill.dueDate ? bill.dueDate.slice(0, 10) : "");
@@ -1609,7 +1606,7 @@ export default function VendorBillDetailPage() {
                   />
                 </div>
               </div>
-            ) : isPosted && detailsOpen ? (
+            ) : detailsOpen ? (
               <BillDetailsForm bill={bill} onClose={() => setDetailsOpen(false)} />
             ) : (
               <div className="mb-6 grid grid-cols-1 gap-6 sm:grid-cols-2">
@@ -1890,7 +1887,7 @@ export default function VendorBillDetailPage() {
             )}
 
             {/* Notes */}
-            {!isEditing && !(isPosted && detailsOpen) && bill.notes && (
+            {!isEditing && !detailsOpen && bill.notes && (
               <div className="mt-4 border-t border-surface-border pt-4">
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-navy/70">
                   Notes
