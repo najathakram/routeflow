@@ -6,6 +6,7 @@ import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { EmailKind } from "../email/email-kinds";
+import type { PrismaService } from "../prisma/prisma.service";
 import { resolvePendingMirror } from "./pending-mirror";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
 import { invoiceItemCode } from "./invoice-item-code";
@@ -638,12 +639,11 @@ export async function recheckEmailedFingerprint(
 /** In-process guard for a double-tap: a second send for the SAME invoice while one is in flight. */
 const inFlight = new Set<string>();
 
-export function throttled(): HttpException {
+export function throttled(what = "invoice"): HttpException {
   return new HttpException(
     {
       code: API_ERROR_CODES.EMAIL_SEND_THROTTLED,
-      message:
-        "This invoice was just emailed several times. Wait a few minutes before emailing it again.",
+      message: `This ${what} was just emailed several times. Wait a few minutes before emailing it again.`,
     },
     HttpStatus.TOO_MANY_REQUESTS,
   );
@@ -680,6 +680,18 @@ export async function acquireSendSlot(
   return () => {
     inFlight.delete(invoiceId);
   };
+}
+
+/** The same cap for a document whose emails are counted by their delivery rows (estimate, credit memo). */
+export async function assertUnderSendCap(
+  prisma: Pick<PrismaService, "emailDelivery">,
+  of: { tenantId: string; kind: EmailKind; entityType: string; entityId: string },
+  what: string,
+  now: Date,
+): Promise<void> {
+  const createdAt = { gte: new Date(now.getTime() - SEND_THROTTLE_WINDOW_MS) };
+  const recent = await prisma.emailDelivery.count({ where: { ...of, createdAt } });
+  if (recent >= SEND_THROTTLE_MAX) throw throttled(what);
 }
 
 // ── the pre-delivery lock (ONE predicate for the guard and the read) ─────────────────────────────

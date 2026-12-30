@@ -35,6 +35,7 @@ import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { DocumentLetterhead } from "@/components/DocumentLetterhead";
 import { EditCreditNoteModal } from "./_components/EditCreditNoteModal";
 import { VoidCreditNoteDialog } from "./_components/VoidCreditNoteDialog";
+import { CreditMemoPaperActions } from "./_components/CreditMemoPaperActions";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
 import { CreditUseLines } from "@/components/credits/CreditUseLines";
 import { RefundLines } from "@/components/refunds/RefundLines";
@@ -317,6 +318,7 @@ export default function CreditNoteDetailPage() {
             ) : (
               <span className="text-sm text-navy/70">{UNDO_ACCESS_COPY[undoAccess]}</span>
             ))}
+          <CreditMemoPaperActions memo={cn} />
           {status !== "VOID" && !backingReturn && previewSettled && (
             <Button
               size="sm"
