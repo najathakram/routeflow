@@ -39,6 +39,8 @@ const PURE_CALLERS: Record<string, string> = {
   "orders/delivered-line-correction.ts":
     "hands the order's id to unbilledDiscount, which reads the ORDER's own createdAt",
   "orders/order-find-one.ts": "reads the ORDER's own createdAt",
+  "orders/order-inline-return.ts":
+    "reads the ORDER's lines for their prices; loads no invoice (W-3747)",
   "orders/order-merge-fold.ts": "reads the winning ORDER's own createdAt",
   "orders/order-totals.ts": "reads the ORDER's own createdAt",
   "orders/unit-line-edit.ts": "reads the ORDER's own createdAt",

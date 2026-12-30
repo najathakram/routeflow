@@ -94,6 +94,7 @@ import {
 import { assertWalkInCoveredBySale, resolveSourceSale } from "./inline-returns-source-sale";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { readInvoiceLed } from "../orders/delivered-line-facts";
+import { packBaseline } from "../orders/staff-override";
 import { loadOperatorTiers } from "../orders/unit-line-edit";
 import { atEditedPrices, atLeast, typedPricesOf, type EditedPrices } from "./edited-price-quote";
 
@@ -1406,8 +1407,11 @@ export class InlineReturnsQuoteService {
         return new Map(
           products.map((p) => [
             p.id,
-            t.operatorPc.layer(p)?.price ??
-              Number(getTierPrice(p, t.operatorCpMap.get(p.id) ?? t.operatorDefaultTier)),
+            packBaseline(
+              p,
+              t.operatorCpMap.get(p.id) ?? t.operatorDefaultTier,
+              t.operatorPc.layer(p),
+            ).baselinePrice,
           ]),
         );
       },
