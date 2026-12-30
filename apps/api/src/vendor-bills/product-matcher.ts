@@ -19,10 +19,16 @@ export interface CatalogProduct {
   unitSku?: string | null;
   variantName?: string | null;
   nameIsWhole: boolean;
-  /** Archived products are matched too; false keeps one from making an active one unsure. */
-  isActive?: boolean;
   parentProductId?: string | null;
   parent?: { name: string } | null;
+}
+
+/** A row a bill line can be matched with. Both fields are required, so a read that forgets one fails the type check. */
+export interface MatchProduct extends CatalogProduct {
+  /** A FAMILY row is a heading: never a match, never offered. */
+  kind: string;
+  /** Archived products are matched too, but never make an active one unsure. */
+  isActive: boolean;
 }
 
 export interface MatchCandidate {
@@ -85,7 +91,7 @@ function weightOf(t: string, weights: Map<string, number>): number {
 export function matchLine(
   raw: string,
   scannedSku: string | null | undefined,
-  products: CatalogProduct[],
+  products: MatchProduct[],
   weights: Map<string, number>,
 ): LineMatch {
   const rawTrim = (raw ?? "").trim();
@@ -99,13 +105,15 @@ export function matchLine(
     return { matchedProductId: null, matchedProductName: null, confidence: "none" };
   }
 
-  // 1. Exact name — bare OR composed. Two active products with it ("Mint" in two families) are no
-  //    sure match (W-3743); an archived one beside an active one changes nothing.
-  const named = products.filter((p) =>
-    [p.name, composedProductName(p)].some((n) => n.toLowerCase() === rawLower),
-  );
-  const active = named.filter((p) => p.isActive !== false);
-  const sure = active.length > 1 ? undefined : (active[0] ?? named[0]);
+  // 1. Exact name — bare OR composed. A full name wins over a bare flavor. Two active equals ("Mint" in
+  //    two families) are no sure match (W-3743); an archived one beside an active one changes nothing.
+  const sellable = products.filter((p) => p.kind !== "FAMILY");
+  const isWholeName = (p: MatchProduct) => composedProductName(p).toLowerCase() === rawLower;
+  const named = sellable.filter((p) => p.name.toLowerCase() === rawLower || isWholeName(p));
+  const active = named.filter((p) => p.isActive);
+  const whole = active.filter(isWholeName);
+  const equals = whole.length ? whole : active;
+  const sure = equals.length > 1 ? undefined : (equals[0] ?? named[0]);
   if (sure) {
     return {
       matchedProductId: sure.id,
@@ -116,7 +124,7 @@ export function matchLine(
 
   // 2. Exact SKU / barcode — against the raw text (legacy behaviour) AND the
   //    scanned per-line item code.
-  for (const p of products) {
+  for (const p of sellable) {
     const pSku = p.sku?.toLowerCase() ?? null;
     const pUnit = p.unitSku?.toLowerCase() ?? null;
     if (
@@ -132,12 +140,12 @@ export function matchLine(
     }
   }
 
-  if (active.length > 1) {
+  if (equals.length > 1) {
     return {
       matchedProductId: null,
       matchedProductName: null,
       confidence: "low",
-      candidates: active
+      candidates: equals
         .map((p) => ({
           productId: p.id,
           name: composedProductName(p),
@@ -157,7 +165,7 @@ export function matchLine(
   const rawSet = new Set(rawToks);
   const rawWeight = [...rawSet].reduce((s, t) => s + weightOf(t, weights), 0);
   const scored: Array<{
-    p: CatalogProduct;
+    p: MatchProduct;
     composed: string;
     score: number;
     hits: number;
@@ -193,7 +201,7 @@ export function matchLine(
       a.composed.localeCompare(b.composed),
   );
   const candidates: MatchCandidate[] = scored
-    .filter((s) => s.score >= 0.25)
+    .filter((s) => s.score >= 0.25 && s.p.kind !== "FAMILY")
     .slice(0, 5)
     .map((s) => ({
       productId: s.p.id,
@@ -202,7 +210,8 @@ export function matchLine(
       score: Math.round(s.score * 100) / 100,
     }));
   const best = scored[0];
-  if (best && best.score >= 0.6) {
+  // A line closest to a heading names no flavor: its flavors are offered, none is picked.
+  if (best && best.score >= 0.6 && best.p.kind !== "FAMILY") {
     return {
       matchedProductId: best.p.id,
       matchedProductName: best.composed,

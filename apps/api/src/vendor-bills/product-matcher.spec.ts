@@ -2,10 +2,10 @@ import {
   buildTokenWeights,
   composedProductName,
   matchLine,
-  type CatalogProduct,
+  type MatchProduct,
 } from "./product-matcher";
 
-const product = (overrides: Partial<CatalogProduct> = {}): CatalogProduct => ({
+const product = (overrides: Partial<MatchProduct> = {}): MatchProduct => ({
   id: "p-1",
   name: "Widget",
   sku: null,
@@ -14,6 +14,8 @@ const product = (overrides: Partial<CatalogProduct> = {}): CatalogProduct => ({
   parentProductId: null,
   parent: null,
   nameIsWhole: false,
+  kind: "STANDARD",
+  isActive: true,
   ...overrides,
 });
 
@@ -70,7 +72,7 @@ describe("matchLine: one flavor name in two families (W-3743)", () => {
       parent: { name: family },
     });
   const two = [flavor("b", "Acme Pod", "POD-1"), flavor("a", "Acme Bar")];
-  const match = (raw: string, sku: string | null, products: CatalogProduct[]) =>
+  const match = (raw: string, sku: string | null, products: MatchProduct[]) =>
     matchLine(raw, sku, products, buildTokenWeights(products));
 
   it("offers both and picks neither", () => {
@@ -107,6 +109,47 @@ describe("matchLine: one flavor name in two families (W-3743)", () => {
     ["the item code", "Mint", "POD-1", two, "b"],
   ])("stays sure with %s", (_label, raw, sku, products, id) => {
     expect(match(raw, sku, products)).toMatchObject({ matchedProductId: id, confidence: "high" });
+  });
+
+  const heading = (name: string) => product({ id: "heading", name, kind: "FAMILY", sku: "HEAD-1" });
+  const inFamily = (name: string, family: string) => ({ ...flavor("own", family), name });
+  const bothOrders = (list: MatchProduct[]) => [list, [...list].reverse()];
+
+  it.each([
+    [
+      "a heading and a flavor",
+      "Cool Mint",
+      heading("Cool Mint"),
+      inFamily("Cool Mint", "Acme Bar"),
+    ],
+    [
+      "a heading and its flavor",
+      "Acme Cola",
+      heading("Acme Cola"),
+      inFamily("Acme Cola", "Acme Cola"),
+    ],
+    [
+      "a plain product and a flavor",
+      "Cola",
+      inFamily("Cola", "Acme Gum"),
+      product({ id: "own", name: "Cola" }),
+    ],
+  ])("%s of one name: the right one is sure, in both read orders", (_label, raw, other, own) => {
+    for (const products of bothOrders([{ ...other, id: "other" }, own]))
+      expect(match(raw, null, products)).toMatchObject({
+        matchedProductId: "own",
+        confidence: "high",
+      });
+  });
+
+  it("a line that names only the family offers its flavors, never the heading, and picks none", () => {
+    const list = [heading("Acme Cola Gum"), inFamily("Red", "Acme Cola Gum")];
+    for (const products of bothOrders(list)) {
+      const byName = match("Acme Cola Gum", null, products);
+      expect(byName).toMatchObject({ matchedProductId: null, confidence: "low" });
+      expect(byName.candidates?.map((c) => c.productId)).toEqual(["own"]);
+      expect(match("Unknown", "HEAD-1", products).matchedProductId).toBeNull();
+    }
   });
 });
 

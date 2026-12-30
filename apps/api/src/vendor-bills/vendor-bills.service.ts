@@ -3026,6 +3026,7 @@ export class VendorBillsService {
           sku: true,
           barcode: true,
           unitSku: true,
+          kind: true,
           isActive: true,
           variantName: true,
           nameIsWhole: true,

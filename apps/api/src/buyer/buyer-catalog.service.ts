@@ -477,7 +477,8 @@ export class BuyerCatalogService {
       ...this.deriveStock(product, backorder),
       variants: activeVariants.map((v: any) => ({
         id: v.id,
-        name: v.variantName?.trim() || v.name,
+        // W-3743: a complete name in full, so two flavors with the same short text differ
+        name: v.nameIsWhole ? productDisplayName(v, product.name) : v.variantName?.trim() || v.name,
         sku: v.sku,
         buyerPrice: buyerShownPrice(pc.layer(v), v, cpMap.get(v.id) ?? defaultTier, priceHist),
         unit: v.unit,

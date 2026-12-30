@@ -2520,6 +2520,8 @@ export function CreateOrderModal({
       // A just-created variant's `name` is the bare flavor — compose
       // "Parent - Flavor" so the line label matches picked products.
       name: displayProductName(product),
+      variantName: product.variantName,
+      nameIsWhole: product.nameIsWhole,
       parentProductId: product.parentProductId,
       parent: product.parent,
       sku: product.sku,
