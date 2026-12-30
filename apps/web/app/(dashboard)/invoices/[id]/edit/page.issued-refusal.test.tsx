@@ -108,7 +108,7 @@ describe("W-1757: a refused issued save keeps the review and says why", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
     expect(screen.getByTestId("issued-edit-review")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The invoice date can't change on a sent invoice.",
+      "The invoice date can't change on an issued invoice.",
     );
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
     expect(screen.getByRole("button", { name: /back to editing/i })).toBeInTheDocument();

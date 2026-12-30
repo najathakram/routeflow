@@ -57,6 +57,34 @@ describe("linePriceTag", () => {
     });
   });
 
+  it.each([
+    ["SPECIAL", "Special"],
+    ["MANUAL", "Adjusted"],
+  ])(
+    "%s at its original price keeps its pill, and the table strikes nothing either",
+    (priceType, label) => {
+      const price = { priceType, originalPrice: "20.00", unitPrice: "20.00" };
+      expect(linePriceTag(price)).toMatchObject({ label, strikeOriginal: false });
+      const item = {
+        id: "li-1",
+        productId: "p-1",
+        qty: 1,
+        status: "PENDING",
+        subtotal: 20,
+        ...price,
+      };
+      const { container } = render(
+        <OrderLineItemsTable
+          lineItems={[item as unknown as OrderItem]}
+          orderStatus="CONFIRMED"
+          total={20}
+        />,
+      );
+      expect(container.querySelector(".strike")).toBeNull();
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    },
+  );
+
   it("STANDARD, a missing original, and a missing type show no tag", () => {
     expect(linePriceTag({ priceType: "STANDARD", originalPrice: 80, unitPrice: 65 })).toBeNull();
     expect(

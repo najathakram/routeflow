@@ -14,8 +14,8 @@ export interface InvoiceOutOfStep {
 }
 
 /**
- * W-1763: the edit restated an invoice that had already gone out (SENT, PARTIAL, PAID...), so the customer still holds the
- * earlier figures. Stored totals before and after; nothing is sent from the edit, staff choose to resend.
+ * W-1763: the edit restated an issued invoice (SENT, PARTIAL, PAID...). Stored totals before and after; nothing is sent
+ * from the edit, staff choose to resend.
  */
 export interface InvoiceRestated {
   invoiceId: string;
@@ -32,6 +32,8 @@ export interface InvoiceRestated {
   creditUsed?: number;
   /** W-2591: this much of a credit memo picked on the order paid what was still due on this invoice; absent when none. */
   memoUsed?: number;
+  /** W-3650: true only when an email with it went out (`wasEmailed`), so the customer has the earlier one. Staff edits only. */
+  emailed?: boolean;
 }
 
 /** W-1900: why a cut that would leave an invoice paid past its new total is still refused (the first that applies). */

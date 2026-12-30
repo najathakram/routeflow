@@ -117,7 +117,13 @@ const NUMBER_AND_UNIT = new RegExp(`(\\d)[\\s-]*(${UNITS})(?:e?s)?(?![\\p{L}\\p{
 const NUMBER_AND_WORD = /(?<![\p{L}\p{N}])\d[\d.,/]*(?:[\s(]+|-)(\p{L}+)/gu;
 /** Sizes, models and kinds of goods: each makes a line of its own. */
 const KEEPS_APART =
-  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|batteries|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
+  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|batteries|device|refill|cartridge|charger|jar|bag|bottle|tub|coil|tank|tip|tray|display|sample|tablet|prime|slim|lite|i{2,3}|iv|vi{1,3}|ix)s?$/u;
+/** A size or strength only beside the right word, else a flavor: "King Size", but "Mango King" and "Double Apple". */
+const SIZE_NOUN = /^(?:strength|size|wide)$/;
+/** Another product when no other word stands there: "Bowl", but "Fruit Bowl" and "Double Apple". */
+const ALONE = /^(?:king|light|single|double|triple|bowl|electric|infused|shot)s?$/;
+const MAYBE_SIZE = /^(?:king|light|regular)s?$/;
+const SHADE = /^(?:red|blue|gold|silver|green|black|white|menthol)$/;
 /** Words that turn the meaning of the next word, or of the last one: "Zero Nicotine", "Nicotine-Free". */
 const TURNS = /^(?:zero|non?|none|not|without|low|less|free|0(?:\.0+)?(?:%|mg)?)$/;
 const PACK_COUNT = /^\d+(?:ct|cnt|count|pk|pack|pc|piece|case|box)$/;
@@ -170,7 +176,14 @@ function splitName(raw: string) {
     TURNS.test(w) &&
     ((w !== "free" && isKept(all[i + 1])) || (/free|less/.test(w) && isKept(all[i - 1])));
   // the words first, right behind the beginning: "Nimbus 5000 0 Nicotine Mint 5ct" is cut after the 0
-  const isWord = (w: string, i: number) => isTurn(w, i) || isKept(w);
+  const isAlone = all.filter((w) => !hasNumber(w) && !UNIT.test(w)).length === 1;
+  const isSize = (w: string, i: number) =>
+    (isAlone && ALONE.test(w)) ||
+    [w, all[i + 1] ?? ""].some((x) => SIZE_NOUN.test(x)) ||
+    (MAYBE_SIZE.test(w) &&
+      ((!w.startsWith("light") && SHADE.test(all[i + 1] ?? "")) || // "Light Blue" is a flavor
+        [all[i - 1], all[i + 1]].some((x = "") => isKept(x) || MAYBE_SIZE.test(x))));
+  const isWord = (w: string, i: number) => isTurn(w, i) || isKept(w) || isSize(w, i);
   const more = [...all.filter(isWord), ...all.filter((w, i) => hasNumber(w) && !isWord(w, i))];
   return { key: textOf([start, ...more].join(" ")), name, start, more, flavor };
 }
@@ -183,6 +196,51 @@ function mostUsed<T>(values: T[]): T {
   const counts = new Map<T, number>();
   for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1])[0][0];
+}
+
+type Member<P> = NonNullable<ReturnType<typeof splitName>> & { p: P; line: string };
+
+/** The products of no linked family, by what their names say without the flavor. */
+function groupByStart<P extends FamilyProduct>(products: Iterable<P>): Map<string, Member<P>[]> {
+  const all = [...products];
+  const parents = new Set(all.map((p) => p.parentProductId));
+  const groups = new Map<string, Member<P>[]>();
+  for (const p of all) {
+    const split = p.parentProductId || parents.has(p.id) ? null : splitName(p.name);
+    if (!split) continue;
+    const line = [split.start, ...split.more.map((w) => w.toUpperCase())].join(" ");
+    const group = groups.get(split.key) ?? [];
+    groups.set(split.key, group);
+    group.push({ ...split, p, line });
+  }
+  return groups;
+}
+
+/** The group's name as most of them write it, and one's text: its flavor, or its whole name when it begins another way. */
+function titleOf<P>(base: Member<P>[]) {
+  const name = mostUsed(base.map((m) => m.line));
+  const start = same(base.find((m) => m.line === name)!.start);
+  return { name, flavorOf: (m: Member<P>) => (same(m.start) === start && m.flavor) || m.name };
+}
+
+/** "Acme 32PK": what follows is the product itself, no flavor. */
+const isBrandOnly = (title: string): boolean =>
+  wordsOf(title.replace(LAST_PACK, "")).filter((w) => !PACK_COUNT.test(w)).length < 2;
+
+/**
+ * W-3657: the flavors of one product that no parent links, by product id: names that differ only in their flavor.
+ * For a question a person answers ("Make the other 5 $12.00"), never for a sum.
+ */
+export function flavorGroups(
+  products: ReadonlyArray<FamilyProduct>,
+): Map<string, { key: string; name: string; flavor: string }> {
+  const out = new Map<string, { key: string; name: string; flavor: string }>();
+  for (const [key, all] of groupByStart(new Map(products.map((p) => [p.id, p])).values())) {
+    if (all.length < 2 || !hasNumber(key) || isBrandOnly(key)) continue;
+    const { name, flavorOf } = titleOf(all);
+    for (const m of all) out.set(m.p.id, { key: `name:${key}`, name, flavor: flavorOf(m) });
+  }
+  return out;
 }
 
 /** What to check before a line is ticked; `odd`: the flavors that differ from most of the line. */
@@ -200,36 +258,22 @@ export function findProductLines<
   P extends FamilyProduct & { pricePerUnit?: unknown; unitsPerBox?: unknown },
 >(catalog: ReadonlyArray<P>, picked: ReadonlyArray<ProductLine>) {
   const lineOf = lineByProduct(picked);
-  const parents = new Set(catalog.map((p) => p.parentProductId));
-  type Member = NonNullable<ReturnType<typeof splitName>> & { p: P; line: string };
-  const groups = new Map<string, Member[]>();
-  for (const p of catalog) {
-    const split = p.parentProductId || parents.has(p.id) ? null : splitName(p.name);
-    if (!split) continue;
-    const line = [split.start, ...split.more.map((w) => w.toUpperCase())].join(" ");
-    const group = groups.get(split.key) ?? [];
-    groups.set(split.key, group);
-    group.push({ ...split, p, line });
-  }
-  const isNew = ({ p }: Member) => !lineOf.has(same(p.name));
-  return [...groups.values()]
+  const isNew = ({ p }: Member<P>) => !lineOf.has(same(p.name));
+  return [...groupByStart(catalog).values()]
     .flatMap((all) => {
       if (all.length < 2 || !all.some(isNew)) return [];
       const known = all.map(({ p }) => lineOf.get(same(p.name))).find((n) => n !== undefined);
       // a saved line is measured by what a person confirmed: many new products can't become the usual
       const base = known ? all.filter((m) => !isNew(m)) : all;
-      const name = mostUsed(base.map((m) => m.line));
-      const start = same(base.find((m) => m.line === name)!.start);
-      const fresh = all
-        .filter(isNew)
-        .map((m) => ({ ...m, text: (same(m.start) === start && m.flavor) || m.name }));
+      const { name, flavorOf } = titleOf(base);
+      const fresh = all.filter(isNew).map((m) => ({ ...m, text: flavorOf(m) }));
       const oddBy = (of: (p: P) => unknown) => {
         const usual = mostUsed(base.map(({ p }) => of(p)));
         return fresh.filter(({ p }) => of(p) !== usual).map((f) => f.text);
       };
       const words = oddBy((p) => wordsAfterNumbers(p.name));
       // a word of a flavor in the title may mean the opposite there ("Reduced Nicotine", "Jar Excluded")
-      const saysWord = ({ more }: Member) =>
+      const saysWord = ({ more }: Member<P>) =>
         /\p{L}/u.test(more.join("|").replace(NUMBER_AND_UNIT, "$1")); // more than a measure ("5ct")
       // a word every product has and the title doesn't, "Not Included": then all of them are odd
       const shown = new Set(wordsOf(name));
@@ -246,11 +290,7 @@ export function findProductLines<
       if (isMost(words)) doubts.push({ why: "words", odd: [] });
       if (claimed.length) doubts.push({ why: "turn", odd: isMost(claimed) ? [] : claimed });
       if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
-      else if (
-        !known &&
-        wordsOf(name.replace(LAST_PACK, "")).filter((w) => !PACK_COUNT.test(w)).length < 2
-      )
-        doubts.push({ why: "brand", odd: [] }); // "Acme 32PK": what follows is the product itself
+      else if (!known && isBrandOnly(name)) doubts.push({ why: "brand", odd: [] });
       if (!known && all.length < 3) doubts.push({ why: "two", odd: [] });
       const products = fresh
         .map(({ p, text }) => ({ name: p.name, text }))

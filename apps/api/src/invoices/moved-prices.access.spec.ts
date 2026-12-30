@@ -1,0 +1,150 @@
+import { execFileSync } from "child_process";
+import { readFileSync } from "fs";
+import { join } from "path";
+import { ServiceUnavailableException } from "@nestjs/common";
+import { readAuditHistory } from "../audit/audit-history-query";
+import { pickCustomerInvoiceFields } from "../common/staff-only-fields";
+import { InvoicesService } from "./invoices.service";
+import { movedLines, movedPricesOf } from "./moved-prices";
+
+/** W-3621 T9: the prices a move wrote down are for staff on the invoice itself, and they never stop it from opening. */
+const line = {
+  id: "l1",
+  orderItemId: null,
+  productId: "p1",
+  unitLabel: null,
+  unitsPerBox: null,
+  qty: 5,
+  unitPrice: 20,
+  subtotal: 100,
+  priceType: "STANDARD",
+  overrideReason: "deal for a",
+};
+const meta = {
+  v: 1,
+  via: "USER",
+  before: { customerId: "a" },
+  after: { customerId: "b" },
+  reason: null,
+  refs: [],
+  extra: { lines: movedLines([line]), paidBy: "NEW_CUSTOMER" },
+};
+const inv = {
+  id: "i1",
+  tenantId: "t1",
+  customerId: "b",
+  status: "SENT",
+  total: 100,
+  items: [line],
+};
+
+function prismaWith(findMany: jest.Mock) {
+  const db = {
+    auditLog: {
+      findMany,
+      groupBy: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
+    invoice: {
+      findUnique: jest.fn().mockResolvedValue({ ...inv, dueDate: null, payments: [] }),
+    },
+    customer: { findFirst: jest.fn().mockResolvedValue({ id: "b" }) },
+    creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+    creditNoteItem: { findMany: jest.fn().mockResolvedValue([]) },
+    returnItem: { findMany: jest.fn().mockResolvedValue([]) },
+    buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([]) },
+    product: { findMany: jest.fn().mockRejectedValue(new ServiceUnavailableException()) },
+  };
+  return { getTenantId: () => null, forTenant: () => db } as never;
+}
+const moves = () => jest.fn().mockResolvedValue([{ meta }]);
+
+describe("W-3621 T9: who gets the moved prices", () => {
+  it("prices that can't be read (503) leave the price before, and the invoice opens", async () => {
+    expect(await movedPricesOf(prismaWith(moves()), undefined, inv)).toEqual([
+      { id: "l1", was: 20, reason: "deal for a" },
+    ]);
+  });
+
+  it.each([
+    ["the buyer app (it reads without a user)", undefined],
+    ["a customer's own sign-in", { sub: "u1", role: "CUSTOMER", tenantId: "t1" }],
+  ])("%s gets nothing, and nothing is read for it", async (_name, user) => {
+    const read = moves();
+    const service = new (InvoicesService as unknown as new (...a: unknown[]) => InvoicesService)(
+      ...Array(14).fill(undefined),
+    );
+    Object.assign(service, {
+      prisma: prismaWith(read),
+      systemConfig: {
+        get: jest.fn().mockResolvedValue(null),
+        getAll: jest.fn().mockResolvedValue({}),
+      },
+    });
+    const out = await service.findOne("i1", user as never);
+    expect((out as { movedPrices?: unknown }).movedPrices).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+    expect(
+      pickCustomerInvoiceFields({ ...out, movedPrices: [{ id: "l1", was: 20 }] }),
+    ).not.toHaveProperty("movedPrices");
+  });
+
+  it("History shows the move without its lines", async () => {
+    const row = {
+      id: "e1",
+      createdAt: new Date("2026-12-05T10:00:00.000Z"),
+      userId: null,
+      impersonatedBy: null,
+      action: "invoice.customer-changed",
+      entityType: "invoice",
+      entityId: "i1",
+      meta,
+    };
+    const db = {
+      auditLog: { findMany: jest.fn().mockResolvedValue([row]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      emailDelivery: { findMany: jest.fn().mockResolvedValue([]) },
+      user: { findMany: jest.fn().mockResolvedValue([]) },
+      customer: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const page = await readAuditHistory(
+      db as never,
+      {
+        tenantId: "t1",
+        tenantContext: null,
+        costVisible: true,
+        entity: { type: "invoice", id: "i1" },
+      } as never,
+    );
+    expect(page.entries).toHaveLength(1);
+    expect(JSON.stringify(page)).not.toMatch(/unitPrice|deal for a/);
+  });
+
+  it("only the invoice read asks for them (no list, PDF or email), and every writer of a move sends `lines`", () => {
+    const src = join(__dirname, "..");
+    const files = (pattern: string) =>
+      execFileSync(
+        "git",
+        ["grep", "-lE", pattern, "--", "*.ts", ":!*.spec.ts", ":!**/testing/**"],
+        {
+          cwd: src,
+          encoding: "utf8",
+        },
+      )
+        .trim()
+        .split("\n");
+    expect(files("movedPricesOf")).toEqual([
+      "invoices/invoice-find-one.ts",
+      "invoices/moved-prices.ts",
+    ]);
+    const writes = files('"invoice\\.customer-changed"').flatMap((f) =>
+      readFileSync(join(src, f), "utf8")
+        .split("writeAuditEvent(")
+        .slice(1)
+        .filter((call) => /^[^]{0,120}action: "invoice\.customer-changed"/.test(call)),
+    );
+    expect(writes).toHaveLength(1);
+    for (const call of writes) expect(call.slice(0, 900)).toContain("lines: movedLines(");
+  });
+});

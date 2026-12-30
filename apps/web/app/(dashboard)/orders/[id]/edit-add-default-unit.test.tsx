@@ -6,7 +6,11 @@
  */
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
-import { EditableLineItems, type EditItemState } from "./_components/order-line-edit";
+import {
+  buildItemUpdates,
+  EditableLineItems,
+  type EditItemState,
+} from "./_components/order-line-edit";
 
 const CASE_LEVEL = {
   id: "u1",
@@ -46,8 +50,14 @@ jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [PRODUCT] } }),
 }));
 
+let mockPriceEditAllowed = true;
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  usePriceEditAllowed: () => mockPriceEditAllowed,
+}));
+
 let lastItems: EditItemState[] = [];
-function Harness() {
+function Harness({ history }: { history?: Record<string, any> }) {
   const [items, setItems] = React.useState<EditItemState[]>([]);
   lastItems = items;
   return (
@@ -61,6 +71,7 @@ function Harness() {
       isSpecialTierFor={() => false}
       tierForProductId={() => 1}
       pricingReady
+      priceHistory={history}
     />
   );
 }
@@ -69,6 +80,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = jest.fn();
   lastItems = [];
   mockUnits = [CASE_LEVEL];
+  mockPriceEditAllowed = true;
 });
 
 describe("order edit: a newly added product starts on its default unit (B1215 item 6)", () => {
@@ -93,5 +105,23 @@ describe("order edit: a newly added product starts on its default unit (B1215 it
     fireEvent.mouseDown(await screen.findByRole("button", { name: /Sample Cola/ }));
     await waitFor(() => expect(lastItems).toHaveLength(1));
     expect(lastItems[0].unitLabel).toBeUndefined();
+  });
+});
+
+// W-3621: a sent price is refused (403) without the price right; with none sent this page's add books the tier price.
+describe("order edit: no price right, an added line sends no remembered price", () => {
+  it.each([
+    ["typed down to 20", { lastPrice: 20, stickyPrice: null }],
+    ["typed up to 35", { lastPrice: 35, stickyPrice: 35 }],
+  ])("%s", async (_, row) => {
+    mockPriceEditAllowed = false;
+    mockUnits = [];
+    renderWithProviders(<Harness history={{ "p-cola": row }} />);
+    fireEvent.change(screen.getByPlaceholderText(/scan barcode or type name/i), {
+      target: { value: "cola" },
+    });
+    fireEvent.mouseDown(await screen.findByRole("button", { name: /Sample Cola/ }));
+    await waitFor(() => expect(lastItems).toHaveLength(1));
+    expect(buildItemUpdates(lastItems, [], false)[0]).not.toHaveProperty("unitPrice");
   });
 });
