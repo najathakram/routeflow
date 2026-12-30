@@ -154,6 +154,7 @@ export interface DeliveredLineEditInput {
   dto: {
     items?: readonly DeliveredLockEntry[];
     replaceAll?: boolean;
+    shippingFee?: number | null;
     inlineReturn?: unknown;
   };
   user: (DeliveredModeInput["user"] & { sub?: string; impersonatedBy?: string }) | undefined;
@@ -430,6 +431,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restatedInTx: restated || !!restatedByEdit,
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
+      feeSent: i.dto.shippingFee != null,
       fullyBilledBefore,
       heldCounts,
       keptInvoiceId,
@@ -734,8 +736,18 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             })
           : undefined;
       heldCounts = rebuilds ? placed?.held : undefined;
+      const refused = lockedStatus === "REFUSED" && !i.sale; // what the invoice page types is billed at once
+      if (refused && recreated) {
+        const was = await heldCountsAfter(tx, i.order.id, held, { recreated: list, all: true });
+        await carryBilledCounts(tx, i.order.id, was!.billed); // W-2900: the rebuild reads them off the lines, switch on or off
+      }
+      // W-2900: a save of a refused order leaves each line billed as it is, so a line it just wrote waits for its delivery
+      if (rebuilds && refused) {
+        const now: any[] = await tx.orderItem.findMany({ where: { orderId: i.order.id } });
+        heldCounts = new Map(now.map((l) => [l.id, placed?.billed.get(l.id) ?? +l.invoicedQty]));
+      }
       laterHeld = rebuilds ? undefined : placed?.held;
-      recreatedCounts = recreated ? placed?.billed : undefined;
+      recreatedCounts = recreated && !refused ? placed?.billed : undefined;
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
       const corrected = await applyLineCorrections(tx, i, modes, held);

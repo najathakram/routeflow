@@ -554,16 +554,17 @@ describeDb("B1530: an invoice back-sync settles the order's stock, real Postgres
   it("REG-B1530 R-612: a non-route DELIVERED order, delivered 6 of 10, draft cut to 8: no stock row", async () => {
     const s = await seedDeliveredWithDraft("l", { deliveredQty: 6 });
     await edit(s, [{ id: s.item.id, productId: s.pA.id, description: "A", qty: 8, unitPrice: 5 }]);
-    expect(Number((await prisma.orderItem.findUnique({ where: { id: s.line.id } }))!.qty)).toBe(8);
+    expect(Number((await prisma.orderItem.findUnique({ where: { id: s.line.id } }))!.qty)).toBe(10); // W-2900
     // Wrong value before the pick: a SALE EDIT of +2 (on-hand 92).
     expect(await stockOf(s.order.id, s.pA.id)).toEqual({ sum: -10, onHand: 90 });
   });
 
-  it("pin (PARTIALLY_DELIVERED, pc-6): an active order with 6 of 10 delivered, cut 10 to 8, credits the 2 still in the house", async () => {
+  it("W-2900 (PARTIALLY_DELIVERED): an active order with 6 of 10 delivered, its bill cut 10 to 8, still owes all 10: no stock row", async () => {
     const s = await seedDeliveredWithDraft("g", { status: "PARTIALLY_DELIVERED", deliveredQty: 6 });
     await edit(s, [{ id: s.item.id, productId: s.pA.id, description: "A", qty: 8, unitPrice: 5 }]);
-    expect(Number((await prisma.orderItem.findUnique({ where: { id: s.line.id } }))!.qty)).toBe(8);
-    expect(await stockOf(s.order.id, s.pA.id)).toEqual({ sum: -8, onHand: 92 });
+    expect(Number((await prisma.orderItem.findUnique({ where: { id: s.line.id } }))!.qty)).toBe(10);
+    // Before: the line cut to 8 and 2 pieces credited (sum -8, on-hand 92).
+    expect(await stockOf(s.order.id, s.pA.id)).toEqual({ sum: -10, onHand: 90 });
   });
 
   // R-611 rescoped by the pick: before hand-over (PENDING, nothing delivered) a back-sync still credits. The draft of
@@ -585,14 +586,11 @@ describeDb("B1530: an invoice back-sync settles the order's stock, real Postgres
     expect(await stockOf(s.order.id, s.pB.id)).toEqual({ sum: 0, onHand: 50 });
   });
 
-  // Characterisation, NOT a fix (the pick's point 4): the back-sync still rewrites the line to what was billed, and the
-  // return cap counts the line's qty (`soldQtyForProduct`). A short line rewritten 10 -> 6 still takes a return of the 4
-  // (4 <= 6), so that ordering ends right. A refused line rewritten 10 -> 0 takes no return at all: on-hand stays 10 LOW
-  // (never high, never double) until staff correct it. Its own bug row; not fixed here.
-  it("characterisation: a route order closed at 6 of 10, draft saved first, then a return of 4 is still taken (RETURN +4)", async () => {
+  // W-2900: the line keeps its ordered count through the draft save, so the return of what was left behind still fits it.
+  it("a route order closed at 6 of 10, draft saved first, then a return of 4 is still taken (RETURN +4)", async () => {
     const s = await seedDeliveredWithDraft("o", { route: true, deliveredQty: 6, billQty: 6 });
     await edit(s, [{ id: s.item.id, productId: s.pA.id, description: "A", qty: 6, unitPrice: 5 }]);
-    expect(Number((await prisma.orderItem.findUnique({ where: { id: s.line.id } }))!.qty)).toBe(6);
+    expect(Number((await prisma.orderItem.findUnique({ where: { id: s.line.id } }))!.qty)).toBe(10);
     await receivedReturn(s, 4);
     expect(await stockOf(s.order.id, s.pA.id)).toEqual({ sum: -10, onHand: 94 });
   });
@@ -606,9 +604,11 @@ describeDb("B1530: an invoice back-sync settles the order's stock, real Postgres
     });
     await edit(s, [{ id: s.item.id, productId: s.pA.id, description: "A", qty: 0, unitPrice: 5 }]);
     const line = await prisma.orderItem.findUnique({ where: { id: s.line.id } });
-    expect({ qty: Number(line!.qty), status: line!.status }).toEqual({ qty: 0, status: "PENDING" });
-    // B1531: the cap holds the order's shelf gap (10 booked out, 0 on the lowered line), so the goods come back.
-    // Before the fix: 400 "Return qty exceeds what is left on this line: 0." and on-hand stayed at 90.
+    expect({ qty: Number(line!.qty), status: line!.status }).toEqual({
+      qty: 10,
+      status: "PENDING",
+    });
+    // W-2900: the refused line stays, so the goods come back against it. Before B1531, on a line lowered to 0: 400 "Return qty exceeds what is left on this line: 0." and on-hand stayed at 90.
     await receivedReturn(s, 10);
     expect(await stockOf(s.order.id, s.pA.id)).toMatchObject({ onHand: 100 });
   });

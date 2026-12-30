@@ -38,15 +38,18 @@ export async function heldCountsAfter(
     asked = before,
     recreated,
     joined,
+    all,
   }: {
     asked?: ReadonlyArray<LineBeforeEdit>;
     /** A full-list save: its entries (`writtenOrder`). */
     recreated?: ReadonlyArray<ListEntry>;
     joined?: ReadonlyArray<LineBeforeEdit>;
+    /** W-2900: match the lines also when none was left short. */
+    all?: boolean;
   } = {},
 ): Promise<{ held: HeldCounts; billed: HeldCounts } | undefined> {
   const short = heldShortCounts(asked);
-  if (!short && !joined?.length) return undefined;
+  if (!short && !joined?.length && !all) return undefined;
   const now = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     orderBy: ORDER_LINE_ORDER_BY,

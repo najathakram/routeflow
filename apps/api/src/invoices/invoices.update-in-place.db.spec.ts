@@ -750,7 +750,7 @@ describeDb(
     const orderLinesOf = (orderId: string) =>
       prisma.orderItem.findMany({ where: { orderId }, orderBy: { createdAt: "asc" } });
 
-    it("SA-203-Q1 the web's REAL payload ({items unchanged, discount 0 -> 5}) still runs the full coverage recompute: a short-delivered line shrinks to its billed qty, a refused line cancels, and the order's rows add up", async () => {
+    it("SA-203-Q1 the web's REAL payload ({items unchanged, discount 0 -> 5}) still reaches the order: W-2900 a short-delivered line keeps its ordered count, a refused line stays, and the order's rows add up", async () => {
       const t = await seedTenant("q1");
       const customer = await seedCustomer(t.id, "q1");
       const pA = await mkProduct(t.id, `A ${t.slug}`);
@@ -819,9 +819,8 @@ describeDb(
         } as any),
       );
       const [a, b] = await orderLinesOf(order.id);
-      expect(Number(a.qty)).toBe(6);
-      expect(Number(a.subtotal)).toBe(60);
-      expect(b.status).toBe("CANCELLED");
+      expect([Number(a.qty), Number(a.subtotal), Number(a.invoicedQty)]).toEqual([10, 100, 6]);
+      expect(b.status).toBe("PENDING");
       const o = await prisma.order.findUnique({ where: { id: order.id } });
       const live = (await orderLinesOf(order.id)).filter((r) => r.status !== "CANCELLED");
       expect(Number(o!.subtotal)).toBe(live.reduce((s, r) => s + Number(r.subtotal), 0));
@@ -1392,7 +1391,7 @@ describeDb(
           { id: item.id, productId: pA.id, description: item.description, qty: 6, unitPrice: 10 },
         ],
       } as any;
-      await tenantCtx.run(t.id, () => invoicesService.update(invoice.id, dto)); // first save: shrinks A, cancels B
+      await tenantCtx.run(t.id, () => invoicesService.update(invoice.id, dto));
       const linesBefore = await orderLinesOf(order.id);
       const orderBefore = await prisma.order.findUnique({ where: { id: order.id } });
       await tenantCtx.run(t.id, () => invoicesService.update(invoice.id, dto)); // identical second save

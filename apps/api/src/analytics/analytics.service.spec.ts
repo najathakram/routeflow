@@ -663,17 +663,36 @@ describe("AnalyticsService — invoiced-sales readers", () => {
       expect(order.OR).toEqual([{ orderDate: window }, { orderDate: null, createdAt: window }]);
     });
 
+    /** 10 pieces on a delivered order, with what a visit recorded of them. */
+    const soldLine = (subtotal: number, product: object, ...came: object[]) => ({
+      id: "li1",
+      qty: D(10),
+      subtotal: D(subtotal),
+      product,
+      deliveryMutations: came.map((m) => ({ orderItemId: "li1", ...m })),
+    });
+
     it("skips tobacco categories in sales-by-category", async () => {
       addonService.hasAddon.mockResolvedValue(true);
       systemConfig.get.mockResolvedValue("true");
       prisma.orderItem.findMany.mockResolvedValue([
-        { subtotal: D(60), product: { category: "Tobacco", isTobacco: true } },
-        { subtotal: D(50), product: { category: "Bakery", isTobacco: false } },
+        soldLine(60, { category: "Tobacco", isTobacco: true }),
+        soldLine(50, { category: "Bakery", isTobacco: false }),
       ]);
 
       const result = await service.getSalesByCategory();
 
       expect(result).toEqual([{ category: "Bakery", revenue: 50 }]);
+    });
+
+    it("W-2900: sales-by-category counts what came: 6 of 10 at 5.00 is 30.00, a refused line nothing", async () => {
+      const bakery = { category: "Bakery", isTobacco: false };
+      prisma.orderItem.findMany.mockResolvedValue([
+        soldLine(50, bakery, { type: "PARTIAL", quantityDelivered: D(6) }),
+        soldLine(20, bakery, { type: "REFUSED", quantityDelivered: D(0) }),
+      ]);
+
+      expect(await service.getSalesByCategory()).toEqual([{ category: "Bakery", revenue: 30 }]);
     });
   });
 

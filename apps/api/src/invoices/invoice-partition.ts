@@ -203,7 +203,9 @@ export interface PlacementDraft {
  *   - one draft, one group: every unbilled line goes on it;
  *   - one draft, several groups (A-4): the draft takes only its OWN group's unbilled lines, read from the
  *     category its items carry; every other unbilled line is left OFF with `needsReview`. A draft with no
- *     items, two categories, or a category that is not a group, has no readable group: all stay off;
+ *     items, two categories, or a category that is not a group, has no readable group: all stay off. W-2900: the order's
+ *     only invoice ever also takes back each group it has billed before (`carried`), and the standard lines once it is
+ *     bare; a separate group it never billed (a part invoice, a visit that brought one group) stays off;
  *   - several drafts: a line goes on the draft that holds its group's category (`groupsOf` is the one
  *     grouping function's answer over the live lines: the standard group first, then each
  *     SEPARATE_INVOICE category in numbering order). When a draft has no items left, the category
@@ -220,6 +222,8 @@ export async function placeUnbilledLines(input: {
   drafts: PlacementDraft[];
   lineIds: string[];
   groupsOf: () => Promise<Array<{ trackedCategoryId: string | null; lineIds: string[] }>>;
+  /** The separate categories the order's only invoice ever has billed; null when there was another invoice. */
+  carried?: () => Promise<Set<string> | null>;
 }): Promise<{ placed: Map<string, string[]>; needsReview: boolean }> {
   const placed = new Map<string, string[]>();
   const billed = new Set<string>(
@@ -253,16 +257,25 @@ export async function placeUnbilledLines(input: {
     // Several groups, one draft left: it takes only its own group's lines. An empty draft has no category to
     // read (catOf answers null for no items, which would read as the base), so items are tested first (D-54).
     const own = (only.items ?? []).length > 0 ? catOf(only) : undefined;
-    const ownGroup =
-      own === undefined ? undefined : groups.find((g) => g.trackedCategoryId === own);
+    const had = await input.carried?.();
+    const rows = (only.items ?? []).filter((it) => it.orderItemId);
+    const standard = !rows.length || rows.some((it) => !sepCats.has(it.trackedCategoryId ?? null));
+    const mine = groups.filter(
+      ({ trackedCategoryId: cat }) => cat === own || (had && (cat ? had.has(cat) : standard)),
+    );
     let left = false;
-    const ownIds = new Set(ownGroup?.lineIds ?? []);
+    const ownIds = new Set(mine.flatMap((g) => g.lineIds));
     for (const id of unbilled) {
       if (ownIds.has(id)) put(only.id, id);
       else left = true;
     }
     return { placed, needsReview: left };
   }
+
+  // W-2900: one group, and a draft with no order line left (a refused visit emptied it): the rest goes back on that one
+  const bare = drafts.filter((d) => !(d.items ?? []).some((it) => it.orderItemId));
+  if (groups.length === 1 && bare.length)
+    return { placed: new Map([[bare[0].id, unbilled]]), needsReview: false };
 
   const anyEmpty = drafts.some((d) => (d.items ?? []).length === 0);
   const draftForGroup = new Map<string | null, string>();
@@ -292,6 +305,18 @@ export async function placeUnbilledLines(input: {
     }
   }
   return { placed, needsReview };
+}
+
+/** The order has one invoice and never had another: a void one counts, and a deleted draft by its history row. */
+export async function isOnlyInvoiceEver(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant (transaction) client
+  db: any,
+  orderId: string,
+): Promise<boolean> {
+  if ((await db.invoice.count({ where: { orderId } })) > 1) return false;
+  const refs = { path: ["refs"], array_contains: [{ type: "Order", id: orderId }] };
+  const where = { entityType: "invoice", action: "invoice.deleted", meta: refs };
+  return (await db.auditLog.count({ where })) === 0;
 }
 
 /**
@@ -325,6 +350,14 @@ export async function placeUnbilledLinesFor(
         trackedCategoryId: g.trackedCategoryId,
         lineIds: g.items.map((x) => x.li.id),
       })),
+    carried: async () => {
+      if (!(await isOnlyInvoiceEver(db, orderId))) return null;
+      const sold: Array<{ trackedCategoryId: string }> = await db.regulatedSalesLedger.findMany({
+        where: { invoiceId: input.drafts[0].id },
+        select: { trackedCategoryId: true },
+      });
+      return new Set(sold.map((r) => r.trackedCategoryId));
+    },
   });
   if (needsReview && !input.quiet) await flagUnplacedLines(db, orderId);
   return new Map(

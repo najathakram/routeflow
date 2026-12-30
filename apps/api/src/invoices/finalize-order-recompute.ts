@@ -191,11 +191,10 @@ export async function withOrderRecomputeLock<T>(
  * version was itself a money bug (finding 1: an order marked DELIVERED with no mutation rows
  * read every line as billable 0). The caller computes one `DeliveredBasis` per recompute (via
  * `deliveredBasisByLine`) and passes it to both this function and `finalizeOrderRecompute` —
- * ONE core, never two derivations. This is the ONLY change coverage needs: once
- * `billableQtyFromBasis` reflects the mutation-row basis, the CALLER's own existing-line
- * rewrite loop (gated on `fullyCovered`, in invoices.service.ts) already shrinks a short line's
- * qty/subtotal to what it was actually billed — that loop needed no change, only the threshold
- * that gates it.
+ * ONE core, never two derivations.
+ *
+ * W-2900: a line its own evidence says came short (`leftShort`) is covered only by its whole ordered
+ * count: what the visit left behind can still come, so the caller keeps the line as ordered.
  */
 export async function checkOrderCoverage(params: {
   db: Prisma.TransactionClient;
@@ -217,14 +216,18 @@ export async function checkOrderCoverage(params: {
    *  legacy/free-text items. The caller warns on every line actually skipped — never silent
    *  (ruling 2+3's "never silently" requirement). */
   ambiguousLineIds?: Set<string>;
+  /** W-2900: `linesLeftShort`: each is covered only when an invoice bills its whole ordered count. */
+  leftShort?: ReadonlySet<string>;
 }): Promise<
   | { fullyCovered: true }
   | { fullyCovered: false; totals: OrderRecomputeTotals; skippedAmbiguousLineIds: string[] }
 > {
   const { db, orderId, order, byTarget, invoices, deliveredBasis, ambiguousLineIds } = params;
+  const left = params.leftShort;
   const skippedAmbiguousLineIds: string[] = [];
   const activeLines = (order.lineItems as any[]).filter((li) => li.status !== "CANCELLED");
-  const billableQtyOf = (li: any) => coverableQtyFromBasis(li, deliveredBasis);
+  const billableQtyOf = (li: any) =>
+    left?.has(li.id) ? Number(li.qty) : coverableQtyFromBasis(li, deliveredBasis);
   // Reuse merge-idempotency.ts's shouldSkipInPlaceResync tolerance/zero-qty rule exactly: `qty`
   // is Decimal(10,3), and Node's float math (0.7 + 0.1 === 0.7999999999999999) means a strict
   // `>=` never counts a fully-billed line as covered. A zero-billable-qty line (never billable
@@ -236,7 +239,7 @@ export async function checkOrderCoverage(params: {
     // Round 5 item 1: only a line billed to its FULL billable qty counts as a covered/orphan
     // candidate when unmatched — a partial-then-removed line must fall through to the partial
     // branch below, which releases (not cancels) it.
-    return Number(li.invoicedQty ?? 0) >= billableQtyOf(li) - QTY_EPSILON;
+    return !left?.has(li.id) && Number(li.invoicedQty ?? 0) >= billableQtyOf(li) - QTY_EPSILON;
   });
   if (fullyCovered) return { fullyCovered: true };
 
@@ -309,9 +312,8 @@ export async function checkOrderCoverage(params: {
  * (a prior return, a prior recompute) still gets its numbers normalized to zero.
  *
  * SA-093a, round 6: a line with its OWN evidence row showing 0 delivered (a REFUSED delivery)
- * is ALSO cancelled once the order is fully covered — the pre-PR behaviour, restored on purpose
- * for this specific line: a refused line was never going to be billed at all, so once delivery
- * is done there is nothing left pending for it. This is keyed on THAT line's own evidence row,
+ * is ALSO cancelled when the caller passes it here. W-2900: the caller no longer passes one that has an
+ * ordered count left (another visit can bring it), so this is the zero-count line. Keyed on THAT line's own evidence row,
  * never on order.status (see `delivered-basis-by-line.ts`) — a line with no evidence row of its
  * own is never "refused" by this rule, whatever the order's other lines or status say.
  */

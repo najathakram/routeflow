@@ -4,7 +4,7 @@ import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partitio
 import type { InvoiceOutOfStepReason, InvoiceRestated } from "@routeflow/types";
 import { emailedByInvoice } from "../invoices/invoice-send-state";
 import { staleDraftsOf } from "../invoices/split-draft-reconcile";
-import { shortDraftOf, type HeldCounts } from "./merge-idempotency";
+import { billedCounts, shortDraftOf, type HeldCounts } from "./merge-idempotency";
 
 /** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
 export interface InvoiceOutOfStep {
@@ -121,6 +121,7 @@ export async function syncInvoicesAfterEdit(
     otherKeptId?: string; // W-2783: its lines went back onto the order
     unbilled?: number; // W-3086: `unbilledDiscount` before the edit
     behind?: any[]; // W-3086: what did not match the order before it
+    feeSent?: boolean; // W-3591: this edit sent the order's shipping
   },
   actor: string | null,
   staffEdit: boolean,
@@ -187,6 +188,11 @@ export async function syncInvoicesAfterEdit(
   invoicesRestated.push(...restatedOf(followed?.rows, routing.behind));
   if (routing.keptInvoiceId && followed?.rows.length)
     invoiceOutOfStep = await reportStale(orderId, !!routing.fullyBilledBefore, report);
+  if (!rebuilt && partDrafts && staffEdit && routing.feeSent && report) {
+    const fee = await shippingFollows(invoices, orderId, [unbilled, actor], report);
+    invoicesRestated.push(...restatedOf(fee.rows, routing.behind));
+    invoiceOutOfStep ??= leftInvoice(fee.leftId).invoiceOutOfStep;
+  }
   // after the price follow, so a price it just wrote doesn't read as missed
   // W-2667: a hand-split draft left behind is named, whichever path left it
   // advisory and after the commit: a failed read never fails a saved order
@@ -211,6 +217,37 @@ export async function syncInvoicesAfterEdit(
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
     ...(invoicesRestated.length > 0 ? { invoicesRestated } : {}),
   };
+}
+
+/** W-3591: a part-billed order's shipping goes on by the usual rebuild, each line at what is billed now; else nothing moves. */
+async function shippingFollows(
+  invoices: InvoicesService,
+  id: string,
+  [unbilled, actor]: [number | undefined, string | null],
+  { db, logger }: InvoiceSyncReport,
+): Promise<{ rows?: any[]; leftId?: string }> {
+  const left: { leftId?: string } = {};
+  try {
+    const live = { where: { status: { not: InvoiceStatus.VOID } }, orderBy: { createdAt: "asc" } };
+    const include = { lineItems: true, invoices: { ...live, include: { payments: live } } };
+    const { invoices: bills, ...order } = await db.order.findUnique({ where: { id }, include });
+    const sum = (rows: any[], of: string) => rows.reduce((t, r) => t + Number(r[of]), 0);
+    const moved = Number(order.shippingFee) - sum(bills, "shippingFee");
+    if (!bills.length || Math.abs(moved) < 0.005) return {};
+    left.leftId = bills[0].id;
+    const scope = { resync: true, partials: false, held: billedCounts(order.lineItems) };
+    const plan = await invoices.projectEditedInvoiceTotals(db, id, scope);
+    const by = sum(plan, "projectedTotal") - sum(bills, "total");
+    if (!plan.length || Math.abs(by - moved) > 0.025) return left; // cents of tax aside, only the shipping
+    const paid = (of: string) => sum(bills.find((b: any) => b.id === of)?.payments ?? [], "amount");
+    if (moved < 0 && plan.some((p) => p.projectedTotal + 0.005 < paid(p.invoiceId))) return left;
+    const more = [undefined, undefined, actor, undefined, undefined, scope.held] as const;
+    const rows = await invoices.resyncOrderInvoicesForEdit(id, unbilled, ...more);
+    return rows ? { rows } : left;
+  } catch (e) {
+    logger.error(`W-3591: order ${id}: shipping not put on its invoice: ${e}`);
+    return left; // the order is saved
+  }
 }
 
 /** W-2938: the order lines whose price (or product) is not one the order had before the edit. */

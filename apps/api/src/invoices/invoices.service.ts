@@ -93,7 +93,7 @@ import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
 import type { OverpayJudgeScope } from "../orders/edit-overpay-judge";
-import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
+import { billedCountOf, billedCounts, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import {
@@ -240,6 +240,7 @@ import {
   loadResyncInputs,
   planResync,
   shippingLeft,
+  shippingOnce,
 } from "./resync-plan";
 import { pickupDueOf } from "./pickup-due";
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
@@ -1468,10 +1469,10 @@ export class InvoicesService {
       if (!held) return RECONCILE_PARTIALS; // SA-681: a lone partial (6 of 10), not a mirror of the order
     }
 
-    // SA-113a/B785: "delivered" bills the evidence-keyed basis (DeliveryMutation rows); a line
-    // with no row of its own reads the legacy column (SA-345a, deliveredQtyFromBasis's doc).
+    // SA-113a/B785: "delivered" bills the evidence-keyed basis (SA-345a). W-2900: a REFUSED order's lines stay as billed.
     const evidenceBasis =
       opts.basis === "delivered" ? await deliveredBasisByLine(db, orderId) : null;
+    if (order.status === "REFUSED") held = billedCounts(order.lineItems, held);
     const billable = order.lineItems
       .map((li: any) => ({
         li,
@@ -1666,10 +1667,9 @@ export class InvoicesService {
     );
     if (drafts.length === 0) return null;
 
-    // Provenance is a clean per-line partition only for createSplitInvoices siblings / a lone mirror.
-    // BAIL (leave the invoices as created, never a double) when it is not: an untracked line, a
-    // line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
-    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices); // W-2757
+    // BAIL (leave the invoices as created, never a double) when this is no clean per-line partition: an untracked line,
+    // a line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
+    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices, onOrder); // W-2757
     if (!isCleanDraftPartition(orderRows)) return null;
     const newlyReached = !isCleanDraftPartition(invoices); // W-2757: see keepDraftsIfItWouldStop
 
@@ -3455,10 +3455,11 @@ export class InvoicesService {
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these
       // goods (or the line is CANCELLED) it throws 409 ORDER_BILLING_CHANGED before the status flip writes.
       await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, 1);
-      const restored = await tx.invoice.update({
+      const draft = await tx.invoice.update({
         where: { id },
         data: { status: InvoiceStatus.DRAFT },
       });
+      const restored = await shippingOnce(tx, draft); // W-3591
       await overridden?.stamp(tx, id); // row 460: the staff override of a restricted line
       await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason); // W-1504 PR-2
       if (inv.orderId) await shiftDiscount(tx, inv.orderId, [id], undefined, "invoice-edit"); // W-3086

@@ -13,7 +13,7 @@ import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
 import { leftDrafts } from "./split-draft-reconcile";
-import { partitionInvoiceLines, type KeepFacts } from "./resync-plan";
+import { partitionInvoiceLines, REFUSED_VISIT, type KeepFacts } from "./resync-plan";
 
 /**
  * B1659 (panel decision 2026-12-04, O2 AMENDED): the ONE home of "can an order write reach the order's invoices?".
@@ -192,7 +192,7 @@ export async function orderInvoiceReach(
   // PR-K: ALL the order's lines (cancelled too), read in the edit's own tx, the same facts the writer partitions by.
   const lines: KeepFacts["lines"] = await db.orderItem.findMany({
     where: { orderId },
-    select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
+    include: REFUSED_VISIT,
   });
   const answer = judgeOrderInvoiceReach(invoices, lines, heldLines);
   if (answer.reason !== "SHARED_LINE" || !invoiceLed) return answer;

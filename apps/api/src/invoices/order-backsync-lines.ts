@@ -186,17 +186,19 @@ export function movedPriceLabel(
 /**
  * W-3234: an order line its one draft bills short takes the price typed there, at its own quantity. Its money is the price's
  * own figure when a rebuild prorates that back to what the draft says, else the draft's money scaled up (a line discount, an
- * odd cent). Two invoice rows on it, or an issued one (SA-760): the order's price stands. True when it was written.
+ * odd cent). Two invoice rows on it, or an issued one (SA-760): the order's price stands. W-2900: not where the invoice bills
+ * all that a visit brought (`allThatCame`): its price is the line's, sent or not. True when it was written.
  */
 export async function repriceShortLine(
   db: any,
   customerId: string,
   agg: OrderBacksyncAgg,
   invoices: ReadonlyArray<{ id: string; status: unknown; items: any[] }>,
+  allThatCame = false,
 ): Promise<boolean> {
   const { line, sample, unitPrice } = agg;
-  if (agg.n !== 1 || invoices.find((i) => i.id === sample.invoiceId)?.status !== "DRAFT")
-    return false;
+  const draft = () => invoices.find((i) => i.id === sample.invoiceId)?.status === "DRAFT";
+  if (agg.n !== 1 || !(allThatCame || draft())) return false;
   const qty = Number(line.qty);
   const pack = Number(line.unitsPerBox ?? 0);
   const freeUnits = Number(line.promoFreeUnits ?? 0);

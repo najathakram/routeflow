@@ -96,6 +96,38 @@ describe("syncInvoicesAfterEdit: a null resync on a post-delivery edit is report
   });
 });
 
+describe("W-3591: shipping saved on a part-billed order", () => {
+  const bill = { id: "inv-1", shippingFee: 0, total: 56, payments: [] };
+  const li = { id: "a", qty: 10, invoicedQty: 6 };
+  const order = { shippingFee: 7, invoices: [bill], lineItems: [li] };
+  it.each<[string, unknown, number, number]>([
+    ["only the shipping moves: rebuilt with each line at what is billed", order, 63, 1],
+    ["something else moves too: nothing is written", order, 83, 0],
+    ["the read fails: the order stays saved", new Error("down"), 63, 0],
+  ])("%s", async (_n, read, projectedTotal, writes) => {
+    const d = deps([], null);
+    const findUnique = jest.fn(async () => {
+      if (read instanceof Error) throw read;
+      return read;
+    });
+    const plan = jest.fn().mockResolvedValue([{ invoiceId: "inv-1", projectedTotal }]);
+    const invoices = { ...d.invoices, projectEditedInvoiceTotals: plan };
+    const res = await syncInvoicesAfterEdit(
+      invoices as never,
+      "ord-1",
+      { postDeliveryEdit: true, skipInPlaceResync: true, feeSent: true },
+      null,
+      true,
+      { db: { ...d.db, order: { findUnique } }, logger: d.logger },
+    );
+    const resync = d.invoices.resyncOrderInvoicesForEdit;
+    expect(resync).toHaveBeenCalledTimes(writes);
+    if (writes) expect(resync.mock.calls[0][7]).toEqual(new Map([["a", 6]]));
+    expect(res.invoiceOutOfStep?.invoiceId).toBe(projectedTotal === 83 ? "inv-1" : undefined);
+    expect(d.logger.error).toHaveBeenCalledTimes(read instanceof Error ? 1 : 0);
+  });
+});
+
 /**
  * W-1763: an order edit that restates a SENT or PAID invoice says so in its response (`invoicesRestated`), so staff can
  * tell the customer and resend. Read from the rebuilt rows' non-persisted `restatedFrom` tag; stored numbers only.

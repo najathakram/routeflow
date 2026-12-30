@@ -427,34 +427,39 @@ describeDb("W-3300: the nightly questions", () => {
     120_000,
   );
 
+  // W-2900: a draft saved after the visit leaves the lines as ordered, so the pieces that left are the pieces they say
   const shortRoads = [
-    ["short,asIs", true],
-    ["short,return2,asIs", true],
-    ["short,asIs,return2", true],
-    ["short,invoicePrice,return2", true],
-    ["short,fee,return2", true],
-    ["short,discount,return2", true],
-    ["partly,asIs", false], // a part delivery still open gives the cut back to stock
-    ["lineRefused,asIs", true],
-    ["refused,asIs", true],
-    ["short", false],
-    ["refused", false],
-  ] as const;
-  it.each(
-    shortRoads.flatMap(([road, more]) => [true, false].map((on) => [on, road, more] as const)),
-  )(
-    "a stop closed short or refused, switch %s: %s is no alarm; more pieces out than the lines say is counted: %s",
-    async (switchOn, road, more) => {
+    "short",
+    "short,asIs",
+    "short,return2,asIs",
+    "short,asIs,return2",
+    "short,invoicePrice,return2",
+    "short,fee,return2",
+    "short,discount,return2",
+    "partly,asIs",
+    "lineRefused,asIs",
+    "refused",
+    "refused,asIs",
+  ];
+  it.each(shortRoads.flatMap((road) => [true, false].map((on) => [on, road] as const)))(
+    "a stop closed short or refused, switch %s: %s is no alarm and nothing to count",
+    async (switchOn, road) => {
       const { s, o, codes } = await walk(road, switchOn, { deliveredNow: false });
       expect(codes).toEqual([]);
-      expect(await s.counts()).toEqual(more ? [`PIECES_OVER ${o}`] : []);
+      expect(await s.counts()).toEqual([]);
       // goods the lines say left, and that no row took out of stock, still ring
       await s.p.stockMovement.deleteMany({ where: { type: "SALE", reference: `ORDER:${o}` } });
-      const rings = (await s.codes()).includes(`PIECES_OUT ${o}`);
-      expect(rings).toBe(road !== "refused,asIs"); // its lines say nothing left
+      expect(await s.codes()).toContain(`PIECES_OUT ${o}`);
     },
     120_000,
   );
+
+  it("a short order whose lines an older draft save cut to what was billed: counted, no alarm", async () => {
+    const { s, o } = await walk("short", true, { deliveredNow: false });
+    await s.p.$executeRaw`UPDATE "OrderItem" SET "qty" = "invoicedQty" WHERE "orderId" = ${o}`;
+    expect(await s.codes()).toEqual([]);
+    expect(await s.counts()).toEqual([`PIECES_OVER ${o}`]);
+  }, 120_000);
 
   it("before any delivery more pieces out than the lines say is an alarm; so is a kept cut whose sale is voided", async () => {
     const s = await shop();

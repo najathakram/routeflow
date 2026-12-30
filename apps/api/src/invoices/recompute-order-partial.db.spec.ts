@@ -1334,7 +1334,7 @@ describeDb(
     });
 
     describe("SA-093a (round 6): mutation-row-keyed coverage basis, real Postgres", () => {
-      it("(1) a short-delivered line (real DeliveryMutation row) shrinks to its billed qty, a refused sibling (REFUSED row) is cancelled", async () => {
+      it("(1) W-2900: a short-delivered line (real DeliveryMutation row) keeps its ordered count, a refused sibling (REFUSED row) stays", async () => {
         const { tenant, customer } = await seedTenantAndCustomer("n1");
         const productA = await prisma.product.create({
           data: { name: `A ${tenant.slug}`, unit: "ea", pricePerUnit: 10, tenantId: tenant.id },
@@ -1409,12 +1409,13 @@ describeDb(
 
         const refreshedA = await prisma.orderItem.findUniqueOrThrow({ where: { id: lineA.id } });
         expect(refreshedA.status).toBe("PENDING");
-        expect(Number(refreshedA.qty)).toBe(6); // shrunk to what was actually billed/delivered
-        expect(Number(refreshedA.subtotal)).toBe(60);
+        expect(Number(refreshedA.qty)).toBe(10); // the other 4 can still come
+        expect(Number(refreshedA.subtotal)).toBe(100);
+        expect(Number(refreshedA.invoicedQty)).toBe(6);
         const refreshedB = await prisma.orderItem.findUniqueOrThrow({ where: { id: lineB.id } });
-        expect(refreshedB.status).toBe("CANCELLED"); // refused — cancelled once covered
+        expect([refreshedB.status, Number(refreshedB.qty)]).toEqual(["PENDING", 6]);
         const refreshedOrder = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
-        expect(Number(refreshedOrder.total)).toBe(60);
+        expect(Number(refreshedOrder.total)).toBe(160);
       });
 
       it("(2) the SAME shape with NO DeliveryMutation rows at all changes nothing, even though the order status is DELIVERED (round 4's rule, unconstrained qty)", async () => {
@@ -1636,12 +1637,13 @@ describeDb(
           invoicesService.update((invoice as any).id, { discount: 0 } as any),
         );
 
-        // Billed exactly the mutation row's 6 -> fully covered and shrunk to 6, DESPITE the
-        // deliveredQty column reading 0 throughout -- the mutation row is what actually governed.
+        // Billed exactly the mutation row's 6. W-2900: the line is known to be short from that row, DESPITE the
+        // deliveredQty column reading 0 throughout, and keeps its ordered count.
         const refreshedA = await prisma.orderItem.findUniqueOrThrow({ where: { id: lineA.id } });
         expect(refreshedA.status).toBe("PENDING");
-        expect(Number(refreshedA.qty)).toBe(6);
-        expect(Number(refreshedA.subtotal)).toBe(60);
+        expect(Number(refreshedA.qty)).toBe(10);
+        expect(Number(refreshedA.subtotal)).toBe(100);
+        expect(Number(refreshedA.invoicedQty)).toBe(6);
       });
     });
 
@@ -1762,13 +1764,13 @@ describeDb(
           invoicesService.update((invoice as any).id, { discount: 0 } as any),
         );
 
-        // Basis is 7 (the DELIVERED row alone) -- billed exactly 7, fully covered, shrunk to 7.
-        // If the ADD_ON's -3 had been summed in, the basis would be 4 and this would either
-        // refuse the qty-7 bill outright or mis-shrink the line.
+        // Basis is 7 (the DELIVERED row alone) -- billed exactly 7; W-2900: the line keeps its 10.
+        // If the ADD_ON's -3 had been summed in, the basis would be 4 and this would refuse the qty-7 bill.
         const refreshedA = await prisma.orderItem.findUniqueOrThrow({ where: { id: lineA.id } });
         expect(refreshedA.status).toBe("PENDING");
-        expect(Number(refreshedA.qty)).toBe(7);
-        expect(Number(refreshedA.subtotal)).toBe(70);
+        expect(Number(refreshedA.qty)).toBe(10);
+        expect(Number(refreshedA.subtotal)).toBe(100);
+        expect(Number(refreshedA.invoicedQty)).toBe(7);
       });
 
       it("(c) a REMOVE_ITEM-shaped row (REFUSED, qty -10, no quantityDelivered) is NOT evidence and doesn't flip hasMutations", async () => {

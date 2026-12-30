@@ -28,6 +28,8 @@ function matches(row: Row, where: Row | undefined): boolean {
           if (!val.includes(cur)) return false;
         } else if (op === "notIn") {
           if (val.includes(cur)) return false;
+        } else if (op === "gt") {
+          if (!(Number(cur ?? 0) > val)) return false;
         } else if (op === "startsWith") {
           if (typeof cur !== "string" || !cur.startsWith(val)) return false;
         } else {
@@ -148,6 +150,7 @@ export class SplitInvoiceFakeDb {
       return o ? this.orderWithLines(o, args.include) : null;
     };
     p.order.findUnique.mockImplementation(findOrder);
+    p.order.findUniqueOrThrow.mockImplementation(findOrder);
     p.order.findFirst.mockImplementation(findOrder);
 
     p.orderItem.findMany.mockImplementation(async (args: Row) =>

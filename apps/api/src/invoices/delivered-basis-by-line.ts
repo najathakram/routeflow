@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { billableDeliveredQty } from "@routeflow/pricing";
+import { billableDeliveredQty, prorateLineSubtotal } from "@routeflow/pricing";
 import type { TxOrClient } from "../prisma/prisma.service";
 import { DELIVERY_EVIDENCE_TYPES } from "./delivery-evidence";
 
@@ -182,6 +182,33 @@ export function billableQtyFromBasis(
 
 const QTY_EPSILON = 0.001; // not imported from merge-idempotency: that import loads ReturnsService before its ledger service
 type RaisedLine = { id: string; qty: unknown; invoicedQty?: unknown };
+
+/** W-2900: the money of what came of a line, as its invoice bills it: the order keeps the count and money of what is left. */
+export function deliveredSubtotal(line: {
+  id: string;
+  qty: unknown;
+  subtotal: unknown;
+  promoFreeUnits?: number | null;
+  boxes?: number | null;
+  unitsPerBox?: number | null;
+  deliveryMutations: Parameters<typeof basisFromRows>[0];
+}): number {
+  const came = billableQtyFromBasis(line, basisFromRows(line.deliveryMutations));
+  const pack = line.boxes != null ? Number(line.unitsPerBox ?? 0) : 1;
+  const free = Number(line.promoFreeUnits ?? 0);
+  return prorateLineSubtotal(Number(line.subtotal), came, Number(line.qty), free, pack);
+}
+
+/** W-2900: the live lines a visit brought less of than was ordered, whatever the order's status. The rest can still come. */
+export function linesLeftShort(
+  lines: ReadonlyArray<{ id: string; qty: unknown; status?: unknown }>,
+  basis: DeliveredBasis,
+): Set<string> {
+  const short = lines.filter(
+    (li) => li.status !== "CANCELLED" && neverBilledQtyFromBasis(li, basis) > QTY_EPSILON,
+  );
+  return new Set(short.map((li) => li.id));
+}
 
 /** W-2783: the count before a raise, once the line was billed whole; undefined until then: nothing to take back. */
 export function billedRaiseFrom(li: RaisedLine, basis: DeliveredBasis): number | undefined {

@@ -40,6 +40,7 @@ export const snapshotKeyOf = (r: any): string =>
 export function aggregateInvoiceLines(
   orderLines: any[],
   invoices: any[],
+  revisit = false, // W-2900: another visit can still bring what is not billed
 ): {
   existingById: Map<string, any>;
   ambiguousLineIds: Set<string>;
@@ -57,6 +58,16 @@ export function aggregateInvoiceLines(
     const k = `${li.productId}|${snapshotKeyOf(li)}`;
     bySnapshot.set(k, bySnapshot.has(k) ? null : li);
   }
+  // W-2900: a product two lines wait for: a row typed for it takes the first that suits and that no row bills
+  const linked = new Set(invoices.flatMap((inv) => inv.items.map((it: any) => it.orderItemId)));
+  const free = orderLines.filter((li) => li.status !== "CANCELLED" && !linked.has(li.id));
+  const takeFree = (it: any) => {
+    const own = free.filter((li) => li.productId === it.productId);
+    const room = own.filter((li) => Number(li.qty) >= Number(it.qty) - QTY_EPSILON);
+    const li = room.find((l) => Number(l.unitPrice) === Number(it.unitPrice)) ?? room[0] ?? own[0];
+    if (li) free.splice(free.indexOf(li), 1);
+    return li;
+  };
   const byTarget = new Map<string, OrderBacksyncAgg>();
   const freeformSkipped: string[] = []; // SA-093a rd6: no orderItemId, no productId -- warn, never silent
   for (const inv of invoices) {
@@ -66,6 +77,7 @@ export function aggregateInvoiceLines(
         (it.productId && existingByProduct.get(it.productId)) ||
         // row 373: a product on several order lines (different snapshots) matches by (product, snapshot).
         (it.productId && bySnapshot.get(`${it.productId}|${snapshotKeyOf(it)}`)) ||
+        (it.productId && revisit && takeFree(it)) ||
         null;
       if (!line && !it.productId) {
         freeformSkipped.push(it.id);

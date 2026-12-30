@@ -31,6 +31,7 @@ import {
   soldProductIds,
   EXCLUDE_OPENING_INVOICES,
 } from "../common/invoiced-sales";
+import { deliveredSubtotal } from "../invoices/delivered-basis-by-line";
 import { AddonService } from "../billing/addon.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { ProductInsightsService } from "../sales-facts/product-insights.service";
@@ -721,14 +722,19 @@ export class AnalyticsService {
           status: "DELIVERED",
         },
       },
-      include: { product: { select: { category: true, isTobacco: true } } },
+      include: {
+        product: { select: { category: true, isTobacco: true } },
+        deliveryMutations: {
+          select: { orderItemId: true, type: true, quantityDelivered: true, note: true, qty: true },
+        },
+      },
     });
     const map: Record<string, number> = {};
     for (const i of items) {
       if (excludeTobacco && i.product?.isTobacco) continue;
       // Unlisted lines have no product → bucket under Uncategorized.
       const cat = i.product?.category ?? "Uncategorized";
-      map[cat] = (map[cat] ?? 0) + Number(i.subtotal);
+      map[cat] = (map[cat] ?? 0) + deliveredSubtotal(i); // W-2900: goods left behind are no sale
     }
     return Object.entries(map)
       .map(([category, revenue]) => ({ category, revenue }))

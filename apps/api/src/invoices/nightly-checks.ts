@@ -110,8 +110,8 @@ function totalsDiffer(o: OrderRow): NightlyCode[] {
 
 /**
  * The pieces that left stock for the order are not the pieces its lines say, for some product. After a delivery, more out
- * than the lines say is how a short or refused delivery ends: saving the draft lowers the line, and the goods come back
- * through a return, on its own reference. So that is counted (PIECES_OVER); a voided sale's goods have to be back.
+ * than the lines say is how a short or refused delivery ended before W-2900: saving the draft cut the line, and the goods
+ * came back through a return, on its own reference. So that is counted (PIECES_OVER); a voided sale's goods have to be back.
  */
 function piecesDiffer(o: OrderRow, moved: ReadonlyMap<string, number>): NightlyCode[] {
   if (o.revisions.length > 0) return []; // it took over another order, whose stock rows stay under that order

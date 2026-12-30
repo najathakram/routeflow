@@ -8,7 +8,11 @@ import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import type { PrismaService } from "../prisma/prisma.service";
 import { settleBackSyncStock } from "./backsync-stock-settle";
-import { deliveredBasisByLine } from "./delivered-basis-by-line";
+import {
+  coverableQtyFromBasis,
+  deliveredBasisByLine,
+  linesLeftShort,
+} from "./delivered-basis-by-line";
 import {
   bumpRevisionIfSaleMoved,
   checkOrderCoverage,
@@ -80,16 +84,20 @@ export async function recomputeOrderFromInvoices(
   if (invoices.length === 0) return null;
 
   const tenantId = host.prisma.getTenantId();
+  const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
+  // W-2900: a line a visit brought less of keeps its ordered count, whatever the invoice bills of it
+  const left = linesLeftShort(order.lineItems as any[], deliveredBasis);
   // SA-093 / row 373: which order line each invoice line bills (ONE helper, order-backsync-aggregate.ts).
   const { existingById, ambiguousLineIds, byTarget, freeformSkipped } = aggregateInvoiceLines(
     order.lineItems as any[],
     invoices as any[],
+    left.size > 0,
   );
 
-  const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
   // B667: coverage decided BEFORE any line is rewritten — see checkOrderCoverage's doc.
   // B1659 R1: the sale's one live invoice, billed whole, restated: the order follows it (decided before any counter moves).
-  const coverage = isWholeSaleRestatement(order.lineItems as any[], invoices as any[])
+  const whole = !left.size && isWholeSaleRestatement(order.lineItems as any[], invoices as any[]);
+  const coverage = whole
     ? ({ fullyCovered: true } as const)
     : await checkOrderCoverage({
         db,
@@ -99,6 +107,7 @@ export async function recomputeOrderFromInvoices(
         invoices,
         deliveredBasis,
         ambiguousLineIds,
+        leftShort: left,
       });
   logSkippedMatches(host.logger, orderId, freeformSkipped, coverage);
   const touched = { lines: false }; // row 372 MF2: any order line sale field written below
@@ -108,8 +117,9 @@ export async function recomputeOrderFromInvoices(
   if (!coverage.fullyCovered) {
     await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
     // W-3234: where the invoice leads, the next order save rebuilds the invoices from the order, so what was typed beside a
-    // line billed short must be on it. A line two order lines could mean: nothing is guessed, as today.
-    const follows = coverage.skippedAmbiguousLineIds.length === 0 && led;
+    // line billed short must be on it. A line two order lines could mean: nothing is guessed, as today; W-2900: beside a
+    // line left short each row has its line.
+    const follows = left.size > 0 || (led && coverage.skippedAmbiguousLineIds.length === 0);
     if (!follows) {
       await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
       return coverage.totals;
@@ -124,7 +134,11 @@ export async function recomputeOrderFromInvoices(
     if (partly && existing && (await putBackRaise(db, agg, deliveredBasis))) touched.lines = true;
     if (partly && existing && agg.qty < Number(existing.qty) - QTY_EPSILON) {
       // billed short on purpose: the order keeps its quantity and takes a new price; its money is summed below
-      if (await repriceShortLine(db, order.customerId, agg, invoices)) touched.lines = true;
+      const came = coverableQtyFromBasis(existing, deliveredBasis);
+      const allThatCame = left.has(existing.id) && agg.qty >= came - QTY_EPSILON;
+      if (await repriceShortLine(db, order.customerId, agg, invoices, allThatCame))
+        touched.lines = true;
+      await stampBacksyncLink(db, agg, existing.id);
       continue;
     }
     const lineSubtotal = roundMoney(agg.subtotal);
@@ -200,8 +214,15 @@ export async function recomputeOrderFromInvoices(
   }
 
   // a line billed short, or not at all, stays on the order at its own money
+  const removed = new Map<string, any>();
   for (const li of partly ? [...existingById.values()] : []) {
     if (li.status === "CANCELLED") continue;
+    // W-2900: beside a line left short, one delivered and billed whole, then taken off its invoice, leaves the order as before
+    const wasWhole = deliveredBasis.byLineId.has(li.id) && Number(li.invoicedQty) >= Number(li.qty);
+    if (left.size && !left.has(li.id) && wasWhole && !byTarget.has(`line:${li.id}`)) {
+      removed.set(li.id, li);
+      continue;
+    }
     subtotal += Number(li.subtotal);
     categoryTaxSum += Number(li.categoryTaxAmount ?? 0);
   }
@@ -213,7 +234,7 @@ export async function recomputeOrderFromInvoices(
     orderId,
     order,
     deliveredBasis,
-    unbilled: partly ? new Map() : existingById,
+    unbilled: partly ? removed : existingById,
     ...(partly ? { discount: Number(order.discountAmount ?? 0) } : {}), // its invoices carry only their share
     subtotal,
     categoryTaxSum,
