@@ -97,3 +97,51 @@ describe("PackingSlipCard", () => {
     expect(screen.getByText(PACKING_SLIP_COPY.readOnly)).toBeInTheDocument();
   });
 });
+
+/** W-3737: the second choice on the card, the policy `orders.packingSlipNotes`; "hide" is the default. */
+describe("PackingSlipCard: order notes", () => {
+  const withNotes = (active: unknown[] = []) => {
+    const res = policies([]);
+    const notes = { key: "orders.packingSlipNotes", default: "hide", description: "", active };
+    return { data: { policies: [...res.data.policies, notes] } };
+  };
+  const box = () => screen.findByRole("checkbox", { name: PACKING_SLIP_COPY.notes });
+
+  it("is off by default, and says that customers see the notes", async () => {
+    mockGet.mockResolvedValue(withNotes());
+    renderWithProviders(<PackingSlipCard canEdit />);
+    expect(await box()).not.toBeChecked();
+    expect(await box()).toHaveAccessibleDescription(/customers see/i);
+  });
+
+  it.each([
+    ["on", [], "show", PACKING_SLIP_COPY.savedNotesOn],
+    ["off", [tenantRow("show")], "hide", PACKING_SLIP_COPY.savedNotesOff],
+  ])("turning it %s saves only the notes choice", async (_, active, value, said) => {
+    mockGet.mockResolvedValue(withNotes(active));
+    renderWithProviders(<PackingSlipCard canEdit />);
+    fireEvent.click(await box());
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(mockPut.mock.calls).toEqual([
+      [
+        "/policies/orders.packingSlipNotes",
+        { scopeType: "TENANT", value, reason: "Changed in Settings" },
+      ],
+    ]);
+  });
+
+  it("a failed save says so", async () => {
+    mockGet.mockResolvedValue(withNotes());
+    mockPut.mockRejectedValue(new Error("down"));
+    renderWithProviders(<PackingSlipCard canEdit />);
+    fireEvent.click(await box());
+    expect(await screen.findByText(PACKING_SLIP_COPY.saveFailed)).toBeInTheDocument();
+  });
+
+  it("a non-admin reads it only", async () => {
+    mockGet.mockResolvedValue(withNotes([tenantRow("show")]));
+    renderWithProviders(<PackingSlipCard canEdit={false} />);
+    expect(await box()).toBeChecked();
+    expect(await box()).toBeDisabled();
+  });
+});

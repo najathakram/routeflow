@@ -93,15 +93,15 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
 
   /** Block until Postgres shows `n` backends waiting on a template row lock. */
   async function waitForBlockedOnTemplateLock(n: number) {
-    const deadline = Date.now() + 20_000;
-    for (;;) {
+    // 20 s, counted in polls: some tests here stop the clock
+    for (let poll = 0; ; poll++) {
       const { rows } = await pool.query(
         `SELECT count(*)::int AS n FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
             AND query ILIKE '%FOR NO KEY UPDATE%' AND query LIKE '%"OrderTemplate"%'`,
       );
       if (Number(rows[0].n) >= n) return;
-      if (Date.now() > deadline) {
+      if (poll >= 400) {
         throw new Error(`only ${rows[0].n} of ${n} runs reached the template lock within 20 s`);
       }
       await new Promise((r) => setTimeout(r, 50));
@@ -132,6 +132,7 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
         tenantId,
         customerId,
         name,
+        createdAt: new Date("2026-01-01T00:00:00Z"), // a catch-up run skips a template newer than the missed run
         daysOfWeek: ALL_WEEKDAYS,
         createdByRole: UserRole.OPERATOR,
         itemsEditedByRole: UserRole.OPERATOR,
@@ -183,14 +184,17 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
     }) as OrdersService;
     templates = buildTemplatesService(prisma, ordersService);
 
-    tenantId = (await raw.tenant.create({ data: { slug, name: `B1054 race ${slug}` } })).id;
+    tenantId = (
+      await raw.tenant.create({ data: { slug, name: `B1054 race ${slug}`, status: "ACTIVE" } })
+    ).id;
     // The cron lists ACTIVE tenants from the whole database; narrow that one read to ours. Every
     // other member is forwarded to the real PrismaService, bound to it (its internals are private).
     const scoped = new Proxy(prisma, {
       get(target, key) {
         if (key === "tenant")
           return {
-            findMany: (args: any) => raw.tenant.findMany({ ...args, where: { id: tenantId } }),
+            findMany: (args: any) =>
+              raw.tenant.findMany({ ...args, where: { ...args.where, id: tenantId } }),
           };
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
@@ -333,11 +337,115 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
       expect(await stock()).toBe(START_STOCK - 2 * TEMPLATE_QTY);
     });
 
+    it.each<[string, (id: string, otherTemplateId: string) => Promise<unknown>]>([
+      [
+        "joined to another order",
+        async (_id, otherTemplateId) => {
+          jest.setSystemTime(new Date("2027-01-01T08:11:00Z"));
+          await generate(otherTemplateId); // the customer's waiting orders become one
+          expect(await orders()).toHaveLength(1);
+        },
+      ],
+      [
+        "moved to Monday",
+        (id) =>
+          raw.order.update({
+            where: { id },
+            data: { status: "CONFIRMED", requestedDeliveryDate: new Date("2027-01-04") },
+          }),
+      ],
+      [
+        "deleted",
+        async (id) => {
+          await raw.orderItem.deleteMany({ where: { orderId: id } });
+          await raw.order.delete({ where: { id } });
+        },
+      ],
+    ])("pressed after midnight and %s: no run of the day makes it again", async (_what, change) => {
+      const total = async () => (await orders()).reduce((sum, o) => sum + qtyOf(o), 0);
+      const otherTemplateId = (await makeTemplate(`T2 ${run}`, otherProductId)).id;
+      try {
+        // not due on any day, so only the press uses it
+        await raw.orderTemplate.update({
+          where: { id: otherTemplateId },
+          data: { daysOfWeek: [] },
+        });
+        clockAt("2027-01-01T08:10:00Z"); // 00:10 on Friday in Los Angeles
+        const { id } = await generate();
+        await change(id, otherTemplateId);
+        const before = await total();
+        for (const hour of ["10", "12"]) {
+          jest.setSystemTime(new Date(`2027-01-01T${hour}:00:00Z`));
+          await cronTemplates.generateDailyOrders(new Date(`2027-01-01T${hour}:00:00Z`));
+        }
+        expect(await total()).toBe(before);
+      } finally {
+        await reset();
+        await raw.orderTemplateItem.deleteMany({ where: { templateId: otherTemplateId } });
+        await raw.orderTemplate.delete({ where: { id: otherTemplateId } });
+      }
+    });
+
+    it("pressed twice on purpose: two orders, and the runs add none", async () => {
+      clockAt("2027-01-01T08:10:00Z");
+      const { id } = await generate();
+      await raw.order.update({ where: { id }, data: { status: "CONFIRMED" } });
+      jest.setSystemTime(new Date("2027-01-01T08:20:00Z"));
+      await generate();
+      await cronTemplates.generateDailyOrders(new Date("2027-01-01T10:00:00Z"));
+      expect(await orders()).toHaveLength(2);
+    });
+
     it("two copies of the run at once, then the run again: one order", async () => {
       clockAt(RUN.toISOString());
       await Promise.all([1, 2].map(() => cronTemplates.generateDailyOrders(RUN)));
       await cronTemplates.runDailyOrders();
       expect(await made()).toEqual([[RUN, JAN_1]]);
+      expect(await stock()).toBe(START_STOCK - TEMPLATE_QTY);
+    });
+  });
+
+  describe("W-3673: the 08:00 UTC run of a Los Angeles business never came, 10:00 catches it up", () => {
+    const LATE = new Date("2027-01-01T10:00:00Z");
+    beforeAll(async () => {
+      await raw.tenantConfig.create({ data: { tenantId, timezone: "America/Los_Angeles" } });
+      // older than the missed run, whatever the machine's own date is
+      await raw.orderTemplate.update({
+        where: { id: templateId },
+        data: { createdAt: new Date("2026-01-01T00:00:00Z") },
+      });
+    });
+    beforeEach(() =>
+      jest.useFakeTimers({
+        now: LATE,
+        doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
+      }),
+    );
+    afterEach(() => jest.useRealTimers());
+    afterAll(() => raw.tenantConfig.delete({ where: { tenantId } }));
+
+    it.each<[string, () => Promise<unknown>]>([
+      ["two catch-ups at once", () => cronTemplates.generateDailyOrders(LATE)],
+      ["a catch-up beside a person's Generate now", () => generate()],
+    ])("%s: one order", async (_what, twin) => {
+      const holder = new Client({ connectionString: requireLocalDatabaseUrl() });
+      await holder.connect();
+      const runs: Array<Promise<unknown>> = [];
+      try {
+        await holder.query("BEGIN");
+        await holder.query(`SELECT id FROM "OrderTemplate" WHERE id = $1 FOR NO KEY UPDATE`, [
+          templateId,
+        ]);
+        runs.push(cronTemplates.generateDailyOrders(LATE), twin());
+        await waitForBlockedOnTemplateLock(2);
+      } finally {
+        await holder.query("COMMIT").catch(() => undefined);
+        await holder.end().catch(() => undefined);
+        await Promise.allSettled(runs);
+      }
+      await Promise.all(runs);
+      await cronTemplates.generateDailyOrders(new Date("2027-01-01T12:00:00Z"));
+      expect((await orders()).map((o) => qtyOf(o))).toEqual([TEMPLATE_QTY]);
       expect(await stock()).toBe(START_STOCK - TEMPLATE_QTY);
     });
   });

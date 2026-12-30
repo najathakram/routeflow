@@ -1,8 +1,8 @@
 import { OrderStatus } from "@prisma/client";
 
 /**
- * The status lines RouteFlow writes into `Order.notes`: staff history, never shown to a customer
- * (W-3206). Writers and reader live together so they cannot drift.
+ * The lines RouteFlow writes into `Order.notes`: staff history, never shown to a customer
+ * (W-3206, W-3737). Writers and reader live together so they cannot drift.
  */
 const today = () => new Date().toLocaleDateString();
 
@@ -11,18 +11,24 @@ export const statusChangedLine = (status: OrderStatus, reason: string) =>
   `\n[${today()} – status changed to ${status}: ${reason.replace(/\](?=\r?\n)/g, "].")}]`;
 export const revertedLine = () => `\n[${today()} – items edited, reverted to PENDING]`;
 export const reopenedLine = () => `[Reopened ${today()}]`;
+/** The first line of an order made by a standing order; `skipped` says which lines were left out. */
+export const standingOrderLine = (template: string, skipped: string) =>
+  `Auto-generated from standing order: ${template.replace(/\s+/g, " ")}${skipped}`;
+export const changeRequestLine = (order: string) =>
+  `From change request on order #${order} (not on truck)`;
 
 /** A date in any locale: three groups of digits, at most three other characters around each. */
 const SEP = String.raw`[^\[\]\n\p{Nd}]{0,3}`;
 const DATE = String.raw`(?:${SEP}\p{Nd}{1,4}){3}${SEP}`;
 const STATUS_LINE = new RegExp(
-  String.raw`(?:\r?\n)?^\[(?:Reopened ${DATE}\]|${DATE} – (?:items edited, reverted to PENDING\]` +
+  String.raw`(?:\r?\n)?^(?:Auto-generated from standing order: .*|From change request on order #.* \(not on truck\)` +
+    String.raw`|\[(?:Reopened ${DATE}\]|${DATE} – (?:items edited, reverted to PENDING\]` +
     // lazy: up to the FIRST "]" that ends a line, so a note typed below is never eaten
-    String.raw`|status changed to (?:${Object.values(OrderStatus).join("|")}): [\s\S]*?\]))$`,
+    String.raw`|status changed to (?:${Object.values(OrderStatus).join("|")}): [\s\S]*?\])))$`,
   "gmu",
 );
 
-/** `notes` as a customer reads them; null when nothing but status lines was there. */
+/** `notes` as a customer reads them; null when nothing but RouteFlow's own lines was there. */
 export function notesWithoutStatusLines(notes: unknown): unknown {
   if (typeof notes !== "string") return notes;
   const kept = notes.replace(STATUS_LINE, "");
