@@ -34,6 +34,8 @@ export interface PriceEditorProps {
   onAckFloor: () => void;
   onToggleCostRevealed: () => void;
   onClose: () => void;
+  /** The sheet is gone, whatever closed it. */
+  onLeave?: () => void;
   /** Given ⇒ a staff price offers an optional reason (W-2854). */
   onSetOverrideReason?: (reason: string) => void;
 }
@@ -68,6 +70,7 @@ export function PriceEditor({
   onAckFloor,
   onToggleCostRevealed,
   onClose,
+  onLeave,
   onSetOverrideReason,
 }: PriceEditorProps) {
   // #2696 (d): the loose-units field is opt-in ("+ units"); shown whenever pieces > 0 regardless.
@@ -83,6 +86,9 @@ export function PriceEditor({
   React.useEffect(() => {
     dialogRef.current?.focus();
   }, []);
+  const leaveRef = React.useRef(onLeave);
+  leaveRef.current = onLeave;
+  React.useEffect(() => () => leaveRef.current?.(), []);
   const lineTotal = computeLineSubtotal({
     unitPrice: li.unitPrice,
     qty: li.qty,

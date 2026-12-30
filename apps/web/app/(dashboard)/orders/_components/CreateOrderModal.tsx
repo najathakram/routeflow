@@ -85,6 +85,7 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { LineItemRow } from "@/components/LineItemRow";
 import { CartMovableList } from "@/components/CartMovableList";
 import { useCartLineOrder } from "@/lib/use-cart-line-order";
+import { useNewOrderFamilyPrice } from "./use-new-order-family-price";
 import { focusMoveHandle } from "@/lib/cart-line-order";
 import { OrderLineUnitPicker } from "@/components/OrderLineUnitPicker";
 import {
@@ -1519,45 +1520,39 @@ export function CreateOrderModal({
       : undefined;
   };
 
-  const setDiscountedPrice = (tempId: string, value: number | null) => {
-    setLineItems((prev) =>
-      prev.map((li) => {
-        if (li.tempId !== tempId) return li;
-        // #2865 (SA-632 H1): a typed price shapes the line and would settle a PENDING one as cases: refused in the
-        // logic, exactly like a quantity edit (the price controls are disabled while pending as well).
-        if (refusesLineEdit(li, "price")) return li;
-        if (value == null) {
-          // Clear override — revert to the memory (SA-1068 M19), else to special or list price
-          const memory = memoryOf(li);
-          return {
-            ...li,
-            discountedPrice: undefined,
-            systemPrefill: undefined,
-            prefillCustomerId: undefined,
-            overrideReason: undefined,
-            unitPrice: memory ?? li.specialPrice ?? li.listPrice,
-            priceType: memory != null ? "MANUAL" : li.specialPrice != null ? "SPECIAL" : "STANDARD",
-            startOnDefaultUnit: false,
-          };
-        }
-        // #2696(c): the server's own rule A (@routeflow/pricing decideStaffOverride) — within ½¢
-        // of the special / list price is no override; below list DISCOUNTED, at/above MANUAL (an
-        // upsell: the base is hidden from the customer server-side, shown green to the operator).
-        // SA-1068 M18: unknown memories count, so a failed read and a driver are covered too.
-        const next = applyTypedPrice(li, value, {
-          memoryMayBook: priceHistory === undefined || memoryOf(li) != null,
-        });
-        const consumed = {
-          ...next,
-          startOnDefaultUnit: false,
-          systemPrefill: undefined,
-          prefillCustomerId: undefined,
-        };
-        return consumed.discountedPrice == null
-          ? { ...consumed, overrideReason: undefined }
-          : consumed;
-      }),
-    );
+  /** One line with a typed price; null clears it. */
+  const withPrice = (li: LineItem, value: number | null): LineItem => {
+    // #2865 (SA-632 H1): a typed price shapes the line and would settle a PENDING one as cases: refused in the
+    // logic, exactly like a quantity edit (the price controls are disabled while pending as well).
+    if (refusesLineEdit(li, "price")) return li;
+    if (value == null) {
+      // Clear override — revert to the memory (SA-1068 M19), else to special or list price
+      const memory = memoryOf(li);
+      return {
+        ...li,
+        discountedPrice: undefined,
+        systemPrefill: undefined,
+        prefillCustomerId: undefined,
+        overrideReason: undefined,
+        unitPrice: memory ?? li.specialPrice ?? li.listPrice,
+        priceType: memory != null ? "MANUAL" : li.specialPrice != null ? "SPECIAL" : "STANDARD",
+        startOnDefaultUnit: false,
+      };
+    }
+    // #2696(c): the server's own rule A (@routeflow/pricing decideStaffOverride) — within ½¢
+    // of the special / list price is no override; below list DISCOUNTED, at/above MANUAL (an
+    // upsell: the base is hidden from the customer server-side, shown green to the operator).
+    // SA-1068 M18: unknown memories count, so a failed read and a driver are covered too.
+    const next = applyTypedPrice(li, value, {
+      memoryMayBook: priceHistory === undefined || memoryOf(li) != null,
+    });
+    const consumed = {
+      ...next,
+      startOnDefaultUnit: false,
+      systemPrefill: undefined,
+      prefillCustomerId: undefined,
+    };
+    return consumed.discountedPrice == null ? { ...consumed, overrideReason: undefined } : consumed;
   };
 
   const setOverrideReason = (tempId: string, reason: string) =>
@@ -2375,6 +2370,24 @@ export function CreateOrderModal({
   // SA-1086: the live stock note per line (one read for the draft; a note only, the server decides at save).
   const lineStock = useNewOrderLineStock(lineItems, selectedCustomer?.id);
 
+  // W-3659: one flavor's typed price, offered to the others.
+  const familyPrice = useNewOrderFamilyPrice({
+    lineItems,
+    setLineItems,
+    hold: !priceEditAllowed || priceLayerUnconfirmed || pricingGate.blockPick,
+    customerId: selectedCustomer?.id,
+    tierOverrides: cpMap,
+    layerOf: priceLayer.layerOf,
+    withPrice,
+    // the scan screen has no search field: there the cursor goes to the sentence
+    toScan: scanScreenActive
+      ? undefined
+      : (now) => {
+          if (now) productSearchRef.current?.focus();
+          else scheduleScannerRefocus(productSearchRef, 50, { preventScroll: true });
+        },
+  });
+
   // The same LineItemRow for the create-order list and the scan screen, so the two can never drift.
   const renderLine = (
     li: LineItem,
@@ -2402,7 +2415,7 @@ export function CreateOrderModal({
           ? {
               customerId: selectedCustomer?.id,
               customerName: selectedCustomer?.businessName,
-              onUsePrice: (price) => setDiscountedPrice(li.tempId, price),
+              onUsePrice: (price) => familyPrice.used(li.tempId, price),
               summary: priceSummary,
             }
           : undefined
@@ -2429,10 +2442,11 @@ export function CreateOrderModal({
       onSetPieces={(value) => setPieces(li.tempId, value)}
       onSetUnitQty={(value) => setUnitQty(li.tempId, value)}
       onSetSellBy={(mode) => setSellBy(li.tempId, mode)}
-      onSetDiscountedPrice={(value) => setDiscountedPrice(li.tempId, value)}
-      onSetToFloor={(floorPrice) => setDiscountedPrice(li.tempId, floorPrice)}
+      onSetDiscountedPrice={(value) => familyPrice.typed(li.tempId, value ?? NaN)}
+      onSetToFloor={(floorPrice) => familyPrice.used(li.tempId, floorPrice)}
       onAckFloor={() => ackFloor(li.tempId)}
       onToggleCostRevealed={() => toggleCostRevealed(li.tempId)}
+      below={familyPrice.under(li.tempId)}
       onToggleNoteOpen={() => toggleNoteOpen(li.tempId)}
       onSetNote={(note) => setLineNote(li.tempId, note)}
       onUpdateUnlistedName={(name) => updateUnlistedName(li.tempId, name)}
@@ -2473,11 +2487,12 @@ export function CreateOrderModal({
       onSetPieces={(value) => setPieces(li.tempId, value)}
       onSetUnitQty={(value) => setUnitQty(li.tempId, value)}
       onSetSellBy={(mode) => setSellBy(li.tempId, mode)}
-      onSetDiscountedPrice={(value) => setDiscountedPrice(li.tempId, value)}
-      onSetToFloor={(floorPrice) => setDiscountedPrice(li.tempId, floorPrice)}
+      onSetDiscountedPrice={(value) => familyPrice.typed(li.tempId, value ?? NaN)}
+      onSetToFloor={(floorPrice) => familyPrice.typed(li.tempId, floorPrice)}
       onAckFloor={() => ackFloor(li.tempId)}
       onToggleCostRevealed={() => toggleCostRevealed(li.tempId)}
       onClose={close}
+      onLeave={familyPrice.leave}
       onSetOverrideReason={(reason) => setOverrideReason(li.tempId, reason)}
     />
   );
