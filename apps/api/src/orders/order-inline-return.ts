@@ -78,7 +78,10 @@ export async function prepareInlineReturn(
   const preview = edit?.previewReturn === true;
   // W-3747: refused, never ignored: an ignored preview would save
   if (preview && !(lines && (user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN")))
-    throw new ForbiddenException("Only staff can preview a return, on a change that carries one.");
+    throw new ForbiddenException({
+      code: API_ERROR_CODES.INLINE_RETURN_PREVIEW_NOT_ALLOWED,
+      message: "Only staff can preview a return, on a change that carries one.",
+    });
   if (!lines) return null;
   if (!user) throw new ForbiddenException("Inline returns need an authenticated staff caller");
   if (!svc) throw new ServiceUnavailableException("Inline returns are not available");

@@ -14,7 +14,7 @@ import { randomUUID } from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
-import { Logger } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -27,7 +27,8 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import { InvoicesService } from "../invoices/invoices.service";
-import { EditDryRun } from "./edit-overpay-judge";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
+import { EditDryRun } from "./edit-dry-run";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
@@ -1053,6 +1054,131 @@ describeDb(
           expect(await figures(f)).toEqual(before);
         } finally {
           orders.featureConfig = (quoteService as any).featureConfig = ship;
+        }
+      }, 120_000);
+      const Z = async (f: F) => {
+        const own = { tenantId, unit: "each", pricePerUnit: "60.00", currentStock: 1000 };
+        const z = await raw.product.create({ data: { ...own, name: `z ${run} ${++seq}` } as any });
+        productIds.push(z.id);
+        return { f, z: z.id, items: () => [{ productId: z.id, qty: 1, unitPrice: 60 }] };
+      };
+      const allBack = (f: F) => ({
+        items: [{ productId: f.x, boxes: 0, pieces: 10 }],
+        returnKey: `all-${f.orderId}`,
+      });
+      /** What the Returns box gets: the credit and each line's flags, or the refusal's code. */
+      const box = (f: F, items: object[], back: object[], more: object = {}) =>
+        save(f, {
+          items,
+          ...more,
+          inlineReturn: { items: back, returnKey: `pv-${f.orderId}` },
+          previewReturn: true,
+        }).then(
+          () => "saved",
+          (e: any) => (e instanceof EditDryRun ? (e.result as any) : e?.getResponse?.()?.code),
+        );
+      it("12: a product with a selling warning beside the return: the preview shows both flags, the save still asks", async () => {
+        const { f, z, items } = await Z(await delivered("r4-warn"));
+        await save(f, { items: [], inlineReturn: allBack(f) });
+        const never = (await Z(f)).z;
+        const plain = orders.sellingRestrictions;
+        orders.sellingRestrictions = {
+          getPolicy: async () => ({ enabled: true, staffChannelEnabled: true }),
+          assertLinesSellable: async (p: any) => {
+            if (p.lines.some((l: any) => l.productId === z) && !p.ack?.warningHash)
+              throw new ConflictException({ code: "RESTRICTION_WARNING", message: "asks" });
+          },
+        };
+        try {
+          const before = await everything(f);
+          expect(await box(f, items(), twoBack(f).items)).toMatchObject({
+            total: 20, // beyond what was sold: at the list price
+            chunks: [{ alreadyReturned: true }],
+          });
+          const y = [{ productId: never, boxes: 0, pieces: 1 }];
+          expect(await box(f, items(), y)).toMatchObject({
+            total: 60,
+            chunks: [{ neverSold: true }],
+          });
+          expect(await everything(f)).toEqual(before);
+          const back = twoBack(f).items.map((i) => ({
+            ...i,
+            alreadyReturnedReason: "came back twice",
+          }));
+          const body = { inlineReturn: { items: back, returnKey: `w-${f.orderId}` } };
+          expect(await codeOf(save(f, { ...body, items: items() }))).toBe("RESTRICTION_WARNING");
+          const yes = { warningHash: "a".repeat(64) };
+          expect(await codeOf(save(f, { ...body, ...yes, items: items() }))).toBe("saved");
+          expect((await figures(f)).credit).toBe(520);
+        } finally {
+          orders.sellingRestrictions = plain;
+        }
+      }, 120_000);
+      it("12: an invoice the save must bring in step first: the preview shows the flag and figure of 'Update invoice and save'", async () => {
+        const { f, items } = await Z(await delivered("r4-step"));
+        await earlier(f, "step", 250);
+        await raw.invoice.update({ where: { id: f.invoiceId }, data: { status: "DRAFT" } });
+        await raw.orderItem.update({ where: { id: f.lineX }, data: { invoicedQty: 10 } }); // Y's count says not billed
+        orders.fromOrder = new UpdateFromOrderService(prisma, orders.invoicesService);
+        try {
+          const back = [{ ...allBack(f).items[0], alreadyReturnedReason: "came back twice" }];
+          const before = await everything(f);
+          const shown = await box(f, items(), back);
+          expect(shown.chunks).toContainEqual(expect.objectContaining({ alreadyReturned: true }));
+          const typed = [...items(), { id: f.lineX, unitPrice: 45 }];
+          expect(await box(f, typed, back)).toBe("ORDER_INVOICES_NEED_REVIEW"); // the sheet asks which price: no figure yet
+          expect(await everything(f)).toEqual(before);
+          const body = { inlineReturn: { items: back, returnKey: `u-${f.orderId}` } };
+          const asked = save(f, { ...body, items: items() });
+          const { code, invoicePreview: p } = await asked.catch((e: any) => e.getResponse());
+          expect(code).toBe("ORDER_INVOICES_NEED_REVIEW");
+          const invoiceUpdate = {
+            invoiceId: f.invoiceId,
+            choices: {},
+            expectedUpdatedAt: p.updatedAt,
+            expectedNewTotal: p.newInvoiceTotal,
+            expectedOrderTotal: p.orderTotalAfter,
+          };
+          expect(await codeOf(save(f, { ...body, invoiceUpdate, items: items() }))).toBe("saved");
+          expect((await figures(f)).credit).toBe(250 + shown.total);
+        } finally {
+          orders.fromOrder = undefined;
+        }
+      }, 120_000);
+      it("12: a paid invoice the new price would leave overpaid: the preview shows the credit, the save refuses as before", async () => {
+        const f = await delivered("r4-paid");
+        const paid = { tenantId, invoiceId: f.invoiceId, amount: 550, method: "CASH" };
+        await raw.invoicePayment.create({ data: { ...paid, status: "PAID" } as any });
+        const before = await everything(f);
+        const items = () => [{ id: f.lineX, unitPrice: 45 }];
+        expect(await box(f, items(), twoBack(f).items)).toMatchObject({ total: 90 });
+        expect(await codeOf(save(f, { items: items(), inlineReturn: twoBack(f) }))).toBe(
+          "ORDER_EDIT_WOULD_OVERPAY",
+        );
+        expect({ ...(await everything(f)), rows: 0 }).toEqual({ ...before, rows: 0 });
+      }, 120_000);
+      it("12: a missing license or a credit limit the save must ask about: the preview shows the credit", async () => {
+        const f = await delivered("r4-ask");
+        const where = { id: f.customerId };
+        await raw.customer.update({ where, data: { creditLimit: 100 } });
+        const refuse = async () => {
+          throw new ConflictException({ code: "REGULATED_AUTH_REQUIRED", message: "asks" });
+        };
+        const { authGuard } = orders;
+        for (const [guard, mode, code] of [
+          [{ assertAuthorizedOrThrow: refuse }, "off", "REGULATED_AUTH_REQUIRED"],
+          [authGuard, "block", "CREDIT_LIMIT_EXCEEDED"],
+        ] as const) {
+          Object.assign(orders, { authGuard: guard, resolveCreditMode: async () => ({ mode }) });
+          try {
+            const items = () => [{ id: f.lineX, unitPrice: 55 }];
+            expect(await box(f, items(), twoBack(f).items)).toMatchObject({ total: 110 });
+            const now = save(f, { items: items(), inlineReturn: twoBack(f) });
+            expect(await codeOf(now)).toBe(code);
+          } finally {
+            delete orders.resolveCreditMode;
+            orders.authGuard = authGuard;
+          }
         }
       }, 120_000);
       it.each(["CUSTOMER", "DRIVER"])(

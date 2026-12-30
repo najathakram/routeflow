@@ -58,6 +58,7 @@ export function useInlineReturnQuote() {
         ? patchOrderItems({
             ...edit,
             ackSentRevert: true, // nothing is kept: the save itself still asks
+            expectedRevisionNumber: undefined,
             inlineReturn: { items: dto.items, returnKey: "preview" },
             previewReturn: true,
           })

@@ -164,6 +164,7 @@ export interface DeliveredLineEditInput {
     items?: readonly DeliveredLockEntry[];
     replaceAll?: boolean;
     inlineReturn?: unknown;
+    previewReturn?: boolean;
   };
   user: (DeliveredModeInput["user"] & { sub?: string; impersonatedBy?: string }) | undefined;
   isDiffPayload: boolean;
@@ -207,6 +208,7 @@ export interface DeliveredLineEdit {
     sale: boolean;
     invoiceLed: boolean;
     unbilled: number;
+    preview?: boolean;
     markRestated: (invoiceId: string, heldCounts?: HeldCounts, otherKept?: string) => void;
     heldCounts?: HeldCounts;
     asIfBilled?: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>;
@@ -735,6 +737,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return {
         excessToCredit: excess,
         unbilled,
+        preview: i.dto.previewReturn,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the

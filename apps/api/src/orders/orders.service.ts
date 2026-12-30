@@ -2093,7 +2093,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // order's lines onto that sent mirror. Re-judged under the row lock (order-edit-restrictions.ts).
     let restrictionPlan: rGate.EditPlan | null = null;
     const judgeEdit = await rGate.editIsJudged(this.prisma, order, orderId);
-    if (judgeEdit) {
+    if (judgeEdit && !inlineRet?.preview) {
       const tenant = rGate.tenantId(this.prisma, user, order.tenantId);
       restrictionPlan = await rGate.editPlan(
         { restrictions: this.sellingRestrictions, prisma: this.prisma },
@@ -2133,7 +2133,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // mutation so a block can't leave a half-edited order. Categories resolve from
     // the incoming products — the same snapshot the created/substituted lines now
     // persist below. orderId is passed so ORDER-scoped §8 overrides apply.
-    if (order.status !== "DRAFT") {
+    if (order.status !== "DRAFT" && !inlineRet?.preview) {
       const pids = (dto.items ?? []).map((i) => i.productId).filter(Boolean) as string[];
       const products = pids.length
         ? await this.prisma.forTenant().product.findMany({
@@ -3366,7 +3366,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 principal: user,
               },
             );
-          await creditGate();
+          if (!inlineRet?.preview) await creditGate();
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write

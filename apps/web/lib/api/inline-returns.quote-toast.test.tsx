@@ -41,7 +41,12 @@ it("W-3747: with the order's unsaved change the credit is asked of that save, no
   );
   const { result } = renderHook(() => useInlineReturnQuote(), { wrapper });
   const items = [{ productId: "p1", qty: 1, boxes: 0, pieces: 2 }];
-  const edit = { id: "o1", items: [{ id: "li-1", unitPrice: 45 }], replaceAll: false };
+  const edit = {
+    id: "o1",
+    items: [{ id: "li-1", unitPrice: 45 }],
+    replaceAll: false,
+    expectedRevisionNumber: 3, // the save alone asks about a stale copy
+  };
   await act(async () => {
     const quote = await result.current.mutateAsync({ customerId: "c1", items, edit });
     expect(quote.total).toBe(90);
