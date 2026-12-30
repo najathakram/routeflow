@@ -63,7 +63,7 @@ function mockRealPdf(invoice: object): Buffer {
 
 /** The words printed on a PDF: its streams unpacked, each text run put back together. */
 const pdfText = (pdf: Buffer): string =>
-  [...pdf.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
+  [...pdf.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\nendstream/g)]
     .map(([, body]) => {
       try {
         return inflateSync(Buffer.from(body, "latin1")).toString("latin1");

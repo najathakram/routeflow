@@ -244,6 +244,7 @@ export function createMockPrisma(): MockPrisma {
     tenantAddon: modelProxy(),
     tobaccoReport: modelProxy(),
     tenantConfig: modelProxy(),
+    policyValue: modelProxy(),
     tenantFeatureConfig: modelProxy(), // L8: the fulfilment model read (null = unset)
     idempotencyKey: modelProxy(),
     // B215: OrdersController.create's staff merge branch replays a same-key

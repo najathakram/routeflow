@@ -41,6 +41,16 @@ export function liveInvoicesOfSale(
   });
 }
 
+/** Is a line of this sale's invoices sold at a discount of its own? A sale's edit would drop it (W-3647). */
+export async function hasLineDiscount(
+  db: { invoiceItem: { findMany(args: object): Promise<unknown[]> } },
+  orderId: string,
+): Promise<boolean> {
+  const invoice = { orderId, status: { not: InvoiceStatus.VOID } };
+  const discounted = { where: { invoice, discount: { gt: 0 } }, select: { id: true }, take: 1 };
+  return (await db.invoiceItem.findMany(discounted)).length > 0;
+}
+
 /** The 409 of a sale billed by more than one live invoice: the one-click route is the sale editor (`path`). */
 export function saleHasSiblings(orderId: string): ConflictException {
   return new ConflictException({

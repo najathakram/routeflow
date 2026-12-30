@@ -91,6 +91,7 @@ import { changePassword, isAccountAdmin, setPassword } from "@/lib/auth";
 import { RegulatedSettingsTab } from "./_components/RegulatedSettingsTab";
 import { NotificationsSettingsTab } from "./_components/NotificationsSettingsTab";
 import { PackingSlipCard } from "./_components/PackingSlipCard";
+import { CostDisplayCard } from "./_components/CostDisplayCard";
 import { StatementGroupingCard } from "./_components/StatementGroupingCard";
 import { DueDigestCard } from "./_components/DueDigestCard";
 import { InvoicingPolicyCards } from "./_components/InvoicingPolicyCards";
@@ -2492,6 +2493,7 @@ function CostingTab() {
           <p className="text-xs text-navy/50">Only admins can change costing settings.</p>
         )}
       </div>
+      <CostDisplayCard canEdit={isAdmin} />
     </div>
   );
 }

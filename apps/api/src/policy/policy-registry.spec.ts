@@ -376,23 +376,23 @@ describe("credit.limitMode (W-1963 C1a)", () => {
 describe("pricing.costDisplay (W-2207 PR 4a)", () => {
   const e = ENTRIES.find((x) => x.key === "pricing.costDisplay");
 
-  it("is an admin enum off|hidden|visible, default visible (today), TENANT scope only", () => {
+  it("is an admin enum standard|off|hidden|shown, default standard (no choice made, W-3689), TENANT scope only", () => {
     expect(e).toMatchObject({
       area: "pricing",
       kind: "enum",
       group: "ADMIN",
       editableBy: "tenant",
-      default: "visible",
+      default: "standard",
     });
     expect([...(e?.scopes ?? [])]).toEqual(["TENANT"]);
-    for (const ok of ["off", "hidden", "visible"])
+    for (const ok of ["standard", "off", "hidden", "shown"])
       expect(e?.schema.safeParse(ok).success).toBe(true);
-    for (const bad of ["shown", "", true, null, 1])
+    for (const bad of ["visible", "", true, null, 1])
       expect(e?.schema.safeParse(bad).success).toBe(false);
   });
 
   it("an invalid stored value does not validate, so a read falls back to the default", () => {
     expect(e?.schema.safeParse(true).success).toBe(false);
-    expect(e?.default).toBe("visible");
+    expect(e?.default).toBe("standard");
   });
 });

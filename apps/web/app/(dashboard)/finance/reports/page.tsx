@@ -25,6 +25,7 @@ import { ReportToolbar } from "@/components/ReportToolbar";
 import { RefundHistoryReport } from "@/components/RefundHistoryReport";
 import { BadDebtsReport } from "./_components/BadDebtsReport";
 import { exportReportCSV, printReport } from "@/lib/report-export";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { paymentMethodLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
 import {
   BarChart,
@@ -1725,6 +1726,7 @@ const RETURNED_COST_NOTE =
 
 function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useProfitAndLoss(from, to);
+  const { shown } = useCostDisplay();
   void isFetching;
   if (isLoading) return <Spinner />;
   if (isError) return <ErrorState onRetry={() => refetch()} />;
@@ -1758,17 +1760,21 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
         <div
           className={cn(
             "min-w-0 rounded-xl border p-4",
-            d.netProfit >= 0 ? "border-success/30 bg-success-bg" : "border-danger/30 bg-danger-bg",
+            !shown
+              ? "border-surface-border bg-white"
+              : d.netProfit >= 0
+                ? "border-success/30 bg-success-bg"
+                : "border-danger/30 bg-danger-bg",
           )}
         >
           <p className="text-xs text-navy/70 uppercase font-medium">Net Profit</p>
           <p
             className={cn(
               "text-2xl font-bold tabular-nums xl:text-xl 2xl:text-2xl mt-1",
-              d.netProfit >= 0 ? "text-success" : "text-danger",
+              !shown ? "text-navy" : d.netProfit >= 0 ? "text-success" : "text-danger",
             )}
           >
-            {fmt(d.netProfit)}
+            <Cost>{fmt(d.netProfit)}</Cost>
           </p>
         </div>
       </div>
@@ -1790,7 +1796,9 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
             </tr>
             <tr>
               <td className="px-4 py-2.5 pl-8 text-navy/70">Cost of Goods Sold</td>
-              <td className="px-4 py-2.5 text-right text-navy">{fmt(d.cogs)}</td>
+              <td className="px-4 py-2.5 text-right text-navy">
+                <Cost>{fmt(d.cogs)}</Cost>
+              </td>
             </tr>
             {d.landedCostTrueUp ? (
               <tr>
@@ -1798,7 +1806,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
                   Freight, duty and fees on goods already sold
                 </td>
                 <td className="px-4 py-2 text-right text-xs text-navy/60">
-                  of which {fmt(d.landedCostTrueUp)}
+                  of which <Cost>{fmt(d.landedCostTrueUp)}</Cost>
                 </td>
               </tr>
             ) : null}
@@ -1808,14 +1816,14 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
                   Goods back on the shelf, from returns
                 </td>
                 <td className="px-4 py-2 text-right text-xs text-navy/60">
-                  of which {fmt(-d.returnedCost)}
+                  of which <Cost>{fmt(-d.returnedCost)}</Cost>
                 </td>
               </tr>
             ) : null}
             <tr className="bg-surface-raised/50">
               <td className="px-4 py-2.5 font-semibold text-navy">Gross Profit</td>
               <td className="px-4 py-2.5 text-right font-semibold text-navy">
-                {fmt(d.grossProfit)}
+                <Cost>{fmt(d.grossProfit)}</Cost>
               </td>
             </tr>
             {Object.entries(d.expensesByCategory ?? {}).map(([cat, amt]) => (
@@ -1845,10 +1853,10 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
               <td
                 className={cn(
                   "px-4 py-3 text-right font-bold text-lg",
-                  d.netProfit >= 0 ? "text-success" : "text-danger",
+                  !shown ? "text-navy" : d.netProfit >= 0 ? "text-success" : "text-danger",
                 )}
               >
-                {fmt(d.netProfit)}
+                <Cost>{fmt(d.netProfit)}</Cost>
               </td>
             </tr>
           </tbody>
@@ -2498,14 +2506,15 @@ function FinanceReportsContent() {
           {false ? null : (
             <div className="space-y-5 p-4 md:p-6">
               {/* Report header */}
-              <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-semibold text-navy">
                     {activeInfo?.label ?? activeReport}
                   </h2>
                   <p className="text-sm text-navy/70">{activeInfo?.description}</p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeReport === "profit-loss" && <CostEye />}
                   <button
                     onClick={handleExport}
                     className="flex items-center gap-1.5 rounded border border-surface-border px-3 py-1.5 text-sm font-medium text-navy/70 hover:bg-surface-raised"

@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
+import { CostPage } from "@/test-utils/cost-page";
 import NewInvoicePage from "./page";
 import { lineRowGrid } from "./row-grid";
 
@@ -89,7 +90,11 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 
 async function openOtherCharge() {
   const user = userEvent.setup();
-  renderWithProviders(<NewInvoicePage />);
+  renderWithProviders(
+    <CostPage>
+      <NewInvoicePage />
+    </CostPage>,
+  );
   await user.click(
     await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
@@ -106,7 +111,11 @@ const cls = (el: Element) => el.className.toString().split(/\s+/);
 
 async function lineAfterScan(basis: RegExp) {
   const user = userEvent.setup();
-  renderWithProviders(<NewInvoicePage />);
+  renderWithProviders(
+    <CostPage>
+      <NewInvoicePage />
+    </CostPage>,
+  );
   await user.click(await screen.findByRole("button", { name: basis }));
   if (/new invoice/i.test(basis.source)) {
     await user.click(screen.getByPlaceholderText(/search customers/i));
@@ -300,7 +309,11 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
 
   it("a blank sale line's aids row is empty and hidden below md (no stray gap)", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<NewInvoicePage />);
+    renderWithProviders(
+      <CostPage>
+        <NewInvoicePage />
+      </CostPage>,
+    );
     await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     const row = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!.children[1];
     expect(row).toBeEmptyDOMElement();

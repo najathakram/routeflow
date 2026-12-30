@@ -4,12 +4,16 @@ import * as React from "react";
 import { Download } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { downloadCsv } from "@/lib/export";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import {
   ANALYTICS_CSV,
   analyticsCsvFilename,
   type AnalyticsCsvData,
   type AnalyticsCsvSlug,
 } from "./analytics-csv";
+
+/** The cards whose file holds cost, margin or profit. */
+const COST_CSV: ReadonlySet<AnalyticsCsvSlug> = new Set(["gross-margin", "margin-alerts"]);
 
 /**
  * Small "Download CSV" icon button for one analytics card, built client-side from the card's
@@ -32,8 +36,11 @@ export function AnalyticsCsvButton<S extends AnalyticsCsvSlug>({
   bare?: boolean;
 }) {
   const { user } = useAuth();
+  const { shown: costShown } = useCostDisplay();
   if (user?.role !== "OPERATOR" && user?.role !== "TENANT_ADMIN") return null;
   if (loading) return null;
+  // W-3689: costs hidden on the page can't leave it as a file either
+  if (!costShown && COST_CSV.has(slug)) return null;
 
   const spec = ANALYTICS_CSV[slug] as {
     headers: string[];

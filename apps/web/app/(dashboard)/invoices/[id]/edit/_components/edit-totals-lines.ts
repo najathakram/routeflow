@@ -13,6 +13,9 @@ interface FormLine {
   qty: number;
   unitsPerBox?: number;
   unitLabel?: string;
+  /** Set by a pick in the unit list: `unitFactor` is that unit's pieces. */
+  sellBy?: string;
+  unitFactor?: number;
   locked?: boolean;
   storedBoxes?: number;
   storedPieces?: number;
@@ -30,7 +33,11 @@ export function editTotalsLines(items: FormLine[], stored: ReadonlyArray<StoredL
         (it.productId || it.description.trim() || Number(it.unitPrice) > 0),
     )
     .map((it) => {
-      const row = stored.find((s) => s.id === it.id && s.productId === it.productId);
+      // W-3746: a unit picked in this edit counts from the form alone; the stored unit no longer holds
+      const picked = it.sellBy != null || it.unitFactor != null;
+      const row = picked
+        ? undefined
+        : stored.find((s) => s.id === it.id && s.productId === it.productId);
       // same line, product and quantity (a unit line's form qty is its count of units)
       if (row && it.qty === Number(it.unitLabel ? (row.boxes ?? row.qty) : row.qty))
         return row as EditedLine;
@@ -42,7 +49,7 @@ export function editTotalsLines(items: FormLine[], stored: ReadonlyArray<StoredL
       };
       // a sent sale's unit line holds the count of its unit, not pieces
       if (it.unitLabel) {
-        const factor = Number(row?.unitsPerBox ?? 1) || 1;
+        const factor = Number(it.unitFactor ?? row?.unitsPerBox ?? 1) || 1;
         const qty = it.qty * factor;
         return { ...figures, unitLabel: it.unitLabel, boxes: it.qty, qty, unitsPerBox: factor };
       }

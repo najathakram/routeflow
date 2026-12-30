@@ -279,7 +279,7 @@ describe("W-2604 Undo after saving a sent sale", () => {
     renderWithProviders(<EditInvoicePage />);
     ready({ data: preview(66, 44, 2, [cut(6, 4)]) });
     const t = await saveToast();
-    expect(t.title).toBe("Invoice updated");
+    expect(t.title).toBe("Invoice updated. The order changed too.");
     expect(t.action).toBeUndefined();
   });
 
@@ -344,7 +344,7 @@ describe("W-2604 Undo after saving a sent sale", () => {
 
   const noUndo = async () => {
     const t = await saveToast();
-    expect(t.title).toBe("Invoice updated");
+    expect(t.title).toBe("Invoice updated. The order changed too.");
     expect(t.action).toBeUndefined();
     expect(patch).not.toHaveBeenCalled();
   };

@@ -215,7 +215,7 @@ import { normalizeMailWallEntry, readMailWall, writeMailWall } from "../email/re
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
 import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { STAFF_ACCESS_AUDIENCE } from "../auth/session-token";
-import { newTenantConfigData } from "../tenants/new-tenant-config";
+import { newTenantConfigData, newTenantCostDisplay } from "../tenants/new-tenant-config";
 
 /** 409 TENANT_TRIAL_EXTEND_NOT_ALLOWED: an ACTIVE tenant is never moved to TRIAL. */
 function activeTenantTrialRefusal(): ConflictException {
@@ -607,6 +607,7 @@ export class PlatformAdminService {
       await tx.tenantConfig.create({
         data: newTenantConfigData({ tenantId: tenant.id, businessName, timezone }),
       });
+      await tx.policyValue.create({ data: newTenantCostDisplay(tenant.id) });
 
       await tx.expenseCategory.createMany({
         data: IRS_SYSTEM_CATEGORIES.map((c) => ({
