@@ -797,7 +797,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
   it("O1 the button: the person's Edit opens, the admin's and an Everything employee's stay on the order", async () => {
     const { t, id } = await ordered();
     const all = await everything(t);
-    const seen = [];
+    const seen: unknown[] = [];
     for (const who of [t.me, t.admin, all, t.colleague])
       seen.push((await t.read(id, who)).editAction ?? null); // eslint-disable-line no-await-in-loop
     expect(seen).toEqual(["EDIT", "EDIT_ORDER", null, null]);
@@ -881,7 +881,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     const all = await everything(s.t);
     const before = await s.figures();
     const body = await s.to({ unitPrice: 10 });
-    const got = [];
+    const got: unknown[] = [];
     for (const who of [s.t.admin, all, s.t.colleague]) got.push(await refusedWith(s.t.edit(s.id, body, who)).then((r) => [r?.code, r?.reason])); // eslint-disable-line no-await-in-loop
     expect(got).toEqual([
       ["INVOICE_EDIT_REFUSED", "ORDER_LINKED"],
