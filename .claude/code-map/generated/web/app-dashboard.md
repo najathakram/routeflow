@@ -31,6 +31,7 @@
 - `apps/web/app/(dashboard)/compliance/[categoryId]/_components/CompliancePackPanel.tsx`: `CompliancePackPanel({…})`
 - `apps/web/app/(dashboard)/compliance/[categoryId]/page.tsx`: `RegulatedSectionPage()`
 - `apps/web/app/(dashboard)/compliance/page.tsx`: `CompliancePage()`
+- `apps/web/app/(dashboard)/credit-notes/[id]/_components/CreditMemoPaperActions.tsx`: `CreditMemoPaperActions({…})`
 - `apps/web/app/(dashboard)/credit-notes/[id]/_components/EditCreditNoteModal.tsx`: `EditCreditNoteModal({…})`
 - `apps/web/app/(dashboard)/credit-notes/[id]/_components/ReturnBackedNotice.tsx`: `ReturnBackedNotice({…})`
 - `apps/web/app/(dashboard)/credit-notes/[id]/_components/VoidCreditNoteDialog.tsx`: `VoidCreditNoteDialog({…})`
@@ -238,11 +239,12 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`, `servedOnly(input, short)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-totals-lines.ts`: `editTotalsLines(items, stored)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-changes.ts`: `type LineChange`, `lineWords(l, amount)`, `lineChangesOf(stored, typed)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-levy.ts`: `lineLevy(it, priced, stored, category?)`, `useLineLevy(items, rows)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts`: `mirrorLines(i)`, `savedDraftLines(i)`, `mirrorState(i)`, `headerOnlyBody(dto)`, `type MirrorStop`, `OWN_INVOICE_WORDS`, `mirrorStopOfAnswer(p)`, `mirrorStopOfError(err)`, `isBare400(err)`, `mirrorRefusalWords(err, mirror)`, `isEditStale(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/nothing-surprising.ts`: `movedCredit(a)`, `nothingSurprising(preview, shownTotal, exemptButTaxed)`, `interface SoldLine`, `interface Sold`, `soldAs(lines, match)`, `soldQty(pieces, {…})`, `stockCount(rows, lines)`, `stockWords(rows, lines)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/undo-save.ts`: `useCloseUndo()`, `undoOffer({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useMovedPrices.tsx`: `useMovedPrices(o)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useMovedPrices.tsx`: `type MovedLine`, `useMovedPrices(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useStartCarry.ts`: `useStartCarry(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
@@ -291,6 +293,7 @@
 - `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `LINE_ROW_CLASS`, `MOBILE_FIELD_LABEL`, `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`, `EDIT_LINE_GRID_SHORT`
 - `apps/web/app/(dashboard)/invoices/new/sale-undo.ts`: `saleUndoAction(inv, body, revert, toast, open)`
 - `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useToastInset(px)`, `useBarHeightWithInset(active)`
+- `apps/web/app/(dashboard)/invoices/new/use-customer-switch.ts`: `useCustomerSwitch(o)`
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
 - `apps/web/app/(dashboard)/invoices/new/use-family-price.tsx`: `useFamilyPrice({…})`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
@@ -661,7 +664,3 @@
 - `apps/web/app/(dashboard)/settings/_components/ProductTotalsCard.tsx`: `ProductTotalsCard()`
 - `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`
 - `apps/web/app/(dashboard)/settings/_components/RegulatedSettingsTab.tsx`: `RegulatedSettingsTab()`
-- `apps/web/app/(dashboard)/settings/_components/RoleBadge.tsx`: `RoleBadge({…})`
-- `apps/web/app/(dashboard)/settings/_components/RouteDefaultsCard.tsx`: `RouteDefaultsCard()`
-- `apps/web/app/(dashboard)/settings/_components/SendingDomainCard.tsx`: `SendingDomainCard()`
-- `apps/web/app/(dashboard)/settings/_components/SettingsCardLoadState.tsx`: `SettingsCardLoadState({…})`

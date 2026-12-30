@@ -14,6 +14,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", justifyContent: "space-between", marginBottom: 14 },
   label: { fontSize: 8, color: "#666", marginBottom: 2 },
   block: { flex: 1 },
+  notes: { marginBottom: 14 },
   th: { flexDirection: "row", borderBottomWidth: 1, borderColor: "#999", paddingBottom: 4 },
   tr: { flexDirection: "row", paddingVertical: 4, borderBottomWidth: 0.5, borderColor: "#ddd" },
   colName: { flex: 4 },
@@ -55,10 +56,16 @@ export function PackingSlipPdfTemplate({ pages }: { pages: PackingSlipPage[] }) 
               {p.trackingNumber ? <Text>Tracking: {p.trackingNumber}</Text> : null}
             </View>
           </View>
+          {p.notes ? (
+            <View style={styles.notes}>
+              <Text style={styles.label}>ORDER NOTES</Text>
+              <Text>{p.notes}</Text>
+            </View>
+          ) : null}
           <View style={styles.th}>
             <Text style={styles.colName}>Item</Text>
             <Text style={styles.colSku}>SKU</Text>
-            <Text style={styles.colQty}>To pack</Text>
+            <Text style={styles.colQty}>{p.qtyTitle}</Text>
           </View>
           {p.lines.map((l, i) => (
             <View key={i} style={styles.tr} wrap={false}>

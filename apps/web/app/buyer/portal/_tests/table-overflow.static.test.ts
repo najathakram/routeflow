@@ -14,10 +14,7 @@ const SCAN_DIRS = ["app/buyer/portal", "app/(dashboard)", "app/(platform-admin)"
 const LOOKBACK_LINES = 8;
 
 /** Explicit false positives: "<file suffix>:<reason>" - keep empty unless justified. */
-const ALLOWLIST: Record<string, string> = {
-  // 2-column P&L statement (label + amount): never wider than a phone.
-  "app/(dashboard)/finance/reports/page.tsx": "two-column statement, fits 390px",
-};
+const ALLOWLIST: Record<string, string> = {};
 
 /** Tables that restack into cards below `sm` (display:block rows) cannot clip. */
 const CARD_LAYOUT_TABLE = /<table[^>]*className="[^"]*\bblock\b[^"]*\b(sm|md):table\b/;
