@@ -47,7 +47,8 @@ export function useLineScans<Row extends Line>(
     keyed?: boolean;
     typed?: boolean; // somebody changed the field since it was entered or highlighted
     broken?: { said?: boolean; long?: boolean }; // a part of a scan may stand in the field; false: more of it may come
-  }>({ pieces: [], last: -Infinity, end: -Infinity }).current;
+    tabbed: number; // a Tab went on from a field that was just named
+  }>({ pieces: [], last: -Infinity, end: -Infinity, tabbed: -Infinity }).current;
   const clear = () => {
     live.timer = void clearTimeout(live.timer);
     live.pieces = [];
@@ -198,6 +199,9 @@ export function useLineScans<Row extends Line>(
       onKeyDownCapture(e: React.KeyboardEvent) {
         const el = fieldOf(e);
         const isText = (live.keyed = e.key.length === 1);
+        const held = e.key === "Enter" && e.timeStamp - live.tabbed < SCAN_STALL_MAX_MS;
+        live.tabbed = -Infinity;
+        if (held) return void (e.preventDefault(), e.stopPropagation()); // the scanner's own Enter, once
         if (!el || e.nativeEvent.isComposing) return;
         const edits = /^(Arrow|Back|Del|Esc|Home|End|Page)/.test(e.key);
         if (e.repeat || edits || ((e.ctrlKey || e.metaKey) && isText))
@@ -211,6 +215,7 @@ export function useLineScans<Row extends Line>(
         const asked = live.broken?.said;
         if (!settle(e.timeStamp) && !again) {
           clear();
+          if (e.key === "Tab" && live.broken?.said) live.tabbed = e.timeStamp;
           if (e.key === "Tab" || !live.broken) return;
           if (asked || !live.broken.said) check(el); // a broken scan's Enter sends nothing, nor does a second one right behind it
           live.last = live.end = e.timeStamp;

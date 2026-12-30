@@ -1282,6 +1282,47 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)(
         expect(screen.getAllByText(QTY).length).toBeGreaterThan(1);
       });
 
+      it("the scanner sends Tab, then Enter: named, Tab moves on, one Enter is held", async () => {
+        const qty = await parts("7330000", 1500, "00035", 70);
+        const { pack } = boxes(0);
+        expect(key(qty, "Tab")).toBe(true); // not stopped: the browser moves on
+        expect(screen.getAllByText(QTY).length).toBeGreaterThan(0);
+        focus(pack);
+        await wait(10);
+        expect(submits(pack)).toBe(false);
+        await wait(100);
+        expect(submits(pack)).toBe(true); // once only, and soon after too
+        expect(screen.getAllByText(QTY).length).toBeGreaterThan(0);
+        expect(qty.value).toBe("733000000035");
+      });
+
+      it("the same Tab, and Enter 1.1 s later: Enter goes", async () => {
+        const qty = await parts("7330000", 1500, "00035", 70);
+        key(qty, "Tab");
+        focus(boxes(0).pack);
+        await wait(1100);
+        expect(submits(boxes(0).pack)).toBe(true);
+      });
+
+      it("the same Tab, then the save button by mouse: not held", async () => {
+        const qty = await parts("7330000", 1500, "00035", 70);
+        key(qty, "Tab");
+        press(pages[name].save);
+        await wait(0);
+        expect(sent()).toEqual([["cola 733000000035 x 9.99"]]); // as it stands, and named
+      });
+
+      it("a typed figure, Tab and a fast Enter, no notice: Enter goes", async () => {
+        await pages[name].open();
+        const { qty, pack } = boxes(0);
+        await typeOver(qty, "24");
+        key(qty, "Tab");
+        focus(pack);
+        await wait(10);
+        expect(submits(pack)).toBe(true);
+        expect(screen.queryByText(/two parts/)).toBeNull();
+      });
+
       it("a typed 12, then an unknown code: 12 stays, one question, then Enter goes", async () => {
         const qty = await parts("12", 1200, NONE);
         submits(qty);
