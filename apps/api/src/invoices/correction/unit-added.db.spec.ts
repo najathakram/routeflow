@@ -944,13 +944,11 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     expect(await s.stock()).toBe(88);
   }, 120_000);
 
-  it("switch off: refused as it always was, nothing written", async () => {
+  it("W-3773: switch off, the admin's 1 Case to 2 Boxes: the same bill and stock as with it on", async () => {
     const s = await caseSale();
     h.switchOn.delete(s.tenantId);
-    const before = await s.invoice();
-    await expect(s.save(await sold(s, "Box", 2, 13))).rejects.toMatchObject({ status: 400 });
-    expect(await s.invoice()).toEqual(before);
-    expect(await s.stock()).toBe(88);
+    const line = { qty: 12, boxes: 2, unitLabel: "Box", unitsPerBox: 6 };
+    await saves(s, await sold(s, "Box", 2, 13), { total: 126, stock: 88, line });
   }, 120_000);
 
   // R-4757 1: a typed price is the new unit's price even when it equals the old unit's.
