@@ -1,6 +1,5 @@
 /** W-3647 T21: the order page's own figure of a line that keeps a discount (the server saves the same). */
 import type { OrderItem } from "@/lib/api/orders";
-import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
 import { buildEditItemFromLine, editLineSubtotal } from "./_components/order-line-edit";
 
 const line = {
@@ -29,10 +28,12 @@ it("a line the server gives no discount for is as before", () => {
   expect(editLineSubtotal({ ...own, unitPrice: 18 })).toBe(180);
 });
 
-it("the save's sentence is in the toast", () => {
-  const notice = "The $10.00 discount is $5.00 for now.";
-  expect(orderEditSavedToast("Saved", { notice }, { push: jest.fn() })).toMatchObject({
-    title: "Saved",
-    description: notice,
-  });
+// an answer that isn't converted (an old line, or a decimal as text) must not show a wrong amount
+it.each([
+  ["10.00", 170],
+  [null, 180],
+])("the server's %s, price 18.00: %s", (lineDiscount, amount) => {
+  const raw = buildEditItemFromLine({ ...line, lineDiscount });
+  expect(raw.lineDiscount).toBe(Number(lineDiscount));
+  expect(editLineSubtotal({ ...raw, unitPrice: 18 })).toBe(amount);
 });

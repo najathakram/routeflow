@@ -432,7 +432,7 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
       : undefined,
     // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
     promoFreeUnits: li.promoFreeUnits ?? null,
-    lineDiscount: li.lineDiscount,
+    lineDiscount: Number(li.lineDiscount ?? 0),
     // SA-378/388: unit line = unitLineCount (0 if LOCKED); PACK keeps boxes (boxes:0+pieces ⇒ 0).
     promoBaseUnits: li.promoFreeUnits
       ? Math.trunc(Number(isUnitLine ? unitCount : li.boxes != null ? li.boxes : li.qty) || 0)

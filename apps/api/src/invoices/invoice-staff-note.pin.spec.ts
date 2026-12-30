@@ -40,7 +40,6 @@ const HISTORY_WITHOUT_REASON = [
   "inventory/b562-repair/d2-repair.ts",
   "invoices/draft-order-restrictions.ts",
   "invoices/nightly-checks.ts",
-  "orders/line-discounts.ts",
   "orders/order-sale-judgement.ts",
   "orders/order-ship-state.ts",
 ];

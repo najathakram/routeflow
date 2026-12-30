@@ -302,7 +302,15 @@ const REGISTRY: Record<string, Entry> = {
   },
   "orders/line-discounts.ts::refit": {
     kind: "exempt",
-    reason: "subtotal only (W-3647)",
+    reason: "subtotal and lineDiscount only (W-3647)",
+  },
+  "orders/line-discounts.ts::fillLineDiscounts": {
+    kind: "exempt",
+    reason: "lineDiscount only (W-3647)",
+  },
+  "orders/line-discounts.ts::saveTypedDiscounts": {
+    kind: "exempt",
+    reason: "lineDiscount only (W-3647)",
   },
   "common/testing/copier-contract/copier-ast.ts::?": {
     kind: "exempt",

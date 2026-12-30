@@ -102,12 +102,10 @@ export async function settleSplitFreeUnits(
   for (const c of changes) {
     // the row as written, with what the locked read knows of its discount
     const held = { ...pre.find((l) => l.id === c.key), ...postById.get(c.key) };
+    const { subtotal, lineDiscount } = lessDiscount(c.subtotal, orderLineDiscount(held));
     await tx.orderItem.update({
       where: { id: c.key },
-      data: {
-        promoFreeUnits: c.free > 0 ? c.free : null,
-        subtotal: lessDiscount(c.subtotal, orderLineDiscount(held)),
-      },
+      data: { promoFreeUnits: c.free > 0 ? c.free : null, subtotal, lineDiscount },
     });
   }
 }

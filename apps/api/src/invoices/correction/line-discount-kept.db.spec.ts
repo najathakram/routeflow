@@ -9,8 +9,9 @@ jest.mock("../../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 import { randomUUID } from "crypto";
-import { roundMoney } from "@routeflow/pricing";
+import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import { describeDb } from "../../common/testing/db-spec";
+import { withLineDiscounts } from "../../orders/line-discounts";
 import { latestEditRevisionNumber } from "../../orders/order-revisions";
 import { UpdateFromOrderService } from "../update-from-order";
 import { InvoiceSaleEditor } from "./invoice-line-to-order-edit";
@@ -152,12 +153,14 @@ async function lineDiscountWorlds() {
     /** What the invoice page sends: the stored lines, `change` on the named one. */
     const body = async (change: Record<string, any> = {}, header = {}) => {
       const s = await inv();
+      const own = !h.switchOn.has(tenantId); // the draft's own page sends its box, in full; a sale's sends none
+      const rows = await withLineDiscounts(p, s.orderId, s.items as any[]);
       return {
         expectedUpdatedAt: s.updatedAt.toISOString(),
         ...(s.status === "DRAFT"
           ? { expectedOrderRevisionNumber: await latestEditRevisionNumber(p, s.orderId) }
           : {}),
-        items: s.items.map((r: any) => ({
+        items: rows.map((r: any) => ({
           id: r.id,
           productId: r.productId,
           description: r.description,
@@ -166,7 +169,7 @@ async function lineDiscountWorlds() {
           ...(r.boxes != null && !r.unitLabel ? { boxes: r.boxes, pieces: r.pieces ?? 0 } : {}),
           ...(r.promoFreeUnits ? { promoFreeUnits: r.promoFreeUnits } : {}),
           unitPrice: Number(r.unitPrice),
-          discount: Number(r.discount),
+          discount: Number((own ? r.lineDiscount : null) ?? r.discount),
           taxRate: Number(r.taxRate),
           notes: r.notes,
           ...change[nameOf(r)],
@@ -240,6 +243,17 @@ async function lineDiscountWorlds() {
     const show = async () => {
       const [i, o] = [await inv(), await order()];
       const credits = await p.advancePayment.findMany({ where: { tenantId } });
+      // on every order: a line's amount is its own figures less its discount, never below 0, or the order's discount took it
+      for (const l of o.lineItems as any[]) {
+        const n = (v: unknown) => (v == null ? null : Number(v));
+        const [qty, unitPrice, freeUnits] = [l.qty, l.unitPrice, l.promoFreeUnits].map(Number);
+        const pack = { boxes: n(l.boxes), pieces: n(l.pieces), unitsPerBox: n(l.unitsPerBox) };
+        const own = computeLineSubtotal({ qty, unitPrice, freeUnits, ...pack });
+        const less = roundMoney(Math.max(0, own - Number(l.lineDiscount ?? own - l.subtotal)));
+        const goods = roundMoney(o.lineItems.reduce((s: number, x: any) => s + +x.subtotal, 0));
+        if (goods > Number(o.discountAmount) || !Number(o.discountAmount))
+          expect(Number(l.subtotal)).toBe(less);
+      }
       return {
         total: Number(i.total),
         invoice: i.items.map(line).sort(),
@@ -392,16 +406,12 @@ async function lineDiscountWorlds() {
           },
         });
     }
-    /** What a save leaves in the order's History: each line's discount. */
+    /** What a save leaves on the order: each line's discount. */
     const record = async (orderId: string) => {
-      const lines = await p.orderItem.findMany({ where: { orderId } });
-      const note = lines.map((l: any) => {
-        const [qty, unitPrice, subtotal] = [l.qty, l.unitPrice, l.subtotal].map(Number);
-        const full = roundMoney(qty * unitPrice - subtotal);
-        return [l.id, { full, productId: l.productId, qty, unitPrice, subtotal }];
-      });
-      const snapshot = { items: [], fullDiscounts: Object.fromEntries(note) };
-      await p.orderRevision.create({ data: { tenantId, orderId, revisionNumber: 1, snapshot } });
+      for (const l of await p.orderItem.findMany({ where: { orderId } })) {
+        const lineDiscount = roundMoney(Number(l.qty) * Number(l.unitPrice) - Number(l.subtotal));
+        await p.orderItem.update({ where: { id: l.id }, data: { lineDiscount } });
+      }
     };
     if (state === "NO_BILL" && !o.unrecorded) await record((await order()).id);
     if (o.paid) await pay(...o.paid);
@@ -469,8 +479,7 @@ describeDb("W-3647: a line keeps its discount", () => {
           after: total,
           refuse: null,
         });
-        const saved = await w.save({ A: change }, header);
-        expect(saved.notice ?? "").toMatch(change.unitPrice === 0.5 ? /\$5\.00 for now/ : /^$/);
+        await w.save({ A: change }, header);
         expect(await w.show()).toMatchObject({
           total,
           invoice: [line, REST],
@@ -555,6 +564,10 @@ describeDb("W-3647: a line keeps its discount", () => {
         await w.p.invoiceItem.updateMany({
           where: { tenantId: w.tenantId },
           data: { discount: 0 },
+        });
+        await w.p.orderItem.updateMany({
+          where: { tenantId: w.tenantId },
+          data: { lineDiscount: null },
         });
         await w.save({ A: { unitPrice: 18, discount } });
         expect(await w.show()).toMatchObject({
@@ -949,6 +962,135 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       await w.p.invoice.updateMany({ ...where, data: { status: "SENT" } });
       await w.save({ A: { unitPrice: 20 } });
       expect(await w.show()).toMatchObject({ total: 196, orderTotal: 196 });
+    },
+    T,
+  );
+
+  /** The invoice's own page, on a draft: its box shows the discount and a person can type another. */
+  describe("the draft's own page", () => {
+    const page = async (o?: Opt) => {
+      const w = await world("SENT", { ...ONE, ...o });
+      await w.p.invoice.updateMany({ where: { tenantId: w.tenantId }, data: { status: "DRAFT" } });
+      all.h.switchOn.delete(w.tenantId);
+      const save = async (change: object) => {
+        await w.save({ A: change }, { expectedOrderRevisionNumber: undefined });
+        const now = await w.show();
+        expect(now.orderTotal).toBe(now.total);
+        return [now.total, Number((await w.order()).lineItems[0].lineDiscount)];
+      };
+      return { w, save };
+    };
+    it.each([
+      [
+        "0.00 and back, the box left alone",
+        [{ unitPrice: 0 }, { unitPrice: 20 }],
+        [
+          [0, 10],
+          [190, 10],
+        ],
+      ],
+      [
+        "0.50 and back, the box left alone",
+        [{ unitPrice: 0.5 }, { unitPrice: 20 }],
+        [
+          [0, 10],
+          [190, 10],
+        ],
+      ],
+      [
+        "typed as 0, then 19.50: it stays gone",
+        [{ discount: 0 }, { unitPrice: 19.5 }],
+        [
+          [200, 0],
+          [195, 0],
+        ],
+      ],
+      [
+        "typed as 4 while it had given way",
+        [{ unitPrice: 0.5 }, { discount: 4 }, { unitPrice: 20 }],
+        [
+          [0, 10],
+          [1, 4],
+          [196, 4],
+        ],
+      ],
+    ])(
+      "%s",
+      async (_n, changes: object[], want) => {
+        const { save } = await page();
+        const seen: number[][] = [];
+        for (const c of changes) seen.push(await save(c));
+        expect(seen).toEqual(want);
+      },
+      T,
+    );
+    it(
+      "an old line, its order line empty: 0.50 fills it, and back",
+      async () => {
+        const { w, save } = await page();
+        await w.p.orderItem.updateMany({
+          where: { tenantId: w.tenantId },
+          data: { lineDiscount: null },
+        });
+        expect(await save({ unitPrice: 0.5 })).toEqual([0, 10]);
+        expect(await save({ unitPrice: 20 })).toEqual([190, 10]);
+      },
+      T,
+    );
+  });
+
+  it(
+    "voided and billed again while the price was 0.00, then 20.00: 190.00",
+    async () => {
+      const w = await world("NO_BILL", ONE);
+      await w.edit({ A: { unitPrice: 0 } });
+      await w.part(10);
+      await w.voidAt(0);
+      await w.part(10);
+      expect(await w.bills()).toEqual(["A 10x0 less 0 = 0"]);
+      await w.edit({ A: { unitPrice: 20 } });
+      expect(await w.bills()).toEqual(["A 10x20 less 10 = 190"]);
+      expect(Number((await w.order()).total)).toBe(190);
+    },
+    T,
+  );
+
+  it(
+    "two part bills, one cut to 0.50 by Adjust prices and back",
+    async () => {
+      const w = await world("NO_BILL", ONE);
+      await w.part(6);
+      await w.part(4);
+      await w.adjust(0.5, { index: 0 });
+      expect(await w.bills()).toEqual(["A 6x0.5 less 3 = 0", "A 4x20 less 4 = 76"]);
+      await w.adjust(20, { index: 0 });
+      expect(await w.bills()).toEqual(["A 6x20 less 6 = 114", "A 4x20 less 4 = 76"]);
+      const o = await w.order();
+      expect([o.total, o.lineItems[0].lineDiscount].map(Number)).toEqual([190, 10]);
+    },
+    T,
+  );
+
+  it(
+    "an edit answers with the figure as a number, for the page that opens again before it reads",
+    async () => {
+      const w = await world("NO_BILL", ONE);
+      const r: any = await w.edit({ A: { unitPrice: 18 } });
+      expect(r.lineItems.map((l: any) => l.lineDiscount)).toEqual([10]);
+    },
+    T,
+  );
+
+  it(
+    "a discount typed on the invoice, then ANOTHER line's price on the order page: the row still shows it",
+    async () => {
+      const w = await world("SENT");
+      await w.edit({ B: { unitPrice: 9 } });
+      expect(await w.show()).toMatchObject({
+        total: 230,
+        invoice: ["A 10x20 less 10 = 190", "B 5x9 less 5 = 40"],
+        orderTotal: 230,
+      });
     },
     T,
   );
@@ -1447,8 +1589,7 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
       "1 x 20.00 less 10.00 to 8.00 is 0.00, and back is 10.00 (every invoice of the customer: %s)",
       async (bulk) => {
         const w = await all.world("SENT", { lines: [{ qty: 1, price: 20, less: 10 }, B] });
-        const r: any = await w.adjust(8, { bulk });
-        expect(r.notice).toMatch(/\$8\.00 for now/);
+        await w.adjust(8, { bulk });
         expect(await w.show()).toMatchObject({
           total: 45,
           invoice: ["A 1x8 less 8 = 0", "B 5x10 less 5 = 45"],

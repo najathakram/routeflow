@@ -349,7 +349,7 @@ export function buildReplaceAllLineData(
               freeUnits: 0,
             };
   const unitPrice = priced.unitPrice;
-  const subtotal = keepLineDiscount(replaceAllExisting?.stored, {
+  const money = keepLineDiscount(replaceAllExisting?.stored, {
     unitPrice,
     qty,
     boxes,
@@ -366,7 +366,7 @@ export function buildReplaceAllLineData(
     unitsPerBox:
       boxes != null && Number(product.unitsPerBox ?? 0) > 1 ? Number(product.unitsPerBox) : null,
     unitPrice,
-    subtotal,
+    ...money,
     status: "PENDING",
     notes: item.notes,
     priceType: priced.priceType,

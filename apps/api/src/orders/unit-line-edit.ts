@@ -603,7 +603,7 @@ export async function totalWithoutKeptPieces(
     return {
       ...li,
       ...split,
-      subtotal: keepLineDiscount(before.get(li.id), {
+      ...keepLineDiscount(before.get(li.id), {
         ...split,
         unitPrice,
         unitsPerBox,

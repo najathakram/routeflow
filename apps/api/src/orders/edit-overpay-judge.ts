@@ -35,7 +35,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
-import { gross, LINE_DISCOUNT_INCLUDE, markFull, orderLineDiscount } from "./line-discounts";
+import { gross, LINE_DISCOUNT_INCLUDE, takenDiscount } from "./line-discounts";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
@@ -269,7 +269,6 @@ async function assertOrderTotalCoversUnprojected(
       where: { orderId, status: { not: "CANCELLED" } },
       include: LINE_DISCOUNT_INCLUDE,
     });
-    await markFull(tx, { id: orderId }, lines);
     const before = gross(projectedTotal, Number(order?.tax ?? 0), lines) + OVERPAID_EPSILON;
     if (paid <= before || (prior != null && prior <= before)) return;
     const uncovered = live.find(
@@ -744,7 +743,7 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
 
 /** W-3647: the discount these lines keep. A credited line is judged on its figures before it, as it always was. */
 const discountOf = (lines: ReadonlyArray<OrderLine>) =>
-  roundMoney(lines.reduce((n, l) => n + orderLineDiscount(l), 0));
+  roundMoney(lines.reduce((n, l) => n + takenDiscount(l), 0));
 
 const REBUILD = { resync: true, partials: false };
 
@@ -873,11 +872,8 @@ async function judgeCreditFloor(
         };
         continue;
       }
-      const rows: ReadonlyArray<OrderLine> = (after ??= await markFull(
-        tx,
-        { id: orderId },
-        (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? [],
-      ));
+      const rows: ReadonlyArray<OrderLine> = (after ??=
+        (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
       const bare = (l: OrderLine) => ({ ...l, product: null }); // W-3647: the unit is judged by the line's own pack

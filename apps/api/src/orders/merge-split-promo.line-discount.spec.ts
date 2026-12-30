@@ -19,19 +19,19 @@ it("a merge that moves free units keeps each line's discount", () => {
     unitsPerBox: null,
     unitPrice: 10,
     subtotal: 55,
-    fullDiscount: 5, // read from its record before the merge (merge-lock-recheck.ts)
+    lineDiscount: 5,
     promoFreeUnits: null,
     priceType: PriceType.STANDARD,
     originalPrice: null,
     overriddenBy: null,
     ...more,
   });
-  const created: any = { kind: "create", full: 5, data: line("new", { id: undefined }) };
+  const created: any = { kind: "create", data: line("new", { id: undefined }) };
   const opts = { promos: [promo], canEarnNew: true, categoryFor: () => null };
   // the free unit goes to the oldest line: the one the merge never wrote
   const [, own] = allocateSplitFreeUnits([created], [line("own")], opts) as any[];
-  expect(own.data).toMatchObject({ promoFreeUnits: 1, subtotal: 45 });
+  expect(own.data).toMatchObject({ promoFreeUnits: 1, subtotal: 45, lineDiscount: 5 });
   // and to a line the merge wrote
   const [a] = allocateSplitFreeUnits([created, structuredClone(created)], [], opts) as any[];
-  expect(a.data).toMatchObject({ promoFreeUnits: 1, subtotal: 45 });
+  expect(a.data).toMatchObject({ promoFreeUnits: 1, subtotal: 45, lineDiscount: 5 });
 });

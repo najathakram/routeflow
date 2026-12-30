@@ -59,6 +59,7 @@ export interface LineItemState extends NewLineUnitFields {
   taxRate: number;
   discount: number;
   keepsDiscount?: boolean; // W-3647: that discount is its order line's: shown, never sent
+  fullDiscount?: number; // its order line's discount as the box first shows it
   /** Set when the product has box packaging (unitsPerBox > 1). `qty` stays in
    *  total pieces; boxes/pieces are derived from it so boxed lines prorate. */
   unitsPerBox?: number;

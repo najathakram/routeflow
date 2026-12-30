@@ -653,6 +653,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoice-terms-edit.ts#updateInvoiceTerms": "Order > Invoice", // W-1487: lockInvoiceRow first
     "invoices/invoice-write-off.ts#ensureWriteOffEvent": "Order > Invoice",
     "invoices/invoice-write-off.ts#writeOffInTx": "Order > Invoice",
+    "invoices/invoices.service.ts#applyPriceAdjustment": "Order > Invoice", // W-3647: the order row in a transaction of its own, before the invoice's
     "invoices/invoices.service.ts#deleteInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#markSent": "Order > Invoice > CreditNote",
     "invoices/invoices.service.ts#rebuildIssuedDepositMirrorOnDelivery": "Order > Invoice",

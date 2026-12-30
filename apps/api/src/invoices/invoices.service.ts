@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
 import { billedShare, recordedDiscount, type BillOpts } from "./line-discount-share";
-import { noticeOf } from "../orders/line-discounts";
+import * as ld from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -69,6 +69,7 @@ import {
   orderSyncLines,
   auditAttestedPacks,
   inPlacePatch,
+  typedDiscountLines,
   assertEditAuthoredPrices,
   invoiceHeaderData,
   editedIssueDate,
@@ -158,7 +159,6 @@ import {
   assertAdjustedTotalsSane,
   buildPriceAdjustmentUpdates,
   commitPriceAdjustment,
-  noteCutDiscounts,
   loadPriceAdjustmentReference,
   lockInvoiceForPriceAdjustment,
   preflightBulkPriceAdjustment,
@@ -2747,7 +2747,11 @@ export class InvoicesService {
         // SA-184/186: match the payload to THIS invoice's stored rows (by id, tenant-scoped; never by
         // productId), keep untouched rows verbatim and in place, re-price only changed lines. Rules
         // and reasoning: invoice-edit-plan.ts.
-        const { storedRows, isTaxExempt, invoice: cur } = locked;
+        const { isTaxExempt, invoice: cur } = locked;
+        // W-3647: a line's box shows its order line's discount in full; a price here may cut what the row holds of it
+        if (inv.orderId && locked.storedRows.some((r) => Number(r.discount) > 0))
+          await ld.fillLineDiscounts(tx, inv.orderId);
+        const storedRows = await ld.withLineDiscounts(tx, inv.orderId, locked.storedRows);
         // IF-2p: the line build is ONE body with the "What changes" preview (invoice-edit-figures.ts); the refusals that
         // judge the matches run first, before any line is built and before any write.
         const { matches, editLines } = await planEditedLines({
@@ -2858,6 +2862,7 @@ export class InvoicesService {
             payments: true,
           },
         });
+        await ld.saveTypedDiscounts(tx, typedDiscountLines(editLines));
         await overridden?.stamp(tx, id);
         const said = await moveCut(tx, { ...cur, items: storedRows }, u, cut); // W-3086
         const syncLines = orderSyncLines(editLines, storedRows, cur, invDiscount, shipping);
@@ -4031,7 +4036,7 @@ export class InvoicesService {
 
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
-    const said: string[] = []; // W-3647
+    let notice: string | undefined; // W-3647
     // Helper: update items on a single invoice and recalculate totals
     const applyToInvoice = async (
       inv: typeof invoice,
@@ -4053,7 +4058,12 @@ export class InvoicesService {
       // B662 (N-1/N-2): the status guard, the lines and the payments are all re-read UNDER the Invoice
       // lock (lockInvoiceForPriceAdjustment), and the writes are built from THOSE lines.
       // B662: item writes, invoice totals and the regulated-ledger sync commit or fail TOGETHER.
-      let note = async () => {};
+      const { orderId } = inv; // W-3647: in a transaction of its own, as the order row is locked before the invoice's
+      if (orderId && inv.items.some((i) => Number(i.discount) > 0))
+        await this.prisma.tenantTransaction(async (tx: any) => {
+          await lockOrderRow(tx, this.prisma.getTenantId(), orderId);
+          await ld.fillLineDiscounts(tx, orderId);
+        });
       await this.prisma.tenantTransaction(async (tx: any) => {
         // W-2009: customer-credit before the Invoice row lock (Block with a limit only), re-checked under it
         const creditFor = await lockRaiseCredit(tx, creditOn, iGate.tenantId(this.prisma), inv);
@@ -4076,7 +4086,6 @@ export class InvoicesService {
           warn: (m) => this.logger.warn(m),
         });
         if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row
-        note = () => noteCutDiscounts(this.prisma, live, itemUpdates, said);
         assertAdjustedTotalsSane(live, itemUpdates, isTaxExempt); // B1031: totals stay sane, before any write
         if (restampRate != null) {
           await tx.invoiceItem.updateMany({
@@ -4107,7 +4116,6 @@ export class InvoicesService {
       await this.commissionEngine.syncInvoiceCommissionSafe(inv.id);
       // Backward sync: a re-priced invoice updates its linked order's totals.
       if ((inv as any).orderId) await this.recomputeOrderFromInvoices((inv as any).orderId);
-      await note();
     };
 
     let sourceInScope = true;
@@ -4151,8 +4159,8 @@ export class InvoicesService {
         }
         if (localMap.size > 0) matched.push({ inv, localMap });
       }
-      const { plans, notice } = leavePaid(matched, invoice.id);
-      if (notice) said.push(notice);
+      const { plans, ...left } = leavePaid(matched, invoice.id);
+      notice = left.notice;
       // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
       plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
       const leaveOut = new Set(dto.leaveOutInvoiceIds); // W-3095
@@ -4189,7 +4197,7 @@ export class InvoicesService {
     // W-2012: the "from" date left this invoice out while others matched; the panel says so.
     return {
       ...result,
-      ...noticeOf([...new Set(said)]),
+      ...(notice && { notice }),
       ...(sourceInScope ? {} : { bulkSourceNotChanged: true }),
     };
   }

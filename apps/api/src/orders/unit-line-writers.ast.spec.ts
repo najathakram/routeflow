@@ -477,7 +477,9 @@ const FREE_WRITER_FILES = [
 /** Pre-existing free-function line writers under orders/ that predate this scan (shrink-only; classify one to remove it). */
 const KNOWN_UNSCANNED_FREE_WRITERS = [
   "orders/line-composition.ts::syncLineCompositions",
+  "orders/line-discounts.ts::fillLineDiscounts",
   "orders/line-discounts.ts::refit",
+  "orders/line-discounts.ts::saveTypedDiscounts",
   "orders/merge-lock-recheck.ts::deleteLoserGuarded",
   "orders/merge-unlisted-lines.ts::createUnlistedLoserLine",
   "orders/order-edit-composition.ts::restoreCarriedComposition",
@@ -573,7 +575,11 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/held-short-counts.ts::carryBilledCounts": ["invoicedQty"],
   "orders/note-alone.ts::saveNotesAlone": ["notes"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
-  "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
+  "orders/settle-split-free-units.ts::settleSplitFreeUnits": [
+    "lineDiscount",
+    "promoFreeUnits",
+    "subtotal",
+  ],
   "orders/line-position.ts::densifyOrderLines": ["position"],
   "orders/line-position.ts::restampKeptLines": ["position"],
   "orders/order-line-order.ts::reorderOrderLines": ["position"],
@@ -586,6 +592,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "categoryPriceIncludesTax",
     "categoryTaxRate",
     "categoryTaxType",
+    "lineDiscount",
     "notes",
     "orderId",
     "originalPrice",
@@ -615,6 +622,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "categoryPriceIncludesTax",
     "categoryTaxRate",
     "categoryTaxType",
+    "lineDiscount",
     "notes",
     "orderId",
     "originalPrice",
@@ -1156,6 +1164,7 @@ const REVISION_CALLS = [
  * writes `status` must carry a `lineStatus` reason saying why it cannot revive a line under an open editor.
  */
 const STATUS_COLUMNS = new Set([
+  "lineDiscount", // W-3647: alone it moves no amount; whoever writes `subtotal` with it is not STATUS_ONLY
   "deliveredQty",
   "invoicedQty",
   "backorderedPieces",
@@ -1212,6 +1221,14 @@ const REVISIONS: Record<string, RevisionRow> = {
     RECOMPUTE,
     "cancels orphan lines; reports `touched` so the caller bumps",
   ),
+  "orders/line-discounts.ts::saveTypedDiscounts": {
+    kind: "STATUS_ONLY",
+    why: "W-3647: a discount typed on a draft invoice; the back-sync of the same save writes the amount and bumps",
+  },
+  "orders/line-discounts.ts::fillLineDiscounts": {
+    kind: "STATUS_ONLY",
+    why: "W-3647: writes down what an old line already gives; the sale is unchanged",
+  },
   "orders/line-discounts.ts::refit": covered(
     UPDATE_ITEMS,
     "W-3647: line amounts settled in the edit's tx; approveChangeRequestAtStop calls it too and bumps the same way",

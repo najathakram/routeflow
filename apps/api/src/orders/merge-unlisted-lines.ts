@@ -1,4 +1,5 @@
 import { ItemStatus, type Prisma, type PriceType } from "@prisma/client";
+import { orderLineDiscount, type HeldOrderLine } from "./line-discounts";
 import { resolvedLineAuthor, type OrderItemAuthorChannel } from "./line-author-channel";
 
 /** A catalog-free loser line, ready to be appended to the merge winner as its own new line. */
@@ -8,6 +9,7 @@ export interface UnlistedMergeItem {
   unitPrice: number;
   /** The stored amount: the line moves as it is, its discount with it (W-3647). */
   subtotal: number;
+  lineDiscount: number;
   priceType: PriceType;
   originalPrice: number | null;
   overrideReason: string | null;
@@ -29,20 +31,22 @@ export function collectUnlistedLoserItems(
   losers: ReadonlyArray<{
     source?: string | null;
     sourceRecorded?: boolean | null;
-    lineItems: ReadonlyArray<{
-      id: string;
-      authorChannel?: string | null;
-      productId: string | null;
-      name: string | null;
-      qty: unknown;
-      unitPrice: unknown;
-      subtotal: unknown;
-      priceType: PriceType;
-      originalPrice: unknown;
-      overrideReason: string | null;
-      overriddenBy: string | null;
-      notes: string | null;
-    }>;
+    lineItems: ReadonlyArray<
+      HeldOrderLine & {
+        id: string;
+        authorChannel?: string | null;
+        productId: string | null;
+        name: string | null;
+        qty: unknown;
+        unitPrice: unknown;
+        subtotal: unknown;
+        priceType: PriceType;
+        originalPrice: unknown;
+        overrideReason: string | null;
+        overriddenBy: string | null;
+        notes: string | null;
+      }
+    >;
   }>,
   ranks: ReadonlyMap<string, number>,
 ): UnlistedMergeItem[] {
@@ -55,6 +59,7 @@ export function collectUnlistedLoserItems(
         qty: Number(li.qty),
         unitPrice: Number(li.unitPrice),
         subtotal: Number(li.subtotal),
+        lineDiscount: orderLineDiscount(li),
         priceType: li.priceType,
         originalPrice: li.originalPrice !== null ? Number(li.originalPrice) : null,
         overrideReason: li.overrideReason,
@@ -83,6 +88,7 @@ export async function createUnlistedLoserLine(
       qty: data.qty,
       unitPrice: data.unitPrice,
       subtotal: data.subtotal,
+      lineDiscount: data.lineDiscount,
       status: ItemStatus.PENDING,
       priceType: data.priceType,
       originalPrice: data.originalPrice,

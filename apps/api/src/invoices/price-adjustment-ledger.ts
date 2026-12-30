@@ -39,17 +39,8 @@ import {
 import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
 import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
-import type { PrismaService } from "../prisma/prisma.service";
 import { paidByDiscounts } from "./order-edit-revert-set";
-import { lockOrderRow } from "../credit-notes/credit-note-locks";
-import { appendStoredRevisionInTx, SYSTEM_INVOICE_SYNC_REVISION } from "../orders/order-revisions";
-import {
-  gaveWay,
-  LINE_DISCOUNT_INCLUDE,
-  markFull,
-  noteOf,
-  withLineDiscounts,
-} from "../orders/line-discounts";
+import { withLineDiscounts } from "../orders/line-discounts";
 
 const logger = new Logger("PriceAdjustment");
 
@@ -199,36 +190,6 @@ function repricedLineTotal(
   return roundMoney(beforeDiscount - discount);
 }
 
-/** `full`: the line's discount, when the new price leaves room for only a part of it. */
-type PriceUpdate = { id: string; data: Record<string, any>; full?: number };
-
-/** W-3647: a discount cut by the new price is said, and noted on its order, so it comes back when the price goes up. */
-export async function noteCutDiscounts(
-  prisma: PrismaService,
-  inv: { orderId: string | null; items: any[] },
-  updates: ReadonlyArray<PriceUpdate>,
-  said: string[],
-): Promise<void> {
-  const cut = new Map<string, number>();
-  for (const { id, data, full } of updates) {
-    const row = inv.items.find((i) => i.id === id);
-    if (!full || !row) continue;
-    cut.set(row.orderItemId, full);
-    said.push(gaveWay(row.description, full, data.discount));
-  }
-  const { orderId } = inv;
-  if (!orderId || cut.size === 0) return;
-  await prisma.tenantTransaction(async (tx: any) => {
-    await lockOrderRow(tx, prisma.getTenantId(), orderId);
-    const where = { orderId, status: { not: "CANCELLED" } };
-    const lines = await tx.orderItem.findMany({ where, include: LINE_DISCOUNT_INCLUDE });
-    const note = noteOf(await markFull(tx, { id: orderId }, lines), cut);
-    const source = SYSTEM_INVOICE_SYNC_REVISION;
-    const by = [undefined, undefined, note] as const;
-    await appendStoredRevisionInTx(tx, prisma.getTenantId(), orderId, source, ...by);
-  });
-}
-
 /**
  * The per-line writes of `applyPriceAdjustment` (moved here so `invoices.service.ts` holds flat, B662): the
  * new unit price and subtotal, and, for a REGULATED line, the category tax re-derived from the NEW subtotal
@@ -249,7 +210,7 @@ export function buildPriceAdjustmentUpdates(args: {
   invoiceStatus?: string;
   /** Where the B297 "stamped a NULL snapshot" warn goes, naming the line. Left out by the pre-flight projection (it writes nothing). */
   warn?: (message: string) => void;
-}): PriceUpdate[] {
+}): Array<{ id: string; data: Record<string, any> }> {
   const {
     items,
     localPriceMap,
@@ -270,7 +231,7 @@ export function buildPriceAdjustmentUpdates(args: {
       { qty: Number(li.qty) || 0, boxes: li.boxes, pieces: li.pieces, unitLabel: li.unitLabel },
       li.unitsPerBox ?? (li.productId ? unitsPerBoxByProduct.get(li.productId) : null) ?? 0,
     ).unitBasisQty;
-  const updates: PriceUpdate[] = [];
+  const updates: Array<{ id: string; data: Record<string, any> }> = [];
   for (const item of items) {
     const requested = localPriceMap.get(item.id);
     if (requested == null) continue;
@@ -311,7 +272,7 @@ export function buildPriceAdjustmentUpdates(args: {
       if (r.reason !== "kept-unpriceable") data.categoryTaxAmount = r.amount;
       if (r.stamp) Object.assign(data, r.stamp);
     }
-    updates.push({ id: item.id, data, ...(discount < full && { full }) });
+    updates.push({ id: item.id, data });
   }
   // B1031: the SAME guard create() and update() run, over the lines THIS re-price writes (a stored line it
   // leaves alone is not re-judged, SA-640): `newPrice * multiplier - lineDiscount` below zero stored a

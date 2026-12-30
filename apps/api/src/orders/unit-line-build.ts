@@ -29,6 +29,7 @@ import {
   roundMoney,
 } from "@routeflow/pricing";
 import { assertUnitLineSplit } from "./unit-line-split";
+import { lessDiscount } from "./line-discounts";
 import {
   asLadderProduct,
   lineUnitsPerBoxSnapshot,
@@ -339,6 +340,7 @@ export interface UnitLineData {
   overriddenBy?: string;
   promoFreeUnits: null;
   subtotal: number;
+  lineDiscount: number;
   notes: string | null | undefined;
   trackedCategoryId: string | null;
   trackedSubcategoryId: string | null;
@@ -591,7 +593,7 @@ export function buildUnitLine(input: {
     pieces: split.pieces,
     unitsPerBox: factor,
   });
-  const subtotal = Math.max(0, roundMoney(full - (input.lineDiscount ?? 0)));
+  const { subtotal, lineDiscount } = lessDiscount(full, input.lineDiscount);
   if (subtotal > MAX_LINE_SUBTOTAL) {
     throw new BadRequestException(
       `This line's total is over the ${MAX_LINE_SUBTOTAL} one line can hold.`,
@@ -614,6 +616,7 @@ export function buildUnitLine(input: {
       ...(stamp ?? {}),
       promoFreeUnits: null,
       subtotal,
+      lineDiscount,
       notes: item.itemNote || item.notes, // null empties it, as on a plain line
       trackedCategoryId: product.trackedCategoryId ?? null,
       trackedSubcategoryId: product.trackedSubcategoryId ?? null,

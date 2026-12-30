@@ -39,8 +39,6 @@ export interface SaleRevisionInput {
   dryRun?: boolean;
   /** W-2592: an undelivered order's draft (mirror-door.ts), with the order revision the page holds (a preview may hold none). */
   mirror?: { orderRevision?: number };
-  /** The sentences the save has for the person (its reply's and its preview's `notice`). */
-  said?: string[];
 }
 
 /** W-2580: the changed detail columns, the payment terms they leave (null: unchanged) and who saved them. */

@@ -2,7 +2,6 @@ import { InvoiceStatus } from "@prisma/client";
 import { orderLineTest, roundMoney, unitNameKey } from "@routeflow/pricing";
 import type { Projected } from "../orders/edit-overpay-judge";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
-import { markFull } from "../orders/line-discounts";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
 // discount-source: exempt (isPreTaxDoc reads the ORDER's own createdAt (an order has no source); the invoice rows it loads never reach the mode)
@@ -267,7 +266,6 @@ export async function loadResyncInputs(
   if (!invoiceByLine) return null;
   all ??= await readOrder();
   if (!all) return null;
-  await markFull(db, all, all.lineItems); // W-3647
   const order = { ...all, lineItems: all.lineItems.filter((l: any) => l.status !== "CANCELLED") };
   const kept = keptFeeLines(invoices, facts);
   const feeIdsOf = (inv: any): string[] =>

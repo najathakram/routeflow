@@ -8,7 +8,6 @@ import { withAfterCommit } from "../common/after-commit";
 import { compositionStampOf } from "./order-composition";
 import { customerIsTaxExempt, orderTotalsOf } from "./order-totals";
 import { discountModeOf } from "../common/discount-tax-mode";
-import { mergedNote } from "./line-discounts";
 import { appendMergeRevisionInTx, mergeNotesOf } from "./order-revisions";
 import * as authorship from "./line-author-channel";
 import { roundMoney } from "@routeflow/pricing";
@@ -225,6 +224,7 @@ export async function mergeAllPendingForCustomerImpl(
                   unitsPerBox: append.data.unitsPerBox,
                   unitPrice: append.data.unitPrice,
                   subtotal: append.data.subtotal,
+                  lineDiscount: append.data.lineDiscount,
                   promoFreeUnits: append.data.promoFreeUnits,
                   priceType: append.data.priceType,
                   originalPrice: append.data.originalPrice,
@@ -322,8 +322,7 @@ export async function mergeAllPendingForCustomerImpl(
               requestedDeliveryDate: joinedDay([winner, ...losers]),
             },
           });
-          const full = mergedNote(winner.lineItems, mergeWrites, activeItems); // W-3647
-          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes, full); // row 372 MF2
+          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes); // row 372 MF2
         });
 
         self.logger.log(
@@ -476,6 +475,7 @@ export async function forceConsolidateCustomerImpl(
                   unitsPerBox: append.data.unitsPerBox,
                   unitPrice: append.data.unitPrice,
                   subtotal: append.data.subtotal,
+                  lineDiscount: append.data.lineDiscount,
                   promoFreeUnits: append.data.promoFreeUnits,
                   priceType: append.data.priceType,
                   originalPrice: append.data.originalPrice,
@@ -566,8 +566,7 @@ export async function forceConsolidateCustomerImpl(
               ...routeUpdate,
             },
           });
-          const full = mergedNote(winner.lineItems, mergeWrites, activeItems); // W-3647
-          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes, full); // row 372 MF2
+          await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id, notes); // row 372 MF2
           // If the winner carries a pending mirror draft, re-sync it to the merged lines.
           const by = { orderId: winner.id, tenantId: self.prisma.getTenantId() };
           const held = await noteLineWrites(tx, by, before, joined); // W-2846

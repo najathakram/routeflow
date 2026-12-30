@@ -107,7 +107,7 @@ export function allocateSplitFreeUnits(
         data: {
           ...w.data,
           promoFreeUnits: c.free > 0 ? c.free : null,
-          subtotal: lessDiscount(c.subtotal, w.full),
+          ...lessDiscount(c.subtotal, w.data.lineDiscount),
         },
       } as MergeLineWrite;
     }
@@ -119,7 +119,7 @@ export function allocateSplitFreeUnits(
       data: {
         ...w.data,
         promoFreeUnits: c.free > 0 ? c.free : null,
-        subtotal: lessDiscount(c.subtotal, w.full),
+        ...lessDiscount(c.subtotal, w.data.lineDiscount),
       },
     } as MergeLineWrite;
   });
@@ -136,7 +136,7 @@ export function allocateSplitFreeUnits(
         boxes: f.boxes,
         pieces: f.pieces,
         unitsPerBox: li.unitsPerBox ?? null,
-        subtotal: lessDiscount(c.subtotal, orderLineDiscount(li)),
+        ...lessDiscount(c.subtotal, orderLineDiscount(li)),
         promoFreeUnits: c.free > 0 ? c.free : null,
       },
     });

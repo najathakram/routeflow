@@ -8,6 +8,7 @@ import {
 import type { PrismaService } from "../prisma/prisma.service";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { liveLines } from "./buyer-denomination";
+import { withLineDiscounts } from "./line-discounts";
 import { latestEditRevisionNumber } from "./order-revisions";
 
 /**
@@ -174,5 +175,7 @@ export async function readEditedOrder(prisma: Pick<PrismaService, "forTenant">, 
       transaction: true,
     },
   });
-  return order ? { ...dropForeignParents(order), revisionNumber } : order;
+  if (!order) return order;
+  const lineItems = await withLineDiscounts(db, orderId, order.lineItems); // W-3647: as `findOne` answers
+  return { ...dropForeignParents({ ...order, lineItems }), revisionNumber };
 }

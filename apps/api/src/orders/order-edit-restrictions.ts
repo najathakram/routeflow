@@ -83,7 +83,8 @@ export const HELD_LINE_SELECT = {
   authorChannel: true, // SA ruling #3418: carried onto a re-created line (editedLineAuthors)
   // W-2667: the invoice rows a full list that leaves this line out takes off (relinkFullList)
   name: true,
-  ...LINE_DISCOUNT_INCLUDE, // W-3647: and the figures its discount is read from
+  lineDiscount: true, // W-3647: and what an old line's discount is read from
+  ...LINE_DISCOUNT_INCLUDE,
 } as const;
 
 /** The at-stop door's held read (narrower than `heldLinesOf`), taken before a sent invoice goes back to draft. */
@@ -97,6 +98,7 @@ export const doorLinesOf = (orderId: string) =>
       subtotal: true, // W-2610: so the credit floor sees a money-only cut
       invoicedQty: true, // W-2667: was the order fully billed before this change?
       unitPrice: true,
+      lineDiscount: true,
       ...LINE_DISCOUNT_INCLUDE,
     },
   }) as const;

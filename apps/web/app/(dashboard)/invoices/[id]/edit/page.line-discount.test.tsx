@@ -141,6 +141,15 @@ describe("W-3647 T20: a line discount on a sent sale", () => {
     expect(await sent()).toMatchObject({ unitPrice: 18, discount: undefined });
   });
 
+  it.each([
+    ["10.00", "$170.00"],
+    [null, "$175.00"], // an old line: the row's own
+  ])("the server's %s as text or empty, price 18.00: %s", async (lineDiscount, total) => {
+    open({ discount: "5.00", lineDiscount });
+    await typePrice("18");
+    figures(total);
+  });
+
   it("price 0.50: 0.00 and it can be saved", async () => {
     open();
     await typePrice("0.5");
@@ -172,5 +181,30 @@ describe("W-3647 T20: a line discount on a sent sale", () => {
     await typePrice("0.5");
     await user.click(screen.getAllByRole("button", { name: /save/i }).at(-1)!);
     expect(await screen.findByText(/discount cannot exceed/i)).toBeInTheDocument();
+  });
+});
+
+describe("W-3647: the same line on a draft's own page", () => {
+  const draft = (extra: Record<string, unknown> = {}) =>
+    open(extra, { status: "DRAFT", issuedEditOn: false });
+  const saved = async () => {
+    await user.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(updateMutate).toHaveBeenCalled());
+    const body = updateMutate.mock.calls.at(-1)![0];
+    return (body.data ?? body).items[0];
+  };
+
+  it("price 0.50, the box left alone: 0.00, saved, and the box is sent as it was shown", async () => {
+    draft();
+    await typePrice("0.5");
+    figures("$0.00");
+    expect(await saved()).toMatchObject({ unitPrice: 0.5, discount: 10 });
+  });
+
+  it("a row whose discount gave way, the price back: the box shows it in full", async () => {
+    draft({ unitPrice: 0.5, discount: 5, subtotal: 0, lineDiscount: "10.00" });
+    await typePrice("20");
+    figures("$190.00");
+    expect(await saved()).toMatchObject({ unitPrice: 20, discount: 10 });
   });
 });

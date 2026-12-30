@@ -1,5 +1,5 @@
 import { heldLineDiscount, roundMoney, type HeldLineMoney } from "@routeflow/pricing";
-import { orderLineDiscount } from "../orders/line-discounts";
+import { liveDiscounts, orderLineDiscount, takenDiscount } from "../orders/line-discounts";
 
 /** How one bill of an order line is copied: what earlier bills took of it. */
 export interface BillOpts {
@@ -29,14 +29,12 @@ export function billedShare(
   shareOf: (whole: number) => number,
 ): number {
   const stored = Number(li.subtotal);
-  const discount = bill.prior > 0 ? orderLineDiscount(li) : 0;
+  const discount = bill.prior > 0 ? takenDiscount(li) : 0;
   const rest = Number(li.qty) - bill.prior;
   if (!discount || rest <= 0) return shareOf(stored);
   const given =
     bill.priorDiscount ??
-    (li.invoiceItems ?? [])
-      .filter((r: any) => r.invoice?.status !== "VOID" && r.invoiceId !== bill.invoiceId) // scan-ok: draft-payment-not-void (invoices, not payments)
-      .reduce((n: number, r: any) => n + Number(r.discount ?? 0), 0);
+    liveDiscounts((li.invoiceItems ?? []).filter((r: any) => r.invoiceId !== bill.invoiceId));
   const left = roundMoney((Math.max(0, discount - given) * bill.qty) / rest);
   return Math.max(0, roundMoney(shareOf(roundMoney(stored + discount)) - left));
 }

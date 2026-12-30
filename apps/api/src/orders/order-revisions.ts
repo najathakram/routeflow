@@ -4,7 +4,6 @@ import {
   lineDisplayName,
   type LooseLineProduct,
 } from "../invoices/invoice-line-name";
-import type { FullDiscounts } from "./line-discounts";
 import type { Prisma } from "@prisma/client";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
@@ -22,14 +21,7 @@ import { PrismaService } from "../prisma/prisma.service";
 export type AppendOrderRevisionArgs = [
   orderId: string,
   user: JwtPayload | undefined,
-  totals: {
-    subtotal: number;
-    tax: number;
-    total: number;
-    shippingFee?: number;
-    /** W-3647: each line discount as it was before it had to give way. */
-    fullDiscounts?: FullDiscounts;
-  },
+  totals: { subtotal: number; tax: number; total: number; shippingFee?: number },
   source: string,
   reason?: string | null,
 ];
@@ -70,7 +62,6 @@ function revisionSnapshot(lines: RevisionLine[], totals: AppendOrderRevisionArgs
     tax: totals.tax,
     total: totals.total,
     shippingFee: totals.shippingFee ?? 0,
-    ...(totals.fullDiscounts && { fullDiscounts: totals.fullDiscounts }),
     lineItems: lines.map((li) => ({
       productId: li.productId,
       name: li.name ?? lineDisplayName(li),
@@ -183,7 +174,6 @@ export async function appendStoredRevisionInTx(
   source: string,
   user?: JwtPayload, // W-2783: a note saved on its own is still an operator's edit
   reason?: string,
-  fullDiscounts?: FullDiscounts,
 ): Promise<void> {
   const o = await tx.order.findUniqueOrThrow({
     where: { id: orderId },
@@ -194,7 +184,6 @@ export async function appendStoredRevisionInTx(
     tax: Number(o.tax),
     total: Number(o.total),
     shippingFee: Number(o.shippingFee ?? 0),
-    fullDiscounts,
   };
   await appendOrderRevisionInTx(tx, tenantId, orderId, user, totals, source, reason);
 }
@@ -205,7 +194,6 @@ export const appendMergeRevisionInTx = (
   tenantId: string | null,
   winnerId: string,
   notes: string[] = [],
-  fullDiscounts?: FullDiscounts,
 ) =>
   appendStoredRevisionInTx(
     tx,
@@ -214,7 +202,6 @@ export const appendMergeRevisionInTx = (
     SYSTEM_MERGE_REVISION,
     undefined,
     notes.join("\n") || undefined,
-    fullDiscounts,
   );
 
 /** W-3530: the notes earlier merges left in these orders' history; read before a merge deletes the orders. */

@@ -414,7 +414,7 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
     taxRate: Number(it.taxRate),
     isNsf: isNsfLine(it), // SA-1141 R1: a fee line is not goods
   };
-  if (!it.keepsDiscount) return line;
+  if (line.discount !== it.fullDiscount) return line; // a typed one is taken as typed
   const worth = computeInvoiceLineTotal({ ...line, discount: 0 });
   return { ...line, discount: Math.min(line.discount, worth) }; // W-3647: it gives way at 0.00, as the server saves it
 }
@@ -463,6 +463,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
   );
   const locked = isBoxSplit && !(upb > 1);
   const keepsDiscount = sale && !!it.orderItemId; // W-3647
+  const discount = Number(it.lineDiscount ?? it.discount ?? 0);
   return {
     key: it.id,
     id: it.id,
@@ -483,8 +484,9 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     storedReason: it.overrideReason ?? undefined,
     // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
-    discount: Number((keepsDiscount ? it.lineDiscount : null) ?? it.discount ?? 0),
+    discount,
     keepsDiscount,
+    fullDiscount: it.orderItemId ? discount : undefined,
     unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
     storedPack: upb > 1 ? upb : undefined,
     notes: it.notes ?? undefined,

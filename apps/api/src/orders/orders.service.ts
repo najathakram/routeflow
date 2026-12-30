@@ -2202,7 +2202,6 @@ export class OrdersService implements OnApplicationBootstrap {
     // pricing formula to drift. The revision is appended at this tx's tail
     // (row 372 MF1); reconcileOrderDraftInvoice stays OUTSIDE (after commit).
     let skipInPlaceResync = false; // SA-763r P-3: set inside the edit tx, from the held lines
-    const said = opts?.sale?.said ?? [];
     const { subtotal, tax, total, shouldRevert, shippingFee } = await inlineReturn.runEditTx(
       this.prisma,
       async (tx: any) => {
@@ -2224,7 +2223,6 @@ export class OrdersService implements OnApplicationBootstrap {
         let lineIdentity: "stable" | "recreated" = "stable"; // B1050: deleteMany + re-create flips it
         let markerCarry: Map<string, number> | undefined; // SA-716 M2: the create-merge fold only
         const heldItems = await tx.orderItem.findMany(heldLinesOf(orderId)); // B709: the LOCKED lines
-        await ld.markFull(tx, order, heldItems);
         const authorOf = authorship.editedLineAuthors(heldItems, dto.items ?? [], user); // SA ruling #3418
         restrictionPlan?.assertHeld(heldItems);
         await assertNoMirrorAppearedUnderLock(tx, orderId, judgeEdit, order.status); // DRAFT edit vs a concurrent bill
@@ -2460,7 +2458,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 productId: item.productId,
                 qty,
                 unitPrice: priced.unitPrice,
-                subtotal: ld.keepLineDiscount(keep.ownLineOf(item as any, held), {
+                ...ld.keepLineDiscount(keep.ownLineOf(item as any, held), {
                   unitPrice: priced.unitPrice,
                   qty,
                   boxes,
@@ -3048,7 +3046,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   // product doesn't carry to a different one (this branch never
                   // re-runs applyBestPromotion; B13 non-staff-price posture above).
                   promoFreeUnits: null,
-                  subtotal,
+                  ...ld.lessDiscount(subtotal), // W-3647: nor does its discount
                   status: "PENDING",
                   notes: item.notes,
                   priceType,
@@ -3219,7 +3217,7 @@ export class OrdersService implements OnApplicationBootstrap {
                       oldUnits: li.boxes != null ? Number(li.boxes) : Number(li.qty),
                       newUnits: boxes != null ? boxes : qty,
                     });
-                const subtotal = ld.keepLineDiscount(li, {
+                const money = ld.keepLineDiscount(li, {
                   unitPrice,
                   qty,
                   boxes,
@@ -3240,7 +3238,7 @@ export class OrdersService implements OnApplicationBootstrap {
                     // Allow renaming an unlisted line; catalog lines keep name null.
                     ...(isUnlisted && item.name !== undefined ? { name: item.name } : {}),
                     unitPrice,
-                    subtotal,
+                    ...money,
                     // Keep the snapshot and the money consistent (see above).
                     // Untouched on a line that never earned free units, so every
                     // non-BOGO edit writes exactly the same payload as before.
@@ -3274,7 +3272,7 @@ export class OrdersService implements OnApplicationBootstrap {
           await settleSplitFreeUnits(tx, orderId, heldItems, settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
-        const { activeItems, fullDiscounts } = await ld.refit(tx, orderId, order, heldItems, said);
+        const activeItems = await ld.refit(tx, orderId, order, heldItems);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // edited set and fold Σ into the total (kept out of the `tax` column, which
@@ -3436,7 +3434,7 @@ export class OrdersService implements OnApplicationBootstrap {
           this.prisma.getTenantId(),
           orderId,
           user,
-          { subtotal, tax, total, shippingFee, fullDiscounts },
+          { subtotal, tax, total, shippingFee },
           "EDIT",
           dto.orderNotes,
         );
@@ -3501,7 +3499,7 @@ export class OrdersService implements OnApplicationBootstrap {
 
     const edited = await cancelledLines.readEditedOrder(this.prisma, orderId);
     // SA-760 Q-760-1: an issued partial whose line price moved stays as issued; B1659: an invoice not updated. The UI is told.
-    return withEditNotices(edited, synced, said);
+    return withEditNotices(edited, synced);
   }
 
   /**
@@ -3845,7 +3843,6 @@ export class OrdersService implements OnApplicationBootstrap {
     const creditMode = await this.resolveCreditMode();
     const carrier = await carrierGuard.carrierEditGuard(this, order); // SA-696, read off the tx's connection
 
-    const said: string[] = [];
     const { subtotal, tax, total, shippingFee, held, left, unbilled } = await this.stockTx(
       "orders.approveChangeRequestAtStop",
       async (tx: any) => {
@@ -3902,7 +3899,6 @@ export class OrdersService implements OnApplicationBootstrap {
         // recordPayment takes, so a payment can't land between that count and the DRAFT flip.
         const { left, led } = await assertDoorReachesInvoices(tx, this, order.id); // B1659: before any write
         const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
-        await ld.markFull(tx, order, heldItems);
         await this.invoicesService
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
@@ -3951,7 +3947,10 @@ export class OrdersService implements OnApplicationBootstrap {
           // from a full re-read of the same locked row — the ADD_ITEM idiom below. `src` is what
           // every priced input is taken from; `li` (the pre-tx snapshot) survives only as the
           // fallback for a line the held read never saw.
-          const liveLine = held ? await ld.readHeldLine(tx, held) : null;
+          const include = ld.LINE_DISCOUNT_INCLUDE;
+          const liveLine = held
+            ? await tx.orderItem.findUnique({ where: { id: targetId }, include })
+            : null;
           if (held && !liveLine) {
             // Defensive, and deliberately FAIL CLOSED: a row held under the Order lock cannot
             // vanish inside this same tx, so a null re-read means the lock did not hold — never
@@ -3972,7 +3971,7 @@ export class OrdersService implements OnApplicationBootstrap {
               data: {
                 status: "CANCELLED",
                 qty: 0,
-                subtotal: 0,
+                ...ld.lessDiscount(0),
                 boxes: null,
                 pieces: null,
                 // A zeroed line has no free units left to show against it.
@@ -4040,7 +4039,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 boxes: split.boxes,
                 pieces: split.pieces,
                 unitsPerBox: split.boxes != null && upb > 1 ? upb : null,
-                subtotal: ld.keepLineDiscount(src, {
+                ...ld.keepLineDiscount(src, {
                   unitPrice,
                   qty: split.qty,
                   boxes: split.boxes,
@@ -4085,7 +4084,9 @@ export class OrdersService implements OnApplicationBootstrap {
             payload as any,
             upb,
           );
-          const existing = heldMatch ? await ld.readHeldLine(tx, heldMatch) : null;
+          const where = { id: heldMatch?.id };
+          const include = ld.LINE_DISCOUNT_INCLUDE;
+          const existing = heldMatch ? await tx.orderItem.findUnique({ where, include }) : null;
           if (existing) {
             // Same product already on the order → increase THAT line at its stored (agreed) unitPrice.
             // SA-841 (B753): both sides in pieces at the line's OWN pack through the one helper; a box-unaware
@@ -4157,7 +4158,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 boxes: split.boxes,
                 pieces: split.pieces,
                 unitsPerBox: merged.unitsPerBox,
-                subtotal: ld.keepLineDiscount(existing, {
+                ...ld.keepLineDiscount(existing, {
                   unitPrice,
                   qty: split.qty,
                   boxes: split.boxes,
@@ -4277,7 +4278,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await settleSplitFreeUnits(tx, order.id, heldItems, buyerPromos);
         await this.syncCompositions(tx, order.id);
         // ── Totals recompute — identical to updateOrderItems :2163-2168 ──────
-        const { activeItems, fullDiscounts } = await ld.refit(tx, order.id, live, heldItems, said);
+        const activeItems = await ld.refit(tx, order.id, live, heldItems);
         const subtotal = roundMoney(activeItems.reduce((s, l) => s + Number(l.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // post-change set and fold Σ into the total (kept out of the `tax` column).
@@ -4353,7 +4354,7 @@ export class OrdersService implements OnApplicationBootstrap {
           this.prisma.getTenantId(),
           order.id,
           resolver,
-          { subtotal, tax, total, shippingFee, fullDiscounts },
+          { subtotal, tax, total, shippingFee },
           "CHANGE_REQUEST",
           cr.note,
         );
@@ -4375,7 +4376,7 @@ export class OrdersService implements OnApplicationBootstrap {
       );
     }
 
-    return { merged: true, subtotal, tax, total, ...leftInvoice(left), ...ld.noticeOf(said) };
+    return { merged: true, subtotal, tax, total, ...leftInvoice(left) };
   }
 
   /**
