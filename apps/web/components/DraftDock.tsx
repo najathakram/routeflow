@@ -4,7 +4,7 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import { useGuardedRouter } from "@/lib/use-guarded-router";
 import { createPortal } from "react-dom";
-import { X, Layers, ChevronUp } from "lucide-react";
+import { X, Layers } from "lucide-react";
 import { Button, Modal, cn, useToast } from "@routeflow/ui/web";
 import { useAuth } from "@/lib/auth-context";
 import { useDrafts, useDeleteDraft, type SaleDraft } from "@/lib/api/drafts";
@@ -12,18 +12,15 @@ import { draftSummary, parkedAgo } from "@/lib/drafts";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AnchoredPopover } from "@/components/AnchoredPopover";
 import { useDraftDockSlot } from "@/lib/draft-dock-slot";
-import { isRegisterPath } from "@/lib/register-mode";
 
 /**
- * Minimize & resume drafts (pos-cost-roles-spec §2). A persistent bottom-left
- * dock, visible on every operator screen, listing parked builder drafts. Resume
- * navigates back into the builder hydrated from the draft's payload; delete asks
- * to confirm. While any draft is parked, scanning a barcode anywhere prompts
- * "Add to draft — {customer}?" (one tap) vs starting a new order.
+ * Minimize & resume drafts (pos-cost-roles-spec §2). A "Drafts (n)" button on every operator screen, listing parked
+ * builder drafts. Resume navigates back into the builder hydrated from the draft's payload; delete asks to confirm.
+ * While any draft is parked, scanning a barcode anywhere prompts "Add to draft — {customer}?" (one tap) vs starting a
+ * new order.
  *
- * On the till (SA-1066 A-3) nothing of it floats: a float over the checkout column can only clear Complete by luck of the
- * window. There it is a "Drafts (n)" button portaled into the till header's slot (lib/draft-dock-slot.ts), and the same
- * Resume / Discard chips open in an AnchoredPopover under that button.
+ * W-1765: the button is portaled into the dashboard header's slot (lib/draft-dock-slot.ts), so it covers no control. No
+ * page mounts a slot of its own. The till's header has none: its Parked button lists the drafts there.
  *
  * Only mounts its data hooks for roles that can build orders (operator / driver /
  * tenant-admin); customers never see the dock and never hit the operator-only
@@ -46,7 +43,7 @@ function resumeHref(draft: SaleDraft, scanCode?: string): string {
         ? "/purchase-orders"
         : "/orders";
   // Merge the intent onto the CURRENT query when resuming from the same route
-  // the dock is floating over. Building it from scratch dropped the operator's
+  // the button is pressed on. Building it from scratch dropped the operator's
   // list state — `?page=` and `?search=` — because the target page's deep-link
   // effect strips only the intent params and replaces with whatever is left.
   const params =
@@ -71,20 +68,15 @@ function newOrderHref(scanCode: string): string {
 
 function DraftDockInner() {
   const pathname = usePathname();
-  const till = isRegisterPath(pathname);
   const slot = useDraftDockSlot();
-  // On the till, or on any page that mounts a slot (the invoice edit Save bar), the button sits in the slot and nothing floats.
-  const docked = till || !!slot;
   const router = useGuardedRouter(); // POS-7: Resume / Start new cannot leave the counter mid-sale
   const { toast } = useToast();
   const { data: drafts } = useDrafts();
   const deleteDraft = useDeleteDraft();
 
   const [collapsed, setCollapsed] = React.useState(true);
-  const pillRef = React.useRef<HTMLButtonElement>(null);
-  // The till's Drafts button, as state: AnchoredPopover needs the element at render, and it exists only once portaled.
+  // The Drafts button, as state: AnchoredPopover needs the element at render, and it exists only once portaled.
   const [draftsBtn, setDraftsBtn] = React.useState<HTMLButtonElement | null>(null);
-  const chipsId = React.useId();
   const [deleteTarget, setDeleteTarget] = React.useState<SaleDraft | null>(null);
   // A pending scan awaiting the operator's "add to which draft?" choice.
   const [scanPrompt, setScanPrompt] = React.useState<string | null>(null);
@@ -96,30 +88,16 @@ function DraftDockInner() {
   const resume = React.useCallback(
     (draft: SaleDraft, scanCode?: string) => {
       setScanPrompt(null);
-      setCollapsed(true); // the tray folds back to the pill once an action is taken
+      setCollapsed(true);
       router.push(resumeHref(draft, scanCode));
     },
     [router],
   );
 
-  // A route change folds an expanded tray back to the pill.
+  // A route change folds the open list.
   React.useEffect(() => {
     setCollapsed(true);
   }, [pathname]);
-
-  // Escape folds the expanded tray and hands focus back to the pill. On the till the popover owns Escape (it stops it
-  // in the capture phase and folds through onClose below), so this listener is the floating dock's only.
-  React.useEffect(() => {
-    if (collapsed || docked) return;
-    const onEscape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"][data-state="open"]')) return;
-      setCollapsed(true);
-      pillRef.current?.focus();
-    };
-    document.addEventListener("keydown", onEscape);
-    return () => document.removeEventListener("keydown", onEscape);
-  }, [collapsed, docked]);
 
   // ── Scan-to-draft: a global wedge-scanner listener, active only while at least
   // one draft is parked. A fast keystroke burst ending in Enter (and not typed
@@ -186,64 +164,55 @@ function DraftDockInner() {
 
   if (!hasDrafts) return null;
 
-  // Collapsed = the pill alone on every width (B668 on phones, UX guide improvement 2 on desktop, where two
-  // cards used to float over sticky Save bars); the chips (Resume / Discard) open with one click.
-  const visible = collapsed ? [] : list;
-
-  // One chip per draft, shared by the floating dock and the till's popover.
-  const chipRows = (rows: SaleDraft[]) =>
-    rows.map((draft, i) => {
-      const { title, itemCount, total, hasTotal } = draftSummary(draft);
-      return (
-        <div
-          key={draft.id}
-          className={cn(
-            "pointer-events-auto flex items-center gap-3 rounded-xl bg-navy px-3.5 py-2.5 text-white shadow-modal",
-            i > 0 && "opacity-90",
-          )}
-        >
-          <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-300">
-            Draft
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-semibold">{title}</p>
-            <p className="truncate text-[11.5px] text-white/55">
-              {!hasTotal ? (
-                <>paused {parkedAgo(draft.updatedAt)}</>
-              ) : (
-                <>
-                  {itemCount} item{itemCount === 1 ? "" : "s"} ·{" "}
-                  <span className="font-mono">${total.toFixed(2)}</span> · paused{" "}
-                  {parkedAgo(draft.updatedAt)}
-                </>
-              )}
-            </p>
-          </div>
-          <Button size="sm" onClick={() => resume(draft)}>
-            Resume
-          </Button>
-          <button
-            type="button"
-            onClick={() => {
-              // The confirm is a modal over the page: fold the popover first so its Escape never competes with the dialog's.
-              if (docked) setCollapsed(true);
-              setDeleteTarget(draft);
-            }}
-            className="shrink-0 rounded p-1 text-white/55 transition-colors hover:bg-white/10 hover:text-white"
-            aria-label="Discard draft"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+  const chipRows = list.map((draft, i) => {
+    const { title, itemCount, total, hasTotal } = draftSummary(draft);
+    return (
+      <div
+        key={draft.id}
+        className={cn(
+          "pointer-events-auto flex items-center gap-3 rounded-xl bg-navy px-3.5 py-2.5 text-white shadow-modal",
+          i > 0 && "opacity-90",
+        )}
+      >
+        <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-300">
+          Draft
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-semibold">{title}</p>
+          <p className="truncate text-[11.5px] text-white/55">
+            {!hasTotal ? (
+              <>paused {parkedAgo(draft.updatedAt)}</>
+            ) : (
+              <>
+                {itemCount} item{itemCount === 1 ? "" : "s"} ·{" "}
+                <span className="font-mono">${total.toFixed(2)}</span> · paused{" "}
+                {parkedAgo(draft.updatedAt)}
+              </>
+            )}
+          </p>
         </div>
-      );
-    });
+        <Button size="sm" onClick={() => resume(draft)}>
+          Resume
+        </Button>
+        <button
+          type="button"
+          onClick={() => {
+            // The confirm is a modal over the page: fold the popover first so its Escape never competes with the dialog's.
+            setCollapsed(true);
+            setDeleteTarget(draft);
+          }}
+          className="shrink-0 rounded p-1 text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+          aria-label="Discard draft"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  });
 
   return (
     <>
-      {docked ? (
-        // No floating wrapper at all on the till, not even before the header's slot registers, so nothing flashes in
-        // and then moves. The button lives in the header row's flow, where no control can be covered.
-        slot &&
+      {slot &&
         createPortal(
           <Button
             ref={setDraftsBtn}
@@ -257,42 +226,11 @@ function DraftDockInner() {
             <span className="dd-word">Drafts </span>({list.length})
           </Button>,
           slot,
-        )
-      ) : (
-        /* pointer-events-none on the wrapper so its transparent gaps never block
-          clicks to page content underneath; each interactive chip re-enables them.
-          md+ keeps bottom-24, clear of the bottom-center PWA install prompt. The dock renders
-          outside <main>, so main's padding does nothing for it. Below md it sits 1rem above
-          whatever fixed bottom bar is mounted: each bar publishes its height as
-          --rf-bottom-bar-h (useBottomBarInset), 0 when there is none (W-1861). */
-        <div className="pointer-events-none absolute left-4 z-40 flex max-h-[70vh] max-md:bottom-[calc(var(--rf-bottom-bar-h,0px)+1rem)] md:bottom-24 w-[min(92vw,420px)] flex-col gap-2 overflow-y-auto">
-          {/* Collapse control — the pill with the parked count. */}
-          {list.length > 0 && (
-            <button
-              ref={pillRef}
-              type="button"
-              aria-expanded={!collapsed}
-              aria-controls={chipsId}
-              onClick={() => setCollapsed((c) => !c)}
-              className="pointer-events-auto flex items-center gap-2 self-start rounded-full bg-navy px-3 py-1.5 max-lg:min-h-11 text-[11.5px] font-semibold text-white shadow-modal transition-colors hover:bg-navy/90"
-            >
-              <Layers className="h-3.5 w-3.5 text-brand-300" />
-              {list.length} parked draft{list.length === 1 ? "" : "s"}
-              <ChevronUp
-                className={cn("h-3.5 w-3.5 transition-transform", collapsed && "rotate-180")}
-              />
-            </button>
-          )}
+        )}
 
-          <div id={chipsId} className="flex flex-col gap-2">
-            {chipRows(visible)}
-          </div>
-        </div>
-      )}
-
-      {/* The till's chips: the same Resume / Discard rows, a transient panel under the button. Outside pointerdown and
-          Escape fold it (Escape also hands focus back to the button); it flips and clamps on screen by itself. */}
-      {docked && slot && draftsBtn && !collapsed && (
+      {/* A transient panel under the button. Outside pointerdown and Escape fold it (Escape also hands focus back to the
+          button); it stays on screen by itself and scrolls when long. */}
+      {slot && draftsBtn && !collapsed && (
         <AnchoredPopover
           anchor={draftsBtn}
           label="Parked drafts"
@@ -301,7 +239,7 @@ function DraftDockInner() {
             if (reason === "escape") draftsBtn.focus();
           }}
         >
-          <div className="flex flex-col gap-2">{chipRows(list)}</div>
+          <div className="flex flex-col gap-2">{chipRows}</div>
         </AnchoredPopover>
       )}
 
