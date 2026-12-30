@@ -276,7 +276,8 @@ describeDb("an invoice lists its lines in its order's order (W-1187 PR-1c)", () 
   it("W-3788: beside a void invoice the full-order bill makes one new draft, and a second press no other", async () => {
     const s = await seedOrder();
     const first = await fullBill(s);
-    await inTenant(s, () => invoicesService.voidInvoice(first.id));
+    const admin = { sub: "w3788", role: "TENANT_ADMIN", tenantId: s.tenantId } as never;
+    await inTenant(s, () => invoicesService.voidInvoice(first.id, admin));
     await prisma.order.update({ where: { id: s.orderId }, data: { status: "DELIVERED" } });
 
     const again = await fullBill(s);
