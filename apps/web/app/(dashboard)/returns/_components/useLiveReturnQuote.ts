@@ -13,7 +13,11 @@ import {
   extractRefusalMessage,
   type InlineReturnLineDraft,
 } from "@routeflow/returns";
-import type { InlineReturnQuoteResponse, QuoteInlineReturnRequest } from "@routeflow/types";
+import type {
+  EditedLinePrice,
+  InlineReturnQuoteResponse,
+  QuoteInlineReturnRequest,
+} from "@routeflow/types";
 import { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { QUOTE_FAILED_COPY, isQuoteFailure } from "./quote-failure";
 
@@ -55,6 +59,7 @@ export function useLiveReturnQuote({
   sourceOrderId,
   preferOrderId,
   editingOrderId,
+  editedPrices,
   enabled = true,
   quoteMutation,
   quoteWhenEmpty = false,
@@ -66,6 +71,8 @@ export function useLiveReturnQuote({
   preferOrderId?: string;
   /** SA-1060 A-4: the order being edited, sent only by the order edit's Returns section. */
   editingOrderId?: string;
+  /** W-3747: that order's prices typed and not saved yet. */
+  editedPrices?: EditedLinePrice[];
   /** False = the host is not ready (no carrying order yet) or the draft is locked: nothing is asked. */
   enabled?: boolean;
   /** B1660 PR-3b: another quote route (the credit memo's). Omitted = the gated inline quote, as always. */
@@ -79,8 +86,9 @@ export function useLiveReturnQuote({
     () => ({
       ...buildQuoteRequest(customerId, lines, undefined, sourceOrderId, editingOrderId),
       ...(preferOrderId ? { preferOrderId } : {}),
+      ...(editedPrices?.length ? { editedPrices } : {}),
     }),
-    [customerId, lines, sourceOrderId, preferOrderId, editingOrderId],
+    [customerId, lines, sourceOrderId, preferOrderId, editingOrderId, editedPrices],
   );
   const key = React.useMemo(() => JSON.stringify(request), [request]);
   const invalid = React.useMemo(() => creditOverrideProblem(lines), [lines]);

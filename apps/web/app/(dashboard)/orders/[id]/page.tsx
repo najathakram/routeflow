@@ -168,6 +168,7 @@ import {
   type EditItemState,
   buildEditItemFromLine,
   buildItemUpdates,
+  editedPricesOf,
   editLineSubtotal,
   CommissionEditModal,
   EditableLineItems,
@@ -1526,6 +1527,7 @@ export default function OrderDetailPage() {
                   ref={returnsRef}
                   customerId={order.customerId}
                   entryOrderId={order.id}
+                  editedPrices={editedPricesOf(editItems, order.lineItems)}
                   refusalMessage={returnSave.refusalMessage}
                   refusalReturn={returnSave.refusalReturn}
                 />

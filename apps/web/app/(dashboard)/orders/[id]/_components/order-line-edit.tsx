@@ -72,6 +72,7 @@ import { OrderLineUnitPicker } from "@/components/OrderLineUnitPicker";
 import { priceFieldUnitWord } from "@/lib/product-unit-label";
 import { derivedUnitPatch } from "@/lib/edit-line-derived-unit";
 import type { UnitOption } from "@/lib/unit-options";
+import type { EditedLinePrice } from "@routeflow/types";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
 import { useOrderFamilyPrice } from "./use-order-family-price";
@@ -449,6 +450,15 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
     unitLabel: li.unitLabel ?? undefined,
     priceType: li.priceType,
   };
+}
+
+/** W-3747: the lines whose price is typed and not saved yet, for the return's credit. */
+export function editedPricesOf(items: EditItemState[], original: OrderItem[]): EditedLinePrice[] {
+  return items.flatMap(({ id, unitPrice, cancelled }) => {
+    const was = original.find((li) => li.id === id);
+    if (!was || cancelled || Math.abs(unitPrice - Number(was.unitPrice)) <= 0.0001) return [];
+    return [{ orderItemId: was.id, unitPrice }];
+  });
 }
 
 /**

@@ -15,7 +15,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { hasAnyQtyEntered, type InlineReturnLineDraft } from "@routeflow/returns";
-import type { InlineReturnQuoteResponse, ReturnReason } from "@routeflow/types";
+import type { EditedLinePrice, InlineReturnQuoteResponse, ReturnReason } from "@routeflow/types";
 import {
   InlineReturnSection,
   type InlineReturnSectionState,
@@ -49,6 +49,8 @@ export interface OrderInlineReturnsSectionProps {
   /** Pre-fills lines from this order's own line items — the edit-mode host passes the order
    *  being edited; CreateOrderModal omits it (the order doesn't exist yet). */
   entryOrderId?: string;
+  /** W-3747: the edit's prices not saved yet, so the credit shown is the one the save gives. */
+  editedPrices?: EditedLinePrice[];
   /** Shown under the section — the host's own save-refusal message (item 4 of SA-484: kept
    *  visible with the form/edit mode still open, never the quote-only inline error
    *  InlineReturnSection already renders for its own quote calls). */
@@ -66,7 +68,15 @@ export const OrderInlineReturnsSection = React.forwardRef<
   OrderInlineReturnsSectionHandle,
   OrderInlineReturnsSectionProps
 >(function OrderInlineReturnsSection(
-  { customerId, entryOrderId, refusalMessage, refusalReturn, reasonContext, onQuoteTotalChange },
+  {
+    customerId,
+    entryOrderId,
+    editedPrices,
+    refusalMessage,
+    refusalReturn,
+    reasonContext,
+    onQuoteTotalChange,
+  },
   ref,
 ) {
   const hasInlineReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
@@ -153,6 +163,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
           entryOrderId={entryOrderId}
           // SA-1060 A-4: in edit mode the quote names the order being edited, so it prices what the save will see
           editingOrderId={entryOrderId}
+          editedPrices={editedPrices}
           resetToken={resetToken}
           // the return's credit note is held for THIS order first, so it is not "for the next order"
           creditContext="thisOrder"

@@ -25,6 +25,7 @@ import { LINE_UNDO_MS } from "@/app/(dashboard)/orders/_components/useCounterLin
 import { useProducts } from "@/lib/api/products";
 import { useOptionalAuth } from "@/lib/auth-context";
 import type {
+  EditedLinePrice,
   InlineReturnQuoteChunk,
   InlineReturnQuoteResponse,
   ReturnReason,
@@ -106,6 +107,8 @@ export interface InlineReturnSectionProps {
   /** SA-1060 A-4: the order being EDITED, sent on the quote so it prices what the edit's save will see (the order edit's Returns
    *  section passes it; New order, the counter and the Returns dialog never do). */
   editingOrderId?: string;
+  /** W-3747: that order's prices typed and not saved yet. */
+  editedPrices?: EditedLinePrice[];
   /** Bumping this value resets every field and re-seeds from `entryOrderId` — mirrors the
    *  original dialog's "fresh attempt every time it opens" effect. */
   resetToken?: string | number;
@@ -176,6 +179,7 @@ export function InlineReturnSection({
   sourceOrderId,
   preferOrderId,
   editingOrderId,
+  editedPrices,
   resetToken,
   getQuoteEnabled = true,
   waitingFor,
@@ -222,6 +226,7 @@ export function InlineReturnSection({
     sourceOrderId,
     preferOrderId,
     editingOrderId,
+    editedPrices,
     enabled: getQuoteEnabled && !locked,
     quoteMutation,
     quoteWhenEmpty,

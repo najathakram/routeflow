@@ -396,5 +396,120 @@ describeDb(
       expect(shape(q8)).toEqual([[false, 8]]);
       expect(billed).toBe(8);
     }, 120_000);
+
+    /** W-3747: the same order on the shelf's way back: DELIVERED, X at 50.00 (500.00) and Y (50.00), one unpaid invoice. */
+    async function delivered(tag: string) {
+      const f = await fixture(tag);
+      const x = { unitPrice: "50.00", subtotal: "500.00" };
+      const sums = { subtotal: "550.00", total: "550.00" };
+      await raw.orderItem.update({ where: { id: f.lineX }, data: x });
+      await raw.order.update({ where: { id: f.orderId }, data: { ...sums, status: "DELIVERED" } });
+      await raw.invoiceItem.updateMany({ where: { orderItemId: f.lineX }, data: x });
+      await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
+      return f;
+    }
+    const save = (f: F, body: object) =>
+      tenantCtx.run(tenantId, () =>
+        orders.updateOrderItems(f.orderId, { replaceAll: false, ...body }, admin()),
+      );
+    const twoBack = (f: F) => ({
+      items: [{ productId: f.x, boxes: 0, pieces: 2 }],
+      returnKey: `k-${f.orderId}`,
+    });
+    /** The credit the edit screen shows for the two, with prices typed and not saved. */
+    const preview = async (f: F, editedPrices?: object[]) =>
+      (
+        await tenantCtx.run(tenantId, () =>
+          quoteService.quote(
+            {
+              customerId: f.customerId,
+              editingOrderId: f.orderId,
+              items: [{ productId: f.x, boxes: 0, pieces: 2 }],
+              ...(editedPrices ? { editedPrices } : {}),
+            } as any,
+            admin(),
+          ),
+        )
+      ).total;
+    /** Order, invoice, credit given, what the customer still owes, X on the shelf. */
+    async function figures(f: F) {
+      const order = await raw.order.findUniqueOrThrow({ where: { id: f.orderId } });
+      const invs = await raw.invoice.findMany({ where: { orderId: f.orderId } });
+      const credits = await raw.creditNote.findMany({ where: { customerId: f.customerId } });
+      const used = await raw.invoicePayment.findMany({
+        where: { invoice: { orderId: f.orderId }, status: "PAID" },
+      });
+      const x = await raw.product.findUniqueOrThrow({ where: { id: f.x } });
+      const sum = (rows: any[], key: string) => rows.reduce((t, r) => t + Number(r[key]), 0);
+      const invoiced = sum(invs, "total");
+      return {
+        order: Number(order.total),
+        invoiced,
+        credit: sum(credits, "amount"),
+        owes: invoiced - sum(used, "amount"),
+        shelf: Number(x.currentStock),
+      };
+    }
+
+    describe.each([
+      [45, { order: 500, invoiced: 500, credit: 90, owes: 410, shelf: 1002 }],
+      [55, { order: 600, invoiced: 600, credit: 110, owes: 490, shelf: 1002 }],
+    ])("W-3747: 10 at 50.00 become %s.00 and 2 come back", (unitPrice, right) => {
+      it("in one save: the credit is at the new price", async () => {
+        const f = await delivered(`w3747-one-${unitPrice}`);
+        expect(await preview(f, [{ orderItemId: f.lineX, unitPrice }])).toBe(right.credit);
+        expect(await preview(f)).toBe(100); // nothing typed: today's price
+        await save(f, { items: [{ id: f.lineX, unitPrice }], inlineReturn: twoBack(f) });
+        expect(await figures(f)).toEqual(right);
+      }, 120_000);
+      it("with tax and an order discount, the preview is the credit the save gives", async () => {
+        const rate = { tenantId, key: "settings.taxRate" };
+        await raw.systemConfig.updateMany({ where: rate, data: { value: "8.25" } });
+        try {
+          const f = await delivered(`w3747-tax-${unitPrice}`);
+          const sums = { discount: "20.00", taxAmount: "45.38", total: "575.38" };
+          await raw.order.update({
+            where: { id: f.orderId },
+            data: { discountAmount: "20.00", tax: "45.38", total: "575.38" },
+          });
+          await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
+          await raw.invoiceItem.updateMany({
+            where: { invoiceId: f.invoiceId },
+            data: { taxRate: "0.0825" },
+          });
+          const shown = await preview(f, [{ orderItemId: f.lineX, unitPrice }]);
+          await save(f, { items: [{ id: f.lineX, unitPrice }], inlineReturn: twoBack(f) });
+          const got = await figures(f);
+          expect(shown).toBe(got.credit);
+          expect(got.order).toBe(got.invoiced);
+          expect(got.credit).toBe(unitPrice === 45 ? 93.53 : 115.1);
+        } finally {
+          await raw.systemConfig.updateMany({ where: rate, data: { value: "0" } });
+        }
+      }, 120_000);
+      it("the price first, then the return: the same figures", async () => {
+        const f = await delivered(`w3747-two-${unitPrice}`);
+        await save(f, { items: [{ id: f.lineX, unitPrice }] });
+        await save(f, { items: [], inlineReturn: twoBack(f) });
+        expect(await figures(f)).toEqual(right);
+      }, 120_000);
+      it("in one save, Y not billed yet: the draft and the credit are at the new price", async () => {
+        const f = await delivered(`w3747-part-${unitPrice}`);
+        await raw.invoiceItem.deleteMany({ where: { invoiceId: f.invoiceId, productId: f.y } });
+        await raw.orderItem.update({ where: { id: f.lineX }, data: { invoicedQty: 10 } });
+        await raw.invoice.update({
+          where: { id: f.invoiceId },
+          data: { status: "DRAFT", subtotal: "500.00", total: "500.00" },
+        });
+        expect(await preview(f, [{ orderItemId: f.lineX, unitPrice }])).toBe(right.credit);
+        await save(f, { items: [{ id: f.lineX, unitPrice }], inlineReturn: twoBack(f) });
+        const got = await figures(f);
+        expect([got.order, got.invoiced, got.credit]).toEqual([
+          right.order,
+          right.invoiced - 50,
+          right.credit,
+        ]);
+      }, 120_000);
+    });
   },
 );

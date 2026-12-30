@@ -43,6 +43,11 @@ export interface QuoteInlineReturnItem {
   reason?: ReturnReason;
 }
 
+export interface EditedLinePrice {
+  orderItemId: string;
+  unitPrice: number;
+}
+
 export interface QuoteInlineReturnRequest {
   customerId: string;
   items: QuoteInlineReturnItem[];
@@ -61,6 +66,8 @@ export interface QuoteInlineReturnRequest {
    *  set the edit's dry run uses. Must be this customer's own order (400 `SOURCE_SALE_INVALID`). The client never sends
    *  invoice ids. */
   editingOrderId?: string;
+  /** W-3747: with `editingOrderId`, the prices typed on that order and not saved yet; the save credits at these. */
+  editedPrices?: EditedLinePrice[];
   /** B1660: the capture's reason (the items' fallback); the quote reads it only for `restockDefault`. */
   reason?: ReturnReason;
 }

@@ -92,6 +92,9 @@ import {
   sourcesAreRefundable,
 } from "./inline-return-refund";
 import { assertWalkInCoveredBySale, resolveSourceSale } from "./inline-returns-source-sale";
+import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
+import { readInvoiceLed } from "../orders/delivered-line-facts";
+import { atEditedPrices, editedPricesOf, type EditedPrices } from "./edited-price-quote";
 
 /** PR-1..3 ship fixed defaults (design.md §8) — config reading comes after
  * feature-grants PR-3a's EntitlementsService wiring. */
@@ -510,6 +513,10 @@ export class InlineReturnsQuoteService {
       sourceOrderId,
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
       seenOrderIds,
+      edited: await editedPricesOf(db, dto, () =>
+        readInvoiceLed(this, this.prisma, this.prisma.getTenantId()),
+      ),
+      isTaxExempt: customer.isTaxExempt === true,
     });
     const gapOrderIds = [...new Set([...seenOrderIds, ...(sourceOrderId ? [sourceOrderId] : [])])];
 
@@ -1170,6 +1177,8 @@ export class InlineReturnsQuoteService {
       withPriorCredits?: boolean;
       // F8: filled with the order id of every invoice read, newest first (no extra read)
       seenOrderIds?: string[];
+      edited?: EditedPrices; // W-3747: the quote only
+      isTaxExempt?: boolean;
     } = {},
   ): Promise<CandidateInvoiceLine[]> {
     const soldWindowDays =
@@ -1199,6 +1208,10 @@ export class InlineReturnsQuoteService {
       orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       select: {
         orderId: true,
+        status: true,
+        createdAt: true,
+        ...DISCOUNT_SOURCE_SELECT,
+        shippingFee: true,
         subtotal: true,
         discount: true,
         taxAmount: true,
@@ -1221,6 +1234,9 @@ export class InlineReturnsQuoteService {
             promoFreeUnits: true,
             taxRate: true,
             categoryTaxAmount: true,
+            categoryTaxType: true,
+            categoryTaxRate: true,
+            categoryPriceIncludesTax: true,
             // B786 Amendment 1: the line's own date, against the product's pack introductions
             createdAt: true,
             // B786: the pack the ORDER line was sold at, the last fallback for a line that stored none
@@ -1240,7 +1256,8 @@ export class InlineReturnsQuoteService {
     };
     // every item id of every invoice read -> that invoice's shared `invoiceTaken` (see attachPriorCredits)
     const takenByItem = new Map<string, TakenAmounts>();
-    for (const inv of invoices) {
+    for (const stored of invoices) {
+      const inv = atEditedPrices(stored, o.edited, !!o.isTaxExempt);
       if (!inv.orderId) continue;
       if (o.seenOrderIds && !o.seenOrderIds.includes(inv.orderId)) o.seenOrderIds.push(inv.orderId);
       const view = refundableInvoiceOf(inv);

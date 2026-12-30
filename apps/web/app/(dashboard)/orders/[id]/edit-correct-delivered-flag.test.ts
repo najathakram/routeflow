@@ -7,6 +7,7 @@
 import {
   buildEditItemFromLine,
   buildItemUpdates,
+  editedPricesOf,
   type EditItemState,
 } from "./_components/order-line-edit";
 import type { OrderItem } from "@/lib/api/orders";
@@ -82,4 +83,15 @@ describe("correctDelivered on the diff of a correctable line (SA-1546 M2)", () =
     const [off] = buildItemUpdates([edited(base[0], { cancelled: true })], base);
     expect(off).toEqual({ id: "a", action: "CANCEL", deliveredTo: 0 });
   });
+});
+
+it("W-3747: only a stored line whose price moved is told to the return's credit", () => {
+  const base = [line("a"), line("b"), line("c")];
+  const items = [
+    edited(base[0], { unitPrice: 4.5 }),
+    edited(base[1], { qty: 8 }),
+    edited(base[2], { unitPrice: 1, cancelled: true }),
+    edited(line("new"), { unitPrice: 3 }),
+  ];
+  expect(editedPricesOf(items, base)).toEqual([{ orderItemId: "a", unitPrice: 4.5 }]);
 });

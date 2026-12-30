@@ -7,7 +7,7 @@ import {
 } from "./OrderInlineReturnsSection";
 import { netOfReturn } from "./useCounterInlineReturn";
 import { RETURN_SAVE_BLOCKED, useOrderInlineReturnSave } from "./use-order-inline-return-save";
-import type { InlineReturnQuoteResponse } from "@routeflow/types";
+import type { EditedLinePrice, InlineReturnQuoteResponse } from "@routeflow/types";
 
 /**
  * R-1 (SA-1069 section A), the host side: the real Returns section behind Create Order, the order-edit page and the till.
@@ -67,12 +67,13 @@ function quoteWorth(total: number): InlineReturnQuoteResponse {
 let handle: React.RefObject<OrderInlineReturnsSectionHandle | null>;
 const credits: number[] = [];
 
-function Host() {
+function Host({ editedPrices }: { editedPrices?: EditedLinePrice[] }) {
   handle = React.useRef<OrderInlineReturnsSectionHandle>(null);
   return (
     <OrderInlineReturnsSection
       ref={handle}
       customerId="cust-1"
+      editedPrices={editedPrices}
       reasonContext="counter"
       onQuoteTotalChange={(n) => credits.push(n)}
     />
@@ -96,10 +97,11 @@ function answer(total: number) {
   act(() => call[1].onSuccess(quoteWorth(total)));
 }
 async function openAndAddWidget() {
-  renderWithProviders(<Host />);
+  const view = renderWithProviders(<Host />);
   fireEvent.click(screen.getByRole("button", { name: "Returns" }));
   fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
   fireEvent.click(await screen.findByRole("button", { name: "Widget" }));
+  return view;
 }
 const setQty = (value: string) =>
   fireEvent.change(screen.getByLabelText(/^pieces$/i), { target: { value } });
@@ -124,6 +126,22 @@ describe("R-1 M4: the host reads a current quote or nothing", () => {
     expect(handle.current?.getDraft()?.quoted).toBe(true);
     expect(lastCredit()).toBe(8);
     expect(netOfReturn(10, lastCredit())).toEqual({ payTotal: 2, storeCredit: 0, returned: 8 });
+  });
+
+  it("W-3747: a price typed on the order asks for the credit again, at that price", async () => {
+    const view = await openAndAddWidget();
+    setQty("2");
+    wait(DEBOUNCE);
+    answer(100);
+    expect(quoteMutate.mock.calls[0][0]).not.toHaveProperty("editedPrices");
+
+    const editedPrices = [{ orderItemId: "oi-1", unitPrice: 45 }];
+    view.rerender(<Host editedPrices={editedPrices} />);
+    expect(handle.current?.getDraft()?.quoted).toBe(false); // the 100.00 is not what the save gives now
+    wait(DEBOUNCE);
+    expect(quoteMutate.mock.calls[1][0]).toMatchObject({ editedPrices });
+    answer(90);
+    expect(lastCredit()).toBe(90);
   });
 
   it("SA-1060 A-5: the draft also returns the box's own quote, and null while it is not current", async () => {
