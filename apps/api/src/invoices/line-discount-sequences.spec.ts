@@ -10,7 +10,7 @@ import {
   type Fns,
   type Sequence,
   type Unit,
-} from "./testing/line-discount-memory";
+} from "../../test/line-discount-memory";
 
 jest.mock("./invoice-led", () => ({
   ...jest.requireActual("./invoice-led"),

@@ -1,13 +1,16 @@
 import { randomUUID } from "crypto";
 import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
-import { latestEditRevisionNumber } from "../../../orders/order-revisions";
-import { UpdateFromOrderService } from "../../update-from-order";
-import { InvoiceSaleEditor } from "../invoice-line-to-order-edit";
-import { buildInvoiceLedHarness, deleteTestTenants } from "./invoice-led-db-harness";
+import { latestEditRevisionNumber } from "../src/orders/order-revisions";
+import { UpdateFromOrderService } from "../src/invoices/update-from-order";
+import { InvoiceSaleEditor } from "../src/invoices/correction/invoice-line-to-order-edit";
+import {
+  buildInvoiceLedHarness,
+  deleteTestTenants,
+} from "../src/invoices/correction/testing/invoice-led-db-harness";
 
 /** W-3647: a sale whose lines hold discounts, saved from every door on real Postgres. */
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { assertTestTenant } = require("../../../../../../scripts/lib/test-tenants.cjs");
+const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 const RUN = randomUUID().slice(0, 8);
 let seq = 0;
 

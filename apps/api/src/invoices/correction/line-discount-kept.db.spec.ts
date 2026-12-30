@@ -18,7 +18,7 @@ import {
   type Opt,
   type State,
   type World,
-} from "./testing/line-discount-worlds";
+} from "../../../test/line-discount-worlds";
 
 describeDb("W-3647: a line keeps its discount", () => {
   let all: Awaited<ReturnType<typeof lineDiscountWorlds>>;

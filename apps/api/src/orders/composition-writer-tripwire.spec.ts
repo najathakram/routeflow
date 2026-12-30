@@ -300,10 +300,6 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "DB-spec seed of issued-invoice lines for a qa-* tenant, never a production writer",
   },
-  "invoices/correction/testing/line-discount-worlds.ts::lineDiscountWorlds": {
-    kind: "exempt",
-    reason: "DB-spec seed of discounted lines for a qa-* tenant, never a production writer",
-  },
   "orders/line-discounts.ts::refit": {
     kind: "exempt",
     reason: "subtotal and lineDiscount only (W-3647)",

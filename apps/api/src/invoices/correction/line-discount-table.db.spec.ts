@@ -11,7 +11,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import { describeDb } from "../../common/testing/db-spec";
 import { latestEditRevisionNumber } from "../../orders/order-revisions";
-import { A, B, lineDiscountWorlds, type Line } from "./testing/line-discount-worlds";
+import { A, B, lineDiscountWorlds, type Line } from "../../../test/line-discount-worlds";
 
 /** Ten of each unit at 20.00; `size` pieces are one unit on the line's quantity. */
 const packed = { boxes: 10, pieces: 0, unitsPerBox: 12 };

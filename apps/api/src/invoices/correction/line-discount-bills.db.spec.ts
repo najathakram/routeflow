@@ -10,7 +10,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 import { describeDb } from "../../common/testing/db-spec";
 import { latestEditRevisionNumber } from "../../orders/order-revisions";
-import { A, lineDiscountWorlds, type Line, type Opt } from "./testing/line-discount-worlds";
+import { A, lineDiscountWorlds, type Line, type Opt } from "../../../test/line-discount-worlds";
 
 const T = 60_000;
 const money = (n: unknown) => Number(n).toFixed(2);
