@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
 import { Prisma, UserRole } from "@prisma/client";
+import { invoiceTaxSplit } from "@routeflow/pricing";
 import { duplicatePaymentRefBody } from "../../../../../packages/types/payment-ref-copy";
 import { isDefinitiveSaleRefusal } from "../../../../../packages/types/sale-attempt";
 import { duplicatePaymentRefConflict } from "../../invoices/payment-ref-dedupe";
@@ -281,6 +282,35 @@ describe("the open answers of a ready-made access, scanned at any depth", () => 
       const one = await as([a], "InvoicesController.findOne", invoice);
       const list = await as([a], "InvoicesController.findAll", { data: [invoice] });
       expect([one.isOverdue, list.data[0].isOverdue]).toEqual([true, true]);
+    },
+  );
+
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])(
+    "%s: a deposit and an excise stay two charges with their own names (W-3734)",
+    async (a) => {
+      const charge = (id: string, name: string, taxType: string, categoryTaxAmount: number) =>
+        full("InvoiceItem", {
+          categoryTaxAmount,
+          categoryTaxType: taxType,
+          trackedCategoryId: id,
+          trackedCategory: full("TrackedCategory", { id, name, taxType }),
+        });
+      const items = [
+        charge("c1", "CRV", "DEPOSIT_PER_CONTAINER", 4),
+        charge("c2", "Tobacco", "EXCISE_PER_UNIT", 12),
+      ];
+      const one = await as([a], "InvoicesController.findOne", { ...invoice, items });
+      // As the page does (use-invoice-tax-split): the category counts only with the line's own id of it.
+      const lines = one.items.map((i: { trackedCategoryId?: string; trackedCategory: object }) => ({
+        ...i,
+        trackedCategory: i.trackedCategoryId ? i.trackedCategory : null,
+      }));
+      const { tax, charges } = invoiceTaxSplit(24, lines);
+      expect([tax, ...charges.map((c) => [c.label, c.amount])]).toEqual([
+        8,
+        ["CRV deposit", 4],
+        ["Tobacco excise", 12],
+      ]);
     },
   );
 

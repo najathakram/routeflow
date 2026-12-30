@@ -363,6 +363,10 @@ describe("records: a page of facts", () => {
       if (open) await waitFor(() => expect(price()).toBeEnabled());
       else expect(await screen.findByText(STAFF_ACCESS_COPY.followsOrder)).toBeInTheDocument();
       expect(!!screen.queryByText(STAFF_ACCESS_COPY.followsOrder)).toBe(!open);
+      if (!open) return;
+      fireEvent.click(screen.getAllByRole("button", { name: "Remove line" })[0]); // the only product
+      expect(await screen.findByText(STAFF_ACCESS_COPY.lastLine)).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/void/i); // closed to them, as the order is
     },
   );
   it("the edit address of an invoice that follows its order: says so, and no way to the order (W-3599)", async () => {
