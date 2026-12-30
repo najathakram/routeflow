@@ -3,8 +3,10 @@
  * order edit's transaction, after the stock settle has taken the Product rows. So the restatement lengthens the product
  * lock hold, and a counter sale of a shared product waits behind it. These two tests bound that wait.
  *
- * - The hold is measured from outside: a poller tries `FOR UPDATE NOWAIT` on one of the edit's products every few ms on
- *   its own connection; the hold is the span between the first and the last refused try (plus one poll step).
+ * - The hold is bounded by the number of statements the edit's transaction sends from its first product lock to its
+ *   commit (W-3655: milliseconds are noise on a shared CI runner). The milliseconds are still measured from outside and
+ *   printed: a poller tries `FOR UPDATE NOWAIT` on one of the edit's products every few ms on its own connection; the
+ *   hold is the span between the first and the last refused try (plus one poll step).
  * - The counter sale is modelled by its stock write (one transaction through `applyStockMovements`, with the house 5 s
  *   lock timeout and tx budget), started while the edit holds the product: it must land after waiting. Its wrong value is
  *   the lock timeout (55P03, which the counter endpoint answers as 503 LOCK_UNAVAILABLE).
@@ -25,6 +27,7 @@ jest.mock("../notifications/notifications.service", () => ({
 
 import { MovementType } from "@prisma/client";
 import { randomUUID } from "crypto";
+import { Client } from "pg";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
@@ -38,6 +41,20 @@ const RUN = randomUUID().slice(0, 8);
 let tenantSeq = 0;
 const LINES = 50;
 const POLL_MS = 5;
+// Guards the product lock hold: a counter sale of the same product waits while these run (344 today: 94 + 5 per line),
+// so one new query per line under the lock (+50) must fail here. Raise it only on purpose.
+const MAX_STATEMENTS_UNDER_LOCK = 360;
+
+/** What the locking transaction's own connection sent, first product row lock to COMMIT (the NOWAIT poller is not it). */
+function statementsUnderLock(sent: jest.SpyInstance): string[] {
+  const texts: string[] = sent.mock.calls.map(([q]: any[]) => (typeof q === "string" ? q : q.text));
+  const first = texts.findIndex((t) => /"Product"[^;]*FOR (NO KEY )?UPDATE(?! NOWAIT)/.test(t));
+  const own = texts.filter(
+    (_, i) => i >= first && sent.mock.contexts[i] === sent.mock.contexts[first],
+  );
+  const commit = own.findIndex((t) => t.startsWith("COMMIT"));
+  return first < 0 || commit < 0 ? [] : own.slice(0, commit + 1);
+}
 
 describeDb("IF-1S PR 3: an invoice-led edit's product lock hold, real Postgres", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
@@ -212,7 +229,7 @@ describeDb("IF-1S PR 3: an invoice-led edit's product lock hold, real Postgres",
         () => true,
       );
 
-  it("50-line invoice-led edit releases product locks under 1 s", async () => {
+  it("50-line invoice-led edit sends a bounded number of statements under its product locks", async () => {
     const s = await seed();
     const watched = s.products[LINES - 1].id; // the last product the settle locks (id order is not rank order: any one works)
     const held: number[] = [];
@@ -226,22 +243,26 @@ describeDb("IF-1S PR 3: an invoice-led edit's product lock hold, real Postgres",
         await new Promise((r) => setTimeout(r, POLL_MS));
       }
     })();
+    const sent = jest.spyOn(Client.prototype, "query");
     const started = Date.now();
     await editAll(s).finally(() => {
       done = true;
     }); // today: 409 ORDER_LINKED, nothing held
     await poller;
+    const statements = statementsUnderLock(sent).length;
+    sent.mockRestore();
     const total = Date.now() - started;
     const hold = held.length ? held[held.length - 1] - held[0] + POLL_MS : 0;
     // One greppable line in the CI log (stderr: shown whatever the reporter or --silent does), pass or fail.
     process.stderr.write(
-      `[IF1S-PR3-LOCK-HOLD] hold=${hold}ms tries=${held.length} edit=${total}ms (limit 1000ms)
+      `[IF1S-PR3-LOCK-HOLD] hold=${hold}ms tries=${held.length} edit=${total}ms statements=${statements} (limit ${MAX_STATEMENTS_UNDER_LOCK})
 `,
     );
     expect(await h.prisma.stockMovement.count({ where: { tenantId: s.tenantId } })).toBe(
       s.baseline + LINES,
     );
-    expect(hold).toBeLessThan(1000); // wrong value: 5 s or more
+    expect(statements).toBeGreaterThan(0); // 0: no product lock or no COMMIT seen, so nothing was counted
+    expect(statements).toBeLessThanOrEqual(MAX_STATEMENTS_UNDER_LOCK);
   }, 120_000);
 
   it("counter sale of a shared product during the edit lands after waiting (its stock write, 5 s lock timeout)", async () => {

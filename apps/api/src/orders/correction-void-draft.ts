@@ -38,6 +38,8 @@ export interface CorrectionInput {
 export interface CorrectionEditOpts {
   sale?: SaleRevisionInput;
   correction?: CorrectionInput;
+  /** W-3578: ONLY the staff Merge. The typed day, saved together with the goods. */
+  requestedDeliveryDate?: Date;
 }
 
 export interface CorrectionDryRunFigures {

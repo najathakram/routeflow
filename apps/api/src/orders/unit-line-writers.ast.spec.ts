@@ -121,9 +121,10 @@ const INVENTORY: Record<string, Row> = {
     why: "InvoiceItem.msrp only (a display snapshot, never billed); never a factor, quantity, price or tax",
   },
   // W-1909: a VOID move clears the old customer's restriction-override stamp before unvoid judges the new customer.
+  // W-3620: so does the move of an undelivered order, on its own lines too, before delivery bills from them.
   "invoices/invoice-customer-move.ts::InvoiceCustomerMove.writeMove": {
     kind: "FIELD_ONLY",
-    why: "the four restrictionOverride* stamp columns only (CLEARED_OVERRIDE_STAMP, VOID invoices); never a factor, quantity, price or tax",
+    why: "the four restrictionOverride* stamp columns only (CLEARED_OVERRIDE_STAMP; VOID invoices and undelivered orders); never a factor, quantity, price or tax",
   },
   // B297 row 355: re-allocates a split product's BUY_N_GET_M free units across its lines after an edit.
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
@@ -1165,6 +1166,11 @@ const STATUS_COLUMNS = new Set([
   "recipeId",
   "recipeVersion",
   "position", // W-1187: the display order; a slot, never a sale column
+  // W-3620: why a restricted line may be sold to this customer; the sale itself is the same
+  "restrictionOverrideReason",
+  "restrictionOverrideBy",
+  "restrictionOverrideAt",
+  "restrictionOverrideRuleIds",
 ]);
 const U = "orders/orders.service.ts::OrdersService";
 const UPDATE_ITEMS = `${U}.updateOrderItems`;
@@ -1261,6 +1267,9 @@ const REVISIONS: Record<string, RevisionRow> = {
   "orders/order-cancel-tx.ts::clearChargeDelivered": statusOnly(
     "void sale: a charge line's deliveredQty only",
     "runs inside cancelOrderInTx on an order moving to cancelled; reopenOrder (BUMPS) is the only way back",
+  ),
+  "invoices/invoice-customer-move.ts::InvoiceCustomerMove.writeMove": statusOnly(
+    "what was said about a restricted line for the old customer; every line stays as sold, so an open editor holds no stale sale",
   ),
   "orders/delivered-stamp.ts::stampDeliveredInFull": statusOnly(
     "delivery evidence (deliveredQty), not the sale",

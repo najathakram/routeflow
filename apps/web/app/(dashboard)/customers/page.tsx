@@ -1617,7 +1617,7 @@ export default function CustomersPage() {
               ? names.slice(0, 5).join(", ") +
                 (names.length > 5 ? `, and ${names.length - 5} more` : "")
               : `${selected.size} customer${selected.size !== 1 ? "s" : ""}`;
-          return `${preview} will be deleted. Customers with orders, invoices, or returns are deactivated instead of hard-deleted; customers with paid or sent invoices cannot be deleted here.`;
+          return `${preview} will be deleted. Customers with orders, invoices, or returns are deactivated instead of hard-deleted; customers with paid or issued invoices cannot be deleted here.`;
         })()}
         confirmLabel="Delete"
         variant="danger"

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Button } from "@routeflow/ui/web";
 import { useBuyerAuth } from "@/lib/buyer-auth-context";
+import { fmtCalendarDate } from "@/lib/formatting";
 import { useBuyerCartForceNew } from "@/lib/buyer-cart-intent";
 import { useBuyerCart } from "@/lib/buyer-cart";
 import {
@@ -151,7 +152,10 @@ export default function BuyerCartPage() {
 
   // Read the active order for the CHOSEN path (the server's merge search is path-scoped), so the
   // banner can only name an order this cart would really fold into.
-  const activeQuery = useBuyerActiveOrder(fulfillPath ?? undefined);
+  // W-3578: and only one for the day picked here. `waiting` is the order that stays as it is when there is none.
+  const wantedDay = (sellerShowsRouteWording(capability) && deliveryDate) || undefined;
+  const { data: waiting } = useBuyerActiveOrder(fulfillPath ?? undefined);
+  const activeQuery = useBuyerActiveOrder(fulfillPath ?? undefined, wantedDay);
   const activeOrder = activeQuery.data;
   // The cart only knows whether an open order exists once this read has SUCCEEDED. Until then (or if it
   // failed) the server would still fold the cart into an open order, so the button must not offer to
@@ -348,8 +352,7 @@ export default function BuyerCartPage() {
         items: cartOrderItems(lines),
         notes: notes || undefined,
         urgent,
-        requestedDeliveryDate:
-          sellerShowsRouteWording(capability) && deliveryDate ? deliveryDate : undefined,
+        requestedDeliveryDate: wantedDay,
         status: "PENDING",
         forceNew: mode === "again" || forceNew,
         ...(mode ? { [mode]: true } : {}),
@@ -592,6 +595,8 @@ export default function BuyerCartPage() {
             <span>
               Items will be added to your existing order{" "}
               <strong>#{(mergeTarget as any).orderNumber ?? mergeTarget.id.slice(0, 8)}</strong>
+              {mergeTarget.requestedDeliveryDate &&
+                ` (delivery requested ${fmtCalendarDate(mergeTarget.requestedDeliveryDate)})`}
             </span>
           </div>
           <button
@@ -601,6 +606,16 @@ export default function BuyerCartPage() {
             Create new order instead
           </button>
         </div>
+      )}
+
+      {wantedDay && activeReady && !activeOrder && waiting && (
+        <p
+          role="status"
+          className="mb-4 rounded-lg border border-surface-border bg-surface-raised px-4 py-3 text-sm text-navy/70"
+        >
+          Your order #{waiting.orderNumber ?? waiting.id.slice(0, 8)} stays as it is. This cart
+          becomes its own order for {fmtCalendarDate(wantedDay)}.
+        </p>
       )}
 
       {forceNew && mergeable && (

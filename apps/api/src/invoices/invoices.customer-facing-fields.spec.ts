@@ -60,6 +60,8 @@ function serviceReading(row: ReturnType<typeof invoiceRow>) {
           count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
           findFirst: jest.fn().mockResolvedValue(null), // #2088: no tracked email
         }, // revisedAt: never revised
+        creditNote: { findMany: async () => [] }, // W-3657: staff read each product line's credits
+        returnItem: { findMany: async () => [] },
       }),
     },
     systemConfig: {

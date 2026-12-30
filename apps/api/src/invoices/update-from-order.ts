@@ -13,6 +13,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { InvoicesService } from "./invoices.service";
+import { emailedByInvoice } from "./invoice-send-state";
 import { inOrderBillingTx } from "./order-billing-lock";
 import { findOutOfStepOrders } from "./out-of-step-finder";
 import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-by-line";
@@ -315,7 +316,7 @@ export class UpdateFromOrderService {
             lowersOrderLine: now.qty < was.qty || now.subtotal < was.subtotal,
           };
         }),
-        previouslySent: invoice.sentAt != null,
+        previouslySent: !!(await emailedByInvoice(tx, this.prisma.getTenantId(), [id])).get(id),
         invoiceTotalNow: num(invoice.total),
         newInvoiceTotal: inv ? roundMoney(num(inv.total)) : null,
         orderTotalNow: num(order?.total),

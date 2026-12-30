@@ -1,6 +1,7 @@
 import {
   INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE,
   INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES,
+  ORDER_STATUS_VALUES,
   invoiceCustomerMoveNeedsReason,
 } from "@routeflow/types";
 import {
@@ -90,8 +91,6 @@ describe("orderAdmits (W-1854)", () => {
   });
 
   it.each<[string, Partial<MoveOrderFacts>]>([
-    ["PENDING", { status: "PENDING" }],
-    ["CONFIRMED", { status: "CONFIRMED" }],
     ["PARTIALLY_DELIVERED", { status: "PARTIALLY_DELIVERED" }],
     ["a second live invoice", { otherLiveInvoices: 1 }],
     ["a route run", { routeRunId: "r1" }],
@@ -110,6 +109,15 @@ describe("orderAdmits (W-1854)", () => {
     const order = { ...ADMITTED, ...over };
     expect(orderAdmits(order, false)).toBe(false);
     expect(customerMoveRefusal(facts(order))).toBe("ORDER_LINKED");
+  });
+
+  /** W-3620 PR 1: off a run, an order moves with its invoice whatever its status; on one, only once delivered. */
+  it.each(ORDER_STATUS_VALUES)("status %s: off a run, and on one", (status) => {
+    const off = status === "PARTIALLY_DELIVERED" ? "ORDER_STATUS" : null;
+    expect(orderRefusalDetail({ ...ADMITTED, status }, false)).toBe(off);
+    const on = status === "DELIVERED" ? "ROUTE" : "ORDER_STATUS";
+    for (const run of [{ routeRunId: "r1" }, { routeRunStopId: "s1" }])
+      expect(orderRefusalDetail({ ...ADMITTED, status, ...run }, false)).toBe(on);
   });
 
   it("a batch with no stop and no other invoice, and a legacy APP row, are admitted", () => {
@@ -137,7 +145,7 @@ describe("orderAdmits (W-1854)", () => {
 /** W-1909 PR-2 (T18): the refusal says which rule of the order failed, so the screen can say what to do next. */
 describe("orderRefusalDetail (W-1909 PR-2)", () => {
   it.each<[string, Partial<MoveOrderFacts>, string]>([
-    ["PENDING", { status: "PENDING" }, "ORDER_STATUS"],
+    ["PARTIALLY_DELIVERED", { status: "PARTIALLY_DELIVERED" }, "ORDER_STATUS"],
     ["a second live invoice", { otherLiveInvoices: 1 }, "OTHER_INVOICE"],
     ["a route run", { routeRunId: "r1" }, "ROUTE"],
     ["a route stop", { routeRunStopId: "s1" }, "ROUTE"],
@@ -172,7 +180,7 @@ describe("orderRefusalDetail (W-1909 PR-2)", () => {
   it("returns the FIRST failing rule, in the order the admission set reads them", () => {
     const worst: MoveOrderFacts = {
       ...ADMITTED,
-      status: "PENDING",
+      status: "PARTIALLY_DELIVERED",
       otherLiveInvoices: 1,
       routeRunId: "r1",
       counterSale: true,
@@ -189,7 +197,7 @@ describe("orderRefusalDetail (W-1909 PR-2)", () => {
   it("every detail it can return is one the shared copy knows", () => {
     const seen = new Set<string>();
     const rows: Array<Partial<MoveOrderFacts>> = [
-      { status: "PENDING" },
+      { status: "PARTIALLY_DELIVERED" },
       { otherLiveInvoices: 1 },
       { routeRunId: "r" },
       { routeRunId: "r", routeRunStopId: "s", stop: { ...DONE_STOP, orderCount: 2 } },

@@ -38,9 +38,13 @@ import {
 import { csvFilename, downloadCsv } from "@/lib/export";
 import { statementMoney } from "@/lib/customer-statement-display";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { WriteLink } from "@/lib/read-only-gate";
+import { useInvoicesSold } from "@/lib/api/invoices-sold";
+import { InvoiceSoldCell } from "@/components/InvoiceSoldCell";
 import { MovedFromLabel } from "@/components/invoices/MovedFromLabel";
+import { INVOICE_COLUMNS } from "../../../invoices/invoice-columns";
 import { renderInvoiceStatus } from "../invoice-status-badge";
 
 const SORTABLE: readonly { key: HistorySortKey; label: string; align: string }[] = [
@@ -73,6 +77,8 @@ export function CustomerInvoiceHistory({
   const [page, setPage] = React.useState(1);
   const pageSize = useListPageSize("customerInvoices");
   const limit = pageSize.limit;
+  const columns = useBusinessColumns("invoices", INVOICE_COLUMNS);
+  const showSold = columns.show("sold"); // W-3656: off in the invoices list = off here
   const printInvoice = usePrintInvoice();
   const [printingIds, setPrintingIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const downloadPdf = useDownloadInvoicePdf();
@@ -90,17 +96,19 @@ export function CustomerInvoiceHistory({
     return () => clearTimeout(timer);
   }, [searchText, search]);
 
+  const invoicesQuery = useInvoices(
+    historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page, limit }),
+    { enabled: pageSize.ready },
+  );
   const {
     data: invoicesData,
     isLoading: invoicesQueryLoading,
     isError: invoicesFailed,
     refetch,
-  } = useInvoices(
-    historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page, limit }),
-    { enabled: pageSize.ready },
-  );
+  } = invoicesQuery;
   const invoicesLoading = invoicesQueryLoading || (!pageSize.ready && !invoicesData);
   const invoices = invoicesData?.data ?? [];
+  const soldOf = useInvoicesSold(invoicesQuery, showSold && !columns.loading, search || undefined);
   const meta = invoicesData?.meta;
   const total = meta?.total ?? invoices.length;
   const totalPages = meta?.totalPages ?? 1;
@@ -355,6 +363,7 @@ export function CustomerInvoiceHistory({
                   <th className="px-4 py-3 text-right">Paid</th>
                   <th className="px-4 py-3 text-right">Balance Due</th>
                   <th className="px-4 py-3 text-right">Days overdue</th>
+                  {showSold && <th className="px-4 py-3">What was sold</th>}
                   <th className="px-6 py-3">Status</th>
                   <th className="w-20 px-3 py-3">
                     <span className="sr-only">Actions</span>
@@ -407,6 +416,11 @@ export function CustomerInvoiceHistory({
                       >
                         {daysOverdue ? `${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}` : "—"}
                       </td>
+                      {showSold && (
+                        <td className="min-w-[14rem] max-w-[16rem] px-4 py-3">
+                          <InvoiceSoldCell sold={soldOf(inv.id)} of={inv.invoiceNumber} />
+                        </td>
+                      )}
                       <td className="px-6 py-3">
                         {renderInvoiceStatus(inv.status, inv.dueDate, {
                           isOverdue: inv.isOverdue,

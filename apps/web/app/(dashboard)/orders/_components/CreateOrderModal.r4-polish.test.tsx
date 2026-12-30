@@ -579,4 +579,43 @@ describe("N01: merging tells the operator what the merge added", () => {
     expect(await screen.findByText("Merged into order ORD-1")).toBeInTheDocument();
     expect(screen.getByText("+1 Widget · new total $131.94")).toBeInTheDocument();
   });
+
+  // W-3578: the waiting order refused the goods, so the server answers with another order than the prompt named.
+  it.each([
+    ["live", "PENDING", "Order created"],
+    ["a draft", "DRAFT", "Order saved as draft"],
+  ])("Merge pressed, the goods became their own order, %s: never 'Merged'", async (...row) => {
+    const [, status, title] = row;
+    await mergeAnswered({ status });
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByText(/Merged into order/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/delivery day has passed/)).not.toBeInTheDocument();
+  });
+
+  it("the same with a day typed that has passed since: it says the order has no day", async () => {
+    await mergeAnswered({ status: "PENDING", requestedDeliveryDate: null }, "2099-01-04");
+    expect(await screen.findByText("Order created")).toBeInTheDocument();
+    expect(
+      screen.getByText("The delivery day has passed, so the order was saved without one."),
+    ).toBeInTheDocument();
+  });
+
+  async function mergeAnswered(answer: object, day?: string) {
+    const user = userEvent.setup();
+    createOrderMutate.mockImplementation((_payload, opts) =>
+      opts.onSuccess({ id: "o2", orderNumber: "ORD-2", total: "30.00", ...answer }),
+    );
+    activeOrder = { id: "o1", orderNumber: "ORD-1", status: "PENDING", itemCount: 1, total: 40 };
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    await pickCustomer();
+    await scanLine("111", "Widget");
+    if (day)
+      fireEvent.change(screen.getByLabelText(/requested delivery date/i), {
+        target: { value: day },
+      });
+    const create = screen.getByRole("button", { name: /^create order/i });
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    await user.click(await screen.findByRole("button", { name: /merge into ORD-1/i }));
+  }
 });
