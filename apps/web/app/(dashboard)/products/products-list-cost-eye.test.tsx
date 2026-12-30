@@ -1,6 +1,6 @@
 import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
-import { fireEvent } from "@testing-library/react";
+import { fireEvent, waitFor } from "@testing-library/react";
 import { setWideViewport } from "@/test-utils/viewport";
 import { CostPage } from "@/test-utils/cost-page";
 import ProductsPage from "./page";
@@ -12,12 +12,13 @@ let mockSettings: Record<string, unknown> = {};
 let mockPrefs: Record<string, string> = {};
 let mockRole = "TENANT_ADMIN";
 const mockPatch = jest.fn();
+const mockPush = jest.fn();
 
 jest.mock("@/lib/hooks/useBusinessColumns", () => ({
   useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
 }));
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
   usePathname: () => "/products",
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -109,4 +110,19 @@ it("the average cost is hidden until the eye; the price stays", async () => {
   expect(container.innerHTML).not.toContain("17.43");
   fireEvent.click(screen.getByRole("button", { name: "Show cost" }));
   expect(container.innerHTML).toContain("17.43");
+});
+
+/** W-3739: the "No cost set" chip opens the product page's cost box, for a person who may set costs. */
+it('"No cost set" is a button that opens the cost box without opening the row', async () => {
+  mockRows = [{ ...BASE, averageCost: null }];
+  renderWithProviders(<ProductsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Table view" }));
+  // the table draws again once the permissions answer, so take the chip from what is on screen now
+  await waitFor(() => {
+    const chip = screen.getByRole("button", { name: "No cost set" });
+    expect(chip.className).toContain("min-h-[44px]");
+    fireEvent.click(chip);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Acme Cola 12oz");
+  });
+  expect(mockPush).not.toHaveBeenCalled();
 });

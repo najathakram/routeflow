@@ -335,7 +335,8 @@ export class InvoicePdfService {
       footerText: layout.footerText,
       ...(howToPay.length > 0 ? { howToPay } : {}),
       ...(productTotals.length > 0 ? { productTotals } : {}),
-      ...(accountRows.length > 0 ? { accountRows } : {}), // SA-1197 T18: absent when nothing prints
+      // SA-1197 T18: absent when nothing prints
+      ...(accountRows.length > 0 ? { accountRows, accountPlace: layout.accountBalancePlace } : {}),
     };
 
     let pdfBuffer: Buffer;
