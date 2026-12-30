@@ -9,6 +9,7 @@ import {
 import { ImportFileStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
+import { billLinesTotal, type BillLineAmounts } from "../vendor-bills/bill-lines-total";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import {
   DuplicateMatchService,
@@ -80,6 +81,18 @@ function canDismiss(invoiceNumber: string | null, bill: HeldBill | undefined): b
 export function packSizeOf(raw: unknown): { packSize?: number } {
   const n = Number(raw);
   return raw != null && Number.isInteger(n) && n > 1 ? { packSize: n } : {};
+}
+
+/**
+ * W-3478: the printed tax that is owed on top of the lines, else 0. A tax that takes the bill further from its printed
+ * total is left out: the lines already hold it, or it was misread. Nobody can correct it on the row.
+ */
+function taxOnTop(raw: unknown, total: number, lines: readonly BillLineAmounts[]): number {
+  const tax = Number(raw) || 0;
+  if (tax <= 0 || (total > 0 ? tax > total : lines.length === 0)) return 0;
+  if (total <= 0 || lines.length === 0) return tax;
+  const short = total - billLinesTotal(lines);
+  return Math.abs(short - tax) <= Math.abs(short) ? tax : 0;
 }
 
 /** The date the scan read, or null when it read none or an unreadable one. */
@@ -575,7 +588,7 @@ export class BatchImportService {
         ? formatSupplierInvoiceNote(item.invoiceNumber)
         : "Batch import";
       // create() adds the tax to the lines, and to `totalOwed` when the scan read no lines.
-      const tax = Number(payload.tax) || 0;
+      const tax = taxOnTop(payload.tax, Number(item.total), billItems);
       let billId: string;
       let existing: DuplicateVendorBill | null = null;
       // W-3087: one bill per row. The row remembers its bill; the key covers two posts at once.
@@ -595,7 +608,7 @@ export class BatchImportService {
                   supplierId: item.supplierMatchId ?? undefined,
                   supplierInvoiceNumber: item.invoiceNumber ?? undefined,
                   totalOwed: item.total != null ? roundMoney(Number(item.total) - tax) : undefined,
-                  taxAmount: payload.tax ?? undefined,
+                  taxAmount: tax || undefined,
                   billDate,
                   items: billItems,
                   notes,

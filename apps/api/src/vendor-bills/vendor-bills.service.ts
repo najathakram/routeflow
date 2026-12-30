@@ -733,14 +733,18 @@ export class VendorBillsService {
     // otherwise every plausible bill would be blocked.
     if (!dto.allowDuplicate && (supplierInvoiceNumber || (supplierId && billDate))) {
       let match: VendorBillDuplicateMatch | null = null;
-      for (const issueDate of lookAround ?? [billDate]) {
-        match ??= await this.duplicateMatch.findVendorBillDuplicate({
-          supplierId,
-          number: supplierInvoiceNumber,
-          total: totalOwed,
-          issueDate,
-          excludeId: notDuplicateOf,
-        });
+      // W-3478: a batch bill made before its tax was owed holds the sum of its lines.
+      const untaxed = notDuplicateOf && billTaxAmount && dto.items?.length ? [preTaxOwed] : [];
+      for (const total of [totalOwed, ...untaxed]) {
+        for (const issueDate of lookAround ?? [billDate]) {
+          match ??= await this.duplicateMatch.findVendorBillDuplicate({
+            supplierId,
+            number: supplierInvoiceNumber,
+            total,
+            issueDate,
+            excludeId: notDuplicateOf,
+          });
+        }
       }
       // A number match is document identity; a fuzzy match (supplier + date +
       // total, no number) is only a hint for a human — two separate same-day

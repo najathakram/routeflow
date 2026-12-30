@@ -329,7 +329,8 @@ export function parseImportInvoiceDate(raw: string | null | undefined): Date | n
  */
 export function parseImportTableDate(raw: string): Date {
   const v = raw.trim();
-  const known = parseImportInvoiceDate(v);
+  // A cell with a time keeps it, as before: a repeat is looked for within a day of the stored moment.
+  const known = v.includes(":") ? null : parseImportInvoiceDate(v);
   if (known) return known;
   if (/^\d+$/.test(v) && Number(v) >= 20_000 && Number(v) <= 80_000)
     return new Date(Date.UTC(1899, 11, 30 + Number(v)));
