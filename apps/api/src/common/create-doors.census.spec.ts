@@ -138,6 +138,7 @@ buyer/buyer.controller.ts authorizations
 customers/customers.controller.ts
 customers/customers.controller.ts tags
 customers/customers.controller.ts geocode-all
+credit-notes/credit-notes.controller.ts :id/send-email
 customers/customers.controller.ts :id/account-statement/email
 customers/customers.controller.ts :id/prices
 customers/customers.controller.ts :id/addresses
