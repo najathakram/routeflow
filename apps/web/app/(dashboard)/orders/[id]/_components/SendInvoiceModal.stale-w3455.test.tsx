@@ -132,3 +132,87 @@ describe("SendInvoiceModal: the invoice changed since the window opened (W-3455)
     expect(post).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("SendInvoiceModal: the email had already gone (W-3664)", () => {
+  const already = { success: true, sentTo: "ap@acme.test", alreadyEmailed: true };
+  const latest = {
+    id: "inv-1",
+    updatedAt: V2,
+    total: "20",
+    customerId: "c-1",
+    sendState: { state: "unchanged", lastSentAt: V2, lastSentTo: "ap@acme.test" },
+  };
+  /** The server's rule: a repeat until the press names the last email; then only at the current version. */
+  const server = async (_url: string, body: Record<string, unknown>) => {
+    if (body.shownLastSentAt !== V2) return { data: already };
+    if (body.expectedUpdatedAt !== V2) throw refusal(409, { code: API_ERROR_CODES.INVOICE_STALE });
+    return { data: { success: true, sentTo: "ap@acme.test" } };
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    post.mockReset().mockImplementation(server);
+    get.mockReset().mockResolvedValue({ data: latest });
+  });
+
+  it.each([
+    ["issued", false, /^email invoice/i],
+    ["a draft", true, /^issue and email/i],
+  ])(
+    "a colleague emailed it, %s: nothing new; Email again sends a second",
+    async (_n, draft, name) => {
+      mount(draft);
+      await press(name);
+      const again = await screen.findByRole("button", { name: /^email again/i });
+      expect(mockToast.mock.calls).toEqual([
+        [{ title: "Already emailed to ap@acme.test. Nothing new was sent.", variant: "info" }],
+      ]);
+      expect(screen.queryByText(/^Email sent to|No email was sent/)).toBeNull();
+      expect(screen.queryByRole("button", { name: /^issue/i })).toBeNull();
+
+      await userEvent.setup().click(again);
+      await screen.findByText("Email sent to ap@acme.test");
+      expect(mockToast).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: "Invoice emailed", variant: "success" }),
+      );
+    },
+  );
+
+  it("the total moved since this window opened: Email again sends nothing and opens the invoice", async () => {
+    get.mockResolvedValue({ data: { ...latest, total: "15" } });
+    mount();
+    await press(/^email invoice/i);
+    await press(/^email again/i);
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
+    expect(screen.queryByText(/^Email sent to/)).toBeNull();
+  });
+
+  it("the latest could not be read: still says so, and the next press asks again", async () => {
+    get.mockRejectedValueOnce(refusal(500, {}));
+    mount();
+    await press(/^email invoice/i);
+    await press(/^email again/i);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(2));
+    await press(/^email again/i);
+    await screen.findByText("Email sent to ap@acme.test");
+  });
+
+  it.each([
+    ["a draft", true, /^issue and email/i, "The email went out. The invoice is not issued yet."],
+    ["issued", false, /^email invoice/i, "The email went out."],
+  ])(
+    "the email went, %s, the invoice did not follow: a true title",
+    async (_n, draft, name, title) => {
+      const message = "Emailed to ap@acme.test. The next step.";
+      post.mockRejectedValue(
+        refusal(503, { code: API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING, message }),
+      );
+      mount(draft);
+      await press(name);
+      await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title, description: message, variant: "warning" }),
+      );
+    },
+  );
+});

@@ -24,11 +24,8 @@ import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "../orders/invoi
 import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import type { OrdersService } from "../orders/orders.service";
 import { isPartialBoxLine, recurringLineSplit } from "./recurring-line-split";
-import {
-  RUN_SEND_FAILED_ERROR,
-  RUN_STATUS_FAILED,
-  RUN_STATUS_SUCCESS,
-} from "./recurring-invoices.service"; // (a cycle: the service calls runRecurringSale; these are read only when a run is recorded)
+import { runSendFailure } from "./recurring-run-issued";
+import { RUN_STATUS_FAILED, RUN_STATUS_SUCCESS } from "./recurring-invoices.service"; // (a cycle: the service calls runRecurringSale; these are read only when a run is recorded)
 
 /**
  * IF-1S.R PR 1 (dark; decision 2026-12-07, rule 2): could this template be run as a SALE (an order that takes stock,
@@ -201,7 +198,10 @@ export function recurringSaleShape(
         discount: 0,
         taxRate: ctx.taxRate ?? item.taxRate,
         description: product
-          ? orderLineInvoiceDescription({ product, name: product.name })
+          ? orderLineInvoiceDescription({
+              product: { ...product, nameIsWhole: product.nameIsWhole ?? false },
+              name: product.name,
+            })
           : item.description,
       },
     );
@@ -428,7 +428,7 @@ export async function runRecurringSale(
       !invoice
         ? "RECURRING_SALE_DRAFT_KEPT"
         : order.status === "DELIVERED"
-          ? `${RUN_SEND_FAILED_ERROR} (invoice ${invoice.id}): ${reason}` // B1251: delivered, billed, not emailed
+          ? runSendFailure(invoice.id, err) // B1251: delivered, billed, not emailed (or emailed and not issued)
           : refusalKey(err),
     );
     return { invoice };

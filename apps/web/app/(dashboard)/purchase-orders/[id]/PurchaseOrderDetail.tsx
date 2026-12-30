@@ -45,6 +45,8 @@ const toPoProducts = (rows: unknown[] | undefined) =>
   sellableOnly<any>(rows ?? []).map((p: any) => ({
     id: p.id as string,
     name: displayProductName(p),
+    variantName: p.variantName,
+    nameIsWhole: p.nameIsWhole,
     sku: p.sku,
     unitsPerBox: p.unitsPerBox ?? null,
     currentStock: p.currentStock ?? null,

@@ -6,7 +6,8 @@ import { RECURRING_SALE_RUN_KEY_VALUES } from "./recurring-sale";
 
 /**
  * REG-B106: prefix of the recurring-invoice `lastError` recorded when the invoice WAS created but the run could not be
- * finalized (the link or outcome write failed). The cycle is ALREADY BILLED: never offer a re-run.
+ * finalized (the link or outcome write failed; with INVOICE_SENT_STATUS_PENDING in it: emailed, but still a draft).
+ * The cycle is ALREADY BILLED: never offer a re-run.
  * Declared once here; the api writes it, web and mobile read it (single-source pinned by
  * `apps/api/src/recurring-invoices/run-prefix-single-source.spec.ts`).
  */
@@ -82,6 +83,8 @@ export interface UpdateInvoiceItem extends CreateInvoiceItem {
 export interface SendInvoiceEmailResult {
   success: boolean;
   sentTo: string;
+  /** W-3664: set ONLY when nothing was emailed now, because this same invoice already went to `sentTo`. */
+  alreadyEmailed?: boolean;
   /** W-1443: the staff address that got a private copy; set ONLY when that copy was delivered. */
   copiedTo?: string;
   /** IF-8b: the business CC addresses this email was sent to copy (the send asked for them; each has its own delivery row). */

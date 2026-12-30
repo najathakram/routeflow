@@ -96,8 +96,9 @@ import type { OverpayJudgeScope } from "../orders/edit-overpay-judge";
 import { billedCountOf, billedCounts, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
+import * as once from "./invoice-send-once"; // W-3664: one send at a time, and a repeat is recognised
 import {
-  guardedEmail,
+  assertSendSlot,
   recheckEmailedFingerprint,
   recordInvoiceEmailed,
   assertOrderInvoiceUnlockedFor,
@@ -3056,6 +3057,7 @@ export class InvoicesService {
           if (refusal) throw new BadRequestException(refusal);
           assertInvoiceCurrent(locked, opts?.expectedUpdatedAt);
           await assertSendInStep(tx, locked, emailSent, this.featureConfig); // B1659: the one gate on the locked row, every caller
+          once.assertStillTheirs(locked, opts?.emailedFor);
           const nextStatus = nextSentStatus(locked.status);
           // SA-857: the ONE gate for money on a send. Only the DRAFT -> SENT issue settles order credits and runs the
           // oldest-first sweep; a re-send (Email again) of an issued invoice is a copy and moves no money.
@@ -3108,9 +3110,9 @@ export class InvoicesService {
     );
   }
 
-  /** Send the invoice as an actual email and mark as SENT. #2088: the per-invoice throttle (429) around the delivery; `actorId` is the sender, for the send record. */
+  /** Send the invoice as an actual email and mark as SENT. W-3664: one send per invoice at a time; `actorId` is the sender, for the send record. */
   sendEmail(...args: SendEmailArgs) {
-    return guardedEmail(this.prisma, args[0], () => this.deliverEmail(...args));
+    return once.withInvoiceSendLock(this.prisma, args[0], () => this.deliverEmail(...args));
   }
 
   /** I-120 (SA-861 rule 8): the ONE completion email (every invoice of the order attached), the "Email again" path. */
@@ -3132,6 +3134,7 @@ export class InvoicesService {
         orderId: true,
         deliveryBatchId: true,
         invoiceNumber: true,
+        customerId: true,
         customer: { select: { businessName: true, email: true } },
       },
     });
@@ -3140,8 +3143,15 @@ export class InvoicesService {
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv, { sending: true });
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
-    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
     const recipientEmail = resolveRecipientEmail(overrideEmail, inv.customer?.email);
+    const { prisma, creditNotes, featureConfig, emailService, logger } = this;
+    const sent = { id, actorId, to: recipientEmail, variant, kind: opts?.kind };
+    const deps = { prisma, creditNotes, featureConfig };
+    const out = await once.emailAlreadyOut(deps, { ...sent, opts });
+    if (out?.issueAt) await this.issueEmailed(inv, { ...sent, ...out }, opts, [], out.issueAt);
+    if (out) return { success: true, sentTo: recipientEmail, alreadyEmailed: true };
+    await assertSendSlot(prisma.forTenant(), prisma.getTenantId(), id); // #2088: the 429
+    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
 
     // R5: fail FAST when no email transport is configured: no PDF, no SENT, and (critically) never tell the operator it was emailed when it wasn't; guide them to configure it. The "configured but the send failed" case is caught after the attempt below.
     if (!(await this.emailService.isEmailConfigured())) {
@@ -3155,12 +3165,7 @@ export class InvoicesService {
     // SA-860: ONE snapshot (taken after the real send-time credits, in a rolled-back dry run on the issuing path) feeds the PDF, the payload and the fingerprint. It replaces the SA-404a pre-check (VOID => 400, no email) and SA-857's A/B bracket.
     const send = [inv.orderId, this.featureConfig, opts?.expectedUpdatedAt] as const;
     const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, ...send);
-    const { stage, fingerprint } = await fingerprintOfSnapshot(
-      this.featureConfig,
-      this.prisma,
-      snapshot,
-      variant,
-    ); // #2088: what this email shows
+    const copyOut = await fingerprintOfSnapshot(featureConfig, prisma, snapshot, variant); // #2088: what this email shows
     const layout = await readInvoiceLayout(this.systemConfig); // R6a: the Paid / Balance Due switches; SA-1197 the account block
     const account = await acct.readInvoiceAccountBalance(this.prisma, snapshot, layout); // SA-1197 C4: ONE read, PDF + email
 
@@ -3213,53 +3218,11 @@ export class InvoicesService {
 
     // #2088: the send record (best-effort: the email went, a failed audit write is logged, never thrown).
     const rows = emailPayload.accountRows ?? []; // W-1476: what the body printed, from the one read
-    await recordInvoiceEmailed(this.prisma, {
-      id,
-      actorId,
-      to: recipientEmail,
-      fingerprint,
-      variant,
-      kind: opts?.kind,
-      bodyAccountRows: rows,
-    });
-    // Mark as SENT. P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation. PDF/email I/O above stays OUTSIDE the tx (a retry never re-sends the email).
-    const { updated, auto } = await credit.holdSendCredit(
-      this.creditDeps(),
-      inv,
-      opts?.principal,
-      () => this.markSent(id, inv.orderId, true),
-      true, // the email went: never refuse for credit now
-    );
-    // SA-860: verify after the commit; best-effort, never refuses (invoice-send-state.ts).
-    const to = recipientEmail;
-    const recheck = { id, actorId, to, stage, fingerprint, variant, kind: opts?.kind };
-    await recheckEmailedFingerprint(this.prisma, this.featureConfig, recheck, rows);
-    this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
-      invoiceId: updated.id,
-      invoiceNumber: updated.invoiceNumber,
-      customerId: updated.customerId,
-      status: auto.invoiceStatus ?? updated.status,
-      total: Number(updated.total),
-    });
-    // P6-5: INVOICE_SENT (EMAIL/PORTAL only — G12 blocks WA/SMS in the engine).
-    // Once, on the DRAFT→SENT flip; a re-send doesn't re-notify. System sender.
-    if (inv.status === InvoiceStatus.DRAFT) {
-      this.messaging
-        .notifyEvent(NotificationEvent.INVOICE_SENT, {
-          customerId: updated.customerId,
-          senderId: null,
-          vars: {
-            invoiceNumber: updated.invoiceNumber,
-            invoiceTotal: formatMoney(updated.total),
-            dueDate: formatDate(updated.dueDate),
-            customerName: inv.customer?.businessName ?? "Customer",
-          },
-        })
-        .catch(() => {});
-    }
+    const record = { ...sent, ...copyOut, customerId: inv.customerId };
+    await recordInvoiceEmailed(this.prisma, { ...record, bodyAccountRows: rows });
+    await this.issueEmailed(inv, record, opts, rows);
     // W-1443 (R-239 M1/M5): LAST, after the SENT flip, the audit and the emit; only the route's explicit copyActorId (never
     // the audit actor) can earn a copy, and it never throws.
-    const { prisma, emailService, logger } = this;
     const copy = await sendInvoiceStaffCopy(
       { prisma, emailService, logger },
       { emailPayload, actorId: opts?.copyActorId ?? null, customerTo: recipientEmail },
@@ -3278,6 +3241,49 @@ export class InvoicesService {
       ...(sendResult.smtpFallbackReason ? { warning: sendResult.smtpFallbackReason } : {}),
       ...(sendResult.fromAddress ? { fromAddress: sendResult.fromAddress } : {}),
     };
+  }
+
+  /** The email is out (just now, or on a press that stopped here): mark as SENT, then tell the screens and the customer. */
+  private async issueEmailed(
+    inv: once.EmailedInvoice,
+    sent: Parameters<typeof recheckEmailedFingerprint>[2],
+    opts: SendEmailArgs[4],
+    rows: unknown[],
+    expectedUpdatedAt?: string,
+  ) {
+    // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation. PDF/email I/O stays OUTSIDE the tx (a retry never re-sends the email).
+    const { updated, auto } = await once.issueAfterEmail(inv, sent.to, () =>
+      credit.holdSendCredit(
+        this.creditDeps(),
+        inv,
+        opts?.principal,
+        () => this.markSent(inv.id, inv.orderId, true, { emailedFor: sent, expectedUpdatedAt }),
+        true, // the email went: never refuse for credit now
+      ),
+    );
+    // SA-860: verify after the commit; best-effort, never refuses (invoice-send-state.ts).
+    await recheckEmailedFingerprint(this.prisma, this.featureConfig, sent, rows);
+    this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
+      invoiceId: updated.id,
+      invoiceNumber: updated.invoiceNumber,
+      customerId: updated.customerId,
+      status: auto.invoiceStatus ?? updated.status,
+      total: Number(updated.total),
+    });
+    // P6-5: INVOICE_SENT (EMAIL/PORTAL only — G12 blocks WA/SMS in the engine).
+    if (inv.status !== InvoiceStatus.DRAFT) return; // once, on the DRAFT→SENT flip; System sender
+    this.messaging
+      .notifyEvent(NotificationEvent.INVOICE_SENT, {
+        customerId: updated.customerId,
+        senderId: null,
+        vars: {
+          invoiceNumber: updated.invoiceNumber,
+          invoiceTotal: formatMoney(updated.total),
+          dueDate: formatDate(updated.dueDate),
+          customerName: inv.customer?.businessName ?? "Customer",
+        },
+      })
+      .catch(() => {});
   }
 
   /** Send a payment reminder email without changing the invoice status (invoice-reminder-email.ts). */

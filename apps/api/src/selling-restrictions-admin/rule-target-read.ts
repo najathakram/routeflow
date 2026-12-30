@@ -1,6 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { RuleTargetKind, RuleTargetSummary, RuleTargetsInput } from "@routeflow/types";
+import { productDisplayName, type DisplayNameProduct } from "../products/product-display-name";
 import { RULE_TARGETS_MAX_PER_REQUEST } from "./dto/rule-targets.dto";
 import { ruleTargetLimit, ruleTargetsNotFound } from "./rule-errors";
 
@@ -31,9 +32,11 @@ export const activeTargetsWhere = (now: Date) =>
     OR: [{ removedAt: null }, { removedAt: { gt: now } }],
   }) satisfies Prisma.SellingRestrictionTargetWhereInput;
 
-/** "<Family> - <Variant>" for a variant, the product's own name otherwise. */
-export function ruleTargetName(p: { name: string; parent?: { name: string } | null }): string {
-  return p.parent ? `${p.parent.name} - ${p.name}` : p.name;
+/** The one name rule; a short name is taken from `name`, as the SQL twin in `targetSummaries` does. */
+export function ruleTargetName(
+  p: DisplayNameProduct & { parent?: { name: string } | null },
+): string {
+  return productDisplayName(p.nameIsWhole ? p : { ...p, variantName: null }, p.parent?.name);
 }
 
 /**
@@ -144,6 +147,10 @@ interface PreviewRow {
   name: string;
 }
 
+/** The name rule's "case and spaces ignored", in SQL. */
+const squash = (column: Prisma.Sql) =>
+  Prisma.sql`lower(regexp_replace(COALESCE(${column}, ''), '[[:space:]]+', '', 'g'))`;
+
 /**
  * What each rule covers NOW: how many products and labels, and the first three by name. A rule with ZERO target rows
  * (legacy) is summarised from its productId / categoryId column (the UNION ALL half), so no list or chip loses a
@@ -180,8 +187,12 @@ export async function targetSummaries(
                CASE WHEN c."productId" IS NOT NULL THEN 'PRODUCT' ELSE 'CATEGORY' END AS "kind",
                COALESCE(c."productId", c."categoryId") AS "id",
                CASE WHEN c."productId" IS NULL THEN cat."name"
-                    WHEN par."name" IS NOT NULL THEN par."name" || ' - ' || p."name"
-                    ELSE p."name" END AS "name"
+                    WHEN par."name" IS NULL
+                      OR starts_with(lower(p."name"), lower(par."name" || ' - '))
+                      OR (p."nameIsWhole" AND ${squash(Prisma.sql`p."variantName"`)} <> ${squash(Prisma.sql`p."name"`)})
+                      THEN p."name"
+                    ELSE par."name" || ' - ' || CASE WHEN p."nameIsWhole" THEN p."variantName" ELSE p."name" END
+                    END AS "name"
         FROM (${covered}) c
         LEFT JOIN "Product" p ON p."id" = c."productId"
         LEFT JOIN "Product" par ON par."id" = p."parentProductId"

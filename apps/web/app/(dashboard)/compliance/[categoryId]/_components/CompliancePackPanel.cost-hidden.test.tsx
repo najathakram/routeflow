@@ -1,5 +1,6 @@
 import * as React from "react";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
+import { CostPage } from "@/test-utils/cost-page";
 import { CompliancePackPanel } from "./CompliancePackPanel";
 
 /** Value fields in the tobacco pack need cost permission; quantity, sales and tax stay. */
@@ -65,6 +66,21 @@ describe("Tobacco pack without cost permission", () => {
     renderWithProviders(<CompliancePackPanel categoryId="tobacco" />);
     expect(screen.getByText("$777.00")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generate/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /CSV/ })).toBeInTheDocument();
+  });
+
+  it("W-3689: the eye hides the values and the files that hold them; Generate stays", () => {
+    const { container } = renderWithProviders(
+      <CostPage>
+        <CompliancePackPanel categoryId="tobacco" />
+      </CostPage>,
+    );
+    expect(container.innerHTML).toContain("$555.00");
+    expect(container.innerHTML).not.toMatch(/777\.00|333\.00/);
+    expect(screen.queryByRole("button", { name: /CSV|PDF/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Generate/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show cost" }));
+    expect(screen.getByText("$777.00")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /CSV/ })).toBeInTheDocument();
   });
 });

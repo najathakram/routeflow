@@ -1,3 +1,7 @@
+/** W-3664: this same invoice had already gone to them, so the press emailed nothing. */
+export const alreadyEmailedToast = (to: string) =>
+  ({ title: `Already emailed to ${to}. Nothing new was sent.`, variant: "info" }) as const;
+
 /** W-1443 (SA-1516): the line a send toast adds when the sender's private copy was delivered. */
 export const INVOICE_COPY_TOAST = "A copy went to you.";
 

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { ScanOrderScreen } from "./ScanOrderScreen";
 import type { ScanResolution } from "./useScanCodeHandler";
 import type { ScanFrame } from "./useContinuousScanCamera";
+import { CostPage } from "@/test-utils/cost-page";
 
 // Barcode events are injected through the camera hook (spec §9.1): the real hook needs
 // getUserMedia + zxing, but everything this screen owns — the gate, the buffer, the cue, the
@@ -43,6 +44,7 @@ interface Line {
   unitPrice: number;
   qty: number;
   priceType?: string;
+  unitCost?: number;
 }
 const L = (o: Partial<Line> = {}): Line => ({
   tempId: "t1",
@@ -171,6 +173,20 @@ describe("ScanOrderScreen", () => {
   });
 
   describe("list, count and total", () => {
+    it("has the cost eye only when a line has a cost (W-3689)", () => {
+      const { props, rerender } = setup({ lines: [L()] });
+      const show = (lines: Line[]) =>
+        rerender(
+          <CostPage>
+            <ScanOrderScreen {...props} lines={lines} />
+          </CostPage>,
+        );
+      show([L()]);
+      expect(screen.queryByRole("button", { name: "Show cost" })).toBeNull();
+      show([L(), L({ tempId: "t2", productId: "p2", unitCost: 1.2 })]);
+      expect(screen.getByRole("button", { name: "Show cost" })).toBeInTheDocument();
+    });
+
     it("renders one row per line through renderLine — the screen keeps no cart of its own", () => {
       setup({ lines: [L(), L({ tempId: "t2", productId: "p2", name: "Gadget" })] });
       expect(screen.getByTestId("row-p1")).toHaveTextContent("Widget ×1");

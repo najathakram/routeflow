@@ -140,6 +140,7 @@ describe("OrderTemplatesService — buyer template reads drop lines the catalog 
       unit: "each",
       // W-2424: the family facts a buyer line needs to read "<Family> - <Variant>" (the parent's name only)
       variantName: null,
+      nameIsWhole: false, // W-3743
       parentProductId: null,
       parent: null,
     });
