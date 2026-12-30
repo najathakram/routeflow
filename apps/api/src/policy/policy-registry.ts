@@ -141,6 +141,10 @@ export type BuyerBackorderVisibility = (typeof BUYER_BACKORDER_VISIBILITY_MODES)
 export const PACKING_SLIP_PATH_MODES = ["ship_only", "all_paths"] as const;
 export type PackingSlipPathMode = (typeof PACKING_SLIP_PATH_MODES)[number];
 
+/** W-3737: does a packing slip print the order's notes. */
+export const PACKING_SLIP_NOTES_MODES = ["hide", "show"] as const;
+export type PackingSlipNotesMode = (typeof PACKING_SLIP_NOTES_MODES)[number];
+
 export const POLICY_REGISTRY = [
   entry<AtDoorEditMode>({
     key: "orders.driverAtDoorEdit",
@@ -273,6 +277,21 @@ export const POLICY_REGISTRY = [
       "Which orders get a packing slip: 'all_paths' = every order (route, pickup and carrier); " +
       "'ship_only' = carrier (SHIP) orders only. A slip never changes the order, stock or any payment.",
     added: "2026-12-02",
+  }),
+  entry<PackingSlipNotesMode>({
+    key: "orders.packingSlipNotes",
+    group: "ORDERS",
+    editableBy: "tenant",
+    area: "orders",
+    kind: "enum",
+    schema: z.enum(PACKING_SLIP_NOTES_MODES),
+    default: "hide",
+    scopes: ["TENANT"],
+    clientVisible: false,
+    description:
+      "Whether a packing slip prints the order's notes above its lines, where the customer sees them: " +
+      "'hide' = no (today); 'show' = yes, as typed, without RouteFlow's own status lines.",
+    added: "2026-12-30",
   }),
   entry<StaffPaymentMethod[]>({
     key: "invoicing.paymentMethods",

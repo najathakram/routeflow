@@ -137,6 +137,8 @@ export interface OrderStatusChangedPayload {
   customerId: string;
   status: string;
   previousStatus: string;
+  /** W-3761: open pages read the order again; the portal's bell gets no entry. */
+  silent?: boolean;
 }
 
 export interface ReturnCreatedPayload {
