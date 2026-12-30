@@ -6,6 +6,7 @@ import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { ReasonField } from "@/components/audit/ReasonField";
 import { fmt } from "@/lib/formatting";
 import { creditNoteErrorCopy, refusalCopy } from "@/lib/credit-note-error-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useVoidPreview, useVoidWithReversal } from "@/lib/api/credit-notes";
 import { API_ERROR_CODES, undoAmendedPeriodNote } from "@routeflow/types";
 import { ReturnBackedNotice } from "./ReturnBackedNotice";
@@ -41,37 +42,40 @@ export function VoidCreditNoteDialog({
   const reopened = preview.data?.invoices ?? [];
   const refused = !!(preview.data?.refusalCode || preview.data?.refusal);
 
-  const confirm = () =>
-    voidIt.mutate(
-      { id: noteId, ...(reason.trim() ? { reason: reason.trim() } : {}) },
-      {
-        onSuccess: (res) => {
-          onClose();
-          // SA-839 §3: one more line when the note's reversal sat in an already-filed month.
-          const note = undoAmendedPeriodNote(res?.amendedPeriod, "credit memo");
-          toast({
-            title: "Credit memo voided",
-            description: note
-              ? `${noteNumber} has been voided. ${note}`
-              : `${noteNumber} has been voided.`,
-            variant: "info",
-          });
+  // `mutateAsync`: a per-call onError is dropped once staff leave the page, and the app-wide message is off for this save.
+  const confirm = async () => {
+    try {
+      await voidIt.mutateAsync(
+        { id: noteId, ...(reason.trim() ? { reason: reason.trim() } : {}) },
+        {
+          onSuccess: (res) => {
+            onClose();
+            // SA-839 §3: one more line when the note's reversal sat in an already-filed month.
+            const note = undoAmendedPeriodNote(res?.amendedPeriod, "credit memo");
+            toast({
+              title: "Credit memo voided",
+              description: note
+                ? `${noteNumber} has been voided. ${note}`
+                : `${noteNumber} has been voided.`,
+              variant: "info",
+            });
+          },
         },
-        onError: (err) => {
-          const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
-          if (code === API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED) {
-            setVoidSaidBacked(true); // the notice, with a fresh preview naming the return
-            void preview.refetch?.();
-            return;
-          }
-          toast({
-            title: "Couldn't void the credit memo",
-            description: creditNoteErrorCopy(err, "Nothing was changed. Please try again."),
-            variant: "error",
-          });
-        },
-      },
-    );
+      );
+    } catch (err) {
+      const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
+      if (code === API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED) {
+        setVoidSaidBacked(true); // the notice, with a fresh preview naming the return
+        void preview.refetch?.();
+        return;
+      }
+      ownedErrorToast(toast, err, () => ({
+        title: "Couldn't void the credit memo",
+        description: creditNoteErrorCopy(err, "Nothing was changed. Please try again."),
+        variant: "error",
+      }));
+    }
+  };
 
   // B1660: a note that came from a return is undone from its return; the void is never offered and then refused.
   if (voidSaidBacked || preview.data?.refusalCode === API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED)

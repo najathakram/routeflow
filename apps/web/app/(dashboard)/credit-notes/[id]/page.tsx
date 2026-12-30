@@ -29,6 +29,7 @@ import {
   useUndoReturnAccess,
 } from "../../returns/_components/UndoReturnSheet";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useInvoices } from "@/lib/api/invoices";
 import { useIsoDate } from "@/lib/day-label";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
@@ -252,29 +253,31 @@ export default function CreditNoteDetailPage() {
 
   // ── Action handlers ──────────────────────────────────────────────────────────
 
-  const handleApply = (invoiceId: string) => {
-    applyCreditNote.mutate(
-      { id: cn.id, invoiceId },
-      {
-        onSuccess: () => {
-          setIsApplyOpen(false);
-          toast({
-            title: "Credit memo applied",
-            description: `${cn.creditNoteNumber} has been applied to the invoice.`,
-            variant: "success",
-          });
+  const handleApply = async (invoiceId: string) => {
+    // `mutateAsync`: a per-call onError is dropped once staff leave the page, and the app-wide message is off for this save.
+    try {
+      await applyCreditNote.mutateAsync(
+        { id: cn.id, invoiceId },
+        {
+          onSuccess: () => {
+            setIsApplyOpen(false);
+            toast({
+              title: "Credit memo applied",
+              description: `${cn.creditNoteNumber} has been applied to the invoice.`,
+              variant: "success",
+            });
+          },
         },
-        onError: (err: unknown) => {
-          // B921 (owner rule: no raw server strings): the apply refusals carry a CREDIT_NOTE_* `body.code`;
-          // the toast shows its FIXED copy (the same map mobile uses), never the server message.
-          toast({
-            title: "Failed to apply credit memo",
-            description: creditNoteErrorCopy(err, "Please try again."),
-            variant: "error",
-          });
-        },
-      },
-    );
+      );
+    } catch (err: unknown) {
+      // B921 (owner rule: no raw server strings): the apply refusals carry a CREDIT_NOTE_* `body.code`;
+      // the toast shows its FIXED copy (the same map mobile uses), never the server message.
+      ownedErrorToast(toast, err, () => ({
+        title: "Failed to apply credit memo",
+        description: creditNoteErrorCopy(err, "Please try again."),
+        variant: "error",
+      }));
+    }
   };
 
   return (

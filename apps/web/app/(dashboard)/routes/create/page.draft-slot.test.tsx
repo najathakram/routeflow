@@ -4,8 +4,8 @@ import { setViewportWidth } from "@/test-utils/viewport";
 import CreateRoutePage from "./page";
 
 /**
- * W-2964: on a phone the floating parked-drafts button sat on this page's Cancel, Create route and Set start point. The
- * title row holds it there. Wider screens keep the floating dock, so they must mount no slot (a mounted slot docks it).
+ * W-2964: on a phone the floating parked-drafts button sat on this page's Cancel, Create route and Set start point.
+ * W-1765: it sits in the dashboard header on every page, so this page mounts no slot (a second one would take it away).
  */
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -22,15 +22,8 @@ jest.mock("./CreateRouteLeftPanel", () => ({ CreateRouteLeftPanel: () => null })
 jest.mock("./CreateRouteMap", () => ({ CreateRouteMap: () => null }));
 
 describe("CreateRoutePage: the parked-drafts button (W-2964)", () => {
-  it("has a place in the title row on a phone", () => {
-    setViewportWidth(390);
-    renderWithProviders(<CreateRoutePage />);
-    const title = screen.getByRole("heading", { name: "Create route" });
-    expect(title.parentElement).toContainElement(screen.getByTestId("draft-dock-slot"));
-  });
-
-  it("mounts no slot on a wide screen, so the floating dock stays", () => {
-    setViewportWidth(1440);
+  it.each([390, 1440])("mounts no slot at %i px", (width) => {
+    setViewportWidth(width);
     renderWithProviders(<CreateRoutePage />);
     expect(screen.getByRole("heading", { name: "Create route" })).toBeInTheDocument();
     expect(screen.queryByTestId("draft-dock-slot")).toBeNull();

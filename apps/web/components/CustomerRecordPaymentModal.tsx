@@ -102,7 +102,7 @@ export function CustomerRecordPaymentModal({
   const keyScope = paymentKeyScope.standalone(customerId);
   // SA-824: one Idempotency-Key per open, kept across a Cancel -> reopen while the outcome is unknown
   const paymentKey = usePaymentSubmitKey(true, keyScope);
-  const uploadPaymentImage = useUploadPaymentImage();
+  const uploadPaymentImage = useUploadPaymentImage({ localErrorToast: true });
   // SA-824: an unknown outcome offers "Check payment status"; found closes like a 2xx, and attaches the
   // selected proof photo to the found payment (the same upload the 2xx path runs).
   const statusCheck = usePaymentStatusCheck(paymentKey, async (payment) => {

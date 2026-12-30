@@ -56,6 +56,7 @@ import { useNotifications, type AppNotification } from "@/lib/hooks/useNotificat
 import { useExpiringAuthorizations, type ExpiringAuthorization } from "@/lib/api/authorizations";
 import { usePendingPortalApprovals } from "@/lib/api/portal-approvals";
 import { DraftDock } from "@/components/DraftDock";
+import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useGuardedSignOut } from "@/components/SignOutUnsentGuard";
 import { useHasAddon, useTenantAddons } from "@/lib/api/tobacco";
 import { useRoutesAccess, useDeliveryAccess, SALES_AGENTS_ADDON } from "@/lib/api/addons";
@@ -410,12 +411,12 @@ function DriveModePill() {
   return (
     <button
       onClick={() => setDriveMode(false)}
-      className="ml-2 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-brand-600 transition-colors hover:bg-brand-100"
+      className="ml-2 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1 max-[379px]:ml-0 max-[379px]:px-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand-600 transition-colors hover:bg-brand-100"
       title="Exit drive mode"
     >
       <Truck className="h-3.5 w-3.5" />
-      Drive mode
-      <X className="h-3 w-3" />
+      <span className="dm-word">Drive mode</span>
+      <X className="h-3 w-3 max-[379px]:hidden" />
     </button>
   );
 }
@@ -832,7 +833,7 @@ function Header({
   showCounterPref: boolean;
 }) {
   return (
-    <header className="flex h-16 shrink-0 items-center gap-4 border-b border-surface-border bg-white px-4">
+    <header className="flex h-16 shrink-0 items-center gap-4 border-b border-surface-border bg-white px-4 max-lg:gap-2 max-sm:gap-1 max-sm:px-2">
       {/* Mobile nav trigger — opens the sidebar drawer below the lg breakpoint */}
       <button
         onClick={onOpenMobileNav}
@@ -844,10 +845,14 @@ function Header({
 
       <HeaderBack leaves={navLeaves(navIndex)} />
 
-      <div className="flex flex-1 items-center gap-2 min-w-0">
+      {/* Narrow header: the back link's name and the drive pill's words give way, the drafts button does not. */}
+      <div className="flex flex-1 items-center gap-2 min-w-0 max-xl:[&_.dm-word]:sr-only">
         <PageTitleHeading />
         <DriveModePill />
       </div>
+
+      {/* W-1765: DraftDock (below) portals its button here; the only slot, so no page can take it away. */}
+      <DraftDockSlot className="shrink-0 max-lg:[&_.dd-icon]:inline max-lg:[&_.dd-word]:sr-only max-lg:[&_button]:gap-1 max-lg:[&_button]:px-2" />
 
       <HeaderTools onOpenPalette={onOpenPalette} showCounterPref={showCounterPref} />
     </header>
@@ -1191,9 +1196,6 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Right column — `relative` so the draft dock anchors to the bottom-left of
-          the content area (right of the rail), not over the sidebar's collapse
-          control; below lg the rail is a drawer so it becomes the viewport corner. */}
       <div ref={shellColumnRef} className="relative flex flex-1 flex-col overflow-hidden">
         <ImpersonationBanner />
         <EmbeddedCheckoutHost />
@@ -1228,7 +1230,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           />
         )}
         {/* pb-24 reserves 96px of clearance below page content so bottom-anchored UI
-            (the parked-draft dock and similar) never sits on top of bottom-aligned form
+            (a page's sticky or fixed action bar) never sits on top of bottom-aligned form
             actions like Save Defaults / Save Changes. The install banner is NOT mounted
             here: it is fixed bottom-4, so a shell mount covered every staff screen with a
             bottom action (the till's Complete buttons on an iPhone). Install is offered on
@@ -1247,8 +1249,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             <OperatorNavContextProvider value={navCtx}>{children}</OperatorNavContextProvider>
           </ReadOnlyGateProvider>
         </main>
-        {/* Persistent parked-draft dock (pos-cost-roles-spec §2) — bottom-left of
-            the content area, every operator screen; resume/discard + scan-to-draft. */}
+        {/* Parked drafts (pos-cost-roles-spec §2), every operator screen: the header's Drafts button,
+            resume/discard + scan-to-draft. */}
         {!limited && <DraftDock />}
       </div>
 

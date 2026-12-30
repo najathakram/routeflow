@@ -40,9 +40,10 @@ const mockPreview = jest.fn(
   ]),
 );
 const mockPatch = jest.fn();
+const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn().mockResolvedValue({ data: {} }),
+    get: (url: string) => mockGet(url),
     post: (url: string, ...a: unknown[]) =>
       url === "/invoices/payments/preview" ? mockPreview(url, ...a) : mockPost(url, ...a),
     patch: (...a: unknown[]) => mockPatch(...a),
@@ -117,6 +118,7 @@ const openVoidConfirm = async () => {
 describe("finance/payments: a closed-day refusal raises exactly one toast (row 348)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGet.mockResolvedValue({ data: {} });
     clearPaymentKeyRegistry(); // SA-824: a refused attempt's key outlives the dialog; each test starts clean
   });
 
@@ -159,5 +161,37 @@ describe("finance/payments: a closed-day refusal raises exactly one toast (row 3
         expect.objectContaining({ title: "Failed to void payment" }),
       ),
     );
+  });
+
+  it("353: a refused Export is the page's one message", async () => {
+    mockGet.mockImplementation((url: string) =>
+      url.endsWith("/export") ? Promise.reject(refusal(500, {})) : Promise.resolve({ data: {} }),
+    );
+    render();
+    fireEvent.click(screen.getByRole("button", { name: /Export/ }));
+    await expectOnlyThePageToasted(mockToast, mockGlobalToast, { title: "Export failed" });
+  });
+
+  it("353: a proof photo that fails after the payment saved is the page's one message", async () => {
+    mockPost.mockImplementation((url: string) =>
+      url.endsWith("/image")
+        ? Promise.reject(refusal(500, {}))
+        : Promise.resolve({ data: { payments: [{ id: "p1" }] } }),
+    );
+    const { baseElement } = render();
+    fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
+    await pickPaymentCustomer();
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+    fireEvent.change(baseElement.querySelector("input[type=file]")!, {
+      target: { files: [new File(["x"], "proof.png", { type: "image/png" })] },
+    });
+    await planReady();
+    fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Payment saved, image upload failed" }),
+      ),
+    );
+    expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 });

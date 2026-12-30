@@ -3,8 +3,8 @@ import { render, cleanup } from "@testing-library/react";
 import { useBottomBarInset, useInsetBarRef } from "./useBottomBarInset";
 
 /**
- * W-1861: a fixed bottom bar publishes its height as --rf-bottom-bar-h on <html> while mounted, so
- * the floating drafts dock (outside <main>) can sit above it on a phone.
+ * W-1861, then W-2425: a bar that lies over the page (fixed or sticky) publishes its height as --rf-bottom-bar-h on
+ * <html> while mounted, so messages sit above it. A bar that is an ordinary row at this width covers nothing.
  */
 const VAR = "--rf-bottom-bar-h";
 
@@ -21,15 +21,19 @@ class MockResizeObserver {
   unobserve() {}
 }
 
+type Position = "static" | "sticky" | "fixed";
+let position: Position = "sticky";
+
 function Bar({ active = true }: { active?: boolean }) {
   const ref = React.useRef<HTMLDivElement>(null);
   useBottomBarInset(ref, active);
-  return <div ref={ref} data-testid="bar" />;
+  return <div ref={ref} data-testid="bar" style={{ position }} />;
 }
 
 beforeEach(() => {
   callbacks = [];
   height = 120;
+  position = "sticky";
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = MockResizeObserver;
   jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => height);
 });
@@ -62,16 +66,25 @@ describe("useBottomBarInset (W-1861)", () => {
     expect(document.documentElement.style.getPropertyValue(VAR)).toBe("");
   });
 
+  it("publishes nothing for a bar that is an ordinary row at this width (W-2425)", () => {
+    position = "static";
+    render(<Bar />);
+    expect(document.documentElement.style.getPropertyValue(VAR)).toBe("");
+  });
+
+  it("follows a bar that stops being fixed when the window gets wider (W-2425)", () => {
+    const { getByTestId } = render(<Bar />);
+    expect(document.documentElement.style.getPropertyValue(VAR)).toBe("120px");
+    getByTestId("bar").style.position = "static";
+    window.dispatchEvent(new Event("resize"));
+    expect(document.documentElement.style.getPropertyValue(VAR)).toBe("");
+  });
+
   it("publishes the distance from the viewport bottom for a fixed bar raised off the edge", () => {
     jest
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(() => ({ top: window.innerHeight - 24 - 40 }) as DOMRect);
-    const real = window.getComputedStyle;
-    jest
-      .spyOn(window, "getComputedStyle")
-      .mockImplementation(
-        (el: Element) => ({ ...real(el), position: "fixed" }) as CSSStyleDeclaration,
-      );
+    position = "fixed";
     height = 40;
     render(<Bar />);
     expect(document.documentElement.style.getPropertyValue(VAR)).toBe("64px");
@@ -93,7 +106,7 @@ describe("useBottomBarInset (W-1861)", () => {
 describe("useInsetBarRef (W-1861)", () => {
   function Host({ active, setter }: { active: boolean; setter: (el: HTMLElement | null) => void }) {
     const cb = useInsetBarRef(setter, active);
-    return <div ref={cb} data-testid="bar" />;
+    return <div ref={cb} data-testid="bar" style={{ position }} />;
   }
 
   it("hands the element to the setter and publishes while active", () => {

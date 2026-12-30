@@ -1755,7 +1755,7 @@ export function CreateOrderModal({
       const parkedId = autosave.getDraftId();
       toast({
         title: "Draft saved",
-        description: "Tap the parked draft chip, bottom left, to resume.",
+        description: "Tap Drafts at the top of the page to resume.",
         variant: "success",
         ...(parkedId
           ? {

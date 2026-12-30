@@ -31,6 +31,7 @@ import {
   usePaymentPlanForm,
 } from "@/components/PaymentPlanSection";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useAuth } from "@/lib/auth-context";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
@@ -129,7 +130,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   // open, kept across a Cancel -> reopen while the outcome is unknown.
   const keyScope = customerId ? paymentKeyScope.standalone(customerId) : null;
   const paymentKey = usePaymentSubmitKey(true, keyScope);
-  const uploadPaymentImage = useUploadPaymentImage();
+  const uploadPaymentImage = useUploadPaymentImage({ localErrorToast: true });
   // SA-824: an unknown outcome offers "Check payment status"; found closes like a 2xx, and attaches the
   // selected proof photo to the found payment (the same upload the 2xx path runs).
   const statusCheck = usePaymentStatusCheck(paymentKey, async (payment) => {
@@ -599,8 +600,12 @@ export default function FinancePaymentsPage() {
   const handleExport = async () => {
     try {
       await exportPayments.mutateAsync(params);
-    } catch {
-      toast({ title: "Export failed", variant: "error" });
+    } catch (err) {
+      ownedErrorToast(toast, err, () => ({
+        title: "Export failed",
+        description: genericToastCopy(err),
+        variant: "error",
+      }));
     }
   };
 

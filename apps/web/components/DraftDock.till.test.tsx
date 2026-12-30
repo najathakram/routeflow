@@ -5,12 +5,12 @@ import { DraftDock } from "./DraftDock";
 import { DraftDockSlot } from "./DraftDockSlot";
 
 /**
- * SA-1066 A-3: on the till nothing of the dock floats. The draft count is a "Drafts (n)" button in the till header's slot
- * (the same secondary 44 px button as Parked); Resume / Discard open in an anchored popover under it. Every other route
- * keeps the floating dock (the other DraftDock suites). jsdom has no layout, so the no-overlap proof is the Mac's table.
+ * SA-1066 A-3, then W-1765: the draft count is a "Drafts (n)" button in the header's slot, a secondary 44 px button;
+ * Resume / Discard open in an anchored popover under it. The till mounts no slot (its Parked button lists the drafts), so
+ * nothing of the dock shows there.
  */
 const mockPush = jest.fn();
-let mockPathname = "/orders/counter-sale";
+let mockPathname = "/orders";
 let mockDrafts: Array<Record<string, unknown>> = [];
 const mockDiscard = jest.fn();
 jest.mock("next/navigation", () => ({
@@ -38,7 +38,7 @@ const dockOnly = () => (
 );
 const withSlot = () => (
   <ToastProvider>
-    <div data-testid="till-header">
+    <div data-testid="header">
       <DraftDockSlot />
     </div>
     <DraftDock />
@@ -47,20 +47,24 @@ const withSlot = () => (
 const popover = () => document.querySelector("[data-anchored-popover]") as HTMLElement | null;
 
 beforeEach(() => {
-  mockPathname = "/orders/counter-sale";
+  mockPathname = "/orders";
   mockDrafts = [draft("d1"), draft("d2")];
   mockPush.mockClear();
   mockDiscard.mockClear();
 });
 afterEach(cleanup);
 
-describe("DraftDock on the till (SA-1066 A-3)", () => {
-  it("renders no floating wrapper at all before the header's slot registers", () => {
-    const { container } = render(dockOnly());
-    expect(container.querySelector("div.absolute")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Drafts/ })).toBeNull();
-  });
+describe("DraftDock in the header's slot (SA-1066 A-3, W-1765)", () => {
+  it.each(["/orders", "/orders/counter-sale"])(
+    "%s with no slot mounted: nothing is drawn",
+    (path) => {
+      mockPathname = path;
+      const { container } = render(dockOnly());
+      expect(container.querySelector("div.absolute")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Drafts/ })).toBeNull();
+    },
+  );
 
   it("PR-10: the word is its own span so a narrow host can show only the count, name unchanged", () => {
     render(withSlot());
@@ -152,17 +156,5 @@ describe("DraftDock on the till (SA-1066 A-3)", () => {
     const slot = screen.getByTestId("draft-dock-slot");
     expect(slot).toBeEmptyDOMElement();
     expect(slot.className).toMatch(/(^|\s)empty:hidden(\s|$)/);
-  });
-
-  it("guard: on another route with no slot mounted the dock floats as before (a mounted slot docks it: DraftDock.edit-slot.test.tsx)", () => {
-    mockPathname = "/orders";
-    const { container } = render(dockOnly());
-    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
-    const wrapper = container.querySelector("div.absolute") as HTMLElement;
-    expect(wrapper.className).toMatch(/(^|\s)left-4(\s|$)/);
-    expect(wrapper.className).not.toMatch(/md:left-auto|md:right-4/);
-    // UX guide improvement 2: collapsed it is the pill; one click opens the chips.
-    fireEvent.click(screen.getByRole("button", { name: /2 parked drafts/ }));
-    expect(screen.getAllByRole("button", { name: "Resume" })).toHaveLength(2);
   });
 });

@@ -121,6 +121,8 @@ import {
 } from "@/lib/tenant-timezone";
 import { billBalance, dueThisWeek, shownBillStatus } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -1682,7 +1684,7 @@ function OtherExpensesTab() {
   const deleteExpense = useDeleteExpense();
   const uploadReceipt = useUploadExpenseReceipt();
   const deleteReceipt = useDeleteExpenseReceipt();
-  const getReceiptUrl = useGetExpenseReceiptUrl();
+  const getReceiptUrl = useGetExpenseReceiptUrl({ localErrorToast: true });
   const extractItems = useExtractExpenseItems();
   const batchStatus = useBatchUpdateExpenseStatus();
 
@@ -1703,6 +1705,14 @@ function OtherExpensesTab() {
   };
   const allChecked = expenses.length > 0 && expenses.every((e) => selected.has(e.id));
 
+  // The app-wide message is off for these actions, so this one also says why.
+  const failed = (title: string, err: unknown) =>
+    ownedErrorToast(toast, err, () => ({
+      title,
+      description: genericToastCopy(err),
+      variant: "error",
+    }));
+
   const handleBatchStatus = async (status: ExpenseStatus) => {
     if (selected.size === 0) return;
     try {
@@ -1712,8 +1722,8 @@ function OtherExpensesTab() {
         variant: "success",
       });
       exitSelect();
-    } catch {
-      toast({ title: "Failed to update expenses", variant: "error" });
+    } catch (err) {
+      failed("Failed to update expenses", err);
     }
   };
 
@@ -1722,8 +1732,8 @@ function OtherExpensesTab() {
       await deleteExpense.mutateAsync(id);
       toast({ title: "Expense deleted", variant: "success" });
       setConfirmDelete(null);
-    } catch {
-      toast({ title: "Failed to delete expense", variant: "error" });
+    } catch (err) {
+      failed("Failed to delete expense", err);
     }
   };
 
@@ -1739,8 +1749,8 @@ function OtherExpensesTab() {
     try {
       await uploadReceipt.mutateAsync({ id: uploadingFor, file });
       toast({ title: "Receipt uploaded", variant: "success" });
-    } catch {
-      toast({ title: "Failed to upload receipt", variant: "error" });
+    } catch (err) {
+      failed("Failed to upload receipt", err);
     } finally {
       setUploadingFor(null);
     }
@@ -1750,8 +1760,8 @@ function OtherExpensesTab() {
     try {
       const { url } = await getReceiptUrl.mutateAsync(expenseId);
       window.open(url, "_blank", "noopener,noreferrer");
-    } catch {
-      toast({ title: "Failed to fetch receipt URL", variant: "error" });
+    } catch (err) {
+      failed("Failed to fetch receipt URL", err);
     }
   };
 
@@ -1759,8 +1769,8 @@ function OtherExpensesTab() {
     try {
       await deleteReceipt.mutateAsync(expenseId);
       toast({ title: "Receipt removed", variant: "success" });
-    } catch {
-      toast({ title: "Failed to remove receipt", variant: "error" });
+    } catch (err) {
+      failed("Failed to remove receipt", err);
     }
   };
 
@@ -1773,11 +1783,11 @@ function OtherExpensesTab() {
         variant: "success",
       });
     } catch (err: any) {
-      toast({
+      ownedErrorToast(toast, err, () => ({
         title: "Extraction failed",
         description: err?.response?.data?.message ?? "Please check the receipt quality.",
         variant: "error",
-      });
+      }));
     }
   };
 

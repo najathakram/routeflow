@@ -13,6 +13,7 @@ import {
   creditNoteErrorCopy,
   refusalCopy,
 } from "@/lib/credit-note-error-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useInvoice } from "@/lib/api/invoices";
 import { ReturnBackedNotice } from "./ReturnBackedNotice";
 import {
@@ -109,66 +110,70 @@ export function EditCreditNoteModal({
 
   const preview = useVoidPreview(note.id, open && confirming);
 
-  const saveInPlace = () => {
+  // `mutateAsync`: a per-call onError is dropped once staff leave the page, and the app-wide message is off for this save.
+  const saveInPlace = async () => {
     if (!reasonChanged && !expiryChanged) return onClose();
-    update.mutate(
-      {
-        id: note.id,
-        ...(reasonChanged ? { reason: reason.trim() } : {}),
-        ...(expiryChanged ? { expiresAt: expiryIso } : {}),
-      },
-      {
-        onSuccess: () => {
-          toast({ title: "Credit memo updated", variant: "success" });
-          onClose();
+    try {
+      await update.mutateAsync(
+        {
+          id: note.id,
+          ...(reasonChanged ? { reason: reason.trim() } : {}),
+          ...(expiryChanged ? { expiresAt: expiryIso } : {}),
         },
-        onError: (err) =>
-          toast({
-            title: "Couldn't save the credit memo",
-            description: creditNoteErrorCopy(err, "Please try again."),
-            variant: "error",
-          }),
-      },
-    );
+        {
+          onSuccess: () => {
+            toast({ title: "Credit memo updated", variant: "success" });
+            onClose();
+          },
+        },
+      );
+    } catch (err) {
+      ownedErrorToast(toast, err, () => ({
+        title: "Couldn't save the credit memo",
+        description: creditNoteErrorCopy(err, "Please try again."),
+        variant: "error",
+      }));
+    }
   };
 
-  const doReissue = () => {
-    reissue.mutate(
-      {
-        id: note.id,
-        idempotencyKey: key,
-        amount: newAmount,
-        ...(lineLinked
-          ? {
-              items: lines.map((l) => ({
-                invoiceItemId: l.invoiceItemId,
-                amount: roundMoney(Number(lineAmounts[l.invoiceItemId] ?? 0)),
-              })),
-            }
-          : {}),
-        ...(reasonChanged ? { reason: reason.trim() } : {}),
-        ...(expiryChanged ? { expiresAt: expiryIso } : {}),
-      },
-      {
-        onSuccess: (res) => {
-          toast({
-            title: `${res.voided.creditNoteNumber} replaced by ${res.creditNote.creditNoteNumber}`,
-            description: "The new credit memo is not applied to any invoice yet.",
-            variant: "success",
-          });
-          onClose();
-          router.push(`/credit-notes/${res.creditNote.id}`);
+  const doReissue = async () => {
+    try {
+      await reissue.mutateAsync(
+        {
+          id: note.id,
+          idempotencyKey: key,
+          amount: newAmount,
+          ...(lineLinked
+            ? {
+                items: lines.map((l) => ({
+                  invoiceItemId: l.invoiceItemId,
+                  amount: roundMoney(Number(lineAmounts[l.invoiceItemId] ?? 0)),
+                })),
+              }
+            : {}),
+          ...(reasonChanged ? { reason: reason.trim() } : {}),
+          ...(expiryChanged ? { expiresAt: expiryIso } : {}),
         },
-        onError: (err) => {
-          setConfirming(false);
-          toast({
-            title: "Couldn't change the amount",
-            description: creditNoteErrorCopy(err, "Nothing was changed. Please try again."),
-            variant: "error",
-          });
+        {
+          onSuccess: (res) => {
+            toast({
+              title: `${res.voided.creditNoteNumber} replaced by ${res.creditNote.creditNoteNumber}`,
+              description: "The new credit memo is not applied to any invoice yet.",
+              variant: "success",
+            });
+            onClose();
+            router.push(`/credit-notes/${res.creditNote.id}`);
+          },
         },
-      },
-    );
+      );
+    } catch (err) {
+      setConfirming(false);
+      ownedErrorToast(toast, err, () => ({
+        title: "Couldn't change the amount",
+        description: creditNoteErrorCopy(err, "Nothing was changed. Please try again."),
+        variant: "error",
+      }));
+    }
   };
 
   const onSave = () => (moneyChanged ? setConfirming(true) : saveInPlace());

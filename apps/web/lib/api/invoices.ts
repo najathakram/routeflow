@@ -1144,9 +1144,10 @@ export function useDeleteInvoicePayment() {
  * payments anchor on the group id server-side, so uploading against any
  * allocation row's paymentId makes the image visible from all of them.
  */
-export function useUploadPaymentImage() {
+export function useUploadPaymentImage(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
   return useMutation<{ url: string }, Error, { paymentId: string; file: File }>({
+    meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: ({ paymentId, file }) => {
       const form = new FormData();
       form.append("file", file);
@@ -1298,6 +1299,7 @@ export function useSetCheckStatus() {
 
 export function useExportPayments() {
   return useMutation<void, Error, PaymentListParams>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: async (params) => {
       const response = await apiClient.get("/invoices/payments/export", {
         params,

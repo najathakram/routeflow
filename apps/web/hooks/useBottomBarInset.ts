@@ -1,6 +1,6 @@
 import * as React from "react";
 
-/** The page-level signal the floating drafts dock reads (below md) to sit above a fixed bottom bar. */
+/** The page-level signal messages read (packages/ui Toast viewport) to sit above a bottom bar. */
 export const BOTTOM_BAR_VAR = "--rf-bottom-bar-h";
 
 /** Height of every mounted bar; the variable carries the tallest, so overlapping bars stay safe. */
@@ -14,10 +14,10 @@ function publish() {
 }
 
 /**
- * Publishes the height of a fixed bottom bar as `--rf-bottom-bar-h` on <html> while the bar is
- * mounted (ResizeObserver keeps it current, removed on unmount). The drafts dock lives outside
- * <main>, so no page padding can move it; it reads this variable instead (W-1861). Pass `active`
- * false while a conditionally rendered bar is not in the DOM.
+ * Publishes the height of a bottom bar that lies over the page (fixed or sticky) as `--rf-bottom-bar-h` on <html>
+ * while the bar is mounted (ResizeObserver keeps it current, removed on unmount), so messages sit above its buttons
+ * (W-2425). A bar that is an ordinary row at this width publishes nothing. Pass `active` false while a conditionally
+ * rendered bar is not in the DOM.
  */
 export function useBottomBarInset(ref: React.RefObject<HTMLElement | null>, active = true) {
   React.useEffect(() => {
@@ -25,10 +25,13 @@ export function useBottomBarInset(ref: React.RefObject<HTMLElement | null>, acti
     if (!active || !el) return;
     const key = {};
     const measure = () => {
-      // A fixed bar raised off the edge (bottom-6, safe area) needs the dock above the gap too.
       const h = el.offsetHeight;
-      const fixed = h > 0 && getComputedStyle(el).position === "fixed";
-      bars.set(key, fixed ? Math.max(0, window.innerHeight - el.getBoundingClientRect().top) : h);
+      const { position } = getComputedStyle(el);
+      let over = position === "sticky" ? h : 0;
+      // A fixed bar raised off the edge (bottom-6, safe area): the gap under it counts too.
+      if (h > 0 && position === "fixed")
+        over = Math.max(0, window.innerHeight - el.getBoundingClientRect().top);
+      bars.set(key, over);
       publish();
     };
     measure();

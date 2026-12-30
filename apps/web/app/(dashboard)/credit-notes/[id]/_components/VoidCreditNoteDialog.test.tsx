@@ -16,7 +16,10 @@ jest.mock("@/lib/api/credit-notes", () => ({
     isLoading: false,
     isError: enabled && previewError,
   }),
-  useVoidWithReversal: () => ({ mutate: voidMutate, isPending: false }),
+  useVoidWithReversal: () => ({
+    mutateAsync: async (...a: unknown[]) => voidMutate(...a),
+    isPending: false,
+  }),
 }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -123,7 +126,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     "a failed void (code %s) shows fixed copy and never the server message",
     async (code) => {
       seedSession("OPERATOR");
-      voidMutate.mockImplementation((_v: unknown, opts: any) => {
+      voidMutate.mockImplementation(() => {
         // B1660: the note turned out to back a return (it did not when the preview was read): a fresh preview names it.
         if (code)
           previewData = {
@@ -136,7 +139,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
               status: "REFUNDED",
             },
           };
-        opts.onError({ response: { data: { code, message: SECRET } } });
+        throw { response: { data: { code, message: SECRET } } };
       });
       const user = userEvent.setup();
       openDialog();

@@ -59,7 +59,7 @@ jest.mock("@/lib/api/credit-notes", () => ({
     require("react").useSyncExternalStore(mockSubscribe, () => mockVersion);
     return { data: mockCn, isLoading: false, isError: false };
   },
-  useApplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
+  useApplyCreditNote: () => ({ mutateAsync: jest.fn(), isPending: false }),
   useVoidPreview: () => {
     require("react").useSyncExternalStore(mockSubscribe, () => mockVersion);
     return { data: mockPreview, isLoading: mockPending, isError: false };

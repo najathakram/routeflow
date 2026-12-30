@@ -5,8 +5,8 @@ import { DraftDock } from "./DraftDock";
 import { DraftDockSlot } from "./DraftDockSlot";
 
 /**
- * W-1870 r2 edit: any page that mounts a <DraftDockSlot /> (the invoice edit page's Save bar) gets the parked-drafts
- * button inside it, off the till too; a page with no slot keeps the floating dock.
+ * W-1870 r2 edit, then W-1765: the parked-drafts button renders into the mounted slot (the dashboard header's); with no
+ * slot nothing is drawn, so it never floats over a page.
  */
 let mockPathname = "/invoices/inv-1/edit";
 jest.mock("next/navigation", () => ({
@@ -31,7 +31,7 @@ jest.mock("@/lib/api/drafts", () => ({
 }));
 afterEach(cleanup);
 
-describe("DraftDock slot off the till", () => {
+describe("DraftDock slot", () => {
   it("renders the Drafts button into a mounted slot and no floating wrapper", () => {
     const { container } = render(
       <ToastProvider>
@@ -45,13 +45,13 @@ describe("DraftDock slot off the till", () => {
     expect(container.querySelector("div.absolute")).toBeNull();
   });
 
-  it("stays the floating pill when no slot is mounted", () => {
+  it("draws nothing over the page when no slot is mounted", () => {
     const { container } = render(
       <ToastProvider>
         <DraftDock />
       </ToastProvider>,
     );
-    expect(container.querySelector("div.absolute")).not.toBeNull();
-    expect(screen.getByRole("button", { name: /1 parked draft/ })).toBeInTheDocument();
+    expect(container.querySelector("div.absolute")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

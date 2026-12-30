@@ -29,8 +29,14 @@ let previewData: any = {
 };
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
-  useUpdateCreditNote: () => ({ mutate: updateMutate, isPending: false }),
-  useReissueCreditNote: () => ({ mutate: reissueMutate, isPending: false }),
+  useUpdateCreditNote: () => ({
+    mutateAsync: async (...a: unknown[]) => updateMutate(...a),
+    isPending: false,
+  }),
+  useReissueCreditNote: () => ({
+    mutateAsync: async (...a: unknown[]) => reissueMutate(...a),
+    isPending: false,
+  }),
   useVoidPreview: (_id: string, enabled: boolean) => ({
     data: enabled ? previewData : undefined,
     isLoading: false,
@@ -287,7 +293,7 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     "a failed reissue (409 code %s) toasts fixed copy and never the server message",
     async (code) => {
       previewData = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
-      reissueMutate.mockImplementation((_vars: unknown, opts: any) => opts.onError(apiError(code)));
+      reissueMutate.mockRejectedValue(apiError(code));
       const user = userEvent.setup();
       open(note());
       const dialog = within(await screen.findByRole("dialog"));
@@ -305,9 +311,7 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
   );
 
   it("a failed in-place save toasts fixed copy and never the server message", async () => {
-    updateMutate.mockImplementation((_vars: unknown, opts: any) =>
-      opts.onError(apiError(API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE)),
-    );
+    updateMutate.mockRejectedValue(apiError(API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE));
     const user = userEvent.setup();
     open(note());
     const dialog = within(await screen.findByRole("dialog"));
