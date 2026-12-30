@@ -87,7 +87,10 @@ function putsBack(l: any, orderId: string | null, price: number): boolean {
   const at = (unitPrice: number) => computeLineSubtotal({ ...figures, unitPrice });
   const subtotal = Number(l.subtotal);
   const tax = recomputeCategoryTax({
-    ...l,
+    trackedCategoryId: l.trackedCategoryId,
+    categoryTaxType: l.categoryTaxType,
+    categoryTaxRate: l.categoryTaxRate,
+    categoryPriceIncludesTax: l.categoryPriceIncludesTax,
     storedAmount: l.categoryTaxAmount,
     unitBasisQty: regulatedUnitBasis(figures, l.unitsPerBox).unitBasisQty,
     lineSubtotal: subtotal,
