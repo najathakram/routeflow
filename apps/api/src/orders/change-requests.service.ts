@@ -218,6 +218,7 @@ export class ChangeRequestsService {
             isActive: true,
             portalVisible: true,
             variantName: true,
+            nameIsWhole: true,
             parentProductId: true,
             tenantId: true,
             parent: { select: PORTAL_PARENT_SELECT }, // W-2424: carries the family name

@@ -58,6 +58,9 @@ const TARGET_PRODUCT_SELECT = {
   name: true,
   sku: true,
   kind: true,
+  variantName: true,
+  nameIsWhole: true,
+  parentProductId: true,
   parent: { select: { name: true } },
 } as const;
 

@@ -10,9 +10,21 @@ import { productDisplayName, PRODUCT_NAME_SEPARATOR } from "./product-display-na
  * package (its dist runs plain node), so it keeps a twin; this spec runs one case table through both
  * and fails the moment they disagree (SA-1211 A4).
  */
+const whole = (name: string, variantName: string | null) => ({
+  name,
+  variantName,
+  parentProductId: "fam-1",
+  nameIsWhole: true,
+});
+
 const CASES: ReadonlyArray<{
   label: string;
-  product: { name: string; variantName?: string | null; parentProductId?: string | null };
+  product: {
+    name: string;
+    variantName?: string | null;
+    parentProductId?: string | null;
+    nameIsWhole?: boolean;
+  };
   parentName: string | null;
   expected: string;
 }> = [
@@ -47,6 +59,37 @@ const CASES: ReadonlyArray<{
     parentName: "Acme Vape",
     expected: "acme vape - Blueberry",
   },
+  // W-3743: a product marked `nameIsWhole` shows its stored name, whatever its family is called.
+  {
+    label: "marked: the whole stored name",
+    product: whole("Acme Bar 15K 5CT China - Mint", "Mint"),
+    parentName: "Acme Bar 15K 5CT",
+    expected: "Acme Bar 15K 5CT China - Mint",
+  },
+  {
+    label: "marked, the family has another name now",
+    product: whole("Acme Bar 15K 5CT China - Mint", "Mint"),
+    parentName: "Acme Bar 20K",
+    expected: "Acme Bar 15K 5CT China - Mint",
+  },
+  {
+    label: "marked, the family's name was not read",
+    product: whole("Acme Bar 15K 5CT China - Mint", "Mint"),
+    parentName: null,
+    expected: "Acme Bar 15K 5CT China - Mint",
+  },
+  {
+    label: "marked, no flavor stored",
+    product: whole("Acme Bar 15K 5CT China - Mint", null),
+    parentName: "Acme Bar 20K",
+    expected: "Acme Bar 15K 5CT China - Mint",
+  },
+  {
+    label: "marked, but the name is only the flavor (case and spaces ignored)",
+    product: whole("cool  Mint ", "Cool Mint"),
+    parentName: "Acme Bar",
+    expected: "Acme Bar - Cool Mint",
+  },
 ];
 
 describe("product display name parity (api twin vs @routeflow/types)", () => {
@@ -60,6 +103,6 @@ describe("product display name parity (api twin vs @routeflow/types)", () => {
       parent: parentName ? { name: parentName } : null,
     });
     expect(shared).toBe(expected);
-    expect(productDisplayName(product, parentName)).toBe(shared);
+    expect(productDisplayName({ nameIsWhole: false, ...product }, parentName)).toBe(shared);
   });
 });
