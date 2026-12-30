@@ -6,6 +6,7 @@ import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/
 import { apiClient } from "@/lib/api-client";
 import { fmt } from "@/lib/formatting";
 import { productUnitsKey } from "@/lib/api/product-units";
+import { CostPage } from "@/test-utils/cost-page";
 import NewInvoicePage from "./page";
 
 /**
@@ -129,7 +130,11 @@ const THREE_PACK = { id: "p-3", name: "Gum", unit: "Box", pricePerUnit: "10", un
 async function open(basis: "sale" | "other", tier?: number) {
   mockCustomers = [{ id: "cust-1", businessName: "Acme Co", pricingTier: tier }];
   const user = userEvent.setup();
-  const view = renderWithProviders(<NewInvoicePage />);
+  const view = renderWithProviders(
+    <CostPage>
+      <NewInvoicePage />
+    </CostPage>,
+  );
   await user.click(
     await screen.findByRole("button", {
       name: basis === "sale" ? /^new invoice/i : /^fee or correction \(no products\)$/i,

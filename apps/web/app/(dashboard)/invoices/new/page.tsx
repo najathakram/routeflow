@@ -5,6 +5,7 @@ import { useShellInsets } from "@/lib/use-shell-left";
 import { PriceReason } from "@/components/PriceReason";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { avgCostText } from "@/components/CostPerBox";
+import { CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
 import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
@@ -368,7 +369,7 @@ export default function NewInvoicePage() {
   const [typedAdjustment, setAdjustment] = React.useState(0);
   const adjustment = limited ? 0 : typedAdjustment; // W-3531
   const [errors, setErrors] = React.useState<Record<string, string>>({});
-  const [showAvgCost, setShowAvgCost] = React.useState(false);
+  const showAvgCost = useCostDisplay().shown && !limited;
 
   // Create-product modal state
   const [createProductOpen, setCreateProductOpen] = React.useState(false);
@@ -2015,22 +2016,7 @@ export default function NewInvoicePage() {
                 {/* Avg cost toggle */}
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-medium text-navy/70">Line items</span>
-                  {!limited && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAvgCost((v) => !v)}
-                      className={cn(
-                        "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
-                        showAvgCost
-                          ? "bg-brand-500/10 text-brand-500"
-                          : "text-navy/70 hover:text-navy",
-                      )}
-                      title="Show cost and margin on every line (not included in invoice)"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      {showAvgCost ? "Hide cost" : "Show cost"}
-                    </button>
-                  )}
+                  {!limited && <CostEye />}
                 </div>
                 {/* Table header */}
                 <div

@@ -77,6 +77,7 @@ import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/Qui
 import { quickPackEdit } from "@/lib/quick-edit-pack";
 import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
 import { CostPerBox } from "@/components/CostPerBox";
+import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { SectionEditCell } from "./_components/SectionEditCell";
 import {
   PortalBulkButtons,
@@ -713,11 +714,13 @@ function makeTableColumns(
           return show("noCost") ? <NoCostChip /> : <span className="text-navy/30">—</span>;
         }
         return (
-          <CostPerBox
-            averageCost={cost}
-            unitsPerBox={p.unitsPerBox}
-            className="font-mono tabular-nums text-navy/70"
-          />
+          <Cost>
+            <CostPerBox
+              averageCost={cost}
+              unitsPerBox={p.unitsPerBox}
+              className="font-mono tabular-nums text-navy/70"
+            />
+          </Cost>
         );
       },
     },
@@ -1466,6 +1469,7 @@ export default function ProductsPage() {
                   Import
                 </Link>
               )}
+              <CostEye />
               <ProductsExportButton
                 total={totalItems}
                 loading={isLoading}
