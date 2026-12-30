@@ -82,6 +82,7 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     toStatus: "SENT",
     totalBefore: 41.5,
     totalAfter: 44.5,
+    emailed: true,
   };
 
   it("one restated invoice: warning, the amounts, and Review and resend to the invoice", () => {
@@ -118,6 +119,34 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
   });
 
   const draft = { ...one, invoiceId: "inv-5", invoiceNumber: "INV-5", fromStatus: "DRAFT" };
+  const unsent = { ...one, invoiceId: "inv-6", invoiceNumber: "INV-6", emailed: undefined };
+
+  it("W-3650: never emailed: no claim that the customer has it, and nothing to resend", () => {
+    const t = orderEditSavedToast("Order updated", { invoicesRestated: [unsent] }, { push }) as any;
+    expect(t.title).toBe("Saved. The invoice changed too.");
+    expect(t.description).toBe("INV-6 changed from $41.50 to $44.50.");
+    expect(t.action?.label).toBe("Open invoice");
+    t.action?.onClick();
+    expect(push).toHaveBeenCalledWith("/invoices/inv-6");
+  });
+
+  it("W-3650: one emailed, one not: only the emailed one is offered for resending; both are named", () => {
+    const saved = { invoicesRestated: [unsent, one] };
+    const t = orderEditSavedToast("Order updated", saved, { push }) as any;
+    expect(t.title).toBe("Saved. The customer still has the earlier invoice.");
+    expect(t.description).toBe(
+      "INV-6 changed from $41.50 to $44.50. INV-3 changed from $41.50 to $44.50.",
+    );
+    t.action?.onClick();
+    expect(push).toHaveBeenCalledWith("/invoices/inv-3?saved=issued");
+  });
+
+  it("W-3650: several never emailed: a count that doesn't say sent", () => {
+    const rows = [unsent, { ...unsent, invoiceId: "inv-7", invoiceNumber: "INV-7" }];
+    const t = orderEditSavedToast("Order updated", { invoicesRestated: rows }, { push }) as any;
+    expect(t.title).toBe("Saved. The invoices changed too.");
+    expect(t.description).toBe("2 issued invoices changed.");
+  });
 
   it("W-3086: a draft that changed too: its own words, and Open invoice", () => {
     const t = orderEditSavedToast("Order updated", { invoicesRestated: [draft] }, { push }) as any;

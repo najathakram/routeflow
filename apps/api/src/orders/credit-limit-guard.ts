@@ -293,6 +293,8 @@ export interface CreditPointParams {
   projectedTotal: number;
   /** The order being sent out (excluded from every bucket); absent = a NEW order. */
   excludeOrderId?: string | null;
+  /** A new order judged as a change to one that waits (W-3578, a buyer's cart for another day). */
+  asEdit?: boolean;
   /** Who is acting. Only office staff see limit / exposure in a refusal; absent = the signed-in request's role. */
   principal?: ChannelPrincipal | null;
   /** The caller records the hit itself (a create: the order does not exist yet). Absent: recorded at the point. */

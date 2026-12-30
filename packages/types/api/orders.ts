@@ -13,6 +13,8 @@ export interface ActiveOrderSummary {
   itemCount: number;
   total: number;
   createdAt: string;
+  /** The day it is wanted, for the merge question (W-3578). */
+  requestedDeliveryDate?: string | null;
 }
 
 export interface CancelImpact {

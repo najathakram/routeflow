@@ -192,7 +192,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceReturns.tsx`: `useSaleReturns(orderId?)`, `alreadyReturned(returns, fresh)`, `InvoiceReturns({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceTotalsSummary.tsx`: `interface InvoiceTotalsSummaryProps`, `InvoiceTotalsSummary({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/IssueDraftSale.tsx`: `useIssueDraftSale(invoice, {…})`
-- `apps/web/app/(dashboard)/invoices/[id]/IssueInvoiceAction.tsx`: `canIssueDraft(invoice, sale)`, `IssueInvoiceAction(props)`, `useFocusAfterIssue(status)`
+- `apps/web/app/(dashboard)/invoices/[id]/IssueInvoiceAction.tsx`: `canIssueDraft(invoice, sale)`, `IssueInvoiceAction({…})`, `useFocusAfterIssue(status)`
 - `apps/web/app/(dashboard)/invoices/[id]/MarkBouncedModal.tsx`: `MarkBouncedModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/RemoveCreditButton.tsx`: `RemoveCreditButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx`: `StatusRibbon({…})`

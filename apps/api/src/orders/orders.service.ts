@@ -723,14 +723,12 @@ export class OrdersService implements OnApplicationBootstrap {
       tenantId: user.tenantId,
     });
 
-    // An auto-merge folds these items into an EXISTING order whose own business
-    // date stays authoritative, so a supplied orderDate would be silently dropped.
-    // Refuse instead — the operator can re-submit as a separate order.
+    // An auto-merge folds these items into an EXISTING order whose own business date stays authoritative, so a
+    // supplied orderDate would be silently dropped. Refuse instead: the operator can re-submit as a separate order.
     if (orderDate && !options.skipAutoMerge && !options.separateOnce) {
-      await assertNoBackdatedMerge(this, customerId, {
-        explicit: dto.fulfillPath,
-        ...fulfilCaller(user, await posModeDeniedGroups(this.prisma, user, dto.fulfillPath)), // W-870
-      });
+      const denied = await posModeDeniedGroups(this.prisma, user, dto.fulfillPath); // W-870
+      const mergeAs = { explicit: dto.fulfillPath, ...fulfilCaller(user, denied) };
+      await assertNoBackdatedMerge(this, customerId, mergeAs, dto.requestedDeliveryDate);
     }
 
     // Credit-note selections: validate up-front (bad/expired/cross-customer/VOID
@@ -784,7 +782,8 @@ export class OrdersService implements OnApplicationBootstrap {
       catalogIds.length > 0
         ? await this.prisma.forTenant().product.findMany(portalGateArgs(catalogIds))
         : [];
-    assertBuyerLines(user, products, { skip: options.allowArchived }); // buyer 409 before the staff FAMILY 400
+    const heldBeside = options.besideOrder?.lineItems; // W-3578
+    assertBuyerLines(user, products, { skip: options.allowArchived, held: heldBeside }); // buyer 409 before the staff FAMILY 400
 
     const productMap = new Map(products.map((p) => [p.id, p]));
     assertSellableLines(products); // WS8: a FAMILY is never a line
@@ -796,17 +795,11 @@ export class OrdersService implements OnApplicationBootstrap {
       entitlements: this.entitlements,
     });
 
-    // B142 (cause-ruling.md §2/§3, D3): staff AND buyer order create share this
-    // one branch (cause-refutation.md §2 row 1) — reject a NEW order carrying an
-    // archived product line at this interactive edge.
-    // Fable train-2 fix round, item 4: EXEMPT via `options.allowArchived` —
-    // the ONLY caller that passes it is the driver change-request draft path
-    // (ChangeRequestsService.approve → :350ish `this.ordersService.create(...,
-    // { allowArchived: true })`), which drafts a NEXT_DELIVERY order for a
-    // product the customer already has on an existing (possibly since
-    // archived) line; every other caller — staff create, buyer createOrder —
-    // still rejects a new archived line (REG-B142-E/F).
-    if (!options.allowArchived) {
+    // B142 (cause-ruling.md §2/§3, D3): a NEW order carrying an archived product line is rejected here, staff's and a
+    // buyer's alike (REG-B142-E/F). Exempt: `options.allowArchived` (only the driver change-request draft,
+    // ChangeRequestsService.approve: the customer already has the product on a line), and a buyer's cart beside the
+    // waiting order it would have joined (W-3578: that save has no archived check).
+    if (!options.allowArchived && !options.besideOrder) {
       const archivedCreate = products.find((p: any) => p.isActive === false);
       if (archivedCreate) {
         throw new BadRequestException(
@@ -1212,6 +1205,7 @@ export class OrdersService implements OnApplicationBootstrap {
         this.creditGate("order.create", {
           customerId,
           projectedTotal,
+          asEdit: !!options.besideOrder,
           principal: user,
           onWatch: (h) => (creditHit = h),
           lock: (h) => (creditHold = h),
@@ -3395,8 +3389,8 @@ export class OrdersService implements OnApplicationBootstrap {
             tax,
             total,
             ...(isStaffFeeEdit ? { shippingFee } : {}),
-            // Recompute the denormalized regulated flag from the edited line set.
-            hasRegulated: activeItems.some((li) => li.trackedCategoryId != null),
+            hasRegulated: activeItems.some((li) => li.trackedCategoryId != null), // from the edited line set
+            requestedDeliveryDate: opts?.requestedDeliveryDate, // W-3578: undefined leaves it
             ...(shouldRevert ? { status: "PENDING" } : {}),
             ...(dto.orderNotes !== undefined
               ? { notes: (order.notes ?? "") + (revertNote ?? "") + "\n" + dto.orderNotes }
@@ -3545,7 +3539,7 @@ export class OrdersService implements OnApplicationBootstrap {
       routing,
       actor,
       staffEdit,
-      { db: this.prisma.forTenant(), logger: this.logger }, // B1659: a bailed update is reported
+      { db: this.prisma.forTenant(), logger: this.logger, tenantId: this.prisma.getTenantId() }, // B1659
     );
     if (!routing.skipInvoiceSync)
       await this.syncAndSettleOrderCredits(orderId, customerId, appliedCreditNotes); // W-2172: an answer moves no money
@@ -3690,7 +3684,7 @@ export class OrdersService implements OnApplicationBootstrap {
   /** B585: the credit check at a named site; MUST run before any write / stock tx. */
   async creditGate(site: CreditSiteName, p: CreditPointParams): Promise<void> {
     await judgeCreditPoint(
-      site,
+      p.asEdit ? "order.edit" : site,
       {
         prisma: this.prisma,
         entitlements: this.entitlements,

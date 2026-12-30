@@ -3,6 +3,7 @@ import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { InvoiceOutOfStepReason, InvoiceRestated } from "@routeflow/types";
+import { emailedByInvoice } from "../invoices/invoice-send-state";
 import { staleDraftsOf } from "../invoices/split-draft-reconcile";
 import { shortDraftOf, type HeldCounts } from "./merge-idempotency";
 
@@ -84,6 +85,7 @@ export interface InvoiceSyncReport {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
   db: any;
   logger: { error(message: string): void };
+  tenantId?: string | null;
 }
 
 /**
@@ -196,6 +198,13 @@ export async function syncInvoicesAfterEdit(
   // W-2846: this edit asked more of the part drafts than they bill, and they stayed as they are
   if (partDrafts && !routing.restatedInTx && !routing.postDeliveryEdit && routing.owedInvoiceId)
     invoiceOutOfStep ??= { invoiceId: routing.owedInvoiceId, reason: "RESYNC_BAILED" };
+  // W-3650: only an invoice that was really emailed is with the customer
+  const issued = invoicesRestated.filter((r) => r.fromStatus !== InvoiceStatus.DRAFT);
+  if (staffEdit && report && issued.length) {
+    const ids = issued.map((r) => r.invoiceId);
+    const emailed = await emailedByInvoice(report.db, report.tenantId, ids);
+    for (const r of issued) if (emailed.get(r.invoiceId)) r.emailed = true;
+  }
   if (routing.otherKeptId)
     invoiceOutOfStep = { invoiceId: routing.otherKeptId, reason: "OTHER_INVOICE_KEPT" };
   return {

@@ -20,6 +20,7 @@ import {
   readKeptSeparate,
   readMergeGroup,
 } from "./merge-lock-recheck";
+import { joinedDay } from "./merge-candidates";
 import { UserRole, ItemStatus } from "@prisma/client";
 import * as unitAware from "./unit-aware-guard";
 import { linePositionAllocator, loserLineRanks } from "./line-position";
@@ -318,6 +319,7 @@ export async function mergeAllPendingForCustomerImpl(
               total: totals.total,
               // A merged-in regulated line flips the denormalized flag on.
               hasRegulated: activeItems.some((li: any) => li.trackedCategoryId != null),
+              requestedDeliveryDate: joinedDay([winner, ...losers]),
             },
           });
           const full = mergedNote(winner.lineItems, mergeWrites, activeItems); // W-3647
@@ -560,6 +562,7 @@ export async function forceConsolidateCustomerImpl(
               total: totals.total,
               // A merged-in regulated line flips the denormalized flag on.
               hasRegulated: activeItems.some((li: any) => li.trackedCategoryId != null),
+              requestedDeliveryDate: joinedDay([winner, ...losers]),
               ...routeUpdate,
             },
           });
