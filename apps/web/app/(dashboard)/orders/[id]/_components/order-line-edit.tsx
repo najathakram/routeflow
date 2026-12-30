@@ -17,6 +17,7 @@ import { formatMoney } from "@/lib/format";
 import { EditCasesPieces } from "./EditCasesPieces";
 import { isCasesPiecesLine } from "../edit-cases-pieces";
 import { useEditLineStock } from "../edit-line-stock";
+import { DiscountUsed } from "@/components/DiscountUsed";
 import { LineStockNote } from "@/components/LineStockNote";
 import { EDIT_QTY_INPUT, EDIT_TAP_BELOW_LG } from "../edit-line-controls";
 import { EditScanBar } from "./EditScanBar";
@@ -1465,6 +1466,13 @@ export function EditableLineItems({
               )}
             </div>
           </div>
+
+          {!item.cancelled && !item.countLocked && !item.substituteProductId && (
+            <DiscountUsed
+              discount={item.lineDiscount}
+              worth={editLineSubtotal({ ...item, lineDiscount: 0 })}
+            />
+          )}
 
           {/* Per-line price + discount editor — DRAFT catalog lines, or any unlisted
               line (its price is intrinsic, so always editable in edit mode). */}

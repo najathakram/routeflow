@@ -1,5 +1,7 @@
 import { heldLineDiscount } from "./line-discount";
 
+const PACKS = { qty: 10, unitPrice: 20, product: { unitsPerBox: 2 } };
+
 /** W-3647 T18: the discount a stored line's amount holds. */
 it.each([
   ["10 x 20.00 = 190.00", { qty: 10, unitPrice: 20, subtotal: 190 }, 10],
@@ -30,6 +32,10 @@ it.each([
     { qty: 24, unitPrice: 60, subtotal: 120, product: { unitsPerBox: 12 } },
     0,
   ],
-])("%s", (_name, line, discount) => {
-  expect(heldLineDiscount(line)).toBe(discount);
+  // stored without its count of packs the amount reads two ways: the one nearest to what the bills recorded
+  ["10 packs of 2 at 20.00 less 110.00", { ...PACKS, subtotal: 90 }, 110, 110],
+  ["10 packs of 2, all of it off", { ...PACKS, subtotal: 0 }, 200, 200],
+  ["10 pieces beside a box price, all of it off", { ...PACKS, subtotal: 0 }, 100, 100],
+])("%s", (_name, line, discount, recorded = 0) => {
+  expect(heldLineDiscount(line, recorded)).toBe(discount);
 });

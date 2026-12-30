@@ -479,7 +479,6 @@ const KNOWN_UNSCANNED_FREE_WRITERS = [
   "orders/line-composition.ts::syncLineCompositions",
   "orders/line-discounts.ts::fillLineDiscounts",
   "orders/line-discounts.ts::refit",
-  "orders/line-discounts.ts::saveTypedDiscounts",
   "orders/merge-lock-recheck.ts::deleteLoserGuarded",
   "orders/merge-unlisted-lines.ts::createUnlistedLoserLine",
   "orders/order-edit-composition.ts::restoreCarriedComposition",
@@ -1148,6 +1147,8 @@ interface RevisionRow {
   why: string;
   /** COVERED only: the BUMPS writer whose tx this one runs in. */
   via?: string;
+  /** COVERED only, when `via` does not call the writer itself: the save that runs both in one tx. */
+  caller?: string;
   /** STATUS_ONLY only, REQUIRED when the row writes line `status`: why it cannot revive a CANCELLED line. */
   lineStatus?: string;
 }
@@ -1221,9 +1222,12 @@ const REVISIONS: Record<string, RevisionRow> = {
     RECOMPUTE,
     "cancels orphan lines; reports `touched` so the caller bumps",
   ),
-  "orders/line-discounts.ts::saveTypedDiscounts": {
-    kind: "STATUS_ONLY",
-    why: "W-3647: a discount typed on a draft invoice; the back-sync of the same save writes the amount and bumps",
+  "invoices/line-discount-share.ts::saveTyped": {
+    ...covered(
+      RECOMPUTE,
+      "W-3647: a discount typed on a draft invoice; the save's back-sync is told (`typed`) and bumps, but beside a part bill the revision stays, as above",
+    ),
+    caller: "invoices/invoices.service.ts::InvoicesService.update",
   },
   "orders/line-discounts.ts::fillLineDiscounts": {
     kind: "STATUS_ONLY",
@@ -1495,11 +1499,15 @@ describe("every order-lines writer moves the order revision or is classified (ro
         bad.push(`${k}: via ${r.via} is not a BUMPS writer`);
         continue;
       }
-      const viaFile = r.via!.split("::")[0];
-      const viaNode = namedUnits(viaFile, sourceFiles.get(viaFile)!).get(r.via!)!;
-      const name = k.split("::")[1].split(".").pop()!;
-      if (!references(viaNode, name, { callOnly: false }))
-        bad.push(`${k}: ${r.via} never references ${name}`);
+      const from = r.caller ?? r.via!;
+      const node = namedUnits(from.split("::")[0], sourceFiles.get(from.split("::")[0])!).get(
+        from,
+      )!;
+      for (const callee of r.caller ? [k, r.via!] : [k]) {
+        const name = callee.split("::")[1].split(".").pop()!;
+        if (!references(node, name, { callOnly: false }))
+          bad.push(`${k}: ${from} never references ${name}`);
+      }
     }
     expect(bad).toEqual([]);
   });

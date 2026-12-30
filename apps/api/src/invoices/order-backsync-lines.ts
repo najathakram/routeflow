@@ -5,6 +5,7 @@ import {
   roundMoney,
   splitMatchesQty,
 } from "@routeflow/pricing";
+import { lessDiscount, takenDiscount } from "../orders/line-discounts";
 import { finiteStoredMoney } from "../common/money-invariants.util";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { customerIsTaxExempt } from "../orders/order-totals";
@@ -205,7 +206,9 @@ export async function repriceShortLine(
     prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
   if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
   const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
-  const subtotal = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
+  const master = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
+  const less = Number(line.lineDiscount ?? 0); // W-3647: its own discount, not the bill's share scaled up
+  const subtotal = less ? lessDiscount(full, less).subtotal : master;
   const data = { unitPrice, subtotal, ...movedPriceLabel(line, agg, invoices) };
   Object.assign(line, data); // the caller sums the lines it was handed
   await db.orderItem.update({ where: { id: line.id }, data });
@@ -231,9 +234,11 @@ export async function putBackRaise(
   if (!(qty < was - QTY_EPSILON)) return false;
   const { boxes, pieces, unitsPerBox } = orderLineShape(line, { ...agg, qty, n: 2 });
   const part = (sum: unknown) => roundMoney((Number(sum ?? 0) * qty) / was);
+  const less = Number(line.lineDiscount ?? 0); // W-3647: kept whole, as when the line was raised
+  const before = Number(line.subtotal) + (less && takenDiscount(line));
   const data = {
     ...{ qty, boxes, pieces, unitsPerBox },
-    subtotal: part(line.subtotal),
+    subtotal: lessDiscount(part(before), less).subtotal,
     categoryTaxAmount: part(line.categoryTaxAmount),
   };
   Object.assign(line, data);

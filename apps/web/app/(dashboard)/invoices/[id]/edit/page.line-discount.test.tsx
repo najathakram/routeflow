@@ -158,6 +158,15 @@ describe("W-3647 T20: a line discount on a sent sale", () => {
     expect(screen.queryByText(/discount cannot exceed/i)).not.toBeInTheDocument();
   });
 
+  it("step 6: at 0.50 the line says how much of its discount is used, at 20.00 it doesn't", async () => {
+    open();
+    expect(screen.queryByText(/^Discount \$/)).not.toBeInTheDocument();
+    await typePrice("0.5");
+    expect(screen.getByText("Discount $10.00, $5.00 used")).toBeInTheDocument();
+    await typePrice("20");
+    expect(screen.queryByText(/^Discount \$/)).not.toBeInTheDocument();
+  });
+
   it("a line it gave way on opens with it in full, and 20.00 shows 190.00", async () => {
     open({ unitPrice: 0.5, discount: 5, subtotal: 0 });
     expect(screen.getByLabelText("Disc. $")).toHaveValue("10.00");
@@ -203,6 +212,7 @@ describe("W-3647: the same line on a draft's own page", () => {
 
   it("a row whose discount gave way, the price back: the box shows it in full", async () => {
     draft({ unitPrice: 0.5, discount: 5, subtotal: 0, lineDiscount: "10.00" });
+    expect(screen.getByText("Discount $10.00, $5.00 used")).toBeInTheDocument();
     await typePrice("20");
     figures("$190.00");
     expect(await saved()).toMatchObject({ unitPrice: 20, discount: 10 });

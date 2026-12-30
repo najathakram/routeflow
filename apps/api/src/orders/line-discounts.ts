@@ -44,8 +44,6 @@ export interface HeldOrderLine extends HeldLineMoney {
 export function orderLineDiscount(line: HeldOrderLine): number {
   const own = line.discount ?? line.lineDiscount;
   if (own != null) return Number(own);
-  const gap = heldLineDiscount(line);
-  if (!gap) return 0;
   const isVoid = (r: any) => Number(r.invoice?.status === "VOID");
   const at = (r: any) => Number(r.invoice?.createdAt ?? 0);
   const rows = [...(line.invoiceItems ?? [])];
@@ -56,15 +54,15 @@ export function orderLineDiscount(line: HeldOrderLine): number {
     given += Number(r.discount ?? 0);
   }
   if (!given) return 0;
+  const gap = heldLineDiscount(line, (given * Number(line.qty)) / billed);
   // more than those bills explain (a cent each way): the rest of the gap is no discount
   return gap <= ((given + 0.01) * Number(line.qty)) / billed ? gap : Math.min(gap, given);
 }
 
 /** The part of its discount a line's amount really lacks: all of it, unless the line is worth less. */
-export const takenDiscount = (line: HeldOrderLine): number =>
-  line.discount != null
-    ? Number(line.discount)
-    : Math.min(orderLineDiscount(line), heldLineDiscount(line));
+export function takenDiscount(line: HeldOrderLine, full = orderLineDiscount(line)): number {
+  return line.discount != null ? full : Math.min(full, heldLineDiscount(line, full));
+}
 
 /** The two figures every writer of a line's amount writes: the amount less the discount (never below 0), and it in full. */
 export const lessDiscount = (amount: number, lineDiscount = 0) => ({
@@ -112,7 +110,7 @@ export async function refit(
       l.lineDiscount == null ? (held.find((h) => h.id === l.id) ?? l) : l,
     );
     const was = Number(l.subtotal);
-    const own = roundMoney(was + Math.min(heldLineDiscount(l), full));
+    const own = roundMoney(was + takenDiscount(l, full));
     if (gaveWay) l.subtotal = lessDiscount(own, full).subtotal;
     return { l, full, was, own };
   });
@@ -140,14 +138,21 @@ export async function withLineDiscounts<R extends { id: string; qty: unknown }>(
   return rows.map((r: any) => {
     const line = order.lineItems.find((l: any) => l.id === (r.orderItemId ?? r.id));
     if (!line) return r;
-    const full = orderLineDiscount(line);
-    if (Number(line.qty) === Number(r.qty)) return { ...r, lineDiscount: full };
-    const share = roundMoney((full * Number(r.qty)) / (Number(line.qty) || 1));
-    const left = roundMoney(
-      full - liveDiscounts(line.invoiceItems.filter((o: any) => o.id !== r.id)),
-    );
-    return { ...r, lineDiscount: Math.max(Number(r.discount ?? 0), Math.min(share, left)) };
+    return { ...r, lineDiscount: r.orderItemId ? rowDiscount(line, r) : orderLineDiscount(line) };
   });
+}
+
+/**
+ * A bill's part of its line's discount, in full. The row says it, unless the row or its line gave way (worth less than the
+ * discount): then it is the row's share by quantity, as far as the line's other bills leave it.
+ */
+export function rowDiscount(line: any, row: any): number {
+  const own = Number(row.discount ?? 0);
+  const full = orderLineDiscount(line);
+  if (Number(row.subtotal) > 0 && takenDiscount(line, full) >= full) return own;
+  const others = (line.invoiceItems ?? []).filter((o: any) => o.id !== row.id);
+  const share = roundMoney((full * Number(row.qty)) / (Number(line.qty) || 1));
+  return Math.max(own, Math.min(share, roundMoney(full - liveDiscounts(others))));
 }
 
 /** What these invoice rows of a line give, on bills that stand. */
@@ -167,16 +172,5 @@ export async function fillLineDiscounts(tx: any, orderId: string): Promise<void>
   for (const l of lines) {
     const lineDiscount = orderLineDiscount(l);
     if (lineDiscount) await tx.orderItem.update({ where: { id: l.id }, data: { lineDiscount } });
-  }
-}
-
-/** A discount a person typed on a draft becomes its order line's, with what the line's other live bills give. */
-export async function saveTypedDiscounts(tx: any, orderItemIds: string[]): Promise<void> {
-  for (const id of orderItemIds) {
-    const rows = await tx.invoiceItem.findMany({
-      where: { orderItemId: id },
-      select: { discount: true, invoice: { select: { status: true } } },
-    });
-    await tx.orderItem.update({ where: { id }, data: { lineDiscount: liveDiscounts(rows) } });
   }
 }

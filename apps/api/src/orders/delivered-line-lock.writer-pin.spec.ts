@@ -67,11 +67,6 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-3647: writes down the discount an old line already gives; no quantity, price or amount",
   },
-  "orders/line-discounts.ts::saveTypedDiscounts": {
-    kind: "not-a-lock-column",
-    reason:
-      "W-3647: the discount typed on a draft invoice; the amount goes through the back-sync, as before",
-  },
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
     kind: "via-guarded",
     callee: "settleSplitFreeUnits",
@@ -265,6 +260,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "excluded",
     reason:
       "excluded: the invoice is the billing authority (SA-803/B663); B1050 keeps stock booked at max(qty, delivered)",
+  },
+  "invoices/line-discount-share.ts::saveTyped": {
+    kind: "excluded",
+    reason:
+      "excluded: the line's discount and money only, never its quantity; typed on a draft invoice (W-3647)",
   },
   "invoices/order-backsync-lines.ts::repriceShortLine": {
     kind: "excluded",

@@ -80,6 +80,7 @@ import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
+import { DiscountUsed } from "@/components/DiscountUsed";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { editTotalsLines } from "./_components/edit-totals-lines";
 import { EditedTotals } from "@/components/ProductTotals";
@@ -2123,6 +2124,10 @@ export default function EditInvoicePage() {
                               value={item.discount}
                               onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
                               className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                            />
+                            <DiscountUsed
+                              discount={item.discount === item.fullDiscount ? item.discount : 0}
+                              worth={lineTotal({ ...item, discount: 0 })}
                             />
                           </MobileField>
                         )}

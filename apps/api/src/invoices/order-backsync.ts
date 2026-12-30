@@ -17,6 +17,7 @@ import {
 } from "./finalize-order-recompute";
 import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { isInvoiceLed } from "./invoice-led";
+import { shrunkDiscount } from "./line-discount-share";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import {
   movedPriceLabel,
@@ -57,11 +58,12 @@ export async function recomputeOrderFromInvoices(
   orderId: string,
   tx?: any,
   actorId?: string | null,
+  typed = false,
 ) {
   // SA-093 (#1185 round 5, item B) -- see withOrderRecomputeLock's own doc for the deadlock analysis.
   if (!tx) {
     return withOrderRecomputeLock(host.prisma, orderId, (innerTx) =>
-      recomputeOrderFromInvoices(host, orderId, innerTx, actorId),
+      recomputeOrderFromInvoices(host, orderId, innerTx, actorId, typed),
     );
   }
   const db = tx;
@@ -105,12 +107,14 @@ export async function recomputeOrderFromInvoices(
   const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates
   const partly = !coverage.fullyCovered;
   const led = await isInvoiceLed(host.featureConfig, tenantId);
+  let follows = true;
   if (!coverage.fullyCovered) {
     await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
     // W-3234: where the invoice leads, the next order save rebuilds the invoices from the order, so what was typed beside a
     // line billed short must be on it. A line two order lines could mean: nothing is guessed, as today.
-    const follows = coverage.skippedAmbiguousLineIds.length === 0 && led;
-    if (!follows) {
+    follows = coverage.skippedAmbiguousLineIds.length === 0 && led;
+    // W-3647: a discount typed on a part bill moved its order line; there only the order's totals follow
+    if (!follows && !typed) {
       await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
       return coverage.totals;
     }
@@ -119,7 +123,7 @@ export async function recomputeOrderFromInvoices(
   const held = (order.lineItems as any[]).map((li) => ({ ...li })); // what stock holds, before any line is rewritten
   let subtotal = 0;
   let categoryTaxSum = 0;
-  for (const [key, agg] of byTarget) {
+  for (const [key, agg] of follows ? byTarget : []) {
     const existing = agg.line;
     if (partly && existing && (await putBackRaise(db, agg, deliveredBasis))) touched.lines = true;
     if (partly && existing && agg.qty < Number(existing.qty) - QTY_EPSILON) {
@@ -151,6 +155,7 @@ export async function recomputeOrderFromInvoices(
             unitPrice: agg.unitPrice,
             ...movedPriceLabel(existing, agg, invoices),
             subtotal: lineSubtotal,
+            ...shrunkDiscount(existing, shape.qty, invoices),
             // RF-4: mirror the billed category tax back onto the order line.
             categoryTaxAmount: lineCategoryTax,
             promoFreeUnits: lineFreeUnits > 0 ? lineFreeUnits : null,
@@ -205,7 +210,7 @@ export async function recomputeOrderFromInvoices(
     subtotal += Number(li.subtotal);
     categoryTaxSum += Number(li.categoryTaxAmount ?? 0);
   }
-  await syncOrderLineCompositions(db, orderId, tenantId, host.featureConfig);
+  if (follows) await syncOrderLineCompositions(db, orderId, tenantId, host.featureConfig);
   // B667: cancelling an orphan and rewriting the order's totals — coverage was already
   // confirmed above, before this loop ran.
   const totals = await finalizeOrderRecompute({
@@ -223,7 +228,8 @@ export async function recomputeOrderFromInvoices(
   const deps = { logger: host.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
   if (touched.lines) await settleBackSyncStock(db, deps, order, held, actorId, { partly, led });
   // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
-  if (partly) touched.lines = false; // W-3234: beside a short line a page opened before it still saves, as today
+  // W-3234: beside a short line a page opened before it still saves, as today; W-3647: a typed discount is already on its line
+  touched.lines = !partly && (touched.lines || typed);
   await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
   return totals;
 }

@@ -85,9 +85,10 @@ export interface HeldLineMoney {
 
 /**
  * W-3647: the discount a stored line holds: its own figures (price, quantity, packs, free units) less its stored amount.
- * An old line may count pieces beside a box price, so it is read both ways and the smallest gap that isn't negative wins.
+ * An old line may count pieces beside a box price, so it is read both ways: the gap nearest to `recorded` wins (what the
+ * column or the invoice rows say it gives), or the smallest one where nothing is recorded.
  */
-export function heldLineDiscount(line: HeldLineMoney): number {
+export function heldLineDiscount(line: HeldLineMoney, recorded = 0): number {
   if (line.subtotal == null) return 0;
   const n = (v: unknown) => (v == null ? null : Number(v));
   const [qty, unitPrice] = [Number(line.qty), Number(line.unitPrice)];
@@ -107,8 +108,8 @@ export function heldLineDiscount(line: HeldLineMoney): number {
     )
     .map((own) => roundMoney(own - Number(line.subtotal)))
     .filter((gap) => gap >= 0);
-  const gap = Math.min(...gaps);
-  return gaps.length && gap > 0.01 ? gap : 0;
+  const [gap = 0] = gaps.sort((a, b) => Math.abs(a - recorded) - Math.abs(b - recorded) || a - b);
+  return gap > 0.01 ? gap : 0;
 }
 
 /** A line with the discount it gives, and what its tax and levy are worked out from. */

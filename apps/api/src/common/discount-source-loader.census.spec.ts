@@ -34,6 +34,7 @@ const PURE_CALLERS: Record<string, string> = {
   "invoices/finalize-order-recompute.ts":
     "its loader lives in invoices.service.ts (rule 1 covers it)",
   "invoices/manual-invoice-context.ts": "builds a NEW document (own createdAt, no source)",
+  "invoices/line-discount-share.ts": "asks only whether the customer is exempt; reads no mode",
   "invoices/order-backsync-lines.ts": "asks only whether the customer is exempt; reads no mode",
   "invoices/order-discount-share.ts": "reads the ORDER's own createdAt",
   "orders/delivered-line-correction.ts":
