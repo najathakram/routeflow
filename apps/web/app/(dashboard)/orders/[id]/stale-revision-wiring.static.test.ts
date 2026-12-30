@@ -33,6 +33,8 @@ describe("order edit sends expectedRevisionNumber (row 372)", () => {
     const calls = page.match(/buildItemUpdates\(\s*editItems,[^)]*\)/g) ?? [];
     expect(calls.length).toBeGreaterThanOrEqual(1);
     for (const c of calls) expect(c).toContain("stale.baseLines()");
+    // W-3175: a removal is judged on the same lines
+    expect(page).toContain("deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes)");
     // Save and Publish both build with the one call
     expect(page.match(/const updates = lineUpdates\(/g)).toHaveLength(2);
   });

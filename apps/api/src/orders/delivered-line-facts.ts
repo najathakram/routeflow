@@ -1,5 +1,5 @@
 import { Logger, ServiceUnavailableException } from "@nestjs/common";
-import { InvoiceStatus, UserRole } from "@prisma/client";
+import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { txConflictState } from "../common/tx-retry";
@@ -21,6 +21,7 @@ import {
 import { heldWithCounts } from "./old-delivered-count";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import * as carrierGuard from "./order-carrier-guard";
+import { sameSizeLineIds } from "./same-size-lines";
 
 /**
  * SA-1506 PR-1a: the one load of the order-level facts `deliveredLineEditMode` reads, and the per-line decision map
@@ -74,11 +75,13 @@ const isUserRole = (r: string | undefined): r is UserRole => r != null && USER_R
  */
 export function issuedEditAsker(
   prisma: { forTenant(): unknown; getTenantId(): string | null | undefined },
-  user: { role?: string; sub?: string } | undefined,
+  user: { role?: string; sub?: string; access?: JwtPayload["access"] } | undefined,
   tenantId: string | null | undefined,
 ): () => Promise<boolean> {
-  const actor: Pick<JwtPayload, "sub" | "role"> | undefined =
-    user?.sub && isUserRole(user.role) ? { sub: user.sub, role: user.role } : undefined;
+  const actor: Pick<JwtPayload, "sub" | "role" | "access"> | undefined =
+    user?.sub && isUserRole(user.role)
+      ? { sub: user.sub, role: user.role, access: user.access }
+      : undefined;
   let answer: Promise<boolean> | undefined;
   return () => (answer ??= mayEditIssuedInvoice(prisma, actor, tenantId));
 }
@@ -196,6 +199,9 @@ export async function loadDeliveredLineFacts(
     writtenOffInvoiceNumber: writtenOff?.invoiceNumber ?? null,
     shipmentBilled: (await carrierGuard.carrierEditGuard(i.deps, i.order)).withCarrier,
     invoiceLed,
+    ...(i.status === OrderStatus.DELIVERED && !invoiceLed
+      ? { inPlaceLineIds: await sameSizeLineIds(i.db, i.order.id, i.held) }
+      : {}),
     mayCorrectIssued: invoiceLed && (await i.mayEditIssued()), // IF-2c: the issued-invoice edit policy's one answer
     restockAdminOnly: false, // IF-1S box 1: the admin-only limit's settings row lands in a later slice
   };

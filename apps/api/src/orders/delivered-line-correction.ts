@@ -49,6 +49,7 @@ import {
   reduceDeliveredLineEntries,
   renamesUnit,
   touchesFigurelessLine,
+  withHeldQtyWhenPriceOnly,
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "./delivered-line-lock";
@@ -89,7 +90,12 @@ import {
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
 import { editReplacesLines } from "./order-edit-payload";
-import { bookedPieces, STOCK_LINE_UNIT_SELECT, type StockLineUnits } from "./order-stock";
+import {
+  bookedPieces,
+  needsLivePack,
+  STOCK_LINE_UNIT_SELECT,
+  type StockLineUnits,
+} from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import {
   carryBilledCounts,
@@ -317,6 +323,23 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     const modes = await modesOn(db, held, status);
     // W-3234: beside a line billed short, a change not marked as a correction gets the answer it always got
     const facts = factsOfModes(modes);
+    if (facts?.inPlaceLineIds) {
+      // W-3175: on a Delivered order only an entry marked as a correction is one. Every other save is judged as before: a
+      // price sent alone (`reduce` keeps it), and another unit too, which a correction never changes.
+      const marked = (l: (typeof held)[number]) =>
+        i.isDiffPayload &&
+        i.dto.inlineReturn == null &&
+        (i.dto.items ?? []).some(
+          (e) =>
+            (e.id ?? e.orderItemId) === l.id &&
+            !renamesUnit(e, l) &&
+            (e.correctDelivered || (e.deliveredTo ?? e.customerHas) != null),
+        );
+      for (const l of held)
+        if (modes.get(l.id)?.mode === "CORRECT" && !marked(l))
+          (modes as Map<string, object>).set(l.id, { mode: "LOCKED", reason: "REOPEN_FIRST" });
+      return modes;
+    }
     if (!facts?.invoiceLed || !facts.partlyInvoiced || deliveredLockApplies(status)) return modes;
     for (const e of i.dto.items ?? []) {
       const l = held.find((x) => x.id === (e.id ?? e.orderItemId));
@@ -637,8 +660,23 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
       return modes;
     },
-    reduce: (modes, held, items) =>
-      reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
+    reduce: (modes, held, items) => {
+      // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own
+      // quantity goes along, whatever the line is by now (a return, another box size), or the change would be dropped
+      const kept = !factsOfModes(modes)?.inPlaceLineIds
+        ? items
+        : items?.map((e) => {
+            const line = held.find((l) => l.id === (e.id ?? e.orderItemId));
+            return line && line.status !== "CANCELLED" ? withHeldQtyWhenPriceOnly(e, line) : e;
+          });
+      return reduceDeliveredLineEntries(
+        { status: lockedStatus },
+        held,
+        kept,
+        modes,
+        ledByFacts(modes),
+      );
+    },
     judgeFlags: (held, status, carrier) => {
       restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = { ...newExcessMoves(i.user ?? {}), draft: !!i.sale?.mirror };
@@ -1088,7 +1126,10 @@ async function applyLineCorrections(
     }
     let restated: RestatedRow[] = [];
     const raised = Number(a.qty) > Number(h.qty) + EPS && officeBesideShort(i, modes, h.id);
-    const moved = Math.abs(nextD - heldD) > EPS || Math.abs(nextD - figure) > EPS;
+    const moved =
+      Math.abs(nextD - heldD) > EPS ||
+      Math.abs(nextD - figure) > EPS ||
+      needsLivePack(h) !== needsLivePack(a); // W-3175: 10 boxes made 10 pieces: the same number, other goods
     if (quantityChanged && !raised && moved) {
       await tx.orderItem.update({
         where: { id: h.id, orderId: i.order.id },

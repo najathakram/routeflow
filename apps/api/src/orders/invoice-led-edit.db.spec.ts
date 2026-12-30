@@ -1021,18 +1021,23 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
 
   // --- switch off: master's answer --------------------------------------------------------------------------------------
 
-  it("switch off: kept, came back, kept removal and came-back removal each get master's 409, 0 rows", async () => {
+  it("switch off: kept and kept removal each get master's 409, 0 rows; came back is saved (W-3175)", async () => {
     const s = await seed({ on: false, withB: { d: 5 } });
     for (const items of [
       [{ id: s.lineA.id, qty: 8, billOnly: true }],
-      [{ id: s.lineA.id, qty: 8, correctDelivered: true }],
       [{ id: s.lineA.id, action: "CANCEL", billOnly: true }],
-      [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }],
     ]) {
       // eslint-disable-next-line no-await-in-loop
       await expect(edit(s, items)).rejects.toEqual(conflictCode("LINE_ALREADY_DELIVERED"));
     }
     expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+    const back = async () => (await newRows(s)).map((r) => Number(r.quantity));
+    await edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }]);
+    expect(await back()).toEqual([2]);
+    await expectParity(s);
+    await edit(s, [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }]);
+    expect(await back()).toEqual([2, 8]);
     await expectParity(s);
   }, 90_000);
 

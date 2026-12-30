@@ -58,7 +58,7 @@ export const CORRECT_WITH_RETURN_MESSAGE =
 
 /** The admin's cut would leave an invoice paid beyond its new total (PR-1a only; "For now" goes with PR-1b, SA-C change 3). */
 export const CORRECT_OVERPAY_MESSAGE =
-  "This change would leave the invoice below what the customer already paid. For now, mark the order delivered again, then record a return for the difference.";
+  "This change would leave the invoice below what the customer already paid. Record a return for the difference once the order is marked delivered.";
 
 /**
  * UNPROJECTED (SA-1415 table): the restatement cannot reach every invoice of the order (a line added on the invoice

@@ -62,6 +62,21 @@ describe("correctDelivered on the diff of a correctable line (SA-1546 M2)", () =
     expect(price).not.toHaveProperty("correctDelivered");
   });
 
+  it("W-3175: 10 whole boxes made 10 loose pieces is a changed quantity, though the number is the same", () => {
+    const base = [
+      line("a", {
+        lineEditMode: "CORRECT",
+        boxes: null,
+        pieces: null,
+        unitsPerBox: 24,
+      } as Partial<OrderItem>),
+    ];
+    expect(buildItemUpdates([edited(base[0], { qty: 10, boxSplit: true })], base)).toEqual([
+      { id: "a", action: "UPDATE", qty: 10, boxes: 0, pieces: 10, correctDelivered: true },
+    ]);
+    expect(buildItemUpdates([edited(base[0], {})], base)).toEqual([]);
+  });
+
   it("a take-off keeps deliveredTo 0 and carries no flag", () => {
     const base = [correct()];
     const [off] = buildItemUpdates([edited(base[0], { cancelled: true })], base);

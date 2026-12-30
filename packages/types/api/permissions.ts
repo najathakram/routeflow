@@ -170,6 +170,8 @@ export interface SetOperatorPermissionsBody {
   expectedVersion: number;
   /** W-3531: the ready-made access to set; absent leaves the stored one. */
   access?: StaffAccess;
+  /** W-3599: the price switch on that access; absent leaves the stored one, without an access it is ignored. */
+  mayChangePrices?: boolean;
 }
 
 /** Payload of `GET` and `PUT /users/:id/permissions`: one operator's held groups and the token the next write sends back. */
@@ -178,6 +180,8 @@ export interface OperatorPermissionsView {
   version: number;
   /** W-3531: the operator's ready-made access; absent only from an API older than the web that reads it. */
   access?: StaffAccess;
+  /** W-3599: the price switch on that access; absent from an older API, which has no such switch. */
+  mayChangePrices?: boolean;
   mode: PermissionsMode;
   /** Groups a write may change now: one switch each. */
   editable: OperatorPermissionGroup[];

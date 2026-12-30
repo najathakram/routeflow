@@ -139,6 +139,13 @@ describe("SA-1506: the server's lineEditMode decides (L-072, no second rule)", (
     expect(savedTitle(order, [it("c", 4, true), it("e", 5)], [])).toBe(CORRECTED_SAVED_TITLE);
     expect(savedTitle(order, [it("e", 4)], [])).toBe("Order updated");
     expect(savedTitle(order, [it("e", 5)], ["c"])).toBe(CORRECTED_SAVED_TITLE);
+    // W-3175: a new price alone, and boxes made the same number of loose pieces
+    const price = { unitPrice: 45, originalUnitPrice: 50 };
+    const loose = { boxSplit: true, originalBoxSplit: false };
+    expect(savedTitle(order, [{ ...it("c", 5), ...price }], [])).toBe(CORRECTED_SAVED_TITLE);
+    expect(savedTitle(order, [{ ...it("c", 5), ...loose }], [])).toBe(CORRECTED_SAVED_TITLE);
+    expect(savedTitle(order, [{ ...it("e", 5), ...price }], [])).toBe("Order updated");
+    expect(savedTitle(order, [it("c", 5)], [])).toBe("Order updated");
   });
 });
 

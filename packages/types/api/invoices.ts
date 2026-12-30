@@ -365,6 +365,8 @@ export interface SaleEditAnswerPreview {
   creditReturned?: number;
   creditUsed?: number;
   memoUsed?: number;
+  /** W-3599: in place of the three amounts above, for a person with a ready-made access: some credit moves. */
+  creditMoved?: true;
   /** W-2592: the save puts the confirmed order back to Pending, to be confirmed again; absent when it doesn't. */
   orderBackToPending?: boolean;
 }

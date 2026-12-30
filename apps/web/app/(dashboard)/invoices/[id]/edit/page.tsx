@@ -104,7 +104,8 @@ import { sellableFlat } from "@/lib/product-search-groups";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
-import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, usePriceFixed, useStaffAccess } from "@/lib/staff-access";
+import { FreeLineNote } from "@/app/(dashboard)/_components/staff-access/FreeLineNote";
 import { ChangeCustomerCard } from "@/components/invoices/ChangeCustomerDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import {
@@ -634,9 +635,13 @@ export default function EditInvoicePage() {
   const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
   const saleEdit = !!invoice && isSentSale(invoice);
-  const priceEditAllowed = usePriceEditAllowed();
-  // W-3531: a ready-made access changes products, quantities, notes, terms and due date; the order stays unread.
-  const { limited } = useStaffAccess();
+  // W-3531: a ready-made access never reads the order, refunds or costs (`limited`). W-3599: with the admin's switch it
+  // edits every field an admin does; without it (`short`) products, quantities, notes, terms and due date.
+  const { limited, pricesOpen } = useStaffAccess();
+  const short = limited && !pricesOpen;
+  const priceFixed = usePriceFixed();
+  const mayPrice = usePriceEditAllowed();
+  const priceEditAllowed = mayPrice && !short;
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
   const pendingDraft = !!invoice && mirrorState(invoice).mirror;
   // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
@@ -973,7 +978,7 @@ export default function EditInvoicePage() {
         break;
       }
       if (!it.description.trim()) {
-        errs.items = limited
+        errs.items = short
           ? STAFF_ACCESS_COPY.pickProduct(items.indexOf(it) + 1)
           : saleEdit || mirrorEdit
             ? "Pick a product from the list for every line."
@@ -1054,7 +1059,7 @@ export default function EditInvoicePage() {
         item: it,
       }),
     ),
-    hold: priceBlocked || tierPricingPending || !priceEditAllowed || (mirror && !mirrorEdit),
+    hold: priceBlocked || tierPricingPending || !mayPrice || (mirror && !mirrorEdit),
     customerId: invoice?.customerId,
     write: {
       typed: typePrice,
@@ -1083,7 +1088,7 @@ export default function EditInvoicePage() {
       );
     if (!validate()) return;
 
-    const dto = (limited ? servedOnly : editBody)({
+    const input = {
       id,
       expectedUpdatedAt: openedUpdatedAt.current,
       header: formValue,
@@ -1091,7 +1096,8 @@ export default function EditInvoicePage() {
       current: invoice,
       saleEdit,
       orderLines,
-    });
+    };
+    const dto = limited ? servedOnly(input, short) : editBody(input);
 
     if (mirror) {
       // W-2672: issued since this page opened: reload, never save the sent invoice unreviewed
@@ -1592,7 +1598,7 @@ export default function EditInvoicePage() {
         consent={consent}
         stale={stale}
         creditMemo={
-          invoice.customer
+          invoice.customer && !limited
             ? {
                 customer: {
                   id: invoice.customer.id,
@@ -1613,6 +1619,7 @@ export default function EditInvoicePage() {
               }
             : undefined
         }
+        walkIn={invoice.customer?.isWalkIn}
         onReload={() => {
           setReview(null);
           setConsent(null);
@@ -1650,7 +1657,7 @@ export default function EditInvoicePage() {
     );
   }
 
-  const lineGrid = limited ? EDIT_LINE_GRID_SHORT : EDIT_LINE_GRID;
+  const lineGrid = short ? EDIT_LINE_GRID_SHORT : EDIT_LINE_GRID;
   return (
     <div
       data-testid="edit-page-root"
@@ -1678,7 +1685,7 @@ export default function EditInvoicePage() {
           {/* Dates */}
           <Card title="Invoice dates" inert={held}>
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-              {!limited && (
+              {!short && (
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-navy/80">
                     Issue date
@@ -1760,7 +1767,7 @@ export default function EditInvoicePage() {
                   Wording, line discount and tax stay as billed on a sent sale.
                 </ReadOnlyWhy>
               )}
-              {mirrorEdit && !limited && (
+              {mirrorEdit && !short && (
                 <ReadOnlyWhy>
                   Wording, line discount and tax can&apos;t be changed from the invoice.
                 </ReadOnlyWhy>
@@ -1770,6 +1777,9 @@ export default function EditInvoicePage() {
                   Typing in a product line only searches. For your own wording, add a line without a
                   product.
                 </ReadOnlyWhy>
+              )}
+              {mirror && !mirrorEdit && limited && (
+                <p className="text-sm text-navy/80">{STAFF_ACCESS_COPY.followsOrder}</p>
               )}
               {mirror && !mirrorEdit && !limited && (
                 <p className="text-sm text-navy/80">
@@ -1787,7 +1797,7 @@ export default function EditInvoicePage() {
                   <span className="text-xs font-medium text-navy/70">Description</span>
                   <span className="text-xs font-medium text-navy/70 text-right">Qty</span>
                   <span className="text-xs font-medium text-navy/70 text-right">Unit price</span>
-                  {!limited && (
+                  {!short && (
                     <>
                       <span className="text-xs font-medium text-navy/70 text-right">Disc. $</span>
                       <span className="text-xs font-medium text-navy/70 text-right">Tax %</span>
@@ -1869,7 +1879,7 @@ export default function EditInvoicePage() {
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
                             // W-3531, W-3647: the discount goes with the old product
-                            ...(swapped && (limited || item.keepsDiscount)
+                            ...(swapped && (short || item.keepsDiscount)
                               ? { discount: 0, keepsDiscount: false }
                               : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
@@ -1935,7 +1945,7 @@ export default function EditInvoicePage() {
                               />
                             ),
                         )}
-                      {(limited || orderLines) &&
+                      {(short || orderLines) &&
                         !item.id &&
                         invoice.items?.some(
                           (l) => l.id === item.key && hydrateLine(l, orderLines).discount > 0,
@@ -2048,7 +2058,9 @@ export default function EditInvoicePage() {
                             aria-describedby={
                               byPiece(item) && item.unitPrice > 0 ? `${item.key}-each` : undefined
                             }
-                            disabled={(orderLines && isNsfLine(item)) || limited}
+                            disabled={
+                              (orderLines && isNsfLine(item)) || (short && priceFixed(item))
+                            }
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) => fam.typed(item.key, v ?? 0)}
@@ -2063,6 +2075,7 @@ export default function EditInvoicePage() {
                               {unitWords().base.short.one}
                             </p>
                           )}
+                          <FreeLineNote item={item} waiting={!!item.startOnDefaultUnit} />
                           {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
                           {!item.unitLabel && !limited && (
                             <EditPriceAids
@@ -2077,7 +2090,7 @@ export default function EditInvoicePage() {
                             />
                           )}
                           {/* W-2854: an optional reason, only beside a staff price or a saved one. */}
-                          {!limited && offersReason(item) && (
+                          {!short && offersReason(item) && (
                             <PriceReason
                               key={item.key}
                               value={item.overrideReason}
@@ -2086,7 +2099,7 @@ export default function EditInvoicePage() {
                             />
                           )}
                         </MobileField>
-                        {!limited && (
+                        {!short && (
                           <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
                             <MoneyInput
                               aria-label="Disc. $"
@@ -2100,7 +2113,7 @@ export default function EditInvoicePage() {
                         )}
                       </>
                     )}
-                    {!limited && (
+                    {!short && (
                       <MobileField label="Tax %" className="col-span-2 md:col-span-1">
                         <DecimalInput
                           decimals={TAX_PERCENT_DECIMALS}
@@ -2311,7 +2324,7 @@ export default function EditInvoicePage() {
         {/* ── Right column (1/4, from xl) ── */}
         <div className="space-y-4 xl:col-span-1">
           {/* Adjustments */}
-          {!limited && (
+          {!short && (
             <Card title="Adjustments" inert={held}>
               <div className="space-y-3">
                 {(

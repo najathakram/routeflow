@@ -265,9 +265,13 @@ const blank = (v: unknown) => v == null || v === "" || v === 0;
 /**
  * W-3531: the same body for a ready-made access, whose invoice answer is a list of open fields. A stored field the answer
  * did not carry is left out, never sent back as empty or zero: the server keeps what it has. A new line has no stored
- * field: it goes as typed, a price of 0 too, but for the tax rate, which the server sets.
+ * field: it goes as typed, a price of 0 too, but for the tax rate, which the server sets where the field isn't drawn
+ * (`short`).
  */
-export function servedOnly(input: Parameters<typeof editBody>[0]): ReturnType<typeof editBody> {
+export function servedOnly(
+  input: Parameters<typeof editBody>[0],
+  short = true,
+): ReturnType<typeof editBody> {
   const served = <T extends object>(sent: T, stored: object = {}): T =>
     Object.fromEntries(
       Object.entries(sent).filter(
@@ -282,6 +286,7 @@ export function servedOnly(input: Parameters<typeof editBody>[0]): ReturnType<ty
     items: body.items.map((it) => {
       const stored = it.id && lines.find((l) => l.id === it.id);
       if (stored) return served(it, stored);
+      if (!short) return it;
       const { taxRate: _server, ...line } = it;
       return line;
     }),

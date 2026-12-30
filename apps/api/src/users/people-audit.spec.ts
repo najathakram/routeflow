@@ -21,6 +21,7 @@ const base: UserAuditRow = {
   canActAsDriver: false,
   deniedPermissionGroups: ["BAD_DEBT"],
   deniedCapabilities: [],
+  grantedCapabilities: [],
   permissionsVersion: 1,
   forcePasswordChange: false,
   failedLoginAttempts: 0,
@@ -158,6 +159,23 @@ describe("people-audit (W-1504 PR-5b, R10)", () => {
     expect(JSON.stringify(rows()[0].meta)).not.toContain("$2b$");
   });
 
+  it("a person added with an access: the row says which, and the switch (W-3599)", async () => {
+    const { tx, rows } = fakeTx();
+    const after = { role: "OPERATOR", status: "ACTIVE", forcePasswordChange: true };
+    const given = {
+      deniedCapabilities: ["ALL_EXCEPT_INVOICING"],
+      grantedCapabilities: ["EDIT_LINE_PRICE"],
+    };
+    const add = { tenantId: "t-1", userId: "u-2", actor };
+    await auditUserCreated(tx, { ...add, after: { ...after, ...given } });
+    await auditUserCreated(tx, {
+      ...add,
+      after: { ...after, deniedCapabilities: [], grantedCapabilities: [] },
+    });
+    expect(rows()[0].meta.after).toMatchObject(given);
+    expect(Object.keys(rows()[1].meta.after)).toEqual(["role", "status", "mustResetCredential"]);
+  });
+
   it("R-565: every event's row passes #4697's real scanner (the first-sign-in flag is stored as mustResetCredential)", async () => {
     const { tx, rows } = fakeTx();
     const moved: UserAuditRow = {
@@ -167,6 +185,7 @@ describe("people-audit (W-1504 PR-5b, R10)", () => {
       canActAsDriver: true,
       deniedPermissionGroups: [],
       deniedCapabilities: [],
+      grantedCapabilities: ["EDIT_LINE_PRICE"],
       permissionsVersion: 2,
       forcePasswordChange: true,
       failedLoginAttempts: 0,

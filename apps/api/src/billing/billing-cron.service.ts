@@ -987,7 +987,7 @@ export class BillingCronService {
             externalPayment: true,
           },
         });
-        for (const s of subs) {
+        const rollOne = async (s: (typeof subs)[number]) => {
           const start = s.periodEnd as Date;
           // SA-744r2: an external (manual-pay) row rolls onto the owner's CALENDAR - the same helper the RF
           // invoice issuer uses for "the next window" (L-167), so the two always agree - and BOTH ends are
@@ -1003,8 +1003,17 @@ export class BillingCronService {
             where: { tenantId: s.tenantId },
             data: { periodStart: next.periodStart, periodEnd: next.periodEnd },
           });
-        }
-        if (subs.length) this.logger.log(`Rolled ${subs.length} billing cycles`);
+        };
+        // W-3672: one business's error never stops the ones behind it; the next daily run tries it again.
+        let failed = 0;
+        for (const s of subs)
+          await rollOne(s).catch((err) => {
+            failed++;
+            this.logger.error(
+              `[tenant:${s.tenantId}] Billing cycle not rolled: ${err?.stack ?? err}`,
+            );
+          });
+        if (subs.length) this.logger.log(`Rolled ${subs.length - failed} billing cycles`);
       },
     );
   }

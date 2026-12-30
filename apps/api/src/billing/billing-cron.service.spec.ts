@@ -1530,6 +1530,19 @@ describe("BillingCronService", () => {
     "rollCycles preserves the tenant's original anchor day across repeated short-month clips, never ratcheting down — blocked on a persisted anchorDay column; no safe anchor source exists today (createdAt is not the billing anchor)",
   );
 
+  it("rollCycles rolls the second business after the first one's update throws (W-3672)", async () => {
+    const periodEnd = new Date("2026-06-01T00:00:00Z");
+    const { svc, prisma } = make({
+      rollSubs: ["t1", "t2"].map((tenantId) => ({ tenantId, cycle: "MONTHLY", periodEnd })),
+    });
+    prisma.tenantSubscription.update.mockRejectedValueOnce(new Error("connection lost"));
+    await svc.rollCycles();
+    const rolled = prisma.tenantSubscription.update.mock.calls.map(
+      ([a]: any[]) => a.where.tenantId,
+    );
+    expect(rolled).toEqual(["t1", "t2"]);
+  });
+
   it("rollCycles preserves the period's time-of-day instead of collapsing to midnight — B329 (2)", async () => {
     const periodEnd = new Date("2026-01-15T09:30:15.250Z");
     const { svc, prisma } = make({
