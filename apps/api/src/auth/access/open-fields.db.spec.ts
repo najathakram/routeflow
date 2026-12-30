@@ -1244,7 +1244,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     const { revisions } = await left(s);
     const sent = jest.spyOn(h.orders, "updateOrderItems");
     await s.t.edit(s.id, await s.body(), s.t.admin);
-    expect(sent.mock.calls.map(([, dto]) => dto.items?.length)).toEqual([1]);
+    expect(sent.mock.calls.map(([, dto]) => (dto as { items?: unknown[] }).items?.length)).toEqual([1]);
     sent.mockRestore();
     const update = jest.fn();
     const held = await h.prisma.orderItem.findMany({ where: { orderId: s.orderId } });
