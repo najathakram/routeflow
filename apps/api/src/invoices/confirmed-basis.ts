@@ -61,18 +61,21 @@ export function assertConfirmFits(p: {
   others: ReadonlyArray<{ amount: unknown; status?: string | null }>;
   amount: number;
   confirming: boolean;
-  /** An unconfirmed payment confirmed at its stored amount: the money is there, so it is never turned away (W-3647). */
+  /** What the total fell by only through line discounts an edit kept: it doesn't supersede money already taken (W-3647). */
+  kept?: number;
+  /** A live payment saved at its stored amount: the money is there, so the amount is not judged again (W-3647). */
   asStored?: boolean;
 }): void {
-  if (p.confirming && confirmedRemaining(p.total, p.others as never) <= CAPACITY_EPSILON) {
+  const total = p.total + (p.kept ?? 0);
+  if (p.confirming && confirmedRemaining(total, p.others as never) <= CAPACITY_EPSILON) {
     throw new ConflictException({
       code: API_ERROR_CODES.UNCONFIRMED_PAYMENT_SUPERSEDED,
       message:
         "Real money already covers this invoice. Void this payment or move it to the customer's credit.",
     });
   }
-  const realMoney = p.asStored ? "CONFIRMED_BASIS_ALLOW_OVERPAY" : "CONFIRMED_BASIS";
-  assertPaymentFits({ ...p, existing: p.others, status: "PAID", realMoney });
+  if (p.asStored) return;
+  assertPaymentFits({ ...p, existing: p.others, status: "PAID", realMoney: "CONFIRMED_BASIS" });
 }
 
 /**
@@ -123,6 +126,7 @@ export function assertEditFits(p: {
   status: string;
   confirming: boolean;
   asStored?: boolean;
+  kept?: number;
   checkStatus?: string | null;
 }): void {
   if (p.status === "VOID") return;
@@ -132,6 +136,7 @@ export function assertEditFits(p: {
       message: "This check bounced and can't be reopened. Record the replacement as a new payment.",
     });
   if (p.status === "PAID") return assertConfirmFits(p);
+  if (p.asStored) return;
   assertPaymentFits({ ...p, existing: p.others, realMoney: "CONFIRMED_BASIS" });
 }
 

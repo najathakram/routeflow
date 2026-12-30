@@ -60,6 +60,7 @@ function fakeTx(rereadRows: any[]) {
       deleteMany: jest.fn(async () => ({ count: 1 })),
     },
     orderItem: { deleteMany: jest.fn(async () => ({ count: 1 })) },
+    orderRevision: { findFirst: async () => null },
   };
   return tx;
 }

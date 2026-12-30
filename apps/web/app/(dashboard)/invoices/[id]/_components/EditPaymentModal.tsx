@@ -128,7 +128,9 @@ export function EditPaymentModal({
       setAmountError("Enter an amount greater than 0.");
       return;
     }
-    if (amt > maxAmount + 0.001) {
+    // the amount it has is never judged again; a voided payment put back is
+    const asStored = payment?.status !== "VOID" && amt === Number(payment?.amount);
+    if (!asStored && amt > maxAmount + 0.001) {
       setAmountError(`Amount cannot exceed remaining balance of ${fmt(maxAmount)}.`);
       return;
     }

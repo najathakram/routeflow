@@ -131,12 +131,13 @@ beforeEach(() => {
 });
 
 describe("W-3647 T20: a line discount on a sent sale", () => {
-  it("an old row that recorded 0 shows 10.00, and nothing is sent for it", async () => {
-    open({ discount: 0, lineDiscount: undefined });
-    expect(screen.getByLabelText("Disc. $")).toHaveValue("10.00");
-    figures("$190.00");
+  it.each([
+    [10, "$170.00"],
+    [0, "$180.00"], // nothing records a discount: the save bills it so
+  ])("a row that recorded %s, price 18.00: %s, and nothing is sent", async (discount, total) => {
+    open({ discount, lineDiscount: undefined });
     await typePrice("18");
-    figures("$170.00");
+    figures(total);
     expect(await sent()).toMatchObject({ unitPrice: 18, discount: undefined });
   });
 

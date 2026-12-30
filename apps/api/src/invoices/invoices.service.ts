@@ -7,8 +7,8 @@ import {
   Optional,
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
-import { billedShare, type BillOpts } from "./line-discount-share";
-import { keptDiscounts, orderLineDiscount } from "../orders/line-discounts";
+import { billedShare, recordedDiscount, type BillOpts } from "./line-discount-share";
+import { keptDiscounts, noticeOf } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -48,7 +48,6 @@ import {
 } from "./payment-image";
 import {
   computeLineSubtotal,
-  heldLineDiscount,
   roundMoney,
   normalizeBoxesPieces,
   effectiveDepositPercent,
@@ -156,6 +155,7 @@ import {
   assertAdjustedTotalsSane,
   buildPriceAdjustmentUpdates,
   commitPriceAdjustment,
+  noteCutDiscounts,
   loadPriceAdjustmentReference,
   lockInvoiceForPriceAdjustment,
   preflightBulkPriceAdjustment,
@@ -173,7 +173,7 @@ import {
 } from "./invoice-line-position";
 import {
   LINE_NAME_PRODUCT_SELECT,
-  ORDER_LINE_INCLUDE,
+  orderToBill,
   displayLineDescription,
   orderLineInvoiceDescription,
 } from "./invoice-line-name";
@@ -338,7 +338,7 @@ import {
   type InvoiceDraftReturnDeps,
 } from "./invoice-draft-return";
 import { assertNoWriteOffHistory } from "./invoice-write-off-history";
-import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
+import { paidByDiscounts, revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
 import { assertInvoiceDeletable } from "./invoice-delete-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
@@ -647,12 +647,7 @@ export class InvoicesService {
   ) {
     const db = txClient ?? this.prisma;
 
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     if (!order) throw new NotFoundException("Order not found");
 
     // B760/SA-113(ii): remaining = min(qty, delivered basis) - invoicedQty via the ONE shared
@@ -948,9 +943,10 @@ export class InvoicesService {
       // plus `originalPrice` for the strikethrough. Re-deriving a `discount` from originalPrice double-counts it:
       // every invoice consumer computes `computeLineSubtotal(unitPrice) - discount`, so {unitPrice 90, discount 10}
       // would bill 80 for a 100→90 override. W-3647: only the gap the order line's own amount holds is a discount.
-      discount: orderLineDiscount(li)
-        ? heldLineDiscount({ ...split, unitsPerBox, unitPrice, promoFreeUnits, subtotal })
-        : 0,
+      discount: recordedDiscount(li, {
+        ...split,
+        ...{ unitsPerBox, unitPrice, promoFreeUnits, subtotal },
+      }),
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
       priceType: li.priceType ?? "STANDARD",
       overrideReason: li.overrideReason ?? null, // H3b: verbatim with the override price; STAFF-ONLY
@@ -1452,12 +1448,7 @@ export class InvoicesService {
       },
     });
     const priorPackByLine = priorUnitsPerBoxMap(priorItems);
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     if (!order) return null;
     const tenantId = this.prisma.getTenantId();
     let { held } = opts;
@@ -1671,12 +1662,7 @@ export class InvoicesService {
     if (!isCleanDraftPartition(orderRows)) return null;
     const newlyReached = !isCleanDraftPartition(invoices); // W-2757: see keepDraftsIfItWouldStop
 
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     if (!order) return null;
 
     const rebuild = async () => {
@@ -1766,12 +1752,7 @@ export class InvoicesService {
       return null;
     }
 
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     if (!order) return null;
     // Keyed on the BILLING MOMENT: an order settled at SHIPMENT (and really shipped) is not restated at DELIVERED.
     if (await settledAtShipment(this.featureConfig, this.prisma.getTenantId(), order)) return null;
@@ -2183,12 +2164,11 @@ export class InvoicesService {
       planned?: ReadonlyArray<PlannedInvoice>;
     } = {},
   ): Promise<any[]> {
-    const order = await this.prisma.order.findFirst({
-      where: { id: orderId, ...(tenantId ? { tenantId } : {}) },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(
+      this.prisma,
+      { id: orderId, ...(tenantId ? { tenantId } : {}) },
+      "findFirst",
+    );
     if (!order) throw new NotFoundException("Order not found");
 
     const held = await readRouteHeldBasis(this.prisma, orderId, tenantId, opts.handOver);
@@ -2389,12 +2369,7 @@ export class InvoicesService {
       depositDueDate?: string;
     },
   ) {
-    const order = await this.prisma.forTenant().order.findUnique({
-      where: { id: orderId },
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(this.prisma.forTenant(), { id: orderId });
     if (!order) throw new NotFoundException("Order not found");
     await assertInvoicesInStep(this.prisma.forTenant(), orderId, { rule: "billing" }); // SA-687: no 3rd bill
 
@@ -4021,7 +3996,7 @@ export class InvoicesService {
 
     // Block adjustments on fully PAID invoices — create a credit note instead
     if (
-      invoice.status === InvoiceStatus.PAID ||
+      (invoice.status === InvoiceStatus.PAID && !paidByDiscounts(invoice)) ||
       invoice.status === InvoiceStatus.WRITTEN_OFF ||
       invoice.status === InvoiceStatus.VOID
     ) {
@@ -4053,6 +4028,7 @@ export class InvoicesService {
 
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
+    const said: string[] = []; // W-3647
     // Helper: update items on a single invoice and recalculate totals
     const applyToInvoice = async (
       inv: typeof invoice,
@@ -4074,6 +4050,7 @@ export class InvoicesService {
       // B662 (N-1/N-2): the status guard, the lines and the payments are all re-read UNDER the Invoice
       // lock (lockInvoiceForPriceAdjustment), and the writes are built from THOSE lines.
       // B662: item writes, invoice totals and the regulated-ledger sync commit or fail TOGETHER.
+      let note = async () => {};
       await this.prisma.tenantTransaction(async (tx: any) => {
         // W-2009: customer-credit before the Invoice row lock (Block with a limit only), re-checked under it
         const creditFor = await lockRaiseCredit(tx, creditOn, iGate.tenantId(this.prisma), inv);
@@ -4096,6 +4073,7 @@ export class InvoicesService {
           warn: (m) => this.logger.warn(m),
         });
         if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row
+        note = () => noteCutDiscounts(this.prisma, live, itemUpdates, said);
         assertAdjustedTotalsSane(live, itemUpdates, isTaxExempt); // B1031: totals stay sane, before any write
         if (restampRate != null) {
           await tx.invoiceItem.updateMany({
@@ -4126,6 +4104,7 @@ export class InvoicesService {
       await this.commissionEngine.syncInvoiceCommissionSafe(inv.id);
       // Backward sync: a re-priced invoice updates its linked order's totals.
       if ((inv as any).orderId) await this.recomputeOrderFromInvoices((inv as any).orderId);
+      await note();
     };
 
     let sourceInScope = true;
@@ -4146,9 +4125,15 @@ export class InvoicesService {
           customerId: invoice.customerId,
           // W-3064: from that day's midnight in the business's zone, not UTC's
           createdAt: { gte: tenantCalendarDayStart(new Date(dto.sinceDate).toISOString(), tz) },
-          status: {
-            notIn: [InvoiceStatus.PAID, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF],
-          },
+          // W-3647: this invoice passed the check above, also when only its line discounts made it paid
+          OR: [
+            { id: invoice.id },
+            {
+              status: {
+                notIn: [InvoiceStatus.PAID, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF],
+              },
+            },
+          ],
         },
         // F03/R4: CONFIRMED (PAID) payments only — feeds the status recompute below.
         include: { items: true, payments: { where: CONFIRMED_PAYMENT }, ...DISCOUNT_SOURCE_SELECT },
@@ -4204,6 +4189,10 @@ export class InvoicesService {
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
     // W-2012: the "from" date left this invoice out while others matched; the panel says so.
-    return sourceInScope ? result : { ...result, bulkSourceNotChanged: true };
+    return {
+      ...result,
+      ...noticeOf([...new Set(said)]),
+      ...(sourceInScope ? {} : { bulkSourceNotChanged: true }),
+    };
   }
 }

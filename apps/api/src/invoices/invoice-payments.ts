@@ -21,6 +21,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
 import { resolveEditedPaymentDates } from "./payment-edit-dates";
 import { roundMoney } from "@routeflow/pricing";
+import { keptDiscounts } from "../orders/line-discounts";
 import { CONFIRMED_PAYMENT, CONFIRMED_STATUS, sumConfirmed } from "./payment-predicates";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import { CheckStatus, InvoiceStatus } from "@prisma/client";
@@ -213,7 +214,7 @@ export async function updatePayment(
     await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
     const inv = await tx.invoice.findUnique({
       where: { id: invoiceId },
-      include: { payments: true },
+      include: { payments: true, items: true },
     });
     if (!inv) throw new NotFoundException("Invoice not found");
     if (inv.status === InvoiceStatus.VOID)
@@ -282,7 +283,8 @@ export async function updatePayment(
       amount,
       status: newPaymentStatus,
       confirming,
-      asStored: payment.status === "DRAFT" && amount === Number(payment.amount),
+      asStored: payment.status !== "VOID" && amount === roundMoney(Number(payment.amount)),
+      kept: inv.orderId ? keptDiscounts(inv.items ?? []) : 0,
       checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
     });
     assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write

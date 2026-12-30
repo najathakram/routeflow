@@ -41,6 +41,8 @@ interface Opt {
   walkIn?: boolean;
   /** Money on the invoice: [amount, status]. */
   paid?: [number, string?];
+  /** NO_BILL: nothing records what the lines' amounts lack. */
+  unrecorded?: boolean;
 }
 const A: Line = { qty: 10, price: 20, less: 10 };
 const B: Line = { qty: 5, price: 10, less: 5 };
@@ -247,6 +249,34 @@ async function lineDiscountWorlds() {
         credit: roundMoney(credits.reduce((n: number, x: any) => n + Number(x.amount), 0)),
       };
     };
+    /** "Adjust prices" on the invoice of A at `index`; `bulk` runs it over the customer's invoices. */
+    const adjust = async (newUnitPrice: number, { index = 0, bulk = false } = {}) => {
+      const all = await p.invoice.findMany({
+        where: { tenantId, status: { not: "VOID" } },
+        orderBy: { createdAt: "asc" },
+        include: { items: true },
+      });
+      const { id, items } = all[index];
+      const row = items.find((r: any) => nameOf(r) === "A");
+      const scope = bulk ? "ALL_CUSTOMER_SINCE" : "SINGLE";
+      const dto = { scope, items: [{ itemId: row.id, newUnitPrice }] };
+      const since = bulk ? { sinceDate: "2020-01-01" } : {};
+      return run(() => h.invoicesService.applyPriceAdjustment(id, { ...dto, ...since }));
+    };
+    const voidAt = async (index: number) => {
+      const all = await p.invoice.findMany({
+        where: { tenantId, status: { not: "VOID" } },
+        orderBy: { createdAt: "asc" },
+      });
+      return run(() => h.invoicesService.voidInvoice(all[index].id, admin));
+    };
+    /** Edit payment, as the page sends it. */
+    const editPay = async (amount: number, more = {}, index = 0) => {
+      const i = await inv();
+      const rows = [...i.payments].sort((a: any, b: any) => +a.createdAt - +b.createdAt);
+      const dto = { amount, method: "ZELLE", status: rows[index].status, ...more };
+      return run(() => h.invoicesService.updatePayment(i.id, rows[index].id, dto, { user: admin }));
+    };
     const pay = async (amount: number, status = "PAID", more = {}) => {
       const { id } = await inv();
       const data = { tenantId, invoiceId: id, amount, method: "ZELLE", status, ...more };
@@ -362,6 +392,18 @@ async function lineDiscountWorlds() {
           },
         });
     }
+    /** What a save leaves in the order's History: each line's discount. */
+    const record = async (orderId: string) => {
+      const lines = await p.orderItem.findMany({ where: { orderId } });
+      const note = lines.map((l: any) => {
+        const [qty, unitPrice, subtotal] = [l.qty, l.unitPrice, l.subtotal].map(Number);
+        const full = roundMoney(qty * unitPrice - subtotal);
+        return [l.id, { full, productId: l.productId, qty, unitPrice, subtotal }];
+      });
+      const snapshot = { items: [], fullDiscounts: Object.fromEntries(note) };
+      await p.orderRevision.create({ data: { tenantId, orderId, revisionNumber: 1, snapshot } });
+    };
+    if (state === "NO_BILL" && !o.unrecorded) await record((await order()).id);
     if (o.paid) await pay(...o.paid);
     return {
       p,
@@ -379,7 +421,11 @@ async function lineDiscountWorlds() {
       bills,
       part,
       nameOf,
+      record,
       pay,
+      adjust,
+      voidAt,
+      editPay,
       onRun,
       run,
       body,
@@ -503,7 +549,7 @@ describeDb("W-3647: a line keeps its discount", () => {
 
     // the page of a sale leaves the discount out; one open since before this change sends the recorded 0
     it.each([undefined, 0])(
-      "T5 an old row recorded 0, the page sends %s",
+      "T5 no record of a discount, the page sends %s: the line is billed as on master",
       async (discount) => {
         const w = await world(state);
         await w.p.invoiceItem.updateMany({
@@ -512,8 +558,8 @@ describeDb("W-3647: a line keeps its discount", () => {
         });
         await w.save({ A: { unitPrice: 18, discount } });
         expect(await w.show()).toMatchObject({
-          total: 215,
-          invoice: ["A 10x18 less 10 = 170", REST],
+          total: 225,
+          invoice: ["A 10x18 less 0 = 180", "B 5x10 less 0 = 45"],
         });
       },
       T,
@@ -541,6 +587,26 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
         invoice: ["A 10x18 less 10 = 170", REST],
         order: ["A 10x18 = 170", "B 5x10 = 45"],
         orderTotal: 215,
+      });
+    },
+    T,
+  );
+
+  it.each([
+    ["SENT", {}],
+    ["SENT", { unitPrice: 20 }],
+    ["UNDELIVERED", {}],
+    ["UNDELIVERED", { unitPrice: 20 }],
+  ] as Array<[State, object]>)(
+    "%s: a note alone on the order page, sent with %j",
+    async (state, same) => {
+      const w = await world(state);
+      await w.edit({ A: { notes: "ring twice", ...same } });
+      expect(await w.show()).toMatchObject({
+        total: 235,
+        invoice: ["A 10x20 less 10 = 190", REST],
+        order: ["A 10x20 = 190", "B 5x10 = 45"],
+        orderTotal: 235,
       });
     },
     T,
@@ -686,7 +752,10 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
     it.each(["SENT", "VOID"])(
       "T17 guard: 3 x 20.00 and 2 x 25.00 on two %s invoices, order price 24.00",
       async (status) => {
-        const w = await world("NO_BILL", { lines: [{ qty: 5, price: 25, less: 15 }] });
+        const w = await world("NO_BILL", {
+          lines: [{ qty: 5, price: 25, less: 15 }],
+          unrecorded: true,
+        });
         const o = await w.order();
         for (const [qty, unitPrice] of [
           [3, 20],
@@ -717,6 +786,58 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
             },
           });
         all.h.switchOn.delete(w.tenantId);
+        await w.edit({ A: { unitPrice: 24 } });
+        expect(Number((await w.order()).total)).toBe(120);
+      },
+      T,
+    );
+  });
+
+  describe("a line nobody discounted, after bills at two prices", () => {
+    const plain = (qty: number, price: number) => ({
+      lines: [{ qty, price, less: 0 }],
+      unrecorded: true,
+    });
+    /** 10 x 20.00 billed 5 and 5, one bill adjusted to 25.00 and voided: the order line reads 10 x 25.00 = 225.00. */
+    const oneVoided = async () => {
+      const w = await world("NO_BILL", plain(10, 20));
+      await w.part(5);
+      await w.part(5);
+      await w.adjust(25, { index: 1 });
+      await w.voidAt(1);
+      expect((await w.order()).lineItems.map((l: any) => Number(l.subtotal))).toEqual([225]);
+      return w;
+    };
+    it(
+      "one of two bills voided, billed again: 112.50, as on master",
+      async () => {
+        const w = await oneVoided();
+        await w.part(5);
+        expect(await w.bills()).toEqual(["A 5x20 less 0 = 100", "A 5x25 less 0 = 112.5"]);
+      },
+      T,
+    );
+    it(
+      "one of two bills voided, order price 26.00: 260.00",
+      async () => {
+        const w = await oneVoided();
+        await w.edit({ A: { unitPrice: 26 } });
+        expect(Number((await w.order()).total)).toBe(260);
+      },
+      T,
+    );
+    it(
+      "3 x 20.00 and 2 x 25.00 both voided and billed again as one: price 24.00 is 120.00",
+      async () => {
+        const w = await world("NO_BILL", plain(5, 20));
+        await w.part(3);
+        await w.part(2);
+        await w.adjust(25, { index: 1 });
+        await w.voidAt(1);
+        await w.voidAt(0);
+        await w.part(5);
+        // the price shown is that of whichever bill master's sync read last
+        expect(await w.bills()).toEqual([expect.stringMatching(/^A 5x2[05] less 0 = 110$/)]);
         await w.edit({ A: { unitPrice: 24 } });
         expect(Number((await w.order()).total)).toBe(120);
       },
@@ -844,6 +965,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       const two = await w.p.order.create({ data: { ...rest, status: "PENDING" } });
       const base = { ...li, orderId: two.id, unitPrice: 20, subtotal: 190, originalPrice: null };
       await w.p.orderItem.create({ data: base });
+      await w.record(two.id);
       if (first.length)
         await w.run(async () =>
           all.h.orders.updateOrderItems(
@@ -1024,6 +1146,183 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
     },
     T,
   );
+
+  describe("a payment after 19.50 left 185.00: whatever is stored can be saved again", () => {
+    const after = async (...paid: Array<[number, string]>) => {
+      const w = await all.world("SENT", ONE);
+      for (const [amount, status] of paid) await w.pay(amount, status);
+      if (paid[0][1] === "PAID") {
+        // money taken on a run stays on the invoice
+        await w.onRun();
+        await w.p.invoicePayment.updateMany({
+          where: { tenantId: w.tenantId },
+          data: { method: "CASH" },
+        });
+      }
+      await w.save(to(19.5));
+      expect(await w.show()).toMatchObject({ total: 185, paid: 190 });
+      return w;
+    };
+    it.each([
+      ["190.00 confirmed, a note", [[190, "PAID"]], 0, { notes: "x", method: "CASH" }],
+      ["190.00 confirmed, confirmed again", [[190, "PAID"]], 0, { status: "PAID", method: "CASH" }],
+      ["190.00 waiting, a note", [[190, "DRAFT"]], 0, { notes: "x" }],
+      [
+        "185.00 confirmed and 5.00 waiting, the 5.00 confirmed",
+        [
+          [185, "PAID"],
+          [5, "DRAFT"],
+        ],
+        1,
+        { status: "PAID", method: "CASH" },
+      ],
+    ] as Array<[string, Array<[number, string]>, number, object]>)(
+      "%s",
+      async (_n, paid, index, change) => {
+        const w = await after(...paid);
+        await w.editPay(paid[index][0], change, index);
+        expect(await w.show()).toMatchObject({ total: 185, paid: 190 });
+        await expect(w.editPay(paid[index][0] + 1, change, index)).rejects.toThrow();
+      },
+      T,
+    );
+  });
+
+  it(
+    "a paid draft of an undelivered order, 19.50: 5.00 waits, and a note saves",
+    async () => {
+      const w = await all.world("UNDELIVERED", { ...ONE, paid: [190] });
+      await saved(w, 19.5, { total: 185, paid: 190, credit: 0 });
+      await w.save({ A: { notes: "hello" } });
+      expect(await w.show()).toMatchObject({ total: 185, orderTotal: 185, paid: 190 });
+    },
+    T,
+  );
+  it(
+    "a waiting payment on that draft, 19.50, confirmed, then a note",
+    async () => {
+      const w = await all.world("UNDELIVERED", { ...ONE, paid: [190, "DRAFT"] });
+      await saved(w, 19.5, { total: 185, paid: 190, credit: 0 });
+      await w.editPay(190, { status: "PAID" });
+      await w.save({ A: { notes: "hello" } });
+      expect(await w.show()).toMatchObject({ total: 185, orderTotal: 185, paid: 190 });
+    },
+    T,
+  );
+  it(
+    "guard: a paid draft without a discount is still refused below what is paid",
+    async () => {
+      const lines = [{ qty: 10, price: 19, less: 0 }];
+      const w = await all.world("UNDELIVERED", { lines, paid: [190] });
+      await expect(w.save(to(18.5))).rejects.toMatchObject({ response: { paid: 190 } });
+    },
+    T,
+  );
+
+  describe("a deposit invoice an order edit turned paid", () => {
+    const deposit = async (o: Opt, paid: number) => {
+      const w = await all.world("UNDELIVERED", o);
+      const data = { status: "SENT" as const, depositPercent: 50, sentAt: new Date() };
+      await w.p.invoice.updateMany({ where: { tenantId: w.tenantId }, data });
+      await w.pay(paid);
+      return w;
+    };
+    it.each([
+      ["a note", { notes: "hello" }, 220],
+      ["the price back", { unitPrice: 20 }, 235],
+    ])(
+      "225.00 paid of 235.00, price 18.50, then %s",
+      async (_n, change, total) => {
+        const w = await deposit({}, 225);
+        await w.edit({ A: { unitPrice: 18.5 } });
+        expect(await w.show()).toMatchObject({ total: 220, orderTotal: 220 });
+        await w.edit({ A: change });
+        expect(await w.show()).toMatchObject({ total, orderTotal: total });
+      },
+      T,
+    );
+    it(
+      "guard: without a discount the second edit is still refused",
+      async () => {
+        const lines = [
+          { qty: 10, price: 20, less: 0 },
+          { qty: 5, price: 10, less: 0 },
+        ];
+        const w = await deposit({ lines }, 240);
+        await w.edit({ A: { unitPrice: 18.5 } });
+        await expect(w.edit({ A: { notes: "hello" } })).rejects.toMatchObject({
+          response: { code: "ORDER_EDIT_INVOICE_HAS_PAYMENTS" },
+        });
+      },
+      T,
+    );
+  });
+
+  describe("Adjust prices keeps the discount", () => {
+    it.each([false, true])(
+      "1 x 20.00 less 10.00 to 8.00 is 0.00, and back is 10.00 (every invoice of the customer: %s)",
+      async (bulk) => {
+        const w = await all.world("SENT", { lines: [{ qty: 1, price: 20, less: 10 }, B] });
+        const r: any = await w.adjust(8, { bulk });
+        expect(r.notice).toMatch(/\$8\.00 for now/);
+        expect(await w.show()).toMatchObject({
+          total: 45,
+          invoice: ["A 1x8 less 8 = 0", "B 5x10 less 5 = 45"],
+          orderTotal: 45,
+        });
+        await w.adjust(20, { bulk });
+        expect(await w.show()).toMatchObject({
+          total: 55,
+          invoice: ["A 1x20 less 10 = 10", "B 5x10 less 5 = 45"],
+          orderTotal: 55,
+        });
+      },
+      T,
+    );
+    it.each([
+      ["this invoice", {}, 188, false, 185],
+      ["every invoice of the customer", {}, 188, true, 185],
+      ["10 percent tax", { taxRate: "10" }, 208, false, 203.5],
+    ] as Array<[string, Opt, number, boolean, number]>)(
+      "part paid, price 19.50 on %s: the money above the total waits",
+      async (_n, o, paid, bulk, total) => {
+        const w = await sent({ ...o, paid: [paid] });
+        await w.adjust(19.5, { bulk });
+        expect(await w.show()).toMatchObject({ total, orderTotal: total, paid });
+      },
+      T,
+    );
+    it.each([false, true])(
+      "and the invoice that is paid now takes the next price (bulk: %s)",
+      async (bulk) => {
+        const w = await sent({ paid: [188] });
+        await w.adjust(19.5, { bulk });
+        await w.adjust(20, { bulk });
+        expect(await w.show()).toMatchObject({ total: 190, orderTotal: 190, paid: 188 });
+      },
+      T,
+    );
+    it(
+      "guard: a paid invoice without a discount is still closed",
+      async () => {
+        const w = await sent({ lines: [{ qty: 10, price: 19, less: 0 }], paid: [190] });
+        await w.p.invoice.updateMany({ where: { tenantId: w.tenantId }, data: { status: "PAID" } });
+        await expect(w.adjust(20)).rejects.toThrow(/Cannot adjust prices on a PAID invoice/);
+      },
+      T,
+    );
+    it.each([false, true])(
+      "guard: a cut below what is paid by more than the discount is still refused (bulk: %s)",
+      async (bulk) => {
+        const w = await sent({ paid: [188] });
+        await expect(w.adjust(18.7, { bulk })).rejects.toMatchObject({
+          response: { code: "PRICE_ADJUSTMENT_OVERPAYS" },
+        });
+        expect(await w.show()).toMatchObject({ total: 190, paid: 188 });
+      },
+      T,
+    );
+  });
 
   it(
     "A6 a memo of 175.00 on the line: refused at 18.00 and at 19.50, as a lower price is on master",

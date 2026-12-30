@@ -16,7 +16,7 @@ import { InvoicesService } from "./invoices.service";
 import { inOrderBillingTx } from "./order-billing-lock";
 import { findOutOfStepOrders } from "./out-of-step-finder";
 import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-by-line";
-import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { orderToBill } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
 import { editedItemsTotals } from "./invoice-edit-figures";
 import { moreGiven, orderDiscountShare, shiftDiscount } from "./order-discount-share";
@@ -203,14 +203,7 @@ export class UpdateFromOrderService {
     const outOfStep = orderId
       ? (await findOutOfStepOrders(tx, invoice.tenantId, { orderId })).found.length > 0
       : false;
-    const order = orderId
-      ? await tx.order.findUnique({
-          where: { id: orderId },
-          include: {
-            lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-          },
-        })
-      : null;
+    const order = orderId ? await orderToBill(tx, { id: orderId }) : null;
     const siblings = orderId
       ? await tx.invoice.findMany({
           // discount-source: exempt (siblings bound quantities only; the mode comes from the order)

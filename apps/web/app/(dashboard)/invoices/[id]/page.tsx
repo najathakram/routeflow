@@ -109,6 +109,7 @@ import {
   baseUnitSuffix,
   formatPerBaseUnitPrice,
   resolveConfirmedAmounts,
+  roundMoney,
   formatInvoiceLineCounts,
 } from "@routeflow/pricing";
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
@@ -1286,8 +1287,16 @@ export default function InvoiceDetailPage() {
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
     !(invoiceFirst || hideReopen) && canRecordPayment && status !== "PARTIAL" && !payments.length;
-  const showAdjust =
-    status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
+  // W-3647: paid only because its lines keep their discounts: still open to a new price, as on the server
+  const lineDiscounts = (invoice.items ?? []).reduce(
+    (sum, i) => sum + Number(i.discount ?? 0) * (1 + Number(i.taxRate ?? 0)),
+    0,
+  );
+  const openAgain =
+    lineDiscounts > 0 &&
+    roundMoney(total + lineDiscounts) > amountPaid + creditApplied + advanceApplied;
+  const settled = status === "PAID" && !openAgain;
+  const showAdjust = status !== "VOID" && status !== "WRITTEN_OFF" && !settled && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
   const canIssue = canIssueDraft(invoice, saleUi);
   const rawInvoiceEmail = invoice.customer?.email;

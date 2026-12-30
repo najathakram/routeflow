@@ -1,4 +1,4 @@
-import { LINE_INVOICE_ROWS } from "../orders/line-discounts";
+import { LINE_INVOICE_ROWS, markFull } from "../orders/line-discounts";
 import { productDisplayName, type DisplayNameProduct } from "../products/product-display-name";
 
 /**
@@ -64,6 +64,18 @@ export const ORDER_LINE_INCLUDE = {
   trackedCategory: { select: { name: true, invoiceTreatment: true } },
   invoiceItems: LINE_INVOICE_ROWS, // W-3647: the discount its earlier bills already gave
 } as const;
+
+/** THE read of an order whose lines are billed: its live lines as the copier needs them, their discounts noted (W-3647). */
+export async function orderToBill(
+  db: any,
+  where: { id: string; tenantId?: string },
+  how: "findUnique" | "findFirst" = "findUnique",
+): Promise<any> {
+  const lineItems = { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE };
+  const order = await db.order[how]({ where, include: { lineItems } });
+  if (order) await markFull(db, order, order.lineItems ?? []);
+  return order;
+}
 
 export interface LineNameProduct extends DisplayNameProduct {
   tenantId?: string | null;

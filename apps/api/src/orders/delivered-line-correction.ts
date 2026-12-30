@@ -641,7 +641,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
     judgeFlags: (held, status, carrier) => {
       restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
-      excess = newExcessMoves(i.user ?? {});
+      excess = { ...newExcessMoves(i.user ?? {}), draft: !!i.sale?.mirror };
       fullyBilledBefore = false;
       kept = false;
       keptInvoiceId = undefined;

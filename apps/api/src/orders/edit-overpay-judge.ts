@@ -35,7 +35,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
-import { gross, LINE_DISCOUNT_INCLUDE, orderLineDiscount } from "./line-discounts";
+import { gross, LINE_DISCOUNT_INCLUDE, markFull, orderLineDiscount } from "./line-discounts";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
@@ -157,6 +157,9 @@ export async function assertEditCannotOverpay(
         projectedTotal,
         excess: roundMoney(paid - projectedTotal),
       };
+      // W-3647: only a kept line discount brings it below what is paid; the money waits where no move takes it
+      const waits = paid <= projectedTotal + (p.kept ?? 0) + OVERPAID_EPSILON;
+      if (waits && scope.excessToCredit?.draft) continue;
       const plan =
         scope.excessToCredit &&
         (await planExcessMoveInTx(tx, { invoiceId: p.invoiceId, paid, projectedTotal }));
@@ -170,8 +173,7 @@ export async function assertEditCannotOverpay(
         });
         continue;
       }
-      // W-3647: only a kept line discount brings it below what is paid; the money waits on the invoice
-      if (paid <= projectedTotal + (p.kept ?? 0) + OVERPAID_EPSILON) continue;
+      if (waits) continue;
       throw new ConflictException(plan ? heldBody(body, plan.heldBy) : body);
     }
   }
@@ -267,6 +269,7 @@ async function assertOrderTotalCoversUnprojected(
       where: { orderId, status: { not: "CANCELLED" } },
       include: LINE_DISCOUNT_INCLUDE,
     });
+    await markFull(tx, { id: orderId }, lines);
     const before = gross(projectedTotal, Number(order?.tax ?? 0), lines) + OVERPAID_EPSILON;
     if (paid <= before || (prior != null && prior <= before)) return;
     const uncovered = live.find(
@@ -870,8 +873,11 @@ async function judgeCreditFloor(
         };
         continue;
       }
-      const rows: ReadonlyArray<OrderLine> = (after ??=
-        (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
+      const rows: ReadonlyArray<OrderLine> = (after ??= await markFull(
+        tx,
+        { id: orderId },
+        (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? [],
+      ));
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
       const bare = (l: OrderLine) => ({ ...l, product: null }); // W-3647: the unit is judged by the line's own pack

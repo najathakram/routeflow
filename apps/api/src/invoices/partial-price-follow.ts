@@ -1,7 +1,6 @@
 import { BadRequestException, Logger } from "@nestjs/common";
-import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { orderToBill } from "./invoice-line-name";
 import type { BillOpts } from "./line-discount-share";
-import { heldLineDiscount } from "@routeflow/pricing";
 import { keptDiscounts } from "../orders/line-discounts";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
@@ -140,12 +139,7 @@ export async function planPartialPriceFollow(
     },
   });
   if (invoices.length === 0) return none;
-  const order = await db.order.findUnique({
-    where: { id: orderId },
-    include: {
-      lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-    },
-  });
+  const order = await orderToBill(db, { id: orderId });
   if (!order) return none;
   const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
   if (invoices.length === 1 && !draftBillsLessThanOrder(invoices[0].items, order.lineItems))
@@ -257,7 +251,7 @@ export async function planPartialPriceFollow(
       billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
       const row = (inv.status === InvoiceStatus.DRAFT && fresh.get(it.id)) || it;
       const given = givenBefore.get(it.orderItemId) ?? 0;
-      givenBefore.set(it.orderItemId, given + heldLineDiscount(row));
+      givenBefore.set(it.orderItemId, given + Number(row.discount ?? 0));
     }
   }
   // W-3086: each discount follows its goods: cut to fit, or back where a save cut it

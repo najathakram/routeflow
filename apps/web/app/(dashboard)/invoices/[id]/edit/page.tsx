@@ -115,7 +115,6 @@ import {
   packFromOwnSplit,
   customerLinePrice,
   customerTierFor,
-  heldLineDiscount,
   isNsfLine,
   perUnitPrice,
   unitWords,
@@ -484,9 +483,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     storedReason: it.overrideReason ?? undefined,
     // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
-    discount: keepsDiscount
-      ? (it.lineDiscount ?? heldLineDiscount(stored))
-      : Number(it.discount ?? 0),
+    discount: Number((keepsDiscount ? it.lineDiscount : null) ?? it.discount ?? 0),
     keepsDiscount,
     unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
     storedPack: upb > 1 ? upb : undefined,

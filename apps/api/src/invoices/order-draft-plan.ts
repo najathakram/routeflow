@@ -2,10 +2,11 @@ import { InvoiceStatus } from "@prisma/client";
 import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
 import type { HeldCounts } from "../orders/merge-idempotency";
 import type { Projected } from "../orders/edit-overpay-judge";
-import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { orderToBill } from "./invoice-line-name";
 import { invoicesNeedReview, isSoleBillingDraftIn } from "./invoice-partition";
 import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
 import { handFeeIds } from "./resync-plan";
+import { paidByDiscounts } from "./order-edit-revert-set";
 import {
   readOnlySplitDeps,
   splitDraftPairs,
@@ -29,7 +30,7 @@ export async function soleDraftTarget(db: any, orderId: string, openDraft: any) 
     if (orderGate && !isTerminalOrderStatus(orderGate.status)) {
       const nonVoid = await db.invoice.findMany({
         where: { orderId, status: { not: InvoiceStatus.VOID } },
-        include: { payments: true },
+        include: { payments: true, items: true },
       });
       const DEPOSIT_MIRROR_STATUSES: InvoiceStatus[] = [
         InvoiceStatus.SENT,
@@ -41,7 +42,7 @@ export async function soleDraftTarget(db: any, orderId: string, openDraft: any) 
         nonVoid.length === 1 &&
         nonVoid[0].deliveryBatchId == null &&
         nonVoid[0].depositPercent != null &&
-        DEPOSIT_MIRROR_STATUSES.includes(nonVoid[0].status)
+        (DEPOSIT_MIRROR_STATUSES.includes(nonVoid[0].status) || paidByDiscounts(nonVoid[0]))
       ) {
         draft = nonVoid[0];
         isDepositMirror = true;
@@ -93,12 +94,7 @@ export async function planOrderDraft(
   if (!plan) {
     const target = await soleDraftTarget(db, orderId, await deps.findOpenOrderDraft(orderId, db));
     if (!target || target.partial) return []; // nothing is rebuilt
-    const order = await db.order.findUnique({
-      where: { id: orderId }, // discount-source: exempt (the writer's own read; its mode is read from this row)
-      include: {
-        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-      },
-    });
+    const order = await orderToBill(db, { id: orderId });
     const draft = await db.invoice.findUnique({
       where: { id: target.draft.id },
       include: { items: true },

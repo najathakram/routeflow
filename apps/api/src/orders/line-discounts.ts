@@ -8,19 +8,14 @@ import {
   type LineSubtotalInput,
 } from "@routeflow/pricing";
 
-/** The invoice rows of an order line, with the figures their own discount is read from. */
+/** The invoice rows of an order line, with the discount each one records. */
 export const LINE_INVOICE_ROWS = {
   select: {
     id: true,
     invoiceId: true,
-    invoice: { select: { status: true } },
+    invoice: { select: { status: true, createdAt: true } },
     qty: true,
-    boxes: true,
-    pieces: true,
-    unitsPerBox: true,
-    unitPrice: true,
-    promoFreeUnits: true,
-    subtotal: true,
+    discount: true,
   },
 } as const;
 
@@ -31,28 +26,39 @@ export const LINE_DISCOUNT_INCLUDE = {
 } as const;
 
 export interface HeldOrderLine extends HeldLineMoney {
-  invoiceItems?: ReadonlyArray<HeldLineMoney & { invoice?: { status: string } | null }> | null;
-  /** What the discount was before it had to give way (`markFullDiscounts`). */
+  invoiceItems?: ReadonlyArray<{
+    qty?: unknown;
+    discount?: unknown;
+    invoice?: { status: string; createdAt?: unknown } | null;
+  }> | null;
+  /** An invoice row records its own; an order line has no such column. */
+  discount?: unknown;
+  /** The discount the order's History notes for the line (`markFull`). */
   fullDiscount?: number;
 }
 
 /**
- * W-3647: an order line has no discount column; its stored amount holds the discount. A line billed at more than one price
- * keeps the last price beside the sum of its bills, so there the discount is the bills' own.
+ * W-3647: a line's discount is one that was recorded: in the order's History, or on the line's invoice rows. An amount below
+ * price x quantity alone proves none (bills at two prices, an old box line). The rows are the live ones, then the
+ * newest void ones, until they cover the line; a part bill records its share.
  */
 export function orderLineDiscount(line: HeldOrderLine): number {
+  if (line.discount != null) return Number(line.discount);
   if (line.fullDiscount) return line.fullDiscount;
-  const held = heldLineDiscount(line);
-  if (!held) return 0;
-  const all = line.invoiceItems ?? [];
-  const live = all.filter((r) => r.invoice?.status !== "VOID"); // scan-ok: draft-payment-not-void (invoices, not payments)
-  const rows = live.length ? live : all;
-  const qty = rows.reduce((n, r) => n + Number(r.qty), 0);
-  const prices = new Set(rows.map((r) => Number(r.unitPrice)));
-  if (prices.size < 2 || Math.abs(qty - Number(line.qty)) > 0.001) return held;
-  return roundMoney(
-    rows.reduce((n, r) => n + heldLineDiscount({ ...r, product: line.product }), 0),
-  );
+  const gap = heldLineDiscount(line);
+  if (!gap) return 0;
+  const isVoid = (r: any) => Number(r.invoice?.status === "VOID");
+  const at = (r: any) => Number(r.invoice?.createdAt ?? 0);
+  const rows = [...(line.invoiceItems ?? [])];
+  let [billed, given] = [0, 0];
+  for (const r of rows.sort((a, b) => isVoid(a) - isVoid(b) || at(b) - at(a))) {
+    if (isVoid(r) && billed >= Number(line.qty)) break;
+    billed += Number(r.qty);
+    given += Number(r.discount ?? 0);
+  }
+  if (!given) return 0;
+  // more than those bills explain (a cent each way): the rest of the gap is no discount
+  return gap <= ((given + 0.01) * Number(line.qty)) / billed ? gap : Math.min(gap, given);
 }
 
 /** An amount less a discount, never below 0. */
@@ -94,6 +100,8 @@ export const noticeOf = (said: readonly string[]) =>
 
 /** The note a save leaves by line id: the full discount of a line, and the line it belongs to. */
 export type FullDiscounts = Record<string, { full: number } & Record<string, unknown>>;
+/** The note of a save under way, by its transaction: the judges read the new lines before its History row is written. */
+const underWay = new WeakMap<object, FullDiscounts>();
 const figuresOf = (l: any) => ({
   productId: l.productId ?? null,
   qty: Number(l.qty),
@@ -101,13 +109,26 @@ const figuresOf = (l: any) => ({
   subtotal: Number(l.subtotal),
 });
 
+export const gaveWay = (name: string, full: number, now: number) =>
+  `The $${roundMoney(full).toFixed(2)} discount on “${name}” is $${roundMoney(now).toFixed(2)} for now, ` +
+  "so nothing goes below $0.00. The rest comes back when the amount goes up.";
+
+/** The note of these lines, each discount in full; `cut` holds the ones a price just cut, by line. */
+export const noteOf = (lines: ReadonlyArray<any>, cut?: ReadonlyMap<string, number>) =>
+  Object.fromEntries(
+    lines.flatMap((l) => {
+      const full = cut?.get(l.id) ?? orderLineDiscount(l);
+      return full ? [[l.id, { full, ...figuresOf(l) }]] : [];
+    }),
+  );
+
 /** What the order's own discount takes beyond the goods of its lines. */
 const shortOf = (order: { discountAmount?: unknown }, lines: ReadonlyArray<any>) =>
   roundMoney(lines.reduce((n, l) => n - Number(l.subtotal), Number(order.discountAmount ?? 0)));
 
 /**
- * A discount gives way when its line, or the goods beside the order's own discount, are worth less. The save's History row
- * notes the full one; here it goes back on each held line that still stands as noted, so the next rewrite starts from it.
+ * Every save notes its lines' discounts on its History row, in full: one gives way when its line, or the goods beside the
+ * order's own discount, are worth less. Here each goes back on a line that still stands as noted.
  */
 export async function markFull<T extends { id: string }>(
   tx: any,
@@ -116,14 +137,15 @@ export async function markFull<T extends { id: string }>(
 ): Promise<T[]> {
   const live: any[] = held.filter((l: any) => l.status !== "CANCELLED");
   const short = shortOf(order, live) >= 0;
-  if (!live.some((l) => short || Number(l.subtotal) === 0)) return held;
+  if (!live.some((l) => short || Number(l.subtotal) === 0 || heldLineDiscount(l))) return held;
   const last = await tx.orderRevision.findFirst({
     where: { orderId: order.id, snapshot: { path: ["fullDiscounts"], not: Prisma.AnyNull } },
     orderBy: { revisionNumber: "desc" },
     select: { snapshot: true },
   });
+  const notes = { ...last?.snapshot.fullDiscounts, ...underWay.get(tx) };
   for (const l of live) {
-    const { full, ...as } = last?.snapshot.fullDiscounts[l.id] ?? {};
+    const { full, ...as } = notes[l.id] ?? {};
     if (full && isDeepStrictEqual(as, figuresOf(l))) l.fullDiscount = full;
   }
   return held;
@@ -150,16 +172,17 @@ export async function refit(
   const ids = new Set(activeItems.map((l) => l.id));
   const pairs = activeItems.flatMap((l) => {
     const was = Number(l.subtotal);
-    const own = roundMoney(was + heldLineDiscount(l));
-    const less = (h: any) => lessDiscount(own, orderLineDiscount(h));
+    const gap = heldLineDiscount(l);
+    const less = (h: any, off = gap) => lessDiscount(was + off, orderLineDiscount(h));
     const same = free.filter((h) => h.productId === l.productId);
     // a full list re-creates the lines: then it is the one of the same goods whose amount this discount explains
     const h =
       same.find((x) => x.id === l.id) ?? same.find((x) => !ids.has(x.id) && less(x) === was);
     if (!h) return [];
     free.splice(free.indexOf(h), 1);
-    if (h.fullDiscount) l.subtotal = less(h);
-    return [{ l, h, was, own }];
+    const off = Math.min(gap, orderLineDiscount(h)); // what more there is stands for something else
+    if (h.fullDiscount) l.subtotal = less(h, off);
+    return [{ l, h, was, own: roundMoney(was + off) }];
   });
   let short = shortOf(order, activeItems);
   const fullDiscounts: FullDiscounts = {};
@@ -170,13 +193,12 @@ export async function refit(
     if (l.subtotal !== was)
       await tx.orderItem.update({ where: { id: l.id }, data: { subtotal: l.subtotal } });
     const [full, now] = [orderLineDiscount(h), roundMoney(own - l.subtotal)];
-    if (full <= now || (l.subtotal && !back)) continue; // it did not give way
     fullDiscounts[l.id] = { full, ...figuresOf(l) };
-    const words =
-      `The $${roundMoney(full).toFixed(2)} discount on “${l.name ?? l.product?.name}” is $${roundMoney(now).toFixed(2)} for now, ` +
-      "so nothing goes below $0.00. The rest comes back when the amount goes up.";
+    if (full <= now || (l.subtotal && !back)) continue; // it did not give way
+    const words = gaveWay(l.name ?? l.product?.name, full, now);
     if (now !== heldLineDiscount(h) && !said.includes(words)) said.push(words);
   }
+  underWay.set(tx, fullDiscounts);
   return { activeItems, fullDiscounts };
 }
 
@@ -206,10 +228,10 @@ export function mergedNote(
 ): FullDiscounts | undefined {
   const notes = lines.flatMap((l) => {
     const made = (w: any) => !w.lineId && isDeepStrictEqual(figuresOf(w.data), figuresOf(l));
-    const mine = held.find((h) => h.id === l.id);
-    const w = writes.find(mine ? (x) => x.lineId === l.id : made);
+    const mine = held.find((h) => h.id === l.id || (!h.productId && made({ data: h })));
+    const w = writes.find(mine ? (x) => x.lineId === mine.id : made);
     const full = w ? (w.full ?? 0) : mine ? orderLineDiscount(mine) : 0;
-    return full > heldLineDiscount(l) ? [[l.id, { full, ...figuresOf(l) }]] : [];
+    return full ? [[l.id, { full, ...figuresOf(l) }]] : [];
   });
   return notes.length ? Object.fromEntries(notes) : undefined;
 }

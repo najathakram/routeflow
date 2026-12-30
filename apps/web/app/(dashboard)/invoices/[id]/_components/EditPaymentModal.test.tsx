@@ -116,6 +116,24 @@ describe("EditPaymentModal", () => {
     );
   });
 
+  it("lets the amount it has through above the cap, but not another one (W-3647)", () => {
+    const save = () => fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    const { onSave } = renderModal({ maxAmount: 35 });
+    fireEvent.change(screen.getByDisplayValue("40.00"), { target: { value: "41" } });
+    save();
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByDisplayValue("41"), { target: { value: "40.00" } });
+    save();
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ amount: "40.00" }));
+  });
+
+  it("holds a voided payment to the cap", () => {
+    const voided = { ...payment, status: "VOID" } as InvoicePayment;
+    const { onSave } = renderModal({ maxAmount: 35, payment: voided });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it("refuses a zero or over-cap amount with its message and does not save", () => {
     const { onSave } = renderModal();
     fireEvent.change(screen.getByDisplayValue("40.00"), { target: { value: "0" } });
