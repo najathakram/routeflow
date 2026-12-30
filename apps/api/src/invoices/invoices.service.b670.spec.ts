@@ -444,8 +444,24 @@ describe("InvoicesService — update() line preservation", () => {
           expect(prisma.auditLog.create).not.toHaveBeenCalled();
         });
 
-        it("explicit pack DIFFERENT from a recovered snapshot is a 400 disagreement, nothing written", async () => {
+        // W-3547: a new line stores its size without a split too, and this shape can't be told from it.
+        it("explicit pack DIFFERENT from a loose line's snapshot is taken and audited", async () => {
           arrange([loose()]);
+          await service.update("inv-box", { items: [looseEdit({ unitsPerBox: 6 })] } as any);
+          expect(prisma.invoiceItem.update).toHaveBeenCalledWith({
+            where: { id: "a" },
+            data: expect.objectContaining({ unitsPerBox: 6, boxes: null, subtotal: 330 }),
+          });
+          expect(prisma.auditLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+              action: "INVOICE_LINE_PACK_ATTESTED",
+              meta: { attested: [{ rowId: "a", unitsPerBox: 6 }] },
+            }),
+          });
+        });
+
+        it("explicit pack DIFFERENT from the snapshot of a line stored WITH a split is a 400, nothing written", async () => {
+          arrange([loose({ boxes: 2, pieces: 0 })]);
           await expect(
             service.update("inv-box", { items: [looseEdit({ unitsPerBox: 6 })] } as any),
           ).rejects.toThrow("the pack 6 disagrees with this line's own pack 12");
