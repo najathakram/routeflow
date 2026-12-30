@@ -493,12 +493,18 @@ describe("BatchImportService", () => {
         );
       });
 
-      it("still fails the item on any other error", async () => {
+      it("fails the item on any other error: it stays CLEAN, with a reason (W-3478)", async () => {
         queueItems();
+        prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
         vendorBills.create.mockRejectedValue(new Error("db down"));
 
-        await expect(service.postBatch("b1", "user-1")).rejects.toThrow("db down");
+        const res = await service.postBatch("b1", "user-1");
+        expect(res).toMatchObject({ posted: 0, adopted: 0, failed: 1 });
         expect(prisma.importQueueItem.update).not.toHaveBeenCalled();
+        expect(prisma.importQueueItem.updateMany).toHaveBeenCalledWith({
+          where: { id: "i1", status: "CLEAN" },
+          data: { errorMessage: "This bill couldn't be posted. Post it again." },
+        });
       });
     });
   });

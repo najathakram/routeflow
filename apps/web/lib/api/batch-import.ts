@@ -158,6 +158,8 @@ export function usePostBatch() {
       duplicates: number;
       /** CLEAN items that still held an unconfirmed product guess and went back to review. */
       backToReview: number;
+      /** Items that stay CLEAN with the reason on them. */
+      failed: number;
       batchStatus: string;
     },
     Error,
@@ -177,6 +179,7 @@ export function postBatchToast(r: {
   adopted: number;
   duplicates: number;
   backToReview: number;
+  failed: number;
 }) {
   // A retry that adopts an unfinished bill receives it, so stock moves there too.
   const parts = [
@@ -184,12 +187,16 @@ export function postBatchToast(r: {
     r.backToReview > 0 ? `${r.backToReview} sent back to review (product not confirmed)` : "",
     r.adopted > 0 ? `${r.adopted} linked to existing bills` : "",
     r.duplicates > 0 ? `${r.duplicates} held as duplicates` : "",
+    r.failed > 0
+      ? `${r.failed} couldn't be posted (the reason is on ${r.failed === 1 ? "its" : "each"} row)`
+      : "",
   ].filter(Boolean);
   return {
     title: r.posted > 0 ? `Posted ${r.posted} bill${r.posted === 1 ? "" : "s"}` : "No bills posted",
     description: parts.join(" \u00b7 "),
-    // Nothing went through and something was held back: not a success.
-    variant: (r.posted === 0 && r.adopted === 0 && r.backToReview > 0 ? "warning" : "success") as
-      "warning" | "success",
+    // A bill couldn't be posted, or nothing went through and something was held back: not a success.
+    variant: (r.failed > 0 || (r.posted === 0 && r.adopted === 0 && r.backToReview > 0)
+      ? "warning"
+      : "success") as "warning" | "success",
   };
 }

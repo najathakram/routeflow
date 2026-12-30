@@ -71,12 +71,12 @@ describe("SA-1050 A-2: the write-off ledger has one writer and is append-only (r
 
   it("the importer hooks every site that can leave an invoice WRITTEN_OFF: the create and both re-import flips", () => {
     const importer = files.find((f) => f.rel === "src/import/import.service.ts")!;
-    // Three `status === InvoiceStatus.WRITTEN_OFF` guards, each one followed by its ensureWriteOffEvent( call.
+    // Two `status === InvoiceStatus.WRITTEN_OFF` guards, each one followed by its ensureWriteOffEvent( call.
     const guards = importer.code.match(
       /if \(status === InvoiceStatus\.WRITTEN_OFF\)\s*await ensureWriteOffEvent\(\{ prisma: this\.prisma \}, tx, [\w.]+\);/g,
     );
-    expect(guards).toHaveLength(3);
-    expect((importer.code.match(/ensureWriteOffEvent\(/g) ?? []).length).toBe(3);
+    expect(guards).toHaveLength(2);
+    expect((importer.code.match(/ensureWriteOffEvent\(/g) ?? []).length).toBe(2);
   });
 
   it("ensureWriteOffEvent is called only by the importer and the backfill module (PR-2 adds the reinstate)", () => {

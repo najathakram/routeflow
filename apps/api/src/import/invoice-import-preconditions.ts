@@ -65,6 +65,8 @@ export const INVOICE_COLUMN_PARSERS: Readonly<Record<string, InvoiceColumnParser
   "Entity Discount Amount": "money",
   "Discount Amount": "money",
   "Shipping Charge": "money",
+  "Tax Amount": "money",
+  "Item Tax Amount": "money",
 };
 
 export const INVOICE_READ_COLUMNS: readonly string[] = Object.keys(INVOICE_COLUMN_PARSERS);
@@ -174,6 +176,8 @@ export type InvoiceMoney =
       subtotal: number;
       discount: number;
       shippingFee: number;
+      /** W-1836: only what a tax column states, never the total less the rest (that can be an adjustment). */
+      taxAmount: number;
       /** NaN = the Balance Due cell is absent (the status logic relies on that). */
       balanceDue: number;
       lines: Map<Row, { unitPrice: number; discount: number; itemTotal: number | null }>;
@@ -210,15 +214,18 @@ export function readInvoiceMoney(invoiceRows: Row[]): InvoiceMoney {
   };
   const first = invoiceRows[0]!;
   const total = read(first, ["Total"], 0);
-  const subtotal = read(first, ["SubTotal", "Sub Total"], 0);
+  const statedSubtotal = read(first, ["SubTotal", "Sub Total"], NaN);
   const discount = read(first, ["Entity Discount Amount", "Discount Amount"], 0);
   const shippingFee = read(first, ["Shipping Charge"], 0);
   const balanceDue = read(first, ["Balance Due", "Outstanding Amount"], NaN);
+  const statedTax = read(first, ["Tax Amount"], NaN);
+  let lineTax = 0;
   const lines: Map<Row, { unitPrice: number; discount: number; itemTotal: number | null }> =
     new Map();
   for (const row of invoiceRows) {
     // W-924: an absent Item Total (null) is not a stated 0.00; only the absent cell falls back to qty x price.
     const itemTotal = read(row, ["Item Total"], NaN);
+    lineTax += read(row, ["Item Tax Amount"], 0);
     read(row, ["Discount Amount"], 0); // not a line value, but every row's cell must still be a plain number
     lines.set(row, {
       unitPrice: read(row, ["Item Price"], 0),
@@ -227,7 +234,10 @@ export function readInvoiceMoney(invoiceRows: Row[]): InvoiceMoney {
     });
   }
   if (bad) return { ok: false, ...(bad as BadCell) };
-  return { ok: true, total, subtotal, discount, shippingFee, balanceDue, lines };
+  const taxAmount = Number.isNaN(statedTax) ? roundMoney(lineTax) : statedTax;
+  // W-959: a stated 0.00 stays 0.00; only an absent cell falls back to the total before tax.
+  const subtotal = Number.isNaN(statedSubtotal) ? roundMoney(total - taxAmount) : statedSubtotal;
+  return { ok: true, total, subtotal, discount, shippingFee, taxAmount, balanceDue, lines };
 }
 
 /** The status the writer gives an invoice: the file's word, overruled by a stated balance (Zoho can say Overdue for cash-paid). */
@@ -312,6 +322,22 @@ export function parseImportInvoiceDate(raw: string | null | undefined): Date | n
   return null;
 }
 
+/**
+ * W-2999: a date cell of the payments and expenses files. The invoice formats first; then a spreadsheet's day number
+ * (46027 = 2026-01-05); then whatever the server reads, as before ("Sep 25, 2026", 9-25-2026), if its year is plausible.
+ * Anything else is an Invalid Date, which the caller reports.
+ */
+export function parseImportTableDate(raw: string): Date {
+  const v = raw.trim();
+  const known = parseImportInvoiceDate(v);
+  if (known) return known;
+  if (/^\d+$/.test(v) && Number(v) >= 20_000 && Number(v) <= 80_000)
+    return new Date(Date.UTC(1899, 11, 30 + Number(v)));
+  const read = new Date(v);
+  const year = read.getUTCFullYear();
+  return year >= 1900 && year <= 2200 ? read : new Date(NaN);
+}
+
 /** A Quantity cell: a finite number above 0 with "." decimals ("1,200" thousands are read; "1,5", Infinity are not). */
 export function parseImportQuantity(raw: string | null | undefined): number | null {
   const v = (raw ?? "").trim();
@@ -328,6 +354,7 @@ export type InvoiceProblemReason =
   | "VALUE_DIFFERS"
   | "STATUS_PAYMENT_DISAGREE"
   | "BALANCE_OUT_OF_RANGE"
+  | "TAX_OUT_OF_RANGE"
   | "LINES_EXCEED_TOTAL"
   | "LINES_DIFFER_SUBTOTAL"
   | "TOTAL_MISSING"
@@ -380,6 +407,7 @@ const INVOICE_LEVEL = [
   "Entity Discount Amount",
   "Discount Amount",
   "Shipping Charge",
+  "Tax Amount",
   "Balance Due",
   "Outstanding Amount",
 ] as const;
@@ -443,7 +471,13 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
       );
       continue;
     }
-    if (money.subtotal < 0 && money.total > 0)
+    if (money.taxAmount < 0 || money.taxAmount > Math.max(money.total, 0))
+      add(
+        firstN,
+        filled(first["Tax Amount"]) ? "Tax Amount" : "Item Tax Amount",
+        "TAX_OUT_OF_RANGE",
+      );
+    else if (money.subtotal < 0 && money.total > 0)
       add(
         firstN,
         filled(first["SubTotal"]) ? "SubTotal" : "Sub Total",
@@ -506,6 +540,7 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
     }
     // P3 the header covers its lines (a single-row, line-less invoice has nothing to compare, as on master)
     const hasMoney = (r: Row) => filled(r["Item Price"]) || filled(r["Item Total"]);
+    const beforeTax = money.total - money.taxAmount - money.shippingFee + money.discount;
     const statedSub = filled(first["SubTotal"]) || filled(first["Sub Total"]);
     const subCol = filled(first["SubTotal"]) ? "SubTotal" : "Sub Total";
     if (invoiceRows.length > 1 && !invoiceRows.every(hasMoney)) {
@@ -513,7 +548,7 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
       for (const m of members) if (!hasMoney(m.row)) add(m.n, "Item Price", "LINES_UNREADABLE");
     } else if (!invoiceRows.some(hasMoney)) {
       // a single, line-less row: its SubTotal, when stated, still has to fit under the Total
-      if (statedSub && money.total - money.shippingFee + money.discount + 0.01 < money.subtotal)
+      if (statedSub && beforeTax + 0.01 < money.subtotal)
         add(firstN, subCol, "SUBTOTAL_EXCEEDS_TOTAL");
     } else {
       const subs = invoiceRows.map((r) => {
@@ -529,7 +564,7 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
       const sum = sumInvoiceTotalsStrict(subs, { discountBase: "LEGACY_POST_TAX" }).subtotal;
       if (statedSub && Math.abs(sum - money.subtotal) > 0.01) {
         add(firstN, subCol, "LINES_DIFFER_SUBTOTAL");
-      } else if (money.total - money.shippingFee + money.discount + 0.01 < sum) {
+      } else if (beforeTax + 0.01 < sum) {
         add(firstN, "Total", "LINES_EXCEED_TOTAL");
       }
     }
@@ -547,6 +582,8 @@ const SENTENCE: Record<InvoiceProblemReason, (p: InvoiceProblem) => string> = {
   STATUS_PAYMENT_DISAGREE: (p) =>
     `Invoice ${p.invoice} says ${p.value} but its Balance Due and Total don't agree with that`,
   BALANCE_OUT_OF_RANGE: (p) =>
+    `Invoice ${p.invoice} has a ${p.column} that is below 0 or above its Total`,
+  TAX_OUT_OF_RANGE: (p) =>
     `Invoice ${p.invoice} has a ${p.column} that is below 0 or above its Total`,
   LINES_EXCEED_TOTAL: (p) =>
     `Invoice ${p.invoice}'s lines add up to more than its Total, which must be the whole invoice's total repeated on each of its rows`,
@@ -585,6 +622,7 @@ const REMEDY: Record<InvoiceProblemReason, string> = {
   VALUE_DIFFERS: "Repeat the same value on every row of the invoice, then upload the file again.",
   STATUS_PAYMENT_DISAGREE: "Fix the status or the Balance Due, then upload the file again.",
   BALANCE_OUT_OF_RANGE: "Fix the Balance Due, then upload the file again.",
+  TAX_OUT_OF_RANGE: "Fix the tax, then upload the file again.",
   LINES_EXCEED_TOTAL: "Put the whole invoice's total on each row, then upload the file again.",
   LINES_DIFFER_SUBTOTAL: "Fix the lines or the SubTotal, then upload the file again.",
   TOTAL_MISSING: "Add the invoice's Total, then upload the file again.",

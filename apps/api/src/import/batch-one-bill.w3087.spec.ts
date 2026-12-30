@@ -135,7 +135,7 @@ function world(invoiceNumber: string | null, secondRow = false) {
     /** The bill is created but the row never records it. */
     async loseTheAnswer() {
       prisma.importQueueItem.update.mockRejectedValueOnce(new Error("answer lost"));
-      await expect(service.postBatch("b1", "u1")).rejects.toThrow("answer lost");
+      await expect(service.postBatch("b1", "u1")).resolves.toMatchObject({ failed: 1 });
       expect(row.vendorBillId).toBeNull();
     },
     /** As a void reverses the stock, then optionally the voided bill is deleted. */
@@ -178,7 +178,7 @@ describe.each([
   it("posted again after the receive failed: the same bill, received without the moment", async () => {
     const w = world(number);
     w.receive.mockRejectedValueOnce(new Error("db down"));
-    await expect(w.post()).rejects.toThrow("db down");
+    await expect(w.post()).resolves.toMatchObject({ posted: 0, failed: 1 });
     await w.post();
     oneBill(w);
     expect(w.receive.mock.calls[1][3]).toBeUndefined();
@@ -189,7 +189,7 @@ describe.each([
     async (how) => {
       const w = world(number);
       w.receive.mockRejectedValueOnce(new Error("db down"));
-      await expect(w.post()).rejects.toThrow("db down");
+      await expect(w.post()).resolves.toMatchObject({ posted: 0, failed: 1 });
       expect(w.row.vendorBillId).toBe("bill1");
       w.remove("bill1", how);
       await w.post();
@@ -207,7 +207,7 @@ describe.each([
       if (lost) await w.loseTheAnswer();
       else {
         w.receive.mockRejectedValueOnce(new Error("db down"));
-        await expect(w.post()).rejects.toThrow("db down");
+        await expect(w.post()).resolves.toMatchObject({ posted: 0, failed: 1 });
       }
       w.bills[0].status = "PAID";
       await w.post();
@@ -429,5 +429,96 @@ describe.each([
       seen.add(got);
     }
     expect([...seen].sort()).toEqual(outcomes);
+  });
+});
+
+describe("W-3478: the tax is owed, and one refused bill doesn't stop the others", () => {
+  /** A dated row with a printed tax of 8 on lines worth 100. */
+  const taxed = (row: Record<string, any>, id: string, number: string) =>
+    Object.assign(row, {
+      id,
+      invoiceNumber: number,
+      total: "108.00",
+      extractedPayload: {
+        tax: 8,
+        invoiceDate: "2026-12-20",
+        items: [{ confidence: "high", reviewed: true, qty: 1, unitCost: 100 }],
+      },
+    });
+  const refusal = () => new ConflictException("Product not found");
+
+  it("tax 8 on 100 owes 108", async () => {
+    const w = world("A-1");
+    taxed(w.row, "i1", "A-1");
+    await w.post();
+    expect(w.bills).toHaveLength(1);
+    expect(Number(w.bills[0].totalOwed)).toBe(108);
+    expect(Number(w.bills[0].taxAmount)).toBe(8);
+  });
+
+  it("a bill read without lines owes its printed total, not the tax twice", async () => {
+    const w = world("A-1");
+    taxed(w.row, "i1", "A-1").extractedPayload.items = [];
+    await w.post();
+    expect(Number(w.bills[0].totalOwed)).toBe(108);
+  });
+
+  it("a bill made before the tax was sent is taken as the row's own", async () => {
+    const w = world("A-1");
+    taxed(w.row, "i1", "A-1").extractedPayload.tax = null;
+    await w.loseTheAnswer();
+    w.row.extractedPayload.tax = 8;
+    await expect(w.post()).resolves.toMatchObject({ adopted: 1, failed: 0 });
+    expect(w.bills).toHaveLength(1);
+    expect(w.stock).toEqual(["bill1"]);
+    expect(w.row).toMatchObject({ status: "POSTED", vendorBillId: "bill1" });
+  });
+
+  const three = () => {
+    const w = world("A-1", true);
+    taxed(w.rows[0], "i1", "A-1");
+    taxed(w.rows[1], "i2", "A-2").extractedPayload.items[0].unitCost = 200;
+    w.rows.push(taxed({ ...w.rows[0] }, "i3", "A-3"));
+    w.rows[2].extractedPayload.items[0].unitCost = 300;
+    return w;
+  };
+
+  it.each(["create", "receive"] as const)(
+    "the middle bill's %s is refused: two posted, one kept with its reason, and it posts next time",
+    async (step) => {
+      const w = three();
+      const real = w[step].getMockImplementation() ?? VendorBillsService.prototype[step];
+      let calls = 0;
+      w[step].mockImplementation(async (...args: any[]) => {
+        if (++calls === 2) throw refusal();
+        return (real as any).apply(w.vendorBills, args);
+      });
+      await expect(w.post()).resolves.toMatchObject({ posted: 2, adopted: 0, failed: 1 });
+      expect(w.rows.map((r) => r.status)).toEqual(["POSTED", "CLEAN", "POSTED"]);
+      expect(w.rows[1].errorMessage).toBe("Product not found");
+      expect(!!w.rows[1].vendorBillId).toBe(step === "receive");
+
+      await expect(w.post()).resolves.toMatchObject({ failed: 0 });
+      expect(w.rows[1]).toMatchObject({ status: "POSTED", errorMessage: null });
+      expect(w.bills).toHaveLength(3);
+      expect(new Set(w.stock).size).toBe(3);
+    },
+  );
+
+  it("an unexpected fault is not shown to the user in the database's words", async () => {
+    const w = world("A-1");
+    w.receive.mockRejectedValueOnce(new Error('column "secret" does not exist'));
+    await expect(w.post()).resolves.toMatchObject({ posted: 0, failed: 1 });
+    expect(w.row.errorMessage).toBe("This bill couldn't be posted. Post it again.");
+  });
+
+  it("a row held as a duplicate is still handed back, not counted as failed", async () => {
+    const w = world("A-1");
+    const duplicate = { billId: "old", resumable: false, matchedBy: "fuzzy" };
+    w.create.mockRejectedValueOnce(
+      new ConflictException({ code: "DUPLICATE_VENDOR_BILL", duplicate }),
+    );
+    await expect(w.post()).resolves.toMatchObject({ duplicates: 1, failed: 0 });
+    expect(w.row.status).toBe("DUPLICATE");
   });
 });

@@ -52,7 +52,7 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   "customers/customers.service.ts": { pay: 0, invStatus: 1, tag: "adds-money" },
   "import/import.service.ts": {
     pay: 0, // W-1503 K3: the placeholder delete moved to the release door
-    invStatus: 4,
+    invStatus: 3, // W-1834: the two re-import branches are one
     tag: "exempt:the importer creates rows (a WRITTEN_OFF import is deliberate)",
   },
   "invoices/correction/mirror-door.ts": {

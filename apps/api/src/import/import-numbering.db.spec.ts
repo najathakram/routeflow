@@ -387,6 +387,32 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
   // plain key, untouched by B), and re-importing file B always finds file B's
   // own invoice (via the composite key recorded on its first import) — never a
   // third invoice, and never a swap between the two.
+  it("W-3479 the whole name wins over a longer one stored first; a name only a longer one contains is reported", async () => {
+    const tenant = await seedTenant("w3479");
+    await seedCustomer(tenant.id, "Acme Deli Downtown");
+    const whole = await seedCustomer(tenant.id, "Acme Deli");
+    const run = (name: string) =>
+      tenantCtx.run(tenant.id, () =>
+        importService.importInvoices(
+          Buffer.from(
+            "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+              `W1-${name},${name},2026-09-15,40,Open,40\n`,
+          ),
+          "user-1",
+          TEST_RECORDER,
+        ),
+      );
+
+    expect((await run("acme deli")).imported).toBe(1);
+    const unclear = await run("Deli Down");
+    expect(unclear).toMatchObject({ imported: 0, skipped: 1 });
+    expect(unclear.errors[0]).toContain('"Acme Deli Downtown"');
+
+    const invoices = await prisma.invoice.findMany({ where: { tenantId: tenant.id } });
+    expect(invoices.map((i) => i.customerId)).toEqual([whole.id]);
+    expect(await prisma.customer.count({ where: { tenantId: tenant.id } })).toBe(2);
+  }, 30_000);
+
   it("T3g REG-B268-F alternating files are idempotent: A, B, A, B produces exactly two invoices, stable updated counts, and no new numbers after the second run", async () => {
     const tenant = await seedTenant("t3g-alt");
     await seedCustomer(tenant.id, "B268 Alt Co One");

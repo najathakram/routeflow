@@ -89,16 +89,39 @@ describe("ImportService — CUSTOMERS soft cap", () => {
     service = mod.get(ImportService);
   });
 
-  it("importContacts gates once up front and writes nothing when the cap gate throws", async () => {
-    customers.assertCustomerCapNotExceeded.mockRejectedValue(new ForbiddenException("gated"));
+  // W-1085: over the limit only a NEW customer is refused; a row for a stored one still updates it.
+  it.each([true, false])(
+    "importContacts over the limit asks once, updates the stored customer and skips the new ones (preview: %s)",
+    async (dryRun) => {
+      customers.assertCustomerCapNotExceeded.mockRejectedValue(new ForbiddenException("gated"));
+      const stored = { id: "c1", businessName: "Acme Deli", addresses: [], contactPersons: [] };
+      prisma.customer.findMany.mockImplementation(async ({ where }: any) =>
+        where.businessName.equals === "Acme Deli" ? [stored] : [],
+      );
 
+      const res = await service.importContacts(
+        Buffer.from("Customer Name,Notes\nBirch Cafe,\nAcme Deli,call first\nCedar Bar,\n"),
+        "user-1",
+        { dryRun },
+      );
+
+      expect(res).toMatchObject({ created: 0, updated: 1, skipped: 2 });
+      expect(res.skippedRows).toEqual([
+        { row: 1, label: "Birch Cafe", reason: "gated" },
+        { row: 3, label: "Cedar Bar", reason: "gated" },
+      ]);
+      expect(customers.assertCustomerCapNotExceeded).toHaveBeenCalledTimes(1);
+      expect(prisma.customer.update).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+      expect(prisma.tenantTransaction).not.toHaveBeenCalled();
+      expect(customers.maybeStartCustomerGrace).not.toHaveBeenCalled();
+    },
+  );
+
+  it("importContacts still stops when the limit itself can't be read", async () => {
+    customers.assertCustomerCapNotExceeded.mockRejectedValue(new Error("db down"));
     await expect(
       service.importContacts(Buffer.from("Customer Name\nAcme Supply\n"), "user-1"),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-
-    expect(customers.assertCustomerCapNotExceeded).toHaveBeenCalledTimes(1);
-    expect(prisma.tenantTransaction).not.toHaveBeenCalled();
-    expect(customers.maybeStartCustomerGrace).not.toHaveBeenCalled();
+    ).rejects.toThrow("db down");
   });
 
   it("importContacts opens the grace window after creating rows", async () => {

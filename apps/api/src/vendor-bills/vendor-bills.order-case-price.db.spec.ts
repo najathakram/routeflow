@@ -600,7 +600,10 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
     it("a bill paid before its stock was in: posting the row again books the stock", async () => {
       const { tenantId } = await postUndated(false, async (batchId, w) => {
         const down = jest.spyOn(bills, "receive").mockRejectedValueOnce(new Error("db down"));
-        await expect(w.run(() => batches.postBatch(batchId, w.userId))).rejects.toThrow("db down");
+        await expect(w.run(() => batches.postBatch(batchId, w.userId))).resolves.toMatchObject({
+          posted: 0,
+          failed: 1,
+        });
         const own = await prisma.vendorBill.findFirstOrThrow({
           where: { tenantId: tenantIds.at(-1)! },
         });
@@ -837,11 +840,12 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       expect((await lotsOf(a.tenantId))[0].purchaseDate).toEqual(bill.billDate);
     }, 30_000);
 
-    it("November filed: the same 409 as master at this instant, and the bill stays a draft", async () => {
+    it("November filed: receive's refusal is on the row, and the bill stays a draft", async () => {
       const a = await filed(11);
-      await expect(post(a, await undatedBatch(a, [null]))).rejects.toMatchObject(
-        code("STOCK_DATE_IN_FILED_PERIOD"),
-      );
+      const batchId = await undatedBatch(a, [null]);
+      await expect(post(a, batchId)).resolves.toMatchObject({ posted: 0, failed: 1 });
+      const row = await prisma.importQueueItem.findFirstOrThrow({ where: { batchId } });
+      expect(row).toMatchObject({ status: "CLEAN", errorMessage: expect.stringMatching(/filed/i) });
       const bill = await prisma.vendorBill.findFirstOrThrow({ where: { tenantId: a.tenantId } });
       expect([bill.status, bill.billDate]).toEqual(["DRAFT", new Date("2026-11-30T22:00:00.000Z")]);
       expect(await lotsOf(a.tenantId)).toEqual([]);
@@ -851,7 +855,7 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       const a = await filed(10);
       const batchId = await undatedBatch(a, [null]);
       const fail = jest.spyOn(bills, "receive").mockRejectedValueOnce(new Error("db down"));
-      await expect(post(a, batchId)).rejects.toThrow("db down");
+      await expect(post(a, batchId)).resolves.toMatchObject({ posted: 0, failed: 1 });
       fail.mockRestore();
       const bill = await prisma.vendorBill.findFirstOrThrow({ where: { tenantId: a.tenantId } });
       tick();
@@ -880,7 +884,7 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       const a = await at(UTC_10, "2026-12-01T22:00:00.000Z");
       const batchId = await undatedBatch(a, [null]);
       const fail = jest.spyOn(bills, "receive").mockRejectedValueOnce(new Error("db down"));
-      await expect(post(a, batchId)).rejects.toThrow("db down");
+      await expect(post(a, batchId)).resolves.toMatchObject({ posted: 0, failed: 1 });
       fail.mockRestore();
       const first = await prisma.vendorBill.findFirstOrThrow({ where: { tenantId: a.tenantId } });
       await a.w.run(() => bills.delete(first.id, a.w.userId));

@@ -114,8 +114,8 @@ describe("B1659: every writer of the status SENT is behind the send choke point 
 
   it("F-6 no exceptions left: every SENT writer calls the judge (THROW or RECORD), and the scan still sees each one", () => {
     const importSrc = read("import/import.service.ts");
-    expect(importSrc.match(/data: \{ status, dueDate, paidAt \}/g) ?? []).toHaveLength(2); // positive control: both branches are in view
-    expect(importSrc.match(/importSyncOutOfStep\(tx, locked, status\)/g) ?? []).toHaveLength(2); // each judges before it writes
+    expect(importSrc.match(/data: \{ status, dueDate, paidAt \}/g) ?? []).toHaveLength(1); // positive control: the one re-import branch is in view
+    expect(importSrc.match(/importSyncOutOfStep\(tx, locked, status\)/g) ?? []).toHaveLength(1); // it judges before it writes
     expect(read("invoices/delivery-payment-writer.ts")).toMatch(
       /if \(wasDraft\) \{[\s\S]{0,400}recordIssuedOutOfStep\(tx, /,
     ); // path 4 records, once per DRAFT it finalizes

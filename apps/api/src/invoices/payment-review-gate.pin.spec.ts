@@ -89,7 +89,7 @@ const SITES: Site[] = [
     file: "import/import.service.ts",
     fn: "importInvoices",
     gate: "GATED_SKIP",
-    why: "the re-import by Invoice ID: its status sync can flip an order-linked prior to PAID/PARTIAL with a synthetic payment; the locked row asks hasOpenReviewBlock and the row is skipped with a stated reason (SA-1130).",
+    why: "the re-import by number or by Invoice ID (one branch since W-1834): its status sync can flip an order-linked prior to PAID/PARTIAL with a synthetic payment; the locked row asks hasOpenReviewBlock and the row is skipped with a stated reason (SA-1130).",
     caller: "ImportService (upload)",
   },
   {
@@ -223,14 +223,14 @@ describe("the InvoicePayment write census, review-gate axis (SA-1124 PR-1b)", ()
     }
   });
 
-  it("import.service.ts asks the non-throwing predicate in exactly 3 places (the 3 existing-invoice branches) and never the throwing guard (SA-1130)", () => {
+  it("import.service.ts asks the non-throwing predicate in exactly 2 places (the re-import and the payments file) and never the throwing guard (SA-1130)", () => {
     const text = stripComments(read("import/import.service.ts"));
-    expect((text.match(/hasOpenReviewBlock\(/g) ?? []).length).toBe(3);
+    expect((text.match(/hasOpenReviewBlock\(/g) ?? []).length).toBe(2);
     expect((text.match(/assertOrderReviewed\(/g) ?? []).length).toBe(0);
-    // one named reason, shared by the three skips
+    // one named reason, shared by the two skips
     expect(
       (text.match(/new ImportRowRefused\(IMPORT_REVIEW_REQUIRED_REASON\)/g) ?? []).length,
-    ).toBe(3);
+    ).toBe(2);
   });
 
   it("no createMany / upsert / nested payments create exists anywhere (it would bypass this census)", () => {

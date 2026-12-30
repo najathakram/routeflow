@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -506,9 +507,11 @@ export class BatchImportService {
    * already-POSTED ones).
    *
    * `posted` counts bills this run actually created; `adopted` counts items
-   * resolved onto a bill that already existed, and `duplicates` counts items
-   * handed back for a human decision. The three are reported separately so the
-   * client never claims to have posted a bill it did not write.
+   * resolved onto a bill that already existed, `duplicates` counts items
+   * handed back for a human decision, and `failed` counts items that stay CLEAN
+   * with the reason on them (W-3478: one refused bill never stops the others).
+   * They are reported separately so the client never claims to have posted a
+   * bill it did not write.
    */
   async postBatch(id: string, performedById?: string) {
     const tenantId = requireTenantContext(this.prisma);
@@ -521,6 +524,21 @@ export class BatchImportService {
     let adopted = 0;
     let duplicates = 0;
     let backToReview = 0;
+    let failed = 0;
+    /** The row stays Clean, so the next post tries it again; only while no other post has taken it. */
+    const keepWithReason = async (itemId: string, cause: unknown) => {
+      this.logger.warn(`postBatch: queue item ${itemId} not posted: ${String(cause)}`);
+      // A refusal's own words; any other fault can name tables, so it is only logged.
+      const errorMessage =
+        cause instanceof HttpException
+          ? cause.message
+          : "This bill couldn't be posted. Post it again.";
+      const { count } = await this.prisma.forTenant().importQueueItem.updateMany({
+        where: { id: itemId, status: "CLEAN" },
+        data: { errorMessage },
+      });
+      failed += count;
+    };
     const zone = await tenantTimeZone(this.prisma);
     for (const item of clean) {
       const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
@@ -556,6 +574,8 @@ export class BatchImportService {
       const notes = item.invoiceNumber
         ? formatSupplierInvoiceNote(item.invoiceNumber)
         : "Batch import";
+      // create() adds the tax to the lines, and to `totalOwed` when the scan read no lines.
+      const tax = Number(payload.tax) || 0;
       let billId: string;
       let existing: DuplicateVendorBill | null = null;
       // W-3087: one bill per row. The row remembers its bill; the key covers two posts at once.
@@ -574,7 +594,8 @@ export class BatchImportService {
                   requireSupplier: false,
                   supplierId: item.supplierMatchId ?? undefined,
                   supplierInvoiceNumber: item.invoiceNumber ?? undefined,
-                  totalOwed: item.total != null ? Number(item.total) : undefined,
+                  totalOwed: item.total != null ? roundMoney(Number(item.total) - tax) : undefined,
+                  taxAmount: payload.tax ?? undefined,
                   billDate,
                   items: billItems,
                   notes,
@@ -598,7 +619,10 @@ export class BatchImportService {
         // instead of creating a second bill (and a second restock); one
         // duplicate must never abort the rest of the batch either.
         existing = duplicateVendorBillConflict(err);
-        if (!existing) throw err;
+        if (!existing) {
+          await keepWithReason(item.id, err);
+          continue;
+        }
         // Adopt ONLY on an identity-grade match. A weaker match is a guess, and
         // acting on a guess either posts this item's reviewed lines onto a
         // stranger's bill or drops them silently — so hand it back instead.
@@ -645,14 +669,15 @@ export class BatchImportService {
           });
         } catch (err) {
           if (isBillGone(err)) {
-            // The row stays Clean, so the next post makes a new bill.
-            await this.prisma.forTenant().importQueueItem.update({
-              where: { id: item.id },
-              data: { errorMessage: BILL_GONE_MESSAGE },
-            });
+            // The next post makes a new bill.
+            await keepWithReason(item.id, new ConflictException(BILL_GONE_MESSAGE));
             continue;
           }
-          if (!isAlreadyReceived(err)) throw err;
+          if (!isAlreadyReceived(err)) {
+            // The row remembers its bill, so the next post goes on with that one.
+            await keepWithReason(item.id, err);
+            continue;
+          }
         }
       }
 
@@ -670,7 +695,7 @@ export class BatchImportService {
     }
 
     const batch = await this.recomputeBatch(id);
-    return { posted, adopted, duplicates, backToReview, batchStatus: batch.status };
+    return { posted, adopted, duplicates, backToReview, failed, batchStatus: batch.status };
   }
 
   // ── internals ──────────────────────────────────────────────────────────────

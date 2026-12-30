@@ -103,6 +103,8 @@ describe("ImportService.importInvoices: the walk-in customer is never matched", 
         : JSON.stringify(args?.where ?? {}).includes("isWalkIn")
           ? null
           : { id: "walk-1", businessName: "Counter Sales", isWalkIn: true }) as any);
+    prisma.customer.findMany.mockImplementation((async (args: any) =>
+      JSON.stringify(args?.where ?? {}).includes("isWalkIn") ? [] : [WALK_IN]) as any);
   });
 
   it("a row naming the walk-in is skipped with a row error and writes no invoice", async () => {

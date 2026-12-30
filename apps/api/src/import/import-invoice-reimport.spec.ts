@@ -117,7 +117,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       writes.push({ op: "invoiceCreate", tx: currentTx, invoiceId: "inv-new" });
       return { id: "inv-new" };
     });
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Corp" }]);
   });
 
   const numberless = (status = "Paid", balance = "0") =>
@@ -130,6 +130,8 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
     id: "inv-prior",
     invoiceNumber: "INV-8801",
     customerId: "cust-1",
+    customer: { id: "cust-1", businessName: "Acme Corp" },
+    issueDate: new Date("2026-09-15"),
     total: 100,
     status,
     dueDate: null,

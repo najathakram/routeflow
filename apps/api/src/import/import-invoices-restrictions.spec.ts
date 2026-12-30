@@ -51,7 +51,7 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
 
   beforeEach(async () => {
     prisma = createMockPrisma();
-    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1" });
+    prisma.customer.findMany.mockResolvedValue([{ id: "cust-1", businessName: "Acme Co" }]);
     prisma.invoice.findFirst.mockResolvedValue(null); // no existing invoice with this number
     prisma.product.findFirst.mockResolvedValue({ id: "p-tob" }); // SKU match
     prisma.invoice.create.mockImplementation((args: any) =>

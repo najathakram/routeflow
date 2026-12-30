@@ -1,6 +1,7 @@
 import { InvoiceStatus } from "@prisma/client";
 import { isOverdue } from "../common/calendar-date";
-import { sumConfirmed } from "../invoices/payment-predicates";
+import { confirmedBalance } from "../invoices/invoice-balance-classify";
+import { CONFIRMED_STATUS, sumConfirmed } from "../invoices/payment-predicates";
 
 /**
  * The Zoho payments import's status rule for ONE invoice from its payments — shared by the per-row
@@ -35,6 +36,35 @@ export function importPaymentStatus(
   else next = inv.status;
   if (next === inv.status) return null;
   return { status: next, paidAt: next === InvoiceStatus.PAID ? now : null };
+}
+
+/**
+ * W-1834: what a re-imported invoice row means for the money already on the invoice. `payments` = its rows that are not
+ * VOID, read under the row lock; credit memos and customer credit are rows too, so no row = nothing has settled it. The
+ * file's payment is written only then, and only for the total the file states. An invoice is never left Paid by the file
+ * while `confirmedBalance` still finds money owed: `refusal` says so, and the caller writes nothing.
+ */
+export function importSettlement(
+  invoiceTotal: unknown,
+  payments: Array<{ amount: unknown; status: string }>,
+  file: { status: InvoiceStatus; paid: number; total: number },
+): { writePayment: boolean; refusal: string | null } {
+  const owed = confirmedBalance(invoiceTotal, payments as any);
+  const isPaid = file.status === InvoiceStatus.PAID;
+  const writePayment =
+    (isPaid || file.status === InvoiceStatus.PARTIAL) &&
+    file.paid > 0.01 &&
+    owed > 0 &&
+    payments.length === 0;
+  const disagrees = writePayment ? Math.abs(owed - file.total) > 0.01 : isPaid && owed > 0.01;
+  if (!disagrees) return { writePayment, refusal: null };
+  const next = payments.some((p) => p.status !== CONFIRMED_STATUS)
+    ? "A payment on it still waits to be confirmed"
+    : "Record the payment on the invoice";
+  return {
+    writePayment: false,
+    refusal: `${owed.toFixed(2)} is owed on it here, but the file says ${file.paid.toFixed(2)} of ${file.total.toFixed(2)} was paid. Nothing was changed. ${next}`,
+  };
 }
 
 /** A row the import refuses on purpose (reported by reason, not the generic "import failed"). */
