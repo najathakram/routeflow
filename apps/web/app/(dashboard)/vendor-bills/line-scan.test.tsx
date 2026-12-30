@@ -1344,6 +1344,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, costs hidden
       }
       expect(document.activeElement).toBe(cost);
       act(() => cost.blur());
+      await wait(0); // the cursor lands first
       expect(cost).not.toBeInTheDocument(); // out of the field it hides as before
       press(pages[name].save);
       await wait(0);
@@ -1366,6 +1367,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, a hidden cos
     await wait(400);
     await reply();
     act(() => cost.blur());
+    await wait(0); // the cursor lands first
     expect(cost).not.toBeInTheDocument();
     press("Put it back");
     await wait(0);
