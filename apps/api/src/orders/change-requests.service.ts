@@ -18,6 +18,7 @@ import { assertBuyerLinesWithinCap } from "./buyer-line-cap";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import { OrdersService } from "./orders.service";
+import { changeRequestLine } from "./order-status-lines";
 import { NotificationsService } from "../notifications/notifications.service";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { MessagingService } from "../messaging/messaging.service";
@@ -699,7 +700,7 @@ export class ChangeRequestsService {
       {
         items: [{ productId, qty, ...(boxes != null ? { boxes, pieces } : {}) }],
         status: "DRAFT",
-        notes: `From change request on order #${order.orderNumber ?? order.id} (not on truck)`,
+        notes: changeRequestLine(order.orderNumber ?? order.id),
       } as any,
       pseudo,
       // B142/REG-B142-G: this draft moves an existing (possibly since
