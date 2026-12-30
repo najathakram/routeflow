@@ -1,5 +1,5 @@
-import { InvoiceStatus } from "@prisma/client";
 import { computeLineSubtotal } from "@routeflow/pricing";
+import { hasLineDiscount } from "../invoices/correction/sale-invoice-links";
 import { bookedOutByProduct } from "../returns/returns-pieces.util";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { QTY_EPSILON } from "./merge-idempotency";
@@ -15,9 +15,7 @@ export async function sameSizeLineIds(
   orderId: string,
   held: ReadonlyArray<any>,
 ): Promise<ReadonlySet<string>> {
-  const invoice = { orderId, status: { not: InvoiceStatus.VOID } };
-  const discounted = { where: { invoice, discount: { gt: 0 } }, select: { id: true }, take: 1 };
-  if ((await db.invoiceItem.findMany(discounted)).length > 0) return new Set();
+  if (await hasLineDiscount(db, orderId)) return new Set();
   const live = held.filter((l) => l.status !== "CANCELLED");
   const [out, packs] = await Promise.all([
     bookedOutByProduct(db, orderId),

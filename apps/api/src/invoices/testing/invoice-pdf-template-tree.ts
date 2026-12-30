@@ -21,33 +21,36 @@ type TemplateModule = { InvoicePdfTemplate: (p: { invoice: Record<string, unknow
 
 let cached: TemplateModule | null = null;
 
+/** Any real PDF `.tsx` file compiled to CommonJS, with its `.tsx` neighbours (W-3658: not the invoice template only). */
+export function compilePdfTsx(file: string): Record<string, unknown> {
+  const compile = compilePdfTsx;
+  const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
+    compilerOptions: {
+      jsx: ts.JsxEmit.React,
+      module: ts.ModuleKind.CommonJS,
+      esModuleInterop: true,
+      target: ts.ScriptTarget.ES2021,
+    },
+  });
+  const dir = path.dirname(file);
+  const load = (id: string) => {
+    const target = id.startsWith(".") ? path.resolve(dir, id) : id;
+    // W-1486: Jest does not resolve a .tsx neighbour (the shared PdfHowToPay block), so it is compiled the same way.
+    if (id.startsWith(".") && fs.existsSync(`${target}.tsx`)) return compile(`${target}.tsx`);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require(target);
+  };
+  const mod = { exports: {} as Record<string, unknown> };
+  // Test-only: runs the template file just compiled above (as the two specs' copies do); never in dist.
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  new Function("require", "module", "exports", outputText)(load, mod, mod.exports);
+  return mod.exports;
+}
+
 /** The real `invoice-pdf-template.tsx`, compiled to CommonJS once per test file. */
 export function loadInvoicePdfTemplate(): TemplateModule {
   if (cached) return cached;
-  const compile = (file: string): Record<string, unknown> => {
-    const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
-      compilerOptions: {
-        jsx: ts.JsxEmit.React,
-        module: ts.ModuleKind.CommonJS,
-        esModuleInterop: true,
-        target: ts.ScriptTarget.ES2021,
-      },
-    });
-    const dir = path.dirname(file);
-    const load = (id: string) => {
-      const target = id.startsWith(".") ? path.resolve(dir, id) : id;
-      // W-1486: Jest does not resolve a .tsx neighbour (the shared PdfHowToPay block), so it is compiled the same way.
-      if (id.startsWith(".") && fs.existsSync(`${target}.tsx`)) return compile(`${target}.tsx`);
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      return require(target);
-    };
-    const mod = { exports: {} as Record<string, unknown> };
-    // Test-only: runs the template file just compiled above (as the two specs' copies do); never in dist.
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
-    new Function("require", "module", "exports", outputText)(load, mod, mod.exports);
-    return mod.exports;
-  };
-  const mod = { exports: compile(path.join(INVOICES_DIR, "invoice-pdf-template.tsx")) };
+  const mod = { exports: compilePdfTsx(path.join(INVOICES_DIR, "invoice-pdf-template.tsx")) };
   cached = mod.exports as unknown as TemplateModule;
   return cached;
 }

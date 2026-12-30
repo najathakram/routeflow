@@ -23,6 +23,7 @@ export function pickedUnitFields(
   count = 1,
 ): Partial<LineItemState> {
   return {
+    trackedCategoryId: product?.trackedCategoryId,
     unitLabel: undefined,
     unit: product?.unit ?? undefined,
     listPrice: product ? Number(product.pricePerUnit) : undefined,
