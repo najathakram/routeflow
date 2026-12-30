@@ -13,6 +13,7 @@ import { CreateOrderModal } from "./CreateOrderModal";
 window.HTMLElement.prototype.scrollIntoView = jest.fn();
 
 const createOrderMutate = jest.fn();
+const activeOrderRead = jest.fn();
 let activeOrder: Record<string, unknown> | undefined;
 const cust = { id: "c1", businessName: "Acme Foods", pricingTier: 3 };
 
@@ -33,7 +34,10 @@ jest.mock("@/lib/api/orders", () => ({
     error: null,
     reset: jest.fn(),
   }),
-  useActiveOrderForCustomer: () => ({ data: activeOrder }),
+  useActiveOrderForCustomer: (...args: unknown[]) => {
+    activeOrderRead(...args);
+    return { data: activeOrder };
+  },
   useCustomerPriceHistory: () => ({ data: undefined }),
 }));
 jest.mock("@/lib/api/drafts", () => ({
@@ -184,11 +188,15 @@ describe("F33: the price sheet gives focus back to the price that opened it", ()
 });
 
 describe("F34: the Open order exists prompt says when the open order was created", () => {
-  const openPrompt = async (order: Record<string, unknown>) => {
+  const openPrompt = async (order: Record<string, unknown>, day?: string) => {
     activeOrder = order;
     renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
     await pickCustomer();
     await scanLine("111", "Widget");
+    if (day)
+      fireEvent.change(screen.getByLabelText(/Requested Delivery Date/), {
+        target: { value: day },
+      });
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /save as draft/i })).toBeEnabled(),
     );
@@ -209,6 +217,33 @@ describe("F34: the Open order exists prompt says when the open order was created
     const prompt = await openPrompt(base);
     expect(within(prompt).queryByTestId("merge-open-order-date")).not.toBeInTheDocument();
     expect(within(prompt).queryByText(/Invalid Date/)).not.toBeInTheDocument();
+  });
+
+  const FRIDAY = "2027-01-01T00:00:00.000Z";
+  it.each([
+    [
+      "Monday typed",
+      FRIDAY,
+      "2027-01-04",
+      "If you merge, the delivery day becomes Jan 4, 2027 (was Jan 1, 2027).",
+    ],
+    [
+      "Monday typed, none before",
+      null,
+      "2027-01-04",
+      "If you merge, the delivery day becomes Jan 4, 2027.",
+    ],
+    ["the same day typed", FRIDAY, "2027-01-01", "Delivery day: Jan 1, 2027."],
+    ["no day typed", FRIDAY, undefined, "Delivery day: Jan 1, 2027."],
+  ])("W-3578, %s: the question says the day first", async (_name, was, typed, line) => {
+    const prompt = await openPrompt({ ...base, requestedDeliveryDate: was }, typed);
+    expect(within(prompt).getByText(/delivery day/i)).toHaveTextContent(line);
+    expect(activeOrderRead).toHaveBeenLastCalledWith("c1", "ROUTE", typed);
+  });
+
+  it("W-3578: no day on either order, no line about one", async () => {
+    const prompt = await openPrompt({ ...base, requestedDeliveryDate: null });
+    expect(within(prompt).queryByText(/delivery day/i)).not.toBeInTheDocument();
   });
 
   it("the default is unchanged: Merge is still the focused button (N02)", async () => {

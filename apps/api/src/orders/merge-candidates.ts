@@ -11,12 +11,22 @@
  *
  * No new lock: the callers' `withAdvisoryLock("order-merge")` stays the only one.
  */
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, HttpException } from "@nestjs/common";
 import { FulfillPath, ItemStatus, OrderStatus } from "@prisma/client";
-import { calendarDateFromIso } from "../common/calendar-date";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import {
+  calendarDateFromIso,
+  calendarStampFromInput,
+  tenantTodayDay,
+} from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
+import type { OrdersService } from "./orders.service";
 import { resolveFulfilPath, type FulfilCaller, type FulfilPathDeps } from "./fulfil-path-resolver";
 import { EDIT_BLOCKING_INVOICE_WHERE } from "../invoices/order-edit-revert-set";
+import { mergeBlockedByDiscount } from "./merge-discount-guard";
+import { OFFLINE_GATE_FINDING_CODES } from "./offline/offline-create";
+import { LINE_CANCELLED_BY_SELLER } from "./order-edit-cancelled";
 
 /** An order's path; a row with none (never the case in production: the column is NOT NULL) is ROUTE. */
 export function effectiveFulfilPath(o: { fulfillPath?: FulfillPath | null }): FulfillPath {
@@ -32,15 +42,26 @@ export function unshipped<T extends { shippedAt?: Date | null }>(orders: T[]): T
   return orders.filter((o) => !o.shippedAt);
 }
 
-/** The later day an order waits for; "" when it can go out now: no day, `today`, or a day gone by. */
-function laterDay(o: { requestedDeliveryDate?: Date | null }, today: string): string {
-  const day = calendarDateFromIso(o.requestedDeliveryDate);
-  return day > today ? day : "";
+type Dated = { requestedDeliveryDate?: Date | null; routeRun?: { scheduledDate: Date } | null };
+
+/**
+ * The day an order goes out (W-3578, owner Q57): its route's day, else the day it is wanted; "" for `today` and for no
+ * day, which go out together. RouteFlow makes two orders one only when this is the same, at every door.
+ */
+function dayOf(o: Dated, today: string): string {
+  const day = calendarDateFromIso(o.routeRun?.scheduledDate ?? o.requestedDeliveryDate);
+  return day === today ? "" : day;
+}
+
+/** The wanted day after a join: the staying order's (the first) own, else the earliest it takes in. Never lost. */
+export function joinedDay(orders: Dated[]): Date | null {
+  const [own, ...taken] = orders.map((o) => o.requestedDeliveryDate);
+  return own ?? taken.filter((d) => !!d).sort((a, b) => +a! - +b!)[0] ?? null;
 }
 
 /**
  * The orders that fold together in one pass.
- * With `today` (the automatic join, W-3576): each later delivery day is a group of its own, like a path.
+ * With `today` (the automatic join, W-3576): each delivery day is a group of its own, like a path.
  *  - With `focusId` (a post-create sweep): exactly the focus order's path group, so the sweep's winner is
  *    always the order the caller just created (or what it folded into), never another path's pair; a
  *    focus that is not a candidate folds nothing.
@@ -56,7 +77,7 @@ export function sameFulfilPathAsWinner<
     requestedDeliveryDate?: Date | null;
   },
 >(orders: T[], focusId?: string, today?: string): T[] {
-  const groupOf = (o: T) => effectiveFulfilPath(o) + (today ? laterDay(o, today) : "");
+  const groupOf = (o: T) => effectiveFulfilPath(o) + (today ? dayOf(o, today) : "");
   const groups = new Map<string, T[]>();
   for (const o of orders) groups.set(groupOf(o), [...(groups.get(groupOf(o)) ?? []), o]);
   if (focusId) {
@@ -106,6 +127,12 @@ export interface MergeSearchOpts {
   /** A merge-target search: exclude orders a merge must not touch (unit-aware lines). */
   forMerge?: boolean;
   mergeAs?: MergeAs;
+  /** The incoming order's day: only an order for that day is a target. None: the newest one, whatever its day. */
+  day?: string;
+  /** With `day`, where a person is asked first: else the newest of another day, never one already on a route. */
+  orOtherDay?: boolean;
+  /** Drafts only. */
+  drafts?: true;
 }
 
 /**
@@ -114,7 +141,7 @@ export interface MergeSearchOpts {
  * incoming order's path (see the module doc).
  */
 export async function findActiveOrderImpl(
-  prisma: Pick<PrismaService, "forTenant">,
+  prisma: PrismaService,
   customerId: string,
   opts: MergeSearchOpts = {},
   /** units_v1: the caller's guard fragment (a unit-aware order is never a merge target). */
@@ -139,19 +166,42 @@ export async function findActiveOrderImpl(
   // Orders flagged skipAutoMerge are intentionally kept separate by an operator —
   // do NOT propose them as a merge target. The next operator-initiated create for
   // the same customer should still see no "active" order to merge into.
+  const where = {
+    customerId,
+    status: opts.drafts ? OrderStatus.DRAFT : { in: [OrderStatus.DRAFT, OrderStatus.PENDING] },
+    skipAutoMerge: false,
+    // units_v1: a unit-aware order is never a MERGE target; display reads keep it visible.
+    ...mergeGuard,
+    shippedAt: null, // an already-shipped order is never a merge target (see `unshipped`)
+    // SA-1144 Decision 6: a paid, part-paid or written-off order (or one holding a live payment) is never a merge target:
+    // the edit refuses it, so the new order is created on its own, never refused at placement.
+    ...(opts.forMerge ? { invoices: { none: EDIT_BLOCKING_INVOICE_WHERE } } : {}),
+    ...mergeCandidateWhere(fulfillPath),
+  };
+  const orderBy = { createdAt: "desc" as const };
+  const wanted = opts.day ? calendarStampFromInput(opts.day) : null;
+  let id: string | undefined;
+  if (wanted) {
+    const today = tenantTodayDay(await tenantTimeZone(prisma, { tenantId: fulfilDeps.tenantId }));
+    const waiting = await prisma.forTenant().order.findMany({
+      where,
+      select: {
+        id: true,
+        requestedDeliveryDate: true,
+        routeRun: { select: { scheduledDate: true } },
+      },
+      orderBy,
+    });
+    const day = dayOf({ requestedDeliveryDate: wanted }, today);
+    id = (
+      waiting.find((o) => dayOf(o, today) === day) ??
+      (opts.orOtherDay ? waiting.find((o) => !o.routeRun) : undefined)
+    )?.id;
+    // a day gone by can't become its own order: without a match the newest one is the target, as without a day
+    if (!id && calendarDateFromIso(wanted) >= today) return null;
+  }
   return prisma.forTenant().order.findFirst({
-    where: {
-      customerId,
-      status: { in: [OrderStatus.DRAFT, OrderStatus.PENDING] },
-      skipAutoMerge: false,
-      // units_v1: a unit-aware order is never a MERGE target; display reads keep it visible.
-      ...mergeGuard,
-      shippedAt: null, // an already-shipped order is never a merge target (see `unshipped`)
-      // SA-1144 Decision 6: a paid, part-paid or written-off order (or one holding a live payment) is never a merge target:
-      // the edit refuses it, so the new order is created on its own, never refused at placement.
-      ...(opts.forMerge ? { invoices: { none: EDIT_BLOCKING_INVOICE_WHERE } } : {}),
-      ...mergeCandidateWhere(fulfillPath),
-    },
+    where: { ...where, ...(id ? { id } : {}) },
     include: {
       lineItems: {
         where: { status: { not: ItemStatus.CANCELLED } },
@@ -159,8 +209,66 @@ export async function findActiveOrderImpl(
       },
       customer: { select: { id: true, businessName: true } },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy,
   });
+}
+
+/** The code of a coded refusal, else "". */
+export function refusalCode(error: unknown): string {
+  const body = error instanceof HttpException ? error.getResponse() : null;
+  return (body as { code?: string } | null)?.code ?? "";
+}
+
+/** What a draft isn't asked, as a buyer is refused it (a hidden item is: it stays refused). */
+const DRAFT_TAKES: readonly string[] = [
+  ...OFFLINE_GATE_FINDING_CODES,
+  API_ERROR_CODES.CREDIT_LIMIT_REFUSED,
+  API_ERROR_CODES.INSUFFICIENT_STOCK,
+];
+
+/** Refusals of the order a cart joins; if that isn't the newest, the cart is its own. Never a "try again" code: saved twice. */
+export const OWN_ORDER_INSTEAD: readonly string[] = [
+  ...DRAFT_TAKES,
+  LINE_CANCELLED_BY_SELLER,
+  API_ERROR_CODES.FILED_PERIOD_LOCKED,
+  API_ERROR_CODES.BUYER_LINE_QTY_OVER_MAX,
+  API_ERROR_CODES.FAMILY_NOT_SELLABLE,
+];
+
+/** W-3578: `save` is refused, but the same key's other press made its order meanwhile: that order is the answer (a replay). */
+export const saveOrTwin = <T>(
+  orders: Pick<OrdersService, "findReplayCandidateByKey">,
+  key: string | undefined,
+  customerId: string,
+  save: (asDraft: boolean) => Promise<T>,
+  asDraft: boolean,
+): Promise<T> =>
+  save(asDraft).catch(async (e: unknown) => {
+    if (!key || !(e instanceof HttpException) || e.getStatus() >= 500) throw e;
+    const twin = await orders.findReplayCandidateByKey(key, customerId);
+    if (!twin || twin.customerId !== customerId) throw e; // a key can be another customer's
+    return save(twin.status === "DRAFT");
+  });
+
+/**
+ * W-3578: a buyer's cart was refused, but before days were kept apart it was taken in: by a waiting draft, unjudged, or by
+ * `beside`, the order it would have joined, under staff's license exception for that order alone.
+ */
+export async function savedAsDraftBefore(
+  orders: { findActiveOrder(id: string, opts: MergeSearchOpts): Promise<object | null> },
+  customerId: string,
+  search: MergeSearchOpts,
+  error: unknown,
+  prisma: Pick<PrismaService, "forTenant">,
+  beside?: { id: string },
+): Promise<boolean> {
+  const code = refusalCode(error);
+  if (!DRAFT_TAKES.includes(code)) return false;
+  const draft = await orders.findActiveOrder(customerId, { ...search, drafts: true });
+  if (draft && !mergeBlockedByDiscount([draft])) return true;
+  if (!beside || code !== API_ERROR_CODES.REGULATED_AUTH_REQUIRED) return false;
+  const where = { customerId, scope: `ORDER:${beside.id}` };
+  return !!(await prisma.forTenant().authorizationOverride.findFirst({ where }));
 }
 
 /**
@@ -172,8 +280,11 @@ export async function assertNoBackdatedMerge(
   orders: { findActiveOrder(customerId: string, opts: MergeSearchOpts): Promise<unknown> },
   customerId: string,
   mergeAs: MergeAs,
+  day?: string,
 ): Promise<void> {
-  if (await orders.findActiveOrder(customerId, { forMerge: true, mergeAs })) {
+  // the search staff's window asks: refused only where that question was there to answer (W-3578)
+  const search = { forMerge: true, mergeAs, day, orOtherDay: true };
+  if (await orders.findActiveOrder(customerId, search)) {
     throw new BadRequestException(
       "This customer has an open order. Enter a backdated order as a separate order.",
     );

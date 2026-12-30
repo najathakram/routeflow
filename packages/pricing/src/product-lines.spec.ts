@@ -132,6 +132,54 @@ describe("summarizeByProduct", () => {
   });
 });
 
+describe("summarizeByProduct with singles: a list of invoices (W-3656)", () => {
+  const POD = "Acme Pod 30K 5-CT";
+  const picked = [line(POD, pod("Mint", "Grape"))];
+  const sale = (name: string | null | undefined, qty: number, more: object = {}) => ({
+    qty,
+    unit: "each",
+    unitsPerBox: 1,
+    product: name == null ? (name as null | undefined) : product(name),
+    ...more,
+  });
+  const rows = (lines: Array<ReturnType<typeof sale>>, singles = true) =>
+    summarizeByProduct(lines, (l) => l.product, picked, { singles }).map(
+      (r) => `${r.name}: ${r.headline}`,
+    );
+  const invoice = [
+    sale(`${POD} - Mint`, 20),
+    sale(`${POD} - Grape`, 5),
+    sale("Acme Bolt", 3),
+    sale(null, 1),
+  ];
+
+  it("a product on one line has its own row; lines without a product stay last", () => {
+    expect(rows(invoice)).toEqual([`${POD}: 25 pcs`, "Acme Bolt: 3 pcs", "Other lines: 1 line"]);
+  });
+
+  it("one line answers one row, under its full name; none without the option", () => {
+    expect(rows([sale(`${POD} - Mint`, 20)])).toEqual([`${POD} - Mint: 20 pcs`]);
+    expect(rows([sale(`${POD} - Mint`, 20)], false)).toEqual([]);
+    const flavor = { id: "m", name: "Mint", parentProductId: "f", parent: { name: "Acme Shot" } };
+    const read = { ...flavor, fullName: "Acme Shot - Mint" };
+    const one = summarizeByProduct([sale(null, 2)], () => read, [], { singles: true });
+    expect(one.map((r) => r.name)).toEqual(["Acme Shot - Mint"]);
+  });
+
+  it("only charges, no line, and a product nobody could read", () => {
+    expect(rows([sale(null, 1), sale(null, 1)])).toEqual(["Other lines: 2 lines"]);
+    expect(rows([])).toEqual([]);
+    expect(rows([...invoice, sale(undefined, 1)])).toEqual([]);
+  });
+
+  it("an unclear line shows its lines, as on the invoice page", () => {
+    const packed = { unitsPerBox: 10 };
+    expect(rows([sale("Acme Bolt", 3, packed), sale("Acme Bolt", 2, packed)])).toEqual([
+      "Acme Bolt: 2 lines",
+    ]);
+  });
+});
+
 describe("findProductLines", () => {
   it("offers a line with every flavor in view, with or without a dash", () => {
     const names = [

@@ -1529,6 +1529,8 @@ describe("CreateOrderModal", () => {
       target: { value: "Shi" },
     });
     fireEvent.click(await screen.findByText("Shipco Ltd"));
-    await waitFor(() => expect(mockActiveOrderHook).toHaveBeenLastCalledWith("c-ship", "SHIP"));
+    await waitFor(() =>
+      expect(mockActiveOrderHook).toHaveBeenLastCalledWith("c-ship", "SHIP", undefined),
+    );
   });
 });

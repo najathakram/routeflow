@@ -12,6 +12,7 @@ import { useCustomerPrices, useCustomer } from "@/lib/api/customers";
 import { useSellableCustomers } from "@/lib/api/sellable-customers";
 import { customerPricingGate } from "@/lib/customer-pricing-gate";
 import { formatDate, formatMoney } from "@/lib/format";
+import { fmtCalendarDate } from "@/lib/formatting";
 import { newClientId } from "@/lib/new-client-id";
 import { orderBuilderTotals } from "@/lib/order-builder-totals";
 import { PENDING, TotalsSummary } from "@/components/money/TotalsSummary";
@@ -793,12 +794,21 @@ export function CreateOrderModal({
   // ROUTE) — and a FAILED answer keeps it blocked behind an inline Retry, never a silent ROUTE default.
   // POS mode sends the explicit PICKUP path, which does not depend on the delivery settings: never blocked by them.
   const fulfilmentPending = !staffFulfilment.known && !posMode;
+  const [requestedDeliveryDate, setRequestedDeliveryDate] = React.useState("");
   // Pre-check: as soon as a customer is selected, look up their active order so we can surface the prompt
   // the moment "Create Order" is clicked. It looks for the SAME merge target create would: same fulfil path.
+  const typedDay = posMode ? "" : requestedDeliveryDate;
   const { data: activeOrderForCustomer } = useActiveOrderForCustomer(
     selectedCustomer?.id,
     isPickup ? "PICKUP" : fulfillPath,
+    typedDay || undefined,
   );
+  const waitingDay = mergePrompt?.requestedDeliveryDate?.slice(0, 10) ?? "";
+  const wasDay = waitingDay && ` (was ${fmtCalendarDate(waitingDay)})`;
+  const mergeDayLine =
+    typedDay && typedDay !== waitingDay
+      ? `If you merge, the delivery day becomes ${fmtCalendarDate(typedDay)}${wasDay}.`
+      : waitingDay && `Delivery day: ${fmtCalendarDate(waitingDay)}.`;
 
   // Reset the builder each time it opens (a fresh session). For a resume, the
   // hydration effect below re-fills the state from the draft payload right after.
@@ -1571,7 +1581,6 @@ export function CreateOrderModal({
 
   // ── Submit ────────────────────────────────────────────────────────────────
 
-  const [requestedDeliveryDate, setRequestedDeliveryDate] = React.useState("");
   // Business date of the order (blank = today).
   const [orderDateSet, setOrderDate] = React.useState("");
   // W-1188 PR-3: the order date is one chip (CounterDateChip, OFFICE policy, past-only), capped on the tenant's calendar.
@@ -2137,22 +2146,26 @@ export function CreateOrderModal({
                 mergeChoice === "merge" ? { fromStatus: mergePrompt?.status } : undefined,
               );
             } else {
+              // W-3578: another order than the one asked about: that one refused, so the goods are their own order.
+              const apart =
+                mergeChoice === "merge" && !!mergePrompt && created?.id !== mergePrompt.id;
+              const joined = mergeChoice === "merge" && !apart;
+              const savedDraft = asDraft || (apart && created?.status === "DRAFT");
               // W-2082: a plain create also opens the new order; the toast keeps its View order action.
-              const opensNew =
-                !asDraft && mergeChoice !== "merge" && !!created?.id && !created.creditsPending;
+              const opensNew = !savedDraft && !joined && !!created?.id && !created.creditsPending;
               showOrderCreatedToast(toastApi, {
-                mergeChoice,
-                asDraft,
+                mergeChoice: apart ? "separate" : mergeChoice,
+                asDraft: savedDraft,
+                dayLeftOut: apart && !!typedDay && !created?.requestedDeliveryDate,
                 created,
                 onViewOrder,
                 // N01: what the merge added, in the lines' own words (the total comes from the response).
-                addedLines:
-                  mergeChoice === "merge"
-                    ? itemsForToast.map((li) => ({
-                        name: li.productName,
-                        qty: addedLineQty(li),
-                      }))
-                    : undefined,
+                addedLines: joined
+                  ? itemsForToast.map((li) => ({
+                      name: li.productName,
+                      qty: addedLineQty(li),
+                    }))
+                  : undefined,
               });
               if (opensNew) onViewOrder?.(created.id);
             }
@@ -3445,6 +3458,8 @@ export function CreateOrderModal({
                 </div>
               ) : null}
             </div>
+            {/* W-3578 (owner Q57): on a merge the typed day counts, and the question says so first. */}
+            {mergeDayLine && !orderDate && <p className="text-sm text-navy">{mergeDayLine}</p>}
             <div role="status" data-testid="merge-return-status">
               {mergeReturnLine && (
                 <p data-testid="merge-return-change" className="text-sm text-navy">
