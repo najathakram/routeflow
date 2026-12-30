@@ -28,6 +28,7 @@ import type {
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import type {
+  BackToDeliveredView,
   FulfillPath,
   OrderEditRevertsSentField,
   OverrideStampView,
@@ -97,6 +98,8 @@ export interface Order {
   handedOverBy?: string | null;
   /** Row 342: the moment the hand-over moved the order to DELIVERED (the stamp line's time). */
   deliveredAt?: string | null;
+  /** W-3761, staff reads only: the way back of a reopened order (server-judged); null = it was never delivered. */
+  backToDelivered?: BackToDeliveredView | null;
   /** Row 342, staff reads only: the cashier relation (the API selects the username). */
   soldBy?: HandOverSoldBy | null;
   urgent: boolean;
@@ -588,7 +591,13 @@ export function useUpdateOrderStatus(options?: LocalErrorToastOption) {
   return useMutation<
     Order,
     Error,
-    { id: string; status: string; reason?: string } & RestrictionAck
+    {
+      id: string;
+      status: string;
+      reason?: string;
+      backToDelivered?: boolean; // W-3761
+      deliveredOn?: string;
+    } & RestrictionAck
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: ({ id, status, reason, ...ack }) =>
