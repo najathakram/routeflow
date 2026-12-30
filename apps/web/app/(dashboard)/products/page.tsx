@@ -72,6 +72,7 @@ import { ProductCreateModal } from "@/components/ProductCreateModal";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { AssignToSectionModal } from "@/components/AssignToSectionModal";
 import { RegulatedScopeTabs } from "@/components/RegulatedScopeTabs";
+import { SetCostModal } from "@/components/SetCostModal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/QuickEditCell";
 import { quickPackEdit } from "@/lib/quick-edit-pack";
@@ -352,14 +353,34 @@ function ProductCard({
 
 // ─── Table column defs ────────────────────────────────────────────────────────
 
-function NoCostChip() {
+/** With `onSet` (a person who may set costs) the chip opens the product page's cost box, not the row. */
+function NoCostChip({ product, set }: { product: ApiProduct; set?: (p: ApiProduct) => void }) {
+  // A family has no cost of its own (the server refuses one), so its chip stays plain.
+  const onSet = set && product.kind !== "FAMILY" ? () => set(product) : undefined;
+  const chip =
+    "inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800";
+  if (!onSet)
+    return (
+      <span
+        title="No cost basis recorded — set one from Inventory → Set Costs, or receive a purchase"
+        className={chip}
+      >
+        No cost set
+      </span>
+    );
   return (
-    <span
-      title="No cost basis recorded — set one from Inventory → Set Costs, or receive a purchase"
-      className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+    <button
+      type="button"
+      title="No cost basis recorded — click to set one"
+      onClick={(e) => {
+        e.stopPropagation();
+        onSet();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      className="inline-flex min-h-[44px] items-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
     >
-      No cost set
-    </span>
+      <span className={chip}>No cost set</span>
+    </button>
   );
 }
 
@@ -397,6 +418,7 @@ function makeTableColumns(
   tierLabels: TierLabelsConfig | undefined,
   show: (id: string) => boolean,
   seesCost: boolean,
+  onSetCost: ((product: ApiProduct) => void) | undefined,
 ): ColumnDef<ApiProduct, unknown>[] {
   const allSelected = allIds.length > 0 && allIds.every((id) => selected.has(id));
   const someSelected = !allSelected && allIds.some((id) => selected.has(id));
@@ -551,7 +573,7 @@ function makeTableColumns(
                 {seesCost && !show("averageCost") && show("noCost") && p.averageCost == null && (
                   <>
                     {" "}
-                    <NoCostChip />
+                    <NoCostChip product={p} set={onSetCost} />
                   </>
                 )}
               </p>
@@ -711,7 +733,8 @@ function makeTableColumns(
         const p = row.original;
         const cost = p.averageCost != null ? parseFloat(String(p.averageCost)) : null;
         if (cost == null) {
-          return show("noCost") ? <NoCostChip /> : <span className="text-navy/30">—</span>;
+          if (!show("noCost")) return <span className="text-navy/30">—</span>;
+          return <NoCostChip product={p} set={onSetCost} />;
         }
         return (
           <Cost>
@@ -866,6 +889,7 @@ export default function ProductsPage() {
     ready: viewReady,
   } = useSavedView(PREF.productsView, ["grid", "table"] as const, "grid");
   const [showCreate, setShowCreate] = React.useState(false);
+  const [costFor, setCostFor] = React.useState<ApiProduct | null>(null);
   const [newVariantParentId, setNewVariantParentId] = React.useState<string | undefined>(undefined);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
@@ -1397,6 +1421,7 @@ export default function ProductsPage() {
         tierLabels,
         show,
         seesCost,
+        seesCost && !limited ? setCostFor : undefined,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -1417,6 +1442,7 @@ export default function ProductsPage() {
       tierLabels,
       JSON.stringify(columnVisibility),
       seesCost,
+      limited,
     ],
   );
 
@@ -1517,6 +1543,12 @@ export default function ProductsPage() {
       {/* Create product modal — creation, its toast, and list refresh are all
           owned by ProductCreateModal itself. K12 F07: the list then opens the
           product just made (the toast survives the navigation). */}
+      {costFor && (
+        <SetCostModal
+          item={{ ...costFor, averageCost: null }} // the chip shows only where no cost is stored
+          onClose={() => setCostFor(null)}
+        />
+      )}
       {showCreate && (
         <ProductCreateModal
           isOpen
