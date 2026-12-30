@@ -235,6 +235,7 @@ import { settleOrderCents } from "./finalize-order-recompute";
 import {
   editedDraftTotals,
   orderDiscountShare,
+  paidByLine,
   partTax,
   rebuiltTaxes,
   auditDiscount,
@@ -1056,7 +1057,7 @@ export class InvoicesService {
     const price = async (reader: any) => {
       const parts = groupData.map((gd) => ({
         goods: gd.subtotal,
-        qty: new Map<string, number>(gd.g.items.map((x: any) => [x.li.id, x.remainingQty])),
+        qty: paidByLine(gd.itemsData),
       }));
       const share = await orderDiscountShare(reader, order, parts, params.planned);
       const goods = parts.map((p) => p.goods);
@@ -1460,7 +1461,7 @@ export class InvoicesService {
     const draftFee = await shippingLeft(db, order, [draft.id]);
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
-    const qty = new Map<string, number>(billable.map((b: any) => [b.li.id, b.billQty]));
+    const qty = paidByLine(itemsData);
     const own = { lines: [...itemsData, ...nsf.keptRows], tax: categoryTax + nsf.keptTax };
     const part = { id: draft.id, draft, goods: subtotal, kept: nsf.keptSubtotal, qty, own };
     const share = await orderDiscountShare(db, order, [part], undefined, opts.unbilled); // W-3086
@@ -1892,7 +1893,7 @@ export class InvoicesService {
       draft: pd.draft,
       goods: pd.subtotal,
       kept: pd.nsf.keptSubtotal,
-      qty: new Map<string, number>(pd.billable.map((b: any) => [b.li.id, b.billQty])),
+      qty: paidByLine(pd.itemsData),
       own: {
         lines: [...pd.itemsData, ...pd.nsf.keptRows],
         tax: pd.categoryTax + pd.nsf.keptTax, // RF-4, B1659 PR-K
@@ -2463,7 +2464,7 @@ export class InvoicesService {
         (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const ids = dto.items.map((r) => r.orderItemId); // F2b: edited since the pre-check?
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
-      const qty = new Map(dto.items.map((r) => [r.orderItemId, r.qty]));
+      const qty = paidByLine(itemsData);
       const share = await orderDiscountShare(tx, order, [{ goods: subtotal, qty }]); // W-3086: under the lock
       const discount = share.discounts[0];
       const taxAmount = partTax(order, itemsData, {

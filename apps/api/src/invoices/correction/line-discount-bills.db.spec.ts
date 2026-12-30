@@ -480,6 +480,83 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       T,
     );
 
+    /** W-3819: the order's own discount goes by what is paid for, so the bills come to the order in any split. */
+    describe("a free unit beside the order's own discount", () => {
+      const TEN: Line = { qty: 11, price: 20, less: 10, line: { promoFreeUnits: 1 } };
+      const totals = async (w: Bills) => (await w.list()).map((i) => money(i.total));
+      const add = (all: string[]) => money(all.reduce((n, t) => n + Number(t), 0));
+      const world = (line: Line, off: number, taxRate?: string) => ({
+        lines: [line],
+        off,
+        taxRate,
+      });
+      const splits = [
+        [[6], [5]],
+        [[5], [6]],
+        [[10], [1]],
+        [[1], [10]],
+        [[4], [4], [3]],
+      ];
+      it.each([undefined, "10"])(
+        "10 at 20.00 and 1 free, less 10.00, 190.00 off, tax %s: every bill is 0.00",
+        async (taxRate) => {
+          for (const bills of splits) {
+            const w = await billed(world(TEN, 190, taxRate), bills, led);
+            await twice(w);
+            expect([bills, await totals(w)]).toEqual([bills, bills.map(() => "0.00")]);
+          }
+        },
+        3 * T,
+      );
+      it.each([
+        [undefined, "34.00"],
+        ["10", "37.40"],
+      ])(
+        "5 at 10.00 and 1 free, less 6.00, 10.00 off, tax %s: the bills come to %s",
+        async (taxRate, total) => {
+          for (const bills of [
+            [[5], [1]],
+            [[1], [5]],
+            [[2], [2], [2]],
+            [[3], [1], [2]],
+          ]) {
+            const w = await billed(world(FREE, 10, taxRate), bills, led);
+            await twice(w);
+            expect([bills, add(await totals(w))]).toEqual([bills, total]);
+            if (bills[0][0] === 5) expect(await totals(w)).toEqual([total, "0.00"]);
+            await w.voidAt(0); // now the later ones, the free unit too, were billed first
+            await w.bill(...bills[0]);
+            await twice(w);
+            expect([bills, "again", add(await totals(w))]).toEqual([bills, "again", total]);
+          }
+        },
+        3 * T,
+      );
+      it(
+        "a first bill made before this rule: the last one brings the sum to the order, unless only the free unit is left",
+        async () => {
+          const seen = [];
+          // what master gave a first bill of 1 and one of 5
+          for (const [first, rest, discount] of [
+            [1, 5, 1.94],
+            [5, 1, 8.33],
+          ]) {
+            const w = await billed(world(FREE, 10), [[first]], led);
+            const [{ id, subtotal }] = await w.list();
+            const total = Number(subtotal) - discount;
+            await w.p.invoice.update({ where: { id }, data: { discount, total } });
+            await w.bill(rest);
+            seen.push(await totals(w));
+          }
+          expect(seen).toEqual([
+            ["6.86", "27.14"],
+            ["35.67", "0.00"],
+          ]);
+        },
+        T,
+      );
+    });
+
     const oldBills = async (less: number, typed: number) => {
       const w = await billed({ lines: [{ ...A, less }, OTHER] }, [[5, 1], [5]], led);
       await forget(w);
