@@ -38,8 +38,9 @@ export class CommissionReconciliationService {
 
     let totalSynced = 0;
 
-    for (const tenant of activeTenants) {
-      await this.tenantCtx.run(tenant.id, async () => {
+    // W-3672: one business's error never stops the ones behind it; the next hourly run tries it again.
+    const runBusiness = (tenant: { id: string }) =>
+      this.tenantCtx.run(tenant.id, async () => {
         if (!(await this.entitlements.hasFlag(tenant.id, "flag.sales_agents"))) return;
 
         const invoices = await this.prisma.forTenant().invoice.findMany({
@@ -61,7 +62,12 @@ export class CommissionReconciliationService {
           totalSynced++;
         }
       });
-    }
+    for (const tenant of activeTenants)
+      await runBusiness(tenant).catch((err) =>
+        this.logger.error(
+          `[tenant:${tenant.id}] Commission reconciliation stopped: ${err?.stack ?? err}`,
+        ),
+      );
 
     if (totalSynced > 0) {
       this.logger.log(
