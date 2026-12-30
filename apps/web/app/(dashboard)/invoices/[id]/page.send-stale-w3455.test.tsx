@@ -268,6 +268,15 @@ describe("InvoiceDetailPage: issue a draft without emailing it (W-3600)", () => 
     expect(urls()).toEqual(["/invoices/inv-1/send-email"]);
   });
 
+  it("the page still shows the old address: no address is sent, and the toast names the one it went to (W-3745)", async () => {
+    post.mockResolvedValue({ data: { sentTo: "new@acme.test" } });
+    mount();
+    fireEvent.click(await button("Issue and email"));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).not.toHaveProperty("email");
+    expect(JSON.stringify(mockToast.mock.calls)).toContain("new@acme.test");
+  });
+
   it("issues the version on the screen, not the one first opened", async () => {
     const client = queryClientWithGlobalErrorToast(mockGlobalToast);
     client.setQueryData(["invoices", "inv-1"], mockServer);
