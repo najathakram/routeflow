@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface"; // discount-source: exempt (creates a NEW document (own createdAt via stampDiscountMode))
 import { OrderStatus, UserRole } from "@prisma/client";
+import * as Sentry from "@sentry/node";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 import { LeaderCron } from "../common/cron-lock";
@@ -808,8 +809,9 @@ export class OrderTemplatesService {
       }
     };
 
-    for (const tenant of activeTenants) {
-      await this.tenantCtx.run(tenant.id, async () => {
+    const attempted = new Set<string>(); // templates this run already dealt with: a business's second try passes them by
+    const runBusiness = (tenant: { id: string }) =>
+      this.tenantCtx.run(tenant.id, async () => {
         if (tick) {
           const zone = await tenantTimeZone(this.prisma, { tenantId: tenant.id });
           if (runHourFor(startOfUtcDay(tick), zone) !== tick.getUTCHours()) return;
@@ -833,13 +835,13 @@ export class OrderTemplatesService {
             },
           })) ?? 0;
         if (suppressed > 0) {
-          totalSuppressed += suppressed;
           this.logger.warn(
             `[tenant:${tenant.id}] REG-B131: ${suppressed} standing-order template(s) suppressed — customer removed`,
           );
         }
 
         for (const template of templates) {
+          if (attempted.has(template.id)) continue;
           // Idempotency: skip if ANY order (even a since-CANCELLED one) was already generated today for
           // this template. Cron-only rule: an order the operator cancelled is not placed again at 06:00.
           // Manual "Generate now" is different on purpose (findReplayOrder ignores cancelled orders).
@@ -851,6 +853,7 @@ export class OrderTemplatesService {
               requestedDeliveryDate: startOfUtcDay(today),
             },
           });
+          attempted.add(template.id);
           if (existing) {
             totalSkipped++;
             continue;
@@ -866,6 +869,15 @@ export class OrderTemplatesService {
             await this.notifyStandingOrderFailed(template);
           }
         }
+        totalSuppressed += suppressed;
+      });
+
+    // W-3672: one business's error never ends the run for the others; it gets one more try after the pause below.
+    const failedBusinesses: typeof activeTenants = [];
+    for (const tenant of activeTenants) {
+      await runBusiness(tenant).catch((err) => {
+        failedBusinesses.push(tenant);
+        this.logger.error(`[tenant:${tenant.id}] Run stopped, one more try: ${err?.stack ?? err}`);
       });
     }
 
@@ -874,8 +886,21 @@ export class OrderTemplatesService {
     // each held template once, in its own tenant scope. One still failing is announced to that tenant's operators so the
     // day's order is not lost silently. The retry must not repeat the side effects the first attempt already had
     // (see `retry` on the ctx and the carried ban note), so the buyer gets exactly one notice.
-    if (heldForPrices.length > 0) {
+    if (heldForPrices.length > 0 || failedBusinesses.length > 0) {
       await this.pause(CUSTOMER_PRICES_RETRY_BACKOFF_MS);
+      // Before the held templates, so one the second try finds held is re-attempted with them.
+      for (const tenant of failedBusinesses) {
+        await runBusiness(tenant).catch(async (err) => {
+          this.logger.error(`[tenant:${tenant.id}] Run stopped again: ${err?.stack ?? err}`);
+          Sentry.captureException(err);
+          await this.tenantCtx.run(tenant.id, () =>
+            this.notifyOperators(
+              "Some of today's standing orders may not have been placed. " +
+                'Check Standing orders on your customers\' pages and use "Generate order now" for any that are missing.',
+            ).catch(() => {}),
+          );
+        });
+      }
       for (const held of heldForPrices) {
         await this.tenantCtx.run(held.tenantId, async () => {
           const r = await attemptOne(held.tenantId, held.template, { ban: held.ban });

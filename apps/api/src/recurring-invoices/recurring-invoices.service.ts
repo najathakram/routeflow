@@ -778,8 +778,9 @@ export class RecurringInvoicesService {
     let totalFail = 0;
     let totalSuppressed = 0;
 
-    for (const tenant of activeTenants) {
-      await this.tenantCtx.run(tenant.id, async () => {
+    // W-3672: one business's error never stops the ones behind it; what is due stays due for the next run.
+    const runBusiness = (tenant: { id: string }) =>
+      this.tenantCtx.run(tenant.id, async () => {
         const today = await this.businessDay(); // W-3063: due when its date has come on the business's own calendar
         const due = await this.prisma.forTenant().recurringInvoice.findMany({
           // REG-B131: never generate (or auto-email) for a removed customer. Stateless, so a restored
@@ -821,7 +822,10 @@ export class RecurringInvoicesService {
           }
         }
       });
-    }
+    for (const tenant of activeTenants)
+      await runBusiness(tenant).catch((err) =>
+        this.logger.error(`[tenant:${tenant.id}] Recurring invoices stopped: ${err?.stack ?? err}`),
+      );
 
     this.logger.log(
       `Recurring invoices: ${totalSuccess} generated, ${totalFail} failed, ${totalSuppressed} suppressed (customer removed) across ${activeTenants.length} tenant(s).`,
