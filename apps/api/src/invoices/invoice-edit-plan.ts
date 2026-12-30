@@ -489,8 +489,10 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       if (r.pack != null) unitsPerBox = r.pack;
       ownPack = rowOwnPack(row, productChanged);
       // W-3547: on a line stored without a split, the sent boxes and pieces decide the count.
-      if (row.boxes == null && boxes != null && r.pack != null)
+      if (row.boxes == null && (boxes != null || pieces != null) && r.pack != null) {
+        boxes ??= 0;
         qty = boxes * r.pack + Number(pieces ?? 0);
+      }
     } else if (item.productId && isEditOfUnmatchedLegacyRow(ctx, item)) {
       // An id-less line that is NOT the full tuple of any stored row, while a stored legacy box line of
       // the same product with no recoverable pack went unmatched, is that line being edited by an old

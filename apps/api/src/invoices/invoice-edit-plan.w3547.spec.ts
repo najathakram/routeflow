@@ -206,6 +206,21 @@ describe("W-3547: a line stored without a split keeps its own size unless anothe
     ["25 with 2 boxes", { qty: 25 }, { qty: 24, subtotal: 62, categoryTaxAmount: 12 }],
     ["24 with 2 boxes + 1", { qty: 24, pieces: 1 }, { qty: 25, categoryTaxAmount: 12.5 }],
     ["15 with 0 boxes + 5", { qty: 15, boxes: 0, pieces: 5 }, { qty: 5, categoryTaxAmount: 2.5 }],
+    [
+      "15 with 5 pieces alone",
+      { qty: 15, boxes: undefined, pieces: 5 },
+      { qty: 5, boxes: 0, pieces: 5, categoryTaxAmount: 2.5 },
+    ],
+    [
+      "1 with 5 pieces alone",
+      { qty: 1, boxes: undefined, pieces: 5 },
+      { qty: 5, boxes: 0, pieces: 5, categoryTaxAmount: 2.5 },
+    ],
+    [
+      "5 with 5 pieces alone",
+      { qty: 5, boxes: undefined, pieces: 5 },
+      { qty: 5, boxes: 0, pieces: 5, categoryTaxAmount: 2.5 },
+    ],
   ])(
     "%s: the boxes and pieces decide the count, and a line with no size refuses it",
     (_what, over, want) => {
