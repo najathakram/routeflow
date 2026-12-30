@@ -352,11 +352,15 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
       mockResolve.mockResolvedValue({
         data: { state: "found", paymentGroupId: "g1", payments: [{ id: "p1" }] },
       });
-      mockPost.mockRejectedValue(httpErr(500, { message: "RAW SERVER TEXT" }));
+      mockPost.mockRejectedValue(httpErr(413, { message: "RAW SERVER TEXT" }));
       check();
       await waitFor(() => expect(onClose).toHaveBeenCalled());
       expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Payment saved, image upload failed" }),
+        expect.objectContaining({
+          title: "Payment saved, image upload failed",
+          description:
+            "That's too big. Use a smaller file, or fewer lines. You can attach it later from the payment detail page.",
+        }),
       );
     });
   });

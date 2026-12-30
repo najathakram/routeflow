@@ -103,13 +103,15 @@ export function CustomerRecordPaymentModal({
   // SA-824: one Idempotency-Key per open, kept across a Cancel -> reopen while the outcome is unknown
   const paymentKey = usePaymentSubmitKey(true, keyScope);
   const uploadPaymentImage = useUploadPaymentImage({ localErrorToast: true });
-  // A found payment's photo: no error reaches this page, so the app-wide message says why it failed.
-  const uploadFoundImage = useUploadPaymentImage();
   // SA-824: an unknown outcome offers "Check payment status"; found closes like a 2xx, and attaches the
   // selected proof photo to the found payment (the same upload the 2xx path runs).
   const statusCheck = usePaymentStatusCheck(paymentKey, async (payment) => {
+    let photoError: unknown;
     const photo = await finishFoundPayment<File>(keyScope, payment, (paymentId, f) =>
-      uploadFoundImage.mutateAsync({ paymentId, file: f }),
+      uploadPaymentImage.mutateAsync({ paymentId, file: f }).catch((err) => {
+        photoError = err;
+        throw err;
+      }),
     );
     toast(
       photo === "later"
@@ -119,7 +121,7 @@ export function CustomerRecordPaymentModal({
     if (photo === "failed") {
       toast({
         title: "Payment saved, image upload failed",
-        description: "You can attach it later from the payment detail page.",
+        description: `${genericToastCopy(photoError)} You can attach it later from the payment detail page.`,
         variant: "error",
       });
     }

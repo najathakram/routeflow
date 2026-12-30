@@ -101,6 +101,36 @@ describe("Other expenses: one refused action is one message (353)", () => {
     expect(mockToast.mock.calls[0][0].description).toBe(genericToastCopy(refusal(500, {})));
   });
 
+  it.each([
+    [
+      "the monthly AI limit",
+      refusal(403, { code: "AI_MONTHLY_CAP_REACHED", resetsAt: "2026-12-01T00:00:00.000Z" }),
+      "AI scans are paused until December 1. You can still enter the bill by hand.",
+    ],
+    [
+      "AI not available",
+      refusal(503, { code: "AI_UNAVAILABLE", message: "RAW server sentence" }),
+      "Scanning isn't available right now. You can still enter the bill by hand.",
+    ],
+    [
+      "an unreadable receipt",
+      refusal(400, { message: "RAW server sentence" }),
+      "We couldn't read this page. Try a clearer photo.",
+    ],
+    [
+      "offline",
+      Object.assign(new Error("Network Error"), { code: "ERR_NETWORK", request: {} }),
+      "We couldn't confirm whether this went through. Refresh and check before trying again.",
+    ],
+  ])("Extract items, %s: the true reason", async (_name, err, words) => {
+    show();
+    press("Extract line items from receipt");
+    await sent();
+    await act(async () => refuse(err));
+    expect(mockToast.mock.calls.map(([t]) => t.description)).toEqual([words]);
+    expect(mockGlobalToast).not.toHaveBeenCalled();
+  });
+
   it.each(ACTIONS)(
     "%s: staff left the page first, still the same one message",
     async (_n, title, run) => {

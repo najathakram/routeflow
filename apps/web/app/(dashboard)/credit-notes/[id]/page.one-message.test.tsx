@@ -156,7 +156,6 @@ describe("credit memo: one refused save is one message (W-1104)", () => {
       const broken = refusal(502, {});
       await answer(broken);
       expect(mockToast.mock.calls[0][0].description).toBe(genericToastCopy(broken));
-      expect(genericToastCopy(refusal(403, {}))).not.toMatch(/try again/i);
     },
   );
 

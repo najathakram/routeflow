@@ -123,6 +123,8 @@ import { billBalance, dueThisWeek, shownBillStatus } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { SCAN_FAILED_COPY, scanCapPausedCopy } from "@/lib/reason-copy";
+import { SCAN_UNAVAILABLE_COPY } from "@/lib/scan-failure-copy";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -1706,10 +1708,10 @@ function OtherExpensesTab() {
   const allChecked = expenses.length > 0 && expenses.every((e) => selected.has(e.id));
 
   // The app-wide message is off for these actions, so this one also says why.
-  const failed = (title: string, err: unknown) =>
+  const failed = (title: string, err: unknown, why = genericToastCopy(err)) =>
     ownedErrorToast(toast, err, () => ({
       title,
-      description: genericToastCopy(err),
+      description: why,
       variant: "error",
     }));
 
@@ -1782,8 +1784,10 @@ function OtherExpensesTab() {
         description: "Line items have been populated from the receipt.",
         variant: "success",
       });
-    } catch (err) {
-      failed("Extraction failed", err);
+    } catch (err: any) {
+      const unavailable = err?.response?.data?.code === API_ERROR_CODES.AI_UNAVAILABLE;
+      const why = unavailable ? SCAN_UNAVAILABLE_COPY : genericToastCopy(err, SCAN_FAILED_COPY);
+      failed("Extraction failed", err, scanCapPausedCopy(err) ?? why);
     }
   };
 
