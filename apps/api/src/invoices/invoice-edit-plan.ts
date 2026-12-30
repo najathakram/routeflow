@@ -26,8 +26,9 @@
  *     boxes x pack + pieces, and it may never disagree with a recoverable pack). Never the live
  *     product, never a sibling's pack. A changed line that was stored with a box split (or is sent
  *     with one) and has no recoverable pack is refused: "set the box and piece count for <line> to
- *     edit it". A brand-new line (no stored row) has no snapshot: the write moment is the snapshot
- *     moment, so the live pack is its last resort (SA-077).
+ *     edit it". A brand-new line (no stored row) or a row swapped to another product has no snapshot:
+ *     the write moment is the snapshot moment, so the live pack is its last resort (SA-077), stored
+ *     with or without a split.
  */
 
 import { BadRequestException } from "@nestjs/common";
@@ -302,7 +303,7 @@ function recoverChangedPack(
   productChanged: boolean,
 ): { pack: number | null; boxes: number | null; pieces: number | null; attested?: boolean } {
   const hasSplit = item.boxes != null || item.pieces != null;
-  const ownPack = rowOwnPack(row, productChanged);
+  const rowPack = rowOwnPack(row, productChanged);
   const splitPack = hasSplit
     ? packFromOwnSplit({ qty: item.qty, boxes: item.boxes, pieces: item.pieces })
     : null;
@@ -312,6 +313,10 @@ function recoverChangedPack(
       `Line "${lineLabel(item)}": unitsPerBox must be a whole number of 2 or more`,
     );
   }
+  // W-3547: on a line stored without a split, a sent size other than its own wins; a count that names none keeps its own.
+  const sentPack = splitPack ?? explicit;
+  const loose = row.boxes == null;
+  const ownPack = loose && sentPack != null && sentPack !== rowPack ? null : rowPack;
   // SA-196: a NEW split that implies a different pack than the row's own snapshot never wins
   // silently — it is a re-pack, so the operator must attest it (unitsPerBox = the implied pack),
   // which is then audited.
@@ -490,7 +495,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       bareLeave && !pieceLeave
         ? { ...rawItem, boxes: rawItem.qty, pieces: 0, qty: rawItem.qty * Number(livePack) }
         : rawItem;
-    const qty = item.qty;
+    let qty = item.qty;
     let boxes: number | null = null;
     let pieces: number | null = null;
     let unitsPerBox: number | undefined;
@@ -510,6 +515,11 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       pieces = r.pieces;
       if (r.pack != null) unitsPerBox = r.pack;
       ownPack = rowOwnPack(row, productChanged);
+      // W-3547: on a line stored without a split, the sent boxes and pieces decide the count.
+      if (row.boxes == null && (boxes != null || pieces != null) && r.pack != null) {
+        boxes ??= 0;
+        qty = boxes * r.pack + Number(pieces ?? 0);
+      }
     } else if (item.productId && isEditOfUnmatchedLegacyRow(ctx, item)) {
       // An id-less line that is NOT the full tuple of any stored row, while a stored legacy box line of
       // the same product with no recoverable pack went unmatched, is that line being edited by an old
@@ -528,6 +538,9 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       if (explicit != null && res.pack === explicit) attestedPack = explicit;
       if (res.warn) ctx.warn(res.warn);
     }
+    // W-3547: a new or swapped line with no split is sold at today's pack too: the levy and the next edit read it.
+    if ((!row || productChanged) && unitsPerBox == null && Number(livePack) > 1)
+      unitsPerBox = Number(livePack);
     // Reports a payload/live divergence only; the pack above was already chosen without the live one.
     const splitPack =
       item.boxes != null || item.pieces != null

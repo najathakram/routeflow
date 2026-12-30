@@ -81,6 +81,20 @@ describe("receiptLineDetail", () => {
     ).toBe("2 boxes × $12.00 per box");
   });
 
+  it("W-3547: a boxed line stored with no split counts its qty as boxes; a stored 0 or loose pieces stay", () => {
+    const line = { unitPrice: 31, qty: 2, unitsPerBox: 12, unit: "each", unitLabel: null };
+    expect(receiptLineDetail({ ...line, boxes: null, pieces: null })).toBe(
+      "2 boxes × $31.00 per box",
+    );
+    expect(receiptLineDetail({ ...line, qty: 1 })).toBe("1 box × $31.00 per box");
+    expect(receiptLineDetail({ ...line, qty: 5, boxes: 0, pieces: 5 })).toBe(
+      "0 boxes + 5 pcs × $31.00 per box",
+    );
+    expect(receiptLineDetail({ ...line, qty: 5, boxes: null, pieces: 5 })).toBe(
+      "0 boxes + 5 pcs × $31.00 per box",
+    );
+  });
+
   it("a pack size of 1 is not boxed", () => {
     expect(
       receiptLineDetail({ unitPrice: 2, qty: 2, unitsPerBox: 1, unit: "case", unitLabel: null }),

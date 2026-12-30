@@ -39,6 +39,7 @@ export interface StockItem extends InventoryCardItem {
    *  absent from an older API, and then that window reads the catalog itself, as it did. */
   kind?: string | null;
   variantName?: string | null;
+  nameIsWhole?: boolean;
   parentProductId?: string | null;
   parent?: { name: string } | null;
   hasVariants?: boolean;

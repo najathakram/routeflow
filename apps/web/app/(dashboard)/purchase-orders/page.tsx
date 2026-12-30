@@ -33,6 +33,8 @@ export default function PurchaseOrdersPage() {
   const products = sellableOnly<any>(productsData?.data ?? []).map((p: any) => ({
     id: p.id,
     name: displayProductName(p),
+    variantName: p.variantName,
+    nameIsWhole: p.nameIsWhole,
     sku: p.sku,
     unitsPerBox: p.unitsPerBox ?? null,
     currentStock: p.currentStock ?? null,

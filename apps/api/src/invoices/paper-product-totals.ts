@@ -21,7 +21,7 @@ export function paperLineProduct({ productId, product: p }: PaperLine) {
   return {
     id: p.id,
     name: p.name,
-    fullName: lineProductName({ ...p, name: p.name }),
+    fullName: lineProductName({ ...p, name: p.name, nameIsWhole: p.nameIsWhole ?? false }),
     parentProductId: p.parentProductId,
     parent: p.parent === undefined ? undefined : name ? { name } : null,
   };

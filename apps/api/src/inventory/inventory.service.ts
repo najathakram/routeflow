@@ -343,6 +343,7 @@ export class InventoryService {
         name: true,
         kind: true,
         variantName: true,
+        nameIsWhole: true,
         parentProductId: true,
         parent: { select: { name: true, tenantId: true } },
         _count: {
@@ -406,6 +407,7 @@ export class InventoryService {
               sku: true,
               unit: true,
               variantName: true,
+              nameIsWhole: true,
               parentProductId: true,
               parent: { select: { name: true, tenantId: true } },
             },
@@ -1929,6 +1931,7 @@ export class InventoryService {
                 currentStock: true,
                 parentProductId: true,
                 variantName: true,
+                nameIsWhole: true,
                 // tenantId is selected only for tenantSafeParentView's comparison, then removed.
                 parent: { select: { tenantId: true, name: true } },
               },
@@ -3680,6 +3683,7 @@ export class InventoryService {
           id: true,
           name: true,
           variantName: true,
+          nameIsWhole: true,
           parentProductId: true,
           parent: { select: { name: true, tenantId: true } },
           sku: true,

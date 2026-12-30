@@ -198,7 +198,10 @@ export function recurringSaleShape(
         discount: 0,
         taxRate: ctx.taxRate ?? item.taxRate,
         description: product
-          ? orderLineInvoiceDescription({ product, name: product.name })
+          ? orderLineInvoiceDescription({
+              product: { ...product, nameIsWhole: product.nameIsWhole ?? false },
+              name: product.name,
+            })
           : item.description,
       },
     );

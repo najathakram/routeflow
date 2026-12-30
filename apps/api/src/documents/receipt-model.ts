@@ -21,6 +21,7 @@ import {
   servedChange,
 } from "../orders/counter-sale/counter-sale-readback";
 import { CREDIT_WORDS_API } from "../common/credit-words";
+import { productDisplayName } from "../products/product-display-name";
 import { RECEIPT_FOOTER_MAX_CHARS } from "../system-config/receipt-footer";
 import {
   counterReturnSplit,
@@ -68,6 +69,7 @@ export interface ReceiptLineInput {
     id?: string;
     name: string;
     variantName: string | null;
+    nameIsWhole: boolean;
     parentProductId: string | null;
     tenantId?: string | null;
     parent: { name: string; tenantId?: string | null } | null;
@@ -205,21 +207,10 @@ export function formatSaleDay(day: string): string {
   }).format(new Date(`${day}T00:00:00Z`));
 }
 
-/** A catalogue product's display name, the web's `displayProductName` rule: a variant reads "<parent> - <variant>". */
-function productName(p: NonNullable<ReceiptLineInput["product"]>): string {
-  if (!p.parentProductId && !p.parent) return p.name;
-  const variant = (p.variantName ?? p.name).trim();
-  if (!variant) return p.name;
-  const parent = p.parent?.name;
-  if (!parent) return variant;
-  // a legacy variant name that already starts with the parent's must not double up
-  return variant.toLowerCase().startsWith(`${parent} - `.toLowerCase())
-    ? variant
-    : `${parent} - ${variant}`;
-}
-
 function lineName(l: ReceiptLineInput): string {
-  const base = clean(l.product ? productName(l.product) : l.name) || clean(l.name);
+  const base =
+    clean(l.product ? productDisplayName(l.product, l.product.parent?.name) : l.name) ||
+    clean(l.name);
   return base || "Item";
 }
 

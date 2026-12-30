@@ -57,6 +57,7 @@ const PRODUCT_SELECT = {
   id: true,
   name: true,
   variantName: true,
+  nameIsWhole: true,
   parentProductId: true,
   // tenantId only for the cross-tenant check (B1211); it never reaches the response.
   parent: { select: { name: true, tenantId: true } },
@@ -85,6 +86,7 @@ function toSuggestionProduct(p: ProductRow, tenantId: string): OrderSuggestionPr
     id: p.id,
     name: p.name,
     variantName: p.variantName ?? null,
+    nameIsWhole: p.nameIsWhole,
     parentProductId: p.parentProductId ?? null,
     parent: parent ? { name: parent.name } : null,
     unit: p.unit,

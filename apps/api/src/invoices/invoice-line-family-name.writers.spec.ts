@@ -44,6 +44,7 @@ const variantRow = {
   id: "p-variant",
   name: "Classic",
   variantName: "Classic",
+  nameIsWhole: false,
   parentProductId: "p-family",
   parent: { name: FAMILY },
   kind: "SIMPLE",
@@ -76,6 +77,13 @@ describe("the shared rule (invoice-line-name.ts)", () => {
     expect(displayLineDescription("Classic", { ...variantRow, parent: null })).toBe("Classic");
   });
 
+  it("a marked product's line keeps its text; only the short name is built again, to the whole name (W-3743)", () => {
+    const marked = { ...variantRow, name: "Acme 15K - Classic", nameIsWhole: true };
+    expect(lineProductName(marked)).toBe("Acme 15K - Classic");
+    expect(displayLineDescription("Classic", marked)).toBe("Acme 15K - Classic");
+    expect(displayLineDescription(COMPOSED, marked)).toBe(COMPOSED);
+  });
+
   it("withFamilyNames returns a NEW array and never mutates the stored rows (the send fingerprint hashes them)", () => {
     const rows = [{ id: "a", description: "Classic", product: variantRow }];
     const out = withFamilyNames(rows);
@@ -88,6 +96,7 @@ describe("the shared rule (invoice-line-name.ts)", () => {
     expect(LINE_NAME_PRODUCT_SELECT).toEqual({
       name: true,
       variantName: true,
+      nameIsWhole: true,
       parentProductId: true,
       tenantId: true, // W-2424 / B1211: compared with the parent's, so a foreign family is dropped
       parent: { select: { name: true, tenantId: true } },

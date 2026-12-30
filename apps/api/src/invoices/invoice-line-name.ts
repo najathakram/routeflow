@@ -20,6 +20,7 @@ import { productDisplayName, type DisplayNameProduct } from "../products/product
 export const LINE_NAME_PRODUCT_SELECT = {
   name: true,
   variantName: true,
+  nameIsWhole: true,
   parentProductId: true,
   // B1211 / W-2424: both tenant ids ride along ONLY so a parent in another tenant (a legacy cross-tenant link) is
   // dropped before its name is composed or sent (`safeParentName`, `dropForeignParents`).
@@ -43,7 +44,8 @@ export function lineDisplayName(li: {
   product?: LooseLineProduct | null;
 }): string | null {
   const p = li.product;
-  if (p && p.name != null) return lineProductName({ ...p, name: p.name });
+  if (p && p.name != null)
+    return lineProductName({ ...p, name: p.name, nameIsWhole: p.nameIsWhole ?? false });
   return li.name ?? null;
 }
 
@@ -99,6 +101,7 @@ export interface LineNameProduct extends DisplayNameProduct {
 export interface LooseLineProduct {
   name?: string | null;
   variantName?: string | null;
+  nameIsWhole?: boolean;
   parentProductId?: string | null;
   tenantId?: string | null;
   parent?: { name: string; tenantId?: string | null } | null;
@@ -164,7 +167,8 @@ export function displayLineDescription<D extends string | null | undefined>(
   if (!description || !product?.parentProductId) return description;
   if (!same(description, product.name) && !same(description, product.variantName))
     return description;
-  return lineProductName({ ...product, name: product.name ?? "" }) as D;
+  const { name, nameIsWhole = false } = product;
+  return lineProductName({ ...product, name: name ?? "", nameIsWhole }) as D;
 }
 
 interface NamedLine {

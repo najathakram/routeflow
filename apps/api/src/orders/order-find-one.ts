@@ -82,6 +82,7 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
               sku: true,
               unitSku: true,
               variantName: true,
+              nameIsWhole: true,
               parentProductId: true,
               // tenantId only for the tenant check below (B1211); it is stripped before the response.
               parent: { select: { name: true, tenantId: true } },
