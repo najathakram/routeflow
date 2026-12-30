@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ProductDetailPage from "./page";
 
@@ -105,13 +105,19 @@ describe("W-3743: a marked product in edit mode", () => {
     edit(MARKED);
     type("Flavor / variety", "Berry");
     expect(line()).toBe("Name will be: Acme Bar 15K - Berry");
-    expect(saved()).toMatchObject({ name: undefined, variantName: "Berry" });
+    expect(saved()).toMatchObject({ name: "Berry", variantName: "Berry" });
   });
 
   it("says the name stays when it does not end with the flavor", () => {
     edit({ ...MARKED, name: "Acme Mint Bar 15K" });
     type("Flavor / variety", "Berry");
     expect(line()).toBe("The name stays as it is. You can change it above.");
+  });
+
+  it("says the name when only the flavor was typed as the name, which is not kept", () => {
+    edit(MARKED);
+    type("Product name", "Mint");
+    expect(line()).toBe("Name will be: Acme Bar 15K - Mint");
   });
 
   it("sends a typed name as typed", () => {
@@ -122,31 +128,72 @@ describe("W-3743: a marked product in edit mode", () => {
 });
 
 describe("W-3743: an old short product in edit mode", () => {
-  it("keeps the grey family and flavor name, and saves a flavor edit alone", () => {
+  it("keeps the grey family and flavor name, and sends a new flavor as the name too, so it is checked", () => {
     edit(SHORT);
     expect(screen.queryByLabelText("Product name")).toBeNull();
     type("Flavor / variety", "Berry");
     expect(line()).toBe("Name will be: Acme Bar 20K - Berry");
-    expect(saved()).toMatchObject({ name: undefined, variantName: "Berry" });
+    expect(saved()).toMatchObject({ name: "Berry", variantName: "Berry" });
   });
 
   it("keeps the flavor edit when the family is not in the page's product list", () => {
     edit({ ...SHORT, parentProductId: "p9", parent: { id: "p9", name: "Acme Pod" } });
     type("Flavor / variety", "Berry");
     expect(line()).toBe("Name will be: Acme Pod - Berry");
-    expect(saved()).toMatchObject({ name: undefined, variantName: "Berry" });
+    expect(saved()).toMatchObject({ name: "Berry", variantName: "Berry" });
+  });
+});
+
+describe("W-3743: the Edit variant window", () => {
+  const NO_FLAVOR = { ...MARKED, id: "v4", name: "Acme Bar Mint 15K", variantName: null };
+  const save = (variant: Record<string, unknown>, flavor: string | null, price?: string) => {
+    current = { ...FAMILY, variantName: "Original", variants: [variant] };
+    mount();
+    fireEvent.click(screen.getByTitle("Edit variant"));
+    const dialog = within(
+      screen.getByPlaceholderText(/Chocolate/).closest<HTMLElement>("[role='dialog']")!,
+    );
+    if (flavor)
+      fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: flavor } });
+    if (price) fireEvent.change(dialog.getAllByDisplayValue("1")[0], { target: { value: price } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save Changes" }));
+    return mutate.mock.calls[0]?.[0] as Record<string, unknown> | undefined;
+  };
+
+  it("sends a changed flavor as the name too, so a taken one is refused", () => {
+    expect(save(SHORT, "Mint 5ct")).toMatchObject({ name: "Mint 5ct", variantName: "Mint 5ct" });
+  });
+
+  it("sends no name with a price alone", () => {
+    const body = save(SHORT, null, "2");
+    expect(body).toMatchObject({ pricePerUnit: "2" });
+    expect(body?.name).toBeUndefined();
+  });
+
+  it("saves the price of a product that has no flavor", () => {
+    const body = save(NO_FLAVOR, null, "2");
+    expect(body).toMatchObject({ id: "v4", pricePerUnit: "2" });
+    expect(body?.name ?? body?.variantName).toBeUndefined();
   });
 });
 
 it("a product joining a family keeps its name, and the window says so before the link", () => {
+  const link = (flavor: string) => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: /make variant of/i }));
+    fireEvent.change(document.querySelector("select:not(#costing-method-select)")!, {
+      target: { value: "p1" },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: flavor } });
+  };
   current = ALONE;
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: /make variant of/i }));
-  fireEvent.change(document.querySelector("select:not(#costing-method-select)")!, {
-    target: { value: "p1" },
-  });
-  fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: "Berry" } });
+  link("Berry");
   expect(line()).toBe("Name will be: Acme Bar 15K 5CT - Berry");
+  // "<family> - X" that doesn't say the flavor takes the flavor's name when it joins.
+  cleanup();
+  current = { ...ALONE, name: "Acme Bar 20K - Mint" };
+  link("Mint plain");
+  expect(line()).toBe("Name will be: Acme Bar 20K - Mint plain");
 });
 
 it("the variants list tells two flavors of one label apart", () => {
@@ -157,7 +204,7 @@ it("the variants list tells two flavors of one label apart", () => {
     expect(screen.getByRole("link", { name })).toBeInTheDocument();
 });
 
-it("says in one sentence when an unlinked product had to keep its short name", () => {
+it("says in one sentence what a product is called when linking or unlinking changed its name", () => {
   jest.spyOn(window, "confirm").mockReturnValue(true);
   mutate.mockImplementation((_p: unknown, opts: { onSuccess: (d: unknown) => void }) =>
     opts.onSuccess({ name: "Lime", keptShortName: true }),
@@ -165,9 +212,7 @@ it("says in one sentence when an unlinked product had to keep its short name", (
   current = SHORT;
   mount();
   fireEvent.click(screen.getAllByRole("button", { name: /unlink/i })[0]);
-  expect(toast.mock.calls[0][0].description).toBe(
-    'Another product already has the full name, so this one is now called "Lime".',
-  );
+  expect(toast.mock.calls[0][0].description).toBe('This product is now called "Lime".');
 });
 
 // K14 FE1: the page waits for the units v2 flag; these tests are flag-off, so it is known.

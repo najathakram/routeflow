@@ -4,6 +4,10 @@ import { nameAfterSave, type StoredProductName } from "@routeflow/types";
 export const nameIsBuilt = (product: StoredProductName, parentId: string | undefined): boolean =>
   !!product.parentProductId && !product.nameIsWhole && !!parentId;
 
+/** The flavor to send as the name too, so a taken one is refused; undefined when the flavor didn't change. */
+export const changedFlavor = (product: StoredProductName, flavor = ""): string | undefined =>
+  flavor.trim() === (product.variantName ?? "") ? undefined : flavor.trim() || undefined;
+
 /** The name in edit mode: a normal field, or grey for a product whose name is built from its family. */
 export function ProductNameField({
   product,

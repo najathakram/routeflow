@@ -19,12 +19,15 @@ it("tells two flavors of one label apart, and says a changed one's new name (W-3
   const two = [
     { ...mint, name: "Acme Bar - China - Mint" },
     { ...mint, id: "v2", name: "Acme Bar - Mint" },
+    { ...mint, id: "v3", name: "Acme Pod - Lime", variantName: null },
   ];
   render(<FamilyVariantsEditor familyId="fam1" variants={two} familyName="Acme Bar" />);
   for (const name of ["Acme Bar - China - Mint", "Acme Bar - Mint"])
     expect(screen.getByRole("link", { name })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Edit variants" }));
   expect(screen.getByText("Acme Bar - China - Mint")).toBeInTheDocument();
+  // nothing touched: no new name, also for the one without a flavor
+  expect(screen.queryByTestId("name-after-save")).toBeNull();
   fireEvent.change(screen.getByLabelText("Variant 1 name"), { target: { value: "Berry" } });
   expect(screen.getByTestId("name-after-save")).toHaveTextContent(
     "Name will be: Acme Bar - China - Berry",

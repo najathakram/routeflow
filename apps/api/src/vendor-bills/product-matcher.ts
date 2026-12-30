@@ -117,20 +117,14 @@ export function matchLine(
     return { matchedProductId: null, matchedProductName: null, confidence: "none" };
   }
 
-  // 1. Exact name — bare OR composed. A full name wins over family and flavor, then a bare flavor. Two active equals ("Mint" in
+  // 1. Exact name — bare OR composed. A full name wins over a bare flavor. Two active equals ("Mint" in
   //    two families) are no sure match (W-3743); an archived one beside an active one changes nothing.
   const sellable = products.filter((p) => p.kind !== "FAMILY");
   const isWholeName = (p: MatchProduct) => composedProductName(p).toLowerCase() === rawLower;
-  const isFamilyName = (p: MatchProduct) => familyAndFlavor(p)?.toLowerCase() === rawLower;
-  // The bare flavor: a short product's name, a marked one's flavor.
-  const bare = (p: MatchProduct) => (p.nameIsWhole && p.variantName ? p.variantName : p.name);
-  const named = sellable.filter(
-    (p) => bare(p).toLowerCase() === rawLower || isWholeName(p) || isFamilyName(p),
-  );
+  const named = sellable.filter((p) => p.name.toLowerCase() === rawLower || isWholeName(p));
   const active = named.filter((p) => p.isActive);
   const whole = active.filter(isWholeName);
-  const byFamily = active.filter(isFamilyName);
-  const equals = whole.length ? whole : byFamily.length ? byFamily : active;
+  const equals = whole.length ? whole : active;
   const sure = equals.length > 1 ? undefined : (equals[0] ?? named[0]);
   if (sure) {
     return {
@@ -188,6 +182,8 @@ export function matchLine(
     score: number;
     hits: number;
     prefix: boolean;
+    /** By its own name, not only by its family and flavor. */
+    own: boolean;
   }> = [];
   for (const p of products) {
     const composed = composedProductName(p);
@@ -208,15 +204,18 @@ export function matchLine(
       const score = matched / Math.max(rawWeight, pWeight);
       const nc = normalizeForMatch(name);
       const nr = normalizeForMatch(rawTrim);
+      const prefix = nc.startsWith(nr) || nr.startsWith(nc);
       if (!best || score > best.score)
-        best = { p, composed, score, hits, prefix: nc.startsWith(nr) || nr.startsWith(nc) };
+        best = { p, composed, score, hits, prefix, own: name === composed };
     }
     if (best) scored.push(best);
   }
-  // Deterministic ordering: score → raw hit count → exact-prefix → name asc.
+  // Deterministic ordering: score → own name → active → raw hit count → exact-prefix → name asc.
   scored.sort(
     (a, b) =>
       b.score - a.score ||
+      Number(b.own) - Number(a.own) ||
+      Number(b.p.isActive) - Number(a.p.isActive) ||
       b.hits - a.hits ||
       Number(b.prefix) - Number(a.prefix) ||
       a.composed.localeCompare(b.composed),
@@ -231,8 +230,11 @@ export function matchLine(
       score: Math.round(s.score * 100) / 100,
     }));
   const best = scored[0];
+  // Two active products alike only by their family and flavor are no sure match (W-3743).
+  const next = scored[1];
+  const unsure = !!next && !best.own && next.p.isActive && next.score === best.score;
   // A line closest to a heading names no flavor: its flavors are offered, none is picked.
-  if (best && best.score >= 0.6 && best.p.kind !== "FAMILY") {
+  if (best && best.score >= 0.6 && best.p.kind !== "FAMILY" && !unsure) {
     return {
       matchedProductId: best.p.id,
       matchedProductName: best.composed,

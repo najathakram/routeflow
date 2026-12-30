@@ -13,14 +13,12 @@ export function keptLabelsNote(labels: readonly string[] | null | undefined): st
 export interface MoveResult {
   name?: string;
   keptLabels?: string[];
-  /** W-3743: the name people saw is taken, so an unlinked product has its flavor as its name. */
+  /** W-3743: the product took another name, its flavor's: the whole one is taken, or didn't say the flavor. */
   keptShortName?: boolean;
 }
 
 export function moveNote(data: MoveResult | null | undefined): string | null {
-  const shortName = data?.keptShortName
-    ? `Another product already has the full name, so this one is now called "${data.name}".`
-    : null;
+  const shortName = data?.keptShortName ? `This product is now called "${data.name}".` : null;
   return [shortName, keptLabelsNote(data?.keptLabels)].filter(Boolean).join(" ") || null;
 }
 
@@ -32,4 +30,16 @@ export function keptLabelsNoteForBulk(
   return kept.length === 1
     ? "1 product kept a label it had through its old parent."
     : `${kept.length} products kept labels they had through their old parent.`;
+}
+
+/** The whole note after "Group as variants": how many names changed, then the kept labels. */
+export function groupNote(result: {
+  keptShortNames?: readonly string[];
+  keptLabels?: Parameters<typeof keptLabelsNoteForBulk>[0];
+}): string | null {
+  const renamed = result.keptShortNames?.length ?? 0;
+  const names = renamed
+    ? `${renamed} product${renamed === 1 ? " has" : "s have"} a new name.`
+    : null;
+  return [names, keptLabelsNoteForBulk(result.keptLabels)].filter(Boolean).join(" ") || null;
 }

@@ -57,15 +57,20 @@ const sameText = (a: string, b: string | null | undefined) =>
 
 /**
  * W-3743: the name people see once a product is saved in `family`, for the line "Name will be: ...". `stored` is null
- * for a new product; `sent.name` is only a name the person typed. The api's `variantNameWrite` decides what is stored;
- * `name-after-save.parity.spec.ts` pins this preview to it.
+ * for a new product; `sent.name` is only a name the person typed. The api's `variantNameWrite` and, for a product that
+ * `enters` the family, `enterFamily` decide what is stored; `name-after-save.parity.spec.ts` pins this preview to them.
  */
 export function nameAfterSave(
   stored: StoredProductName | null,
   family: string,
   sent: { name?: string; variantName: string },
+  enters = !stored?.parentProductId,
 ): string {
-  const flavor = stripParentPrefix(sent.variantName.trim(), family) || stored?.variantName || "";
+  // A product without a flavor shows its name in the flavor cell: that is no flavor.
+  const echo =
+    stored?.parentProductId && !stored.variantName && sameText(sent.variantName, stored.name);
+  const flavor =
+    (echo ? "" : stripParentPrefix(sent.variantName.trim(), family)) || stored?.variantName || "";
   const shown = (name: string, nameIsWhole: boolean) =>
     displayProductName({
       name,
@@ -76,6 +81,14 @@ export function nameAfterSave(
   // New, or an old short product: the family's name and the flavor.
   if (!stored || (stored.parentProductId && !stored.nameIsWhole))
     return shown(flavor || stored?.name || "", false);
+  // Entering, "<family> - X" that doesn't say the flavor takes the flavor in X's place.
+  const says = new RegExp(`(^|[^\\p{L}\\p{N}])${parentPattern(flavor)}($|[^\\p{L}\\p{N}])`, "iu");
+  const whole = (name: string) => {
+    const label = stripParentPrefix(name, family);
+    return enters && flavor && label !== name && !says.test(label)
+      ? shown(flavor, false)
+      : shown(name, true);
+  };
   const typed = sent.name?.trim();
   if (typed && typed !== stored.name) {
     const bare = stripParentPrefix(typed, family);
@@ -83,11 +96,11 @@ export function nameAfterSave(
       sameText(stored.parentProductId ? typed : bare, flavor) ||
       sameText(typed, sent.variantName) ||
       (!!stored.parentProductId && sameText(typed, stored.variantName));
-    if (!isLabel) return shown(bare === typed ? typed : `${family} - ${bare}`, true);
+    if (!isLabel) return whole(bare === typed ? typed : `${family} - ${bare}`);
   }
   // A complete name follows its flavor when it ends with the old one.
   const old = stored.parentProductId ? parentPattern(stored.variantName) : null;
   const ending = old && new RegExp(`^(|.*[^\\p{L}\\p{N}])${old}\\s*$`, "isu").exec(stored.name);
   const follows = ending && flavor !== stored.variantName;
-  return shown(follows ? `${ending[1]}${flavor}` : stored.name, true);
+  return whole(follows ? `${ending[1]}${flavor}` : stored.name);
 }

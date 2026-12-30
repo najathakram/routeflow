@@ -82,7 +82,7 @@ import { FamilyVariantsEditor } from "@/components/family/FamilyVariantsEditor";
 import { NameAfterSave } from "@/components/family/NameAfterSave";
 import { displayProductName, nameInFamily } from "@/lib/product-display";
 import { nameAfterSave } from "@routeflow/types";
-import { ProductNameField, nameIsBuilt } from "./ProductNameField";
+import { ProductNameField, changedFlavor, nameIsBuilt } from "./ProductNameField";
 import { useReactivateFlow } from "./useReactivateFlow";
 import { ProductHeaderControls } from "./ProductHeaderControls";
 import { ProductHeaderLine } from "./ProductHeaderLine";
@@ -520,8 +520,10 @@ export default function ProductDetailPage() {
     packSave.mutate(
       {
         id: id,
-        // W-3743: only a typed name is sent. The flavor goes alone and the server decides what the name becomes.
-        name: nameIsBuilt(product, draft.parentProductId) ? undefined : typedName,
+        // W-3743: a typed name, else a changed flavor (the server then checks that it is free); never an unchanged name.
+        name:
+          (nameIsBuilt(product, draft.parentProductId) ? undefined : typedName) ??
+          (draft.parentProductId ? changedFlavor(product, draft.variantName) : undefined),
         unit: unitToSend,
         // SA-797a: every save carries unitsPerBox, so every save sends the pack the form opened with.
         ...expectedPackFor(
@@ -748,7 +750,8 @@ export default function ProductDetailPage() {
   };
 
   const handleVariantSubmit = () => {
-    if (!variantForm.variantName.trim()) {
+    // W-3743: a product without a flavor is saved without one.
+    if (!variantForm.variantName.trim() && !(editingVariant && !editingVariant.variantName)) {
       toast({ title: "Variant name is required", variant: "error" });
       return;
     }
@@ -770,7 +773,8 @@ export default function ProductDetailPage() {
       updateProduct.mutate(
         {
           id: editingVariant.id,
-          variantName: variantForm.variantName,
+          name: changedFlavor(editingVariant, variantForm.variantName),
+          variantName: variantForm.variantName.trim() || undefined,
           sku: variantForm.sku || undefined,
           unitSku: variantForm.unitSku || undefined,
           // Only a price the operator changed is sent (never the variant row the parent's cache embeds); untouched
@@ -1639,6 +1643,7 @@ export default function ProductDetailPage() {
                               typedName={typedName}
                               flavor={(editDraft.variantName as string) ?? ""}
                               canType={!nameIsBuilt(product, editDraft.parentProductId as string)}
+                              enters={editDraft.parentProductId !== product.parentProductId}
                             />
                           </div>
                         }
@@ -1660,14 +1665,11 @@ export default function ProductDetailPage() {
                     // preview line above shows so a parent-borne count is still offered — the
                     // AMBIGUOUS refusal below still fires untouched if the
                     // two names disagree on the count.
-                    const trimmedVariantName = ((editDraft.variantName as string) ?? "").trim();
                     const classifyName = draftFamily
-                      ? trimmedVariantName
-                        ? nameAfterSave(product, draftFamily, {
-                            name: typedName,
-                            variantName: trimmedVariantName,
-                          })
-                        : draftFamily
+                      ? nameAfterSave(product, draftFamily, {
+                          name: typedName,
+                          variantName: (editDraft.variantName as string) ?? "",
+                        })
                       : ((editDraft.name as string) ?? product.name);
                     return (
                       <PackSizePrompt

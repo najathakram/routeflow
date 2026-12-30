@@ -2,7 +2,8 @@ import { nameAfterSave, type StoredProductName } from "@routeflow/types";
 
 /**
  * W-3743: the one line under every flavor field that says the product's name before it is saved. `canType` is for the
- * product page, where the name has its own field above: nothing changed says nothing, an unchanged name says so.
+ * product page, where the name has its own field above: nothing changed says nothing, an unchanged name says so, and a
+ * typed name that will not be kept is never silent.
  */
 export function NameAfterSave({
   stored = null,
@@ -10,6 +11,7 @@ export function NameAfterSave({
   typedName,
   flavor,
   canType = false,
+  enters,
 }: {
   /** Null for a product that doesn't exist yet. */
   stored?: StoredProductName | null;
@@ -18,13 +20,16 @@ export function NameAfterSave({
   typedName?: string;
   flavor: string;
   canType?: boolean;
+  /** Moves here from another family. */
+  enters?: boolean;
 }) {
   if (!family || !flavor.trim()) return null;
-  if (canType && stored?.parentProductId && flavor.trim() === stored.variantName) return null;
-  const after = nameAfterSave(stored, family, { name: typedName, variantName: flavor });
+  const after = nameAfterSave(stored, family, { name: typedName, variantName: flavor }, enters);
+  const sameFlavor = stored?.parentProductId && flavor.trim() === stored.variantName;
+  if (canType && sameFlavor && after === (typedName?.trim() ?? stored.name)) return null;
   return (
     <p data-testid="name-after-save" className="mt-1 break-words text-xs text-navy/70">
-      {canType && after === (typedName ?? stored?.name) ? (
+      {canType && !typedName && after === stored?.name ? (
         "The name stays as it is. You can change it above."
       ) : (
         <>

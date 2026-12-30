@@ -237,7 +237,7 @@ export function FamilyVariantsGrid({
                       )}
                       {!readOnly &&
                         c.field === "name" &&
-                        (r.stored && r.stored.variantName === r.name.trim() ? (
+                        (r.stored && (r.stored.variantName ?? r.stored.name) === r.name.trim() ? (
                           r.stored.nameIsWhole && (
                             <p className="mt-1 text-xs text-navy/70">{nameInFamily(r.stored)}</p>
                           )

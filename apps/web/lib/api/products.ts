@@ -383,6 +383,8 @@ export interface BulkAssignParentResult {
   failed: Array<{ id: string; reason: string }>;
   /** H2: per product that kept labels it carried through its old parent (absent from older servers). */
   keptLabels?: Array<{ id: string; labels: string[] }>;
+  /** W-3743: the products whose name became the family's name and their flavor. */
+  keptShortNames?: string[];
 }
 
 export function useBulkAssignParent(options?: LocalErrorToastOption) {

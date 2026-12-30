@@ -195,8 +195,53 @@ describe("matchLine: a complete name in a renamed family (W-3743)", () => {
     expect(new Set(found.candidates?.map((c) => c.score)).size).toBe(1);
   });
 
-  it("a line with only a flavor finds a marked product as it finds a short one, and two are no sure match", () => {
-    expect(match("Mint").matchedProductId).toBe("mint");
+  const own = (id: string, name: string, extra = {}) => ({
+    ...row(id, name, "Mint", true),
+    ...extra,
+  });
+  const plain = own("plain", "Acme Bar 20K - Mint");
+  const china = own("china", "Acme Bar 20K - China - Mint");
+
+  it.each(["Acme Bar 20K Mint", "Acme Bar 20K, Mint", "Mint  Acme Bar 20K", "Acme Bar 20K - Mint"])(
+    "%s is the plain product, never the China one of the same flavor",
+    (raw) => {
+      for (const products of [
+        [china, plain],
+        [china, row("short", "Mint", "Mint", false)],
+      ])
+        expect(match(raw, products)).toMatchObject({
+          matchedProductId: products[1].id,
+          confidence: "high",
+        });
+      expect(match(raw, [{ ...china, isActive: false }, plain]).matchedProductId).toBe("plain");
+    },
+  );
+
+  it("two found only by family and flavor: none is picked, both are offered; an archived one doesn't count", () => {
+    const old = own("old", "Acme Bar 15K - Mint");
+    const inside = own("inside", "Acme Bar 20K China - Mint");
+    for (const raw of ["Acme Bar 20K - Mint", "Acme Bar 20K Mint"]) {
+      const found = match(raw, [old, inside]);
+      expect(found).toMatchObject({ matchedProductId: null, confidence: "low" });
+      expect(found.candidates).toHaveLength(2);
+      expect(match(raw, [{ ...old, isActive: false }, inside]).matchedProductId).toBe("inside");
+    }
+  });
+
+  it("an item code decides before a flavor does", () => {
+    const pod = product({ id: "globex", name: "Globex Pod - Mint", sku: "GLX-1" });
+    const products = [plain, pod];
+    const weights = buildTokenWeights(products);
+    expect(matchLine("Mint", "GLX-1", products, weights).matchedProductId).toBe("globex");
+    expect(matchLine("Mint", null, products, weights).matchedProductId).toBeNull();
+    expect(matchLine("Acme Bar 20K - Mint", "GLX-1", [mint, pod], weights).matchedProductId).toBe(
+      "globex",
+    );
+  });
+
+  it("a line with only a flavor finds a short product, and two are no sure match", () => {
+    const short = row("short", "Mint", "Mint", false);
+    expect(match("Mint", [...list, short]).matchedProductId).toBe("short");
     const pod = product({
       id: "pod",
       name: "Mint",
@@ -204,7 +249,7 @@ describe("matchLine: a complete name in a renamed family (W-3743)", () => {
       parentProductId: "fam-2",
       parent: { name: "Acme Pod" },
     });
-    expect(match("Mint", [...list, pod])).toMatchObject({
+    expect(match("Mint", [short, pod])).toMatchObject({
       matchedProductId: null,
       confidence: "low",
     });
