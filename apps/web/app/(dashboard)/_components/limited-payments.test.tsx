@@ -247,3 +247,16 @@ it("nothing owed: no Record payment. Invoices only: neither the button nor the p
   expect(screen.queryByRole("button", { name: "Record payment" })).toBeNull();
   expect(screen.queryByText(/Cash · R-7/)).toBeNull();
 });
+
+it("W-3620: an invoice issued before its customer changed is issued or emailed again, its order not delivered", async () => {
+  answer = {
+    ...invoice,
+    status: "DRAFT",
+    pendingMirror: true,
+    sendLocked: null,
+    order: { status: "CONFIRMED", orderNumber: "ORD-9" },
+  };
+  show();
+  expect(await screen.findByRole("button", { name: "Issue and email" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Issue invoice" })).toBeEnabled();
+});
