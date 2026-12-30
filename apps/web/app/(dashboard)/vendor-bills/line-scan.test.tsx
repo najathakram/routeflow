@@ -847,6 +847,27 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(shown()).toEqual([COLA_3, BAG_1]);
     });
 
+    it.each([
+      ["24", 88, 529, [B]],
+      ["24", 94, 834, [B]],
+      ["2473", 90, 500, [B]],
+      ["24", 30, 500, [B]],
+      ["24", 90, 500, [B.slice(0, 6), B.slice(6)]],
+    ])(
+      "%s typed %s ms a key, a scan %s ms later (%j): both stay",
+      async (figure, gap, pause, cut) => {
+        await page.open();
+        const { qty } = boxes(0);
+        await typeOver(qty, figure, gap);
+        await wait(pause);
+        await type(qty, cut[0], 2);
+        if (cut[1]) (await wait(200), await type(qty, cut[1], 2));
+        key(qty, "Enter");
+        await reply();
+        expect(shown()).toEqual([`Acme Cola | ${figure} |  | 9.99`, BAG_1]);
+      },
+    );
+
     it("a slow scanner, 140 ms a key, counts", async () => {
       await page.open();
       await typeOver(boxes(0).qty, B, 140);

@@ -83,7 +83,10 @@ export function useLineScans<Row extends Line>(
     /** The last pieces of one kind, when they are a code together. */
     const run = (kind: RegExp) => {
       const same = pieces.slice(pieces.findLastIndex((p) => !kind.test(p.text)) + 1);
-      return digits(textOf(same)) >= 8 ? same : undefined;
+      // A person's figure before a scan is not joined: the scan's keys are quicker, or it has 12 digits by itself.
+      const quick = same.slice(same.findLastIndex((p) => !p.quick || p.text.length < 2) + 1);
+      const whole = same.slice(-1).filter((p) => digits(p.text) >= 12);
+      return [whole, quick, same].find((all) => digits(textOf(all)) >= 8);
     };
     const codes: string[] = [];
     let was: Row | undefined;
