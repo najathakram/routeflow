@@ -108,6 +108,8 @@ export interface InlineReturnSectionProps {
   editingOrderId?: string;
   /** W-3747: that order's unsaved change: the credit is then the one its save gives. */
   edit?: InlineReturnAsk["edit"];
+  /** W-3747: a refused save asked why goods are credited again. */
+  askedAgain?: boolean;
   /** Bumping this value resets every field and re-seeds from `entryOrderId` — mirrors the
    *  original dialog's "fresh attempt every time it opens" effect. */
   resetToken?: string | number;
@@ -179,6 +181,7 @@ export function InlineReturnSection({
   preferOrderId,
   editingOrderId,
   edit,
+  askedAgain,
   resetToken,
   getQuoteEnabled = true,
   waitingFor,
@@ -521,6 +524,13 @@ export function InlineReturnSection({
                     flaggedIds.has(line.productId) &&
                     !(line.alreadyReturnedReason ?? "").trim()
                   }
+                  // W-3747: a refused preview can't say whether the goods came back before, so the box is offered
+                  offerAgainReason={
+                    isRuling &&
+                    canOverrideCredit &&
+                    hasAnyQtyEntered([line]) &&
+                    (!!askedAgain || (!!edit && live.lastRefused))
+                  }
                   onlyBoughtActive={onlyBoughtActive(line.productId)}
                   onlyBoughtAvailable={!!quote}
                   refused={live.status === "refused" && live.refusedProductId === line.productId}
@@ -746,6 +756,7 @@ function ReturnLine({
   canOverrideCredit,
   hostOwnsRaise,
   needsAlreadyReturnedReason,
+  offerAgainReason,
   onlyBoughtActive,
   onlyBoughtAvailable,
   refused,
@@ -776,6 +787,7 @@ function ReturnLine({
   /** R-1594 item 4: the host refuses this line's raised price itself, so no "Why the lower price?" box. */
   hostOwnsRaise: boolean;
   needsAlreadyReturnedReason: boolean;
+  offerAgainReason: boolean;
   onlyBoughtActive: boolean;
   onlyBoughtAvailable: boolean;
   refused: boolean;
@@ -798,7 +810,7 @@ function ReturnLine({
       !!line.overrideReason ||
       !!(line.alreadyReturnedReason ?? "").trim());
   // M9: a typed note or price is never out of sight, and a decision that is not optional opens by itself
-  const forced = hasValue || needsAlreadyReturnedReason;
+  const forced = hasValue || needsAlreadyReturnedReason || offerAgainReason;
   const open = userOpen || forced;
 
   // BR-16: a row that opens by itself (a price typed on another row of the product opens the ruling row) pushes the box
@@ -1039,10 +1051,12 @@ function ReturnLine({
           </div>
         )}
 
-        {needsAlreadyReturnedReason || (hasAlreadyReturned && canOverrideCredit) ? (
+        {needsAlreadyReturnedReason ||
+        (hasAlreadyReturned && canOverrideCredit) ||
+        offerAgainReason ? (
           <Input
             className="max-lg:h-11"
-            label={`Why credit ${line.productName} again (required)`}
+            label={`Why credit ${line.productName} again (${hasAlreadyReturned ? "required" : "needed only if it came back before"})`}
             maxLength={CREDIT_OVERRIDE_REASON_MAX}
             disabled={locked}
             value={line.alreadyReturnedReason ?? ""}

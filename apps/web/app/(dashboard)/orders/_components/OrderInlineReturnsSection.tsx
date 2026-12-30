@@ -44,6 +44,8 @@ export interface OrderInlineReturnsSectionHandle {
   getDraft(): OrderInlineReturnsDraft | null;
   /** Clears the draft and collapses the section — called after a successful save. */
   reset(): void;
+  /** W-3747: the save asked why goods are credited again: show the reason box. */
+  askAgainReason(): void;
   /** Bumps on every discard/reset, so the save hook drops its returnKey/Idempotency-Key pair
    *  (SA-484i: a discarded draft's keys never carry into a new one). */
   generation(): number;
@@ -88,6 +90,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
   const [expanded, setExpanded] = React.useState(false);
   const [confirmDiscard, setConfirmDiscard] = React.useState(false);
   const [resetToken, setResetToken] = React.useState(0);
+  const [askedAgain, setAskedAgain] = React.useState(false);
   const stateRef = React.useRef<InlineReturnSectionState | null>(null);
   // #2406 (lead fold): SAVE captures only what the operator can SEE — a collapsed section never
   // contributes a draft, and collapsing one with lines entered asks to discard them first.
@@ -102,6 +105,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
     stateRef.current = null;
     setConfirmDiscard(false);
     setExpanded(false);
+    setAskedAgain(false);
     setResetToken((n) => n + 1);
   };
 
@@ -125,6 +129,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
         };
       },
       reset: discard,
+      askAgainReason: () => setAskedAgain(true),
       generation: () => genRef.current,
     }),
     [],
@@ -176,6 +181,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
           // SA-1060 A-4: in edit mode the quote names the order being edited, so it prices what the save will see
           editingOrderId={entryOrderId}
           edit={edit}
+          askedAgain={askedAgain}
           resetToken={resetToken}
           // the return's credit note is held for THIS order first, so it is not "for the next order"
           creditContext="thisOrder"

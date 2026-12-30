@@ -250,6 +250,56 @@ describe("order detail edit mode — Returns section (#2406)", () => {
     await waitFor(() => expect(saves()).toHaveLength(1));
   });
 
+  const refuse = (data: object, status = 409) =>
+    Promise.reject(Object.assign(new Error("Request failed"), { response: { status, data } }));
+  const whyAgain = () => screen.queryByLabelText(/^why credit widget again/i);
+
+  it("W-3747: price first, then a return the preview refuses: the reason box shows, stays while typing and is saved", async () => {
+    patch.mockImplementation((_url: string, body: any) =>
+      body.previewReturn
+        ? refuse({ message: "Its invoice must be updated first" })
+        : Promise.resolve({ data: order }),
+    );
+    render(
+      <Providers>
+        <OrderDetailPage />
+      </Providers>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /edit items/i }));
+    typePrice("1.8");
+    fireEvent.click(await screen.findByRole("button", { name: /^returns$/i }));
+    const pieces = await screen.findByLabelText(/^pieces$/i);
+    expect(whyAgain()).toBeNull();
+    fireEvent.change(pieces, { target: { value: "3" } });
+    await screen.findByText("Its invoice must be updated first");
+    const box = whyAgain()!;
+    for (const value of ["s", "second batch", "", "second batch"]) {
+      fireEvent.change(box, { target: { value } });
+      expect(whyAgain()).toBe(box);
+    }
+    expect(previews()).toHaveLength(1); // the reason asks for no new credit
+    fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(saves()[0][1].inlineReturn.items[0].alreadyReturnedReason).toBe("second batch");
+  });
+
+  it("W-3747: a save that asks why the goods are credited again opens the box, and the next save carries the reason", async () => {
+    await enterEditModeAndOpenReturns();
+    await waitForCurrentQuote();
+    expect(whyAgain()).toBeNull();
+    const code = "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED";
+    patch.mockImplementationOnce(() =>
+      refuse({ code, message: "Add a reason", productId: "p1" }, 400),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
+    await waitFor(() => expect(whyAgain()).not.toBeNull());
+    fireEvent.change(whyAgain()!, { target: { value: "s" } });
+    fireEvent.change(whyAgain()!, { target: { value: "second batch" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(saves()[1][1].inlineReturn.items[0].alreadyReturnedReason).toBe("second batch");
+  });
+
   it("a refusal (4xx) keeps edit mode open and shows the message near the Returns section", async () => {
     await enterEditModeAndOpenReturns();
     await waitForCurrentQuote();

@@ -35,6 +35,8 @@ export interface LiveReturnQuote {
   messageKind: "invalid" | "server" | null;
   /** The product a refusal names (RETURN_EXCEEDS_SALE and the override codes carry it). */
   refusedProductId: string | null;
+  /** The server's last answer was a refusal; stays true while the next one is pending. */
+  lastRefused: boolean;
   /** Failed only: ask again for the same lines. */
   retry: () => void;
 }
@@ -178,7 +180,8 @@ export function useLiveReturnQuote({
     send(latestKey.current, req);
   }, [send, setSettled]);
 
-  const base = { lastQuote, retry, refusedProductId: null as string | null };
+  const lastRefused = settled?.ok === false && settled.kind === "refused";
+  const base = { lastQuote, retry, lastRefused, refusedProductId: null as string | null };
   if (invalid !== null && request.items.length > 0) {
     return { ...base, status: "refused", quote: null, message: invalid, messageKind: "invalid" };
   }
