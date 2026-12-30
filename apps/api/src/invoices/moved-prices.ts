@@ -1,0 +1,146 @@
+import { Logger } from "@nestjs/common"; // discount-source: exempt (compares one line with its own figures; reads no mode)
+import {
+  computeLineSubtotal,
+  heldLevelState,
+  recomputeCategoryTax,
+  regulatedUnitBasis,
+  roundMoney,
+} from "@routeflow/pricing";
+import type { MovedPrice } from "@routeflow/types";
+import { packBaseline } from "../orders/staff-override";
+import { loadUnitLadders } from "../orders/unit-line-build";
+import { norm } from "../orders/unit-label-norm";
+import type { PrismaService } from "../prisma/prisma.service";
+import { creditedLineIdsOf } from "./invoice-edit-policy";
+import { ladderProduct, loadTierBaseline, unitPrices } from "./invoice-line-override";
+import { CUSTOMER_MOVE_ACTION, readMoveMeta } from "./invoice-moved-from";
+
+/** W-3621: a customer move writes its lines' prices down, and the invoice read sends them back beside this customer's own. */
+const log = new Logger("moved-prices");
+const movedLine = (i: any) => ({
+  id: i.id as string,
+  orderItemId: (i.orderItemId ?? null) as string | null,
+  productId: i.productId,
+  unitLabel: i.unitLabel,
+  unitsPerBox: i.unitsPerBox,
+  unitPrice: Number(i.unitPrice),
+  reason: (i.overrideReason ?? null) as string | null,
+});
+type MovedLine = ReturnType<typeof movedLine>;
+
+/** ONE text: an audit row takes 2,000 values at most, and an invoice may have more lines than that. */
+export const movedLines = (items: readonly any[]) => JSON.stringify(items.map(movedLine));
+
+const packOf = (l: { unitsPerBox?: unknown }) => Math.max(1, Number(l.unitsPerBox ?? 1));
+
+/** A line as the move wrote it down: by its id, else by an order line that is on one line only, then and now. */
+function recordOf(move: { meta: any }, items: readonly any[]) {
+  const rows: MovedLine[] = JSON.parse(move.meta.extra?.lines ?? "[]");
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return (l: any): MovedLine | undefined => {
+    const beside = (all: readonly any[]) => all.filter((x) => x.orderItemId === l.orderItemId);
+    const alone = () => l.orderItemId && beside(items).length === 1 && beside(rows).length === 1;
+    const r = byId.get(l.id) ?? (alone() ? beside(rows)[0] : undefined);
+    return r?.productId === l.productId &&
+      norm(r.unitLabel ?? "") === norm(l.unitLabel ?? "") &&
+      packOf(r) === packOf(l)
+      ? r
+      : undefined;
+  };
+}
+
+/** This customer's price of each line, by the functions that judge the save; null: none, or the unit or box size changed. */
+async function customerPrices(
+  prisma: PrismaService,
+  entitlements: Parameters<typeof loadTierBaseline>[2],
+  customerId: string,
+  lines: readonly any[],
+): Promise<Map<string, number | null>> {
+  const db = prisma.forTenant();
+  const ids = [...new Set(lines.map((l) => l.productId as string))];
+  const products = await db.product.findMany({ where: { id: { in: ids } } });
+  const ladders = await loadUnitLadders(db, ids);
+  const baseline = await loadTierBaseline(prisma, { customerId, items: lines }, entitlements);
+  const ctx = { ...baseline, ladders };
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const priceOf = (l: any): number | null => {
+    const product = byId.get(l.productId);
+    if (!product || (!l.unitLabel && packOf(l) !== packOf(product))) return null;
+    const tier = ctx.tierOf(product.id);
+    if (!l.unitLabel)
+      return packBaseline(product, tier, ctx.layerOf?.(product, null)).baselinePrice;
+    const live = heldLevelState(l, ladderProduct(product), ladders.get(product.id) ?? []);
+    return live === "live" ? unitPrices(ctx, product, l.unitLabel, tier).tierPrice : null;
+  };
+  return new Map(lines.map((l) => [l.id, roundMoney(priceOf(l) ?? 0) || null]));
+}
+
+/** Can a new price on this line be put back to exactly the amount it has now? */
+function putsBack(l: any, orderId: string | null, price: number): boolean {
+  const figures = { ...l, qty: Number(l.qty), freeUnits: 0 };
+  const discount = Number(l.discount ?? 0);
+  const at = (unitPrice: number) => computeLineSubtotal({ ...figures, unitPrice });
+  const subtotal = Number(l.subtotal);
+  const tax = recomputeCategoryTax({
+    ...l,
+    storedAmount: l.categoryTaxAmount,
+    unitBasisQty: regulatedUnitBasis(figures, l.unitsPerBox).unitBasisQty,
+    lineSubtotal: subtotal,
+  });
+  return (
+    !l.promoFreeUnits &&
+    l.priceType !== "PROMO" &&
+    Number(l.unitPrice) > 0 &&
+    !(discount && orderId) &&
+    at(price) >= discount &&
+    roundMoney(at(Number(l.unitPrice)) - discount) === subtotal &&
+    (tax.reason === "snapshot" || tax.reason === "none") &&
+    tax.amount === Number(l.categoryTaxAmount ?? 0)
+  );
+}
+
+/** Staff only. Undefined on an invoice that never moved and on a VOID one. */
+export async function movedPricesOf(
+  prisma: PrismaService,
+  entitlements: Parameters<typeof loadTierBaseline>[2],
+  inv: any,
+): Promise<MovedPrice[] | undefined> {
+  if (inv.status === "VOID") return undefined;
+  const db = prisma.forTenant();
+  const moves = await db.auditLog.findMany({
+    where: {
+      tenantId: inv.tenantId,
+      entityType: "invoice",
+      entityId: inv.id,
+      action: CUSTOMER_MOVE_ACTION,
+    },
+    orderBy: { createdAt: "desc" },
+    select: { meta: true },
+  });
+  if (!moves.length) return undefined;
+  const lines = inv.items.filter((l: any) => l.productId);
+  const moved = recordOf(moves[0], inv.items);
+  const leaving = moves.find((m) => readMoveMeta(m.meta)?.fromId === inv.customerId);
+  const before = leaving && recordOf(leaving, inv.items);
+  const credited = new Set(await creditedLineIdsOf(db, inv));
+  const prices = await customerPrices(prisma, entitlements, inv.customerId, lines).catch((e) => {
+    log.warn(`invoice ${inv.id}: customer prices not read: ${(e as Error)?.message}`);
+    return null; // Undo needs only what the move wrote down
+  });
+  return lines.map((l: any): MovedPrice => {
+    const now = Number(l.unitPrice);
+    const was = moved(l);
+    const then = before?.(l);
+    const own = prices?.get(l.id);
+    const back = !!then && then.unitPrice !== now;
+    const price = then ? (back ? then.unitPrice : undefined) : (own ?? undefined);
+    const left = own === null || credited.has(l.id) || !putsBack(l, inv.orderId, price ?? now);
+    return {
+      id: l.id,
+      ...(was && { was: was.unitPrice, reason: was.reason }),
+      ...(price !== undefined && { price }),
+      ...(back && { back }),
+      ...(left && { left }),
+    };
+  });
+}
