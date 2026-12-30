@@ -18,8 +18,8 @@ import {
  * quietly re-open the "Acme - Acme - Classic" corruption.
  *
  * A "writer file" is any non-spec file under src/ that has: (1) a `product|products` write call (create / update / upsert /
- * createMany / updateMany) whose block names `variantName` or `parentProductId`; (2) a `data.variantName =` assignment; or (3) a
- * `variantName:` object key that is not a type annotation or a `true` select flag.
+ * createMany / updateMany) whose block names `variantName` or `parentProductId`; (2) a `data.variantName =` assignment; (3) a
+ * `variantName:` object key that is not a type annotation or a `true` select flag; or (4) the rule's name, from any import.
  */
 const SRC = join(__dirname, "..");
 const API = join(SRC, "..");
@@ -70,7 +70,9 @@ const ALLOWED: Record<string, string> = {
   "import/import.service.ts":
     "SA-823 PR-2: a Family row's new variant is built as a create() dto (the planner's name and flavor) and handed to ProductsService.create; it writes no Product row itself",
   "products/product-variant-name.ts":
-    "W-3743: the ONE rule itself; it returns name, flavor and mark and touches no database",
+    "W-3743: hands the ONE rule on from @routeflow/pricing; it touches no database",
+  "products/variant-name-census-scan.ts":
+    "this census's own scanner: a pattern with the rule's name",
   "buyer/buyer-catalog-where.ts": "a search filter on variantName (read)",
   "common/safe-text-cell.ts": "the field-label map for the formula-lead refusal copy",
   "common/text-cell-guards.ts": "the formula-lead guard: reads the candidate name, writes nothing",
@@ -111,6 +113,7 @@ describe("B1 variant-name writer census", () => {
   }));
 
   const isWriterFile = (text: string): boolean => {
+    if (/\b(?:variantNameWrite|variantNameSave|enterFamily)\b/.test(text)) return true;
     for (const receiver of ["product", "products"]) {
       for (const b of callBlocks(text, receiver, WRITE_METHODS)) {
         if (/variantName|parentProductId/.test(b)) return true;
@@ -128,6 +131,11 @@ describe("B1 variant-name writer census", () => {
   it("every variant-name writer file is on a list: a new one must call the normaliser or be reasoned", () => {
     const unlisted = writerFiles.map((f) => f.rel).filter((r) => !known.has(r));
     expect(unlisted).toEqual([]);
+  });
+
+  it("a file that takes the rule straight from the shared package is seen", () => {
+    const file = 'import { variantNameSave as save } from "@routeflow/pricing";';
+    expect(isWriterFile(file)).toBe(true);
   });
 
   it("no list row is stale: each listed file still matches the scan", () => {
