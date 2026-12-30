@@ -130,7 +130,6 @@
     "app/(dashboard)/settings/_components/MailboxCard.tsx": 8,
     "app/(dashboard)/settings/_components/NotificationRulesCard.tsx": 1,
     "app/(dashboard)/settings/_components/NotificationsSettingsTab.tsx": 3,
-    "app/(dashboard)/settings/_components/PackingSlipCard.tsx": 1,
     "app/(dashboard)/settings/_components/RegulatedSettingsTab.tsx": 2,
     "app/(dashboard)/settings/_components/RouteDefaultsCard.tsx": 1,
     "app/(dashboard)/settings/_components/SendingDomainCard.tsx": 1,
