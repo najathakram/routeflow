@@ -229,6 +229,33 @@ describe("the open answers of a ready-made access, scanned at any depth", () => 
     },
   );
 
+  it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])(
+    "%s: the edit page works out the category tax of a changed line from this answer (W-3746)",
+    async (a) => {
+      jest.mock("@/lib/api/tracked-categories", () => ({}), { virtual: true }); // its hook is not called here
+      const { lineLevy } = jest.requireActual(
+        "../../../../web/app/(dashboard)/invoices/[id]/edit/_components/line-levy",
+      );
+      // 10 x 20.00 at 10%
+      const line = full("InvoiceItem", {
+        qty: 10,
+        boxes: null,
+        pieces: null,
+        unitsPerBox: null,
+        unitLabel: null,
+        subtotal: 200,
+        categoryTaxAmount: 20,
+        categoryTaxType: "PERCENT_OF_SALE",
+        categoryTaxRate: 0.1,
+        categoryPriceIncludesTax: false,
+      });
+      const one = await as([a], "InvoicesController.findOne", { ...invoice, items: [line] });
+      const total = (qty: number, unitPrice: number) =>
+        qty * unitPrice + lineLevy({}, { qty, unitPrice, discount: 0 }, one.items[0]);
+      expect([total(1, 20), total(20, 20), total(10, 18)]).toEqual([22, 440, 198]);
+    },
+  );
+
   it.each([INVOICES_ONLY, INVOICES_AND_PAYMENTS])("%s: the saved product lines", async (a) => {
     const productLines = [{ name: "Acme Pod", products: ["Acme Pod - Mint", "Acme Pod - Lime"] }];
     const key = "SettingsController.getInvoiceSettings";
