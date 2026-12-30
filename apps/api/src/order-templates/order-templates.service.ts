@@ -21,6 +21,7 @@ import { resolveFulfilPath } from "../orders/fulfil-path-resolver";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import { orderTotalsOf } from "../orders/order-totals";
 import { standingOrderLine } from "../orders/order-status-lines";
+import { stripHtml } from "../common/transforms/strip-html.transform";
 import { stampDiscountMode } from "../common/discount-tax-mode";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { isMergeContention } from "../orders/merge-contention";
@@ -1470,7 +1471,13 @@ export class OrderTemplatesService {
             subtotal,
             tax,
             total,
-            notes: standingOrderLine(template.name, skipNote),
+            // W-3787: the standing order's note travels with every order it makes, under the status line.
+            notes: [
+              standingOrderLine(template.name, skipNote),
+              stripHtml(template.notes ?? "").trim(),
+            ]
+              .filter(Boolean)
+              .join("\n"),
             requestedDeliveryDate: targetDay,
             // Denormalized flag — true when any (allowed) line is regulated.
             hasRegulated: lineItemsData.some((li) => li.trackedCategoryId != null),
