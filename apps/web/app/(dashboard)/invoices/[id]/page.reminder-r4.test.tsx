@@ -114,6 +114,16 @@ describe("InvoiceDetailPage — Send Reminder gate (R4)", () => {
   });
 });
 
+describe("InvoiceDetailPage: the reminder goes to the saved address (W-3745)", () => {
+  it("sends no address of its own", () => {
+    mockInvoice = invoice("OVERDUE", "30.00", "30.00");
+    mockSend.mockClear();
+    renderWithProviders(<InvoiceDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /send reminder/i }));
+    expect(mockSend.mock.calls[0][0]).toEqual({ id: mockInvoice.id });
+  });
+});
+
 describe("InvoiceDetailPage — reminder not recorded as a contact (W-1493 PR-2)", () => {
   const NOT_RECORDED = "It wasn't recorded as a contact. No need to send it again.";
   const sendWith = (res: Record<string, unknown>) => {

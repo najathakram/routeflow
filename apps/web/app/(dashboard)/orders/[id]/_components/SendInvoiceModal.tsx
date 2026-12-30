@@ -66,7 +66,7 @@ export function SendInvoiceModal({
   const [pdfLoading, setPdfLoading] = React.useState(false);
   const [printLoading, setPrintLoading] = React.useState(false);
   const [sent, setSent] = React.useState(false);
-  const [emailSent, setEmailSent] = React.useState(false);
+  const [emailSent, setEmailSent] = React.useState<string>();
   // IF-8b: the business CC list on this email; staff may drop an address for this send only
   const invoiceCc = useInvoiceCc();
   const ccShown = ccShownFor(invoiceCc.data?.recipients, data.customerEmail);
@@ -102,10 +102,10 @@ export function SendInvoiceModal({
 
   function handleSendEmail() {
     sendInvoiceEmail.mutate(
-      { shown, email: data.customerEmail!, ccRemove: ccDrop.removed },
+      { shown, ccRemove: ccDrop.removed },
       {
         onSuccess: (res) => {
-          setEmailSent(true);
+          setEmailSent(res.sentTo);
           setSent(true);
           toast({
             title: "Invoice emailed",
@@ -234,7 +234,7 @@ export function SendInvoiceModal({
                 className="flex items-center gap-2 rounded-lg bg-success-bg px-4 py-3 text-sm font-medium text-success"
               >
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
-                Email sent to {data.customerEmail}
+                Email sent to {emailSent}
               </div>
             ) : (
               <button

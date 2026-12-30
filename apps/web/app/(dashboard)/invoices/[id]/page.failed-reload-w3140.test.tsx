@@ -167,7 +167,7 @@ it("$40.00 recorded, the reload fails: the page and the payment form both say so
   mockRead.mockResolvedValue(invoice(40));
   fireEvent.click(form.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(screen.queryByText(WORDS)).toBeNull());
-  expect(amount()).toHaveValue(60); // the form starts again from the new balance, as after any reload
+  expect(amount()).toHaveValue(15); // what was typed stays (W-3745); an untouched amount would read 60
   expect(mockPost).toHaveBeenCalledTimes(1); // Try again sends no payment
 });
 
