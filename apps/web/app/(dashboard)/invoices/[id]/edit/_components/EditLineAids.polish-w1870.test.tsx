@@ -2,7 +2,7 @@ import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { EditPriceAids, type EditLineAidsState } from "./EditLineAids";
 
-/** W-1870 polish (R2/R3 on the edit page): the cost figure and the eye follow the invoice-line cue size. */
+/** W-1870 polish (R2/R3 on the edit page): the cost figure keeps its size. */
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn() } }));
 jest.mock("@/lib/api/cost-history", () => ({
   useCostHistory: () => ({ data: [], isLoading: false }),
@@ -17,7 +17,7 @@ const aids = {
 } as unknown as EditLineAidsState;
 
 describe("EditPriceAids polish (W-1870)", () => {
-  it("keeps the default cue size (the 90px Rate column) and the eye still has its name", () => {
+  it("keeps the default cue size (the 90px Rate column); no eye of its own", () => {
     renderWithProviders(
       <EditPriceAids
         aids={aids}
@@ -27,9 +27,7 @@ describe("EditPriceAids polish (W-1870)", () => {
         onPatch={jest.fn()}
       />,
     );
-    expect(screen.getByRole("button", { name: "Show cost & margin" })).toBe(
-      screen.getByTestId("cost-eye"),
-    );
-    expect(screen.getByTestId("cost-eye")).not.toHaveAttribute("aria-label");
+    expect(screen.getByText(/^cost \$2\.00/).className).toContain("text-[10px]");
+    expect(screen.queryByRole("button", { name: /(show|hide) cost/i })).toBeNull();
   });
 });

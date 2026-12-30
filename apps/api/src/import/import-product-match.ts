@@ -18,6 +18,8 @@ export interface MatchCandidate {
   barcode: string | null;
   kind: string;
   isActive: boolean;
+  variantName?: string | null;
+  nameIsWhole: boolean;
   parentProductId: string | null;
   parent: { name: string } | null;
   unitsPerBox: number | null;
@@ -135,6 +137,8 @@ export async function prefetchMatchCandidates(
         barcode: true,
         kind: true,
         isActive: true,
+        variantName: true,
+        nameIsWhole: true,
         parentProductId: true,
         parent: { select: { name: true } },
         unitsPerBox: true,

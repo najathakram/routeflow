@@ -1,3 +1,5 @@
+import { productDisplayName } from "../products/product-display-name";
+
 /**
  * Pure matching logic for supplier-invoice scan lines. No Nest/Prisma imports —
  * the catalog and token weights are passed in, so specs run with zero mocks.
@@ -15,8 +17,18 @@ export interface CatalogProduct {
   sku: string | null;
   barcode: string | null;
   unitSku?: string | null;
+  variantName?: string | null;
+  nameIsWhole: boolean;
   parentProductId?: string | null;
   parent?: { name: string } | null;
+}
+
+/** A row a bill line can be matched with. Both fields are required, so a read that forgets one fails the type check. */
+export interface MatchProduct extends CatalogProduct {
+  /** A FAMILY row is a heading: never a match, never offered. */
+  kind: string;
+  /** Archived products are matched too, but never make an active one unsure. */
+  isActive: boolean;
 }
 
 export interface MatchCandidate {
@@ -35,15 +47,12 @@ export interface LineMatch {
   candidates?: MatchCandidate[];
 }
 
-/** Mirrors apps/web/lib/product-display.ts PRODUCT_NAME_SEPARATOR. */
-const SEPARATOR = " - ";
-
 export function composedProductName(p: CatalogProduct): string {
   const parentName = p.parent?.name?.trim();
-  if (!p.parentProductId || !parentName) return p.name;
+  if (p.nameIsWhole) return productDisplayName(p, parentName);
   // Legacy variants sometimes already carry the parent prefix — don't double it.
-  if (p.name.toLowerCase().startsWith(parentName.toLowerCase())) return p.name;
-  return `${parentName}${SEPARATOR}${p.name}`;
+  if (!parentName || p.name.toLowerCase().startsWith(parentName.toLowerCase())) return p.name;
+  return productDisplayName({ ...p, variantName: null }, parentName);
 }
 
 export function normalizeForMatch(s: string): string {
@@ -82,7 +91,7 @@ function weightOf(t: string, weights: Map<string, number>): number {
 export function matchLine(
   raw: string,
   scannedSku: string | null | undefined,
-  products: CatalogProduct[],
+  products: MatchProduct[],
   weights: Map<string, number>,
 ): LineMatch {
   const rawTrim = (raw ?? "").trim();
@@ -96,17 +105,26 @@ export function matchLine(
     return { matchedProductId: null, matchedProductName: null, confidence: "none" };
   }
 
-  // 1. Exact name — bare OR composed.
-  for (const p of products) {
-    const composed = composedProductName(p);
-    if (p.name.toLowerCase() === rawLower || composed.toLowerCase() === rawLower) {
-      return { matchedProductId: p.id, matchedProductName: composed, confidence: "high" };
-    }
+  // 1. Exact name — bare OR composed. A full name wins over a bare flavor. Two active equals ("Mint" in
+  //    two families) are no sure match (W-3743); an archived one beside an active one changes nothing.
+  const sellable = products.filter((p) => p.kind !== "FAMILY");
+  const isWholeName = (p: MatchProduct) => composedProductName(p).toLowerCase() === rawLower;
+  const named = sellable.filter((p) => p.name.toLowerCase() === rawLower || isWholeName(p));
+  const active = named.filter((p) => p.isActive);
+  const whole = active.filter(isWholeName);
+  const equals = whole.length ? whole : active;
+  const sure = equals.length > 1 ? undefined : (equals[0] ?? named[0]);
+  if (sure) {
+    return {
+      matchedProductId: sure.id,
+      matchedProductName: composedProductName(sure),
+      confidence: "high",
+    };
   }
 
   // 2. Exact SKU / barcode — against the raw text (legacy behaviour) AND the
   //    scanned per-line item code.
-  for (const p of products) {
+  for (const p of sellable) {
     const pSku = p.sku?.toLowerCase() ?? null;
     const pUnit = p.unitSku?.toLowerCase() ?? null;
     if (
@@ -122,6 +140,23 @@ export function matchLine(
     }
   }
 
+  if (equals.length > 1) {
+    return {
+      matchedProductId: null,
+      matchedProductName: null,
+      confidence: "low",
+      candidates: equals
+        .map((p) => ({
+          productId: p.id,
+          name: composedProductName(p),
+          sku: p.sku ?? null,
+          score: 1,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 5),
+    };
+  }
+
   // 3. Weighted fuzzy overlap vs composed names.
   const rawToks = tokensOf(rawTrim);
   if (rawToks.length === 0) {
@@ -130,7 +165,7 @@ export function matchLine(
   const rawSet = new Set(rawToks);
   const rawWeight = [...rawSet].reduce((s, t) => s + weightOf(t, weights), 0);
   const scored: Array<{
-    p: CatalogProduct;
+    p: MatchProduct;
     composed: string;
     score: number;
     hits: number;
@@ -166,7 +201,7 @@ export function matchLine(
       a.composed.localeCompare(b.composed),
   );
   const candidates: MatchCandidate[] = scored
-    .filter((s) => s.score >= 0.25)
+    .filter((s) => s.score >= 0.25 && s.p.kind !== "FAMILY")
     .slice(0, 5)
     .map((s) => ({
       productId: s.p.id,
@@ -175,7 +210,8 @@ export function matchLine(
       score: Math.round(s.score * 100) / 100,
     }));
   const best = scored[0];
-  if (best && best.score >= 0.6) {
+  // A line closest to a heading names no flavor: its flavors are offered, none is picked.
+  if (best && best.score >= 0.6 && best.p.kind !== "FAMILY") {
     return {
       matchedProductId: best.p.id,
       matchedProductName: best.composed,

@@ -1,5 +1,6 @@
 import { Logger } from "@nestjs/common";
 import type { RecurringSaleRunKey } from "@routeflow/types"; // type only: the api never value-imports the package (L-261)
+import { API_ERROR_CODES } from "../common/api-error-codes";
 
 // A leaf module: the issue-sale door (orders) reads it without loading the run's own modules, which import orders.
 
@@ -7,6 +8,21 @@ import type { RecurringSaleRunKey } from "@routeflow/types"; // type only: the a
 export const RUN_STATUS_SUCCESS = "SUCCESS";
 /** B1251: "already billed, not emailed"; pinned to `RUN_SEND_FAILED_PREFIX` by run-prefix-single-source.spec.ts. */
 export const RUN_SEND_FAILED_ERROR = "The invoice was created but could not be emailed";
+/** REG-B106: "already billed, the bookkeeping after it failed"; pinned to `RUN_UNFINALIZED_PREFIX` by the same spec. */
+export const RUN_UNFINALIZED_ERROR = "The invoice was created but the run could not be finalized";
+
+/**
+ * The stored words for a run whose send failed. W-3664: when the email did go they say so, and carry the code the web
+ * tells this run by (the draft still has to be issued).
+ */
+export function runSendFailure(invoiceId: string, err: any): string {
+  const { code, message } = err?.response ?? {};
+  const words =
+    code === API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING
+      ? `${RUN_UNFINALIZED_ERROR} (invoice ${invoiceId}): ${code}: ${message}`
+      : `${RUN_SEND_FAILED_ERROR} (invoice ${invoiceId}): ${code ?? err?.message ?? "unknown error"}`;
+  return words.slice(0, 500);
+}
 
 /**
  * W-2609: issuing the draft a repeating run left clears that run's message. `saleKey` is the sale's stored key,
@@ -33,6 +49,7 @@ export async function clearIssuedRunError(
         OR: [
           { lastError: { in: unfinished } },
           { lastError: { startsWith: RUN_SEND_FAILED_ERROR } },
+          { lastError: { startsWith: RUN_UNFINALIZED_ERROR } },
         ],
       },
       data: { lastRunStatus: RUN_STATUS_SUCCESS, lastError: null },

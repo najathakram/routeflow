@@ -16,7 +16,7 @@ export const COST_DISPLAY_COPY = {
   title: "Costs on screen",
   help: "How pages with costs, margins and profit open. Press the eye on a page to switch until you leave it.",
   notChosen:
-    "Nothing chosen yet: New sale opens with costs hidden, the other pages with costs shown.",
+    "Nothing chosen yet: New sale, invoice edit and orders open with costs hidden, the other pages with costs shown.",
   readOnly: "Only a business admin can change this setting.",
   loadFailed: "Couldn't load the costs on screen setting.",
   saveFailed: "Couldn't save the costs on screen setting",
