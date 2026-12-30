@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { StaffAccessValue } from "@/lib/staff-access";
 import NewInvoicePage from "./page";
 
@@ -167,6 +167,7 @@ async function scan(user: User, product: Record<string, unknown>) {
 }
 /** The lines for acme-a, before the customer is changed. */
 let access = { limited: false, mayRecordPayments: false, pricesOpen: false };
+let kind = /^fee or correction \(no products\)$/i;
 async function open(...products: Array<Record<string, unknown>>) {
   const user = userEvent.setup();
   const view = renderWithProviders(
@@ -175,8 +176,7 @@ async function open(...products: Array<Record<string, unknown>>) {
     </StaffAccessValue>,
   );
   if (!access.limited) {
-    const start = { name: /^fee or correction \(no products\)$/i };
-    await user.click(await screen.findByRole("button", start));
+    await user.click(await screen.findByRole("button", { name: kind }));
   }
   await pick(user, "acme-a");
   for (const p of products) await scan(user, p);
@@ -214,6 +214,7 @@ beforeEach(() => {
   mockRight = true;
   access = { limited: false, mayRecordPayments: false, pricesOpen: false };
   mockLadder = [];
+  kind = /^fee or correction \(no products\)$/i;
   Element.prototype.scrollIntoView = jest.fn();
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
@@ -329,4 +330,76 @@ it.each([
   await change(user, "acme-b");
   expect(prices()).toEqual([18]);
   expect(box()).toBeNull();
+});
+
+it("a line given free is named, without a button, and Update all leaves it free", async () => {
+  const { user } = await open(COLA, GUM);
+  await type(user, 0, "19");
+  await type(user, 1, "0");
+  await change(user, "acme-b");
+  expect(screen.getByText("Not changed: Gum (acme-b's price is $22.80).")).toBeInTheDocument();
+  expect(button(/for Gum$/)).not.toBeInTheDocument();
+  await press(user, "Update the price");
+  expect(prices()).toEqual([18, 0]);
+});
+
+it("a price that would bring a line below its own discount is named, without a button", async () => {
+  const { user } = await open(COLA, GUM);
+  await type(user, 0, "20");
+  const [discount] = screen.getAllByLabelText<HTMLInputElement>("Line discount");
+  await user.clear(discount);
+  await user.type(discount, "20");
+  await user.tab();
+  await change(user, "acme-b");
+  expect(screen.getByText("Not changed: Cola (acme-b's price is $18.00).")).toBeInTheDocument();
+  expect(button(/for Cola$/)).not.toBeInTheDocument();
+  expect(prices()).toEqual([20, 22.8]); // Gum by itself, with its Undo
+  expect(button("Undo Gum: back to $24.00")).toBeInTheDocument();
+});
+
+it("a price typed while no customer is chosen stays, with the button", async () => {
+  const { user } = await open(COLA);
+  await user.click(screen.getByTitle("Remove customer"));
+  await type(user, 0, "19");
+  await pick(user, "acme-b");
+  expect(prices()).toEqual([19]);
+  expect(screen.queryByTitle(/^Changed from/)).not.toBeInTheDocument();
+  expect(button("Use $18.00 for Cola")).toBeInTheDocument();
+});
+
+it("a scan right after a press, or on the button, adds its line", async () => {
+  const { user } = await open(COLA);
+  await change(user, "acme-b");
+  await press(user, "Undo Cola: back to $20.00");
+  const field = screen.getByPlaceholderText(/scan barcode, or type product name/i);
+  await waitFor(() => expect(field).toHaveFocus());
+  mockBarcodeProduct = TEA;
+  await user.keyboard("CODE{Enter}");
+  expect(await screen.findByDisplayValue("Tea")).toBeInTheDocument();
+  expect(prices()).toEqual([20, 9]);
+
+  act(() => screen.getByRole("button", { name: "Use $18.00 for Cola" }).focus());
+  mockBarcodeProduct = GUM;
+  await user.keyboard("CODE{Enter}");
+  expect(await screen.findByDisplayValue("Gum")).toBeInTheDocument();
+  expect(prices()[0]).toBe(20);
+});
+
+it("a New sale's Case line: its own price is the server's to work out, an undone one is sent", async () => {
+  kind = /^new invoice/i;
+  mockLadder = [CASE];
+  const { user } = await open(WATER);
+  await user.selectOptions(await screen.findByLabelText("Sell Water by"), "Case");
+  await waitFor(() => expect(prices()).toEqual([24]));
+  await change(user, "acme-b");
+  await waitFor(() => expect(prices()).toEqual([22]));
+  const sent = async () => {
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    return createSaleMutate.mock.calls.at(-1)![0].items[0];
+  };
+  await press(user, "Undo Water: back to $24.00");
+  expect(await sent()).toMatchObject({ unitLabel: "Case", unitPrice: 24 });
+  await press(user, "Use $22.00 for Water");
+  expect(await sent()).not.toHaveProperty("unitPrice");
+  expect(createSaleMutate).toHaveBeenCalledTimes(2);
 });

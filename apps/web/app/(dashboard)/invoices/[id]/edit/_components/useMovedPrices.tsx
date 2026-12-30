@@ -4,6 +4,7 @@ import type { MovedPrice } from "@routeflow/types";
 import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
 import { unitPickerValueOf } from "@/lib/order-line-unit";
 import { movedWords as words, offerOf, priceDiffers } from "@/lib/moved-prices";
+import { isTouchFirst } from "@/lib/touch-first";
 import type { LineItemState } from "./edit-body";
 
 type Written = "unitPrice" | "overrideReason" | "startedFrom" | "priceEdited";
@@ -30,8 +31,11 @@ export function useMovedPrices<L extends MovedLine>(o: {
   who: string;
   updateItem: (key: string, patch: Partial<Pick<LineItemState, Written>>) => void;
   totalOf: (items: L[]) => number;
+  /** To the page's scan field, where it has one. */
+  toScan?: (now?: boolean) => void;
 }) {
-  const { items, who, updateItem } = o;
+  const { items, who, updateItem, toScan } = o;
+  const onScanKey = toScan && (() => toScan(true));
   const pressed = React.useRef({ key: "", at: 0 });
   /** What the last Undo put back, a line's key or "all", and whose: its sentence stays, for the cursor is on it. */
   const [undone, setUndone] = React.useState<string>();
@@ -92,6 +96,8 @@ export function useMovedPrices<L extends MovedLine>(o: {
             updateItem(it.key, { overrideReason: m.reason ?? undefined });
       // off the button, so a scan that follows presses nothing
       setTimeout(toSentence);
+      // a phone's keyboard would rise over the page, so no field takes the cursor there
+      if (!isTouchFirst()) toScan?.();
     };
 
   function sentence() {
@@ -118,7 +124,12 @@ export function useMovedPrices<L extends MovedLine>(o: {
     const row = (those: Row[], undo: boolean, text: string, action: string) =>
       (those.length > 0 || n + k > 1) && (
         <div key={String(undo)} style={{ visibility: those.length ? undefined : "hidden" }}>
-          <FamilyPriceOffer text={text} action={action} onAction={press(those, "all", undo)} />
+          <FamilyPriceOffer
+            text={text}
+            action={action}
+            onAction={press(those, "all", undo)}
+            onScanKey={onScanKey}
+          />
         </div>
       );
     const two = [
@@ -172,6 +183,7 @@ export function useMovedPrices<L extends MovedLine>(o: {
               : words.useFor(action, r.it.description))
           }
           onAction={press([r], key, r.marked)}
+          onScanKey={onScanKey}
         />
       </div>
     );

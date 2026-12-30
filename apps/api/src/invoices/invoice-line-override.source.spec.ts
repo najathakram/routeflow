@@ -51,7 +51,8 @@ describe("loadOverride source (SA-1034 rule 6)", () => {
       const findFirst = jest
         .fn()
         .mockResolvedValue({ meta: { extra: { lines: movedLines([before]) } } });
-      const withMoves = { ...prisma, forTenant: () => ({ ...db, auditLog: { findFirst } }) };
+      const forTenant = () => ({ ...db, auditLog: { findFirst } });
+      const withMoves = { forTenant, getTenantId: () => "t1" } as never;
       const inv = { ...dto, id: "i1", tenantId: "t1" };
       const ctx = await loadOverride(withMoves, inv, new Map() as never, operator, "request");
       expect(findFirst.mock.calls[0][0].where).toMatchObject({ tenantId: "t1", entityId: "i1" });

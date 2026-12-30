@@ -31,6 +31,8 @@ export function useCustomerSwitch(o: {
   tierFor: (productId: string) => number;
   priceLayer: { layerOf: (productId: string) => readonly CustomerLayerUnit[] | undefined };
   totalsOf: (items: LineItemState[]) => { total: number };
+  shownLineTotal: (it: LineItemState) => number;
+  toScan: (now?: boolean) => void;
 }) {
   const { customer, items, tierFor, pricingGate: gate } = o;
   const client = useQueryClient();
@@ -40,7 +42,9 @@ export function useCustomerSwitch(o: {
   const [last, setLast] = React.useState({ id, from: id, lines: [] as LineItemState[] });
   if (last.id !== id) {
     const lines = items.filter((it) => it.productId && !o.unpriced.current!.has(it.key));
-    setLast(last.id ? { id, from: last.id, lines } : { ...last, id });
+    // a price typed while no customer was chosen is the one the next customer's stands against
+    const typed = (it: LineItemState) => lines.find((l) => l.key === it.key && l.priceEdited) ?? it;
+    setLast(last.id ? { id, from: last.id, lines } : { ...last, id, lines: last.lines.map(typed) });
   }
   const before = new Map(id && last.from !== id ? last.lines.map((it) => [it.key, it]) : []);
 
@@ -68,7 +72,10 @@ export function useCustomerSwitch(o: {
     if (mine === null) return [{ ...row, unread: true }];
     const price = mine?.unitPrice;
     const none = price === undefined && !priceDiffers(it.unitPrice, was.unitPrice);
-    return [{ ...row, price, ...(none && { left: true }) }];
+    // only named, as on a saved invoice (putsBack in moved-prices.ts): a free line, a discount above the new amount
+    const isOffer = !!mine && priceDiffers(mine.unitPrice, it.unitPrice);
+    const named = isOffer && (!(was.unitPrice > 0) || o.shownLineTotal({ ...it, ...mine }) < 0);
+    return [{ ...row, price, ...((none || named) && { left: true }) }];
   };
   const waits = gate.blockPick && !gate.failed;
 
@@ -82,6 +89,7 @@ export function useCustomerSwitch(o: {
     moved: allowed && !waits ? items.flatMap(movedOf) : undefined,
     who: customer?.businessName ?? "this customer",
     totalOf: (lines) => o.totalsOf(lines).total,
+    toScan: o.toScan,
     updateItem: (key, { unitPrice }) =>
       o.setItems((prev) =>
         prev.map((it) => {

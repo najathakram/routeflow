@@ -946,7 +946,7 @@ export default function NewInvoicePage() {
   };
   const famPrices = { layerLineFor, layerLevelLine, priceLayer, pricingGate, toScan };
   const fam = useFamilyPrice({ goods, setItems, customer, customerPricesData, ...famPrices });
-  const switched = { customer, items, setItems, seen: seenProducts, totalsOf };
+  const switched = { customer, items, setItems, seen: seenProducts, totalsOf, shownLineTotal };
   const moved = useCustomerSwitch({ ...famPrices, ...priced, ...switched });
   const unsettled = goods.some((g) => isPendingDefaultUnit(toUnitLine(g))); // counts 1 box, not the taps
 
