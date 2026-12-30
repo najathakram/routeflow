@@ -183,6 +183,7 @@ describe("invoices list: the business's columns", () => {
       const two = ["Acme Pod 30K 5-CT · 3\u00a0pcs", "Acme Bolt · 4\u00a0pcs"];
       const button = () => within(where).getByRole("button", { name: /what was sold on INV1001$/ });
       expect(products()).toEqual(two);
+      expect(within(where).getByText("Acme Bolt")).toHaveClass("break-words"); // the flavor is at the end: never cut
       for (let press = 0; press < 2; press++) {
         expect(button()).toHaveTextContent("+3 more");
         expect(button()).toHaveAttribute("aria-expanded", "false");

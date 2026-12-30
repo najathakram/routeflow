@@ -24,16 +24,19 @@ export function InvoiceSoldCell({
   const more = rows.length - FIRST;
   const word = open ? "Show less" : `+${more} more`;
   return (
-    // w-0 min-w-full: a long name never widens the table; min-h: two products and the button, so no row jumps
+    // w-0 min-w-full: a long name never widens the table; min-h: no row jumps while it loads
     <div
       aria-busy={sold === undefined}
-      className={cn("w-0 min-w-full text-sm text-navy", card ? "min-h-[84px]" : "min-h-[56px]")}
+      className={cn(
+        "w-0 min-w-full text-sm text-navy",
+        card ? !sold && "min-h-[84px]" : "min-h-[56px]",
+      )}
     >
       {sold === null && <p className="text-navy/70">Open to see the lines</p>}
       <ul>
         {(open ? rows : rows.slice(0, FIRST)).map(({ name, headline }, i) => (
           <li key={i} className="flex gap-1">
-            <span title={name} className={open ? "min-w-0 break-words" : "truncate"}>
+            <span title={name} className="min-w-0 break-words">
               {name}
             </span>
             <span className="max-w-[65%] shrink-0 tabular-nums"> · {wrapBetween(headline)}</span>
