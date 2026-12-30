@@ -26,8 +26,9 @@
  *     boxes x pack + pieces, and it may never disagree with a recoverable pack). Never the live
  *     product, never a sibling's pack. A changed line that was stored with a box split (or is sent
  *     with one) and has no recoverable pack is refused: "set the box and piece count for <line> to
- *     edit it". A brand-new line (no stored row) has no snapshot: the write moment is the snapshot
- *     moment, so the live pack is its last resort (SA-077).
+ *     edit it". A brand-new line (no stored row) or a row swapped to another product has no snapshot:
+ *     the write moment is the snapshot moment, so the live pack is its last resort (SA-077), stored
+ *     with or without a split.
  */
 
 import { BadRequestException } from "@nestjs/common";
@@ -501,6 +502,9 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       if (explicit != null && res.pack === explicit) attestedPack = explicit;
       if (res.warn) ctx.warn(res.warn);
     }
+    // W-3547: a new or swapped line with no split is sold at today's pack too: the levy and the next edit read it.
+    if ((!row || productChanged) && unitsPerBox == null && Number(livePack) > 1)
+      unitsPerBox = Number(livePack);
     // Reports a payload/live divergence only; the pack above was already chosen without the live one.
     const splitPack =
       item.boxes != null || item.pieces != null
