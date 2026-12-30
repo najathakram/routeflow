@@ -63,6 +63,7 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
         tenantId,
         customerId,
         name,
+        createdAt: new Date("2026-01-01T00:00:00Z"), // older than any run hour the spec stages
         daysOfWeek: [1, 2, 3, 4, 5, 6, 7],
         createdByRole: "OPERATOR",
         itemsEditedByRole: "OPERATOR",
@@ -219,6 +220,34 @@ describeDb("W-3672: a standing order saved with its answer lost is made once", (
     await runWith(async () => undefined, 2);
     expect((await cases()).reduce((sum, qty) => sum + qty, 0)).toBe(2 * AUTO);
     expect(await stock()).toBe(100 - 2 * AUTO);
+  });
+
+  it("W-3673: a restart after the first of two, a cart takes that order in, the next run makes the second only", async () => {
+    await makeTemplate("T2");
+    const tick = (hour: number) => new Date(new Date().setUTCHours(hour, 0, 0, 0));
+    const real = (templates as any).createOrderFromTemplate.bind(templates);
+    const create = jest.spyOn(templates as any, "createOrderFromTemplate");
+    // the second template's work never starts: the run hangs there, as after a stop
+    await new Promise<void>((resolve, reject) => {
+      create.mockImplementationOnce(real).mockImplementationOnce(() => {
+        resolve();
+        return new Promise(() => {});
+      });
+      templates.generateDailyOrders(tick(6)).catch(reject);
+    });
+    create.mockRestore();
+    expect(await cases()).toEqual([AUTO]);
+    await as(async () => {
+      const items = [{ productId, qty: CART }];
+      const { id } = await orders.create({ customerId, items }, operator, { skipAutoMerge: true });
+      await raw.order.update({ where: { id }, data: { skipAutoMerge: false } });
+      await orders.mergeAllPendingForCustomer(customerId);
+      expect((await all()).map((o) => o.id)).toEqual([id]); // the first order's own row is gone
+    });
+    for (const hour of [8, 10, 12]) await templates.generateDailyOrders(tick(hour));
+    expect((await cases()).reduce((sum, qty) => sum + qty, 0)).toBe(2 * AUTO + CART);
+    expect(await stock()).toBe(100 - 2 * AUTO - CART);
+    expect(sendToUser).not.toHaveBeenCalled();
   });
 
   it("the key speaks for the run only: after a delete a person's press makes the order", async () => {

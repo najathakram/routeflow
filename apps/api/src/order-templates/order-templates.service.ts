@@ -75,7 +75,7 @@ import {
   lockTemplateThenFindReplay,
   replayCutoff,
 } from "./generate-replay";
-import { runHourFor } from "./standing-run";
+import { runDayKey, runTurn } from "./standing-run";
 import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 
 const runKeys = new IdempotencyService();
@@ -717,13 +717,13 @@ export class OrderTemplatesService {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  /** Three runs a day; each business has exactly one, the first on its own calendar day (`runHourFor`). */
-  @LeaderCron("0 6,8,10 * * *", "order-templates.generateDailyOrders", { timeZone: "UTC" })
+  /** Each business's own run is the first on its own calendar day (`runHourFor`); the later ones, and 12:00, catch up a missed one. */
+  @LeaderCron("0 6,8,10,12 * * *", "order-templates.generateDailyOrders", { timeZone: "UTC" })
   async runDailyOrders() {
     await this.generateDailyOrders(new Date());
   }
 
-  /** With a `tick`, only the businesses whose run it is; without one, every business. */
+  /** With a `tick`, only the businesses whose run it is or was, unless marked finished; without one, every business, and no marks. */
   async generateDailyOrders(tick?: Date) {
     const today = tick ?? new Date();
     // ISO weekday: 1=Mon, 7=Sun
@@ -738,12 +738,13 @@ export class OrderTemplatesService {
       where: { status: "ACTIVE" },
       select: { id: true, config: { select: TENANT_ZONE_SELECT } },
     });
-    const activeTenants = businesses.filter(
-      (t) =>
-        !tick ||
-        runHourFor(startOfUtcDay(tick), zoneFromConfig(t.config, { tenantId: t.id }).zone) ===
-          tick.getUTCHours(),
-    );
+    const activeTenants = businesses.flatMap((t): Array<{ id: string; missed?: Date }> => {
+      const turn = tick ? runTurn(tick, zoneFromConfig(t.config, { tenantId: t.id }).zone) : {};
+      return turn ? [{ id: t.id, ...turn }] : [];
+    });
+    const day = startOfUtcDay(today);
+    const markKey = runDayKey("done", day);
+    const noMark = new Set<string>(); // already marked, or failed with nobody told: the next run tries again
 
     let totalCreated = 0;
     let totalSkipped = 0;
@@ -814,13 +815,29 @@ export class OrderTemplatesService {
       }
     };
 
+    // W-3673: after its notice, so a stop between the two repeats the notice and never loses it.
+    const keepNoOrder = async (tenantId: string, template: DueTemplate, ctx: CronRun) => {
+      if (tick && !ctx.replayed)
+        await this.saveRunKey(runDayKey(template.id, day), tenantId, { orderId: null });
+    };
+
     const attempted = new Set<string>(); // templates this run already dealt with: a business's second try passes them by
-    const runBusiness = (tenant: { id: string }) =>
+    const runBusiness = (tenant: { id: string; missed?: Date }) =>
       this.tenantCtx.run(tenant.id, async () => {
+        if (tick && (await this.isRunFinished(markKey, tenant.id))) {
+          noMark.add(tenant.id);
+          return;
+        }
         const templates = await this.prisma.forTenant().orderTemplate.findMany({
           // REG-B131: a removed (soft-deleted) customer's standing orders stop firing. Stateless on
           // purpose: restoreCustomer() clears deletedAt and the template resumes with no other write.
-          where: { isActive: true, daysOfWeek: { has: dayOfWeek }, customer: { deletedAt: null } },
+          where: {
+            isActive: true,
+            daysOfWeek: { has: dayOfWeek },
+            customer: { deletedAt: null },
+            // its own run would not have seen a newer one; an edited one is still due, so never `updatedAt`
+            ...(tenant.missed && { createdAt: { lte: tenant.missed } }),
+          },
           include: { items: true, customer: { select: { businessName: true } } },
         });
 
@@ -845,8 +862,20 @@ export class OrderTemplatesService {
               requestedDeliveryDate: startOfUtcDay(today),
             },
           });
+          // Before anything is sent or suspended: the order may be merged away or deleted since, or none was made.
+          const dealtWith =
+            existing ??
+            (await runKeys.checkOrThrow(
+              runDayKey(template.id, day),
+              tenant.id,
+              RUN_SCOPE,
+              this.prisma,
+            ));
           attempted.add(template.id);
-          if (existing) {
+          if (dealtWith) {
+            // the run that held it stopped before anyone was told
+            if (tenant.missed && existing?.status === OrderStatus.DRAFT)
+              heldForCredit.set(tenant.id, (heldForCredit.get(tenant.id) ?? 0) + 1);
             totalSkipped++;
             continue;
           }
@@ -854,8 +883,10 @@ export class OrderTemplatesService {
           const ctx: CronRun = { ban: null };
           const outcome = await attemptOne(tenant.id, template, ctx, false);
           if (outcome === "created") totalCreated++;
-          else if (outcome === "skipped") totalSkipped++;
-          else toRetry.push({ tenantId: tenant.id, template, ctx });
+          else if (outcome === "skipped") {
+            totalSkipped++;
+            await keepNoOrder(tenant.id, template, ctx);
+          } else toRetry.push({ tenantId: tenant.id, template, ctx });
         }
         totalSuppressed += suppressed;
       });
@@ -884,7 +915,7 @@ export class OrderTemplatesService {
             this.notifyOperators(
               "Some of today's standing orders may not have been placed. " +
                 "Check today's orders first, then use \"Generate order now\" on the customer's page for any that are missing.",
-            ).catch(() => {}),
+            ).catch(() => void noMark.add(tenant.id)),
           );
         });
       }
@@ -906,6 +937,7 @@ export class OrderTemplatesService {
             totalFailed++;
             await this.notifyStandingOrderFailed(template);
           }
+          if (outcome !== "created") await keepNoOrder(tenantId, template, ctx);
         });
       }
     }
@@ -918,9 +950,33 @@ export class OrderTemplatesService {
         ).catch(() => {}),
       );
 
+    // Last of all, for a business with nothing due too: a weekday added or a template switched on later is not for today.
+    if (tick)
+      for (const { id } of activeTenants)
+        if (!noMark.has(id)) await this.saveRunKey(markKey, id, { done: true });
+
     this.logger.log(
       `Daily order generation complete: ${totalCreated} created, ${totalSkipped} skipped, ${totalSuppressed} suppressed (customer removed), ${totalFailed} failed across ${activeTenants.length} tenant(s)`,
     );
+  }
+
+  /** An unreadable mark is "not finished": the templates' own keys still allow one order each. */
+  private async isRunFinished(markKey: string, tenantId: string): Promise<boolean> {
+    try {
+      return !!(await runKeys.checkOrThrow(markKey, tenantId, RUN_SCOPE, this.prisma));
+    } catch (err) {
+      this.logger.warn(`[tenant:${tenantId}] Run mark not readable: ${String(err)}`);
+      return false;
+    }
+  }
+
+  /** Never fails the run: without the key a later run repeats a notice at most. */
+  private async saveRunKey(key: string, tenantId: string, made: object): Promise<void> {
+    try {
+      await runKeys.saveOrThrow(key, tenantId, RUN_SCOPE, { tenantId, ...made }, this.prisma);
+    } catch (err) {
+      this.logger.error(`[tenant:${tenantId}] Run key ${key} not saved: ${String(err)}`);
+    }
   }
 
   private async createOrderFromTemplate(
@@ -1361,7 +1417,7 @@ export class OrderTemplatesService {
         }
         // The scheduled run makes one order per template and day. Its key commits with the order and outlives it, whether that
         // order is merged, cancelled or deleted since. An unreadable key fails this try. A person's own press never reads it.
-        const runKey = `${template.id}:${targetDay.toISOString().slice(0, 10)}`;
+        const runKey = runDayKey(template.id, targetDay);
         if (
           unattended &&
           (await runKeys.checkOrThrow(runKey, restrictionTenantId, RUN_SCOPE, tx))
