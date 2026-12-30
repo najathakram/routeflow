@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, fireEvent, within, waitFor } from "@/test-utils/render";
+import { CostPage } from "@/test-utils/cost-page";
 import { CreateOrderModal } from "./CreateOrderModal";
 
 // JSDOM has no scrollIntoView implementation at all (not a stub — genuinely absent), and
@@ -388,5 +389,44 @@ describe("CreateOrderModal - price history button (real onTapPrice configuration
     await user.keyboard("{Enter}");
     expect(screen.queryByRole("dialog", { name: "Price history" })).not.toBeInTheDocument();
     expect(await screen.findByText("$9.00 / each")).toBeInTheDocument();
+  });
+});
+
+describe("CreateOrderModal - the page's cost eye (W-3689)", () => {
+  const withCost = { ...tiered, product: { ...tiered.product, averageCost: "3.27" } };
+  const open = async (page: Partial<React.ComponentProps<typeof CostPage>>) => {
+    jest.clearAllMocks();
+    mockCustomerPrices = [];
+    mockPriceHistory = undefined;
+    mockCustomers = [acme];
+    mockResolveProductByCode.mockResolvedValue(withCost);
+    renderWithProviders(
+      <CostPage {...page}>
+        <CreateOrderModal isOpen onClose={jest.fn()} />
+      </CostPage>,
+    );
+    await pickCustomer("Acme Foods");
+    expect(screen.queryByRole("button", { name: /(show|hide) cost/i })).toBeNull(); // nothing to show yet
+    capturedOnScan!("111");
+    await screen.findByText("Widget");
+  };
+  const html = () => document.body.innerHTML;
+
+  it("hidden: no cost in the window until the eye is pressed", async () => {
+    await open({});
+    expect(html()).not.toMatch(/3\.27|cost \$/);
+    fireEvent.click(screen.getByRole("button", { name: "Show cost" }));
+    expect(screen.getByText(/cost \$3\.27/)).toBeInTheDocument();
+  });
+
+  it("the business starts shown: the cost is there at once", async () => {
+    await open({ start: "shown" });
+    expect(screen.getByText(/cost \$3\.27/)).toBeInTheDocument();
+  });
+
+  it("no right to see cost: no eye, no figure", async () => {
+    await open({ mayShow: false });
+    expect(screen.queryByRole("button", { name: /cost/i })).toBeNull();
+    expect(html()).not.toMatch(/3\.27|cost \$/);
   });
 });

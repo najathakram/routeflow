@@ -68,6 +68,7 @@ import {
 } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { PriceReason } from "@/components/PriceReason";
 import { PRICE_LAYER_FAILED_COPY, PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
@@ -1792,6 +1793,11 @@ export default function EditInvoicePage() {
                     Open order #{orderNo}
                   </Link>
                 </p>
+              )}
+              {!limited && (!mirror || mirrorEdit) && items.some((i) => i.productId) && (
+                <div className="flex justify-end">
+                  <CostEye />
+                </div>
               )}
               {/* A disabled fieldset switches off every field and button of the lines at once. */}
               <fieldset disabled={mirror && !mirrorEdit} className="min-w-0 space-y-2">

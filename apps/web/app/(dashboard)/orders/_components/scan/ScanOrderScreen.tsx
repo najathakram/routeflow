@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { AlertTriangle, Keyboard, Undo2, X, Zap, ZapOff } from "lucide-react";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { Button, cn } from "@routeflow/ui/web";
 import {
   cueForOutcome,
@@ -806,6 +807,11 @@ export function ScanOrderScreen<T extends SummaryLine & { tempId: string; priceT
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+        {lines.length > 0 && (
+          <div className="flex justify-end">
+            <CostEye />
           </div>
         )}
         {lines.length > 0 ? (

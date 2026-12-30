@@ -136,7 +136,7 @@ function packWordOf(product: { unit?: string | null; packLabel?: string | null }
   return (product.packLabel || product.unit || "").trim().toLowerCase() || null;
 }
 
-/** Under the Unit price: history, chips, the source line, and cost behind the eye. */
+/** Under the Unit price: history, chips, the source line, and cost behind the page's eye. */
 export function EditPriceAids({
   aids,
   item,
@@ -186,7 +186,6 @@ export function EditPriceAids({
         acked={aids.floorAcked.has(item.key)}
         onSetToFloor={setPrice}
         onSellAnyway={(k) => aids.setFloorAcked((prev) => new Set(prev).add(k))}
-        onDemand
       />
     </>
   );

@@ -4,6 +4,7 @@ import { renderWithProviders, screen, waitFor, within } from "@/test-utils/rende
 import { LineItemRow, type LineItemRowItem, type LineItemRowProps } from "./LineItemRow";
 import { PriceHistoryButton } from "./PriceHistory";
 import type { PriceHistoryResponse, PriceHistoryRow } from "@/lib/api/price-history";
+import { CostPage } from "@/test-utils/cost-page";
 
 /**
  * Customer price-history popover (plan step 2B). Hits the real hook through a mocked apiClient so
@@ -74,7 +75,7 @@ const onUsePrice = jest.fn();
 
 function renderButton(props: Partial<React.ComponentProps<typeof PriceHistoryButton>> = {}) {
   return renderWithProviders(
-    <div>
+    <CostPage>
       <input aria-label="price input" defaultValue="12.90" />
       <PriceHistoryButton
         customerId="cust-1"
@@ -85,7 +86,7 @@ function renderButton(props: Partial<React.ComponentProps<typeof PriceHistoryBut
         onUsePrice={onUsePrice}
         {...props}
       />
-    </div>,
+    </CostPage>,
   );
 }
 
@@ -338,7 +339,6 @@ describe("LineItemRow wiring", () => {
     item,
     marginFloor: 0,
     floorAcked: false,
-    costRevealed: false,
     onQtyDelta: jest.fn(),
     onSetBoxes: jest.fn(),
     onSetPieces: jest.fn(),
@@ -347,7 +347,6 @@ describe("LineItemRow wiring", () => {
     onSetDiscountedPrice: jest.fn(),
     onSetToFloor: jest.fn(),
     onAckFloor: jest.fn(),
-    onToggleCostRevealed: jest.fn(),
     onToggleNoteOpen: jest.fn(),
     onSetNote: jest.fn(),
     onUpdateUnlistedName: jest.fn(),

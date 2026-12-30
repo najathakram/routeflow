@@ -2,6 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import EditInvoicePage from "./page";
+import { CostPage } from "@/test-utils/cost-page";
 
 /**
  * W-1870 PR-4 (E1-E7): the invoice edit page gets the order-create aids under its Unit price cell: the customer's past
@@ -389,13 +390,29 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
         },
       ],
     });
-    renderWithProviders(<EditInvoicePage />);
-    const eye = await screen.findByTestId("cost-eye");
+    renderWithProviders(
+      <CostPage>
+        <EditInvoicePage />
+      </CostPage>,
+    );
+    const eye = await screen.findByRole("button", { name: "Show cost" });
+    await screen.findByRole("button", { name: /set to floor/i });
     expect(screen.queryByText(/cost \$/)).toBeNull();
     // 9.60 for 12 pieces at 0.80 cost is zero margin: below the 15% floor, shown without the eye
     expect(screen.getByRole("button", { name: /set to floor/i })).toBeInTheDocument();
     await userEvent.click(eye);
     expect(await screen.findByText(/cost \$9\.60/)).toBeInTheDocument();
+  });
+
+  it("E5b: no right to see cost: no eye and no figure", async () => {
+    renderWithProviders(
+      <CostPage mayShow={false}>
+        <EditInvoicePage />
+      </CostPage>,
+    );
+    await screen.findByRole("button", { name: /price history/i });
+    expect(screen.queryByRole("button", { name: /cost/i })).toBeNull();
+    expect(screen.queryByText(/cost \$/)).toBeNull();
   });
 
   it("E6: changing the customer re-prices an unsaved started line for the new customer; saved lines stay", async () => {
