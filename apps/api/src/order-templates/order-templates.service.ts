@@ -20,6 +20,7 @@ import { customerPricing, stickyFor } from "../orders/units-prices-v2";
 import { resolveFulfilPath } from "../orders/fulfil-path-resolver";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import { orderTotalsOf } from "../orders/order-totals";
+import { standingOrderLine } from "../orders/order-status-lines";
 import { stampDiscountMode } from "../common/discount-tax-mode";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { isMergeContention } from "../orders/merge-contention";
@@ -1387,7 +1388,7 @@ export class OrderTemplatesService {
             subtotal,
             tax,
             total,
-            notes: `Auto-generated from standing order: ${template.name}${skipNote}`,
+            notes: standingOrderLine(template.name, skipNote),
             requestedDeliveryDate: targetDay,
             // Denormalized flag — true when any (allowed) line is regulated.
             hasRegulated: lineItemsData.some((li) => li.trackedCategoryId != null),

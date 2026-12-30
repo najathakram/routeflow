@@ -333,11 +333,12 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     status: "live",
     screen: "/settings?tab=costing",
   },
-  // The out-of-stock card also holds the backorder-visibility switch; the packing slip card holds its scope.
+  // The out-of-stock card also holds the backorder-visibility switch; the packing slip card holds its scope and its notes.
   ...(
     [
       ["orders.buyerBackorderVisibility", "#out-of-stock-ordering"],
       ["orders.packingSlipAllPaths", "/settings"],
+      ["orders.packingSlipNotes", "/settings"],
       ["invoicing.statementGrouping", "/settings#statement-grouping"],
       ["invoicing.dueAlertOffsets", "/settings#due-digest"],
     ] as const

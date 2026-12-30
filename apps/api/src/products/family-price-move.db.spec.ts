@@ -635,7 +635,7 @@ describeDb("SA-1082 A-1: a family save asks, and moves only what it names", () =
     },
   );
 
-  it("VM-22: under a family holding a 12-pack, a new variant, an editor add and an adoption on 6 pieces take 12 / 11", async () => {
+  it("VM-22: under a family holding a 12-pack, a new variant and an editor add on 6 pieces take 12 / 11; a linked product keeps its 40 (W-3743)", async () => {
     const tenantId = await tenantOf("vm22");
     const family = await familyIn(tenantId);
     const onSix = async (id: string) => [await retail(id), await tier(id, 2)];
@@ -677,7 +677,7 @@ describeDb("SA-1082 A-1: a family save asks, and moves only what it names", () =
         } as any,
       ),
     );
-    expect(await onSix(loose.id)).toEqual([12, 11]);
+    expect(await onSix(loose.id)).toEqual([40, 40]);
 
     const resized = await productIn(tenantId, "Loose twelve", { pricePerUnit: "40.00" });
     await inTenant(tenantId, () =>
@@ -690,7 +690,7 @@ describeDb("SA-1082 A-1: a family save asks, and moves only what it names", () =
         } as any,
       ),
     );
-    expect(await onSix(resized.id)).toEqual([12, 11]);
+    expect(await onSix(resized.id)).toEqual([40, 40]);
   });
 
   it.each([

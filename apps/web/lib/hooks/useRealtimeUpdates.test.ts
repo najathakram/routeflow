@@ -77,6 +77,8 @@ describe("useRealtimeUpdates — creditNote.created / creditNote.voided (B343)",
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith({ queryKey: ["customers", "cust-9", "statement"] }),
     );
+    // W-3745: the credit can come off an invoice that is open in this tab
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["invoices"] });
   });
 
   it("REG-B343: creditNote.voided invalidates credit-notes AND the customer's statement query", async () => {

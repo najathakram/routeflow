@@ -1,6 +1,12 @@
 import { toCustomerOrder } from "../common/staff-only-fields";
 import { buildStatusUpdateData } from "./order-status-claim";
-import { notesWithoutStatusLines, reopenedLine, revertedLine } from "./order-status-lines";
+import {
+  changeRequestLine,
+  notesWithoutStatusLines,
+  reopenedLine,
+  revertedLine,
+  standingOrderLine,
+} from "./order-status-lines";
 
 /** W-3206: a customer never reads the status lines; typed notes stay word for word. */
 const line = (reason: string, status = "CONFIRMED") =>
@@ -66,6 +72,34 @@ describe("W-3206 status lines in customer order answers", () => {
     "  keep my spacing \n\n",
     "",
   ])("keeps a typed note %j", (text) => {
+    expect(seen(text)).toBe(text);
+  });
+
+  // W-3737: RouteFlow's own first line of an order it made, as stored
+  it.each([
+    "Auto-generated from standing order: Acme weekly",
+    "Auto-generated from standing order: Acme weekly (1 regulated line(s) skipped — license not verified)",
+    "Auto-generated from standing order: Acme weekly (1 regulated line(s) skipped — license not verified) (2 item(s) skipped — no longer available)",
+    "From change request on order #ORD-1 (not on truck)",
+  ])("cuts %j, and keeps what was typed around it", (own) => {
+    expect(seen(own)).toBeNull();
+    expect(seen(`${own}\nGate 4`)).toBe("Gate 4");
+    expect(seen(`Gate 4\r\n${own}\r\nNo peanuts`)).toBe("Gate 4\r\nNo peanuts");
+    expect(seen(`${own}${line("qa check")}\nGate 4`)).toBe("Gate 4");
+  });
+
+  it("cuts what the two writers write today, a template name on two lines included", () => {
+    expect(standingOrderLine("Acme\nweekly", " (x)")).toBe(
+      "Auto-generated from standing order: Acme weekly (x)",
+    );
+    expect(changeRequestLine("ORD-1")).toBe("From change request on order #ORD-1 (not on truck)");
+  });
+
+  it.each([
+    "See: Auto-generated from standing order: Acme",
+    "From change request on order #ORD-1 (not on truck), call first",
+    "From change request on order 7",
+  ])("keeps a typed line that only resembles one: %j", (text) => {
     expect(seen(text)).toBe(text);
   });
 
