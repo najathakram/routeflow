@@ -1025,6 +1025,7 @@ export default function VendorBillDetailPage() {
   const status = bill.status;
 
   const overdue = isOverdue(bill, tenantToday);
+  const shown = shownBillStatus(bill);
 
   // Lines not linked to a product don't update stock or average costs when received.
   const billItems = bill.items ?? [];
@@ -1365,7 +1366,7 @@ export default function VendorBillDetailPage() {
                 {unlinkedCount} unlinked {unlinkedCount === 1 ? "item" : "items"}
               </span>
             )}
-            <Badge status={shownBillStatus(bill)} />
+            <Badge status={shown} />
             {overdue && (
               <span className="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-red-700">
                 Overdue
@@ -1452,13 +1453,15 @@ export default function VendorBillDetailPage() {
               >
                 Revert to draft
               </Button>
-              <WriteButton
-                size="sm"
-                leftIcon={<CreditCard className="h-4 w-4" />}
-                onClick={() => setIsPaymentOpen(true)}
-              >
-                Record payment
-              </WriteButton>
+              {shown !== "PAID" && (
+                <WriteButton
+                  size="sm"
+                  leftIcon={<CreditCard className="h-4 w-4" />}
+                  onClick={() => setIsPaymentOpen(true)}
+                >
+                  Record payment
+                </WriteButton>
+              )}
               <WriteButton
                 size="sm"
                 variant="danger"
@@ -1954,7 +1957,7 @@ export default function VendorBillDetailPage() {
                 ))}
               </ul>
             )}
-            {(status === "RECEIVED" || status === "PARTIAL") && !isEditing && (
+            {(shown === "RECEIVED" || shown === "PARTIAL") && !isEditing && (
               <div className="mt-4">
                 <WriteButton
                   variant="secondary"

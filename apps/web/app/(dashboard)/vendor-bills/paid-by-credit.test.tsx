@@ -47,7 +47,7 @@ jest.mock("@/lib/api-client", () => ({
               ? { data: [bill], meta: { total: 1, page: 1, limit: 50, totalPages: 1 } }
               : url === "/suppliers/bill-1"
                 ? { id: "bill-1", name: "Acme Supply", isActive: true }
-                : url.startsWith("/suppliers/")
+                : url === "/vendor-bills/suppliers/bill-1/statement"
                   ? {
                       timeline: [],
                       totalOwed: 100,
@@ -71,8 +71,8 @@ const ROWS: Array<[string, Record<string, unknown>, string, boolean]> = [
   ["credit covers a part", { totalPaid: "99.99" }, "Received", true],
   ["the credit was taken back", { totalPaid: "0.00" }, "Received", true],
   ["part paid", { status: "PARTIAL", totalPaid: "40.00" }, "Partial", true],
-  ["a draft paid by credit", { status: "DRAFT", receivedDate: null }, "Draft", true],
-  ["a bill of 0.00", { totalOwed: "0.00", totalPaid: "0.00" }, "Received", true],
+  ["a draft paid by credit", { status: "DRAFT", receivedDate: null }, "Draft", false],
+  ["a bill of 0.00", { totalOwed: "0.00", totalPaid: "0.00" }, "Received", false],
   ["paid by check", { status: "PAID" }, "Paid", false],
   ["void", { status: "VOID", totalPaid: "0.00" }, "Void", false],
 ];
@@ -126,6 +126,8 @@ describe.each(ROWS)("W-3323 %s", (_name, change, word, overdue) => {
     await screen.findAllByText("BILL-1");
     expect(badges()).toEqual([word]);
     expect(/Overdue/.test(container.textContent ?? "")).toBe(overdue);
+    const pay = screen.queryAllByRole("button", { name: "Record payment" });
+    expect(pay).toHaveLength(["Received", "Partial"].includes(word) ? 2 : 0);
   });
 
   it("the supplier's page", async () => {

@@ -128,7 +128,14 @@ describeDb("the status filter of supplier bills reads the amounts", () => {
     const w = await world("credit");
     const { tenantId, supplierId } = w;
     const product = await prisma.product.create({
-      data: { name: "Acme Bag", sku: "W3323", pricePerUnit: 20, currentStock: 0, tenantId },
+      data: {
+        name: "Acme Bag",
+        unit: "piece",
+        sku: "W3323",
+        pricePerUnit: 20,
+        currentStock: 0,
+        tenantId,
+      },
     });
     await prisma.supplierCredit.create({
       data: { supplierId, amount: 100, balance: 100, method: "CHECK", tenantId },

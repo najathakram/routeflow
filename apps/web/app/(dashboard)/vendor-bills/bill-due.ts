@@ -20,7 +20,8 @@ export function shownBillStatus(bill: VendorBill): VendorBillStatus {
   const received = bill.status === "RECEIVED" || bill.status === "PARTIAL";
   return received && Number(bill.totalPaid) > 0 && !billBalance(bill) ? "PAID" : bill.status;
 }
-const closed = (bill: VendorBill) => ["PAID", "VOID"].includes(shownBillStatus(bill));
+/** Nothing left to pay is never due, also on a draft or a bill of 0.00. */
+const closed = (bill: VendorBill) => ["PAID", "VOID"].includes(bill.status) || !billBalance(bill);
 
 export function dueThisWeek(bill: VendorBill, today: string | undefined) {
   if (!today || closed(bill)) return false;
