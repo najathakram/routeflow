@@ -1,3 +1,4 @@
+import { roundMoney } from "@routeflow/pricing";
 import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
@@ -232,15 +233,17 @@ async function shippingFollows(
     const include = { lineItems: true, invoices: { ...live, include: { payments: live } } };
     const { invoices: bills, ...order } = await db.order.findUnique({ where: { id }, include });
     const sum = (rows: any[], of: string) => rows.reduce((t, r) => t + Number(r[of]), 0);
-    const moved = Number(order.shippingFee) - sum(bills, "shippingFee");
-    if (!bills.length || Math.abs(moved) < 0.005) return {};
+    const moved = roundMoney(Number(order.shippingFee) - sum(bills, "shippingFee"));
+    if (!bills.length || !moved) return {};
     left.leftId = bills[0].id;
     const scope = { resync: true, partials: false, held: billedCounts(order.lineItems) };
     const plan = await invoices.projectEditedInvoiceTotals(db, id, scope);
     const by = sum(plan, "projectedTotal") - sum(bills, "total");
     if (!plan.length || Math.abs(by - moved) > 0.025) return left; // cents of tax aside, only the shipping
-    const paid = (of: string) => sum(bills.find((b: any) => b.id === of)?.payments ?? [], "amount");
-    if (moved < 0 && plan.some((p) => p.projectedTotal + 0.005 < paid(p.invoiceId))) return left;
+    const paid = (of: string) =>
+      roundMoney(sum(bills.find((b: any) => b.id === of)?.payments ?? [], "amount"));
+    if (moved < 0 && plan.some((p) => roundMoney(p.projectedTotal) < paid(p.invoiceId)))
+      return left;
     const more = [undefined, undefined, actor, undefined, undefined, scope.held] as const;
     const rows = await invoices.resyncOrderInvoicesForEdit(id, unbilled, ...more);
     return rows ? { rows } : left;
