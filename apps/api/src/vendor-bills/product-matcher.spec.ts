@@ -85,6 +85,22 @@ describe("matchLine: one flavor name in two families (W-3743)", () => {
     });
   });
 
+  it("stays sure of the one active product when an archived one has the same name", () => {
+    const products = [{ ...two[0], isActive: false }, two[1]];
+    expect(match("Mint", null, products)).toMatchObject({
+      matchedProductId: "a",
+      confidence: "high",
+    });
+  });
+
+  it("picks the first when all of them are archived, as before", () => {
+    const products = two.map((p) => ({ ...p, isActive: false }));
+    expect(match("Mint", null, products)).toMatchObject({
+      matchedProductId: "b",
+      confidence: "high",
+    });
+  });
+
   it.each([
     ["the only product named so", "Mint", null, two.slice(1), "a"],
     ["the whole name", "acme pod - mint", null, two, "b"],

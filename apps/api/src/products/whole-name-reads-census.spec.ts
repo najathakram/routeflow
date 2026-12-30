@@ -4,9 +4,15 @@ import * as ts from "typescript";
 
 /**
  * W-3743: a read that takes a product's flavor also takes its mark. Without `nameIsWhole` a complete name is
- * built again from the family's name. A read that never shows a name goes in EXCEPTIONS as "file" -> why.
+ * built again from the family's name. A read that never builds a full name goes in EXCEPTIONS with the
+ * reason. The product export and the reorder suggestions print the stored name and read no flavor, so they don't
+ * show up here.
  */
-const EXCEPTIONS: Record<string, string> = {};
+const EXCEPTIONS: Record<string, string> = {
+  "products/family-price.ts": "labels a flavor inside its own family, by the flavor alone",
+  "products/product-families.service.ts":
+    "compares the stored text with the text sent, shows no name",
+};
 
 const SRC = join(__dirname, "..");
 
@@ -48,6 +54,11 @@ describe("every read of a flavor reads its mark (W-3743)", () => {
 
   it("has no read without the mark", () => {
     expect(selects.filter((s) => !s.marked && !s.excused).map((s) => s.at)).toEqual([]);
+  });
+
+  it("lists no exception that is gone", () => {
+    const excused = new Set(selects.filter((s) => s.excused).map((s) => s.at.split(":")[0]));
+    expect([...excused].sort()).toEqual(Object.keys(EXCEPTIONS).sort());
   });
 
   it("catches a read that forgets it", () => {
