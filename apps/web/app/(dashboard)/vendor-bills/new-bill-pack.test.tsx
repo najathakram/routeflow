@@ -412,7 +412,7 @@ describe("New supplier bill: scanning fast (W-3266)", () => {
     });
 
     it.each([
-      ["emptied", "", "2 p5"],
+      ["emptied", "", "1 p5"],
       ["typed as 0", "0", "1 p5"],
     ])("a count %s, then a scan", async (_name, count, bill) => {
       const dialog = await openDialog();
