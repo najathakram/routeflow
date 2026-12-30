@@ -20,7 +20,7 @@ const payment = {
   id: "pay-1",
   method: "CHECK",
   amount: "40.00",
-  status: "CONFIRMED",
+  status: "PAID",
   reference: "CK-1042",
   notes: "Dropped at the counter",
   paidAt: "2026-11-03T15:00:00.000Z",
@@ -38,7 +38,7 @@ function renderModal(over: Partial<React.ComponentProps<typeof EditPaymentModal>
       onClose={onClose}
       onSave={onSave}
       payment={payment}
-      maxAmount={100}
+      money={{ total: 100, kept: 0, payments: [] }}
       isPending={false}
       {...over}
     />,
@@ -48,7 +48,12 @@ function renderModal(over: Partial<React.ComponentProps<typeof EditPaymentModal>
 
 describe("EditPaymentModal", () => {
   describe("the payment changes under the open form (W-3140)", () => {
-    const props = { isOpen: true, onClose: jest.fn(), maxAmount: 100, isPending: false };
+    const props = {
+      isOpen: true,
+      onClose: jest.fn(),
+      money: { total: 100, kept: 0, payments: [] },
+      isPending: false,
+    };
     const type = (from: string, to: string) =>
       fireEvent.change(screen.getByDisplayValue(from), { target: { value: to } });
     const open = () => {
@@ -116,22 +121,24 @@ describe("EditPaymentModal", () => {
     );
   });
 
-  it("lets the amount it has through above the cap, but not another one (W-3647)", () => {
-    const save = () => fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    const { onSave } = renderModal({ maxAmount: 35 });
-    fireEvent.change(screen.getByDisplayValue("40.00"), { target: { value: "41" } });
-    save();
-    expect(onSave).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByDisplayValue("41"), { target: { value: "40.00" } });
-    save();
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ amount: "40.00" }));
-  });
-
-  it("holds a voided payment to the cap", () => {
-    const voided = { ...payment, status: "VOID" } as InvoicePayment;
-    const { onSave } = renderModal({ maxAmount: 35, payment: voided });
+  /** W-3647: 190.00 was paid; a price change left a total of 185.00, with 10.00 of line discounts kept. */
+  it.each([
+    ["a voided 190.00 can be put back", "VOID", "190.00", true],
+    ["190.00 lowered to 189.00", "PAID", "189.00", true],
+    ["a waiting 190.00 lowered to 189.00", "DRAFT", "189.00", true],
+    ["190.00 raised to 191.00", "PAID", "191.00", false],
+  ])("on a total of 185.00: %s", (_name, status, amount, saves) => {
+    const { onSave } = renderModal({
+      money: { total: 185, kept: 10, payments: [] },
+      payment: { ...payment, amount: "190.00", status } as unknown as InvoicePayment,
+    });
+    fireEvent.change(screen.getByDisplayValue("190.00"), { target: { value: amount } });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    expect(onSave).not.toHaveBeenCalled();
+    if (saves) expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ amount }));
+    else {
+      expect(onSave).not.toHaveBeenCalled();
+      expect(screen.getByText(/remaining balance of \$185\.00/)).toBeInTheDocument();
+    }
   });
 
   it("refuses a zero or over-cap amount with its message and does not save", () => {

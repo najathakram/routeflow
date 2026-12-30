@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
 import { billedShare, recordedDiscount, type BillOpts } from "./line-discount-share";
-import { keptDiscounts, noticeOf } from "../orders/line-discounts";
+import { noticeOf } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -48,6 +48,7 @@ import {
 } from "./payment-image";
 import {
   computeLineSubtotal,
+  keptDiscounts,
   roundMoney,
   normalizeBoxesPieces,
   effectiveDepositPercent,
@@ -151,7 +152,9 @@ import {
 import {
   applyBulkPriceAdjustment,
   bulkWriteOrder,
+  BULK_TARGETS,
   bulkChangedPrices,
+  leavePaid,
   assertAdjustedTotalsSane,
   buildPriceAdjustmentUpdates,
   commitPriceAdjustment,
@@ -1944,7 +1947,7 @@ export class InvoicesService {
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
       pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount);
-      pd.kept = keptDiscounts(pd.itemsData);
+      pd.kept = keptDiscounts(pd.itemsData, { isTaxExempt });
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).
@@ -4126,21 +4129,14 @@ export class InvoicesService {
           // W-3064: from that day's midnight in the business's zone, not UTC's
           createdAt: { gte: tenantCalendarDayStart(new Date(dto.sinceDate).toISOString(), tz) },
           // W-3647: this invoice passed the check above, also when only its line discounts made it paid
-          OR: [
-            { id: invoice.id },
-            {
-              status: {
-                notIn: [InvoiceStatus.PAID, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF],
-              },
-            },
-          ],
+          OR: [{ id: invoice.id }, ...BULK_TARGETS],
         },
         // F03/R4: CONFIRMED (PAID) payments only — feeds the status recompute below.
         include: { items: true, payments: { where: CONFIRMED_PAYMENT }, ...DISCOUNT_SOURCE_SELECT },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }], // B1058: applied / skipped follow a stable order
       });
 
-      const plans: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
+      const matched: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
       for (const inv of targetInvoices) {
         const localMap = new Map<string, number>(inv.id === invoice.id ? byLine : []);
         for (const item of inv.items) {
@@ -4153,8 +4149,10 @@ export class InvoicesService {
             localMap.set(item.id, productPriceMap.get(item.productId)!);
           }
         }
-        if (localMap.size > 0) plans.push({ inv, localMap });
+        if (localMap.size > 0) matched.push({ inv, localMap });
       }
+      const { plans, notice } = leavePaid(matched, invoice.id);
+      if (notice) said.push(notice);
       // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
       plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
       const leaveOut = new Set(dto.leaveOutInvoiceIds); // W-3095

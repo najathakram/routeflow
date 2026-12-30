@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { SETTLE_ADJUSTED_PAYMENT_WHERE } from "./settle-adjusted-payment";
 import { InvoiceStatus, UserRole } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { keptDiscounts, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockRowsNoWait } from "../common/db-locks";
 import { carrierEditGuard, resyncsInPlace, type CarrierOrder } from "../orders/order-carrier-guard";
@@ -11,7 +11,6 @@ type HeldLinesForRouting = {
   lineItems: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>;
 };
 import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
-import { keptDiscounts } from "../orders/line-discounts";
 import { sumConfirmed } from "./payment-predicates";
 
 /** W-3647: PAID only because its lines keep their discounts: it can be edited like a part-paid one. */

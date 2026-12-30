@@ -20,8 +20,7 @@ import { statusFromPayments } from "./invoice-status";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
 import { resolveEditedPaymentDates } from "./payment-edit-dates";
-import { roundMoney } from "@routeflow/pricing";
-import { keptDiscounts } from "../orders/line-discounts";
+import { keptDiscounts, roundMoney } from "@routeflow/pricing";
 import { CONFIRMED_PAYMENT, CONFIRMED_STATUS, sumConfirmed } from "./payment-predicates";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import { CheckStatus, InvoiceStatus } from "@prisma/client";
@@ -214,7 +213,7 @@ export async function updatePayment(
     await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
     const inv = await tx.invoice.findUnique({
       where: { id: invoiceId },
-      include: { payments: true, items: true },
+      include: { payments: true, items: true, customer: { select: { isTaxExempt: true } } },
     });
     if (!inv) throw new NotFoundException("Invoice not found");
     if (inv.status === InvoiceStatus.VOID)
@@ -276,17 +275,13 @@ export async function updatePayment(
     // PR-2 (B1): an unconfirmed edit stays on CAPACITY (a DRAFT "other" reserves it, #3645). W-769 (SA-922 answer 2): a PAID
     // edit, a confirm (DRAFT → PAID) and a reopen (VOID → PAID) are real money on CONFIRMED money, through the ONE policy
     // (SA-862 rule 4: a confirm / reopen that confirmed money already covers is 409 UNCONFIRMED_PAYMENT_SUPERSEDED).
-    const confirming = payment.status !== "PAID";
     assertEditFits({
       total,
       others: otherPayments,
       amount,
       status: newPaymentStatus,
-      confirming,
-      // scan-ok: draft-payment-not-void - one row: a live payment, waiting or confirmed, saved at its stored amount (W-3647).
-      asStored: payment.status !== "VOID" && amount === roundMoney(Number(payment.amount)),
-      kept: inv.orderId ? keptDiscounts(inv.items ?? []) : 0,
-      checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
+      stored: payment, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
+      kept: keptDiscounts(inv.items ?? [], inv.customer ?? undefined), // W-3647
     });
     assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write
     // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.

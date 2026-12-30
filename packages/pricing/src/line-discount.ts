@@ -110,3 +110,38 @@ export function heldLineDiscount(line: HeldLineMoney): number {
   const gap = Math.min(...gaps);
   return gaps.length && gap > 0.01 ? gap : 0;
 }
+
+/** A line with the discount it gives, and what its tax and levy are worked out from. */
+export interface KeptDiscountLine {
+  discount?: unknown;
+  subtotal?: unknown;
+  taxRate?: unknown;
+  categoryTaxAmount?: unknown;
+  categoryTaxType?: string | null;
+  categoryTaxRate?: unknown;
+  categoryPriceIncludesTax?: boolean | null;
+}
+
+/**
+ * W-3647: what the lines' discounts take off an invoice, with the tax and the levy by value on them. Every check that
+ * compares money with a total adds this one figure (`mayHold`, and "is it below what is paid").
+ */
+export function keptDiscounts(
+  lines: ReadonlyArray<KeptDiscountLine>,
+  { isTaxExempt = false }: { isTaxExempt?: boolean | null } = {},
+): number {
+  const perDollar = (l: KeptDiscountLine) => {
+    if (isTaxExempt) return 1;
+    const rate = Number(l.categoryTaxRate ?? 0);
+    const levy =
+      l.categoryTaxType == null || l.categoryTaxRate == null
+        ? Number(l.categoryTaxAmount ?? 0) / (Number(l.subtotal) || 1) // an old line has no rate of its own
+        : l.categoryTaxType !== "PERCENT_OF_SALE"
+          ? 0 // by unit or volume: a discount doesn't change it
+          : l.categoryPriceIncludesTax
+            ? rate / (1 + rate)
+            : rate;
+    return 1 + Number(l.taxRate ?? 0) + levy;
+  };
+  return roundMoney(lines.reduce((n, l) => n + Number(l.discount ?? 0) * perDollar(l), 0));
+}

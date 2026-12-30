@@ -213,12 +213,11 @@ export function AdjustPricesPanel({
     };
     adjust.mutate(dto, {
       onSuccess: (updated) => {
-        const { notice } = (updated ?? {}) as { notice?: string }; // W-3647
+        const { notice } = (updated ?? {}) as { notice?: string }; // W-3647: the paid ones left as they are
         toast({
           title: "Prices updated",
-          description:
-            notice ??
-            (scope === "SINGLE"
+          description: [
+            scope === "SINGLE"
               ? "Invoice prices have been adjusted."
               : leaveOutInvoiceIds?.includes(invoice.id)
                 ? "Prices updated on the other invoices. This invoice was not changed because it can't take the new price."
@@ -226,7 +225,11 @@ export function AdjustPricesPanel({
                   ? "Prices updated on matching invoices. This invoice was not changed because of the date."
                   : leaveOutInvoiceIds
                     ? "Prices updated on the other invoices."
-                    : "Prices updated across matching invoices."),
+                    : "Prices updated across matching invoices.",
+            notice,
+          ]
+            .filter(Boolean)
+            .join(" "),
           variant: "success",
         });
         onClose();

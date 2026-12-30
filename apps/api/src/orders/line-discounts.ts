@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import {
   computeLineSubtotal,
   heldLineDiscount,
+  keptDiscounts,
   roundMoney,
   type HeldLineMoney,
   type LineSubtotalInput,
@@ -79,20 +80,16 @@ export async function readHeldLine(tx: Prisma.TransactionClient, held: any) {
   return line && { ...line, fullDiscount: held.fullDiscount as number | undefined };
 }
 
-/**
- * The discounts of planned or stored lines, with the tax they take off. A check that asks "is this lower than the money or
- * credit on it?" adds them back, so a kept discount never makes it refuse; what stands above the new total is credit.
- */
-export const keptDiscounts = (lines: ReadonlyArray<any>, orderRate = 0): number =>
-  roundMoney(
-    lines.reduce((n, l) => {
-      const levy = Number(l.categoryTaxAmount ?? 0) / (Number(l.subtotal) || 1);
-      return n + orderLineDiscount(l) * (1 + Number(l.taxRate ?? orderRate) + levy);
-    }, 0),
-  );
-/** An order's total with them added back. */
-export const gross = (total: number, tax: number, lines: ReadonlyArray<any>): number =>
-  total + keptDiscounts(lines, tax / (lines.reduce((n, l) => n + Number(l.subtotal), 0) || 1));
+/** An order's total with its lines' discounts added back: a kept discount never makes a check on paid money refuse. */
+export function gross(total: number, tax: number, lines: ReadonlyArray<any>): number {
+  const rate = tax / (lines.reduce((n, l) => n + Number(l.subtotal), 0) || 1);
+  const withDiscount = (l: any) => ({
+    ...l,
+    taxRate: l.taxRate ?? rate,
+    discount: orderLineDiscount(l),
+  });
+  return total + keptDiscounts(lines.map(withDiscount));
+}
 
 /** The sentences a save has for the person, on its reply. */
 export const noticeOf = (said: readonly string[]) =>

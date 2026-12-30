@@ -169,6 +169,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   categoryTaxAmount?: number | string | null;
   /** The category's tax type frozen on the line at sale time (B297). Null on a line billed before that migration. */
   categoryTaxType?: string | null;
+  categoryTaxRate?: number | string | null;
+  categoryPriceIncludesTax?: boolean | null;
   /** The category row `GET /invoices/:id` includes: its name and type name the levy charge ("CRV deposit"). */
   trackedCategory?: {
     id: string;
@@ -290,6 +292,7 @@ export interface Invoice extends Pick<
     address?: string;
     /** The shared Walk-in customer (a counter sale); the invoice read selects it. */
     isWalkIn?: boolean;
+    isTaxExempt?: boolean;
   };
   status: InvoiceStatus;
   dueDate?: string;

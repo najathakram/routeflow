@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { keptDiscounts, roundMoney } from "@routeflow/pricing";
 import type {
   UpdateFromOrderApply,
   UpdateFromOrderChoice,
@@ -35,7 +35,6 @@ import {
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
 import type { BillOpts } from "./line-discount-share";
-import { keptDiscounts } from "../orders/line-discounts";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
 
 /**
@@ -415,7 +414,10 @@ export class UpdateFromOrderService {
     );
     // W-2635: beside a credit memo tied to no line the total may not go down (a tied memo is CITED already)
     const given = moreGiven(invoice, totals.discount, totals.tax) ?? 0; // W-3086: the order's discount may
-    if (roundMoney(totals.total + given + keptDiscounts(rows)) < roundMoney(num(invoice.total))) {
+    if (
+      roundMoney(totals.total + given + keptDiscounts(rows, { isTaxExempt: exempt })) <
+      roundMoney(num(invoice.total))
+    ) {
       const credit = await creditByLineOf(
         tx,
         invoice.id,

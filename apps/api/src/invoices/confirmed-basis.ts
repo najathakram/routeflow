@@ -3,6 +3,7 @@ import {
   CAPACITY_EPSILON,
   capacityRefusal,
   confirmedRemaining,
+  mayHold,
   roundMoney,
   unconfirmedNoLongerFitting,
   type CapacityOverpayPolicy,
@@ -61,23 +62,14 @@ export function assertConfirmFits(p: {
   others: ReadonlyArray<{ amount: unknown; status?: string | null }>;
   amount: number;
   confirming: boolean;
-  /** What the total fell by only through line discounts an edit kept: it doesn't supersede money already taken (W-3647). */
-  kept?: number;
-  /** A live payment saved at its stored amount: the money is there, so the amount is not judged again (W-3647). */
-  asStored?: boolean;
 }): void {
-  // `kept` speaks only for a payment that fits with it: the 5.00 after 185.00 on a sale now 185.00, never 190.00 twice.
-  const fits =
-    confirmedRemaining(p.total + (p.kept ?? 0), p.others as never) + CAPACITY_EPSILON >= p.amount;
-  const covered = confirmedRemaining(p.total, p.others as never) <= CAPACITY_EPSILON;
-  if (p.confirming && covered && !(p.kept && fits)) {
+  if (p.confirming && confirmedRemaining(p.total, p.others as never) <= CAPACITY_EPSILON) {
     throw new ConflictException({
       code: API_ERROR_CODES.UNCONFIRMED_PAYMENT_SUPERSEDED,
       message:
         "Real money already covers this invoice. Void this payment or move it to the customer's credit.",
     });
   }
-  if (p.asStored) return;
   assertPaymentFits({ ...p, existing: p.others, status: "PAID", realMoney: "CONFIRMED_BASIS" });
 }
 
@@ -118,7 +110,7 @@ export async function flagUnconfirmedOverReserved(
 }
 
 /**
- * updatePayment's capacity check: PAID (a confirm / reopen included) on CONFIRMED money, DRAFT / PENDING on capacity, VOID free.
+ * updatePayment's capacity check: the shared `mayHold` (W-3647) says whether; the asserts below only word the refusal.
  * W-1473 C6: a bounced check (checkStatus BOUNCED) is final; anything but VOID is 409 PAYMENT_BOUNCED_FINAL, so the
  * replacement money is always a new payment.
  */
@@ -127,19 +119,20 @@ export function assertEditFits(p: {
   others: ReadonlyArray<{ amount: unknown; status?: string | null }>;
   amount: number;
   status: string;
-  confirming: boolean;
-  asStored?: boolean;
-  kept?: number;
-  checkStatus?: string | null;
+  /** The payment as it stands. */
+  stored: { amount: unknown; status?: string | null; checkStatus?: string | null };
+  /** The invoice's line discounts (`keptDiscounts`). */
+  kept: number;
 }): void {
   if (p.status === "VOID") return;
-  if (p.checkStatus === "BOUNCED")
+  if (p.stored.checkStatus === "BOUNCED")
     throw new ConflictException({
       code: API_ERROR_CODES.PAYMENT_BOUNCED_FINAL,
       message: "This check bounced and can't be reopened. Record the replacement as a new payment.",
     });
-  if (p.status === "PAID") return assertConfirmFits(p);
-  if (p.asStored) return;
+  if (mayHold({ ...p, others: p.others as never, to: p.status })) return;
+  if (p.status === "PAID")
+    return assertConfirmFits({ ...p, confirming: p.stored.status !== "PAID" });
   assertPaymentFits({ ...p, existing: p.others, realMoney: "CONFIRMED_BASIS" });
 }
 

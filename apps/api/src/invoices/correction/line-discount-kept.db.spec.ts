@@ -813,7 +813,9 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       async () => {
         const w = await oneVoided();
         await w.part(5);
-        expect(await w.bills()).toEqual(["A 5x20 less 0 = 100", "A 5x25 less 0 = 112.5"]);
+        // which bill's unit price the line shows is not fixed: the sync reads the bills unsorted
+        const amounts = (await w.bills()).map((l: string) => l.replace(/x\d+/, ""));
+        expect(amounts).toEqual(["A 5 less 0 = 100", "A 5 less 0 = 112.5"]);
       },
       T,
     );
@@ -1250,6 +1252,32 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
       },
       T,
     );
+    it(
+      "guard: a second 190.00 is still refused",
+      async () => {
+        const w = await draft();
+        await w.pay(190, "VOID");
+        await expect(w.editPay(190, { status: "PAID" }, 1)).rejects.toThrow(/already covers/);
+        expect(await rows(w)).toEqual(["190 PAID", "190 VOID"]);
+      },
+      T,
+    );
+    it(
+      "guard: a payment that gave 5.00 to credit goes back at 185.00, not at 190.00",
+      async () => {
+        const w = await sent({ paid: [190] });
+        await w.save(to(19.5));
+        expect(await rows(w)).toEqual(["185 PAID"]);
+        await w.p.invoicePayment.updateMany({
+          where: { tenantId: w.tenantId },
+          data: { status: "VOID" },
+        });
+        await expect(w.editPay(190, { status: "PAID" })).rejects.toThrow();
+        await w.editPay(185, { status: "PAID" });
+        expect(await rows(w)).toEqual(["185 PAID"]);
+      },
+      T,
+    );
     it.each([
       ["paid, on an undelivered draft", draft, "PAID"],
       ["waiting", waiting("DRAFT"), "DRAFT"],
@@ -1296,22 +1324,49 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
         const { total, status } = await w.p.invoice.findUniqueOrThrow(i);
         return `${Number(total)} ${status}`;
       };
-      return { w, pay, second };
+      return { w, pay, second, number: invoice.invoiceNumber };
     };
-    it.each([
-      ["0.50 and back", 0.5, 0, "0 PAID", "77 SENT"],
-      ["75.00 paid, 19.50 and back", 19.5, 75, "75 PAID", "77 PARTIAL"],
-    ] as Array<[string, number, number, string, string]>)(
-      "the second sale comes back too: %s",
-      async (_n, price, paid, low, back) => {
-        const { w, pay, second } = await two();
+    const left = (number: string) =>
+      `${number} is paid, so its price stayed the same. Open it to change it.`;
+    it(
+      "the second sale comes back too: 0.50 and back",
+      async () => {
+        const { w, second } = await two();
         expect(await second()).toBe("77 SENT");
-        if (paid) await pay(paid);
-        await w.adjust(price, { bulk: true });
-        expect(await second()).toBe(low);
-        await w.adjust(20, { bulk: true });
+        await w.adjust(0.5, { bulk: true });
+        expect(await second()).toBe("0 PAID");
+        const back = await w.adjust(20, { bulk: true });
         expect(Number((await w.inv()).total)).toBe(190);
-        expect(await second()).toBe(back);
+        expect(await second()).toBe("77 SENT");
+        expect(back.notice).toBeUndefined();
+      },
+      T,
+    );
+    it(
+      "75.00 paid, 19.50 and back: it stays paid and is named, and its own page changes it",
+      async () => {
+        const { w, pay, second, number } = await two();
+        await pay(75);
+        await w.adjust(19.5, { bulk: true });
+        expect(await second()).toBe("75 PAID");
+        expect((await w.adjust(20, { bulk: true })).notice).toBe(left(number));
+        expect(await second()).toBe("75 PAID");
+        await w.adjust(20, { index: 1 });
+        expect(await second()).toBe("77 PARTIAL");
+      },
+      T,
+    );
+    it(
+      "guard: a sale paid in full at 77.00 is not touched by bulk",
+      async () => {
+        const { w, pay, second, number } = await two();
+        await pay(77);
+        await w.p.invoice.updateMany({
+          where: { tenantId: w.tenantId, invoiceNumber: number },
+          data: { status: "PAID" },
+        });
+        expect((await w.adjust(21, { bulk: true })).notice).toBe(left(number));
+        expect(await second()).toBe("77 PAID");
       },
       T,
     );

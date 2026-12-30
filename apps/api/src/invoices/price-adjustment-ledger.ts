@@ -3,6 +3,7 @@ import { InvoiceStatus } from "@prisma/client";
 import {
   computeLineSubtotal,
   hasNullTrio,
+  keptDiscounts,
   packFromOwnSplit,
   recomputeCategoryTax,
   regulatedUnitBasis,
@@ -44,7 +45,6 @@ import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { appendStoredRevisionInTx, SYSTEM_INVOICE_SYNC_REVISION } from "../orders/order-revisions";
 import {
   gaveWay,
-  keptDiscounts,
   LINE_DISCOUNT_INCLUDE,
   markFull,
   noteOf,
@@ -391,7 +391,10 @@ export function totalsFromLines(
     isTaxExempt,
     discountBase,
   });
-  const kept = keptDiscounts(lines.filter((l) => l.orderItemId)); // W-3647
+  const kept = keptDiscounts(
+    lines.filter((l) => l.orderItemId),
+    { isTaxExempt },
+  ); // W-3647
   return { subtotal: t.subtotal, taxAmount: t.tax, total: t.total, discount, kept };
 }
 
@@ -800,6 +803,39 @@ function logPartial(what: string, applied: string[], failingId: string, error: u
     `bulk price adjustment ${what}: applied [${applied.join(", ")}], failing ${failingId}: ` +
       `${error instanceof Error ? error.message : String(error)}`,
   );
+}
+
+/** W-3647: the invoices a bulk change reads: every open one, and a paid one whose lines hold a discount (`leavePaid`). */
+export const BULK_TARGETS = [
+  { status: { notIn: [InvoiceStatus.PAID, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF] } },
+  { status: InvoiceStatus.PAID, items: { some: { discount: { gt: 0 } } } },
+];
+
+/**
+ * W-3647: an invoice only its line discounts brought to 0.00, with no money on it, is not paid: bulk changes it. One with
+ * money on it stays closed, and the reply names it when the new price would have changed it.
+ */
+export function leavePaid<P extends { inv: any; localMap: Map<string, number> }>(
+  plans: P[],
+  sourceId: string,
+): { plans: P[]; notice?: string } {
+  const isPaid = ({ inv }: P) =>
+    inv.id !== sourceId &&
+    inv.status === InvoiceStatus.PAID &&
+    !(paidByDiscounts(inv) && sumConfirmed(inv.payments) === 0);
+  const moves = ({ inv, localMap }: P) =>
+    inv.items.some(
+      (i: any) => localMap.has(i.id) && roundMoney(localMap.get(i.id)!) !== Number(i.unitPrice),
+    );
+  const names = plans.filter((p) => isPaid(p) && moves(p)).map((p) => invoiceLabel(p.inv));
+  const [are, their, one] =
+    names.length > 1 ? ["are", "their prices", "one"] : ["is", "its price", "it"];
+  return {
+    plans: plans.filter((p) => !isPaid(p)),
+    ...(names.length && {
+      notice: `${names.join(", ")} ${are} paid, so ${their} stayed the same. Open ${one} to change it.`,
+    }),
+  };
 }
 
 /**
