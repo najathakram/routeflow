@@ -18,6 +18,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { SystemConfigService } from "../system-config/system-config.service";
 import { InvoicesModule } from "./invoices.module";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -59,6 +60,7 @@ describe("W-1869: GET /invoices/payments/<word> routes reach their own handler",
         { provide: PaymentAllocationService, useValue: {} },
         { provide: PolicyService, useValue: { resolve } },
         { provide: PrismaService, useValue: {} }, // W-1649: AdvanceBounceController reads and writes through it
+        { provide: SystemConfigService, useValue: {} }, // W-3656: InvoiceSoldController reads the product lines
       ],
     })
       .overrideGuard(JwtAuthGuard)

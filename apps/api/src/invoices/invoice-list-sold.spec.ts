@@ -2,6 +2,7 @@ import { Test } from "@nestjs/testing";
 import { ExecutionContext, INestApplication, ValidationPipe } from "@nestjs/common";
 import request from "supertest";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { PrismaService } from "../prisma/prisma.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InvoiceSoldController } from "./invoice-sold.controller";
@@ -48,7 +49,7 @@ beforeAll(async () => {
     .compile();
   app = module.createNestApplication();
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-  await app.init();
+  await listenOnLoopback(app);
 });
 afterAll(() => app.close());
 beforeEach(() => {

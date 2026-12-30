@@ -1,4 +1,4 @@
-import { summarizeByProduct, type FamilyProduct } from "@routeflow/pricing";
+import { summarizeByProduct, type CountableLine, type FamilyProduct } from "@routeflow/pricing";
 import { describeDb } from "../common/testing/db-spec";
 import { soldByInvoice } from "./invoice-list-sold";
 import { issuedEditDbHarness } from "./testing/issued-edit-db-harness";
@@ -49,7 +49,8 @@ describeDb("W-3656: what was sold, list and page - real Postgres", () => {
     const [{ sold }] = await ask(tenantId);
     const page = await h.run(tenantId, () => invoicesService.findOne(inv.id, actor("OPERATOR")));
     // as ProductTotals counts them on the web, from the JSON it gets
-    const items = JSON.parse(JSON.stringify(page.items)) as { product: FamilyProduct | null }[];
+    type PageLine = CountableLine & { product: FamilyProduct | null };
+    const items = JSON.parse(JSON.stringify(page.items)) as PageLine[];
     const rows = summarizeByProduct(items, (l) => l.product, productLines);
     expect(sold).toEqual([
       { name: "Acme Pod 30K 5-CT", headline: "31 pcs" },
