@@ -34,6 +34,7 @@ import { useTenantToday } from "@/lib/tenant-timezone";
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
+import { MovedPricesNote } from "../../invoices/[id]/_components/MovedPricesNote";
 import { FailedReloadNotice } from "../../invoices/[id]/FailedReloadNotice";
 import { InvoiceTotalsSummary } from "../../invoices/[id]/InvoiceTotalsSummary";
 import { useIssueDraftSale } from "../../invoices/[id]/IssueDraftSale";
@@ -134,7 +135,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
     if (sending.current) return;
     sending.current = true;
     sendEmail.mutate(
-      { shown: invoice, email, variant, ccRemove },
+      { shown: invoice, variant, ccRemove },
       {
         ...settles("Couldn't email this invoice"),
         onSuccess: (res) =>
@@ -233,6 +234,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
         </div>
       </div>
       {sale.notice}
+      {mayEdit && <MovedPricesNote invoice={invoice} />}
 
       <Card>
         <Facts

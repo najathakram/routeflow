@@ -124,6 +124,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
         "customer-credit",
         "po-send",
         "estimate-send",
+        "credit-memo-send",
       ]);
     });
   });

@@ -16,6 +16,7 @@ import {
   type PackingSlipInvoiceLike,
 } from "./packing-slip-data";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
+import { statusChangedLine } from "./order-status-lines";
 
 const seller = { businessName: "Acme Wholesale", addressLine1: "1 Main St", city: "Town" } as any;
 const order = (over: any = {}) => ({
@@ -504,5 +505,173 @@ describe("W-2719 Total by product on a slip", () => {
       });
       expect(Object.keys(select).join()).not.toMatch(/price|total|tax|discount|amount/i);
     }
+  });
+});
+
+describe("W-3737 packed of ordered", () => {
+  const ordered = (over: object = {}) => ({
+    id: "li1",
+    productId: "p1",
+    qty: 10,
+    boxes: null,
+    pieces: null,
+    unitLabel: null,
+    status: "PENDING",
+    ...over,
+  });
+  const slip = (line: object, orderItem: object | null, inv: object = {}) =>
+    buildSlipPages(
+      [
+        {
+          kind: "invoice",
+          invoice: invoice({ items: [invItem({ productId: "p1", orderItem, ...line })], ...inv }),
+        },
+      ],
+      seller,
+    )[0];
+  const cases = (n: number, over: object = {}) => ({
+    qty: n * 12,
+    boxes: n,
+    pieces: 0,
+    unitsPerBox: 12,
+    unitLabel: "Case",
+    ...over,
+  });
+  const each = (n: number) => ({ qty: n, unitsPerBox: 1, unitLabel: "Piece" });
+
+  it.each([
+    ["the first part", { qty: 4 }, ordered(), "4 of 10"],
+    ["the second part", { qty: 6 }, ordered(), "6 of 10"],
+    ["counts as the database gives them", { qty: "4.000" }, ordered({ qty: "10.000" }), "4 of 10"],
+    ["a part weight", { qty: 2.5 }, ordered({ qty: 7.25 }), "2.5 of 7.25"],
+    ["a unit", cases(1), ordered(cases(3)), "1 Case of 3 Cases"],
+    [
+      "boxes and pieces",
+      { qty: 14, boxes: 1, pieces: 2, unitsPerBox: 12 },
+      ordered({ qty: 24, boxes: 2, pieces: 0 }),
+      "1 box + 2 pcs of 2 boxes",
+    ],
+    [
+      "pieces of a case",
+      { qty: 4, boxes: 0, pieces: 4, unitsPerBox: 12 },
+      ordered(cases(1)),
+      "4 pcs of 1 Case",
+    ],
+    ["another unit", each(4), ordered(cases(1)), "4 Piece of 1 Case"],
+  ])("%s", (_, line, orderItem, want) => {
+    const page = slip(line, orderItem);
+    expect(page.lines[0].qtyText).toBe(want);
+    expect(page.qtyTitle).toBe("Packed of ordered");
+  });
+
+  it.each([
+    ["all of it", { qty: 10 }, ordered(), "10"],
+    ["all of it, in another unit", each(12), ordered(cases(1)), "12 Piece"],
+    ["more than ordered", { qty: 4 }, ordered({ qty: 3 }), "4"],
+    ["more than ordered, though the raw number is smaller", cases(2), ordered(each(20)), "2 Cases"],
+    ["a line added on the invoice", { qty: 4 }, null, "4"],
+    ["another product", { qty: 4 }, ordered({ productId: "p2" }), "4"],
+    ["a cancelled order line", { qty: 4 }, ordered({ status: "CANCELLED" }), "4"],
+    // a bare count may be boxes, the other is pieces: which one is more is not known
+    ["one bare count, one in pieces", { qty: 4 }, ordered({ qty: 24, boxes: 2, pieces: 0 }), "4"],
+  ])("%s: the billed count alone", (_, line, orderItem, want) => {
+    const page = slip(line, orderItem);
+    expect(page.lines[0].qtyText).toBe(want);
+    expect(page.qtyTitle).toBe("To pack");
+  });
+
+  const two = { qty: 2, orderItem: null };
+  it.each([
+    // staff add a second line of the product; the back-sync raises the order line to 12
+    ["a second line added on the invoice", ordered({ qty: 12 }), { qty: 10 }, two, ["10", "2"]],
+    ["two lines of one order line", ordered(), { qty: 6 }, { qty: 4 }, ["6", "4"]],
+    ["part weights", ordered({ qty: 0.8 }), { qty: 0.7 }, { qty: 0.1 }, ["0.7", "0.1"]],
+    ["pieces beside boxes", ordered(cases(2)), cases(1), each(12), ["1 Case", "12 Piece"]],
+    ["together still a part", ordered(), { qty: 4 }, two, ["4 of 10", "2"]],
+    [
+      "another order line of the product",
+      ordered(),
+      { qty: 4 },
+      { qty: 6, orderItem: ordered({ id: "li2", qty: 6 }) },
+      ["4 of 10", "6"],
+    ],
+    [
+      "another product",
+      ordered(),
+      { qty: 4 },
+      { ...two, productId: "p2", qty: 6 },
+      ["4 of 10", "6"],
+    ],
+    [
+      "a line RouteFlow wrote",
+      ordered(),
+      { qty: 4 },
+      { ...two, qty: 6, systemKind: "NSF_FEE" },
+      ["4 of 10"],
+    ],
+    [
+      "one can't be compared",
+      ordered(),
+      { qty: 4 },
+      { ...each(2), orderItem: null },
+      ["4", "2 Piece"],
+    ],
+  ])("one invoice, two lines: %s", (_, orderItem, first, second, want) => {
+    const items = [first, second].map((l, position) =>
+      invItem({ id: `ii${position}`, position, productId: "p1", orderItem, ...l }),
+    );
+    const page = slip({}, null, { items });
+    expect(page.lines.map((l) => l.qtyText)).toEqual(want);
+    expect(page.qtyTitle).toBe(want[0].includes(" of ") ? "Packed of ordered" : "To pack");
+  });
+
+  it("a cancelled order has nothing more to come: the billed count alone", () => {
+    const order = { ...invoice().order, status: OrderStatus.CANCELLED };
+    expect(slip({ qty: 4 }, ordered(), { order }).lines[0].qtyText).toBe("4");
+  });
+
+  it("an order's own slip keeps the whole count and its title", () => {
+    const [page] = buildSlipPages([{ kind: "order", order: tenOrder() }], seller);
+    expect([page.lines[0].qtyText, page.qtyTitle]).toEqual(["10", "To pack"]);
+  });
+});
+
+describe("W-3737 order notes", () => {
+  const notes = `Gate 4, ring twice${statusChangedLine(OrderStatus.CONFIRMED, "by phone")}\nNo peanuts`;
+  const docs = (n: string | null) => [
+    { kind: "order" as const, order: order({ notes: n }) },
+    { kind: "invoice" as const, invoice: invoice({ order: { ...invoice().order, notes: n } }) },
+  ];
+
+  it("on: the person's words, on the order's slip and on its invoice's", () => {
+    for (const page of buildSlipPages(docs(notes), seller, { notes: true }))
+      expect(page.notes).toBe("Gate 4, ring twice\nNo peanuts");
+  });
+
+  it("off, or not asked for: nothing", () => {
+    for (const opts of [{}, { notes: false }])
+      for (const page of buildSlipPages(docs(notes), seller, opts))
+        expect(page).not.toHaveProperty("notes");
+  });
+
+  it.each([null, "", " \n ", statusChangedLine(OrderStatus.CONFIRMED, "by phone")])(
+    "on, nothing typed (%j): nothing",
+    (n) => {
+      for (const page of buildSlipPages(docs(n), seller, { notes: true }))
+        expect(page).not.toHaveProperty("notes");
+    },
+  );
+
+  it("on, RouteFlow's own first line: only what was typed below it", () => {
+    const own = "Auto-generated from standing order: Acme weekly";
+    for (const page of buildSlipPages(docs(own), seller, { notes: true }))
+      expect(page).not.toHaveProperty("notes");
+    for (const page of buildSlipPages(docs(`${own}\nGate 4`), seller, { notes: true }))
+      expect(page.notes).toBe("Gate 4");
+  });
+
+  it("on, an invoice without an order: nothing", () => {
+    const doc = { kind: "invoice" as const, invoice: invoice({ order: null }) };
+    expect(buildSlipPages([doc], seller, { notes: true })[0]).not.toHaveProperty("notes");
   });
 });

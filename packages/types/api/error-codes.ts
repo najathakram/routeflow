@@ -708,6 +708,8 @@ export const API_ERROR_CODES = {
   ESTIMATE_NEEDS_REPRICE: "ESTIMATE_NEEDS_REPRICE",
   // W-2474: another send of this estimate is in flight (409); nothing was emailed by the refused one.
   ESTIMATE_SEND_IN_PROGRESS: "ESTIMATE_SEND_IN_PROGRESS",
+  // W-3658: another send of this credit memo is in flight (409); nothing was emailed by the refused one.
+  CREDIT_MEMO_SEND_IN_PROGRESS: "CREDIT_MEMO_SEND_IN_PROGRESS",
   // Row 466: create-and-send committed the invoice, then the send step threw a non-HTTP error. The body carries `invoiceId`.
   INVOICE_SEND_AFTER_CREATE_FAILED: "INVOICE_SEND_AFTER_CREATE_FAILED",
   // Row 466: createSale committed the order, then its invoice step threw. The body carries `orderId`.

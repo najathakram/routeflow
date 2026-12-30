@@ -20,7 +20,7 @@ describe("CreditNotesController.create (PR-3d)", () => {
       create: jest.fn().mockResolvedValue(note),
       autoApplyMemoAcrossInvoices: jest.fn().mockResolvedValue(pass),
     };
-    const controller = new CreditNotesController(service as never, {} as never);
+    const controller = new CreditNotesController(service as never, {} as never, {} as never);
 
     const out = await controller.create({ customerId: "c1", amount: 40 } as never, undefined);
 
@@ -33,7 +33,7 @@ describe("CreditNotesController.create (PR-3d)", () => {
       create: jest.fn().mockResolvedValue({ id: "cn-1" }),
       autoApplyMemoAcrossInvoices: jest.fn().mockResolvedValue({ enabled: false }),
     };
-    const controller = new CreditNotesController(service as never, {} as never);
+    const controller = new CreditNotesController(service as never, {} as never, {} as never);
     const dto = { customerId: "c1", amount: 40 } as never;
 
     await controller.create(dto, "key-1");

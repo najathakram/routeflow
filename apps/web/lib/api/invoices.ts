@@ -17,7 +17,7 @@ import type {
   ToCollectState,
 } from "@routeflow/types";
 import { API_ERROR_CODES } from "@routeflow/types";
-import type { ProductLine, ProductTotalsPlace } from "@routeflow/pricing";
+import type { CategoryTaxType, ProductLine, ProductTotalsPlace } from "@routeflow/pricing";
 import type { InvoiceSendLock, InvoiceSendState } from "@/lib/invoice-send-state";
 import {
   isAlreadyBilledRunError,
@@ -170,7 +170,9 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   /** The levy this line billed (a Decimal arrives as a string); 0 for an exempt customer. CQ-03 names it. */
   categoryTaxAmount?: number | string | null;
   /** The category's tax type frozen on the line at sale time (B297). Null on a line billed before that migration. */
-  categoryTaxType?: string | null;
+  categoryTaxType?: CategoryTaxType | null;
+  categoryTaxRate?: number | string | null;
+  categoryPriceIncludesTax?: boolean | null;
   /** The category row `GET /invoices/:id` includes: its name and type name the levy charge ("CRV deposit"). */
   trackedCategory?: {
     id: string;
@@ -809,14 +811,14 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
   return useMutation<
     SendInvoiceEmailResult,
     Error,
-    { shown: ShownInvoice; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
+    { shown: ShownInvoice; variant?: InvoicePdfVariant; ccRemove?: string[] }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ shown, email, variant, ccRemove }) =>
+    // W-3745: no address goes along; the server reads the customer's saved one, so a page left open can't mail an old one.
+    mutationFn: ({ shown, variant, ccRemove }) =>
       sendAsShown(qc, shown, (expectedUpdatedAt) =>
         apiClient
           .post(`/invoices/${shown.id}/send-email`, {
-            email,
             variant,
             expectedUpdatedAt,
             // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
@@ -832,9 +834,8 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
 
 export function useSendInvoiceReminder() {
   const qc = useQueryClient();
-  return useMutation<SendInvoiceEmailResult, Error, { id: string; email?: string }>({
-    mutationFn: ({ id, email }) =>
-      apiClient.post(`/invoices/${id}/send-reminder`, { email }).then((r) => r.data),
+  return useMutation<SendInvoiceEmailResult, Error, { id: string }>({
+    mutationFn: ({ id }) => apiClient.post(`/invoices/${id}/send-reminder`, {}).then((r) => r.data),
     // W-3600 / W-1493: the server records the email and a contact, so the invoice and Follow up re-read.
     onSuccess: (_, { id }) => invalidateInvoiceMoney(qc, id),
   });
