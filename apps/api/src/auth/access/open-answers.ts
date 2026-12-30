@@ -44,7 +44,8 @@ export const invoice = only(
     order: only("orderNumber status"),
     sendState: only("state lastSentAt lastSentTo"),
     items: only(
-      `id productId description lineCode qty boxes pieces unitsPerBox unitLabel baseLabel packLabel unitPrice originalPrice
+      `categoryTaxRate categoryPriceIncludesTax
+      id productId description lineCode qty boxes pieces unitsPerBox unitLabel baseLabel packLabel unitPrice originalPrice
       priceType discount taxRate subtotal promoFreeUnits notes position productCategoryLabel categoryTaxAmount
       categoryTaxType trackedCategoryId displayUnit perBaseUnit orderItemId systemKind`,
       {

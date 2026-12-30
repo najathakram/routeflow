@@ -97,6 +97,7 @@ import {
   type LineItemState,
 } from "./_components/edit-body";
 import { undoOffer } from "./_components/undo-save";
+import { useLineLevy } from "./_components/line-levy";
 import { useMovedPrices } from "./_components/useMovedPrices";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
 import { invoiceFooterTotals, wireDiscountBase } from "@/lib/discount-tax-base";
@@ -857,10 +858,14 @@ export default function EditInvoicePage() {
   // plain qty*unitPrice would over-charge by unitsPerBox. Matches server pricing.
   const invDiscount = parseFloat(discount) || 0;
   const shipping = parseFloat(shippingFee) || 0;
+  const levyOf = useLineLevy(items, invoice?.items); // W-3746
   // One rounded footer, the same arithmetic the server stores (subtotal, tax rounded once, total).
   const footerOf = (lines: LineItemState[]) =>
     invoiceFooterTotals(
-      lines.map((it) => toTotalsLine({ ...it, taxRate: shownRate(it) })),
+      lines.map((it) => {
+        const priced = toTotalsLine({ ...it, taxRate: shownRate(it) });
+        return { ...priced, categoryTaxAmount: levyOf(it, priced) };
+      }),
       {
         discount: invDiscount,
         shipping,
