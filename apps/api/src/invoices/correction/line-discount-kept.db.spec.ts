@@ -397,14 +397,16 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       expect((await w.order()).lineItems.map((l: any) => Number(l.subtotal))).toEqual([225]);
       return w;
     };
-    it(
-      "one of two bills voided, billed again: 112.50, as on master",
-      async () => {
+    // which bill's unit price the line shows is not fixed: the sync reads the bills unsorted. Master bills 112.50 in both
+    it.each([20, 25])(
+      "one of two bills voided, billed again, the line showing %s.00: the bills come to its 225.00",
+      async (unitPrice) => {
         const w = await oneVoided();
+        const { id } = (await w.order()).lineItems[0];
+        await w.p.orderItem.update({ where: { id }, data: { unitPrice } });
         await w.part(5);
-        // which bill's unit price the line shows is not fixed: the sync reads the bills unsorted
         const amounts = (await w.bills()).map((l: string) => l.replace(/x\d+/, ""));
-        expect(amounts).toEqual(["A 5 less 0 = 100", "A 5 less 0 = 112.5"]);
+        expect(amounts).toEqual(["A 5 less 0 = 100", "A 5 less 0 = 125"]);
       },
       T,
     );

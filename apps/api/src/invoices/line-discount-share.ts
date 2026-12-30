@@ -35,9 +35,15 @@ export function leftOfLine(li: any, rows: ReadonlyArray<any>, billedQty = 0): Li
   const goods = roundMoney(Number(li.subtotal) + taken);
   const gaveWay = roundMoney(Math.min(full, goods) - taken);
   if (!rows.length) return { goods, billedQty, discountLeft: full, gaveWayLeft: gaveWay };
+  // a line that holds bills at two prices is not worth its own price: what those bills took counts as it is
+  const prices = [
+    heldLineDiscount({ ...li, subtotal: 0 }, goods),
+    roundMoney(paidQty(li) * Number(li.unitPrice)),
+  ];
+  const mixed = prices.every((own) => own > 0 && Math.abs(roundMoney(own - goods)) > 0.01);
   const bills = rows.map((r) => {
     const [amount, off, price] = [r.subtotal, r.discount, r.unitPrice].map((v) => Number(v ?? 0));
-    const at = price ? Number(li.unitPrice) / price : 1;
+    const at = price && !mixed ? Number(li.unitPrice) / price : 1;
     // an old bill whose amount lacks a discount nobody recorded, or one at 0.00: by what it is paid for
     const unknown = !!full && r.lineDiscount == null && !off;
     const byPaid = roundMoney((goods * paidQty(r)) / (paidQty(li) || Number(li.qty) || 1));

@@ -535,7 +535,7 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       it(
         "a first bill made before this rule: the last one brings the sum to the order, unless only the free unit is left",
         async () => {
-          const seen = [];
+          const seen: any[] = [];
           // what master gave a first bill of 1 and one of 5
           for (const [first, rest, discount] of [
             [1, 5, 1.94],
