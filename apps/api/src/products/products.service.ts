@@ -124,7 +124,7 @@ import {
   assertNameFree,
   mapNameUniqueViolation,
   nameTakenMessage,
-  sameNameWhere,
+  nameHolder,
 } from "./product-name-rules";
 import {
   reactivationLockCodes,
@@ -826,6 +826,7 @@ export class ProductsService {
   ): Promise<void> {
     const db = this.prisma.forTenant().product;
     const notSelf = excludeId ? { id: { not: excludeId } } : {};
+    const tenantId = this.prisma.getTenantId() as string;
     if (p.renames && p.name !== undefined) {
       const { parentProductId } = p.renames;
       const parent = parentProductId
@@ -837,15 +838,11 @@ export class ProductsService {
       p = { ...p, family, name: next.nameMoves ? next.shownName : undefined };
     }
     if (p.name !== undefined) {
-      const nameTaken = await db.findFirst({
-        where: {
-          // SA-603a: an INACTIVE product never holds a name or a code (released in the write tx).
-          ...sameNameWhere(p.parentProductId ?? null, p.name, p.family),
-          ...notSelf,
-        },
-        select: { id: true },
-      });
-      if (nameTaken) {
+      const { name, family, parentProductId = null } = p;
+      const excludeIds = excludeId ? [excludeId] : [];
+      // SA-603a: an INACTIVE product never holds a name or a code (released in the write tx).
+      const named = { tenantId, name, family, parentProductId, excludeIds };
+      if (await nameHolder(this.prisma.forTenant(), named, false)) {
         throw new ConflictException(
           nameTakenMessage(stripParentPrefix(p.name, p.family), !!p.parentProductId),
         );
@@ -1241,11 +1238,14 @@ export class ProductsService {
   ) {
     const stored = { ...existing, variantName: existing.variantName ?? null };
     const shownBefore = productDisplayName(existing, existing.parent?.name);
+    const inFamily = {
+      tenantId: this.prisma.getTenantId() as string,
+      parentProductId: parentId,
+      family: familyName,
+      excludeIds: [existing.id],
+    };
     const isTaken = async (name: string) =>
-      !!(await this.prisma.forTenant().product.findFirst({
-        where: { ...sameNameWhere(parentId, name, familyName), id: { not: existing.id } },
-        select: { id: true },
-      }));
+      !!(await nameHolder(this.prisma.forTenant(), { ...inFamily, name }, false));
     if (parentId) {
       // An old short row is judged by its stored label, as it always was, not by the flavor beside it.
       const judged = (n: VariantName, family?: string | null) =>
@@ -1255,6 +1255,7 @@ export class ProductsService {
         );
       const moves = parentId !== existing.parentProductId;
       let names = planned ?? variantNameWrite(stored, familyName, sent);
+      let keptShortName = false;
       const isStored = names.name === stored.name;
       const typed =
         sent.name !== undefined &&
@@ -1262,6 +1263,7 @@ export class ProductsService {
         (sameName(sent.name, names.name) || (!moves && sameName(sent.name, names.variantName)));
       if (!planned && names.nameIsWhole && !typed && (moves ? names.variantName : !isStored)) {
         if (await isTaken(judged(names, familyName))) {
+          keptShortName = moves;
           names = moves
             ? { ...names, name: names.variantName as string, nameIsWhole: false }
             : { ...names, name: stored.name };
@@ -1269,7 +1271,7 @@ export class ProductsService {
       }
       const shownName = judged(names, familyName);
       const nameMoves = moves || shownName !== judged(stored, existing.parent?.name);
-      return { names, shownName, nameMoves, keptShortName: false };
+      return { names, shownName, nameMoves, keptShortName };
     }
     if (!existing.parentProductId) {
       const shownName = sent.name ?? existing.name;
@@ -1811,6 +1813,11 @@ export class ProductsService {
           excludeId: id,
           reactivating,
         });
+      } else if (names && nameParentId && names.variantName !== existing.variantName) {
+        // a flavor-only change is never refused; a kept name that reads the same still makes way
+        const name = productDisplayName({ ...names, parentProductId: nameParentId }, familyName);
+        const named = { tenantId, parentProductId: nameParentId, name, family: familyName };
+        await nameHolder(tx, { ...named, excludeIds: [id] }, true);
       }
       if (effectiveBarcode) {
         await assertBarcodeAvailable(tx, { tenantId, productId: id, code: effectiveBarcode });
@@ -2324,6 +2331,8 @@ export class ProductsService {
     failed: { id: string; reason: string }[];
     /** Per child that kept labels it carried through its old parent (children that lost nothing are absent). */
     keptLabels: { id: string; labels: string[] }[];
+    /** Children stored with their short name, because another product has the whole one (W-3743). */
+    keptShortNames: string[];
   }> {
     const bulkTenantId = this.prisma.getTenantId();
     if (!bulkTenantId) throw new BadRequestException("No tenant context");
@@ -2351,6 +2360,7 @@ export class ProductsService {
     const succeeded: string[] = [];
     const failed: { id: string; reason: string }[] = [];
     const keptLabels: { id: string; labels: string[] }[] = [];
+    const keptShortNames: string[] = [];
     for (const assignment of dto.assignments) {
       try {
         // suppressEmit: this loop can reassign N products in one request — emit
@@ -2370,6 +2380,9 @@ export class ProductsService {
         succeeded.push(assignment.id);
         const labels = (moved as { keptLabels?: string[] } | null)?.keptLabels ?? [];
         if (labels.length > 0) keptLabels.push({ id: assignment.id, labels });
+        if ((moved as { keptShortName?: boolean } | null)?.keptShortName) {
+          keptShortNames.push(assignment.id);
+        }
       } catch (err) {
         // F8-003: surface the app's OWN validation messages (HttpException — intentional
         // and user-facing, e.g. "A variant named X already exists"), but genericize any
@@ -2388,7 +2401,7 @@ export class ProductsService {
     // ONE coalesced event for the whole request, never one per reassigned row —
     // each call above ran with suppressEmit so this is the only emit it produces.
     if (succeeded.length > 0) this.emitProductChanged(null, "bulk");
-    return { succeeded, failed, keptLabels };
+    return { succeeded, failed, keptLabels, keptShortNames };
   }
 
   async remove(id: string, options?: { confirmCascade?: boolean }) {

@@ -94,6 +94,8 @@ const ALLOWED: Record<string, string> = {
     "propagates PRICE columns to recipes and moves named variants' PRICE columns; writes no name",
   "invoices/invoice-line-name.ts":
     "owner bug 2026-11-01: the shared Prisma select (variantName: true) and the composer for an invoice or estimate LINE description; it only reads a product's bare label through productDisplayName and writes no Product row",
+  "products/product-name-rules.ts":
+    'W-3743: giveWay renames a product to "<family> - <its own stored flavor>"; nameHolder only reads variantName',
   "import/import-product-match.ts": "W-3743: the import matcher's product select and type (read)",
   "selling-restrictions-admin/rule-target-read.ts":
     "W-3743: composes a rule target's name through productDisplayName (read)",
@@ -209,6 +211,10 @@ const BLOCKS: Record<string, BlockPin> = {
   "src/products/family-price.ts": {
     blocks: { "propagateFamilyPrice:updateMany": 1 },
     why: "propagates the five PRICE columns to recipes; moves a named variant's PRICE columns (SA-1082 A-1); writes no name",
+  },
+  "src/products/product-name-rules.ts": {
+    blocks: { "giveWay:update": 1 },
+    why: 'W-3743: a kept name makes way: "<family> - <its own stored flavor>", both already bare',
   },
   "src/products/product-code-release.ts": {
     blocks: { "releaseLive:update": 1, "restoreProductCodes:update": 1 },

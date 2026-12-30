@@ -11,6 +11,7 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { ProductsService } from "./products.service";
 import { ProductFamiliesService } from "./product-families.service";
+import { productDisplayName } from "./product-display-name";
 import { InventoryService } from "../inventory/inventory.service";
 import { VariantResolutionService } from "../import/variant-resolution.service";
 import { ProductAliasService } from "../import/product-alias.service";
@@ -315,6 +316,189 @@ describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real
       const after = await fresh(p.id);
       expect(after).toMatchObject(whole);
       expect(Number(after.pricePerUnit)).toBe(4);
+    });
+
+    describe("a kept name that names another flavor makes way", () => {
+      /** "Acme Bar - Mint" linked with the flavor "Mint plain": the name stays whole. */
+      const withKept = async (label: string, ...labels: string[]) => {
+        const s = await setUp(label, ...labels);
+        const kept = await mk(s.t, "Acme Bar - Mint");
+        expect((await s.bulk(kept.id, "Mint plain")).failed).toEqual([]);
+        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint");
+        const grid = (dto: Record<string, unknown>) =>
+          inTenant(s.t, () => families.updateVariants(s.fam.id, dto as never, null));
+        const split = (name: string) => splitInto(s.t, s.fam.id, name);
+        const seen = async () =>
+          (
+            await prisma.product.findMany({
+              where: { tenantId: s.t, parentProductId: s.fam.id, isActive: true },
+            })
+          )
+            .map((p) => productDisplayName(p, "Acme Bar"))
+            .filter((n) => n !== "Acme Bar - Seed")
+            .sort();
+        return { ...s, kept, grid, split, seen };
+      };
+      const splitInto = async (t: string, parentProductId: string, name: string) => {
+        const user = await prisma.user.create({
+          data: {
+            email: `${t}@example.invalid`,
+            username: `u-${t}`,
+            role: "OPERATOR",
+            tenantId: t,
+          },
+        });
+        await prisma.product.update({
+          where: { id: parentProductId },
+          data: { currentStock: 20, averageCost: 4 },
+        });
+        const assignments = [{ newVariant: { name }, qty: 5 }];
+        return inTenant(t, () =>
+          inventory.assignToVariants({ parentProductId, assignments } as never, user.id),
+        );
+      };
+      const BOTH = ["Acme Bar - Mint", "Acme Bar - Mint plain"];
+      const renames = (id: string) =>
+        prisma.auditLog.findMany({ where: { entityId: id, action: "product.name-changed" } });
+
+      it.each(["create", "grid", "split", "link", "page rename", "grid rename", "variant window"])(
+        "%s: the new Mint is saved, each product reads its own name",
+        async (door) => {
+          const { t, fam, rows, bulk, kept, grid, split, seen } = await withKept("way", "Ice");
+          const mint = { name: "Mint", variantName: "Mint" };
+          const before = ["Acme Bar - Ice"];
+          if (door === "create") await mk(t, "Mint", { ...mint, parentProductId: fam.id });
+          else if (door === "grid") await grid({ add: [{ name: "Mint", pricePerUnit: "1" }] });
+          else if (door === "split") await split("Mint");
+          else if (door === "link") {
+            const p = await mk(t, "Mint");
+            expect((await bulk(p.id, "Mint")).failed).toEqual([]);
+          } else {
+            before.pop();
+            if (door === "page rename") await patch(t, rows[0].id, mint);
+            else if (door === "grid rename") {
+              await grid({ update: [{ id: rows[0].id, name: "Mint" }] });
+            } else await patch(t, rows[0].id, { variantName: "Mint" });
+          }
+          expect(await seen()).toEqual([...before, ...BOTH]);
+          expect(await fresh(kept.id)).toMatchObject({
+            name: "Acme Bar - Mint plain",
+            variantName: "Mint plain",
+            nameIsWhole: true,
+          });
+          expect((await renames(kept.id)).map((r) => r.meta)).toEqual([
+            expect.objectContaining({
+              before: { name: "Acme Bar - Mint" },
+              after: { name: "Acme Bar - Mint plain" },
+            }),
+          ]);
+          if (door === "variant window") return; // an old short row only shows its flavor: it holds "Ice"
+          // once more: now it is taken
+          await expect(mk(t, "Mint", { ...mint, parentProductId: fam.id })).rejects.toMatchObject({
+            status: 409,
+          });
+        },
+      );
+
+      it.each([
+        ["its flavor changes too", { name: "Zest" }, ["Acme Bar - Mint", "Acme Bar - Zest"]],
+        ["its flavor is sent back", { name: "Mint plain", pricePerUnit: "3" }, BOTH],
+        ["only its price changes", { pricePerUnit: "3" }, BOTH],
+      ])("one grid save changes both products: %s", async (_c, own, names) => {
+        for (const keptFirst of [true, false]) {
+          // eslint-disable-next-line no-await-in-loop
+          const { rows, kept, grid, seen } = await withKept("two", "Ice");
+          const update = [
+            { id: rows[0].id, name: "Mint" },
+            { id: kept.id, ...own },
+          ];
+          // eslint-disable-next-line no-await-in-loop
+          await grid({ update: keptFirst ? update.reverse() : update });
+          // eslint-disable-next-line no-await-in-loop
+          expect(await seen()).toEqual(names);
+          // eslint-disable-next-line no-await-in-loop
+          expect((await fresh(kept.id)).name).toBe(names[1]);
+        }
+      });
+
+      it("a grid save that turns the kept product off leaves its name", async () => {
+        const { kept, grid, seen } = await withKept("gone");
+        await grid({ add: [{ name: "Mint", pricePerUnit: "1" }], deactivate: [kept.id] });
+        expect(await seen()).toEqual(["Acme Bar - Mint"]);
+        expect(await labels(kept.id)).toEqual({
+          name: "Acme Bar - Mint",
+          variantName: "Mint plain",
+        });
+      });
+
+      it("its own name is taken too: refused, and nothing is written", async () => {
+        const { t, fam, kept, grid } = await withKept("both");
+        await grid({ add: [{ name: "Mint plain", pricePerUnit: "1" }] });
+        const mint = { parentProductId: fam.id, variantName: "Mint" };
+        await expect(mk(t, "Mint", mint)).rejects.toMatchObject({ status: 409 });
+        await expect(grid({ add: [{ name: "Mint", pricePerUnit: "1" }] })).rejects.toMatchObject({
+          status: 409,
+        });
+        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint");
+        expect(await renames(kept.id)).toEqual([]);
+      });
+
+      it.each([
+        ["Mint plain", "Mint"],
+        ["Mint", "Mint plain"],
+      ])("adding %s and %s in one save: refused in words, nothing is written", async (a, b) => {
+        const { t, fam, kept, grid } = await withKept("pair");
+        const add = [a, b].map((name) => ({ name, pricePerUnit: "1" }));
+        await expect(grid({ add })).rejects.toMatchObject({ status: 409 });
+        await prisma.product.update({ where: { id: fam.id }, data: { currentStock: 20 } });
+        const user = await prisma.user.create({
+          data: {
+            email: `${t}@example.invalid`,
+            username: `u-${t}`,
+            role: "OPERATOR",
+            tenantId: t,
+          },
+        });
+        const assignments = [a, b].map((name) => ({ newVariant: { name }, qty: 5 }));
+        const dto = { parentProductId: fam.id, assignments };
+        await expect(
+          inTenant(t, () => inventory.assignToVariants(dto as never, user.id)),
+        ).rejects.toMatchObject({ status: 400 });
+        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint");
+      });
+
+      it("a check before a save answers the same and writes nothing", async () => {
+        const { t, kept, grid, fam } = await withKept("check");
+        const check = () =>
+          inTenant(t, () =>
+            products.assertIdentityAvailable({
+              name: "Acme Bar - Mint",
+              family: "Acme Bar",
+              parentProductId: fam.id,
+            }),
+          );
+        await check();
+        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint");
+        await grid({ add: [{ name: "Mint plain", pricePerUnit: "1" }] });
+        await expect(check()).rejects.toMatchObject({ status: 409 });
+      });
+
+      it("stock split: a flavor an old row only shows stays refused", async () => {
+        const { t, rows, split } = await withKept("shown", "Berry");
+        await patch(t, rows[0].id, { variantName: "Blueberry" });
+        await expect(split("Blueberry")).rejects.toMatchObject({ status: 400 });
+      });
+    });
+
+    it("a name shortened at linking is said, on the page and in the group window", async () => {
+      const { t, fam, bulk } = await setUp("said", "Mint", "Ice");
+      const p = await mk(t, "Acme Bar - Mint");
+      expect(await bulk(p.id, "Mint plain")).toMatchObject({ keptShortNames: [p.id] });
+      const q = await mk(t, "Acme Bar - Ice");
+      const dto = { parentProductId: fam.id, name: "Ice plain", variantName: "Ice plain" };
+      expect(await patch(t, q.id, dto)).toMatchObject({ keptShortName: true });
+      const r = await mk(t, "Acme Zest 15K");
+      expect(await bulk(r.id, "Zest")).toMatchObject({ keptShortNames: [] });
     });
   });
 

@@ -315,6 +315,54 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       ]);
     });
 
+    it.each([
+      ["another name in front", "China - Mint", "Mint", ""],
+      ["a name without its flavor", "12 pack", "Cola", ""],
+      ["a new SKU", "China - Mint", "Mint", "-N2"],
+    ])("the same file twice makes one product: %s", async (_c, item, flavor, sku) => {
+      const { F, fam } = await family();
+      const csv = (code: string) =>
+        `Item Name,SKU,Rate,Family,Variant Name\n${F} ${item},${code},5,${F},${flavor}\n`;
+      expect((await both(csv(""))).created).toBe(1);
+      const again = await both(csv(sku && `${F}${sku}`));
+      expect(again.skippedRows).toEqual([
+        expect.objectContaining({ reason: expect.stringMatching(/id, SKU or barcode/) }),
+      ]);
+      expect(await shown(fam.id)).toEqual([[`${F} ${item}`, flavor, true]]);
+    });
+
+    it("a new flavor beside a kept name that names it: the preview writes nothing, the run saves both", async () => {
+      const { F, fam } = await family();
+      const over = { parentProductId: fam.id, kind: "VARIANT", nameIsWhole: true };
+      const kept = await seed(`${F}-K`, `${F} - Mint`, { ...over, variantName: "Mint plain" });
+      const csv = `Item Name,Rate,Family,Variant Name\n${F} - Mint,5,${F},Mint\n`;
+      await run(csv, true);
+      expect(await shown(fam.id)).toEqual([[`${F} - Mint`, "Mint plain", true]]);
+      expect((await both(csv)).created).toBe(1);
+      expect(await shown(fam.id)).toEqual([
+        [`${F} - Mint plain`, "Mint plain", true],
+        [`${F} - Mint`, "Mint", true],
+      ]);
+      // its own name taken too: the preview refuses as the run does
+      await prisma.product.update({ where: { id: kept.id }, data: { variantName: "Zest" } });
+      await seed(`${F}-Z`, `${F} - Zest`, { ...over, variantName: "Zest" });
+      const blocked = `Item Name,Rate,Family,Variant Name\n${F} - Mint plain,5,${F},Mint plain\n`;
+      expect((await both(blocked)).created).toBe(0);
+    });
+
+    it.each([
+      ["Mint", "Mint plain"],
+      ["Mint plain", "Mint"],
+    ])("two new rows want a kept product's name and its own flavor's: %s, %s", async (a, b) => {
+      const { F, fam } = await family();
+      const over = { parentProductId: fam.id, kind: "VARIANT", nameIsWhole: true };
+      await seed(`${F}-K`, `${F} - Mint`, { ...over, variantName: "Mint plain" });
+      const rows = [a, b].map((x) => `${F} - ${x},5,${F},${x}\n`).join("");
+      expect((await both(`Item Name,Rate,Family,Variant Name\n${rows}`)).created).toBe(1);
+      const names = await shown(fam.id);
+      expect(names.map((n) => n[0]).sort()).toEqual([`${F} - Mint`, `${F} - Mint plain`]);
+    });
+
     it("no variant cell: a name that is complete already is stored as it is", async () => {
       const { F, fam } = await familyOf("Acme Bar 20K");
       const csv = `Item Name,SKU,Rate,Family\n${F} 12oz,${F}-A,5,${F}\nAcme Bar Mint 15K,${F}-B,5,${F}\nZest,${F}-C,5,${F}\n`;

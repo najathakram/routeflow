@@ -206,6 +206,8 @@ export const AUDIT_EVENT_REGISTRY = {
     ["products.prices-changed", "none", "Prices changed"], // one save that moved many products
     ["product.customer-price-changed", "none", "Customer price changed"],
     ["product.customer-price-changed-part", "none", "Customer price changed"],
+    // W-3743: a kept name made way for another product's (products/product-name-rules.ts)
+    ["product.name-changed", "none", "Name changed"],
   ]),
   // W-3030: a customer's general price tier; whoever may open the customer reads it there (owner, 2026-12-25).
   ...area("PRICES", "Customer", CUSTOMERS, [

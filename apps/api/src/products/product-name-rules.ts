@@ -1,5 +1,7 @@
 import { uniqueViolationConstraints } from "../common/prisma-unique";
 import { ConflictException } from "@nestjs/common";
+import { writeAuditEvent } from "../audit/audit-event";
+import { requestAuditActor } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { CatalogTx } from "./product-catalog-sync";
 import { stripParentPrefix } from "./product-variant-name";
@@ -26,7 +28,7 @@ export function nameTakenMessage(name: string, hasParent: boolean): string {
 
 /**
  * W-3743: who already has this name. `name` is the shown name; an old short row holds it by its stored label ("Mint"), as
- * it always did, whatever flavor stands beside that. The stored-name indexes stay the backstop.
+ * it always did, whatever flavor stands beside that. A complete name that names another flavor than its own holds nothing.
  */
 export function sameNameWhere(
   parentProductId: string | null,
@@ -39,8 +41,70 @@ export function sameNameWhere(
   return {
     isActive: true,
     parentProductId,
-    OR: [{ name: is(name) }, { name: is(label), nameIsWhole: false }],
+    OR: [
+      {
+        name: is(name),
+        OR: [{ nameIsWhole: false }, { variantName: null }, { variantName: is(label) }],
+      },
+      { name: is(label), nameIsWhole: false },
+    ],
   };
+}
+
+export interface NameInput {
+  tenantId: string;
+  parentProductId: string | null;
+  name: string; // as people see it
+  family?: string | null;
+}
+
+/** W-3743: a product whose kept name another product now takes gets its own flavor's name, and a line in its history. */
+export async function giveWay(
+  tx: CatalogTx,
+  tenantId: string,
+  kept: { id: string; name: string },
+  name: string,
+): Promise<void> {
+  await tx.product.update({ where: { id: kept.id }, data: { name } });
+  await writeAuditEvent(tx, {
+    tenantId,
+    action: "product.name-changed",
+    entity: { type: "Product", id: kept.id },
+    actor: requestAuditActor(),
+    before: { name: kept.name },
+    after: { name },
+    refs: [],
+  });
+}
+
+/**
+ * Who stands in the way of this name, or null. A complete name that names another flavor than its own makes way as
+ * "<family> - <its own flavor>" (`write`: here, in the caller's transaction), unless that is taken too. `excludeIds`:
+ * rows the same save writes itself, never renamed here; `given`: the names it writes, so none is given away twice.
+ */
+export async function nameHolder(
+  tx: CatalogTx,
+  input: NameInput & { excludeIds?: readonly string[]; given?: readonly string[] },
+  write: boolean,
+  busy: readonly string[] = input.excludeIds ?? [],
+): Promise<{ id: string; name: string } | null> {
+  const { tenantId, parentProductId, name, family, excludeIds, given } = input;
+  const scope = { tenantId, ...(excludeIds?.length ? { id: { notIn: [...excludeIds] } } : {}) };
+  const select = { id: true, name: true, variantName: true, nameIsWhole: true };
+  const where = { ...scope, ...sameNameWhere(parentProductId, name, family) };
+  const holder = await tx.product.findFirst({ where, select });
+  if (holder || !parentProductId || stripParentPrefix(name, family) === name) return holder;
+  const whole = { equals: name, mode: "insensitive" };
+  const kept = await tx.product.findFirst({
+    where: { ...scope, parentProductId, isActive: true, nameIsWhole: true, name: whole },
+    select,
+  });
+  if (!kept || busy.includes(kept.id)) return kept;
+  const own = { tenantId, parentProductId, family, name: `${family} - ${kept.variantName}` };
+  if (given?.some((w) => w.toLowerCase() === own.name.toLowerCase())) return kept;
+  if (await nameHolder(tx, own, write, [...busy, kept.id])) return kept;
+  if (write) await giveWay(tx, tenantId, kept, own.name);
+  return null;
 }
 
 export async function lockProductName(
@@ -59,28 +123,13 @@ export async function lockProductName(
  */
 export async function assertNameFree(
   tx: CatalogTx,
-  input: {
-    tenantId: string;
-    parentProductId: string | null;
-    /** The name as people see it; `family` is the family's own name when there is one. */
-    name: string;
-    family?: string | null;
-    excludeId: string | null;
-    reactivating?: boolean;
-  },
+  input: NameInput & { excludeId: string | null; reactivating?: boolean },
 ): Promise<void> {
   const { tenantId, parentProductId, excludeId } = input;
   // Locked and reported by the label, as before; "<family> - <label>" is the same name.
   const name = parentProductId ? stripParentPrefix(input.name, input.family) : input.name;
   await lockProductName(tx, tenantId, parentProductId, name);
-  const holder: { id: string; name: string } | null = await tx.product.findFirst({
-    where: {
-      tenantId,
-      ...sameNameWhere(parentProductId, input.name, input.family),
-      ...(excludeId ? { id: { not: excludeId } } : {}),
-    },
-    select: { id: true, name: true },
-  });
+  const holder = await nameHolder(tx, { ...input, excludeIds: excludeId ? [excludeId] : [] }, true);
   if (!holder) return;
   throw new ConflictException({
     code: API_ERROR_CODES.NAME_TAKEN,

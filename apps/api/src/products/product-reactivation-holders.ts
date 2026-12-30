@@ -9,7 +9,7 @@ import {
   releaseProductCodes,
   type CodeField,
 } from "./product-code-release";
-import { lockProductName, sameNameWhere } from "./product-name-rules";
+import { lockProductName, nameHolder } from "./product-name-rules";
 import { stripParentPrefix } from "./product-variant-name";
 
 /**
@@ -77,21 +77,14 @@ async function deriveHolders(
       });
     }
   }
-  const nameHolder: { id: string; name: string } | null = await tx.product.findFirst({
-    where: {
-      tenantId,
-      ...sameNameWhere(input.parentProductId, input.name, input.family),
-      id: { not: productId },
-    },
-    select: { id: true, name: true },
-  });
-  if (nameHolder) {
+  const holder = await nameHolder(tx, { ...input, excludeIds: [productId] }, false);
+  if (holder) {
     out.push({
       code: API_ERROR_CODES.NAME_TAKEN,
       field: "name",
       value: stripParentPrefix(input.name, input.family),
-      productId: nameHolder.id,
-      productName: nameHolder.name,
+      productId: holder.id,
+      productName: holder.name,
     });
   }
   // Dedupe (productId, field, value); codes first in field order, then the name; stable.

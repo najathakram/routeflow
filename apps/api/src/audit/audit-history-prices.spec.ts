@@ -60,6 +60,7 @@ describe("price lines in History and Activity", () => {
     expect(where.action.in).toEqual([
       "customer.price-tier-changed",
       "product.customer-price-changed",
+      "product.name-changed",
       "product.price-changed",
       "product.prices-saved",
       "product.prices-undone",

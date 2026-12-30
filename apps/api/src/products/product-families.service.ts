@@ -49,14 +49,14 @@ import {
 import { UnitsPricesV2FlagCache, variantTierValue } from "./new-product-tiers";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { writeFamilyAssigned } from "./product-parent";
-import { lockProductName } from "./product-name-rules";
+import { giveWay, lockProductName } from "./product-name-rules";
 import {
   bareRowNames,
   stripParentPrefix,
   variantNameWrite,
   type VariantName,
 } from "./product-variant-name";
-import { productDisplayName } from "./product-display-name";
+import { productDisplayName, sameName } from "./product-display-name";
 import { syncCategoryLabel } from "../product-categories/label-writer";
 import type {
   CreateFamilyDto,
@@ -485,7 +485,7 @@ export class ProductFamiliesService {
     const db = this.prisma.forTenant() as unknown as CatalogTx;
     const conflicts = [
       ...(await codeTakenBy(db, tenantId, codes, { excludeProductIds })),
-      ...(await nameTakenBy(db, tenantId, names, { excludeProductIds })),
+      ...(await nameTakenBy(db, tenantId, names, { excludeProductIds, check: true })),
     ];
     if (conflicts.length > 0) throw this.rowsConflict(conflicts);
   }
@@ -659,7 +659,21 @@ export class ProductFamiliesService {
           );
           renamed.set(r.id, next);
           nameInputs.push(inputOf(r.row, shown(next), r.id));
-          if (shown(next) === shown(stored)) shownBefore.add(r.row);
+        }
+        // a kept name that another row of this save takes makes way here, before the rows are written
+        const makeWay: { id: string; name: string }[] = [];
+        for (const r of updRows) {
+          const next = renamed.get(r.id);
+          if (!next) continue;
+          const input = nameInputs.find((n) => n.row === r.row)!;
+          const own = `${family.name} - ${next.variantName}`;
+          const isKept = next.nameIsWhole && next.variantName && !sameName(input.name, own);
+          if (isKept && nameInputs.some((n) => n !== input && sameName(n.name, input.name))) {
+            makeWay.push({ id: r.id, name: next.name });
+            next.name = own;
+            input.name = shown(next);
+          }
+          if (input.name === shown(mine.find((m) => m.id === r.id)!)) shownBefore.add(r.row);
         }
 
         // ONE sorted lock call: the codes written AND every code of the variants being changed/deactivated.
@@ -700,7 +714,7 @@ export class ProductFamiliesService {
             tx,
             tenantId,
             nameInputs.filter((n) => !shownBefore.has(n.row as number)),
-            { excludeProductIds: deactivate },
+            { excludeProductIds: [...deactivate, ...makeWay.map((m) => m.id)] },
           )),
         ];
         if (conflicts.length > 0) throw this.rowsConflict(conflicts);
@@ -711,6 +725,10 @@ export class ProductFamiliesService {
           await releaseProductCodes(tx, { tenantId, productId: id, lockedCodes });
           // eslint-disable-next-line no-await-in-loop
           await tx.product.update({ where: { id }, data: { isActive: false } });
+        }
+        for (const m of makeWay) {
+          // eslint-disable-next-line no-await-in-loop -- rarely one row, under its lock
+          await giveWay(tx, tenantId, m, renamed.get(m.id)!.name);
         }
         // #2860 claim semantics (Opus #2881 B2): a legacy INACTIVE holder of a code still holds it LIVE, so the claim
         // releases it (one audit row) before the write instead of hitting the unique index.

@@ -89,6 +89,8 @@ function matches(r: any, where: any): boolean {
         if (!same) return false;
       } else if ("not" in o) {
         if (val === o.not) return false;
+      } else if ("notIn" in o) {
+        if (o.notIn.includes(val)) return false;
       } else if ("in" in o) {
         if (!o.in.includes(val)) return false;
       }

@@ -747,6 +747,7 @@ describe("ProductsService", () => {
           { id: "prod-c", reason: "Update failed" }, // raw Prisma text NOT disclosed
         ],
         keptLabels: [],
+        keptShortNames: [],
       });
       // Each row goes through the full update() path with the flavor in both fields
       // (W-3743: update() lets the product keep its own name) — suppressEmit:true since this loop can reassign N products in

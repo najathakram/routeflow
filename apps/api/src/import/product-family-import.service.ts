@@ -32,7 +32,7 @@ import {
   type VariantName,
 } from "../products/product-variant-name";
 import type { CatalogTx } from "../products/product-catalog-sync";
-import { sameNameWhere } from "../products/product-name-rules";
+import { nameHolder, nameTakenMessage } from "../products/product-name-rules";
 import { ProductsService } from "../products/products.service";
 
 /** SA-823 section 5: the most rows a file with a Family column may carry (it fits the largest known catalog, 2,202). */
@@ -330,9 +330,11 @@ export class ProductFamilyImportService {
     for (let moved = true; moved;) {
       moved = false;
       byLabel = new Map();
+      const given: string[] = [];
       for (const r of rows) {
         const d = plan.decisions.get(r.index)!;
         if (d.skip !== undefined) continue;
+        if (!d.existing) given.push(d.shown);
         const k = `${d.target.key}\u0000${d.shown.toLowerCase()}`;
         byLabel.set(k, [...(byLabel.get(k) ?? []), r.index]);
       }
@@ -343,11 +345,12 @@ export class ProductFamilyImportService {
         const shared =
           (!d.existing && repeated.has(i)) ||
           byLabel.get(`${key}\u0000${d.shown.toLowerCase()}`)!.length > 1;
-        const self = d.existing ? { id: { not: d.existing.id } } : {};
-        const where = { ...sameNameWhere(id, d.shown, name), ...self };
+        const excludeIds = d.existing ? [d.existing.id] : [];
+        const q = { tenantId, parentProductId: id, name: d.shown, family: name, excludeIds, given };
         // eslint-disable-next-line no-await-in-loop -- only a row that has another name to go to
-        if (shared || (id && (await db.findFirst({ where, select: { id: true } })))) {
-          plan.decisions.set(i, d.next);
+        if (shared || (id && (await nameHolder(this.prisma.forTenant(), q, false)))) {
+          const end = !shared && !d.existing && "shown" in d.next && d.next.shown === d.shown;
+          plan.decisions.set(i, end ? { skip: nameTakenMessage(d.label, true) } : d.next);
           moved = true;
         }
       }
@@ -645,9 +648,19 @@ export class ProductFamilyImportService {
     const short = existing
       ? { name: own, variantName: own, nameIsWhole: false }
       : variantNameWrite(null, target.name, { variantName: own });
-    const choices = isShort ? [short] : existing ? [write(cell), write(), short] : [short];
-    if (!existing && cell) {
-      choices.unshift(label ? write(cell) : { name: cell, variantName: null, nameIsWhole: true });
+    const choices = isShort || !existing ? [short] : [write(), short];
+    if (cell && !isShort) {
+      const named = existing || label ? write(cell) : null;
+      choices.unshift(named ?? { name: cell, variantName: null, nameIsWhole: true });
+      const { name, variantName } = choices[0];
+      const is = (equals: string) => ({ equals, mode: "insensitive" as const });
+      const same = { name: is(name), variantName: variantName && is(variantName) };
+      const where = { ...same, parentProductId: target.id, isActive: true, nameIsWhole: true };
+      if (!existing && target.id && (await db.findFirst({ where, select: { id: true } }))) {
+        return {
+          skip: `${name} is already in this family. Add its id, SKU or barcode to change it.`,
+        };
+      }
     }
 
     let movesFrom: string | null = null;
