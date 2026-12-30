@@ -135,7 +135,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
     if (sending.current) return;
     sending.current = true;
     sendEmail.mutate(
-      { shown: invoice, email, variant, ccRemove },
+      { shown: invoice, variant, ccRemove },
       {
         ...settles("Couldn't email this invoice"),
         onSuccess: (res) =>

@@ -488,16 +488,12 @@ export async function propagateFamilyPrice(
   return { recipes: recipes.count };
 }
 
-const sameLadder = (a: PriceColumns, b: PriceColumns): boolean =>
-  FAMILY_PRICE_COLUMNS.every((col) => Number(a[col] ?? 0) === Number(b[col] ?? 0));
-
 /**
  * The family-price step of `ProductsService.update`, run inside its transaction BEFORE the row write
  * and only while the mode is on. It mutates `data` (the object about to be written) and returns
  * whether the caller must propagate this row's ladder to its recipes AFTER the write:
- *   - adopting a product into a family (parentProductId changes to a family): the family's five
- *     columns, scaled to its pack, replace the product's own, audited (Q9);
- *   - a price write on a variant: its own, and it stays in `data` (SA-1082 A-1);
+ *   - a product with a family, or joining one in this save: its prices are its own and nothing is
+ *     copied (SA-1082 A-1, W-3743); a price that was sent stays in `data`;
  *   - a write to a recipe product without the override: a differing price is refused
  *     (409 FAMILY_PRICE_AUTHORITY), an equal one is dropped from `data`;
  *   - a price write on a family/standalone row: its own row lock is taken first, then the caller
@@ -512,53 +508,19 @@ export async function applyFamilyPriceBeforeUpdate(
       parentProductId: string | null;
       kind?: string | null;
       familyPriceOverride?: boolean | null;
-      unitsPerBox?: unknown;
     };
-    dto: PriceColumns & { parentProductId?: string | null; unitsPerBox?: unknown };
+    dto: PriceColumns & { parentProductId?: string | null };
     data: Record<string, unknown>;
   },
 ): Promise<{ propagate: boolean }> {
   const { tenantId, id, existing, dto, data } = input;
   const effectiveParent =
     dto.parentProductId !== undefined ? dto.parentProductId : existing.parentProductId;
-  const priceWrite = hasPriceColumns(dto);
   const dropPriceKeys = () => {
     for (const col of FAMILY_PRICE_COLUMNS) delete data[col];
   };
 
-  if (effectiveParent) {
-    const adopting = !!dto.parentProductId && dto.parentProductId !== existing.parentProductId;
-    if (adopting) {
-      const ladder = await loadLockedFamilyLadder(tx, tenantId, effectiveParent);
-      const family = familyColumnsFor(
-        pickPriceColumns(ladder as PriceColumns),
-        ladder.unitsPerBox,
-        dto.unitsPerBox ?? existing.unitsPerBox,
-      );
-      if (!sameLadder(existing, family)) {
-        await tx.auditLog.create({
-          data: {
-            tenantId,
-            action: "PRODUCT_ADOPTED_FAMILY_PRICE",
-            entityType: "product",
-            entityId: id,
-            meta: {
-              familyId: effectiveParent,
-              before: Object.fromEntries(
-                FAMILY_PRICE_COLUMNS.map((c) => [c, String(existing[c] ?? "")]),
-              ),
-              after: Object.fromEntries(FAMILY_PRICE_COLUMNS.map((c) => [c, String(family[c])])),
-            },
-          },
-        });
-      }
-      Object.assign(data, family);
-      return { propagate: false };
-    }
-    return { propagate: false };
-  }
-
-  if (!priceWrite) return { propagate: false };
+  if (effectiveParent || !hasPriceColumns(dto)) return { propagate: false };
 
   if (existing.kind === "RECIPE") {
     if (existing.familyPriceOverride) return { propagate: false };

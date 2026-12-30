@@ -41,6 +41,7 @@ describe("useApproveInlineReturn", () => {
         '["returns"]',
         '["orders"]',
         '["credit-notes"]',
+        '["invoices"]', // W-3745: the credit comes off the order's invoice
         '["customers","c1"]',
       ]),
     );
