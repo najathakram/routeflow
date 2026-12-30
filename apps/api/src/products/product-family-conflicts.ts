@@ -2,6 +2,8 @@ import type { FamilyRowConflict } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { CatalogTx } from "./product-catalog-sync";
 import { findCodeHolders, type CodeField } from "./product-code-release";
+import { sameNameWhere } from "./product-name-rules";
+import { stripParentPrefix } from "./product-variant-name";
 
 /** One value a families write wants to put on a row. `row` = the variant index, or "family". */
 export interface FamilyCodeInput {
@@ -14,7 +16,9 @@ export interface FamilyCodeInput {
 
 export interface FamilyNameInput {
   row: number | "family";
+  /** The name as people see it (W-3743); `family` is the family's own name. */
   name: string;
+  family?: string | null;
   /** null = a standalone/root name; a family id = a sibling name under that family. */
   parentProductId: string | null;
   /** The product being edited (its own name is not a conflict). */
@@ -36,6 +40,8 @@ export function familyGridConflicts(
   rows: ReadonlyArray<{
     row: number | "family";
     name: string;
+    /** What people will see, when that is more than `name`: the China and the plain "Mint" are two names. */
+    shown?: string;
     sku?: string;
     barcode?: string;
     unitSku?: string;
@@ -63,7 +69,7 @@ export function familyGridConflicts(
   const names = rows.map((r) => ({
     row: r.row,
     raw: r.name.trim(),
-    key: r.name.trim().toLowerCase(),
+    key: (r.shown ?? r.name).trim().toLowerCase(),
   }));
   for (const n of names) {
     if (names.filter((o) => o.key === n.key).length > 1) {
@@ -119,9 +125,7 @@ export async function nameTakenBy(
     const holder: { id: string } | null = await tx.product.findFirst({
       where: {
         tenantId,
-        isActive: true,
-        name: { equals: n.name.trim(), mode: "insensitive" },
-        parentProductId: n.parentProductId,
+        ...sameNameWhere(n.parentProductId, n.name.trim(), n.family),
         ...(n.excludeId || gone.length > 0
           ? { id: { notIn: [...gone, ...(n.excludeId ? [n.excludeId] : [])] } }
           : {}),
@@ -132,7 +136,7 @@ export async function nameTakenBy(
       out.push({
         row: n.row,
         field: "name",
-        value: n.name,
+        value: stripParentPrefix(n.name, n.family),
         reason: API_ERROR_CODES.NAME_TAKEN,
         conflictProductId: holder.id,
       });

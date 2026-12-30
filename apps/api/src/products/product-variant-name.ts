@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { PRODUCT_NAME_SEPARATOR, sameName } from "./product-display-name";
 
 /**
  * B1: a family variant stores ONLY its own label ("Classic") in `name` / `variantName`; every read composes
@@ -77,22 +78,24 @@ type ParentLookup = {
 
 /**
  * update(): rewrites `dto.name` / `dto.variantName` in place to their bare labels when the product's effective
- * parent is `parentId`. One tenant-scoped read of the parent's name, and only when a name field is present on a
- * product that has a parent; a standalone product (or an unreadable / foreign parent) is left untouched.
+ * parent is `parentId`. One tenant-scoped read of the parent's name, and only when a name field is present (or the
+ * product is `joining`) and it has a parent; a standalone product (or an unreadable / foreign parent) is left untouched.
+ * Answers the family's name when it was read.
  */
 export async function bareVariantNames(
   db: ParentLookup,
   dto: NameDto,
   parentId: string | null | undefined,
-): Promise<void> {
-  if (!parentId || (dto.name === undefined && dto.variantName == null)) return;
+  joining = false,
+): Promise<string | null> {
+  if (!parentId || (!joining && dto.name === undefined && dto.variantName == null)) return null;
   const parent = (await db.product.findFirst({
     where: { id: parentId },
     select: { name: true },
   })) as {
     name: string;
   } | null;
-  if (!parent) return;
+  if (!parent) return null;
   // both judged before either is written back, so a refusal leaves the dto as sent
   const name = typeof dto.name === "string" ? bareVariantLabel(dto.name, parent.name) : undefined;
   const variantName =
@@ -101,6 +104,101 @@ export async function bareVariantNames(
       : undefined;
   if (name !== undefined) dto.name = name;
   if (variantName !== undefined) dto.variantName = variantName;
+  return parent.name ?? null;
+}
+
+/** What a product stores about its name. `nameIsWhole` is decided here, never read from a request. */
+export interface VariantName {
+  name: string;
+  variantName: string | null;
+  nameIsWhole: boolean;
+}
+
+/** The part of `name` before `flavor` when the name ends with it as whole words, else null. */
+function beforeFlavor(name: string, flavor: string | null): string | null {
+  const words = parentPattern(flavor);
+  const m = words && new RegExp(`^(|.*[^\\p{L}\\p{N}])${words}\\s*$`, "isu").exec(name);
+  return m ? m[1] : null;
+}
+
+/**
+ * W-3743, THE ONE RULE for the name of a product in a family: a complete name stays complete, the flavor sits beside it.
+ * `stored` is null for a new product; `family` is the name of the family it is in after the write; `sent` is what the
+ * client sent, as sent. The callers have already refused a name that is only the family's (`bareVariantLabel`).
+ * A sent name that is just the flavor is what every older client sends as "name": it never replaces a complete name.
+ */
+export function variantNameWrite(
+  stored: (VariantName & { parentProductId: string | null }) | null,
+  family: string | null,
+  sent: NameDto,
+): VariantName {
+  const bare = (v: string) => stripParentPrefix(v, family);
+  /** A typed name as it is, but for a family name repeated in front of itself (B1). */
+  const typed = (v: string) => (bare(v) === v ? v : `${family}${PRODUCT_NAME_SEPARATOR}${bare(v)}`);
+  const sentFlavor = sent.variantName?.trim() ? bare(sent.variantName) : undefined;
+  /** Older clients send the flavor in both fields; it may be pasted with the family's name in front. */
+  const isLabel = (name: string, flavor: string | null) =>
+    sameName(name, flavor) || (!!sentFlavor && sameName(name, sent.variantName));
+  if (!stored) {
+    const flavor = sentFlavor ?? bare(sent.name ?? "");
+    if (sent.name !== undefined && !sameName(bare(sent.name), flavor)) {
+      return { name: typed(sent.name), variantName: flavor, nameIsWhole: true };
+    }
+    return family
+      ? {
+          name: `${family}${PRODUCT_NAME_SEPARATOR}${flavor}`,
+          variantName: flavor,
+          nameIsWhole: true,
+        }
+      : { name: flavor, variantName: flavor, nameIsWhole: false };
+  }
+  // An old short row: as before W-3743, one label in both fields.
+  if (stored.parentProductId && !stored.nameIsWhole) {
+    const label = sent.name !== undefined ? bare(sent.name) : sentFlavor;
+    if (label === undefined || (sent.name === undefined && label === stored.variantName)) {
+      return {
+        name: stored.name,
+        variantName: sent.variantName === undefined ? stored.variantName : sent.variantName,
+        nameIsWhole: false,
+      };
+    }
+    return { name: label, variantName: label, nameIsWhole: false };
+  }
+  if (!stored.parentProductId) {
+    // Joining a family. A name sent alone that the stored name ends with is the flavor.
+    const alone = sent.name !== undefined && beforeFlavor(stored.name, bare(sent.name)) !== null;
+    const flavor =
+      sentFlavor ?? (alone && sent.name !== undefined ? bare(sent.name) : stored.variantName);
+    // older clients link with "<family> - <flavor>" as the name: that is the flavor too, not a rename
+    const isRename = sent.name !== undefined && !isLabel(bare(sent.name), flavor);
+    const name = isRename ? typed(sent.name as string) : stored.name;
+    return flavor && sameName(name, flavor)
+      ? { name: flavor, variantName: flavor, nameIsWhole: false }
+      : { name, variantName: flavor, nameIsWhole: true };
+  }
+  const flavor = sent.variantName === null ? null : (sentFlavor ?? stored.variantName);
+  const flavorMoved = flavor !== stored.variantName;
+  const before = beforeFlavor(stored.name, stored.variantName);
+  if (
+    sent.name === undefined ||
+    sent.name === stored.name ||
+    isLabel(sent.name, flavor) ||
+    sameName(sent.name, stored.variantName)
+  ) {
+    const follows = flavorMoved && flavor && before !== null;
+    return {
+      name: follows ? `${before}${flavor}` : stored.name,
+      variantName: flavor,
+      nameIsWhole: true,
+    };
+  }
+  // A complete name was typed: when only its ending changed, the flavor follows.
+  const name = typed(sent.name);
+  const ending =
+    !flavorMoved && before && name.toLowerCase().startsWith(before.toLowerCase())
+      ? name.slice(before.length).trim()
+      : "";
+  return { name, variantName: ending || flavor, nameIsWhole: true };
 }
 
 /**

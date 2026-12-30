@@ -50,7 +50,13 @@ import { UnitsPricesV2FlagCache, variantTierValue } from "./new-product-tiers";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { writeFamilyAssigned } from "./product-parent";
 import { lockProductName } from "./product-name-rules";
-import { bareRowNames } from "./product-variant-name";
+import {
+  bareRowNames,
+  stripParentPrefix,
+  variantNameWrite,
+  type VariantName,
+} from "./product-variant-name";
+import { productDisplayName } from "./product-display-name";
 import { syncCategoryLabel } from "../product-categories/label-writer";
 import type {
   CreateFamilyDto,
@@ -391,7 +397,7 @@ export class ProductFamiliesService {
           // eslint-disable-next-line no-await-in-loop -- <= 200 rows, ordered, one tx
           const created = await tx.product.create({
             data: this.variantData(
-              family.id,
+              family,
               v,
               dto.copyFamilyPrice ? familyPrice : undefined,
               familyCost,
@@ -435,7 +441,7 @@ export class ProductFamiliesService {
   }
 
   private variantData(
-    familyId: string,
+    family: { id: string; name: string },
     v: FamilyVariantDto,
     prices?: string | Record<FamilyPriceColumn, Prisma.Decimal>,
     familyCost?: string | null,
@@ -449,9 +455,8 @@ export class ProductFamiliesService {
         ? (record?.[c].toString() ?? own)
         : variantTierValue(unitsV2, record?.[c].toString(), own);
     return {
-      name: v.name.trim(),
-      variantName: v.name.trim(),
-      parentProductId: familyId,
+      ...variantNameWrite(null, family.name, { variantName: v.name.trim() }),
+      parentProductId: family.id,
       kind: "VARIANT",
       unit: "each",
       sku: blank(v.sku),
@@ -562,17 +567,8 @@ export class ProductFamiliesService {
     const addRows = add.map((v, i) => ({ row: i, ...v }));
     const updRows = update.map((u, i) => ({ row: add.length + i, ...u }));
     const codes = this.codeInputs([...addRows, ...updRows]);
-    const nameInputs = [
-      ...addRows.map((r) => ({ row: r.row, name: r.name.trim(), parentProductId: familyId })),
-      ...updRows
-        .filter((r) => r.name)
-        .map((r) => ({
-          row: r.row,
-          name: (r.name as string).trim(),
-          parentProductId: familyId,
-          excludeId: r.id,
-        })),
-    ];
+    /** The names this write gives, as people see them; filled in the transaction, from the stored rows. */
+    let nameInputs: FamilyNameInput[] = [];
 
     // S4: one cached flag read, before the transaction opens.
     const unitsV2 = await this.unitsPricesV2.isOn(this.entitlements, tenantId);
@@ -584,6 +580,7 @@ export class ProductFamiliesService {
         const family:
           | ({
               id: string;
+              name: string;
               kind: string;
               standardCost: Prisma.Decimal | null;
             } & FamilyLadderRow)
@@ -591,6 +588,7 @@ export class ProductFamiliesService {
           where: { id: familyId, tenantId },
           select: {
             id: true,
+            name: true,
             kind: true,
             standardCost: true,
             pricePerUnit: true,
@@ -610,13 +608,12 @@ export class ProductFamiliesService {
         if (family.kind !== "FAMILY") {
           throw new BadRequestException("This product is not a family.");
         }
-        const mine: Array<{ id: string; name: string; variantName: string | null }> =
-          touchedIds.length
-            ? await tx.product.findMany({
-                where: { tenantId, parentProductId: familyId, id: { in: touchedIds } },
-                select: { id: true, name: true, variantName: true },
-              })
-            : [];
+        const mine: Array<VariantName & { id: string }> = touchedIds.length
+          ? await tx.product.findMany({
+              where: { tenantId, parentProductId: familyId, id: { in: touchedIds } },
+              select: { id: true, name: true, variantName: true, nameIsWhole: true },
+            })
+          : [];
         const foreign = touchedIds.filter((id) => !mine.some((m) => m.id === id));
         if (foreign.length > 0) {
           throw new BadRequestException(
@@ -636,6 +633,35 @@ export class ProductFamiliesService {
           );
         });
 
+        // W-3743: the grid's one name cell is the flavor.
+        const shown = (row: VariantName) =>
+          productDisplayName({ ...row, parentProductId: familyId }, family.name);
+        const renamed = new Map<string, VariantName>();
+        const inputOf = (row: number, name: string, excludeId?: string): FamilyNameInput => ({
+          row,
+          name,
+          family: family.name,
+          parentProductId: familyId,
+          ...(excludeId ? { excludeId } : {}),
+        });
+        const flavorOnly = (name: string) => ({ variantName: name.trim() });
+        nameInputs = addRows.map((r) =>
+          inputOf(r.row, shown(variantNameWrite(null, family.name, flavorOnly(r.name)))),
+        );
+        const shownBefore = new Set<number>();
+        for (const r of updRows) {
+          const stored = mine.find((m) => m.id === r.id);
+          if (!r.name || !stored) continue;
+          const next = variantNameWrite(
+            { ...stored, parentProductId: familyId },
+            family.name,
+            flavorOnly(r.name),
+          );
+          renamed.set(r.id, next);
+          nameInputs.push(inputOf(r.row, shown(next), r.id));
+          if (shown(next) === shown(stored)) shownBefore.add(r.row);
+        }
+
         // ONE sorted lock call: the codes written AND every code of the variants being changed/deactivated.
         const held: string[] = [];
         for (const id of touchedIds) {
@@ -645,9 +671,8 @@ export class ProductFamiliesService {
         const lockList = [...codes.map((c) => c.value), ...held].filter((c) => c.trim().length > 0);
         await lockBarcodeCodes(tx, tenantId, lockList);
         const lockedCodes = new Set(lockList);
-        const nameKeys = [...new Set(nameInputs.map((n) => n.name.toLowerCase()))].sort();
-        for (const key of nameKeys) {
-          const name = nameInputs.find((n) => n.name.toLowerCase() === key)!.name;
+        const labels = nameInputs.map((n) => stripParentPrefix(n.name, family.name).toLowerCase());
+        for (const name of [...new Set(labels)].sort()) {
           // eslint-disable-next-line no-await-in-loop -- sorted, reentrant name locks
           await lockProductName(tx, tenantId, familyId, name);
         }
@@ -663,13 +688,20 @@ export class ProductFamiliesService {
               .map((r) => ({
                 row: r.row,
                 name: r.name as string,
+                shown: nameInputs.find((n) => n.row === r.row)?.name,
                 sku: r.sku,
                 barcode: r.barcode,
                 unitSku: r.unitSku,
               })),
           ),
           ...(await codeTakenBy(tx, tenantId, codes, { excludeProductIds: deactivate })),
-          ...(await nameTakenBy(tx, tenantId, nameInputs, { excludeProductIds: deactivate })),
+          // a row that is seen as before is never refused for its name
+          ...(await nameTakenBy(
+            tx,
+            tenantId,
+            nameInputs.filter((n) => !shownBefore.has(n.row as number)),
+            { excludeProductIds: deactivate },
+          )),
         ];
         if (conflicts.length > 0) throw this.rowsConflict(conflicts);
 
@@ -744,7 +776,7 @@ export class ProductFamiliesService {
           const written = await tx.product.update({
             where: { id: u.id },
             data: {
-              ...this.variantPatch(u, oldPrices.get(u.id)),
+              ...this.variantPatch(u, renamed.get(u.id), oldPrices.get(u.id)),
               ...(ladder
                 ? ownRetailTierBlanks({
                     family,
@@ -801,7 +833,7 @@ export class ProductFamiliesService {
           // eslint-disable-next-line no-await-in-loop
           const created = await tx.product.create({
             data: this.variantData(
-              familyId,
+              family,
               v,
               familyPrices,
               family.standardCost == null ? null : family.standardCost.toString(),
@@ -851,13 +883,10 @@ export class ProductFamiliesService {
 
   private variantPatch(
     u: FamilyVariantUpdateDto,
+    name?: VariantName,
     old?: Record<FamilyPriceColumn, Prisma.Decimal | null>,
   ): Prisma.ProductUncheckedUpdateInput {
-    const data: Prisma.ProductUncheckedUpdateInput = {};
-    if (u.name !== undefined) {
-      data.name = u.name.trim();
-      data.variantName = u.name.trim();
-    }
+    const data: Prisma.ProductUncheckedUpdateInput = { ...name };
     if (u.sku !== undefined) data.sku = blank(u.sku);
     if (u.barcode !== undefined) data.barcode = blank(u.barcode);
     if (u.unitSku !== undefined) data.unitSku = blank(u.unitSku);

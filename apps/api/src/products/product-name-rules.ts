@@ -2,6 +2,7 @@ import { uniqueViolationConstraints } from "../common/prisma-unique";
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { CatalogTx } from "./product-catalog-sync";
+import { stripParentPrefix } from "./product-variant-name";
 
 /**
  * SA-603a (a) / SA-603b: a product name is unique among ACTIVE products of its scope (standalone, or siblings of one
@@ -23,6 +24,25 @@ export function nameTakenMessage(name: string, hasParent: boolean): string {
     : `A product named "${name}" already exists`;
 }
 
+/**
+ * W-3743: who already has this name. In a family names are compared as people SEE them: `name` is the shown name, and an
+ * old short row ("Mint") is seen with the `family`'s name in front. The stored-name indexes stay the backstop.
+ */
+export function sameNameWhere(
+  parentProductId: string | null,
+  name: string,
+  family: string | null | undefined,
+) {
+  const is = (v: string) => ({ equals: v, mode: "insensitive" as const });
+  const label = parentProductId ? stripParentPrefix(name, family) : name;
+  if (label === name) return { isActive: true, parentProductId, name: is(name) };
+  return {
+    isActive: true,
+    parentProductId,
+    OR: [{ name: is(name) }, { name: is(label) }, { nameIsWhole: false, variantName: is(label) }],
+  };
+}
+
 export async function lockProductName(
   tx: CatalogTx,
   tenantId: string,
@@ -42,19 +62,21 @@ export async function assertNameFree(
   input: {
     tenantId: string;
     parentProductId: string | null;
+    /** The name as people see it; `family` is the family's own name when there is one. */
     name: string;
+    family?: string | null;
     excludeId: string | null;
     reactivating?: boolean;
   },
 ): Promise<void> {
-  const { tenantId, parentProductId, name, excludeId } = input;
+  const { tenantId, parentProductId, excludeId } = input;
+  // Locked and reported by the label, as before; "<family> - <label>" is the same name.
+  const name = parentProductId ? stripParentPrefix(input.name, input.family) : input.name;
   await lockProductName(tx, tenantId, parentProductId, name);
   const holder: { id: string; name: string } | null = await tx.product.findFirst({
     where: {
       tenantId,
-      isActive: true,
-      name: { equals: name, mode: "insensitive" },
-      parentProductId,
+      ...sameNameWhere(parentProductId, input.name, input.family),
       ...(excludeId ? { id: { not: excludeId } } : {}),
     },
     select: { id: true, name: true },

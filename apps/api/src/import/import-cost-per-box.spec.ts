@@ -224,6 +224,8 @@ describe("products import: Cost per box column (W-2407)", () => {
             existing: null,
             target: { key: "acme-soda", name: "Acme Soda", id, state: id ? "existing" : "new" },
             label: "Cola",
+            names: { name: "Acme Soda - Cola", variantName: "Cola", nameIsWhole: true },
+            shown: "Acme Soda - Cola",
             info: {
               matchedBy: null,
               name: "Acme Soda",
@@ -708,7 +710,18 @@ describe("products import: Cost per box column (W-2407)", () => {
       prisma.product.findFirst.mockResolvedValue({ id: "fam-1", unitsPerBox: 12 });
       const target = { key: "acme-soda", name: "Acme Soda", id: "fam-1", state: "existing" };
       familyImport.planRows.mockResolvedValue({
-        decisions: new Map([[0, { existing: null, target, label: "Cola", info: {} }]]),
+        decisions: new Map([
+          [
+            0,
+            {
+              existing: null,
+              target,
+              label: "Cola",
+              names: { name: "Acme Soda - Cola" },
+              info: {},
+            },
+          ],
+        ]),
         newFamilies: new Map(),
         created: new Map(),
       });

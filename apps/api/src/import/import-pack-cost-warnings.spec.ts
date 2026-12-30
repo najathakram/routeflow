@@ -238,6 +238,8 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
               existing: null,
               target: { key: "acme-soda", name: "Acme Soda", id: "fam-1", state: "existing" },
               label: "Cola",
+              names: { name: "Acme Soda - Cola", variantName: "Cola", nameIsWhole: true },
+              shown: "Acme Soda - Cola",
               info: {
                 matchedBy: null,
                 name: "Acme Soda",

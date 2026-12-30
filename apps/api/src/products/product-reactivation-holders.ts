@@ -9,7 +9,8 @@ import {
   releaseProductCodes,
   type CodeField,
 } from "./product-code-release";
-import { lockProductName } from "./product-name-rules";
+import { lockProductName, sameNameWhere } from "./product-name-rules";
+import { stripParentPrefix } from "./product-variant-name";
 
 /**
  * The reactivation resolver (lead/SA-603i): `PATCH /products/:id { isActive: true [, deactivateHolderIds: [...]] }`.
@@ -56,6 +57,7 @@ async function deriveHolders(
     tenantId: string;
     productId: string;
     name: string;
+    family?: string | null;
     parentProductId: string | null;
     wanted: Array<{ field: CodeField; value: string }>;
   },
@@ -78,9 +80,7 @@ async function deriveHolders(
   const nameHolder: { id: string; name: string } | null = await tx.product.findFirst({
     where: {
       tenantId,
-      isActive: true,
-      name: { equals: input.name, mode: "insensitive" },
-      parentProductId: input.parentProductId,
+      ...sameNameWhere(input.parentProductId, input.name, input.family),
       id: { not: productId },
     },
     select: { id: true, name: true },
@@ -89,7 +89,7 @@ async function deriveHolders(
     out.push({
       code: API_ERROR_CODES.NAME_TAKEN,
       field: "name",
-      value: input.name,
+      value: stripParentPrefix(input.name, input.family),
       productId: nameHolder.id,
       productName: nameHolder.name,
     });
@@ -136,6 +136,7 @@ export async function reactivationLockCodes(
     tenantId: string;
     productId: string;
     name: string;
+    family?: string | null;
     parentProductId: string | null;
     skip: readonly CodeField[];
     withHolders: boolean;
@@ -150,6 +151,7 @@ export async function reactivationLockCodes(
     tenantId,
     productId,
     name: input.name,
+    family: input.family,
     parentProductId: input.parentProductId,
     wanted,
   });
@@ -197,6 +199,7 @@ export async function resolveReactivationConflicts(
     tenantId: string;
     productId: string;
     name: string;
+    family?: string | null;
     parentProductId: string | null;
     /** Fields the same PATCH sets explicitly: their retired value is dropped, never restored, so never a conflict. */
     skip: readonly CodeField[];
@@ -217,6 +220,7 @@ export async function resolveReactivationConflicts(
     tenantId,
     productId,
     name: input.name,
+    family: input.family,
     parentProductId: input.parentProductId,
     wanted,
   };
@@ -227,7 +231,8 @@ export async function resolveReactivationConflicts(
     tenantId,
     wanted.map((w) => w.value),
   );
-  await lockProductName(tx, tenantId, input.parentProductId, input.name);
+  const label = stripParentPrefix(input.name, input.family);
+  await lockProductName(tx, tenantId, input.parentProductId, label);
 
   let holders = await deriveHolders(tx, derive);
   const given = [...new Set(input.holderIds ?? [])].sort();
