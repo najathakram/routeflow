@@ -104,6 +104,7 @@ describe("W-3621 T9: who gets the moved prices", () => {
     const db = {
       auditLog: { findMany: jest.fn().mockResolvedValue([row]) },
       invoicePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      emailDelivery: { findMany: jest.fn().mockResolvedValue([]) },
       user: { findMany: jest.fn().mockResolvedValue([]) },
       customer: { findMany: jest.fn().mockResolvedValue([]) },
     };
