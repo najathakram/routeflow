@@ -1179,7 +1179,7 @@ export function EditableLineItems({
 
   return (
     <div ref={linesRef} className="space-y-2">
-      {items.some((i) => i.productId) && (
+      {items.some((i) => i.unitCost != null) && (
         <div className="flex justify-end">
           <CostEye />
         </div>

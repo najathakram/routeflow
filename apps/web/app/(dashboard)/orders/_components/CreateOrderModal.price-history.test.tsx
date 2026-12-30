@@ -394,12 +394,15 @@ describe("CreateOrderModal - price history button (real onTapPrice configuration
 
 describe("CreateOrderModal - the page's cost eye (W-3689)", () => {
   const withCost = { ...tiered, product: { ...tiered.product, averageCost: "3.27" } };
-  const open = async (page: Partial<React.ComponentProps<typeof CostPage>>) => {
+  const open = async (
+    page: Partial<React.ComponentProps<typeof CostPage>>,
+    product: unknown = withCost,
+  ) => {
     jest.clearAllMocks();
     mockCustomerPrices = [];
     mockPriceHistory = undefined;
     mockCustomers = [acme];
-    mockResolveProductByCode.mockResolvedValue(withCost);
+    mockResolveProductByCode.mockResolvedValue(product);
     renderWithProviders(
       <CostPage {...page}>
         <CreateOrderModal isOpen onClose={jest.fn()} />
@@ -422,6 +425,11 @@ describe("CreateOrderModal - the page's cost eye (W-3689)", () => {
   it("the business starts shown: the cost is there at once", async () => {
     await open({ start: "shown" });
     expect(screen.getByText(/cost \$3\.27/)).toBeInTheDocument();
+  });
+
+  it("no line has a cost: no eye that does nothing", async () => {
+    await open({}, { ...tiered, product: { ...tiered.product, averageCost: null } });
+    expect(screen.queryByRole("button", { name: /cost/i })).toBeNull();
   });
 
   it("no right to see cost: no eye, no figure", async () => {

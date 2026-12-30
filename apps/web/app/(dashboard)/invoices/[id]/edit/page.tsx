@@ -1805,7 +1805,7 @@ export default function EditInvoicePage() {
                   </Link>
                 </p>
               )}
-              {!limited && (!mirror || mirrorEdit) && items.some((i) => i.productId) && (
+              {!limited && aids.hasCost && (
                 <div className="flex justify-end">
                   <CostEye />
                 </div>

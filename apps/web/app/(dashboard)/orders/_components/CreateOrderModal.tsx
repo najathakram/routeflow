@@ -2896,7 +2896,7 @@ export function CreateOrderModal({
               <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
                 Products
               </p>
-              {lineItems.length > 0 && <CostEye />}
+              {lineItems.some((l) => l.unitCost != null) && <CostEye />}
             </div>
 
             {/* Product search */}

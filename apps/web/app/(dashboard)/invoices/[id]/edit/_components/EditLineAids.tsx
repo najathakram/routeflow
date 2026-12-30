@@ -27,6 +27,7 @@ export interface EditAidsLine {
   description: string;
   unitPrice: number;
   unitsPerBox?: number;
+  unitLabel?: string | null;
   startedFrom?: StartedFrom;
 }
 
@@ -104,7 +105,21 @@ export function useEditLineAids(o: {
       },
     };
   }
-  return { summary, start, productOf, marginConfig, floorAcked, setFloorAcked, stock, beginPick };
+  /** A line whose cost can show, so the page has an eye for it (a unit line shows none). */
+  const hasCost = o.items.some(
+    (i) => !i.unitLabel && !!i.productId && productOf.get(i.productId)?.averageCost != null,
+  );
+  return {
+    summary,
+    start,
+    productOf,
+    marginConfig,
+    floorAcked,
+    setFloorAcked,
+    stock,
+    beginPick,
+    hasCost,
+  };
 }
 
 export type EditLineAidsState = ReturnType<typeof useEditLineAids>;

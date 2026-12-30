@@ -42,10 +42,10 @@ const line = (id: string, unitCost: number | null): EditItemState => ({
   unitCost,
 });
 
-const lines = (
+const linesOf = (items: EditItemState[]) => (
   <EditableLineItems
     orderId="o-1"
-    items={[line("Lime", 31.27), line("Plum", 47.31), line("Fig", null)]}
+    items={items}
     onChange={() => {}}
     onAdd={() => {}}
     onDelete={() => {}}
@@ -56,6 +56,7 @@ const lines = (
     pricingReady
   />
 );
+const lines = linesOf([line("Lime", 31.27), line("Plum", 47.31), line("Fig", null)]);
 const COSTS = /31\.27|47\.31|cost \$/;
 
 it("hidden: no line's cost is in the page; one press shows them all", async () => {
@@ -78,4 +79,9 @@ it("no right to see cost: no eye, no figure", () => {
   const { container } = renderWithProviders(<CostPage mayShow={false}>{lines}</CostPage>);
   expect(screen.queryByRole("button", { name: /cost/i })).toBeNull();
   expect(container.innerHTML).not.toMatch(COSTS);
+});
+
+it("no line has a cost: no eye that does nothing", () => {
+  renderWithProviders(<CostPage>{linesOf([line("Fig", null)])}</CostPage>);
+  expect(screen.queryByRole("button", { name: /cost/i })).toBeNull();
 });

@@ -94,7 +94,9 @@ export interface ScanOrderScreenProps<
  * `fixed` child would be positioned against the dialog box, not the viewport) and its focus trap
  * would fight the qty/note inputs. The modal therefore closes its Dialog while this is open.
  */
-export function ScanOrderScreen<T extends SummaryLine & { tempId: string; priceType?: string }>({
+export function ScanOrderScreen<
+  T extends SummaryLine & { tempId: string; priceType?: string; unitCost?: number },
+>({
   open,
   paused = false,
   onClose,
@@ -809,7 +811,7 @@ export function ScanOrderScreen<T extends SummaryLine & { tempId: string; priceT
             </ul>
           </div>
         )}
-        {lines.length > 0 && (
+        {lines.some((l) => l.unitCost != null) && (
           <div className="flex justify-end">
             <CostEye />
           </div>
