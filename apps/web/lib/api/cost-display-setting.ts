@@ -11,7 +11,7 @@ export const COST_DISPLAY_POLICY_KEY = "pricing.costDisplay";
 export const COST_DISPLAY_REASON = "Changed in Settings";
 
 /** The two choices offered. The server also holds "standard" (nothing chosen, the default) and "off" (no eye at all). */
-export const COST_START_VALUES = ["hidden", "visible"] as const;
+export const COST_START_VALUES = ["hidden", "shown"] as const;
 export type CostStart = (typeof COST_START_VALUES)[number];
 
 /** Pure: the stored value, or the server's default. `null` while there is nothing to read. */

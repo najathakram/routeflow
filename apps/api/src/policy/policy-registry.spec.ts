@@ -376,7 +376,7 @@ describe("credit.limitMode (W-1963 C1a)", () => {
 describe("pricing.costDisplay (W-2207 PR 4a)", () => {
   const e = ENTRIES.find((x) => x.key === "pricing.costDisplay");
 
-  it("is an admin enum standard|off|hidden|visible, default standard (no choice made, W-3689), TENANT scope only", () => {
+  it("is an admin enum standard|off|hidden|shown, default standard (no choice made, W-3689), TENANT scope only", () => {
     expect(e).toMatchObject({
       area: "pricing",
       kind: "enum",
@@ -385,9 +385,9 @@ describe("pricing.costDisplay (W-2207 PR 4a)", () => {
       default: "standard",
     });
     expect([...(e?.scopes ?? [])]).toEqual(["TENANT"]);
-    for (const ok of ["standard", "off", "hidden", "visible"])
+    for (const ok of ["standard", "off", "hidden", "shown"])
       expect(e?.schema.safeParse(ok).success).toBe(true);
-    for (const bad of ["shown", "", true, null, 1])
+    for (const bad of ["visible", "", true, null, 1])
       expect(e?.schema.safeParse(bad).success).toBe(false);
   });
 

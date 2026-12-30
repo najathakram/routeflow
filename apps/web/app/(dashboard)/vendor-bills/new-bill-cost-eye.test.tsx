@@ -1,6 +1,7 @@
 import * as React from "react";
 import { screen, within, fireEvent, renderWithProviders } from "@/test-utils/render";
 import { CostPage } from "@/test-utils/cost-page";
+import { CostDisplayProvider } from "@/components/cost/CostDisplay";
 import ExpensesPage from "./page";
 
 /** W-3689: the New supplier bill form keeps a filled-in cost and the totals out of the page until the eye. */
@@ -9,6 +10,15 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/vendor-bills",
   useSearchParams: () => new URLSearchParams("tab=inventory"),
+}));
+let mockMode = "standard";
+jest.mock("@/lib/tenant-features", () => ({
+  ...jest.requireActual("@/lib/tenant-features"),
+  useTenantFeatures: () => ({ data: { modes: { "pricing.costDisplay": mockMode } } }),
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroupsState: () => ({ denied: ["PRICING"], pending: false }),
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 const mockGet = jest.fn();
@@ -58,12 +68,14 @@ jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => ({ data: undefined }),
 }));
 
-async function openDialog() {
-  renderWithProviders(
+async function openDialog(
+  page = (
     <CostPage>
       <ExpensesPage />
-    </CostPage>,
-  );
+    </CostPage>
+  ),
+) {
+  renderWithProviders(page);
   fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
   const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
   const [supplier] = within(dialog).getAllByRole("combobox");
@@ -100,4 +112,16 @@ it("a cost the person types stays in front of them", async () => {
   const field = within(dialog).getByLabelText("Case Cost ($)");
   fireEvent.change(field, { target: { value: "15" } });
   expect(within(dialog).getByLabelText("Case Cost ($)")).toHaveValue(15);
+});
+
+it("staff with Invoices & payments and without Pricing: the filled-in cost and the totals show, as before", async () => {
+  // The real provider, not the stand-in page
+  const dialog = await openDialog(
+    <CostDisplayProvider>
+      <ExpensesPage />
+    </CostDisplayProvider>,
+  );
+  await pick(dialog, "Acme Cola");
+  expect(within(dialog).getByLabelText("Case Cost ($)")).toHaveValue(41.25);
+  expect(dialog.innerHTML).toContain("$41.25");
 });

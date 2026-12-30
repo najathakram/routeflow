@@ -11,9 +11,10 @@ import { HiddenCost } from "@/components/HiddenCost";
 
 /**
  * W-3689: cost, margin and profit behind ONE eye per page. `pricing.costDisplay` picks how a page starts: "hidden",
- * "visible", or "standard" (no choice made: New sale starts hidden, every other page shown). A press holds until the page
+ * "shown", or "standard" (no choice made: New sale starts hidden, every other page shown). A press holds until the page
  * is left. This is privacy at the screen, never access control: the server decides who may see cost. A setting or a
- * right that is not read yet counts as hidden, so a figure never flashes in front of a customer.
+ * right that is not read yet counts as hidden, so a figure never flashes in front of a customer; a word this page does
+ * not know (an older API) counts as no choice.
  */
 export interface CostDisplay {
   /** Draw the figures? When false they must not be in the page at all: not covered, not read out. */
@@ -26,6 +27,12 @@ export interface CostDisplay {
 /** The pages that opened hidden before a business could choose. */
 const STANDARD_STARTS_HIDDEN: readonly string[] = ["/invoices/new"];
 
+/**
+ * Supplier bills belong to "Invoices & payments": who holds that reads and types every amount on them, with or without
+ * "Pricing, costs & margins". Every other page with a cost asks for Pricing.
+ */
+const BILL_PAGES = /^\/vendor-bills(\/|$)/;
+
 /** Outside the dashboard there is no provider and nothing changes: figures show and there is no eye. */
 export const CostDisplayContext = React.createContext<CostDisplay>({
   shown: true,
@@ -35,10 +42,14 @@ export const CostDisplayContext = React.createContext<CostDisplay>({
 
 export function CostDisplayProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "";
-  const mode = useTenantFeatures().data?.modes?.[COST_DISPLAY_POLICY_KEY];
+  const features = useTenantFeatures().data;
+  const mode = features?.modes?.[COST_DISPLAY_POLICY_KEY];
   const { denied, pending } = useDeniedGroupsState();
   const permsFailed = usePermissionsReadFailed();
-  const maySee = !pending && !permsFailed && !denied.includes("PRICING");
+  // The server opens a bill only to its own right, so a bill never waits for the read or goes blank when it fails
+  const maySee = BILL_PAGES.test(pathname)
+    ? !denied.includes("FINANCE")
+    : !pending && !permsFailed && !denied.includes("PRICING");
   const canToggle = maySee && mode !== "off";
 
   const [pressed, setPressed] = React.useState<{ path: string; shown: boolean } | null>(null);
@@ -46,7 +57,8 @@ export function CostDisplayProvider({ children }: { children: React.ReactNode })
   if (pressed && pressed.path !== pathname) setPressed(null);
 
   const starts =
-    mode === "visible" || (mode === "standard" && !STANDARD_STARTS_HIDDEN.includes(pathname));
+    mode === "shown" ||
+    (!!features && mode !== "hidden" && !STANDARD_STARTS_HIDDEN.includes(pathname));
   const shown = canToggle && (pressed?.path === pathname ? pressed.shown : starts);
   const value = React.useMemo<CostDisplay>(
     () => ({ shown, canToggle, toggle: () => setPressed({ path: pathname, shown: !shown }) }),
@@ -109,11 +121,12 @@ export function CostField({
       </div>
     );
   }
-  if (!canToggle) return <HiddenCost />;
+  // No eye on the page (no Pricing right, or it is not read yet): the press opens this one field, so what a person typed,
+  // or what the server gave them, can always be corrected
   return (
     <button
       type="button"
-      onClick={toggle}
+      onClick={canToggle ? toggle : () => setTyped(current)}
       aria-label={`${label}: hidden. Show cost`}
       className="flex min-h-9 w-full items-center justify-between gap-2 rounded border border-surface-border bg-sunken px-3 py-1.5 text-sm text-navy/70 hover:text-navy max-md:min-h-11"
     >

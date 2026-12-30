@@ -172,9 +172,9 @@ describe("PolicyService.effectiveForClient", () => {
     expect((await svc.effectiveForClient(T))["pricing.costDisplay"]).toBe("standard");
   });
 
-  it("a stored visible is a choice, told apart from no choice (W-3689)", async () => {
-    const { svc } = build([row({ key: "pricing.costDisplay", value: "visible" })]);
-    expect((await svc.effectiveForClient(T))["pricing.costDisplay"]).toBe("visible");
+  it("a stored shown is a choice, told apart from no choice (W-3689)", async () => {
+    const { svc } = build([row({ key: "pricing.costDisplay", value: "shown" })]);
+    expect((await svc.effectiveForClient(T))["pricing.costDisplay"]).toBe("shown");
   });
 
   it("with no rows every value is today's default", async () => {

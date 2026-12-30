@@ -20,7 +20,7 @@ const policies = (active: unknown[]) => ({
         key: "pricing.costDisplay",
         default: "standard",
         description: "registry text",
-        schema: { type: "string", enum: ["standard", "off", "hidden", "visible"] },
+        schema: { type: "string", enum: ["standard", "off", "hidden", "shown"] },
         active,
       },
     ],
@@ -46,7 +46,7 @@ it("no choice stored: nothing is marked, and one plain line says what happens no
 
 it.each([
   ["hidden", true],
-  ["visible", false],
+  ["shown", false],
 ])("a stored %s is marked, without the line", async (value, isHidden) => {
   mockGet.mockResolvedValue(policies(row(value)));
   renderWithProviders(<CostDisplayCard canEdit />);

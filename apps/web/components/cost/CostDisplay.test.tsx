@@ -11,7 +11,10 @@ let mockFailed: boolean;
 jest.mock("next/navigation", () => ({ usePathname: () => mockPath }));
 jest.mock("@/lib/tenant-features", () => ({
   useTenantFeatures: () => ({
-    data: mockMode ? { modes: { "pricing.costDisplay": mockMode } } : undefined,
+    data:
+      mockMode === undefined
+        ? undefined
+        : { modes: mockMode ? { "pricing.costDisplay": mockMode } : {} },
   }),
 }));
 jest.mock("@/lib/api/my-permissions", () => ({
@@ -51,8 +54,8 @@ describe("CostDisplay", () => {
     expect(container.innerHTML).not.toMatch(/47\.31/);
   });
 
-  it("visible: starts shown, and the eye can still hide it", () => {
-    mockMode = "visible";
+  it("shown: starts shown, and the eye can still hide it", () => {
+    mockMode = "shown";
     const { container } = render(<Page />);
     expect(screen.getByText("$47.31")).toBeInTheDocument();
     fireEvent.click(eye(/^hide cost$/i)!);
@@ -89,7 +92,7 @@ describe("CostDisplay", () => {
   });
 
   it("no right to see cost: no figure even where the business starts shown", () => {
-    mockMode = "visible";
+    mockMode = "shown";
     mockDenied = { denied: ["PRICING"], pending: false };
     const { container } = render(<Page />);
     expect(screen.queryByRole("button")).toBeNull();
@@ -99,8 +102,13 @@ describe("CostDisplay", () => {
   it.each([
     ["standard", "/invoices/new", false],
     ["standard", "/products", true],
-    ["visible", "/invoices/new", true],
+    ["shown", "/invoices/new", true],
+    ["shown", "/products", true],
+    // An older API answered "visible" for "nothing chosen", or nothing at all: every page as before
+    ["visible", "/invoices/new", false],
     ["visible", "/products", true],
+    ["", "/invoices/new", false],
+    ["", "/products", true],
     ["hidden", "/invoices/new", false],
     ["hidden", "/products", false],
   ])("%s on %s starts shown: %s", (mode, path, shown) => {
@@ -108,6 +116,47 @@ describe("CostDisplay", () => {
     mockPath = path;
     const { container } = render(<Page />);
     expect(/47\.31/.test(container.innerHTML)).toBe(shown);
+  });
+
+  /** Supplier bills belong to "Invoices & payments" (FINANCE): Pricing is not asked for there. */
+  describe("on a supplier bill", () => {
+    beforeEach(() => {
+      mockPath = "/vendor-bills/bill-1";
+      mockMode = "standard";
+    });
+
+    it.each([
+      ["Pricing off", () => (mockDenied = { denied: ["PRICING"], pending: false })],
+      ["rights not read yet", () => (mockDenied = { denied: [], pending: true })],
+      ["rights read failed", () => (mockFailed = true)],
+    ])("%s: the amounts show, as before", (_name, arrange) => {
+      arrange();
+      render(<Page />);
+      expect(screen.getByText("$47.31")).toBeInTheDocument();
+    });
+
+    it("Pricing off and costs start hidden: the eye is there and works", () => {
+      mockMode = "hidden";
+      mockDenied = { denied: ["PRICING"], pending: false };
+      const { container } = render(<Page />);
+      expect(container.innerHTML).not.toMatch(/47\.31/);
+      fireEvent.click(eye(/^show cost$/i)!);
+      expect(screen.getByText("$47.31")).toBeInTheDocument();
+    });
+
+    it("the list of bills and its New bill form follow the same right", () => {
+      mockPath = "/vendor-bills";
+      mockDenied = { denied: ["PRICING"], pending: false };
+      render(<Page />);
+      expect(screen.getByText("$47.31")).toBeInTheDocument();
+    });
+
+    it("Invoices & payments off: nothing", () => {
+      mockDenied = { denied: ["FINANCE"], pending: false };
+      const { container } = render(<Page />);
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(container.innerHTML).not.toMatch(/47\.31/);
+    });
   });
 
   it("without a provider nothing changes: shown, no eye", () => {
@@ -170,15 +219,16 @@ describe("CostField", () => {
     expect(container.innerHTML).not.toMatch(/88\.02/);
   });
 
-  it("without the right to see cost: no figure and nothing to press", () => {
-    render(
+  it("a page without an eye: the figure is covered, and a press opens this field only", () => {
+    const { container } = render(
       <CostPage mayShow={false}>
         <CostField value="47.31" label="Cost, line 1">
           <input aria-label="Cost" defaultValue="47.31" />
         </CostField>
       </CostPage>,
     );
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByLabelText("Cost")).toBeNull();
+    expect(container.innerHTML).not.toMatch(/47\.31/);
+    fireEvent.click(screen.getByRole("button", { name: "Cost, line 1: hidden. Show cost" }));
+    expect(screen.getByLabelText("Cost")).toHaveValue("47.31");
   });
 });

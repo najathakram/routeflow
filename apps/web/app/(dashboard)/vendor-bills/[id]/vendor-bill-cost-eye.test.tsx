@@ -2,12 +2,23 @@ import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { fireEvent } from "@testing-library/react";
 import { CostPage } from "@/test-utils/cost-page";
+import { CostDisplayProvider } from "@/components/cost/CostDisplay";
 import VendorBillDetailPage from "./page";
 
 /** W-3689: on a supplier bill, line costs, totals, payments and the history's amounts stay out of the page until the eye. */
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "bill-1" }),
   useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/vendor-bills/bill-1",
+}));
+let mockMode = "standard";
+jest.mock("@/lib/tenant-features", () => ({
+  ...jest.requireActual("@/lib/tenant-features"),
+  useTenantFeatures: () => ({ data: { modes: { "pricing.costDisplay": mockMode } } }),
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroupsState: () => ({ denied: ["PRICING"], pending: false }),
 }));
 
 const bill = {
@@ -95,4 +106,42 @@ it("editing a draft: a saved line's cost is hidden too, and the edit total", asy
   fireEvent.click(screen.getByRole("button", { name: /^edit( bill)?$/i }));
   expect(screen.getByRole("button", { name: /^Cost, line 1: hidden/ })).toBeInTheDocument();
   expect(container.innerHTML).not.toMatch(/63\.21|126\.42/);
+});
+
+/** The real provider (the setting and the rights read included), not the stand-in page the tests above use. */
+describe("staff with Invoices & payments and without Pricing", () => {
+  const asBookkeeper = (mode: string) => {
+    mockMode = mode;
+    return renderWithProviders(
+      <CostDisplayProvider>
+        <VendorBillDetailPage />
+      </CostDisplayProvider>,
+    );
+  };
+
+  it("nothing chosen: every amount shows, as before", async () => {
+    bill.status = "RECEIVED";
+    const { container } = asBookkeeper("standard");
+    await screen.findByText("Bill changed");
+    for (const f of [...FIGURES, "119.55"]) expect(container.innerHTML).toContain(f);
+  });
+
+  it("nothing chosen: a wrong cost on a draft can be corrected", async () => {
+    bill.status = "DRAFT";
+    asBookkeeper("standard");
+    await screen.findByText("Bill changed");
+    fireEvent.click(screen.getByRole("button", { name: /^edit( bill)?$/i }));
+    const field = screen.getByDisplayValue("63.21");
+    fireEvent.change(field, { target: { value: "64.5" } });
+    expect(screen.getByDisplayValue("64.5")).toBeInTheDocument();
+  });
+
+  it("the business starts hidden: the eye brings the amounts back", async () => {
+    bill.status = "RECEIVED";
+    const { container } = asBookkeeper("hidden");
+    await screen.findByText("Bill changed");
+    for (const f of FIGURES) expect(container.innerHTML).not.toContain(f);
+    fireEvent.click(screen.getByRole("button", { name: "Show cost" }));
+    for (const f of FIGURES) expect(container.innerHTML).toContain(f);
+  });
 });

@@ -24,11 +24,11 @@ export const COST_DISPLAY_COPY = {
 
 const LABELS: Record<CostStart, string> = {
   hidden: "Costs start hidden",
-  visible: "Costs start shown",
+  shown: "Costs start shown",
 };
 const SAVED: Record<CostStart, string> = {
   hidden: "Costs now start hidden.",
-  visible: "Costs now start shown.",
+  shown: "Costs now start shown.",
 };
 
 export function CostDisplayCard({ canEdit }: { canEdit: boolean }) {
