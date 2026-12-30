@@ -26,7 +26,8 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *  3 not a tenant admin / no tenant: ROLE
  *  3b (IF-1S) invoice-led, a caller who may correct the invoice but is not an admin, where an admin would get CORRECT:
  *     CORRECT (owner box 1), or BILL_ONLY when the business limits restocking to admins; otherwise ROLE
- *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
+ *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S; or, W-3175, a line in `inPlaceLineIds` that a reopened
+ *     order would let an admin CORRECT); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
  *  5 the order's stop is not COMPLETED: ON_RUN
  *  6 a driver / stop row on the line, a COMPLETED stop, or any run link on the order (routeRunId): ROUTE (SA-1533 M-3)
  *  7 a live return (invoice-led: only one not tied to a line): RETURN   8 partly invoiced: SPLIT_BILL (not invoice-led, W-3234)   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
@@ -97,6 +98,8 @@ export interface DeliveredLineFacts {
   shipmentBilled: boolean;
   /** IF-1S: the tenant's sales are invoice-led (`isInvoiceLed`, api/invoices/invoice-led.ts). Off by default. */
   invoiceLed: boolean;
+  /** W-3175: the lines of a DELIVERED order with the switch off that may be corrected without Reopen (`sameSizeLineIds`). */
+  inPlaceLineIds?: ReadonlySet<string>;
   /** IF-1S: the caller may correct an issued invoice (`isAdminInTenant`, the invoice edit policy's own predicate). */
   mayCorrectIssued: boolean;
   /**
@@ -175,13 +178,18 @@ export function deliveredLineEditMode(
     if (facts.invoiceLed && facts.mayCorrectIssued && asAdmin.mode === "CORRECT")
       return mayRestock(facts) ? asAdmin : { mode: "BILL_ONLY" };
     return locked("ROLE", {
-      operatorNote: facts.role === UserRole.OPERATOR && asAdmin.mode === "CORRECT",
+      operatorNote:
+        facts.role === UserRole.OPERATOR && asAdmin.mode === "CORRECT" && !facts.inPlaceLineIds, // W-3175: its words send a reopened order on
     });
   }
   // 4 (IF-1S): an invoice-led sale is corrected from its invoice after delivery, so DELIVERED is correctable there.
   const invoiceLedDelivered = facts.invoiceLed && facts.orderStatus === OrderStatus.DELIVERED;
-  if (facts.orderStatus === OrderStatus.DELIVERED && !invoiceLedDelivered)
-    return locked("REOPEN_FIRST");
+  if (facts.orderStatus === OrderStatus.DELIVERED && !invoiceLedDelivered) {
+    // W-3175: what Reopen would let an admin correct is corrected without it; anything else keeps its answer.
+    const reopened = { ...facts, orderStatus: OrderStatus.CONFIRMED };
+    const d = facts.inPlaceLineIds?.has(line.id) ? deliveredLineEditMode(line, reopened) : null;
+    return d?.mode === "CORRECT" ? d : locked("REOPEN_FIRST");
+  }
   if (!invoiceLedDelivered && !CORRECTABLE_STATUSES.includes(facts.orderStatus))
     return locked("STATUS", { status: facts.orderStatus });
   if (facts.onRun) return locked("ON_RUN"); // 5

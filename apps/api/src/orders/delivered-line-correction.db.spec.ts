@@ -580,7 +580,7 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
     },
   );
 
-  it("SA-1536 (y): on a DELIVERED office order an admin's L, N, B1 and take-off are each 409 REOPEN_FIRST, 0 moves", async () => {
+  it("SA-1536 (y): on a DELIVERED office order with no stock log an admin's L, N, B1 and take-off are each 409 REOPEN_FIRST, 0 moves (W-3175)", async () => {
     const REOPEN = "Reopen the order to correct delivered items.";
     const cases: Array<{
       name: string;
