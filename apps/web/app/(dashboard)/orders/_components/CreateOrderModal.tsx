@@ -822,6 +822,7 @@ export function CreateOrderModal({
     setCustomerSearch("");
     setDebouncedCustomerSearch("");
     setSelectedCustomer(null);
+    familyPrice.restart();
     customerUndo.dismiss();
     setCustomerListOpen(true);
     setCustomerError("");
@@ -2387,7 +2388,12 @@ export function CreateOrderModal({
   const familyPrice = useNewOrderFamilyPrice({
     lineItems,
     setLineItems,
-    hold: !priceEditAllowed || priceLayerUnconfirmed || pricingGate.blockPick,
+    // the remembered prices too: an Undo must not bring back a price from before they arrived
+    hold:
+      !priceEditAllowed ||
+      priceLayerUnconfirmed ||
+      pricingGate.blockPick ||
+      priceHistoryRead.isLoading,
     customerId: selectedCustomer?.id,
     tierOverrides: cpMap,
     layerOf: priceLayer.layerOf,

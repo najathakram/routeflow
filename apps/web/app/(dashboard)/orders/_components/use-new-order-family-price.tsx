@@ -8,6 +8,7 @@ import {
 import { isPendingDefaultUnit } from "@/lib/default-unit-line";
 import {
   STAYS,
+  familyPriceWriters,
   familySizeWord,
   useFamilyPriceOffer,
   type FamilyLine,
@@ -33,6 +34,17 @@ type OrderLine = Parameters<typeof isPendingDefaultUnit>[0] &
     unitLabel?: string;
     unitFactor?: number;
   };
+
+/** What Undo puts back. */
+const PRICE_FIELDS = [
+  "unitPrice",
+  "discountedPrice",
+  "priceType",
+  "overrideReason",
+  "systemPrefill",
+  "prefillCustomerId",
+  "startOnDefaultUnit",
+] as const;
 
 export function useNewOrderFamilyPrice<T extends OrderLine>({
   lineItems,
@@ -88,37 +100,16 @@ export function useNewOrderFamilyPrice<T extends OrderLine>({
     };
   };
 
-  const patch = (to: (li: T) => T) => setLineItems((prev) => prev.map(to));
   return useFamilyPriceOffer<T>({
     lines: lineItems.map(lineOf),
     hold,
     customerId,
     toScan,
-    write: {
-      typed: (key, price) =>
-        patch((li) => (li.tempId === key ? withPrice(li, Number.isNaN(price) ? null : price) : li)),
-      move: (keys, price) =>
-        patch((li) =>
-          keys.has(li.tempId) ? { ...withPrice(li, price), overrideReason: undefined } : li,
-        ),
-      // the price and what came with it; the quantity stays
-      restore: (items) =>
-        patch((li) => {
-          const was = items.get(li.tempId);
-          if (!was) return li;
-          const { unitPrice, discountedPrice, priceType, overrideReason } = was;
-          const { systemPrefill, prefillCustomerId, startOnDefaultUnit } = was;
-          return {
-            ...li,
-            unitPrice,
-            discountedPrice,
-            priceType,
-            overrideReason,
-            systemPrefill,
-            prefillCustomerId,
-            startOnDefaultUnit,
-          };
-        }),
-    },
+    write: familyPriceWriters<T>({
+      setLines: setLineItems,
+      keyOf: (li) => li.tempId,
+      withPrice: (li, price) => withPrice(li, Number.isNaN(price) ? null : price),
+      priceFields: PRICE_FIELDS,
+    }),
   });
 }

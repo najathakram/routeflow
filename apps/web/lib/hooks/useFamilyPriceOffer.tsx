@@ -226,6 +226,35 @@ function sizeWords(others: FamilyLine<unknown>[]): string {
     : " Other sizes stay as they are.";
 }
 
+/** The writers of a page that keeps its lines in state. Undo puts back exactly `priceFields`; the quantity stays. */
+export function familyPriceWriters<L extends { overrideReason?: string }>({
+  setLines,
+  keyOf,
+  withPrice,
+  priceFields,
+}: {
+  setLines: React.Dispatch<React.SetStateAction<L[]>>;
+  keyOf: (line: L) => string;
+  /** The page's one writer of a typed price. */
+  withPrice: (line: L, unitPrice: number) => L;
+  priceFields: readonly (keyof L)[];
+}) {
+  const patch = (to: (line: L) => L) => setLines((prev) => prev.map(to));
+  return {
+    typed: (key: string, unitPrice: number) =>
+      patch((l) => (keyOf(l) === key ? withPrice(l, unitPrice) : l)),
+    move: (keys: Set<string>, unitPrice: number) =>
+      patch((l) =>
+        keys.has(keyOf(l)) ? { ...withPrice(l, unitPrice), overrideReason: undefined } : l,
+      ),
+    restore: (items: Map<string, L>) =>
+      patch((l) => {
+        const was = items.get(keyOf(l));
+        return was ? { ...l, ...Object.fromEntries(priceFields.map((f) => [f, was[f]])) } : l;
+      }),
+  };
+}
+
 export function useFamilyPriceOffer<T>({
   lines: given,
   hold,
@@ -514,6 +543,13 @@ export function useFamilyPriceOffer<T>({
       setAnchor(null);
       setDone(null);
       forget();
+    },
+    /** Another document in the same window: its first customer is no customer change. */
+    restart: () => {
+      setAnchor(null);
+      setDone(null);
+      forget();
+      lastCustomer.current = undefined;
     },
     /** "Use this price" from the history: typing and leaving the box in one. */
     used: (key: string, unitPrice: number) => {

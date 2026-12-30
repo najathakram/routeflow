@@ -11,7 +11,7 @@ let customerPrices: {
   data?: { productId: string; pricingTier: number }[];
   isPending?: boolean;
 };
-let history: Record<string, { lastPrice: number; stickyPrice?: number | null }>;
+let history: Record<string, { lastPrice: number; stickyPrice?: number | null }> | undefined;
 let layerRows: Record<string, unknown[]> | undefined;
 let layerPending: boolean;
 let mockPriceRight: boolean;
@@ -75,7 +75,7 @@ jest.mock("@/lib/api/orders", () => ({
     reset: jest.fn(),
   }),
   useActiveOrderForCustomer: () => ({ data: undefined }),
-  useCustomerPriceHistory: () => ({ data: history }),
+  useCustomerPriceHistory: () => ({ data: history, isLoading: !history }),
 }));
 jest.mock("@/lib/api/drafts", () => ({
   useCreateDraft: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
@@ -346,6 +346,7 @@ describe("New order: one flavor's price for the others (W-3659)", () => {
   it.each([
     ["without the price right", () => (mockPriceRight = false)],
     ["while the customer's prices are unread", () => (customerPrices = { isPending: true })],
+    ["while the customer's earlier prices load", () => (history = undefined)],
     ["while the agreed prices are unread", () => (layerPending = true)],
   ])("%s nothing is asked", async (_n, given) => {
     given();
@@ -365,6 +366,18 @@ describe("New order: one flavor's price for the others (W-3659)", () => {
     await pick("Beta Bakery");
     expect(screen.queryByRole("button", { name: /^(Make|Undo)/ })).toBeNull();
     expect(price(MANGO)).toHaveTextContent("$16.00");
+  });
+
+  it("a second order in the same window keeps its question when its customer is picked", async () => {
+    const view = await open([]); // the first order was for Acme Foods
+    view.rerender(<CreateOrderModal isOpen={false} onClose={jest.fn()} />);
+    view.rerender(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    await settle();
+    for (const p of three) await add(p);
+    await set(PEACH, "16");
+    expect(question()).toBeInTheDocument();
+    await pick("Beta Bakery");
+    expect(question()).toHaveTextContent("Make the other 2 $16.00");
   });
 
   it("a person's Enter presses the button; the form's Enter rule doesn't swallow it", async () => {
