@@ -387,14 +387,24 @@ describe("credit memo paper: the lines of each kind of memo (W-3658)", () => {
   });
   const inline = (...items: unknown[]) => ({ kind: "INLINE", items, order: { lineItems: [] } });
 
-  it("tied to an invoice: the line's name, its quantity in the line's own unit, its amount", async () => {
-    const { model, db } = await paper({});
+  it("a return refunded on invoice lines: the line's name, its quantity in the line's own unit, its amount", async () => {
+    const { model, db } = await paper({ ret: inline() });
     expect(model.rows).toEqual([
       { description: "Cola 12oz", quantity: "24 pcs (2 Cases)", amount: "$100.00" },
     ]);
     expect(model.linesAreBeforeTax).toBe(false);
-    expect(db.return.findFirst).not.toHaveBeenCalled();
+    expect(db.return.findFirst.mock.calls[0]![0].where).toEqual({ creditNoteId: "cn-1" });
   });
+
+  it.each(["24.000", "2.400"])(
+    "staff credited an amount, no return: product and amount, never the worked-out count (%s)",
+    async (qty) => {
+      const { model } = await paper({
+        items: [{ invoiceItemId: "ii-1", amount: "100.00", qty }],
+      });
+      expect(model.rows).toEqual([{ description: "Cola 12oz", quantity: null, amount: "$100.00" }]);
+    },
+  );
 
   it("an old family line stored as its flavor shows the family name, as the invoice paper does", async () => {
     const { model } = await paper({ invoiceLine: { description: "Classic", product: CLASSIC } });
@@ -455,7 +465,7 @@ describe("credit memo paper: the lines of each kind of memo (W-3658)", () => {
   });
 
   it.each([
-    ["cut down by an invoice void", { amount: "40.00" }],
+    ["cut down by an invoice void", { amount: "40.00", ret: inline() }],
     [
       "a hold approved for less",
       { amount: "10.00", items: [], ret: inline(item({ sourceOrderItemId: null })) },
@@ -470,10 +480,10 @@ describe("credit memo paper: the lines of each kind of memo (W-3658)", () => {
 
   it("a part of a box prints as pieces only, and a stored quantity of 0 prints none", async () => {
     const part = [{ invoiceItemId: "ii-1", amount: "10.00", qty: "2.400" }];
-    expect((await paper({ items: part })).model.rows[0].quantity).toBe("2.4 pcs");
+    expect((await paper({ items: part, ret: inline() })).model.rows[0].quantity).toBe("2.4 pcs");
     mockRender.mockClear();
     const none = [{ invoiceItemId: "ii-1", amount: "10.00", qty: "0.000" }];
-    expect((await paper({ items: none })).model.rows[0].quantity).toBeNull();
+    expect((await paper({ items: none, ret: inline() })).model.rows[0].quantity).toBeNull();
   });
 
   it("a lump sum, with neither lines nor a return, keeps the one Credit row", async () => {

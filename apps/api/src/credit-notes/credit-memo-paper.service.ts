@@ -171,7 +171,7 @@ export class CreditMemoPaperService {
       select: { invoiceItemId: true, amount: true, qty: true },
     });
     const lines = items.length
-      ? await this.creditedLines(items)
+      ? await this.creditedLines(memo.id, items)
       : await this.returnedLines(memo.id);
     // Every use, not the page's first few.
     const { lines: uses } = toCreditUseLines(
@@ -198,11 +198,18 @@ export class CreditMemoPaperService {
     return { file, filename: `Credit-memo-${safe}.pdf` };
   }
 
-  /** The lines of a memo made on invoice lines, named as the invoice paper names them. */
+  /**
+   * The lines of a memo made on invoice lines, named as the invoice paper names them. Only a return says how many: on staff's own
+   * credit of an amount the stored count is worked out from the money (2.4 of 24), nobody typed it, so it isn't printed.
+   */
   private async creditedLines(
+    creditNoteId: string,
     items: Array<{ invoiceItemId: string | null; amount: Num; qty: Num }>,
   ) {
     const ids = items.flatMap((i) => (i.invoiceItemId ? [i.invoiceItemId] : []));
+    const fromReturn = await this.prisma
+      .forTenant()
+      .return.findFirst({ where: { creditNoteId }, select: { id: true } });
     const sold = await this.prisma.forTenant().invoiceItem.findMany({
       where: { id: { in: ids } },
       select: {
@@ -222,7 +229,7 @@ export class CreditMemoPaperService {
       const line = byId.get(i.invoiceItemId ?? "");
       return {
         description: line ? displayLineDescription(line.description, line.product) : null,
-        quantity: quantityText(i.qty, line),
+        quantity: fromReturn ? quantityText(i.qty, line) : null,
         amount: i.amount,
       };
     });
