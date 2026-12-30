@@ -757,20 +757,22 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
       });
     });
 
-    it.each([
+    it.each<[string, number | null, string | undefined, number]>([
       ["over the limit on block", 100, "block", 100],
       ["there is stock for one", null, undefined, CART],
       ["over the limit, nothing stored (guard)", 100, undefined, 100],
-    ])("Friday's live order waits, the same key twice at once: %s", async (name, limit, ...row) => {
-      const [mode, left] = row;
-      await fridayIs({ status: "PENDING" });
-      await rules(limit, mode, left);
-      const [a, b] = await twice(`f-${run}-${name.length}`);
-      expect(b.id).toBe(a.id);
-      expect([a, b].filter((r) => r.replayed)).toHaveLength(1);
-      expect(await kinds()).toEqual([LIVE]);
-      expect(await stock()).toBe(left - CART);
-    });
+    ])(
+      "Friday's live order waits, the same key twice at once: %s",
+      async (name, limit, mode, left) => {
+        await fridayIs({ status: "PENDING" });
+        await rules(limit, mode, left);
+        const [a, b] = await twice(`f-${run}-${name.length}`);
+        expect(b.id).toBe(a.id);
+        expect([a, b].filter((r) => r.replayed)).toHaveLength(1);
+        expect(await kinds()).toEqual([LIVE]);
+        expect(await stock()).toBe(left - CART);
+      },
+    );
 
     it.each([
       ["the join is refused", 50, 5],
