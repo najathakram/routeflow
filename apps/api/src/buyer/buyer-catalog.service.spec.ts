@@ -257,6 +257,67 @@ describe("BuyerCatalogService — W7 visibility gate", () => {
     expect(res.variants[0].buyerPrice).toBe(8); // variant's own tier-3 override
   });
 
+  it.each([null, "", "Large"])(
+    "getProductDetail labels a flavor with its flavor text (%j), else its name (W-3743)",
+    async (variantName) => {
+      gated([]);
+      prisma.customer.findUnique.mockResolvedValue({ pricingTier: 1 });
+      prisma.customerPrice.findMany.mockResolvedValue([]);
+      const row = {
+        tenantId: "test-tenant",
+        kind: "STANDARD",
+        portalVisible: true,
+        parent: null,
+        unit: "ea",
+        pricePerUnit: 20,
+        isActive: true,
+      };
+      products.findOne.mockResolvedValue({
+        ...row,
+        id: "p1",
+        name: "Widget",
+        variants: [{ ...row, id: "v1", name: "Acme Widget 15K", variantName }],
+      });
+      const res = (await service.getProductDetail("p1", "c1")) as any;
+      expect(res.variants[0].name).toBe(variantName || "Acme Widget 15K");
+    },
+  );
+
+  it("getProductDetail shows a marked flavor's whole name, so two of one flavor differ (W-3743)", async () => {
+    gated([]);
+    prisma.customer.findUnique.mockResolvedValue({ pricingTier: 1 });
+    prisma.customerPrice.findMany.mockResolvedValue([]);
+    const row = {
+      tenantId: "test-tenant",
+      kind: "VARIANT",
+      portalVisible: true,
+      unit: "ea",
+      pricePerUnit: 20,
+      isActive: true,
+      parentProductId: "p1",
+      variantName: "Mint",
+    };
+    products.findOne.mockResolvedValue({
+      ...row,
+      id: "p1",
+      kind: "STANDARD",
+      name: "Acme Bar 15K 5CT",
+      parentProductId: null,
+      parent: null,
+      variants: [
+        { ...row, id: "v1", name: "Acme Bar 15K 5CT China - Mint", nameIsWhole: true },
+        { ...row, id: "v2", name: "Acme Bar 15K 5CT - Mint", nameIsWhole: true },
+        { ...row, id: "v3", name: "Mint", nameIsWhole: false },
+      ],
+    });
+    const res = (await service.getProductDetail("p1", "c1")) as any;
+    expect(res.variants.map((v: any) => v.name)).toEqual([
+      "Acme Bar 15K 5CT China - Mint",
+      "Acme Bar 15K 5CT - Mint",
+      "Mint",
+    ]);
+  });
+
   // A discontinued variant must not be listed with a price: its row links to a
   // detail page that 404s on isActive, so the buyer is quoted a dead end.
   it("getProductDetail omits deactivated variants", async () => {

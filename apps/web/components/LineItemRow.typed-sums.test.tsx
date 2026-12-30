@@ -80,7 +80,6 @@ function Harness({
         item={line}
         marginFloor={0}
         floorAcked={false}
-        costRevealed={false}
         locked={locked}
         onQtyDelta={jest.fn()}
         onSetBoxes={wire(rig.spies.setBoxes, setBoxesOnLines)}
@@ -90,7 +89,6 @@ function Harness({
         onSetDiscountedPrice={jest.fn()}
         onSetToFloor={jest.fn()}
         onAckFloor={jest.fn()}
-        onToggleCostRevealed={jest.fn()}
         onToggleNoteOpen={jest.fn()}
         onSetNote={jest.fn()}
         onUpdateUnlistedName={jest.fn()}

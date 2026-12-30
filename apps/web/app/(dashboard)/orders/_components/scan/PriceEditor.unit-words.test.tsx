@@ -29,7 +29,6 @@ function setup(li: LineItemRowItem) {
       line={li}
       marginFloor={0.15}
       floorAcked={false}
-      costRevealed
       onQtyDelta={fn}
       onSetBoxes={fn}
       onSetPieces={fn}
@@ -38,7 +37,6 @@ function setup(li: LineItemRowItem) {
       onSetDiscountedPrice={fn}
       onSetToFloor={fn}
       onAckFloor={fn}
-      onToggleCostRevealed={fn}
       onClose={fn}
     />,
   );

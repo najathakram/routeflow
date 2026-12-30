@@ -1539,8 +1539,7 @@ export class OrdersService implements OnApplicationBootstrap {
   }
 
   /**
-   * `opts` (I-120, SA-861 rules 5-6; set only by the counter hand-over): `silent` skips the transition's customer
-   * messages (push + messaging event); `creditPaidNow` nets the till tender at the B585 delivery gate (the S1 rule).
+   * `opts`: each is documented on `ChangeStatusOpts`.
    */
   async changeStatus(
     id: string,
@@ -1615,7 +1614,8 @@ export class OrdersService implements OnApplicationBootstrap {
       (dto.status === OrderStatus.OUT_FOR_DELIVERY &&
         order.status !== OrderStatus.PARTIALLY_DELIVERED) ||
       (dto.status === OrderStatus.DELIVERED && !alreadyOut);
-    if (goodsLeaving) await this.assertDeliveryCreditGate(order, user, opts, "order.dispatch");
+    if (goodsLeaving && !opts.deliveredAt)
+      await this.assertDeliveryCreditGate(order, user, opts, "order.dispatch");
 
     // Refuse the cancel BEFORE writing the status — a rejection must leave the order exactly as it
     // was. A DRAFT demotion is refused the same way (#3207 D1): it credits all the stock back and a
@@ -1629,6 +1629,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const statusUpdateData = buildStatusUpdateData(order, dto.status, {
       isDeliveredDemotion,
       reason: dto.reason,
+      deliveredAt: opts.deliveredAt,
     });
 
     const isDraftToPendingPromotion =
@@ -1785,6 +1786,7 @@ export class OrdersService implements OnApplicationBootstrap {
       customerId: order.customerId,
       status: dto.status,
       previousStatus: order.status,
+      ...(opts.deliveredAt && { silent: true }), // W-3761
     });
 
     // B105 (REG-B105): a failed auto-invoice is reported to the operator, but only
@@ -1837,9 +1839,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
       }
     }
-    // DRAFT→PENDING and PENDING→DRAFT (B283 F1) are handled above, atomically
-    // with the status write, inside the `updated` transaction — nothing left
-    // to do for them here.
+    // DRAFT→PENDING and PENDING→DRAFT (B283 F1) are handled above, inside the `updated` transaction.
 
     // The customer notifications (push + messaging event): order-status-notify.ts (SA-861 commit 1, moved verbatim).
     const notifyDeps = {

@@ -24,6 +24,7 @@ const LISTED = {
   pricePerUnit: "2.50",
   isActive: true,
 };
+let mockCreated: Record<string, unknown>;
 const CREATED = {
   id: "p-created",
   name: "Oat Latte",
@@ -104,7 +105,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
       <div role="dialog" aria-label="New product">
         <span data-testid="window-name">{props.initialName ?? ""}</span>
         <span data-testid="window-sku">{props.initialSku ?? ""}</span>
-        <button type="button" onClick={() => props.onCreated(CREATED)}>
+        <button type="button" onClick={() => props.onCreated(mockCreated)}>
           Save new product
         </button>
         <button type="button" onClick={props.onClose}>
@@ -122,6 +123,7 @@ const typeInto = (value: string) => fireEvent.change(search(), { target: { value
 beforeEach(() => {
   jest.clearAllMocks();
   capturedOnScan = undefined;
+  mockCreated = CREATED;
   mockResolveProductByCode.mockResolvedValue({ notFound: true });
 });
 
@@ -154,6 +156,24 @@ describe("typed text that matches nothing (Create Order)", () => {
     expect(line).toHaveTextContent("Oat Latte");
     expect(line).toHaveTextContent("$12.50 / case");
     expect(search()).toHaveValue("");
+  });
+
+  it("a new flavor with a complete name keeps it on the order line (W-3743)", async () => {
+    mockCreated = {
+      ...CREATED,
+      name: "Acme Bar 15K 5CT China - Grape",
+      variantName: "Grape",
+      nameIsWhole: true,
+      parentProductId: "fam",
+      parent: { name: "Acme Bar 15K 5CT" },
+    };
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    typeInto("Oat Latte");
+    fireEvent.click(await screen.findByRole("option", { name: /Create new product/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save new product" }));
+    const line = (await screen.findByTitle("Remove")).closest("li") as HTMLElement;
+    expect(line).toHaveTextContent("Acme Bar 15K 5CT China - Grape");
+    expect(line).not.toHaveTextContent("Acme Bar 15K 5CT - Acme");
   });
 
   it("B2: Close leaves the order empty", async () => {

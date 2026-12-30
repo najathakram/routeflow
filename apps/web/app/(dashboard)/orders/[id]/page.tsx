@@ -110,6 +110,7 @@ import { ReadyEmailLine } from "./_components/ReadyEmailLine";
 import { DeleteOrderTier } from "./_components/DeleteOrderTier";
 import { ReopenDeliveredTier } from "./_components/ReopenDeliveredTier";
 import { DeliverAgainTier } from "./_components/DeliverAgainTier";
+import { BackToDeliveredTier } from "./_components/BackToDeliveredTier";
 import { FulfillPathMoveConfirm } from "./_components/FulfillPathMoveConfirm";
 import { OrderStaffFlags } from "./_components/OrderStaffFlags";
 import { EditClosedChip } from "./_components/EditClosedChip";
@@ -1263,11 +1264,12 @@ export default function OrderDetailPage() {
           {/* CONFIRMED actions */}
           {access.staff && localStatus === "CONFIRMED" && !isEditing && (
             <>
+              <BackToDeliveredTier order={order} onDelivered={() => setLocalStatus("DELIVERED")} />
               <DeliveryStepsAbsentNote reason={deliveryAbsent} />
               {!isPos && (
                 <ConfirmedPrimaryAction
                   fulfillPath={order.fulfillPath}
-                  v2={orderUiV2.enabled}
+                  v2={orderUiV2.enabled && !order.backToDelivered}
                   onMarkShipped={handleMarkShipped}
                   pending={updateStatus.isPending || ready.pending}
                 />
