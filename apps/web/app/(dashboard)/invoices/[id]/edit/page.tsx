@@ -447,7 +447,11 @@ function createEmptyItem(): LineItemState {
 }
 
 /** One stored row as the form edits it. */
-function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolean): LineItemState {
+function hydrateLine(
+  stored: NonNullable<Invoice["items"]>[number],
+  sale: boolean,
+  keeps = sale,
+): LineItemState {
   // W-2583: a sent sale's unit line reads as a plain count of its unit (2 Cases = 2, never its pieces).
   const unitLabel = sale && isUnitLine(stored) ? stored.unitLabel!.trim() : undefined;
   const it = unitLabel
@@ -467,7 +471,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     it.unitsPerBox ?? packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ?? 0,
   );
   const locked = isBoxSplit && !(upb > 1);
-  const keepsDiscount = sale && !!it.orderItemId; // W-3647
+  const keepsDiscount = keeps && !!it.orderItemId; // W-3647
   const discount = Number(it.lineDiscount ?? it.discount ?? 0);
   return {
     key: it.id,
@@ -505,7 +509,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
 }
 
 /** The stored invoice as the form first shows it. */
-const hydrateForm = (invoice: Invoice, sale: boolean) => ({
+const hydrateForm = (invoice: Invoice, sale: boolean, keeps = sale) => ({
   header: {
     issueDate: invoice.issueDate
       ? invoice.issueDate.slice(0, 10)
@@ -519,7 +523,7 @@ const hydrateForm = (invoice: Invoice, sale: boolean) => ({
     referenceNumber: invoice.referenceNumber ?? "",
     subject: invoice.subject ?? "",
   },
-  lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale)),
+  lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale, keeps)),
 });
 
 const serverState = (invoice: Invoice): RebaseServer<LineItemState> => ({
@@ -840,7 +844,7 @@ export default function EditInvoicePage() {
       openedUpdatedAt.current = invoice.updatedAt;
       opened.current = serverState(invoice);
       setSeeded(mirrorState(invoice));
-      const form = hydrateForm(invoice, orderLines || unitLinesOpen(invoice));
+      const form = hydrateForm(invoice, orderLines || unitLinesOpen(invoice), orderLines);
       applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
