@@ -5,6 +5,8 @@ import {
   isSendOutOfStep,
   sendFailedCopy,
   sendOutOfStepToast,
+  emailedNotRecordedToast,
+  isEmailedNotRecorded,
   useSendErrorClaim,
 } from "@/lib/invoice-send-refusal";
 import * as React from "react";
@@ -204,7 +206,7 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { LineNote } from "@/components/LineNote";
-import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
+import { alreadyEmailedToast, withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { CONTACT_NOT_RECORDED } from "@/lib/recent-contact";
 
@@ -794,6 +796,7 @@ export default function InvoiceDetailPage() {
       {
         onSettled: () => (sending.current = false),
         onSuccess: (res) => {
+          if (res.alreadyEmailed) return toast(alreadyEmailedToast(res.sentTo));
           // Resend rescued a tenant-SMTP failure — this is still a success (the
           // invoice went out), but the operator needs to know their OWN mail is
           // broken and that the From address silently changed. Distinct from the
@@ -824,6 +827,7 @@ export default function InvoiceDetailPage() {
           if (credit.caught(e)) return;
           if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
           if (isInvoiceStale(e)) return toast(SEND_STOPPED_TOAST);
+          if (isEmailedNotRecorded(e)) return toast(emailedNotRecordedToast(e, status === "DRAFT"));
           // R5: the API refuses to claim "sent" when email isn't set up or the send failed.
           const code = e?.response?.data?.code;
           if (code === "EMAIL_NOT_CONFIGURED") {
