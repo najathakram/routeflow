@@ -1,7 +1,7 @@
 import { describeDb } from "../common/testing/db-spec";
 import { writeAuditEvent } from "../audit/audit-event";
 import { readAuditHistory } from "../audit/audit-history-query";
-import { emailedByInvoice } from "./invoice-send-state";
+import { changedSinceSentNumbers, emailedByInvoice, readSendState } from "./invoice-send-state";
 import { issuedEditDbHarness } from "./testing/issued-edit-db-harness";
 
 jest.mock("./invoice-pdf.service", () => ({
@@ -153,6 +153,150 @@ describeDb("W-1949: movedFrom on the invoices list and the move in History - rea
     const map = await emailedByInvoice(prisma as never, s.tenantId, [s.inv.id]);
     return [(shown as { emailed?: boolean }).emailed, map.get(s.inv.id)];
   };
+  it("W-3651: both invoices of a hand-over show the email in History, once each", async () => {
+    const s = await h.seed("w3651", { status: "SENT" });
+    const { id: first, customerId } = s.inv;
+    const twin = (n: string) =>
+      prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId,
+          invoiceNumber: `${s.inv.invoiceNumber}-${n}`,
+          status: "SENT",
+          sentAt: SENT_ON,
+          subtotal: 10,
+          total: 10,
+        } as never,
+      });
+    const [second, reminded, silent] = [await twin("1"), await twin("2"), await twin("3")];
+    const tenantId = s.tenantId;
+    const mail = { tenantId, toAddress: "ap@acme.test", entityType: "Invoice", status: "SENT" };
+    const sent = { ...mail, kind: "INVOICE_SENT", providerMessageId: "m-1" };
+    await prisma.emailDelivery.createMany({
+      data: [
+        { ...sent, entityId: first, refToken: `ref-${first}` },
+        { ...sent, entityId: second.id },
+        {
+          ...mail,
+          kind: "INVOICE_REMINDER",
+          entityId: reminded.id,
+          refToken: `ref-${reminded.id}`,
+        },
+        { ...mail, kind: "INVOICE_CC", entityId: silent.id },
+        { ...mail, kind: "INVOICE_STAFF_COPY", entityId: silent.id },
+        { ...sent, entityId: silent.id, status: "FAILED" },
+      ] as never,
+    });
+    const own = (entityId: string, action: string, meta: object = {}) =>
+      prisma.auditLog.create({
+        data: { tenantId, action, entityType: "invoice", entityId, meta: meta as never },
+      });
+    await own(first, "invoice.emailed", { to: "ap@acme.test" });
+    const read = (id: string, extra: object = {}, asked = tenantId) =>
+      readAuditHistory(prisma as never, {
+        tenantId: asked,
+        tenantContext: null,
+        costVisible: true,
+        entity: { type: "invoice", id },
+        ...extra,
+      });
+    const lines = async (id: string) =>
+      (await read(id)).entries.map((e) => [e.action, e.label, e.after?.sentTo]);
+    const line = ["invoice.emailed", "Invoice emailed", "ap@acme.test"];
+    expect(await lines(first)).toEqual([line]);
+    expect(await lines(second.id)).toEqual([line]);
+    expect(await lines(reminded.id)).toEqual([
+      ["invoice.emailed", "Payment reminder emailed", "ap@acme.test"],
+    ]);
+    expect(await lines(silent.id)).toEqual([]);
+    const elsewhere = await h.seed("w3651-other", { status: "SENT" });
+    expect((await read(second.id, {}, elsewhere.tenantId)).entries).toEqual([]);
+
+    // "Email again" on the second one: its own line beside the hand-over's, across pages too
+    await prisma.emailDelivery.create({
+      data: { ...sent, entityId: second.id, refToken: `ref-${second.id}` } as never,
+    });
+    await own(second.id, "invoice.emailed", { to: "ap@acme.test" });
+    expect(await lines(second.id)).toEqual([line, line]);
+    const page = await read(second.id, { limit: 1 });
+    const next = await read(second.id, { limit: 1, cursor: page.nextCursor! });
+    expect(new Set([...page.entries, ...next.entries].map((e) => e.id)).size).toBe(2);
+    expect(next.nextCursor).toBeNull();
+  });
+
+  /** What every word says of one invoice: the list, the helper, and the invoice page's state, address and date. */
+  const wordsOf = async (tenantId: string, id: string) => {
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+    const row = (await list(tenantId, inv.customerId)).data.find((r) => r.id === id);
+    const db = { forTenant: () => prisma, getTenantId: () => tenantId };
+    const state = await readSendState(db, { isEnabled: async () => false }, inv);
+    const map = await emailedByInvoice(prisma as never, tenantId, [id]);
+    expect((row as { emailed?: boolean }).emailed).toBe(map.get(id));
+    return [map.get(id), state.state, state.lastSentTo, state.lastSentAt];
+  };
+
+  it("W-3650: only an email sent while the invoice was its present customer's counts", async () => {
+    const s = await h.seed("w3650-moved", { status: "SENT" });
+    const [tenantId, id, old] = [s.tenantId, s.inv.id, s.customerId];
+    const fresh = await otherCustomer(tenantId, "acme new");
+    const third = await otherCustomer(tenantId, "acme third");
+    const email = async (to: string) => {
+      const data = { tenantId, action: "invoice.emailed", entityType: "invoice", entityId: id };
+      const meta = { to, fp: "v1:other" };
+      return (await prisma.auditLog.create({ data: { ...data, meta } })).createdAt.toISOString();
+    };
+    const read = () => wordsOf(tenantId, id);
+    const updatedCopy = () =>
+      changedSinceSentNumbers({ forTenant: () => prisma, getTenantId: () => tenantId }, [id]);
+    const none = [false, "never", null, null];
+
+    const first = await email("old@acme.test");
+    const toOld = [true, "changedSinceSent", "old@acme.test", first];
+    expect(await read()).toEqual(toOld); // never moved: as before
+    await move(tenantId, id, old, fresh.id);
+    expect(await read()).toEqual(none);
+    expect(await updatedCopy()).toEqual([]); // the first email to the new customer is no updated copy
+    await move(tenantId, id, fresh.id, third.id);
+    expect(await read()).toEqual(none);
+    await move(tenantId, id, third.id, fresh.id);
+    const second = await email("new@acme.test");
+    expect(await read()).toEqual([true, "changedSinceSent", "new@acme.test", second]);
+    await move(tenantId, id, fresh.id, old);
+    expect(await read()).toEqual(toOld); // its own email and date, not the later one to acme new
+    expect(await updatedCopy()).toEqual([s.inv.invoiceNumber]);
+  });
+
+  it("W-3650: a reminder, and a sent date from before emails were recorded, stay with their customer too", async () => {
+    const s = await h.seed("w3650-old", { status: "PAID" });
+    const [tenantId, id, old] = [s.tenantId, s.inv.id, s.customerId];
+    const fresh = await otherCustomer(tenantId, "acme new");
+    const sentAt = new Date("2026-10-01T12:00:00Z");
+    await prisma.invoice.update({ where: { id }, data: { sentAt } }); // a paid invoice keeps it when it moves
+    const day = sentAt.toISOString();
+    expect(await wordsOf(tenantId, id)).toEqual([true, "sentBeforeTracking", null, day]);
+    await move(tenantId, id, old, fresh.id);
+    expect(await wordsOf(tenantId, id)).toEqual([false, "markedSentNotEmailed", null, day]);
+    const reminder = await prisma.emailDelivery.create({
+      data: {
+        tenantId,
+        kind: "INVOICE_REMINDER",
+        toAddress: "new@acme.test",
+        entityType: "Invoice",
+        entityId: id,
+        status: "SENT",
+      },
+    });
+    const reminded = reminder.createdAt.toISOString();
+    expect(await wordsOf(tenantId, id)).toEqual([
+      true,
+      "sentBeforeTracking",
+      "new@acme.test",
+      reminded,
+    ]);
+    await move(tenantId, id, fresh.id, old);
+    expect(await wordsOf(tenantId, id)).toEqual([true, "sentBeforeTracking", null, day]);
+  });
+
   it.each([
     ["E1 a hand-over's second invoice reads emailed", "e1", {}, true],
     ["E2 a delivered reminder reads emailed", "e2", { kind: "INVOICE_REMINDER" }, true],

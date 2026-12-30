@@ -1319,6 +1319,7 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     ...(invoice as object),
     status: "SENT",
     sentAt: "2026-12-01T10:00:00.000Z",
+    sendState: { state: "unchanged", lastSentAt: "2026-12-02T10:00:00.000Z", lastSentTo: null },
     payments: [],
   } as never;
   const openSent = (canMoveSent: boolean) => {
@@ -1341,7 +1342,7 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     expect(screen.getByText("Reason")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "This invoice goes back to draft under the new customer. Review it, then send it again.",
+        "This invoice goes back to draft under the new customer. Review it, then issue it again.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Add a reason to continue.")).toBeInTheDocument();
@@ -1366,7 +1367,7 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     expect(mutate.mock.calls[0][0]).toMatchObject({ reason: "wrong account" });
     expect(
       screen.getByText(
-        `Moved to Acme New and returned to draft. Acme Old already has the copy sent on ${fmtDate("2026-12-01T10:00:00.000Z")}. Send this one to Acme New.`,
+        `Moved to Acme New and returned to draft. Acme Old already has the copy sent on ${fmtDate("2026-12-02T10:00:00.000Z")}. Send this one to Acme New.`,
       ),
     ).toBeInTheDocument();
     expect(toast).not.toHaveBeenCalled(); // no timer: the dialog holds the result
@@ -1381,7 +1382,7 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: "Back to Acme Old, as a draft. Send it again if Acme Old should have it.",
+          title: "Back to Acme Old, as a draft. Send it if Acme Old should have it.",
         }),
       ),
     );
@@ -1427,7 +1428,12 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
       <ChangeCustomerDialog
         open
         onClose={jest.fn()}
-        invoice={{ ...(sentInvoice as object), sentAt: undefined } as never}
+        invoice={
+          {
+            ...(sentInvoice as object),
+            sendState: { state: "markedSentNotEmailed", lastSentAt: "2026-12-01T10:00:00.000Z" },
+          } as never
+        }
         onNextStep={jest.fn()}
         canMoveSent
       />,
@@ -1438,9 +1444,7 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     });
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
     expect(
-      screen.getByText(
-        "Moved to Acme New and returned to draft. Acme Old already has the copy sent. Send this one to Acme New.",
-      ),
+      screen.getByText("Moved to Acme New and returned to draft. Send this one to Acme New."),
     ).toBeInTheDocument();
   });
 

@@ -7,7 +7,7 @@ import { API_ERROR_CODES, type UpdateFromOrderRefusal } from "@routeflow/types";
 export const UFO_REASON_COPY: Record<UpdateFromOrderRefusal, string> = {
   PAYMENT:
     "A payment is recorded on this invoice, so it can't be updated from the order. Open the payment, void or move it, then update the invoice again.",
-  NOT_DRAFT: "This invoice was already sent, so it can't be updated from the order.",
+  NOT_DRAFT: "This invoice was already issued, so it can't be updated from the order.",
   NO_ORDER: "This invoice has no order to update from.",
   BATCH: "This invoice covers a delivery batch, so it can't be updated from one order.",
   GROUP: "This invoice is one of a group, so it can't be updated from one order.",

@@ -230,3 +230,57 @@ describe("W-1763: an edit that restates an issued invoice reports it", () => {
     expect(res.invoicesRestated).toBeUndefined();
   });
 });
+
+describe("W-3650: a restated invoice says it was emailed only with proof", () => {
+  const row = (id: string, status = "SENT") => ({
+    id,
+    invoiceNumber: id,
+    status,
+    total: 20.75,
+    restatedFrom: { status, total: 16.25 },
+  });
+  const run = async (staff: boolean, rows: unknown[], found: unknown[] | Error) => {
+    const d = deps(rows, null);
+    const $queryRaw = jest.fn(async () => {
+      if (found instanceof Error) throw found;
+      return found;
+    });
+    const report = { db: { ...d.db, $queryRaw }, logger: d.logger, tenantId: "t1" };
+    const res = await syncInvoicesAfterEdit(
+      d.invoices as never,
+      "ord-1",
+      postDelivery,
+      "u-1",
+      staff,
+      report,
+    );
+    return {
+      said: res.invoicesRestated?.map((r) => r.emailed),
+      reads: $queryRaw.mock.calls.length,
+    };
+  };
+  const at = (id: string, sentAt: string, hasRow: boolean) => ({
+    id,
+    sentAt: new Date(sentAt),
+    hasRow,
+  });
+
+  it.each([
+    ["never emailed", at("a", "2026-12-28", false), undefined],
+    ["emailed, or only reminded", at("a", "2026-12-28", true), true],
+    ["sent before emails were recorded", at("a", "2026-10-01", false), true],
+  ])("%s", async (_n, found, said) => {
+    expect(await run(true, [row("a")], [found])).toEqual({ said: [said], reads: 1 });
+  });
+
+  it("a failed read claims nothing and the save still answers", async () => {
+    expect((await run(true, [row("a")], new Error("down"))).said).toEqual([undefined]);
+  });
+
+  it("a customer's own edit gets no new field and asks nothing", async () => {
+    expect(await run(false, [row("a")], [at("a", "2026-12-28", true)])).toEqual({
+      said: [undefined],
+      reads: 0,
+    });
+  });
+});

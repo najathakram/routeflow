@@ -49,6 +49,7 @@ import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { IdWithAck } from "@/lib/api/restriction-warning";
+import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { moveFailureCopy } from "@/lib/invoice-customer-move-failure-copy";
 import { unvoidFailureCopy } from "@/lib/unvoid-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
@@ -185,7 +186,7 @@ export function ChangeCustomerDialog({
     | "orderId"
     | "customer"
     | "payments"
-    | "sentAt"
+    | "sendState"
     | "voidSaleOffered"
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
@@ -314,6 +315,7 @@ export function ChangeCustomerDialog({
       {
         onSuccess: (moved) => {
           if (oneStep) {
+            const mail = invoice.sendState;
             // Stays open on the result, with Move back and Done, no timer (apple-ux #4).
             setPhase({
               kind: "moved",
@@ -324,7 +326,7 @@ export function ChangeCustomerDialog({
               backId: invoice.customer?.id,
               backName: oldName,
               oneStep: true,
-              sentOn: invoice.sentAt ? fmtDate(invoice.sentAt) : undefined,
+              sentOn: emailedOf(mail) && mail?.lastSentAt ? fmtDate(mail.lastSentAt) : undefined,
             });
             onMoved?.();
             return;
@@ -811,7 +813,7 @@ export function ChangeCustomerAction({
     | "orderId"
     | "customer"
     | "payments"
-    | "sentAt"
+    | "sendState"
     | "invoiceNumber"
     | "routed"
   >;
