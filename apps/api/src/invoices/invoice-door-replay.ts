@@ -3,6 +3,13 @@ import { keyedCreate } from "../common/keyed-create";
 import type { PrismaService } from "../prisma/prisma.service";
 import { sendAfterCommit } from "./send-after-commit";
 
+/** What a create of an invoice answers with, so a repeat gives the same. */
+export const SAVED_INVOICE = {
+  customer: { select: { id: true, businessName: true, email: true, phone: true, mobile: true } },
+  items: true,
+  payments: true,
+} as const;
+
 /** W-3715: `keyedCreate` for the doors that make an invoice: split, duplicate and an estimate's convert. */
 export function keyedInvoice({
   send,
@@ -26,13 +33,7 @@ export function keyedInvoice({
     load: async (id, taxBasis) => {
       const saved = await prisma.forTenant().invoice.findFirst({
         where: { id, status: { not: "VOID" } },
-        include: {
-          customer: {
-            select: { id: true, businessName: true, email: true, phone: true, mobile: true },
-          },
-          items: true,
-          payments: true,
-        },
+        include: SAVED_INVOICE,
       });
       return saved && { ...saved, ...(taxBasis ? { taxBasis } : {}) };
     },

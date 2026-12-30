@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
 import { unkeyed } from "../common/keyed-create";
+import { SAVED_INVOICE } from "./invoice-door-replay";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -2356,13 +2357,7 @@ export class InvoicesService {
         const issued = await this.prisma.invoice.update({
           where: { id: created[0].id },
           data: { status: InvoiceStatus.SENT, sentAt: new Date() },
-          include: {
-            customer: {
-              select: { id: true, businessName: true, email: true, phone: true, mobile: true },
-            },
-            items: true,
-            payments: true,
-          },
+          include: SAVED_INVOICE,
         });
         await invAudit.auditInvoiceMarkedSent(this.prisma, { id: issued.id, tenantId });
         // SA-827: no tx on the inline flip: resolve and write on one client (errors swallowed, line reads legacy).
@@ -2562,13 +2557,7 @@ export class InvoicesService {
             items: { create: itemsData },
             ...(tenantId ? { tenantId } : {}),
           },
-          include: {
-            customer: {
-              select: { id: true, businessName: true, email: true, phone: true, mobile: true },
-            },
-            items: true,
-            payments: true,
-          },
+          include: SAVED_INVOICE,
         });
       } catch (err: any) {
         if (err?.code === "P2002")
