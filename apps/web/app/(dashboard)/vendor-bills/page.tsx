@@ -120,7 +120,7 @@ import {
   useTenantTimeZone,
   useTenantToday,
 } from "@/lib/tenant-timezone";
-import { billBalance, dueThisWeek } from "./bill-due";
+import { billBalance, dueThisWeek, shownBillStatus } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
 import {
   SELECTABLE_PAYMENT_METHODS,
@@ -1135,7 +1135,7 @@ function InventoryPurchasesTab() {
       if (sortCol === "dueDate") return dir * (a.dueDate ?? "").localeCompare(b.dueDate ?? "");
       if (sortCol === "total")
         return dir * (Number(a.totalOwed ?? a.total ?? 0) - Number(b.totalOwed ?? b.total ?? 0));
-      if (sortCol === "status") return dir * (a.status ?? "").localeCompare(b.status ?? "");
+      if (sortCol === "status") return dir * shownBillStatus(a).localeCompare(shownBillStatus(b));
       return dir * (a.billDate ?? a.createdAt ?? "").localeCompare(b.billDate ?? b.createdAt ?? "");
     });
   }, [bills, sortCol, sortDir]);
