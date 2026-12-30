@@ -1,13 +1,9 @@
-import {
-  BadRequestException,
-  HttpException,
-  Logger,
-  ServiceUnavailableException,
-} from "@nestjs/common";
+import { HttpException, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
+import { requireTenantContext } from "../common/require-tenant-context";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { InvoiceLedConfig } from "./invoice-led";
@@ -27,13 +23,12 @@ const logger = new Logger("InvoiceSendOnce");
  * the first one's email. Not free in time is the 429 of the per-invoice throttle.
  */
 export async function withInvoiceSendLock<T>(
-  prisma: { getTenantId(): string | null | undefined },
+  prisma: Pick<PrismaService, "getTenantId">,
   id: string,
   fn: () => Promise<T>,
 ): Promise<T> {
-  const tenantId = prisma.getTenantId();
   // Never build a key from a missing tenant: it would share one lock across every business.
-  if (!tenantId) throw new BadRequestException("A tenant context is required.");
+  const tenantId = requireTenantContext(prisma);
   try {
     const held = await withAdvisoryLock(
       { family: "invoice-send", key: `${tenantId}:${id}`, mode: "wait", waitMs: 20_000 },
