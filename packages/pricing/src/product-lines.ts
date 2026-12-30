@@ -117,7 +117,11 @@ const NUMBER_AND_UNIT = new RegExp(`(\\d)[\\s-]*(${UNITS})(?:e?s)?(?![\\p{L}\\p{
 const NUMBER_AND_WORD = /(?<![\p{L}\p{N}])\d[\d.,/]*(?:[\s(]+|-)(\p{L}+)/gu;
 /** Sizes, models and kinds of goods: each makes a line of its own. */
 const KEEPS_APART =
-  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|batteries|device|refill|cartridge|charger|jar|bag|bottle|tub)s?$/u;
+  /^(?:\+|\p{L}\+?|plus|pro|max|ultra|mini|china|indo(?:n[ea]sian?)?|nixodine|nicotine|extra|x+-?(?:[sl]|small|large)|small|med(?:ium)?|large|kit|pod|battery|batteries|device|refill|cartridge|charger|jar|bag|bottle|tub|slim|lite|i{2,3}|iv|vi{1,3}|ix)s?$/u;
+/** A size or strength only beside the right word, else a flavor: "King Size", but "Mango King" and "Double Apple". */
+const SIZE_NOUN = /^(?:strength|size|wide)$/;
+const MAYBE_SIZE = /^(?:king|light|regular)s?$/;
+const SHADE = /^(?:red|blue|gold|silver|green|black|white|menthol)$/;
 /** Words that turn the meaning of the next word, or of the last one: "Zero Nicotine", "Nicotine-Free". */
 const TURNS = /^(?:zero|non?|none|not|without|low|less|free|0(?:\.0+)?(?:%|mg)?)$/;
 const PACK_COUNT = /^\d+(?:ct|cnt|count|pk|pack|pc|piece|case|box)$/;
@@ -170,7 +174,14 @@ function splitName(raw: string) {
     TURNS.test(w) &&
     ((w !== "free" && isKept(all[i + 1])) || (/free|less/.test(w) && isKept(all[i - 1])));
   // the words first, right behind the beginning: "Nimbus 5000 0 Nicotine Mint 5ct" is cut after the 0
-  const isWord = (w: string, i: number) => isTurn(w, i) || isKept(w);
+  const isAlone = all.filter((w) => !hasNumber(w) && !UNIT.test(w)).length === 1;
+  const isSize = (w: string, i: number) =>
+    [w, all[i + 1] ?? ""].some((x) => SIZE_NOUN.test(x)) ||
+    (MAYBE_SIZE.test(w) &&
+      ((isAlone && !w.startsWith("regular")) || // "Regular" by itself is a flavor beside "Mint"
+        (!w.startsWith("light") && SHADE.test(all[i + 1] ?? "")) || // "Light Blue" is a flavor
+        [all[i - 1], all[i + 1]].some((x = "") => isKept(x) || MAYBE_SIZE.test(x))));
+  const isWord = (w: string, i: number) => isTurn(w, i) || isKept(w) || isSize(w, i);
   const more = [...all.filter(isWord), ...all.filter((w, i) => hasNumber(w) && !isWord(w, i))];
   return { key: textOf([start, ...more].join(" ")), name, start, more, flavor };
 }
