@@ -89,7 +89,7 @@ export function summarizeByProduct<L extends CountableLine>(
     const name = inFamily ? undefined : lineOf.get(same(p.name));
     const row = name === undefined ? own : { key: `line:${same(name)}`, name };
     fullNames.set(row.key, p.fullName ?? p.name);
-    const key = inFamily ? undefined : splitName(p.name)?.key;
+    const key = inFamily ? undefined : splitName(...withoutCountry(p.name))?.key;
     if (key) starts.set(row.key, (starts.get(row.key) ?? new Set()).add(key));
     return row;
   };
@@ -113,6 +113,9 @@ const BARCODE =
   /(?<![\p{L}\p{N}])(?:upc(?![\p{L}\p{N}])[\s:#]*(?:[^\p{L}\p{N}]*\d{6,}(?![\p{L}\p{N}]))?|\d{11,14}(?![\p{L}\p{N}]))/giu;
 /** The last dash (or bar) with a space after it: what follows is the flavor. */
 const LAST_DASH = /\s*[-–—|\uFFFD]\s+(?!.*[-–—|\uFFFD]\s)/;
+/** Where it is from, behind the product's name: no part of the product. "INDOBLEND" and a name that begins so are brands. */
+const COUNTRY =
+  /(?<=\S\s*)(?<![\p{L}\p{N}]|\p{L}-)(china|indo(?:n[ea]sian?)?)(?![\p{L}\p{N}]|-\p{L})/iu;
 /** Packs at the very end ("15/Box (10/Case)") are no size to cut at. */
 const LAST_PACK = /(?:[\s(]*\d+\s*\/\s*\p{L}*\)?)+$/u;
 const UNITS =
@@ -161,8 +164,12 @@ function flavorAt(name: string): number {
   return parts.slice(0, n).join(" ").length;
 }
 
+/** The name past its country, and that country. */
+const withoutCountry = (name: string) =>
+  [name.replace(COUNTRY, " ").replace(/\(\s*\)/, " "), COUNTRY.exec(name)?.[1]] as const;
+
 /** "Acme Kit 30K Mint 5-CT" is the line "Acme Kit 30K 5CT" and the flavor "Mint 5-CT". Null = no idea. */
-function splitName(raw: string) {
+function splitName(raw: string, country?: string) {
   const name = raw
     .replace(BARCODE, " ")
     .replace(/\s+/g, " ")
@@ -191,7 +198,7 @@ function splitName(raw: string) {
         [all[i - 1], all[i + 1]].some((x = "") => isKept(x) || MAYBE_SIZE.test(x))));
   const isWord = (w: string, i: number) => isTurn(w, i) || isKept(w) || isSize(w, i);
   const more = [...all.filter(isWord), ...all.filter((w, i) => hasNumber(w) && !isWord(w, i))];
-  return { key: textOf([start, ...more].join(" ")), name, start, more, flavor };
+  return { key: textOf([start, ...more].join(" ")), name, start, more, flavor, country };
 }
 
 const wordsAfterNumbers = (name: string): string =>
@@ -207,12 +214,15 @@ function mostUsed<T>(values: T[]): T {
 type Member<P> = NonNullable<ReturnType<typeof splitName>> & { p: P; line: string };
 
 /** The products of no linked family, by what their names say without the flavor. */
-function groupByStart<P extends FamilyProduct>(products: Iterable<P>): Map<string, Member<P>[]> {
+function groupByStart<P extends FamilyProduct>(
+  products: Iterable<P>,
+  read: (name: string) => ReturnType<typeof splitName>,
+): Map<string, Member<P>[]> {
   const all = [...products];
   const parents = new Set(all.map((p) => p.parentProductId));
   const groups = new Map<string, Member<P>[]>();
   for (const p of all) {
-    const split = p.parentProductId || parents.has(p.id) ? null : splitName(p.name);
+    const split = p.parentProductId || parents.has(p.id) ? null : read(p.name);
     if (!split) continue;
     const line = [split.start, ...split.more.map((w) => w.toUpperCase())].join(" ");
     const group = groups.get(split.key) ?? [];
@@ -226,7 +236,11 @@ function groupByStart<P extends FamilyProduct>(products: Iterable<P>): Map<strin
 function titleOf<P>(base: Member<P>[]) {
   const name = mostUsed(base.map((m) => m.line));
   const start = same(base.find((m) => m.line === name)!.start);
-  return { name, flavorOf: (m: Member<P>) => (same(m.start) === start && m.flavor) || m.name };
+  const textOfOne = (m: Member<P>) => (same(m.start) === start && m.flavor) || m.name;
+  return {
+    name,
+    flavorOf: (m: Member<P>) => textOfOne(m) + (m.country ? ` (${m.country})` : ""),
+  };
 }
 
 /** "Acme 32PK": what follows is the product itself, no flavor. */
@@ -241,7 +255,10 @@ export function flavorGroups(
   products: ReadonlyArray<FamilyProduct>,
 ): Map<string, { key: string; name: string; flavor: string }> {
   const out = new Map<string, { key: string; name: string; flavor: string }>();
-  for (const [key, all] of groupByStart(new Map(products.map((p) => [p.id, p])).values())) {
+  for (const [key, all] of groupByStart(
+    new Map(products.map((p) => [p.id, p])).values(),
+    splitName, // the same price for a product from elsewhere is not asked: it can have its own
+  )) {
     if (all.length < 2 || !hasNumber(key) || isBrandOnly(key)) continue;
     const { name, flavorOf } = titleOf(all);
     for (const m of all) out.set(m.p.id, { key: `name:${key}`, name, flavor: flavorOf(m) });
@@ -265,10 +282,12 @@ export function findProductLines<
 >(catalog: ReadonlyArray<P>, picked: ReadonlyArray<ProductLine>) {
   const lineOf = lineByProduct(picked);
   const isNew = ({ p }: Member<P>) => !lineOf.has(same(p.name));
-  return [...groupByStart(catalog).values()]
+  return [...groupByStart(catalog, (name) => splitName(...withoutCountry(name))).values()]
     .flatMap((all) => {
       if (all.length < 2 || !all.some(isNew)) return [];
-      const known = all.map(({ p }) => lineOf.get(same(p.name))).find((n) => n !== undefined);
+      const known = [...all.filter((m) => !m.country), ...all]
+        .map(({ p }) => lineOf.get(same(p.name)))
+        .find((n) => n !== undefined);
       // a saved line is measured by what a person confirmed: many new products can't become the usual
       const base = known ? all.filter((m) => !isNew(m)) : all;
       const { name, flavorOf } = titleOf(base);
@@ -277,7 +296,7 @@ export function findProductLines<
         const usual = mostUsed(base.map(({ p }) => of(p)));
         return fresh.filter(({ p }) => of(p) !== usual).map((f) => f.text);
       };
-      const words = oddBy((p) => wordsAfterNumbers(p.name));
+      const words = oddBy((p) => wordsAfterNumbers(withoutCountry(p.name)[0]));
       // a word of a flavor in the title may mean the opposite there ("Reduced Nicotine", "Jar Excluded")
       const saysWord = ({ more }: Member<P>) =>
         /\p{L}/u.test(more.join("|").replace(NUMBER_AND_UNIT, "$1")); // more than a measure ("5ct")

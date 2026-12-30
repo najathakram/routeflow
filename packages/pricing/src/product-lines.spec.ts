@@ -192,11 +192,48 @@ describe("findProductLines", () => {
     ]);
   });
 
+  it("reads past the country a product comes from (W-3743)", () => {
+    const from = (country: string) => `Acme Bar 15K 5CT ${country}`;
+    const names = [
+      ...["China - Mint", "CHINA - Lime", "Indo - Kiwi", "(Indonesia) - Plum"].map(from),
+      ...["Assorted Indonesian", "INDONASIA Peach", "- Mint", "- Grape"].map(from),
+    ];
+    expect(offers(priced(names))).toEqual([
+      "Acme Bar 15K 5CT [tick] Assorted (Indonesian) · Grape · Kiwi (Indo) · Lime (CHINA) · Mint · Mint (China) · Peach (INDONASIA) · Plum (Indonesia)",
+    ]);
+    // all of them from there: the title needs no word about it
+    expect(offers(priced(["Mint", "Lime", "Kiwi"].map((f) => from(`China - ${f}`))))).toEqual([
+      "Acme Bar 15K 5CT [tick] Kiwi (China) · Lime (China) · Mint (China)",
+    ]);
+  });
+
+  it("a brand that has or begins with such a word keeps it", () => {
+    const names = ["Mint", "Lime", "Kiwi"].flatMap((f) => [
+      `Acme INDOBLEND 10CT - ${f}`,
+      `China Acme 15K 5CT - ${f}`,
+      `Acme Indo-Blend 5CT - ${f}`,
+    ]);
+    expect(offers(priced(names)).map((o) => o.split(" [")[0])).toEqual([
+      "Acme INDOBLEND 10CT",
+      "China Acme 15K 5CT",
+      "Acme Indo-Blend 5CT",
+    ]);
+  });
+
+  it("a saved line stays; what is missing goes to the one without a country", () => {
+    const [mint, plum] = ["Acme Bar 15K 5CT - Mint", "Acme Bar 15K 5CT - Plum"];
+    const lime = "Acme Bar 15K 5CT China - Lime";
+    const saved = [line("Acme Bar China", [lime]), line("Acme Bar", [mint, plum])];
+    const names = [lime, mint, plum, "Acme Bar 15K 5CT China - Kiwi"];
+    expect(offers(priced(names), saved)).toEqual(["Acme Bar [tick] known Kiwi (China)"]);
+    expect(rowsOf(names, [saved[1]])).toContain("Acme Bar (2 of 4 lines): 2");
+  });
+
   it("keeps the sizes, models and kinds it knows in lines of their own", () => {
-    const names = ["15K", "X", "2", "X China", "Kit", "Pod"].flatMap((model) =>
+    const names = ["15K", "X", "2", "Kit", "Pod"].flatMap((model) =>
       ["Mint", "Lime"].map((f) => `Acme Wave 5CT ${model} - ${f}`),
     );
-    expect(offers(priced(names))).toHaveLength(6);
+    expect(offers(priced(names))).toHaveLength(5);
     expect(
       offers(priced(gummy("Mint Large", "Lime Large", "Kiwi Large", "Mint XL", "Lime XL"))),
     ).toEqual([
@@ -653,6 +690,17 @@ describe("flavorGroups (W-3657)", () => {
     expect(groupsOf(...bars(flavors), ...others.split(", "))).toEqual([]); // no two of them
     expect(groupsOf("Acme 32PK - Cones", "Acme 32PK - Grinder")).toEqual([]);
     expect(groupsOf("Acme - Cola", "Acme - Chips")).toEqual([]);
+  });
+
+  it("asks nothing across countries: goods from elsewhere can have a price of their own (W-3743)", () => {
+    const bar = (rest: string) => `Acme Bar 15K 5CT${rest}`;
+    const all = [" China - Mint", " China - Lime", " - Mint", " - Kiwi"].map(bar);
+    expect(groupsOf(...all).map((g) => `${g.name}: ${g.flavor}`)).toEqual([
+      "Acme Bar 15K 5CT China: Mint",
+      "Acme Bar 15K 5CT China: Lime",
+      "Acme Bar 15K 5CT: Mint",
+      "Acme Bar 15K 5CT: Kiwi",
+    ]);
   });
 
   it("takes the same words for a flavor where they are one", () => {
