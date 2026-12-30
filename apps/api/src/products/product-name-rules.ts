@@ -25,8 +25,8 @@ export function nameTakenMessage(name: string, hasParent: boolean): string {
 }
 
 /**
- * W-3743: who already has this name. In a family names are compared as people SEE them: `name` is the shown name, and an
- * old short row ("Mint") is seen with the `family`'s name in front. The stored-name indexes stay the backstop.
+ * W-3743: who already has this name. `name` is the shown name; an old short row holds it by its stored label ("Mint"), as
+ * it always did, whatever flavor stands beside that. The stored-name indexes stay the backstop.
  */
 export function sameNameWhere(
   parentProductId: string | null,
@@ -39,7 +39,7 @@ export function sameNameWhere(
   return {
     isActive: true,
     parentProductId,
-    OR: [{ name: is(name) }, { name: is(label) }, { nameIsWhole: false, variantName: is(label) }],
+    OR: [{ name: is(name) }, { name: is(label), nameIsWhole: false }],
   };
 }
 

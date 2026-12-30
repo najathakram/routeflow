@@ -40,449 +40,562 @@ const freshTenantSlug = (label: string): string => {
   );
 };
 
-describeDb(
-  "B1 / W-3743 every variant-name writer stores a complete name and a bare flavor: real Postgres",
-  () => {
-    let prisma: PrismaService;
-    let tenantCtx: TenantContextService;
-    let products: ProductsService;
-    let families: ProductFamiliesService;
-    let inventory: InventoryService;
-    let resolver: VariantResolutionService;
-    const createdTenantIds: string[] = [];
+describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real Postgres)", () => {
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let products: ProductsService;
+  let families: ProductFamiliesService;
+  let inventory: InventoryService;
+  let resolver: VariantResolutionService;
+  const createdTenantIds: string[] = [];
 
-    beforeAll(async () => {
-      requireLocalDatabaseUrl();
-      tenantCtx = new TenantContextService();
-      prisma = new PrismaService(tenantCtx);
-      await prisma.$connect();
-      const module: TestingModule = await Test.createTestingModule({
-        providers: [
-          ProductsService,
-          ProductFamiliesService,
-          InventoryService,
-          VariantResolutionService,
-          ProductAliasService,
-          AuditService,
-          { provide: PrismaService, useValue: prisma },
-          {
-            provide: StockAlertService,
-            useValue: { fireForProducts: jest.fn().mockResolvedValue({ notified: 0 }) },
-          },
-          {
-            provide: StorageService,
-            useValue: {
-              presignedUrl: jest.fn().mockResolvedValue("http://mock-url"),
-              presignedUrls: jest
-                .fn()
-                .mockImplementation((keys: string[]) =>
-                  Promise.resolve(keys.map(() => "http://mock-url")),
-                ),
-              upload: jest.fn().mockResolvedValue(undefined),
-              delete: jest.fn().mockResolvedValue(undefined),
-            },
-          },
-          { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(false) } },
-          {
-            provide: SystemConfigService,
-            useValue: {
-              get: jest.fn().mockResolvedValue(null),
-              getAll: jest.fn().mockResolvedValue({}),
-            },
-          },
-          {
-            provide: EntitlementsService,
-            useValue: { hasFlag: jest.fn().mockResolvedValue(false) },
-          },
-          { provide: FeatureOverrideService, useValue: { get: jest.fn().mockResolvedValue(null) } },
-          entitlementAuthorityFromEntitlements,
-          {
-            provide: PlanCatalogService,
-            useValue: { upgradeTargetForFlag: jest.fn().mockResolvedValue(null) },
-          },
-          { provide: RouteFlowGateway, useValue: { emitProductUpdated: jest.fn() } },
-        ],
-      }).compile();
-      products = module.get(ProductsService);
-      families = module.get(ProductFamiliesService);
-      inventory = module.get(InventoryService);
-      resolver = module.get(VariantResolutionService);
-    });
-
-    afterAll(async () => {
-      for (const tenantId of createdTenantIds) {
-        // eslint-disable-next-line no-await-in-loop
-        await cleanupTenant(tenantId).catch(() => {
-          // Best-effort: a failed cleanup must never mask a test's own pass/fail result.
-        });
-      }
-      await prisma?.$disconnect();
-    });
-
-    async function cleanupTenant(tenantId: string): Promise<void> {
-      await prisma.stockMovement.deleteMany({ where: { tenantId } });
-      await prisma.stockLot.deleteMany({ where: { tenantId } });
-      await prisma.auditLog.deleteMany({ where: { tenantId } });
-      await prisma.product.deleteMany({ where: { tenantId, parentProductId: { not: null } } });
-      await prisma.product.deleteMany({ where: { tenantId } });
-      await prisma.user.deleteMany({ where: { tenantId } });
-      await prisma.tenant.delete({ where: { id: tenantId } });
-    }
-
-    async function seedTenant(label: string): Promise<string> {
-      const slug = freshTenantSlug(label);
-      const tenant = await prisma.tenant.create({ data: { slug, name: `b1w ${slug}` } });
-      createdTenantIds.push(tenant.id);
-      return tenant.id;
-    }
-
-    const inTenant = <T>(tenantId: string, fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
-    const mk = (tenantId: string, name: string, extra: Record<string, unknown> = {}) =>
-      inTenant(tenantId, () =>
-        products.create({ name, unit: "each", pricePerUnit: "1.00", ...extra } as never, {
-          actorId: null,
-          reparentVia: "editor",
-        }),
-      );
-    const patch = (tenantId: string, id: string, dto: Record<string, unknown>) =>
-      inTenant(tenantId, () =>
-        products.update(id, dto as never, {
-          packPrecondition: "internal",
-          reparentVia: "editor",
-          actorId: null,
-        }),
-      );
-    const fresh = (id: string) => prisma.product.findUniqueOrThrow({ where: { id } });
-    const labels = async (id: string) => {
-      const r = await fresh(id);
-      return { name: r.name, variantName: r.variantName };
-    };
-    /** An old short row, as every writer stored it before W-3743. */
-    const short = async (tenantId: string, parentId: string, label: string) => {
-      const row = await mk(tenantId, label, { parentProductId: parentId, variantName: label });
-      await prisma.product.update({
-        where: { id: row.id },
-        data: { name: label, nameIsWhole: false },
-      });
-      return row;
-    };
-
-    it("W-3743: a family's names are compared as people see them, old short rows included", async () => {
-      const t = await seedTenant("shown");
-      const family = await mk(t, "Acme Bar 15K 5CT");
-      const link = (id: string, variantName: string) =>
-        inTenant(t, () => products.assignToParent(id, family.id, variantName, { via: "editor" }));
-      await short(t, family.id, "Mint");
-      const china = await mk(t, "Acme Bar 15K 5CT China - Mint");
-      await link(china.id, "Mint"); // one flavor, two names: both fit
-      expect(await fresh(china.id)).toMatchObject({
-        name: "Acme Bar 15K 5CT China - Mint",
-        variantName: "Mint",
-        nameIsWhole: true,
-        parentProductId: family.id,
-      });
-      const plain = await mk(t, "acme bar 15k 5ct - MINT");
-      await expect(link(plain.id, "Mint")).rejects.toThrow(
-        'A variant named "MINT" already exists for this product',
-      );
-      expect((await fresh(plain.id)).parentProductId).toBeNull();
-    });
-
-    it("W-3743: the China and the plain product of one flavor both link into one family", async () => {
-      const t = await seedTenant("china");
-      const family = await mk(t, "Acme Bar 15K 5CT");
-      const china = await mk(t, "Acme Bar 15K 5CT China - Mint");
-      const plain = await mk(t, "Acme Bar 15K 5CT - Mint");
-      const out = await inTenant(t, () =>
-        products.bulkAssignParent({
-          parentProductId: family.id,
-          assignments: [china, plain].map(({ id }) => ({ id, variantName: "Mint" })),
-        } as never),
-      );
-      expect(out).toMatchObject({ succeeded: [china.id, plain.id], failed: [] });
-      expect((await labels(china.id)).name).toBe("Acme Bar 15K 5CT China - Mint");
-      expect((await labels(plain.id)).name).toBe("Acme Bar 15K 5CT - Mint");
-    });
-
-    it("W-3743: unlinking a short row stores the name people saw; when it is taken, the short name stays", async () => {
-      const t = await seedTenant("unlink");
-      const family = await mk(t, "Acme Bar");
-      const unlink = (id: string) =>
-        inTenant(t, () => products.unlinkFromParent(id, { via: "editor" }));
-      const mint = await short(t, family.id, "Mint");
-      await unlink(mint.id);
-      expect(await labels(mint.id)).toEqual({ name: "Acme Bar - Mint", variantName: "Mint" });
-      const again = await short(t, family.id, "Mint");
-      expect(await unlink(again.id)).toMatchObject({ keptShortName: true });
-      expect(await labels(again.id)).toEqual({ name: "Mint", variantName: "Mint" });
-    });
-
-    it("create(): a composed name is stripped, case- and whitespace-insensitively", async () => {
-      const t = await seedTenant("create");
-      const parent = await mk(t, "Acme");
-      const a = await mk(t, "ACME  -  acme - Classic", { parentProductId: parent.id });
-      expect(await labels(a.id)).toEqual({ name: "Acme - Classic", variantName: "Classic" });
-      const b = await mk(t, "Mint", { parentProductId: parent.id, variantName: "Acme - Mint" });
-      expect(await labels(b.id)).toEqual({ name: "Acme - Mint", variantName: "Mint" });
-      const partial = await mk(t, "Acmeberry - X", { parentProductId: parent.id });
-      expect((await fresh(partial.id)).variantName).toBe("Acmeberry - X");
-    });
-
-    it("update(): case/whitespace variants and repeats are stripped; a partial word is not", async () => {
-      const t = await seedTenant("update");
-      const parent = await mk(t, "Big Acme");
-      const v = await mk(t, "Classic", { parentProductId: parent.id, variantName: "Classic" });
-      await patch(t, v.id, { name: "  BIG   ACME - big acme  -  Spicy  " });
-      expect(await labels(v.id)).toEqual({ name: "Big Acme - Spicy", variantName: "Spicy" });
-      await patch(t, v.id, { name: "Big - Hot" });
-      expect(await labels(v.id)).toEqual({ name: "Big - Hot", variantName: "Spicy" });
-    });
-
-    it("make-variant / link-existing leave the PARENT's name untouched", async () => {
-      const t = await seedTenant("parent");
-      const parent = await mk(t, "Acme");
-      const alone = await mk(t, "Old Standalone");
-      // the page's two PATCHes, in order: the parent's own variant name (no `name`), then the child link
-      await patch(t, parent.id, { variantName: "Original" });
-      await patch(t, alone.id, {
-        parentProductId: parent.id,
-        variantName: "Berry",
-        name: "Berry",
-      });
-      expect(await labels(parent.id)).toEqual({ name: "Acme", variantName: "Original" });
-      expect(await labels(alone.id)).toEqual({ name: "Old Standalone", variantName: "Berry" });
-    });
-
-    it("bulkAssignParent: a composed flavor is stored bare, the product's name stays", async () => {
-      const t = await seedTenant("bulk");
-      const parent = await mk(t, "Acme");
-      const x = await mk(t, "Standalone X");
-      const res = await inTenant(t, () =>
-        products.bulkAssignParent({
-          parentProductId: parent.id,
-          assignments: [{ id: x.id, variantName: "acme - Cherry" }],
-        } as never),
-      );
-      expect(res.succeeded).toEqual([x.id]);
-      expect(await labels(x.id)).toEqual({ name: "Standalone X", variantName: "Cherry" });
-    });
-
-    it("stock split: a NEW variant gets its complete name and a bare flavor", async () => {
-      const t = await seedTenant("split");
-      const user = await prisma.user.create({
-        data: { email: `${t}@example.invalid`, username: `u-${t}`, role: "OPERATOR", tenantId: t },
-      });
-      const parent = await prisma.product.create({
-        data: {
-          tenantId: t,
-          name: "Acme",
-          unit: "each",
-          pricePerUnit: "10.00",
-          priceTier2: "10.00",
-          priceTier3: "10.00",
-          priceTier4: "10.00",
-          priceTier5: "10.00",
-          currentStock: 20,
-          averageCost: 4,
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        ProductsService,
+        ProductFamiliesService,
+        InventoryService,
+        VariantResolutionService,
+        ProductAliasService,
+        AuditService,
+        { provide: PrismaService, useValue: prisma },
+        {
+          provide: StockAlertService,
+          useValue: { fireForProducts: jest.fn().mockResolvedValue({ notified: 0 }) },
         },
+        {
+          provide: StorageService,
+          useValue: {
+            presignedUrl: jest.fn().mockResolvedValue("http://mock-url"),
+            presignedUrls: jest
+              .fn()
+              .mockImplementation((keys: string[]) =>
+                Promise.resolve(keys.map(() => "http://mock-url")),
+              ),
+            upload: jest.fn().mockResolvedValue(undefined),
+            delete: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(false) } },
+        {
+          provide: SystemConfigService,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            getAll: jest.fn().mockResolvedValue({}),
+          },
+        },
+        {
+          provide: EntitlementsService,
+          useValue: { hasFlag: jest.fn().mockResolvedValue(false) },
+        },
+        { provide: FeatureOverrideService, useValue: { get: jest.fn().mockResolvedValue(null) } },
+        entitlementAuthorityFromEntitlements,
+        {
+          provide: PlanCatalogService,
+          useValue: { upgradeTargetForFlag: jest.fn().mockResolvedValue(null) },
+        },
+        { provide: RouteFlowGateway, useValue: { emitProductUpdated: jest.fn() } },
+      ],
+    }).compile();
+    products = module.get(ProductsService);
+    families = module.get(ProductFamiliesService);
+    inventory = module.get(InventoryService);
+    resolver = module.get(VariantResolutionService);
+  });
+
+  afterAll(async () => {
+    for (const tenantId of createdTenantIds) {
+      // eslint-disable-next-line no-await-in-loop
+      await cleanupTenant(tenantId).catch(() => {
+        // Best-effort: a failed cleanup must never mask a test's own pass/fail result.
       });
-      await inTenant(t, () =>
+    }
+    await prisma?.$disconnect();
+  });
+
+  async function cleanupTenant(tenantId: string): Promise<void> {
+    await prisma.stockMovement.deleteMany({ where: { tenantId } });
+    await prisma.stockLot.deleteMany({ where: { tenantId } });
+    await prisma.auditLog.deleteMany({ where: { tenantId } });
+    await prisma.product.deleteMany({ where: { tenantId, parentProductId: { not: null } } });
+    await prisma.product.deleteMany({ where: { tenantId } });
+    await prisma.user.deleteMany({ where: { tenantId } });
+    await prisma.tenant.delete({ where: { id: tenantId } });
+  }
+
+  async function seedTenant(label: string): Promise<string> {
+    const slug = freshTenantSlug(label);
+    const tenant = await prisma.tenant.create({ data: { slug, name: `b1w ${slug}` } });
+    createdTenantIds.push(tenant.id);
+    return tenant.id;
+  }
+
+  const inTenant = <T>(tenantId: string, fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+  const mk = (tenantId: string, name: string, extra: Record<string, unknown> = {}) =>
+    inTenant(tenantId, () =>
+      products.create({ name, unit: "each", pricePerUnit: "1.00", ...extra } as never, {
+        actorId: null,
+        reparentVia: "editor",
+      }),
+    );
+  const patch = (tenantId: string, id: string, dto: Record<string, unknown>) =>
+    inTenant(tenantId, () =>
+      products.update(id, dto as never, {
+        packPrecondition: "internal",
+        reparentVia: "editor",
+        actorId: null,
+      }),
+    );
+  const fresh = (id: string) => prisma.product.findUniqueOrThrow({ where: { id } });
+  const labels = async (id: string) => {
+    const r = await fresh(id);
+    return { name: r.name, variantName: r.variantName };
+  };
+  /** An old short row, as every writer stored it before W-3743. */
+  const short = async (tenantId: string, parentId: string, label: string) => {
+    const row = await mk(tenantId, label, { parentProductId: parentId, variantName: label });
+    await prisma.product.update({
+      where: { id: row.id },
+      data: { name: label, nameIsWhole: false },
+    });
+    return row;
+  };
+
+  it("W-3743: a family's names are compared as people see them, old short rows included", async () => {
+    const t = await seedTenant("shown");
+    const family = await mk(t, "Acme Bar 15K 5CT");
+    const link = (id: string, variantName: string) =>
+      inTenant(t, () => products.assignToParent(id, family.id, variantName, { via: "editor" }));
+    await short(t, family.id, "Mint");
+    const china = await mk(t, "Acme Bar 15K 5CT China - Mint");
+    await link(china.id, "Mint"); // one flavor, two names: both fit
+    expect(await fresh(china.id)).toMatchObject({
+      name: "Acme Bar 15K 5CT China - Mint",
+      variantName: "Mint",
+      nameIsWhole: true,
+      parentProductId: family.id,
+    });
+    const plain = await mk(t, "acme bar 15k 5ct - MINT");
+    await expect(link(plain.id, "Mint")).rejects.toThrow(
+      'A variant named "Mint" already exists for this product',
+    );
+    expect((await fresh(plain.id)).parentProductId).toBeNull();
+  });
+
+  it("W-3743: the China and the plain product of one flavor both link into one family", async () => {
+    const t = await seedTenant("china");
+    const family = await mk(t, "Acme Bar 15K 5CT");
+    const china = await mk(t, "Acme Bar 15K 5CT China - Mint");
+    const plain = await mk(t, "Acme Bar 15K 5CT - Mint");
+    const out = await inTenant(t, () =>
+      products.bulkAssignParent({
+        parentProductId: family.id,
+        assignments: [china, plain].map(({ id }) => ({ id, variantName: "Mint" })),
+      } as never),
+    );
+    expect(out).toMatchObject({ succeeded: [china.id, plain.id], failed: [] });
+    expect((await labels(china.id)).name).toBe("Acme Bar 15K 5CT China - Mint");
+    expect((await labels(plain.id)).name).toBe("Acme Bar 15K 5CT - Mint");
+  });
+
+  describe("W-3743: whatever saved before saves", () => {
+    const setUp = async (label: string, ...labels: string[]) => {
+      const t = await seedTenant(label);
+      const family = await inTenant(t, () =>
+        families.createFamily(
+          {
+            family: { name: "Acme Bar", pricePerUnit: "1" },
+            variants: [{ name: "Seed", pricePerUnit: "1" }],
+          } as never,
+          null,
+        ),
+      );
+      const fam = await prisma.product.findFirstOrThrow({
+        where: { tenantId: t, name: "Acme Bar" },
+      });
+      expect(family).toBeTruthy();
+      const rows: Awaited<ReturnType<typeof mk>>[] = [];
+      // eslint-disable-next-line no-await-in-loop
+      for (const l of labels) rows.push(await short(t, fam.id, l));
+      const bulk = (id: string, variantName: string) =>
+        inTenant(t, () =>
+          products.bulkAssignParent({
+            parentProductId: fam.id,
+            assignments: [{ id, variantName }],
+          } as never),
+        );
+      return { t, fam, rows, bulk };
+    };
+
+    it.each(["the group window", "the product page"])(
+      "%s links a product with a flavor of its own beside an old short namesake",
+      async (door) => {
+        const { t, fam, bulk } = await setUp("own", "Mint");
+        const p = await mk(t, "Acme Bar - Mint");
+        if (door === "the group window") {
+          expect((await bulk(p.id, "Mint plain")).failed).toEqual([]);
+        } else {
+          const dto = { parentProductId: fam.id, name: "Mint plain", variantName: "Mint plain" };
+          await patch(t, p.id, dto);
+        }
+        expect(await fresh(p.id)).toMatchObject({
+          name: "Mint plain",
+          variantName: "Mint plain",
+          nameIsWhole: false,
+          parentProductId: fam.id,
+        });
+      },
+    );
+
+    it("a flavor-only save on an old short row writes the flavor and checks nothing", async () => {
+      const { t, rows } = await setUp("flavor", "Berry", "Mint");
+      const [berry, mint] = rows;
+      await patch(t, berry.id, { variantName: "Blueberry" });
+      expect(await labels(berry.id)).toEqual({ name: "Berry", variantName: "Blueberry" });
+      await patch(t, mint.id, { variantName: "Berry" });
+      expect(await labels(mint.id)).toEqual({ name: "Mint", variantName: "Berry" });
+    });
+
+    it("a new flavor saves beside an old row that only shows that name", async () => {
+      const { t, fam, rows } = await setUp("beside", "Berry");
+      await patch(t, rows[0].id, { variantName: "Blueberry" });
+      const added = await mk(t, "Blueberry", {
+        parentProductId: fam.id,
+        variantName: "Blueberry",
+      });
+      expect((await fresh(added.id)).name).toBe("Acme Bar - Blueberry");
+    });
+
+    it("a flavor whose name in front is taken is saved; the name stays", async () => {
+      const { t, fam } = await setUp("taken", "Ice");
+      const mint = await mk(t, "Mint", { parentProductId: fam.id, variantName: "Mint" });
+      await patch(t, mint.id, { variantName: "Ice" });
+      expect(await labels(mint.id)).toEqual({ name: "Acme Bar - Mint", variantName: "Ice" });
+    });
+
+    it("the name of a turned-off flavor is free on every write", async () => {
+      const { t, fam, bulk } = await setUp("off");
+      const off = await mk(t, "Mint", { parentProductId: fam.id, variantName: "Mint" });
+      const turnOff = (id: string) =>
+        prisma.product.update({ where: { id }, data: { isActive: false } });
+      await turnOff(off.id);
+      const made = await mk(t, "Mint", { parentProductId: fam.id, variantName: "Mint" });
+      await turnOff(made.id);
+      const linked = await mk(t, "Acme Bar - Mint");
+      expect((await bulk(linked.id, "Mint")).failed).toEqual([]);
+      await turnOff(linked.id);
+      const add = [{ name: "Mint", pricePerUnit: "1" }];
+      await inTenant(t, () => families.updateVariants(fam.id, { add } as never, null));
+      const names = await prisma.product.findMany({
+        where: { tenantId: t, name: "Acme Bar - Mint" },
+      });
+      expect(names.map((n) => n.isActive).sort()).toEqual([false, false, false, true]);
+    });
+
+    it("a blank flavor: the product links, keeps its whole name, and a price save goes through", async () => {
+      const { t, fam, bulk } = await setUp("blank");
+      const p = await mk(t, "Acme Mint 15K");
+      expect((await bulk(p.id, "")).failed).toEqual([]);
+      const whole = { name: "Acme Mint 15K", variantName: null, nameIsWhole: true };
+      expect(await fresh(p.id)).toMatchObject({ ...whole, parentProductId: fam.id });
+      const q = await mk(t, "Acme Ice 15K");
+      await patch(t, q.id, { parentProductId: fam.id, name: "Acme Ice 15K", variantName: "" });
+      expect(await fresh(q.id)).toMatchObject({ ...whole, name: "Acme Ice 15K" });
+      await patch(t, p.id, { name: "Acme Mint 15K", variantName: "", pricePerUnit: "2.00" });
+      const grid = (row: Record<string, unknown>) =>
+        inTenant(t, () =>
+          families.updateVariants(fam.id, { update: [{ id: p.id, ...row }] } as never, null),
+        );
+      await grid({ pricePerUnit: "3.00" });
+      await grid({ name: "Acme Mint 15K", pricePerUnit: "4.00" });
+      const after = await fresh(p.id);
+      expect(after).toMatchObject(whole);
+      expect(Number(after.pricePerUnit)).toBe(4);
+    });
+  });
+
+  it("W-3743: unlinking a short row stores the name people saw; when it is taken, the short name stays", async () => {
+    const t = await seedTenant("unlink");
+    const family = await mk(t, "Acme Bar");
+    const unlink = (id: string) =>
+      inTenant(t, () => products.unlinkFromParent(id, { via: "editor" }));
+    const mint = await short(t, family.id, "Mint");
+    await unlink(mint.id);
+    expect(await labels(mint.id)).toEqual({ name: "Acme Bar - Mint", variantName: "Mint" });
+    const again = await short(t, family.id, "Mint");
+    expect(await unlink(again.id)).toMatchObject({ keptShortName: true });
+    expect(await labels(again.id)).toEqual({ name: "Mint", variantName: "Mint" });
+  });
+
+  it("create(): a composed name is stripped, case- and whitespace-insensitively", async () => {
+    const t = await seedTenant("create");
+    const parent = await mk(t, "Acme");
+    const a = await mk(t, "ACME  -  acme - Classic", { parentProductId: parent.id });
+    expect(await labels(a.id)).toEqual({ name: "Acme - Classic", variantName: "Classic" });
+    const b = await mk(t, "Mint", { parentProductId: parent.id, variantName: "Acme - Mint" });
+    expect(await labels(b.id)).toEqual({ name: "Acme - Mint", variantName: "Mint" });
+    const partial = await mk(t, "Acmeberry - X", { parentProductId: parent.id });
+    expect((await fresh(partial.id)).variantName).toBe("Acmeberry - X");
+  });
+
+  it("update(): case/whitespace variants and repeats are stripped; a partial word is not", async () => {
+    const t = await seedTenant("update");
+    const parent = await mk(t, "Big Acme");
+    const v = await mk(t, "Classic", { parentProductId: parent.id, variantName: "Classic" });
+    await patch(t, v.id, { name: "  BIG   ACME - big acme  -  Spicy  " });
+    expect(await labels(v.id)).toEqual({ name: "Big Acme - Spicy", variantName: "Spicy" });
+    await patch(t, v.id, { name: "Big - Hot" });
+    expect(await labels(v.id)).toEqual({ name: "Big - Hot", variantName: "Spicy" });
+  });
+
+  it("make-variant / link-existing leave the PARENT's name untouched", async () => {
+    const t = await seedTenant("parent");
+    const parent = await mk(t, "Acme");
+    const alone = await mk(t, "Old Standalone");
+    // the page's two PATCHes, in order: the parent's own variant name (no `name`), then the child link
+    await patch(t, parent.id, { variantName: "Original" });
+    await patch(t, alone.id, {
+      parentProductId: parent.id,
+      variantName: "Berry",
+      name: "Berry",
+    });
+    expect(await labels(parent.id)).toEqual({ name: "Acme", variantName: "Original" });
+    expect(await labels(alone.id)).toEqual({ name: "Old Standalone", variantName: "Berry" });
+  });
+
+  it("bulkAssignParent: a composed flavor is stored bare, the product's name stays", async () => {
+    const t = await seedTenant("bulk");
+    const parent = await mk(t, "Acme");
+    const x = await mk(t, "Standalone X");
+    const res = await inTenant(t, () =>
+      products.bulkAssignParent({
+        parentProductId: parent.id,
+        assignments: [{ id: x.id, variantName: "acme - Cherry" }],
+      } as never),
+    );
+    expect(res.succeeded).toEqual([x.id]);
+    expect(await labels(x.id)).toEqual({ name: "Standalone X", variantName: "Cherry" });
+  });
+
+  it("stock split: a NEW variant gets its complete name and a bare flavor", async () => {
+    const t = await seedTenant("split");
+    const user = await prisma.user.create({
+      data: { email: `${t}@example.invalid`, username: `u-${t}`, role: "OPERATOR", tenantId: t },
+    });
+    const parent = await prisma.product.create({
+      data: {
+        tenantId: t,
+        name: "Acme",
+        unit: "each",
+        pricePerUnit: "10.00",
+        priceTier2: "10.00",
+        priceTier3: "10.00",
+        priceTier4: "10.00",
+        priceTier5: "10.00",
+        currentStock: 20,
+        averageCost: 4,
+      },
+    });
+    await inTenant(t, () =>
+      inventory.assignToVariants(
+        {
+          parentProductId: parent.id,
+          assignments: [{ newVariant: { name: "ACME - Grape" }, qty: 5 }],
+        } as never,
+        user.id,
+      ),
+    );
+    const grape = await prisma.product.findFirstOrThrow({
+      where: { tenantId: t, parentProductId: parent.id },
+    });
+    expect(await labels(grape.id)).toEqual({ name: "Acme - Grape", variantName: "Grape" });
+  });
+
+  it("import resolver: a new variant gets its complete name and a bare flavor", async () => {
+    const t = await seedTenant("import");
+    const parent = await mk(t, "Acme");
+    const created = await inTenant(t, () =>
+      resolver.createVariant({ parentProductId: parent.id, variantName: "Acme - Plum" }),
+    );
+    expect(await labels(created.id)).toEqual({ name: "Acme - Plum", variantName: "Plum" });
+  });
+
+  it("family create: variants named under the family get complete names and bare flavors", async () => {
+    const t = await seedTenant("fam-create");
+    const res = await inTenant(t, () =>
+      families.createFamily(
+        {
+          family: { name: "Acme", pricePerUnit: "1.00" },
+          variants: [
+            { name: "ACME - Kid", pricePerUnit: "1.00" },
+            { name: "Acme - acme - Teen", pricePerUnit: "1.00" },
+          ],
+        } as never,
+        null,
+      ),
+    );
+    const rows = await prisma.product.findMany({
+      where: { tenantId: t, parentProductId: res.family.id },
+      orderBy: { name: "asc" },
+    });
+    expect(rows.map((r) => [r.name, r.variantName])).toEqual([
+      ["Acme - Kid", "Kid"],
+      ["Acme - Teen", "Teen"],
+    ]);
+  });
+
+  it("family grid: the cell of an added and a renamed variant is the flavor; the name's ending follows", async () => {
+    const t = await seedTenant("fam-grid");
+    const res = await inTenant(t, () =>
+      families.createFamily(
+        {
+          family: { name: "Acme", pricePerUnit: "1.00" },
+          variants: [{ name: "Kid", pricePerUnit: "1.00" }],
+        } as never,
+        null,
+      ),
+    );
+    const kid = res.variants[0].id;
+    const out = await inTenant(t, () =>
+      families.updateVariants(
+        res.family.id,
+        {
+          add: [{ name: "acme - Mint", pricePerUnit: "1.00" }],
+          update: [{ id: kid, name: "ACME - Kiddo" }],
+        } as never,
+        null,
+      ),
+    );
+    expect(await labels(kid)).toEqual({ name: "Acme - Kiddo", variantName: "Kiddo" });
+    expect(await labels(out.added[0])).toEqual({ name: "Acme - Mint", variantName: "Mint" });
+  });
+
+  // B1 R3: a name that is only the parent's prefix is a coded 400 on every writer and nothing is stored.
+  const PREFIX_ONLY = { response: { code: "VARIANT_NAME_PREFIX_ONLY" } };
+
+  it("create(): a prefix-only name or variantName is a coded 400; no row is stored", async () => {
+    const t = await seedTenant("pfx-create");
+    const parent = await mk(t, "Acme");
+    await expect(mk(t, "ACME  - ", { parentProductId: parent.id })).rejects.toMatchObject(
+      PREFIX_ONLY,
+    );
+    await expect(
+      mk(t, "Mint", { parentProductId: parent.id, variantName: "Acme -" }),
+    ).rejects.toMatchObject(PREFIX_ONLY);
+    expect(await prisma.product.count({ where: { tenantId: t, parentProductId: parent.id } })).toBe(
+      0,
+    );
+  });
+
+  it("update(): a prefix-only name keeps the stored label (and a bare name is never emptied)", async () => {
+    const t = await seedTenant("pfx-update");
+    const parent = await mk(t, "Acme");
+    const v = await mk(t, "Classic", { parentProductId: parent.id, variantName: "Classic" });
+    await expect(patch(t, v.id, { name: "Acme - " })).rejects.toMatchObject(PREFIX_ONLY);
+    await expect(patch(t, v.id, { variantName: "acme -" })).rejects.toMatchObject(PREFIX_ONLY);
+    expect(await labels(v.id)).toEqual({ name: "Acme - Classic", variantName: "Classic" });
+  });
+
+  it("bulkAssignParent: a prefix-only assignment is a failed row, stored nothing", async () => {
+    const t = await seedTenant("pfx-bulk");
+    const parent = await mk(t, "Acme");
+    const x = await mk(t, "Standalone X");
+    const res = await inTenant(t, () =>
+      products.bulkAssignParent({
+        parentProductId: parent.id,
+        assignments: [{ id: x.id, variantName: "Acme - " }],
+      } as never),
+    );
+    expect(res.succeeded).toEqual([]);
+    expect(res.failed.map((f) => f.id)).toEqual([x.id]);
+    expect((await fresh(x.id)).parentProductId).toBeNull();
+  });
+
+  it("family create / grid refuse a prefix-only variant; nothing is written", async () => {
+    const t = await seedTenant("pfx-family");
+    await expect(
+      inTenant(t, () =>
+        families.createFamily(
+          {
+            family: { name: "Acme", pricePerUnit: "1.00" },
+            variants: [{ name: "Acme - ", pricePerUnit: "1.00" }],
+          } as never,
+          null,
+        ),
+      ),
+    ).rejects.toMatchObject(PREFIX_ONLY);
+    expect(await prisma.product.count({ where: { tenantId: t } })).toBe(0);
+
+    const res = await inTenant(t, () =>
+      families.createFamily(
+        {
+          family: { name: "Acme", pricePerUnit: "1.00" },
+          variants: [{ name: "Kid", pricePerUnit: "1.00" }],
+        } as never,
+        null,
+      ),
+    );
+    const kid = res.variants[0].id;
+    await expect(
+      inTenant(t, () =>
+        families.updateVariants(
+          res.family.id,
+          { update: [{ id: kid, name: "ACME -" }] } as never,
+          null,
+        ),
+      ),
+    ).rejects.toMatchObject(PREFIX_ONLY);
+    await expect(
+      inTenant(t, () =>
+        families.updateVariants(
+          res.family.id,
+          { add: [{ name: "acme - ", pricePerUnit: "1.00" }] } as never,
+          null,
+        ),
+      ),
+    ).rejects.toMatchObject(PREFIX_ONLY);
+    expect(await labels(kid)).toEqual({ name: "Acme - Kid", variantName: "Kid" });
+    expect(
+      await prisma.product.count({ where: { tenantId: t, parentProductId: res.family.id } }),
+    ).toBe(1);
+  });
+
+  it("stock split: a prefix-only new variant is a coded 400 and no variant is created", async () => {
+    const t = await seedTenant("pfx-split");
+    const user = await prisma.user.create({
+      data: { email: `${t}@example.invalid`, username: `u-${t}`, role: "OPERATOR", tenantId: t },
+    });
+    const parent = await prisma.product.create({
+      data: {
+        tenantId: t,
+        name: "Acme",
+        unit: "each",
+        pricePerUnit: "10.00",
+        priceTier2: "10.00",
+        priceTier3: "10.00",
+        priceTier4: "10.00",
+        priceTier5: "10.00",
+        currentStock: 20,
+        averageCost: 4,
+      },
+    });
+    await expect(
+      inTenant(t, () =>
         inventory.assignToVariants(
           {
             parentProductId: parent.id,
-            assignments: [{ newVariant: { name: "ACME - Grape" }, qty: 5 }],
+            assignments: [{ newVariant: { name: "ACME - " }, qty: 5 }],
           } as never,
           user.id,
         ),
-      );
-      const grape = await prisma.product.findFirstOrThrow({
-        where: { tenantId: t, parentProductId: parent.id },
-      });
-      expect(await labels(grape.id)).toEqual({ name: "Acme - Grape", variantName: "Grape" });
-    });
-
-    it("import resolver: a new variant gets its complete name and a bare flavor", async () => {
-      const t = await seedTenant("import");
-      const parent = await mk(t, "Acme");
-      const created = await inTenant(t, () =>
-        resolver.createVariant({ parentProductId: parent.id, variantName: "Acme - Plum" }),
-      );
-      expect(await labels(created.id)).toEqual({ name: "Acme - Plum", variantName: "Plum" });
-    });
-
-    it("family create: variants named under the family get complete names and bare flavors", async () => {
-      const t = await seedTenant("fam-create");
-      const res = await inTenant(t, () =>
-        families.createFamily(
-          {
-            family: { name: "Acme", pricePerUnit: "1.00" },
-            variants: [
-              { name: "ACME - Kid", pricePerUnit: "1.00" },
-              { name: "Acme - acme - Teen", pricePerUnit: "1.00" },
-            ],
-          } as never,
-          null,
-        ),
-      );
-      const rows = await prisma.product.findMany({
-        where: { tenantId: t, parentProductId: res.family.id },
-        orderBy: { name: "asc" },
-      });
-      expect(rows.map((r) => [r.name, r.variantName])).toEqual([
-        ["Acme - Kid", "Kid"],
-        ["Acme - Teen", "Teen"],
-      ]);
-    });
-
-    it("family grid: the cell of an added and a renamed variant is the flavor; the name's ending follows", async () => {
-      const t = await seedTenant("fam-grid");
-      const res = await inTenant(t, () =>
-        families.createFamily(
-          {
-            family: { name: "Acme", pricePerUnit: "1.00" },
-            variants: [{ name: "Kid", pricePerUnit: "1.00" }],
-          } as never,
-          null,
-        ),
-      );
-      const kid = res.variants[0].id;
-      const out = await inTenant(t, () =>
-        families.updateVariants(
-          res.family.id,
-          {
-            add: [{ name: "acme - Mint", pricePerUnit: "1.00" }],
-            update: [{ id: kid, name: "ACME - Kiddo" }],
-          } as never,
-          null,
-        ),
-      );
-      expect(await labels(kid)).toEqual({ name: "Acme - Kiddo", variantName: "Kiddo" });
-      expect(await labels(out.added[0])).toEqual({ name: "Acme - Mint", variantName: "Mint" });
-    });
-
-    // B1 R3: a name that is only the parent's prefix is a coded 400 on every writer and nothing is stored.
-    const PREFIX_ONLY = { response: { code: "VARIANT_NAME_PREFIX_ONLY" } };
-
-    it("create(): a prefix-only name or variantName is a coded 400; no row is stored", async () => {
-      const t = await seedTenant("pfx-create");
-      const parent = await mk(t, "Acme");
-      await expect(mk(t, "ACME  - ", { parentProductId: parent.id })).rejects.toMatchObject(
-        PREFIX_ONLY,
-      );
-      await expect(
-        mk(t, "Mint", { parentProductId: parent.id, variantName: "Acme -" }),
-      ).rejects.toMatchObject(PREFIX_ONLY);
-      expect(
-        await prisma.product.count({ where: { tenantId: t, parentProductId: parent.id } }),
-      ).toBe(0);
-    });
-
-    it("update(): a prefix-only name keeps the stored label (and a bare name is never emptied)", async () => {
-      const t = await seedTenant("pfx-update");
-      const parent = await mk(t, "Acme");
-      const v = await mk(t, "Classic", { parentProductId: parent.id, variantName: "Classic" });
-      await expect(patch(t, v.id, { name: "Acme - " })).rejects.toMatchObject(PREFIX_ONLY);
-      await expect(patch(t, v.id, { variantName: "acme -" })).rejects.toMatchObject(PREFIX_ONLY);
-      expect(await labels(v.id)).toEqual({ name: "Acme - Classic", variantName: "Classic" });
-    });
-
-    it("bulkAssignParent: a prefix-only assignment is a failed row, stored nothing", async () => {
-      const t = await seedTenant("pfx-bulk");
-      const parent = await mk(t, "Acme");
-      const x = await mk(t, "Standalone X");
-      const res = await inTenant(t, () =>
-        products.bulkAssignParent({
-          parentProductId: parent.id,
-          assignments: [{ id: x.id, variantName: "Acme - " }],
-        } as never),
-      );
-      expect(res.succeeded).toEqual([]);
-      expect(res.failed.map((f) => f.id)).toEqual([x.id]);
-      expect((await fresh(x.id)).parentProductId).toBeNull();
-    });
-
-    it("family create / grid refuse a prefix-only variant; nothing is written", async () => {
-      const t = await seedTenant("pfx-family");
-      await expect(
-        inTenant(t, () =>
-          families.createFamily(
-            {
-              family: { name: "Acme", pricePerUnit: "1.00" },
-              variants: [{ name: "Acme - ", pricePerUnit: "1.00" }],
-            } as never,
-            null,
-          ),
-        ),
-      ).rejects.toMatchObject(PREFIX_ONLY);
-      expect(await prisma.product.count({ where: { tenantId: t } })).toBe(0);
-
-      const res = await inTenant(t, () =>
-        families.createFamily(
-          {
-            family: { name: "Acme", pricePerUnit: "1.00" },
-            variants: [{ name: "Kid", pricePerUnit: "1.00" }],
-          } as never,
-          null,
-        ),
-      );
-      const kid = res.variants[0].id;
-      await expect(
-        inTenant(t, () =>
-          families.updateVariants(
-            res.family.id,
-            { update: [{ id: kid, name: "ACME -" }] } as never,
-            null,
-          ),
-        ),
-      ).rejects.toMatchObject(PREFIX_ONLY);
-      await expect(
-        inTenant(t, () =>
-          families.updateVariants(
-            res.family.id,
-            { add: [{ name: "acme - ", pricePerUnit: "1.00" }] } as never,
-            null,
-          ),
-        ),
-      ).rejects.toMatchObject(PREFIX_ONLY);
-      expect(await labels(kid)).toEqual({ name: "Acme - Kid", variantName: "Kid" });
-      expect(
-        await prisma.product.count({ where: { tenantId: t, parentProductId: res.family.id } }),
-      ).toBe(1);
-    });
-
-    it("stock split: a prefix-only new variant is a coded 400 and no variant is created", async () => {
-      const t = await seedTenant("pfx-split");
-      const user = await prisma.user.create({
-        data: { email: `${t}@example.invalid`, username: `u-${t}`, role: "OPERATOR", tenantId: t },
-      });
-      const parent = await prisma.product.create({
-        data: {
-          tenantId: t,
-          name: "Acme",
-          unit: "each",
-          pricePerUnit: "10.00",
-          priceTier2: "10.00",
-          priceTier3: "10.00",
-          priceTier4: "10.00",
-          priceTier5: "10.00",
-          currentStock: 20,
-          averageCost: 4,
-        },
-      });
-      await expect(
-        inTenant(t, () =>
-          inventory.assignToVariants(
-            {
-              parentProductId: parent.id,
-              assignments: [{ newVariant: { name: "ACME - " }, qty: 5 }],
-            } as never,
-            user.id,
-          ),
-        ),
-      ).rejects.toMatchObject(PREFIX_ONLY);
-      expect(
-        await prisma.product.count({ where: { tenantId: t, parentProductId: parent.id } }),
-      ).toBe(0);
-    });
-  },
-);
+      ),
+    ).rejects.toMatchObject(PREFIX_ONLY);
+    expect(await prisma.product.count({ where: { tenantId: t, parentProductId: parent.id } })).toBe(
+      0,
+    );
+  });
+});

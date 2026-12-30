@@ -241,6 +241,22 @@ describe("variantNameWrite (W-3743): the variation map, one row per case", () =>
     ],
     ["link, name equals flavor", alone("mint"), { variantName: "Mint" }, "Mint", "Mint", false],
     ["link without a flavor", alone("Acme Mint Bar"), {}, "Acme Mint Bar", null, true],
+    [
+      "link with a blank flavor beside its own name",
+      alone("Acme Mint Bar"),
+      { name: "Acme Mint Bar", variantName: "" },
+      "Acme Mint Bar",
+      null,
+      true,
+    ],
+    [
+      "a complete name without a flavor, sent back in the flavor cell",
+      { ...whole, variantName: null },
+      old(whole.name),
+      whole.name,
+      null,
+      true,
+    ],
     // a product with a complete name
     ["old tab saves the flavor as name", whole, { name: "Mint" }, whole.name, "Mint", true],
     ["old tab changes the flavor", whole, old("Berry"), `${F} China - Berry`, "Berry", true],
@@ -304,7 +320,6 @@ describe("variantNameWrite (W-3743): the variation map, one row per case", () =>
     ],
     // an old short row
     ["short row renamed", short, { name: "Berry" }, "Berry", "Berry", false],
-    ["short row, flavor edited", short, { variantName: "Berry" }, "Berry", "Berry", false],
     ["short row, composed name sent back", short, { name: `${F} - Mint` }, "Mint", "Mint", false],
     ["short row, nothing sent", short, {}, "Mint", "Mint", false],
     // a new product
@@ -332,5 +347,11 @@ describe("variantNameWrite (W-3743): the variation map, one row per case", () =>
     expect(variantNameWrite({ ...out, parentProductId: "fam" }, F, { name, variantName })).toEqual(
       out,
     );
+  });
+
+  it("short row, only the flavor sent: the name stays, as before (a blank one changes nothing)", () => {
+    const berry = { name: "Mint", variantName: "Berry", nameIsWhole: false };
+    expect(variantNameWrite(short, F, { variantName: "Berry" })).toEqual(berry);
+    expect(variantNameWrite(short, F, { variantName: "" }).variantName).toBe("Mint");
   });
 });

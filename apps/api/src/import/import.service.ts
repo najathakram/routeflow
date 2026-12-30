@@ -3027,6 +3027,7 @@ export class ImportService {
                       : undefined
                     : (changes.name as string | undefined),
                   family: fam?.target.name,
+                  renames: fam ? undefined : existing,
                   parentProductId:
                     fam && regroup ? fam.target.id : (existing.parentProductId ?? null),
                   sku: changes.sku as string | undefined,
@@ -3043,6 +3044,7 @@ export class ImportService {
                 impersonatedBy,
                 suppressEmit: true,
                 extraChanges: { ...withImportPackReading(changes), name: fam.names.name },
+                names: fam.names,
               });
               this.familyImport!.markAssigned(famPlan!, fam.target);
               anyWrite = true;
@@ -3149,9 +3151,10 @@ export class ImportService {
               fam.target,
               userId,
             );
-            dto.variantName = fam.label;
+            dto.variantName = fam.names.variantName ?? undefined;
             await this.productsService.create(dto as any, {
               suppressEmit: true,
+              nameIsWhole: true, // the plan's names, as previewed
               reparentVia: "import",
               actorId: userId,
             });
