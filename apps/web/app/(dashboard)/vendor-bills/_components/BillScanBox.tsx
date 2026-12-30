@@ -110,7 +110,7 @@ export function BillScanBox({
           <BarcodeScannerButton onScan={scan} disabled={busy} title="Scan with the camera" />
         </div>
         <p aria-live="polite" className="min-h-4 break-words px-3 text-xs text-navy/70">
-          {scans.looking ? "Looking up…" : scans.status}
+          {busy ? "Saving, scan again in a moment" : scans.looking ? "Looking up…" : scans.status}
         </p>
       </div>
       {offer && (

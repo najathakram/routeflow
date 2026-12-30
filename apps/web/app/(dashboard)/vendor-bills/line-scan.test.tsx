@@ -28,6 +28,10 @@ const inDashboard = (page: React.ReactElement) =>
   mockCosts ? <CostDisplayProvider>{page}</CostDisplayProvider> : page;
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: (props: { isOpen: boolean; onCreated: (p: object) => void }) =>
+    props.isOpen && <button onClick={() => props.onCreated(BAG)}>create Acme Bag</button>,
+}));
 /** The real button, for the scanner's keys, and beside it a press that ends as a camera scan does. */
 let mockCamera = "";
 jest.mock("@/components/BarcodeScannerButton", () => {
@@ -508,6 +512,64 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       await pick(1, "Acme Bag");
       await reply();
       expect(shown()).toEqual([COLA_3, BAG_1]);
+    });
+
+    it.each([
+      ["isn't known", NONE, false],
+      ["has no network", B, true],
+    ])("R-5330, a scan that %s, Bag picked by hand, its own code: 2", async (_, code, off) => {
+      await page.open([["", "1"]]);
+      await scan(boxes(1).name, code);
+      down = off;
+      await reply();
+      down = false;
+      await pick(1, "Acme Bag");
+      await scan(boxes(1).qty, B);
+      await reply();
+      save();
+      await wait(0);
+      expect(sent()).toEqual([["cola 3 x 9.99", "bag 2 x 2.5"]]);
+    });
+
+    it("R-5330, an unknown scan, Create product, its own code: 2", async () => {
+      await page.open([["", "1"]]);
+      await scan(boxes(1).name, NONE);
+      await reply();
+      press("Put it back");
+      if (name === "New bill") {
+        act(() => boxes(1).name.blur());
+        focus(boxes(1).name); // its list
+        await wait(400);
+        fireEvent.mouseDown(screen.getByRole("button", { name: /^create "/i }));
+      } else press("Create product from this line");
+      press("create Acme Bag");
+      await wait(0);
+      await scan(boxes(1).qty, B);
+      await reply();
+      set(boxes(1).cost, "2.5");
+      save();
+      await wait(0);
+      expect(sent()).toEqual([["cola 3 x 9.99", "bag 2 x 2.5"]]);
+    });
+
+    it("two scans of Bag, Bag picked by hand before the answers: 2", async () => {
+      await page.open([["", "1"]]);
+      await scan(boxes(1).name, B);
+      await scan(boxes(1).name, B);
+      await pick(1, "Acme Bag");
+      await reply();
+      await reply();
+      expect(shown()[1]).toBe("Acme Bag | 2 |  | 2.5");
+    });
+
+    it("an unknown scan and one of Bag, Bag picked by hand before the answers: 1", async () => {
+      await page.open([["", "1"]]);
+      await scan(boxes(1).name, NONE);
+      await scan(boxes(1).name, B);
+      await pick(1, "Acme Bag");
+      await reply();
+      await reply();
+      expect(shown()[1]).toBe(BAG_1);
     });
 
     it("another product picked by hand before the answer: both", async () => {
@@ -1137,259 +1199,82 @@ describe("New bill, its one empty line", () => {
 });
 
 /** The scanner stops for 0.8 s inside a code: its last digits look like a typed cost. */
-describe.each(Object.keys(pages) as Array<keyof typeof pages>)(
-  "%s, a scan in two parts",
-  (name) => {
-    const CHECK = /two parts.*Unit Cost on line 1/;
-    const submits = (el: HTMLElement) => key(el, "Enter"); // false: the form is not sent
-    async function broken() {
-      await pages[name].open();
-      const { cost } = boxes(0);
-      focus(cost);
-      await type(cost, B);
-      await wait(145);
-      await type(cost, "7330000", 75);
-      await wait(811);
-      await type(cost, "00011", 65);
-      return cost;
-    }
+describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, nobody is asked", (name) => {
+  const page = pages[name];
+  const goes = (el: HTMLElement) => key(el, "Enter"); // false: somebody holds Enter
+  const quiet = () => expect(screen.queryByText(/two parts|Check /)).toBeNull();
 
-    it("the scanner's Enter sends nothing and names the field; the next one goes", async () => {
-      const cost = await broken();
-      expect(submits(cost)).toBe(false);
-      expect(screen.getAllByText(CHECK).length).toBeGreaterThan(0);
-      expect([document.activeElement, marked]).toEqual([cost, cost]);
-      expect(cost.value).toBe("00011");
-      await wait(1100);
-      expect(submits(cost)).toBe(true);
-    });
-
-    it("a scanner that sends Enter twice: nothing is sent", async () => {
-      const cost = await broken();
-      expect([submits(cost), submits(cost)]).toEqual([false, false]);
-    });
-
-    it.each(["Tab", "no end key", "a click elsewhere"])(
-      "%s: the field is named too",
-      async (end) => {
-        const cost = await broken();
-        if (end === "Tab") tab(cost);
-        if (end === "a click elsewhere") act(() => cost.blur());
-        await wait(400);
-        expect(screen.getAllByText(CHECK).length).toBeGreaterThan(0);
-      },
-    );
-
-    it("in the product field: named, and its Enter picks and sends nothing", async () => {
-      await pages[name].open();
-      const field = boxes(0).name;
+  it.each([[B], ["Freight 12302026"], ["Invoice 10023456", " pallet"]])(
+    "R-5329, %s typed by hand in a product field: no notice, Enter goes",
+    async (text, more = "") => {
+      await page.open([["", "1"]]);
+      const field = boxes(1).name;
       focus(field);
-      await type(field, B.slice(0, 9), 75);
-      await wait(811);
-      await type(field, "035", 65);
-      expect(submits(field)).toBe(false);
-      expect(screen.getAllByText(/two parts.*the product on line 1/).length).toBeGreaterThan(0);
-      tab(field);
-      expect(shown()).toEqual([COLA_3]);
-    });
-
-    it("two codes in one silence, the first one is found: the broken one is still named", async () => {
-      await pages[name].open();
-      const field = boxes(0).name;
-      focus(field);
-      await type(field, "CRATE-1");
-      await wait(145);
-      await type(field, "733000");
+      await type(field, text, 200);
+      await wait(1_000);
+      await type(field, more, 200);
       await wait(400);
-      await reply(1);
-      await type(field, "00011", 65);
-      expect(submits(field)).toBe(false);
-      expect(screen.getAllByText(/two parts.*the product on line 1/).length).toBeGreaterThan(0);
-    });
+      quiet();
+      act(() => field.blur());
+      focus(field);
+      let reached = false;
+      const on = (e: KeyboardEvent) => void (reached ||= e.key === "Enter");
+      field.addEventListener("keydown", on);
+      goes(field);
+      expect(reached).toBe(true);
+      quiet();
+      expect([shown()[1], asked()]).toEqual([`${text}${more} | 1 |  | `, 0]);
+    },
+  );
 
-    describe("a stop of 1.5 s: the first part looks typed", () => {
-      const QTY = /two parts.*Qty on line 1/;
-      /** `first`, a stop, then `rest` with the scanner's Enter. */
-      async function parts(first: string, stop: number, rest: string, gap = 10) {
-        await pages[name].open();
-        const { qty } = boxes(0);
-        focus(qty);
-        act(() => qty.select());
-        await type(qty, first, gap);
-        await wait(stop);
-        await type(qty, rest, gap);
-        return qty;
-      }
-
-      it("the rest is not found: the field is named, one Enter is held", async () => {
-        const qty = await parts("7330", 1500, "00000035");
-        expect(submits(qty)).toBe(false);
-        await reply();
-        expect(qty.value).toBe("7330");
-        expect(screen.getAllByText(QTY)).toHaveLength(1);
-        await wait(1100);
-        expect(submits(qty)).toBe(false);
-        await wait(1100);
-        expect(submits(qty)).toBe(true);
-      });
-
-      it("Enter before the answer is held too", async () => {
-        const qty = await parts("7330", 1500, "00000035");
-        submits(qty);
-        await wait(1100);
-        expect(submits(qty)).toBe(false);
-        expect(screen.getAllByText(QTY)).toHaveLength(1);
-      });
-
-      it("neither part looks like a scan: the 12 digits are named, one Enter is held", async () => {
-        const qty = await parts("7330000", 1500, "00035", 70);
-        expect(submits(qty)).toBe(false);
-        expect(screen.getAllByText(QTY)).toHaveLength(1);
-        await wait(1100);
-        expect(submits(qty)).toBe(true);
-      });
-
-      it("the answer comes between the parts: what comes after it is named too", async () => {
-        const qty = await parts("7", 500, "7330000000");
-        await wait(400);
-        await reply();
-        expect(screen.getAllByText(QTY)).toHaveLength(1);
-        await wait(1000);
-        await type(qty, "42", 70);
-        await wait(400);
-        expect(screen.getAllByText(QTY)).toHaveLength(2);
-      });
-
-      it("a short code right behind the last digits: those are named", async () => {
-        const qty = await parts("7330000000", 500, "35", 70);
-        await wait(150);
-        await ENDS.Enter(qty, "1042");
-        await wait(1100); // the notice's read-aloud copy is gone
-        expect(screen.getAllByText(QTY)).toHaveLength(1);
-      });
-
-      it("typed behind a figure with a point: named", async () => {
-        await pages[name].open();
-        const { cost } = boxes(0);
-        await typeOver(cost, "0.75");
-        await wait(500);
-        await type(cost, "733000", 70);
-        await wait(1500);
-        await type(cost, "000011", 70);
-        await wait(400);
-        expect(cost.value).toBe("0.75733000000011");
-        expect(screen.getAllByText(CHECK).length).toBeGreaterThan(0);
-      });
-
-      it("a figure typed over a named field doesn't silence the next question", async () => {
-        const qty = await parts("7330000", 1500, "00035", 70);
-        await wait(400);
-        expect(screen.getAllByText(QTY)).toHaveLength(1);
-        await scan(qty, B); // the field is highlighted again
-        await wait(200);
-        await type(qty, "24", 200);
-        await wait(500);
-        await type(qty, "733000", 70);
-        await wait(1500);
-        await type(qty, "000011", 70);
-        await wait(400);
-        expect(qty.value).toBe("24733000000011");
-        expect(screen.getAllByText(QTY).length).toBeGreaterThan(1);
-      });
-
-      it("the scanner sends Tab, then Enter: named, Tab moves on, one Enter is held", async () => {
-        const qty = await parts("7330000", 1500, "00035", 70);
-        const { pack } = boxes(0);
-        expect(key(qty, "Tab")).toBe(true); // not stopped: the browser moves on
-        expect(screen.getAllByText(QTY).length).toBeGreaterThan(0);
-        focus(pack);
-        await wait(10);
-        expect(submits(pack)).toBe(false);
-        await wait(100);
-        expect(submits(pack)).toBe(true); // once only, and soon after too
-        expect(screen.getAllByText(QTY).length).toBeGreaterThan(0);
-        expect(qty.value).toBe("733000000035");
-      });
-
-      it("the same Tab, and Enter 1.1 s later: Enter goes", async () => {
-        const qty = await parts("7330000", 1500, "00035", 70);
-        key(qty, "Tab");
-        focus(boxes(0).pack);
-        await wait(1100);
-        expect(submits(boxes(0).pack)).toBe(true);
-      });
-
-      it("the same Tab, then the save button by mouse: not held", async () => {
-        const qty = await parts("7330000", 1500, "00035", 70);
-        key(qty, "Tab");
-        press(pages[name].save);
-        await wait(0);
-        expect(sent()).toEqual([["cola 733000000035 x 9.99"]]); // as it stands, and named
-      });
-
-      it("a typed figure, Tab and a fast Enter, no notice: Enter goes", async () => {
-        await pages[name].open();
-        const { qty, pack } = boxes(0);
-        await typeOver(qty, "24");
-        key(qty, "Tab");
-        focus(pack);
-        await wait(10);
-        expect(submits(pack)).toBe(true);
-        expect(screen.queryByText(/two parts/)).toBeNull();
-      });
-
-      it("a typed 12, then an unknown code: 12 stays, one question, then Enter goes", async () => {
-        const qty = await parts("12", 1200, NONE);
-        submits(qty);
-        await reply();
-        expect(qty.value).toBe("12");
-        expect(screen.getAllByText(QTY)).toHaveLength(1);
-        await wait(1100);
-        submits(qty);
-        await wait(1100);
-        expect(submits(qty)).toBe(true);
-        expect(shown()).toEqual(["Acme Cola | 12 |  | 9.99"]);
-      });
-
-      it("a typed 12, then a code that is found: no question", async () => {
-        const qty = await parts("12", 1200, B);
-        submits(qty);
-        await reply();
-        await wait(1100);
-        expect(submits(qty)).toBe(true);
-        expect(screen.queryByText(/two parts/)).toBeNull();
-        expect(shown()).toEqual(["Acme Cola | 12 |  | 9.99", BAG_1]);
-      });
-    });
-
-    it("a click clears it: the next Enter goes", async () => {
-      const cost = await broken();
-      fireEvent.mouseDown(cost);
-      await wait(1100);
-      expect(submits(cost)).toBe(true);
-    });
-
-    it("5 digits typed slowly with no broken scan before: Enter goes, nothing is said", async () => {
-      await pages[name].open();
-      const { cost } = boxes(0);
-      await typeOver(cost, "12345", 250);
-      await wait(200);
-      expect(submits(cost)).toBe(true);
-      expect(screen.queryByText(/two parts/)).toBeNull();
-    });
-
-    it("a whole scan without an end key, then a typed cost: Enter goes, nothing is said", async () => {
-      await pages[name].open();
-      const { cost } = boxes(0);
-      await scan(cost, B, "no end key");
+  it.each([
+    [500, 250],
+    [700, 600],
+    [1000, 1200],
+    [1400, 1200],
+  ])("R-5329, no end key, 24 begun after %s ms, answer after %s: Enter goes", async (gap, late) => {
+    await page.open();
+    const { qty } = boxes(0);
+    await type(qty, B);
+    const typed = async () => {
+      await wait(gap);
+      await type(qty, "2", 0);
+      await type(qty, "4", 180);
+      await wait(180);
+    };
+    if (late < gap) {
+      await wait(late);
       await reply();
-      await typeOver(cost, "12345", 250);
-      await wait(200);
-      expect(submits(cost)).toBe(true);
-      expect(screen.queryByText(/two parts/)).toBeNull();
-    });
-  },
-);
+      gap -= late;
+      await typed();
+    } else {
+      await typed();
+    }
+    expect(goes(qty)).toBe(true);
+    quiet();
+    await reply();
+    await wait(400);
+    quiet();
+    expect(shown()).toEqual(["Acme Cola | 24 |  | 9.99", BAG_1]);
+  });
+
+  it.each(["qty", "cost"] as Box[])(
+    "12 digits of a scan that stopped for 1.5 s stand in %s: named, Enter goes",
+    async (box) => {
+      await page.open();
+      const el = boxes(0)[box];
+      await typeOver(el, B.slice(0, 7), 70);
+      await wait(1_500);
+      await type(el, B.slice(7), 70);
+      await wait(400);
+      expect(
+        screen.getAllByText(`Check line 1: ${B} looks like a barcode.`).length,
+      ).toBeGreaterThan(0);
+      expect(goes(el)).toBe(true);
+      expect(el.value).toBe(B);
+    },
+  );
+});
 
 describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, the scan box", (name) => {
   const box = () => screen.getByRole("textbox", { name: /scan/i });
@@ -1408,6 +1293,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, the scan box
     scanInBox(B);
     await reply();
     expect([shown(), asked()]).toEqual([[COLA_3], 0]);
+    expect(screen.getByText("Saving, scan again in a moment")).toBeInTheDocument();
   });
 
   it("a count that was cleared: one scan is 1, two are 2", async () => {
@@ -1452,6 +1338,27 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, costs hidden
       const cola = name === "New bill" && mode === "hidden" ? "8.25" : "9.99";
       expect(sent()).toEqual([[`cola 3 x ${cola}`, bag]]);
     });
+  });
+});
+
+describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, a hidden cost", (name) => {
+  afterEach(() => (mockCosts = undefined));
+  it("Put it back once its field has closed: the figure is written, and stays hidden", async () => {
+    mockCosts = "shown";
+    await pages[name].open();
+    press("Hide cost");
+    press(/^add item$/i);
+    const cost = numbers().at(-1)!;
+    await type(cost, "12.5", 150);
+    await typeOver(cost, "12345678");
+    await wait(400);
+    await reply();
+    act(() => cost.blur());
+    expect(cost).not.toBeInTheDocument();
+    press("Put it back");
+    await wait(0);
+    press("Show cost");
+    expect(numbers().at(-1)!.value).toBe("12345678");
   });
 });
 

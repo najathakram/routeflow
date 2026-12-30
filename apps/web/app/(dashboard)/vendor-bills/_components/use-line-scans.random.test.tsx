@@ -6,20 +6,22 @@ import { useLineScans } from "./use-line-scans";
 
 /**
  * W-3584: orders nobody thought of. Figures typed, scans, answers in any order, lines added, taken off and picked by
- * hand, all at random from a fixed seed. After each step every line is what `want` says, so no figure and no product is
- * gone, and each scan is counted once or named. jsdom has no "-" or "." in a number box; those ran in Chromium.
+ * hand or made new, codes not found, lookups that fail, all at random from a fixed seed. After each step every line is
+ * what `want` says. At the end `pieces` compares each product on the bill with what the person did: one piece a scan.
+ * Both know the person's acts only, no rule of the hook. jsdom has no "-" or "." in a number box; those ran in Chromium.
  */
 const SEED = 3584;
 const SEQUENCES = 25;
 
+const NEW = "999000111222"; // not known until "Create product"
 const PRODUCTS: Record<string, string> = {
   "733000000035": "Bag",
   "733000000011": "Cola",
   "00AB-00012345": "Bag",
   "1042": "Mug",
 };
-const CODES = [...Object.keys(PRODUCTS), "733000000011", "999000111222"];
-const mockOut: Array<() => void> = [];
+const CODES = [...Object.keys(PRODUCTS), "733000000011", NEW, NEW];
+const mockOut: Array<(down?: boolean) => void> = [];
 const mockToast = jest.fn();
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -30,11 +32,11 @@ jest.mock("./bill-scan", () => ({
   ...jest.requireActual("./bill-scan"),
   resolveBillScan: (code: string) =>
     new Promise((answer) =>
-      mockOut.push(() =>
+      mockOut.push((down) =>
         answer(
-          PRODUCTS[code]
+          PRODUCTS[code] && !down
             ? { product: product(PRODUCTS[code]), miss: "" }
-            : { miss: `Item not found: ${code}` },
+            : { miss: `${down ? "Lookup failed" : "Item not found"}: ${code}` },
         ),
       ),
     ),
@@ -56,20 +58,36 @@ const isFree = ([one, more]: Row[], inLine?: boolean) =>
 type Box = "name" | "qty" | "cost";
 
 /** What a person expects to see. `at`: the field they are in; `over`: its figure is highlighted. */
-type Want = Row & { n: number; waits?: boolean };
+type Want = Row & { n: number };
 let want: Want[];
 let at: { n: number; box: Box; over: boolean; typed: boolean } | undefined;
 let lines = 0;
+/** The scans a person made. `blank`: its line had no product yet; `hand`: then picked there while this scan was out. */
+type Scanned = {
+  code: string;
+  n: number;
+  blank: boolean;
+  hand?: string;
+  ended?: boolean;
+  counted: number;
+};
+let scanned: Scanned[];
+/** What a person counts of each product: a scan is one piece, a figure typed or a line taken off counts as it shows. */
+let pieces: Record<string, number>;
+const piece = (id: string, n: number) => id && (pieces[id] = (pieces[id] ?? 0) + n);
 const wanted = (row: Row): Want => ({ ...row, n: ++lines });
-function answered(n: number, id: string) {
-  const line = want.find((r) => r.n === n);
-  const waits = line?.waits;
-  if (line) line.waits = false;
-  if (waits && line!.productId === id) return; // picked by hand meanwhile
+function answered(scan: Scanned, id: string) {
+  const line = want.find((r) => r.n === scan.n);
+  const others = scanned.filter((s) => s.n === scan.n && !s.ended);
+  if (scan.hand === id && line?.productId === id)
+    return others.forEach((s) => (s.hand = undefined)); // one pick is one piece
+  piece(id, 1);
   const only = isFree(want, true) ? want[0] : undefined;
   const empty = line && !line.productId ? line : only;
   if (empty) {
     if (at?.n === empty.n && at.box === "cost" && !empty.own) at.over = true;
+    piece(id, Number(empty.qty) - 1); // a count typed on the empty line
+    others.forEach((s) => (s.blank = false));
     return void Object.assign(empty, fill(empty, { id }));
   }
   const typing = (r: Want) => at?.n === r.n && at.box === "qty" && at.typed;
@@ -80,21 +98,20 @@ function answered(n: number, id: string) {
 }
 
 let setRows: React.Dispatch<React.SetStateAction<Row[]>>;
-let scanned: Array<{ code: string; counted: number }>;
 function Form({ start }: { start: Row[] }) {
   const [rows, set] = React.useState(start);
   setRows = set;
   const scans = useBillScans(false);
   const place: typeof scans.place = (code, find, add, quiet, action) => {
-    const scan = { code, counted: 0 };
-    const n = at!.n;
-    scanned.push(scan);
+    const scan = scanned.find((s) => !s.code)!;
+    scan.code = code;
     const count = (p: Parameters<typeof add>[0]) => {
       scan.counted++;
-      answered(n, (p as { id: string }).id);
+      scan.ended = true;
+      answered(scan, (p as { id: string }).id);
       return add(p);
     };
-    return scans.place(code, find, count, quiet, action);
+    return scans.place(code, find, count, quiet, action).finally(() => (scan.ended = true)); // also not found
   };
   const add = (all: Row[], p: { id: string }, inLine?: boolean) =>
     withScanned<Row>(isFree(all, inLine) ? [] : all, p as ReturnType<typeof product>, (fresh) => ({
@@ -168,6 +185,9 @@ async function sequence(n: number) {
   const start = pick(STARTS);
   const log: string[] = [start.map((r) => `${r.productId || "empty"} ${r.unitCost}`).join(", ")];
   [want, at, scanned, marked] = [start.map(wanted), undefined, [], undefined];
+  pieces = {};
+  start.forEach((r) => piece(r.productId, Number(r.qty)));
+  delete PRODUCTS[NEW];
   mockOut.length = 0;
   mockToast.mockClear();
   const { container, unmount } = render(<Form start={start.map((r) => ({ ...r }))} />);
@@ -179,8 +199,9 @@ async function sequence(n: number) {
   const pause = async (ms: number) => {
     if (next() < 0.15 && mockOut.length) {
       const answer = from(0, mockOut.length - 1);
-      log.push(`(answer ${answer})`);
-      mockOut.splice(answer, 1)[0]();
+      const down = next() < 0.15;
+      log.push(`(answer ${answer}${down ? " fails" : ""})`);
+      mockOut.splice(answer, 1)[0](down);
     }
     await wait(ms);
   };
@@ -200,29 +221,35 @@ async function sequence(n: number) {
       });
   };
 
+  const go = (line: number, name: Box) => {
+    if (at) leave();
+    at = { n: want[line].n, box: name, over: true, typed: false };
+    log.push(`[${line} ${name}]`);
+    act(() => box(line, name).focus());
+    marked = document.activeElement;
+  };
+  const scan = async (code: string) => {
+    const end = code === "1042" ? "Enter" : pick(["Enter", "Tab", ""]);
+    log.push(`<${code} ${end}>`);
+    const row = want.find((r) => r.n === at!.n)!;
+    await pause(from(320, 900));
+    scanned.push({ code: "", n: row.n, blank: !row.productId, counted: 0 });
+    for (const key of code) {
+      await pause(from(5, 45));
+      press(key);
+    }
+    if (end) press(end);
+    else await wait(300);
+    Object.assign(at, { over: true, typed: false });
+  };
+
   for (let step = from(5, 12); step > 0; step--) {
     const what = next();
     const line = from(0, want.length - 1);
     if (!at || what < 0.2) {
-      if (at) leave();
-      at = { n: want[line].n, box: pick(["name", "qty", "qty", "cost"]), over: true, typed: false };
-      log.push(`[${line} ${at.box}]`);
-      act(() => box(line, at!.box).focus());
-      marked = document.activeElement;
+      go(line, pick(["name", "qty", "qty", "cost"]));
     } else if (what < 0.6) {
-      const code = pick(CODES);
-      const end = code === "1042" ? "Enter" : pick(["Enter", "Tab", ""]);
-      log.push(`<${code} ${end}>`);
-      const row = want.find((r) => r.n === at!.n)!;
-      await pause(from(320, 900));
-      for (const key of code) {
-        await pause(from(5, 45));
-        press(key);
-      }
-      if (end) press(end);
-      else await wait(300);
-      if (!row.productId) row.waits = true;
-      Object.assign(at, { over: true, typed: false });
+      await scan(pick(CODES));
     } else if (what < 0.8 && at.box !== "name" && !at.typed) {
       const figure = String(from(2, 9999));
       log.push(figure);
@@ -230,7 +257,9 @@ async function sequence(n: number) {
         await pause(from(110, 400));
         const row = want.find((r) => r.n === at!.n)!;
         const name = at.box === "qty" ? "qty" : "unitCost";
-        row[name] = (at.over ? "" : row[name]) + digit;
+        const old = row[name];
+        row[name] = (at.over ? "" : old) + digit;
+        if (name === "qty") piece(row.productId, Number(row.qty) - Number(old));
         Object.assign(at, { over: false, typed: true });
         if (name === "unitCost") row.own = true;
         press(digit);
@@ -244,13 +273,21 @@ async function sequence(n: number) {
       leave();
       log.push(`[remove ${line}]`);
       act(() => setRows((all) => all.filter((_, i) => i !== line)));
+      piece(want[line].productId, -Number(want[line].qty));
       want.splice(line, 1);
     } else {
       leave();
-      const id = pick(["Bag", "Cola"]);
-      log.push(`[pick ${line} ${id}]`);
+      const id = pick(["Bag", "Cola", "New"]);
+      log.push(`[${id === "New" ? "create" : "pick"} ${line} ${id}]`);
+      if (id === "New") PRODUCTS[NEW] = id;
+      piece(want[line].productId, -Number(want[line].qty));
+      piece(id, Number(want[line].qty));
+      for (const s of scanned) if (s.n === want[line].n && s.blank && !s.ended) s.hand = id;
       act(() => setRows((all) => all.map((r, i) => (i === line ? fill(r, { id }) : r))));
       Object.assign(want[line], fill(want[line], { id }));
+      check();
+      go(line, pick(["name", "qty", "cost"])); // and now its own code
+      await scan(Object.keys(PRODUCTS).findLast((code) => PRODUCTS[code] === id)!);
     }
     check();
   }
@@ -261,7 +298,15 @@ async function sequence(n: number) {
   const named = mockToast.mock.calls.map(([{ title }]) => title).join();
   for (const { code, counted } of scanned)
     expect([log.join(" "), code, counted || named.includes(code)]) //
-      .toEqual([log.join(" "), code, PRODUCTS[code] ? 1 : true]);
+      .toEqual([log.join(" "), code, counted ? 1 : true]);
+  const bill: typeof pieces = {};
+  for (const [i, { productId }] of want.entries())
+    if (productId) bill[productId] = (bill[productId] ?? 0) + Number(box(i, "qty").value);
+  const some = (all: typeof pieces) =>
+    Object.entries(all)
+      .filter(([, qty]) => qty)
+      .sort();
+  expect([log.join(" "), some(bill)]).toEqual([log.join(" "), some(pieces)]);
   unmount();
   return scanned.length;
 }
