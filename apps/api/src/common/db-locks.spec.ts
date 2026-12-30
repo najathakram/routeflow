@@ -452,6 +452,18 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
       });
     });
 
+    it("(p4) invoice-send: an email with no free slot waits its turn up to 60 s, it is not refused after 5 (W-3664)", async () => {
+      await mod._resetLockPoolForTests?.();
+      mockPoolCtor.mockClear();
+
+      await acquireOnce("invoice-send");
+
+      expect(callArgs(mockPoolCtor, 0)[0]).toMatchObject({
+        max: 8,
+        connectionTimeoutMillis: 60_000,
+      });
+    });
+
     it("(q) an unknown family rejects with TypeError and never takes a connection — the allow-list is closed", async () => {
       // Without this the typo would lazily stand up a THIRD pool: 8 more pinned connections whose
       // holders serialize against nobody, while every caller reads its section as locked.

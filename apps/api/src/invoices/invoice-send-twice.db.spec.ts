@@ -349,6 +349,22 @@ describeDb("W-3664 a repeated send does not mail twice, real Postgres", () => {
     expect(mails()).toBe(1);
   }, 120_000);
 
+  it("(d2) 100 emailed, 120 emailed, back to 100: the page that saw neither mails, only the newest counts", async () => {
+    const s = await seed({ status: "SENT", sentAt: new Date() });
+    const { lastSentAt } = await page(s.tenantId, s.id);
+    const { total } = await row(s.id);
+    const setTotal = (value: typeof total) =>
+      prisma.invoice.update({ where: { id: s.id }, data: { total: value } });
+    await press(s.tenantId, s.id, await page(s.tenantId, s.id));
+    await setTotal(total.plus(20));
+    await press(s.tenantId, s.id, await page(s.tenantId, s.id));
+    await setTotal(total);
+
+    await press(s.tenantId, s.id, { ...(await page(s.tenantId, s.id)), lastSentAt });
+
+    expect(mails()).toBe(3);
+  }, 120_000);
+
   it("(e) after a reminder, Email again from a fresh page mails", async () => {
     const s = await seed({ status: "SENT", sentAt: new Date() });
     await deliveryRow(s, "INVOICE_REMINDER");

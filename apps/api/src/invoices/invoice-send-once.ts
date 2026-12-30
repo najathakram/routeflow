@@ -95,13 +95,14 @@ export async function emailAlreadyOut(
   const since = draft
     ? all.filter((e) => e.tracked && e.createdAt.getTime() > version)
     : unseen(all, version, ask.opts);
-  const same = since.filter((e) => !e.skip && plain(e.to) === plain(ask.to));
-  if (!same.length) return null;
+  // Only the newest one to this address: 100 emailed, 120 emailed, back to 100 is news to them again.
+  const last = since.find((e) => !e.skip && plain(e.to) === plain(ask.to));
+  if (!last) return null;
   const { snapshot } = await readSendSnapshot(prisma, creditNotes, ask.id, orderId, featureConfig);
   const now = await fingerprintOfSnapshot(featureConfig, prisma, snapshot, ask.variant);
   // With no fingerprint on the row, only an invoice nobody touched since is surely the same.
-  const out = same.some((e) => (e.fp ? e.fp === now.fingerprint : e.createdAt.getTime() > version));
-  if (!out) return null;
+  const same = last.fp ? last.fp === now.fingerprint : last.createdAt.getTime() > version;
+  if (!same) return null;
   return { ...now, customerId, issueAt: draft ? updatedAt.toISOString() : null };
 }
 
@@ -149,7 +150,7 @@ export async function issueAfterEmail<T>(
     logger.error(`Invoice ${inv.id}: emailed, not recorded: ${(e as Error)?.message ?? e}`);
     throw pending(
       inv.status === InvoiceStatus.DRAFT
-        ? `Emailed to ${to}, but not issued yet. Press again; it won't be emailed twice.`
+        ? `Emailed to ${to}, but not issued yet. Refresh the page, then issue the invoice.`
         : `Emailed to ${to}, but the invoice's record didn't update. You don't need to send it again.`,
     );
   }

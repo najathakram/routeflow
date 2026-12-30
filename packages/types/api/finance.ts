@@ -6,7 +6,8 @@ import { RECURRING_SALE_RUN_KEY_VALUES } from "./recurring-sale";
 
 /**
  * REG-B106: prefix of the recurring-invoice `lastError` recorded when the invoice WAS created but the run could not be
- * finalized (the link or outcome write failed). The cycle is ALREADY BILLED: never offer a re-run.
+ * finalized (the link or outcome write failed; with INVOICE_SENT_STATUS_PENDING in it: emailed, but still a draft).
+ * The cycle is ALREADY BILLED: never offer a re-run.
  * Declared once here; the api writes it, web and mobile read it (single-source pinned by
  * `apps/api/src/recurring-invoices/run-prefix-single-source.spec.ts`).
  */

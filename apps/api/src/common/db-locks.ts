@@ -347,6 +347,10 @@ const POOL_MAX: Record<string, number | undefined> = {
   // keyed `<tenantId>:<productId>`. It is listed so the family name is reserved in the one namespace.
 };
 const DEFAULT_POOL_MAX = 8;
+/** How long a caller waits for a free slot of its family's pool before it is refused (LockUnavailableError, a 503). */
+const POOL_WAIT_MS = 5_000;
+/** W-3664: a ninth invoice email at once waits its turn (each takes seconds); the pools together already add up to about 100 connections. */
+const INVOICE_SEND_POOL_WAIT_MS = 60_000;
 function lockPool(family: string): Pool {
   let pool = pools.get(family);
   if (!pool) {
@@ -358,7 +362,8 @@ function lockPool(family: string): Pool {
       utcPoolConfig({
         connectionString: process.env.DATABASE_URL,
         max: POOL_MAX[family] ?? DEFAULT_POOL_MAX,
-        connectionTimeoutMillis: 5_000,
+        connectionTimeoutMillis:
+          family === "invoice-send" ? INVOICE_SEND_POOL_WAIT_MS : POOL_WAIT_MS,
         // A lock connection is idle at the SOCKET for the whole critical section — a cron leader's
         // tick does its work on the Prisma pool — so an intermediate idle-reap would end the
         // session and release the advisory lock mid-tick, letting another replica win an election

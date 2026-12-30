@@ -1,5 +1,5 @@
 /**
- * W-3664 part 1: the same invoice is never emailed twice by accident. The real InvoicesService over a small in-memory
+ * W-3664 part 1: a repeated press is recognised instead of emailed again. The real InvoicesService over a small in-memory
  * invoice and its `invoice.emailed` rows; the transport and the PDF are spies. What only SQL can show (whose email counts,
  * deliveries, a move) is in invoice-send-twice.db.spec.ts.
  */
@@ -16,6 +16,7 @@ jest.mock("../common/db-locks", () => ({
 
 import { Test } from "@nestjs/testing";
 import { InvoiceStatus } from "@prisma/client";
+import { RUN_UNFINALIZED_PREFIX } from "@routeflow/types";
 import { RecurringInvoicesService } from "../recurring-invoices/recurring-invoices.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -194,7 +195,7 @@ describe("W-3664 one press, one email", () => {
     const e = await mailedNotIssued(page());
     expect(e.response).toEqual({
       code: "INVOICE_SENT_STATUS_PENDING",
-      message: `Emailed to ${TO}, but not issued yet. Press again; it won't be emailed twice.`,
+      message: `Emailed to ${TO}, but not issued yet. Refresh the page, then issue the invoice.`,
     });
     expect(e.getStatus()).toBe(503);
     expect(inv.status).toBe("DRAFT");
@@ -261,6 +262,29 @@ describe("W-3664 one press, one email", () => {
     await expect(press(shown)).resolves.toEqual(ALREADY);
     await expect(press(page())).rejects.toMatchObject({ status: 429 });
     expect(mails()).toBe(5);
+  });
+
+  it("100 emailed, 120 emailed, back to 100: only the last email to that address counts, so it is emailed", async () => {
+    change({ status: InvoiceStatus.SENT });
+    const { shownLastSentAt } = page();
+    await press(page());
+    change({ total: 120 });
+    await press(page());
+    change({ total: 100 });
+    // the web's repeat after a stale answer: the newest version, still the last email the person saw
+    const now = { expectedUpdatedAt: page().expectedUpdatedAt, shownLastSentAt };
+    await press(now);
+    expect(mails()).toBe(3);
+  });
+
+  it("an email to someone else in between: a repeat to the first address is still answered", async () => {
+    change({ status: InvoiceStatus.SENT });
+    const old = page();
+    await press(old);
+    await press(page(), "ops@acme.test");
+    const now = { ...old, expectedUpdatedAt: page().expectedUpdatedAt };
+    await expect(press(now)).resolves.toEqual(ALREADY);
+    expect(mails()).toBe(2);
   });
 
   it("a door that shows no last email: an old version is answered, the current one emails", async () => {
@@ -449,7 +473,10 @@ describe("W-3664 repeating invoice: the link and the run text", () => {
       .find((d: any) => d.lastRunStatus === "FAILED");
     expect(failed.lastError).not.toMatch(/could not be emailed|not emailed/);
     expect(failed.lastError).toMatch(/emailed/i);
-    expect(failed.lastError).toContain("inv-1");
+    // the shared "already billed" prefix, then the code the screens tell this case by
+    expect(failed.lastError).toBe(
+      `${RUN_UNFINALIZED_PREFIX} (invoice inv-1): INVOICE_SENT_STATUS_PENDING: Emailed to ap@acme.test, but not issued yet.`,
+    );
   });
 });
 

@@ -11,12 +11,15 @@ export const RUN_SEND_FAILED_ERROR = "The invoice was created but could not be e
 /** REG-B106: "already billed, the bookkeeping after it failed"; pinned to `RUN_UNFINALIZED_PREFIX` by the same spec. */
 export const RUN_UNFINALIZED_ERROR = "The invoice was created but the run could not be finalized";
 
-/** The stored words for a run whose send failed. W-3664: when the email did go, they never say it did not. */
+/**
+ * The stored words for a run whose send failed. W-3664: when the email did go they say so, and carry the code the web
+ * tells this run by (the draft still has to be issued).
+ */
 export function runSendFailure(invoiceId: string, err: any): string {
   const { code, message } = err?.response ?? {};
   const words =
     code === API_ERROR_CODES.INVOICE_SENT_STATUS_PENDING
-      ? `${RUN_UNFINALIZED_ERROR} (invoice ${invoiceId}): ${message}`
+      ? `${RUN_UNFINALIZED_ERROR} (invoice ${invoiceId}): ${code}: ${message}`
       : `${RUN_SEND_FAILED_ERROR} (invoice ${invoiceId}): ${code ?? err?.message ?? "unknown error"}`;
   return words.slice(0, 500);
 }

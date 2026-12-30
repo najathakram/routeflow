@@ -822,7 +822,7 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
             email,
             variant,
             expectedUpdatedAt,
-            // W-3664: the last email the person was shown, so a repeat of a send that worked is not emailed twice
+            // W-3664: the last email the person was shown, so the server can tell a repeat from a wanted second email
             shownLastSentAt: shown.sendState ? shown.sendState.lastSentAt : undefined,
             // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
             ...(ccRemove?.length ? { ccRemove } : {}),

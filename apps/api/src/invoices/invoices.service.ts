@@ -96,7 +96,7 @@ import type { OverpayJudgeScope } from "../orders/edit-overpay-judge";
 import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
-import * as once from "./invoice-send-once"; // W-3664: the same email never goes twice by accident
+import * as once from "./invoice-send-once"; // W-3664: one send at a time, and a repeat is recognised
 import {
   assertSendSlot,
   recheckEmailedFingerprint,
