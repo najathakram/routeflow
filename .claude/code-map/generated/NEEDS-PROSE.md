@@ -7,7 +7,7 @@
 - api `apps/api/src/authorizations/` (13 files)
 - api `apps/api/src/catalog-copy/` (5 files)
 - api `apps/api/src/collections/` (15 files)
-- api `apps/api/src/credit-notes/` (22 files)
+- api `apps/api/src/credit-notes/` (25 files)
 - api `apps/api/src/demo-booking/` (7 files)
 - api `apps/api/src/documents/` (10 files)
 - api `apps/api/src/layouts/` (4 files)

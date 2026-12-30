@@ -259,8 +259,8 @@ export const OPAQUE_DATA_ALLOW: Record<string, { count: number; reason: string }
   "products/products.service.ts": {
     count: 2,
     reason:
-      "update() writes `data` after applyFamilyPriceBeforeUpdate rewrote it (a governed recipe's price " +
-      "columns stripped, an adopted product's replaced); the ROUTED table above pins that call.",
+      "update() writes `data` after applyFamilyPriceBeforeUpdate judged it (a governed recipe's price " +
+      "columns stripped); the ROUTED table above pins that call.",
   },
 };
 
@@ -394,7 +394,7 @@ describe("VM-11: a variant's price moves from its family in one function", () =>
   it("propagateFamilyPrice never selects variants, and moveFamilyVariants is family-price.ts's only single-row price write", () => {
     const text = sourceOf("products/family-price.ts");
     const start = text.indexOf("export async function propagateFamilyPrice");
-    const end = text.indexOf("const sameLadder", start);
+    const end = text.indexOf("\n}\n", start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     expect(text.slice(start, end)).not.toContain("parentProductId");

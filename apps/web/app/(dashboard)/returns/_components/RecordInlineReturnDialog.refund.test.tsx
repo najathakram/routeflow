@@ -1024,7 +1024,11 @@ describe("refund flow", () => {
     captureOk();
     fireEvent.click(await screen.findByRole("button", { name: "Give store credit instead" }));
     await waitFor(() => expect(storeCreditInstead).toHaveBeenCalledTimes(1));
+    const spy = jest.spyOn(QueryClient.prototype, "invalidateQueries");
     fireEvent.click(await screen.findByRole("button", { name: "Give store credit instead" }));
+    // W-3745: an open invoice of this order shows the new balance
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["invoices"] }));
+    spy.mockRestore();
     await waitFor(() =>
       expect(onRecorded).toHaveBeenCalledWith(expect.anything(), {
         resolution: "STORE_CREDIT",
