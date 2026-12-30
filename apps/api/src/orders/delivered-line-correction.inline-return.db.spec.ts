@@ -479,7 +479,6 @@ describeDb(
           const items = [{ id: f.lineX, unitPrice }];
           if (credit) expect(await preview(f, items)).toBe(credit);
           const saved = save(f, { items, inlineReturn: twoBack(f) });
-          if (!credit) return void (await expect(saved).rejects.toBeDefined());
           await saved;
           expect(await figures(f)).toEqual(right);
         }, 120_000);
@@ -487,7 +486,6 @@ describeDb(
           const f = await discounted("two");
           await save(f, { items: [{ id: f.lineX, unitPrice }] });
           const back = save(f, { items: [], inlineReturn: twoBack(f) });
-          if (!credit) return void (await expect(back).rejects.toBeDefined());
           await back;
           expect(await figures(f)).toEqual(right);
         }, 120_000);

@@ -52,7 +52,7 @@ export const liveRows = (line: HeldOrderLine): any[] =>
 export function paidQty(r: any): number {
   const pack = Number(r.unitsPerBox ?? r.product?.unitsPerBox ?? 0);
   const free = Number(r.promoFreeUnits ?? 0) * (r.boxes != null && pack > 0 ? pack : 1);
-  return Math.max(0, Number(r.qty) - free);
+  return Math.max(0, Number(r.qty ?? 0) - free);
 }
 
 /**
