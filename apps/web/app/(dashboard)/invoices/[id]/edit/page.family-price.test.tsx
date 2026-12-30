@@ -621,3 +621,21 @@ describe("flavors that are single products (W-3657)", () => {
     expect(values()).toEqual(["12.00", "12.00"]);
   });
 });
+
+describe("a line with a discount", () => {
+  it.each([0, 10])("a sale's line stays and is named, recorded as %s", async (discount) => {
+    const lines = [line("Lime"), line("Mango"), line("Peach", 13, { subtotal: 16, discount })];
+    const user = await open(lines, mirrored);
+    await type(user, 0, "12");
+    expect(said().join()).toContain("Peach has a discount, so it stays at $13.00.");
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+  });
+
+  it("the invoice's own line sends its discount, so it takes the price", async () => {
+    const user = await open([line("Lime"), line("Peach", 13, { subtotal: 16, discount: 10 })]);
+    await type(user, 0, "12");
+    await tap(user, "Make it $12.00 too");
+    expect((await save(user)).items[1]).toMatchObject({ unitPrice: 12, discount: 10 });
+  });
+});
