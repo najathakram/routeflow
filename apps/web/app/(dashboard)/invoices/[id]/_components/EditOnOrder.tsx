@@ -28,9 +28,18 @@ export function useEditOnOrder(invoice: Invoice | undefined, enabled = true) {
     : null;
 }
 
-/** The same way on, under a refusal the order would take. */
-export function EditOnOrderLink({ invoice }: { invoice: Invoice }) {
+/**
+ * The same way on, for a last line off or a total of zero, which the invoice refuses. The order refuses it too while a
+ * payment is on the invoice (ORDER_EDIT_INVOICE_HAS_PAYMENTS) or it is one of a split (ORDER_EDIT_EMPTIES_ONE_INVOICE).
+ */
+export function useTakenOnOrder(invoice: Invoice) {
   const way = useEditOnOrder(invoice);
+  const paid = invoice.payments?.some((p) => p.status !== "VOID");
+  return invoice.invoiceGroupId || paid ? null : way;
+}
+
+export function EditOnOrderLink({ invoice }: { invoice: Invoice }) {
+  const way = useTakenOnOrder(invoice);
   return (
     way && (
       <Link className={DOOR_LINK} href={way.href}>
