@@ -210,14 +210,14 @@ export function matchLine(
     }
     if (best) scored.push(best);
   }
-  // Deterministic ordering: score → own name → active → raw hit count → exact-prefix → name asc.
+  // Deterministic ordering: score → own name → raw hit count → exact-prefix → active → name asc.
   scored.sort(
     (a, b) =>
       b.score - a.score ||
       Number(b.own) - Number(a.own) ||
-      Number(b.p.isActive) - Number(a.p.isActive) ||
       b.hits - a.hits ||
       Number(b.prefix) - Number(a.prefix) ||
+      Number(b.p.isActive) - Number(a.p.isActive) ||
       a.composed.localeCompare(b.composed),
   );
   const candidates: MatchCandidate[] = scored

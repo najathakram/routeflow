@@ -217,6 +217,18 @@ describe("matchLine: a complete name in a renamed family (W-3743)", () => {
     },
   );
 
+  it.each([
+    ["the plain one off", false, true],
+    ["the China one off", true, false],
+    ["both active", true, true],
+  ])("an extra word on the line, %s: still the plain product", (_case, plainOn, chinaOn) => {
+    const pair = [
+      { ...china, isActive: chinaOn },
+      { ...plain, isActive: plainOn },
+    ];
+    expect(match("Acme Bar 20K Mint 5ct", pair).matchedProductId).toBe("plain");
+  });
+
   it("two found only by family and flavor: none is picked, both are offered; an archived one doesn't count", () => {
     const old = own("old", "Acme Bar 15K - Mint");
     const inside = own("inside", "Acme Bar 20K China - Mint");
