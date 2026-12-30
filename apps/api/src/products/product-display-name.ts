@@ -9,13 +9,22 @@ export const PRODUCT_NAME_SEPARATOR = " - ";
 export interface DisplayNameProduct {
   name: string;
   variantName?: string | null;
+  /** W-3743: `name` is already complete. Required, so a typed read that forgets it fails the type check. */
+  nameIsWhole: boolean;
   parentProductId?: string | null;
 }
+
+/** Case and spaces don't make two names different. */
+const squash = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "").toLowerCase();
 
 export function productDisplayName(
   product: DisplayNameProduct,
   parentName?: string | null,
 ): string {
+  // W-3743: a complete name is shown as stored. Only a name that is just the flavor still gets the family's name.
+  if (product.nameIsWhole && squash(product.variantName) !== squash(product.name)) {
+    return product.name;
+  }
   if (!product.parentProductId) return product.name;
   const variantPart = (product.variantName ?? product.name).trim();
   if (!variantPart) return product.name;

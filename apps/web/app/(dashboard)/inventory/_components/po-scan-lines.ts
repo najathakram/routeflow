@@ -32,6 +32,8 @@ export interface POProductRow {
   unitsPerBox?: number | null;
   kind?: string | null;
   parentProductId?: string | null;
+  variantName?: string | null;
+  nameIsWhole?: boolean;
 }
 
 /**
@@ -54,6 +56,8 @@ export interface POSelectProduct {
   id: string;
   name: string;
   sku?: string;
+  variantName?: string | null;
+  nameIsWhole?: boolean;
 }
 
 /**
@@ -70,7 +74,11 @@ export function poSelectOptions(
       id: p.id,
       label:
         displayProductName(
-          { name: p.name, parentProductId: meta.get(p.id)?.parentProductId ?? null },
+          {
+            name: p.name,
+            parentProductId: meta.get(p.id)?.parentProductId ?? null,
+            ...(p.nameIsWhole && { variantName: p.variantName, nameIsWhole: true }),
+          },
           products,
         ) + (p.sku ? ` (${p.sku})` : ""),
     }))

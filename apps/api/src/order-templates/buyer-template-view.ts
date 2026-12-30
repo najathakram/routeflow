@@ -23,6 +23,7 @@ export const BUYER_TEMPLATE_PRODUCT_SELECT = {
   portalVisible: true,
   trackedCategoryId: true,
   variantName: true,
+  nameIsWhole: true,
   parentProductId: true,
   tenantId: true, // W-2424 / B1211: compared with the parent's, never sent
   parent: { select: { ...PORTAL_PARENT_SELECT, name: true } }, // W-2424: the family name, nothing more
@@ -67,6 +68,7 @@ export function toBuyerView<
           tenantId: string | null;
         } | null;
         variantName?: string | null;
+        nameIsWhole?: boolean;
         parentProductId?: string | null;
         tenantId?: string | null;
       };
@@ -92,6 +94,7 @@ export function toBuyerView<
           unit: item.product.unit,
           // W-2424: what the buyer's screen needs to show "<Family> - <Variant>"; the parent's name only.
           variantName: item.product.variantName ?? null,
+          nameIsWhole: item.product.nameIsWhole ?? false,
           parentProductId: item.product.parentProductId ?? null,
           parent: (() => {
             const name = safeParentName(item.product as never);

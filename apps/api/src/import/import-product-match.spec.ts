@@ -6,6 +6,7 @@ const P = (over: Partial<MatchCandidate> & { id: string; name: string }): MatchC
   barcode: null,
   kind: "STANDARD",
   isActive: true,
+  nameIsWhole: false,
   parentProductId: null,
   parent: null,
   unitsPerBox: null,
