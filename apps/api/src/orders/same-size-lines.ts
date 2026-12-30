@@ -1,3 +1,4 @@
+import { InvoiceStatus } from "@prisma/client";
 import { computeLineSubtotal } from "@routeflow/pricing";
 import { bookedOutByProduct } from "../returns/returns-pieces.util";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
@@ -14,7 +15,7 @@ export async function sameSizeLineIds(
   orderId: string,
   held: ReadonlyArray<any>,
 ): Promise<ReadonlySet<string>> {
-  const invoice = { orderId, status: { not: "VOID" } };
+  const invoice = { orderId, status: { not: InvoiceStatus.VOID } };
   const discounted = { where: { invoice, discount: { gt: 0 } }, select: { id: true }, take: 1 };
   if ((await db.invoiceItem.findMany(discounted)).length > 0) return new Set();
   const live = held.filter((l) => l.status !== "CANCELLED");
