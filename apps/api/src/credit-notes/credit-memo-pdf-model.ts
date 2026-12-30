@@ -10,7 +10,7 @@ import { creditNoteRemaining } from "../customers/available-credit";
  * Money is formatted, not worked out again: the amount, applied and paid-out figures are the page's own and a row prints
  * the line's stored amount. "Remaining" is the page's: the note's open remainder (0 on a void memo) with no expiry cut,
  * because the page shows what is left on an expired memo too. It is a document that gives money back, so it carries no
- * payment text.
+ * payment text. The memo's reason is the staff's own note, which no customer sees elsewhere: it stays off the paper.
  */
 type Num = number | string | { toString(): string };
 
@@ -23,7 +23,6 @@ export interface CreditMemoPdfSource {
   amountUsed: Num;
   amountApplied: number;
   paidOut: number;
-  reason: string | null;
   customer: { businessName: string } | null;
   invoice: { invoiceNumber: string } | null;
   lines: Array<{ description: string | null; amount: Num }>;
@@ -46,7 +45,6 @@ export interface CreditMemoPdfModel {
   totals: Array<{ label: string; value: string }>;
   remaining: string;
   uses: string[];
-  reason: string | null;
 }
 
 const money = (v: Num): string => fmtPdfMoney(Number(v));
@@ -84,6 +82,5 @@ export function buildCreditMemoPdfModel(
     uses: memo.uses
       .filter((u) => u.status === "LIVE")
       .map((u) => `Used ${money(u.amount)} on ${u.invoiceNumber ?? "an invoice"}`),
-    reason: memo.reason?.trim() || null,
   };
 }

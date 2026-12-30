@@ -101,12 +101,6 @@ export function CreditMemoPdfTemplate({
             ))}
           </View>
         ) : null}
-        {m.reason ? (
-          <View wrap={false} style={{ marginTop: 12 }}>
-            <Text style={styles.sectionTitle}>Reason</Text>
-            <Text style={{ fontSize: 9, color: GRAY }}>{m.reason}</Text>
-          </View>
-        ) : null}
 
         <StatementFooter tenant={tenant} generatedAt={generatedAt} styles={styles} />
       </Page>

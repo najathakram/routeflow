@@ -17,7 +17,6 @@ const source = (over: Partial<CreditMemoPdfSource> = {}): CreditMemoPdfSource =>
   amountUsed: "70.00",
   amountApplied: 30,
   paidOut: 40,
-  reason: "Damaged case",
   customer: { businessName: "Acme Market" },
   invoice: { invoiceNumber: "INV-7" },
   lines: [{ description: "Cola 12oz", amount: "1200.00" }],
@@ -148,5 +147,11 @@ describe("credit memo paper: the drawn page (W-3658)", () => {
   it("has no payment text", () => {
     const text = drawnText(buildCreditMemoPdfModel(source(), "UTC", NOW)).join("\n");
     expect(text).not.toMatch(PAYMENT_TEXT);
+  });
+
+  it("never prints the memo's reason: it is the staff's own note", () => {
+    const memo = { ...source(), reason: "Damaged case, second time" };
+    const text = drawnText(buildCreditMemoPdfModel(memo, "UTC", NOW)).join("\n");
+    expect(text).not.toMatch(/reason|second time/i);
   });
 });
