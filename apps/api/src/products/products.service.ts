@@ -2092,7 +2092,7 @@ export class ProductsService {
       count: planned.length,
       variants: planned.map(({ variant, move }) => ({
         id: variant.id,
-        name: variant.variantName ?? variant.name,
+        name: productDisplayName({ ...variant, parentProductId: id }),
         from: move.from,
         to: move.to,
       })),

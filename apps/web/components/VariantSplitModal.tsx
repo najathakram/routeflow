@@ -6,7 +6,9 @@ import { X, ArrowRightLeft, Search, CheckCircle2, AlertCircle, Plus } from "luci
 import { Button, useToast, cn } from "@routeflow/ui/web";
 import { normalizeBoxesPieces, roundUnitCost, unitWords } from "@routeflow/pricing";
 import { Cost, useCostDisplay } from "./cost/CostDisplay";
-import { isPrefixOnly, stripParentPrefix } from "@routeflow/types";
+import { isPrefixOnly, nameAfterSave, stripParentPrefix } from "@routeflow/types";
+import { nameInFamily } from "@/lib/product-display";
+import { NameAfterSave } from "./family/NameAfterSave";
 import { useProduct, type CostingMethod } from "@/lib/api/products";
 import {
   useAssignToVariants,
@@ -58,6 +60,7 @@ interface VariantChild {
   name: string;
   sku?: string | null;
   variantName?: string | null;
+  nameIsWhole?: boolean;
   currentStock: number;
   isActive?: boolean;
 }
@@ -340,11 +343,18 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
     applyRow,
   };
 
+  /** A variant made by this split has its complete name from the start. */
+  const resultName = (a: VariantAssignResult["assignments"][number]) => {
+    const child = variants.find((v) => v.id === a.productId);
+    if (child) return nameInFamily(child);
+    return nameAfterSave(null, parent.name, { variantName: a.variantName ?? "" });
+  };
+
   const visibleVariants = React.useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return variants;
     return variants.filter((v) => {
-      const label = (v.variantName ?? v.name ?? "").toLowerCase();
+      const label = nameInFamily(v).toLowerCase();
       return label.includes(q) || (v.sku ?? "").toLowerCase().includes(q);
     });
   }, [variants, search]);
@@ -395,17 +405,11 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
     const errors: Record<string, NewRowError> = {};
     const seen = new Set<string>();
     // The server refuses a taken name with text only (no index, no code), so the row is marked here.
-    // Turned-off children count as taken too; true = an active one holds the name.
-    const takenNames = new Map<string, boolean>();
+    // Only an active child holds a name, and by what is stored: "Mint" is free beside "Acme - China - Mint" (W-3743).
     // The server's key: the bare label (parent prefix stripped), whitespace collapsed, case-folded.
     const nameKey = (x: string) =>
       stripParentPrefix(x.trim(), parent.name).replace(/\s+/g, " ").trim().toLowerCase();
-    for (const v of (parentDetail as { variants?: VariantChild[] } | undefined)?.variants ?? []) {
-      for (const x of [v.variantName, v.name]) {
-        const taken = nameKey(x ?? "");
-        if (taken) takenNames.set(taken, takenNames.get(taken) || v.isActive !== false);
-      }
-    }
+    const takenNames = new Set(variants.map((v) => nameKey(v.name)));
     for (const n of newNames) {
       const key = nameKey(n.name);
       const qty = rowQty(rows[n.id] ?? EMPTY_ROW);
@@ -416,18 +420,13 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
         if (qty > 0) refuse("Enter a name for this quantity.");
         continue;
       }
-      const active = takenNames.get(key);
       if (isPrefixOnly(n.name, parent.name)) {
         refuse(
           "A variant name can't be just the product name. Type what makes it different, such as a flavor or size.",
         );
       } else if (seen.has(key)) refuse("This name is already in the list. Use one row per name.");
-      else if (active === true) {
+      else if (takenNames.has(key)) {
         refuse("This product already has this variant. Enter the quantity on its row above.");
-      } else if (active === false) {
-        refuse(
-          "A turned-off variant already has this name. Turn it back on from the product page, or use another name.",
-        );
       } else if (qty <= 0) refuse("Enter a quantity for this name.", "qty");
       seen.add(key);
     }
@@ -524,7 +523,7 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                   {result.assignments.map((a) => (
                     <tr key={a.productId}>
                       <td className="px-3 py-2 text-navy">
-                        {a.variantName}
+                        {resultName(a)}
                         {a.created && (
                           <span className="ml-1.5 text-[10px] font-medium uppercase tracking-wide text-brand-600">
                             new
@@ -647,7 +646,7 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                     return (
                       <tr key={v.id} className="align-top">
                         <td className="px-3 py-2">
-                          <div className="text-sm text-navy">{v.variantName || v.name}</div>
+                          <div className="text-sm text-navy">{nameInFamily(v)}</div>
                           {v.sku && <div className="text-[11px] text-navy/70">SKU: {v.sku}</div>}
                         </td>
                         <QtyCostCells {...cellProps} rowId={v.id} row={row} />
@@ -698,6 +697,7 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                             </button>
                           )}
                         </div>
+                        <NameAfterSave family={parent.name} flavor={n.name} />
                         {error && (
                           <p id={errorId} className="mt-1 text-xs text-danger">
                             {error.msg}

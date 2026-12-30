@@ -6,6 +6,9 @@ import { X, GitBranch, AlertCircle, ArrowRight } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { keptLabelsNoteForBulk } from "@/lib/kept-labels-copy";
 import { useBulkAssignParent, type BulkAssignParentResult } from "@/lib/api/products";
+import { nameAfterSave } from "@routeflow/types";
+import { PRODUCT_NAME_SEPARATOR, displayProductName } from "@/lib/product-display";
+import { NameAfterSave } from "./family/NameAfterSave";
 import { SearchableProductPicker } from "./SearchableProductPicker";
 import { localToastForSafeTextRefusal } from "@/lib/local-error-toast";
 import { groupAssignErrorCopy } from "@/lib/group-assign-error-copy";
@@ -16,6 +19,7 @@ interface ProductLite {
   sku?: string;
   parentProductId?: string | null;
   variantName?: string | null;
+  nameIsWhole?: boolean;
   isActive?: boolean;
 }
 
@@ -43,7 +47,10 @@ function suggestVariantName(productName: string, parentName: string): string {
   if (!parentName) return productName;
   const lcName = productName.toLowerCase();
   const lcParent = parentName.toLowerCase();
-  if (!lcName.startsWith(lcParent)) return productName;
+  if (!lcName.startsWith(lcParent)) {
+    // A complete name in a family of another name: the flavor is its last part.
+    return productName.split(PRODUCT_NAME_SEPARATOR).pop()?.trim() || productName;
+  }
   const remainder = productName.slice(parentName.length);
   // Strip the leading separator if present
   for (const sep of SEPARATORS) {
@@ -236,6 +243,11 @@ export function GroupAsVariantsModal({
                   selectedProducts.map((p) => {
                     const suggested = suggestVariantName(p.name, parent?.name ?? "");
                     const value = overrides[p.id] ?? suggested;
+                    const flavor = value.trim() || suggested;
+                    const nameChanges =
+                      !!parent &&
+                      nameAfterSave(p, parent.name, { variantName: flavor }) !==
+                        displayProductName(p, allProducts);
                     return (
                       <tr key={p.id} className="align-top">
                         <td className="px-3 py-2">
@@ -260,6 +272,9 @@ export function GroupAsVariantsModal({
                             placeholder="e.g. Strawberry"
                             className="w-full rounded border border-surface-border px-2 py-1 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                           />
+                          {nameChanges && (
+                            <NameAfterSave stored={p} family={parent?.name} flavor={flavor} />
+                          )}
                         </td>
                       </tr>
                     );
@@ -270,11 +285,8 @@ export function GroupAsVariantsModal({
           </div>
 
           <p className="mt-3 text-xs text-navy/70">
-            The product name itself isn&apos;t renamed — only the
-            <span className="mx-1 font-mono text-navy">parentProductId</span>
-            and
-            <span className="mx-1 font-mono text-navy">variantName</span>
-            fields are set. You can revert any of these from the product detail page later.
+            Each product keeps its name, price and stock. The group is only a heading above them.
+            You can take a product out again on its page.
           </p>
         </div>
 

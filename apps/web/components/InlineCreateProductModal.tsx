@@ -10,7 +10,7 @@ import { formatReceiptMoney, unitWords } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { useCreateProduct } from "@/lib/api/products";
 import { apiClient } from "@/lib/api-client";
-import { PRODUCT_NAME_SEPARATOR } from "@/lib/product-display";
+import { NameAfterSave } from "@/components/family/NameAfterSave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { isReadOnlyRefusal } from "@/lib/product-reactivation-refusal";
 import { BarcodeScannerButton } from "./BarcodeScannerButton";
@@ -388,16 +388,7 @@ export function InlineCreateProductModal({
                   {fieldErrors.name}
                 </p>
               )}
-              {/* Display preview — variant rows show their flavor; parent context
-                  comes from the relationship, not from being baked into the name. */}
-              {selectedParent && (
-                <p className="mt-1.5 rounded bg-surface-raised px-2.5 py-1.5 text-xs text-navy/70">
-                  Will appear as:{" "}
-                  <span className="font-medium text-navy">{selectedParent.name}</span>
-                  <span className="text-navy/70">{PRODUCT_NAME_SEPARATOR}</span>
-                  <span className="font-medium text-navy">{form.variantName.trim() || "…"}</span>
-                </p>
-              )}
+              <NameAfterSave family={selectedParent?.name} flavor={form.variantName} />
             </div>
           )}
 

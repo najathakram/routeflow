@@ -11,7 +11,7 @@ import { apiClient } from "@/lib/api-client";
 import { fetchPriceGrid } from "@/lib/api/usePriceGrid";
 import { usePricesV2Enabled } from "@/lib/api/units-v2";
 import { useUnitsEnabled } from "@/lib/api/product-units";
-import { PRODUCT_NAME_SEPARATOR } from "@/lib/product-display";
+import { NameAfterSave } from "@/components/family/NameAfterSave";
 import { isPackUnit } from "@/lib/product-unit-label";
 import { priceQtyHint } from "@/lib/price-qty-hint";
 import { BarcodeScannerButton } from "./BarcodeScannerButton";
@@ -714,17 +714,7 @@ export function ProductCreateModal({
                   onChange={(e) => set("variantName", e.target.value)}
                   className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
-                {form.variantName.trim() &&
-                  allProducts.find((p) => p.id === form.parentProductId) && (
-                    <p className="mt-1 rounded bg-surface-raised px-2.5 py-1.5 text-xs text-navy/70">
-                      Will appear as:{" "}
-                      <span className="font-medium text-navy">
-                        {allProducts.find((p) => p.id === form.parentProductId)!.name}
-                      </span>
-                      <span className="text-navy/70">{PRODUCT_NAME_SEPARATOR}</span>
-                      <span className="font-medium text-navy">{form.variantName.trim()}</span>
-                    </p>
-                  )}
+                <NameAfterSave family={prefillParent?.name} flavor={form.variantName} />
               </div>
             )}
             {/* Name — only for standalone products; variants use auto-composed name */}

@@ -283,6 +283,8 @@ export interface ApiProduct {
   regUomUnit?: string | null;
   parentProductId?: string | null;
   variantName?: string | null;
+  /** W-3743: `name` is complete, so the family's name isn't put before it. */
+  nameIsWhole?: boolean;
   variants?: ApiProduct[];
   parent?: ApiProduct | null;
   /** Buyer merchandising flags (P5-01). */
