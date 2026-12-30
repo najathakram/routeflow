@@ -9,6 +9,8 @@ const SOCKET_URL = API_URL.replace(/\/api\/v1\/?$/, "");
 let socket: Socket | null = null;
 /** Ends the open socket's wait for a server that doesn't answer its refresh. */
 let stopRefresh = () => {};
+/** The token the open socket last signed in with. */
+let sentToken: string | null = null;
 
 /**
  * #2167: how a socket recovers when its access token expires. The server ends an expired socket
@@ -82,7 +84,11 @@ function attachRecovery(s: Socket, readToken: () => string | null, recovery: Soc
   };
 
   const recover = async () => {
-    if (!isCurrent() || !isJwtExpired(readToken())) return;
+    if (!isCurrent()) return;
+    if (!isJwtExpired(readToken())) {
+      if (sentToken && readToken() !== sentToken) s.connect(); // another tab renewed first (W-3695)
+      return;
+    }
     if (!inflight && recoveries >= MAX_RECOVERIES) {
       s.disconnect();
       endSession();
@@ -139,7 +145,7 @@ export function connectSocket(
   socket = io(SOCKET_URL, {
     auth:
       typeof token === "function"
-        ? (cb: (data: { token: string }) => void) => cb({ token: token() ?? "" })
+        ? (cb: (data: { token: string }) => void) => cb({ token: (sentToken = token()) ?? "" })
         : { token },
     transports: ["websocket", "polling"],
     reconnection: true,

@@ -166,8 +166,8 @@ export async function logout(): Promise<void> {
 export async function refreshTokens(): Promise<AuthResponse | null> {
   if (typeof window === "undefined" || !localStorage.getItem(OP_KEYS.refreshToken)) return null;
   try {
-    const { data } = await renewOnce<AuthResponse>(OP_KEYS, (refreshToken, limit) =>
-      apiClient.post("/auth/refresh", { refreshToken }, limit),
+    const { data } = await renewOnce<AuthResponse>(OP_KEYS, (refreshToken) =>
+      apiClient.post("/auth/refresh", { refreshToken }),
     );
     if (data) {
       // Sliding window: keep the middleware-visible presence signal alive only

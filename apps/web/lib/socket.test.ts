@@ -165,6 +165,24 @@ describe("#2167 expiry recovery", () => {
     expect(onSessionExpired).not.toHaveBeenCalled();
   });
 
+  it("W-3695: kicked on the old token after another tab renewed: connects on the new one, once", async () => {
+    let token = jwtWithExp(nowSec() - 5);
+    const recovery = { refresh: jest.fn(async () => true), onSessionExpired: jest.fn() };
+    const socket = connectSocket(() => token, recovery) as unknown as FakeSocket;
+    const { auth } = mockIo.mock.calls.at(-1)![1];
+    const signIn = () => auth(() => undefined); // what socket.io calls on every connect
+    signIn();
+    token = jwtWithExp(nowSec() + 3600);
+    socket.emit("disconnect", "io server disconnect");
+    await flush();
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    expect(recovery.refresh).not.toHaveBeenCalled();
+    signIn();
+    socket.emit("disconnect", "io server disconnect"); // kicked on the new token too: not an expiry
+    await flush();
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+  });
+
   it("a network drop is left to socket.io's own reconnection", async () => {
     const { socket, refresh } = setup(true, jwtWithExp(nowSec() - 5));
     socket.emit("disconnect", "transport close");

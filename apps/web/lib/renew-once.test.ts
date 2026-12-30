@@ -12,8 +12,6 @@ const jwt = (sub: string, n = "") =>
   `h.${btoa(JSON.stringify({ sub, n, username: sub, type: "BUYER", exp }))}.s`;
 const refusal = (status: number) =>
   Object.assign(new Error(`HTTP ${status}`), { response: { status } });
-const timedOut = () =>
-  Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ECONNABORTED", request: {} });
 
 const CLIENTS = [
   {
@@ -45,8 +43,13 @@ const CLIENTS = [
 /** One holder per name, first come first served, as the browser does it. */
 function giveLocks() {
   const last = new Map<string, Promise<unknown>>();
-  const request = jest.fn((name: string, work: () => Promise<unknown>) => {
-    const run = (last.get(name) ?? Promise.resolve()).then(work);
+  type Options = { signal: AbortSignal };
+  const request = jest.fn((name: string, options: Options, work: () => Promise<unknown>) => {
+    // The signal ends the wait only: a lock that was given stays with its holder.
+    const outOfTime = new Promise<never>((_yes, no) =>
+      options.signal.addEventListener("abort", () => no(new Error("TimeoutError"))),
+    );
+    const run = Promise.race([last.get(name) ?? Promise.resolve(), outOfTime]).then(work);
     last.set(
       name,
       run.catch(() => undefined),
@@ -58,6 +61,13 @@ function giveLocks() {
 }
 const setLocks = (value: unknown) =>
   Object.defineProperty(navigator, "locks", { configurable: true, value });
+
+// Of the test's own clock; the browser's is not.
+AbortSignal.timeout = (ms) => {
+  const ends = new AbortController();
+  setTimeout(() => ends.abort(), ms);
+  return ends.signal;
+};
 
 const post = jest.fn();
 
@@ -176,16 +186,92 @@ describe.each(CLIENTS)("W-3695: $name client", (c) => {
     expect(navigations()).toBe(0);
   });
 
-  it("the renewal has a time limit, and running out of it is no answer: the session stays", async () => {
-    post.mockRejectedValueOnce(timedOut());
-    await expect(openTab(c.module).refused(old)).rejects.toThrow("timeout");
-    expect(post).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`/api/v1${c.url}$`)),
-      { refreshToken: "r1" },
-      { timeout: 30_000 },
-    );
-    expect(session()).toEqual([old, "r1"]);
-    expect(navigations()).toBe(0);
+  describe("a slow answer", () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+    const wait = (seconds: number) => jest.advanceTimersByTimeAsync(seconds * 1000);
+
+    it("after 32 s: the caller hears 'no answer' at 30, the late token is kept, and the next call uses it", async () => {
+      const renewal = held();
+      post.mockRejectedValue(refusal(401)); // the token was used: a second try is refused
+      const tab = openTab(c.module);
+      const first = tab.refused(old).catch((e: Error) => e.message);
+      await wait(29);
+      expect(tab.resend).not.toHaveBeenCalled();
+      await wait(1);
+      await expect(first).resolves.toBe("Network Error");
+      expect(session()).toEqual([old, "r1"]);
+      await wait(2);
+      renewal.answer(fresh);
+      await wait(0);
+      expect(session()).toEqual([fresh.accessToken, "r2"]);
+      await expect(tab.refused(old)).resolves.toBe(`Bearer ${fresh.accessToken}`);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(navigations()).toBe(0);
+    });
+
+    it("a call made at 31 s waits for the same renewal", async () => {
+      const renewal = held();
+      post.mockRejectedValue(refusal(401));
+      const tab = openTab(c.module);
+      const first = tab.refused(old).catch(() => "no answer");
+      await wait(31);
+      const next = tab.refused(old);
+      await wait(1);
+      renewal.answer(fresh);
+      await expect(next).resolves.toBe(`Bearer ${fresh.accessToken}`);
+      await expect(first).resolves.toBe("no answer");
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("signed out before the late answer: it brings nothing back", async () => {
+      const renewal = held();
+      void openTab(c.module)
+        .refused(old)
+        .catch(() => undefined);
+      await wait(31);
+      localStorage.clear();
+      renewal.answer(fresh);
+      await wait(0);
+      expect(session()).toEqual([null, null]);
+    });
+
+    it("a tab asleep in the middle of its renewal: after 35 s the others renew by themselves", async () => {
+      held(); // the sleeping tab's
+      void openTab(c.module)
+        .refused(old)
+        .catch(() => undefined);
+      await wait(0);
+      post.mockResolvedValueOnce({ data: fresh });
+      const awake = openTab(c.module);
+      const first = awake.refused(old).catch((e: Error) => e.message);
+      await wait(34);
+      await expect(first).resolves.toBe("Network Error");
+      expect(post).toHaveBeenCalledTimes(1);
+      await wait(1);
+      expect(session()).toEqual([fresh.accessToken, "r2"]);
+      await expect(awake.refused(old)).resolves.toBe(`Bearer ${fresh.accessToken}`);
+      expect(navigations()).toBe(0);
+    });
+
+    it("the wait for a sleeping tab ends, but a third tab has renewed: its token is used, nothing asked", async () => {
+      held();
+      void openTab(c.module)
+        .refused(old)
+        .catch(() => undefined);
+      await wait(0);
+      const awake = openTab(c.module);
+      const first = awake.refused(old).catch(() => "no answer");
+      await wait(33);
+      await expect(first).resolves.toBe("no answer");
+      const next = awake.refused(old);
+      localStorage.setItem(c.access, fresh.accessToken);
+      localStorage.setItem(c.refresh, "r2");
+      await wait(2);
+      await expect(next).resolves.toBe(`Bearer ${fresh.accessToken}`);
+      expect(post).toHaveBeenCalledTimes(1); // the sleeping tab's own
+      expect(session()).toEqual([fresh.accessToken, "r2"]);
+    });
   });
 
   it.each([401, 403])("the server's own %s still signs out, and the next tab too", async (s) => {
@@ -340,16 +426,14 @@ describe("W-3695: the page's own renewal", () => {
     },
   });
 
-  it("staff: two at once ask the server once, with the time limit; the second finds the session stored", async () => {
+  it("staff: two at once ask the server once, and both get its answer", async () => {
     localStorage.setItem("rf:op:refreshToken", "r1");
     post.mockResolvedValueOnce(renewed("u1")).mockRejectedValue(refusal(401));
     const { refreshTokens } = load();
     const [first, second] = await Promise.all([refreshTokens(), refreshTokens()]);
     expect(first?.user.id).toBe("u1");
-    expect(second).toBeNull(); // the caller then reads the stored session (auth-context)
-    expect(post.mock.calls).toEqual([
-      ["/auth/refresh", { refreshToken: "r1" }, { timeout: 30_000 }],
-    ]);
+    expect(second).toEqual(first);
+    expect(post.mock.calls).toEqual([["/auth/refresh", { refreshToken: "r1" }]]);
     expect(localStorage.getItem("rf:op:accessToken")).toBe(jwt("u1", "new"));
   });
 
@@ -361,7 +445,21 @@ describe("W-3695: the page's own renewal", () => {
     const both = await Promise.all([buyerRefreshTokens(), buyerRefreshTokens()]);
     expect(both.map((s) => s?.buyer.id)).toEqual(["b1", "b1"]);
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0]!.slice(1)).toEqual([{ refreshToken: "r1" }, { timeout: 30_000 }]);
+    expect(post.mock.calls[0]!.slice(1)).toEqual([{ refreshToken: "r1" }]);
+  });
+
+  it("buyer: the computer's clock is 20 min ahead and the portal had renewed: still signed in", async () => {
+    localStorage.setItem("rf:buyer:accessToken", jwt("b1", "old"));
+    localStorage.setItem("rf:buyer:refreshToken", "r1");
+    const { buyerRefreshTokens } = load();
+    const renewal = held();
+    const asked = buyerRefreshTokens();
+    await tick();
+    jest.spyOn(Date, "now").mockReturnValue(Date.now() + 20 * 60_000);
+    localStorage.setItem("rf:buyer:accessToken", jwt("b1", "new")); // another tab, first
+    localStorage.setItem("rf:buyer:refreshToken", "r2");
+    renewal.refuse(refusal(401));
+    await expect(asked).resolves.toMatchObject({ buyer: { id: "b1" } });
   });
 
   it("buyer: another buyer signed in meanwhile is not this buyer's renewal", async () => {

@@ -65,7 +65,13 @@ export function getStoredBuyer(): BuyerUser | null {
   const payload = parseJwtPayload(token);
   if (!payload) return null;
   if (typeof payload.exp === "number" && payload.exp * 1000 < Date.now()) return null;
-  if ((payload.type as string) !== "BUYER") return null;
+  return buyerOf(token);
+}
+
+/** Whose token it is, never mind its end: this computer's clock may be wrong (W-3695). */
+function buyerOf(token: string): BuyerUser | null {
+  const payload = parseJwtPayload(token);
+  if (payload?.type !== "BUYER") return null;
   return {
     id: payload.sub as string,
     email: payload.email as string,
@@ -189,8 +195,8 @@ export async function buyerRefreshTokens(): Promise<{ buyer: BuyerUser } | null>
   if (typeof window === "undefined" || !localStorage.getItem(BUYER_KEYS.refreshToken)) return null;
   const before = getBuyerAccessToken();
   try {
-    const { token, data } = await renewOnce<BuyerAuthResponse>(BUYER_KEYS, (refreshToken, limit) =>
-      axios.post(`${BASE_URL}/buyer/auth/refresh`, { refreshToken }, limit),
+    const { token, data } = await renewOnce<BuyerAuthResponse>(BUYER_KEYS, (refreshToken) =>
+      axios.post(`${BASE_URL}/buyer/auth/refresh`, { refreshToken }),
     );
     if (data) {
       // Sliding window — see presence-cookies.ts.
@@ -198,7 +204,7 @@ export async function buyerRefreshTokens(): Promise<{ buyer: BuyerUser } | null>
       return data;
     }
     // The portal's own requests and other tabs renew the session too: the same buyer still signed in is a success, not an expiry.
-    const buyer = sameUser(before, token) ? getStoredBuyer() : null;
+    const buyer = sameUser(before, token) ? buyerOf(token) : null;
     return buyer && { buyer };
   } catch (err) {
     const status = (err as { response?: { status?: number } })?.response?.status;

@@ -76,7 +76,7 @@ superAdminClient.interceptors.response.use(
     try {
       const { token } = await renewOnce<TokenPair>(
         ADMIN_KEYS,
-        (refreshToken, limit) => axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }, limit),
+        (refreshToken) => axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }),
         sent,
       );
       // Someone else signed in here meanwhile: this call is never sent as them.

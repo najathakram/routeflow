@@ -218,7 +218,7 @@ apiClient.interceptors.response.use(
     try {
       const { token, data } = await renewOnce<TokenPair & { user?: { tenantSlug?: string } }>(
         OP_KEYS,
-        (refreshToken, limit) => axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }, limit),
+        (refreshToken) => axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }),
         sent,
       );
       if (data) {

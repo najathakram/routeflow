@@ -75,8 +75,7 @@ buyerApiClient.interceptors.response.use(
     try {
       const { token } = await renewOnce<TokenPair>(
         BUYER_KEYS,
-        (refreshToken, limit) =>
-          axios.post(`${BASE_URL}/buyer/auth/refresh`, { refreshToken }, limit),
+        (refreshToken) => axios.post(`${BASE_URL}/buyer/auth/refresh`, { refreshToken }),
         sent,
       );
       // Someone else signed in here meanwhile: this call is never sent as them.
