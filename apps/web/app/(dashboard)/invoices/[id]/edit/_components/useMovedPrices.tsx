@@ -1,23 +1,35 @@
 import * as React from "react";
+import type { DerivedBaseMarker } from "@routeflow/pricing";
 import type { MovedPrice } from "@routeflow/types";
 import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
 import { unitPickerValueOf } from "@/lib/order-line-unit";
 import { movedWords as words, offerOf, priceDiffers } from "@/lib/moved-prices";
-import { priceMoved, type LineItemState } from "./edit-body";
+import type { LineItemState } from "./edit-body";
+
+type Written = "unitPrice" | "overrideReason" | "startedFrom" | "priceEdited";
+/** What this reads of a line, on Edit and on New invoice. */
+export type MovedLine = DerivedBaseMarker &
+  Pick<LineItemState, "key" | "description" | "unitPrice"> &
+  Partial<
+    Pick<
+      LineItemState,
+      "id" | "unitLabel" | "locked" | "attestedPack" | "offeredPrice" | "priceType"
+    >
+  >;
 
 /**
  * W-3621: after a customer change, this customer's prices by one press, each or all, with Undo. The server says what each
  * line was, so Undo works after a save too.
  */
-export function useMovedPrices(o: {
-  items: LineItemState[];
+export function useMovedPrices<L extends MovedLine>(o: {
+  items: L[];
   /** The invoice's lines, for the unit each is stored in. */
   stored: { id: string; unitLabel?: string | null }[] | undefined;
   /** Undefined for whoever may not change prices here. */
   moved: MovedPrice[] | undefined;
   who: string;
-  updateItem: (key: string, patch: Partial<LineItemState>) => void;
-  totalOf: (items: LineItemState[]) => number;
+  updateItem: (key: string, patch: Partial<Pick<LineItemState, Written>>) => void;
+  totalOf: (items: L[]) => number;
 }) {
   const { items, who, updateItem } = o;
   const pressed = React.useRef({ key: "", at: 0 });
@@ -32,17 +44,21 @@ export function useMovedPrices(o: {
     const now = Number(it.unitPrice);
     const before = m.was ?? it.offeredPrice ?? now;
     const marked = priceDiffers(now, before);
+    const typed = it.offeredPrice != null && priceDiffers(now, it.offeredPrice);
     const own =
       (m.price != null && !priceDiffers(now, m.price)) ||
-      (!priceMoved(it) && ["STANDARD", "SPECIAL"].includes(it.priceType ?? ""));
-    return [{ it, m, now, before, marked, own, to: offerOf(m, now, before) }];
+      (!typed && ["STANDARD", "SPECIAL"].includes(it.priceType ?? ""));
+    return [{ it, m, now, before, marked, typed, own, to: offerOf(m, now, before) }];
   });
   type Row = (typeof rows)[number];
   const offered = rows.filter((r) => r.to !== undefined);
   const updated = rows.filter((r) => r.marked && r.own && !r.m.left);
   const leftOut = rows.filter(
-    (r) => r.m.left && !r.marked && (r.m.price == null || priceDiffers(r.m.price, r.now)),
+    (r) =>
+      !r.marked &&
+      (r.m.unread || (r.m.left && (r.m.price == null || priceDiffers(r.m.price, r.now)))),
   );
+  const noneRead = rows.every((r) => r.m.unread);
 
   const totalWith = (those: Row[], price: (r: Row) => number) => {
     const at = new Map(those.map((r) => [r.it.key, price(r)]));
@@ -84,7 +100,7 @@ export function useMovedPrices(o: {
     if (!n && !k && !leftOut.length && !back) return null;
     const now = o.totalOf(items);
     const after =
-      !k || updated.some((r) => priceMoved(r.it))
+      !k || updated.some((r) => r.typed)
         ? words.updated(
             k || n,
             totalWith(updated, (r) => r.before),
@@ -118,10 +134,14 @@ export function useMovedPrices(o: {
         {!n && !k && back && <FamilyPriceOffer text={words.areBack} />}
         {leftOut.length > 0 && (
           <FamilyPriceOffer
-            text={words.leftOut(
-              leftOut.map((r) => ({ ...r.m, name: r.it.description })),
-              who,
-            )}
+            text={
+              noneRead
+                ? words.unread(who)
+                : words.leftOut(
+                    leftOut.map((r) => ({ ...r.m, name: r.it.description })),
+                    who,
+                  )
+            }
           />
         )}
       </div>

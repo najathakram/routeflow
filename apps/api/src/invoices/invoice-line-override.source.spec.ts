@@ -1,5 +1,6 @@
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
-import { loadOverride } from "./invoice-line-override";
+import { loadOverride, priceInvoiceLine } from "./invoice-line-override";
+import { movedLines } from "./moved-prices";
 
 jest.mock("../auth/permissions/price-edit", () => ({ priceEditAllowedFor: jest.fn() }));
 
@@ -35,6 +36,63 @@ describe("loadOverride source (SA-1034 rule 6)", () => {
     allowedFor.mockResolvedValue(false);
     expect((await load("template-run"))?.priceEditAllowed).toBe(true);
     expect(allowedFor).not.toHaveBeenCalled();
+  });
+
+  describe("W-3621: a price put back to what it was before the customer changed", () => {
+    const row = { id: "l1", productId: "p1", unitLabel: null, unitsPerBox: null };
+    const was = { ...row, unitPrice: 18, priceType: "SPECIAL", originalPrice: 20 };
+    const product = { id: "p1", name: "Cola", unit: "Piece", pricePerUnit: 20 };
+    const save = async (
+      item: { unitPrice: number; overrideReason?: string },
+      before: object = was,
+      right = true,
+    ) => {
+      allowedFor.mockResolvedValue(right);
+      const findFirst = jest
+        .fn()
+        .mockResolvedValue({ meta: { extra: { lines: movedLines([before]) } } });
+      const withMoves = { ...prisma, forTenant: () => ({ ...db, auditLog: { findFirst } }) };
+      const inv = { ...dto, id: "i1", tenantId: "t1" };
+      const ctx = await loadOverride(withMoves, inv, new Map() as never, operator, "request");
+      expect(findFirst.mock.calls[0][0].where).toMatchObject({ tenantId: "t1", entityId: "i1" });
+      const held = { ...row, unitPrice: 20, priceType: "STANDARD" };
+      return priceInvoiceLine({ ctx: ctx!, item, product, unitLabel: null, held }).stamp;
+    };
+
+    it("is that kind of price again, with its list price", async () => {
+      expect(await save({ unitPrice: 18 })).toEqual({
+        priceType: "SPECIAL",
+        originalPrice: 20,
+        overrideReason: null,
+        overriddenBy: null,
+      });
+    });
+
+    it.each([
+      ["another price", { unitPrice: 17 }, was],
+      ["the same price with a reason", { unitPrice: 18, overrideReason: "deal" }, was],
+      [
+        "a price that was a discount then too",
+        { unitPrice: 18 },
+        { ...was, priceType: "DISCOUNTED" },
+      ],
+      [
+        "a move from before the kind was written down",
+        { unitPrice: 18 },
+        { ...row, unitPrice: 18 },
+      ],
+      ["the price of a box of another size", { unitPrice: 18 }, { ...was, unitsPerBox: 24 }],
+      ["the price of another unit", { unitPrice: 18 }, { ...was, unitLabel: "Case" }],
+    ])("%s is a discount, as before", async (_name, item, before) => {
+      expect(await save(item, before)).toMatchObject({
+        priceType: "DISCOUNTED",
+        overriddenBy: "u1",
+      });
+    });
+
+    it("without the price right it is refused, as before", async () => {
+      await expect(save({ unitPrice: 18 }, was, false)).rejects.toMatchObject({ status: 403 });
+    });
   });
 
   it("no actor is no context in either source (internal callers are not judged)", async () => {

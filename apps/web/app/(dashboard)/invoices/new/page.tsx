@@ -155,6 +155,7 @@ import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
+import { useCustomerSwitch } from "./use-customer-switch";
 import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
 import { checkDraftReferences, soldFromToday, useSoldFromToday } from "./invoice-draft-restore";
@@ -901,36 +902,39 @@ export default function NewInvoicePage() {
   const saleBasis = basis === "newSale";
   const shownLineTotal = (it: LineItemState) =>
     computeInvoiceLineTotal(toTotalsLine(saleBasis ? { ...it, discount: 0 } : it));
-  const saleBody = saleBasis ? saleBodyOf(items, false) : null;
   // The invoice basis previews the rounded values its POST sends; `adjustmentWire` owns the sign rule.
   const footerWire = adjustmentWire(adjustment);
-  const { subtotal, tax, total } = saleBody
-    ? saleTotals(
-        // W-858: the one cart-line mapping; no categories, so no levy preview (regulated category tax is out of scope).
-        saleLinesOf(
-          soldLinesOf(items).map((it) => ({
-            unitPrice: Number(it.unitPrice),
-            qty: Number(it.qty),
-            boxes: it.boxes ?? null,
-            pieces: it.pieces ?? null,
-            unitsPerBox: it.unitsPerBox ?? null,
-          })),
-        ),
-        {
+  const totalsOf = (lines: LineItemState[]) => {
+    const saleBody = saleBasis ? saleBodyOf(lines, false) : null;
+    return saleBody
+      ? saleTotals(
+          // W-858: the one cart-line mapping; no categories, so no levy preview (regulated category tax is out of scope).
+          saleLinesOf(
+            soldLinesOf(lines).map((it) => ({
+              unitPrice: Number(it.unitPrice),
+              qty: Number(it.qty),
+              boxes: it.boxes ?? null,
+              pieces: it.pieces ?? null,
+              unitsPerBox: it.unitsPerBox ?? null,
+            })),
+          ),
+          {
+            taxRate,
+            isTaxExempt: customer?.isTaxExempt === true,
+            discount: saleBody.discountAmount,
+            shipping: saleBody.shippingFee,
+            discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new order is stamped 'now'
+          },
+        )
+      : invoiceFooterTotals(lines.map(toTotalsLine), {
+          discount: footerWire.discountAmount ?? 0,
+          shipping: footerWire.shippingFee ?? 0,
           taxRate,
           isTaxExempt: customer?.isTaxExempt === true,
-          discount: saleBody.discountAmount,
-          shipping: saleBody.shippingFee,
-          discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new order is stamped 'now'
-        },
-      )
-    : invoiceFooterTotals(items.map(toTotalsLine), {
-        discount: footerWire.discountAmount ?? 0,
-        shipping: footerWire.shippingFee ?? 0,
-        taxRate,
-        isTaxExempt: customer?.isTaxExempt === true,
-        discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
-      });
+          discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
+        });
+  };
+  const { subtotal, tax, total } = totalsOf(items);
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
   const goods = goodsLines(items, pickedProducts.current, seenProducts.current);
   const totalQty = goodsCount(goods);
@@ -942,6 +946,8 @@ export default function NewInvoicePage() {
   };
   const famPrices = { layerLineFor, layerLevelLine, priceLayer, pricingGate, toScan };
   const fam = useFamilyPrice({ goods, setItems, customer, customerPricesData, ...famPrices });
+  const switched = { customer, items, setItems, seen: seenProducts, totalsOf };
+  const moved = useCustomerSwitch({ ...famPrices, ...priced, ...switched });
   const unsettled = goods.some((g) => isPendingDefaultUnit(toUnitLine(g))); // counts 1 box, not the taps
 
   // ── Item helpers ────────────────────────────────────────────────────────────
@@ -2034,6 +2040,7 @@ export default function NewInvoicePage() {
                     </button>
                   )}
                 </div>
+                {moved.sentence()}
                 {/* Table header */}
                 <div
                   className={cn(
@@ -2379,7 +2386,7 @@ export default function NewInvoicePage() {
                         onBlur={fam.leave}
                         className={isSale ? "max-md:contents" : "max-md:col-span-2"}
                       >
-                        <div className={isSale ? "max-md:col-span-2" : undefined}>
+                        <div {...moved.box(item.key, isSale)}>
                           <span className={MOBILE_FIELD_LABEL}>Rate</span>
                           <MoneyInput
                             min={0}
@@ -2435,6 +2442,7 @@ export default function NewInvoicePage() {
                       </div>
 
                       {fam.under(item.key)}
+                      {!fam.was(item.key) && moved.under(item.key)}
                       {/* Discount (not on a sale line, C-7) */}
                       {!isSale && (
                         <div className="max-md:col-span-2 md:contents">
