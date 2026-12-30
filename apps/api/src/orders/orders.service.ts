@@ -1786,6 +1786,7 @@ export class OrdersService implements OnApplicationBootstrap {
       customerId: order.customerId,
       status: dto.status,
       previousStatus: order.status,
+      ...(opts.deliveredAt && { silent: true }), // W-3761
     });
 
     // B105 (REG-B105): a failed auto-invoice is reported to the operator, but only
@@ -1800,7 +1801,7 @@ export class OrdersService implements OnApplicationBootstrap {
     ) {
       invoiceFailure = await settleOrderInvoice(this, id, this.logger, "shipped");
     }
-    if (dto.status === OrderStatus.DELIVERED && !opts.leaveVoided) {
+    if (dto.status === OrderStatus.DELIVERED && !(await opts.leaveVoided?.())) {
       invoiceFailure = await settleOrderInvoice(
         this,
         id,
@@ -1838,8 +1839,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
       }
     }
-    // DRAFT→PENDING and PENDING→DRAFT (B283 F1) are handled above, inside the
-    // `updated` transaction with the status write.
+    // DRAFT→PENDING and PENDING→DRAFT (B283 F1) are handled above, inside the `updated` transaction.
 
     // The customer notifications (push + messaging event): order-status-notify.ts (SA-861 commit 1, moved verbatim).
     const notifyDeps = {

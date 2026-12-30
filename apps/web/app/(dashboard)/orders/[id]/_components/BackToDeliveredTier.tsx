@@ -69,7 +69,7 @@ export function BackToDeliveredTier({
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-2 text-sm text-navy/70">
-          {back.basis === "none" && <p>The delivery day wasn&apos;t recorded.</p>}
+          <p>The delivery day wasn&apos;t recorded.</p>
           <label htmlFor={dayId}>Delivered on</label>
           <input
             id={dayId}

@@ -78,7 +78,7 @@ it("an older order shows its order date, which can be changed before the press",
   await open(back("orderDate", { day: "2026-12-01" }));
   const field = screen.getByLabelText("Delivered on");
   expect(field).toHaveValue("2026-12-01");
-  expect(screen.queryByText(/wasn't recorded/)).toBeNull();
+  expect(screen.getByText("The delivery day wasn't recorded.")).toBeInTheDocument();
   fireEvent.change(field, { target: { value: "2026-12-02" } });
   fireEvent.click(button()!);
   await waitFor(() => expect(sent()[0][1]).toMatchObject({ deliveredOn: "2026-12-02" }));
@@ -105,6 +105,19 @@ it.each([
 ])("%s: the action is not offered", async (_name, view, status) => {
   await open(view, status);
   expect(button()).toBeNull();
+});
+
+it("a double press sends one request", async () => {
+  let answer = (_: unknown) => {};
+  patch.mockReturnValue(new Promise((r) => (answer = r)));
+  await open(back("recorded"));
+  fireEvent.click(button()!);
+  await waitFor(() => expect(button()).toBeDisabled());
+  fireEvent.click(button()!);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(sent()).toHaveLength(1);
+  answer({ data: { id: "o1", status: "DELIVERED" } });
+  await waitFor(() => expect(button()).toBeNull());
 });
 
 it("a refusal reads the order again", async () => {

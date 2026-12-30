@@ -38,11 +38,30 @@ async function leftInFull(db: ReturnType<PrismaService["forTenant"]>, orderId: s
   return gone.some((l) => !hasDeliveryEvidence(basis, l.id));
 }
 
+/** The goods and prices of an order that was billed and has only void invoices now, else null. */
+export async function voidedGoods(
+  db: {
+    invoice: { findMany(args: any): Promise<Array<{ status: string }>> };
+    order: { findUnique(args: any): Promise<unknown> };
+  },
+  orderId: string,
+): Promise<string | null> {
+  const bills = await db.invoice.findMany({ where: { orderId }, select: { status: true } });
+  if (!bills.length || bills.some((b) => b.status !== InvoiceStatus.VOID)) return null;
+  const lines = {
+    where: { status: { not: "CANCELLED" } },
+    select: { productId: true, qty: true, unitPrice: true, subtotal: true },
+    orderBy: [{ productId: "asc" }, { qty: "asc" }, { unitPrice: "asc" }],
+  };
+  const select = { total: true, shippingFee: true, lineItems: lines };
+  return JSON.stringify(await db.order.findUnique({ where: { id: orderId }, select }));
+}
+
 /** Where a CONFIRMED order goes back to, or null when it was never delivered (a route delivery reopens at its stop). */
 export async function wayBack(
   prisma: PrismaService,
   order: ReopenedOrder,
-): Promise<{ at: Date; view: BackToDeliveredView } | null> {
+): Promise<{ at: Date; view: BackToDeliveredView; voided?: string | null } | null> {
   if (order.status !== OrderStatus.CONFIRMED || order.routeRunStopId) return null;
   const db = prisma.forTenant();
   // A cancel after the delivery ends it: the order starts afresh.
@@ -53,12 +72,20 @@ export async function wayBack(
       action: { in: [AUDIT_ACTIONS.ORDER_DELIVERY_REOPENED, AUDIT_ACTIONS.ORDER_CANCELLED] },
     },
     orderBy: { createdAt: "desc" },
-    select: { action: true, meta: true },
+    select: { action: true, meta: true, createdAt: true },
   });
   if (last?.action === AUDIT_ACTIONS.ORDER_CANCELLED) return null;
-  const record = last?.meta as { deliveredAt: string; toStatus: string } | undefined;
+  const record = last?.meta as
+    { deliveredAt: string; toStatus: string; voidedGoods: string | null } | undefined;
   if (record ? record.toStatus !== OrderStatus.CONFIRMED : !(await leftInFull(db, order.id)))
     return null;
+  // Refused at the door since, then "Deliver again": the goods came back, so the old day is over.
+  const refused = {
+    orderId: order.id,
+    type: "REFUSED",
+    createdAt: { gte: last?.createdAt },
+  } as const;
+  if (last && (await db.deliveryMutation.count({ where: refused }))) return null;
 
   const zone = await tenantTimeZone(prisma, { tenantId: order.tenantId });
   const max = tenantTodayDay(zone);
@@ -67,7 +94,8 @@ export async function wayBack(
   const min = dated < entered ? dated : entered;
   if (record) {
     const at = new Date(record.deliveredAt);
-    return { at, view: { day: collectedDayOf(at, zone), basis: "recorded", min, max } };
+    const view = { day: collectedDayOf(at, zone), basis: "recorded" as const, min, max };
+    return { at, view, voided: record.voidedGoods };
   }
   const day = dated > max ? max : dated; // a till sale may be dated ahead
   const basis = order.orderDate ? "orderDate" : "none";
@@ -103,12 +131,15 @@ export async function backToDelivered(
     const picked = dto.deliveredOn.slice(0, 10);
     deliveredAt = new Date(isoFromCalendarDate(picked < min ? min : picked > max ? max : picked));
   }
-  const bills = await orders.prisma
-    .forTenant()
-    .invoice.findMany({ where: { orderId: id }, select: { status: true } });
-  const leaveVoided = bills.length > 0 && bills.every((b) => b.status === InvoiceStatus.VOID);
+  // A void bill stays the last word only while nothing changed since the reopen; else the goods are billed as ever.
+  const leaveVoided = async () =>
+    !!back.voided && back.voided === (await voidedGoods(orders.prisma.forTenant(), id));
   try {
-    return await orders.changeStatus(id, to, user, { silent: true, deliveredAt, leaveVoided });
+    return await orders.changeStatus(id, to, user, {
+      silent: true,
+      deliveredAt,
+      leaveVoided: () => leaveVoided().catch(() => false), // delivered by then: when in doubt, bill
+    });
   } catch (e) {
     if (!changedMeanwhile(e)) throw e;
     const now = await orders.findOneOrThrow(id);

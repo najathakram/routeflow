@@ -33,8 +33,8 @@ export interface ChangeStatusOpts {
   expectedRevision?: number;
   /** W-3761: "Back to delivered": the goods left on this day already, so the DELIVERED write takes it and asks no credit. */
   deliveredAt?: Date;
-  /** W-3761: the order was billed and every invoice of it is void: "Back to delivered" makes no second one. */
-  leaveVoided?: boolean;
+  /** W-3761: true skips the invoice step; asked after the status write, when no edit can slip in any more. */
+  leaveVoided?: () => Promise<boolean>;
 }
 
 /**
