@@ -14,7 +14,7 @@ jest.mock("../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
-import { Logger } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import { PrismaClient, UserRole } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -140,6 +140,8 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
 
   async function wipe() {
     const where = { where: { tenantId } };
+    await raw.regulatedSalesLedger.deleteMany(where);
+    await raw.regulatedFiling.deleteMany(where);
     await raw.orderRevision.deleteMany(where);
     await raw.auditLog.deleteMany(where);
     await raw.stockMovement.deleteMany({ where: { productId: { in: [productId, otherId] } } });
@@ -711,6 +713,94 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
         expect(await kinds()).toEqual([LIVE, LIVE]);
       });
 
+      const restricted = async () => {
+        const refuse = async () => {
+          throw new ConflictException({ code: "SELLING_RESTRICTED" });
+        };
+        const getPolicy = async () => ({ enabled: true });
+        orders.sellingRestrictions = {
+          getPolicy,
+          assertLinesSellable: refuse,
+          checkLinesSellable: refuse,
+        };
+      };
+      let restrictions: unknown;
+      beforeEach(() => void (restrictions = orders.sellingRestrictions));
+      afterEach(() => void (orders.sellingRestrictions = restrictions));
+
+      it.each<[string, object, () => Promise<unknown>, unknown[]]>([
+        ["live with a discount, 85.00", { discountAmount: 5 }, () => rules(85), LIVE],
+        [
+          "a draft with a discount, 40.00",
+          { status: "DRAFT", discountAmount: 5 },
+          () => rules(40),
+          LIVE,
+        ],
+        ["a draft, 40.00", { status: "DRAFT" }, () => rules(40), DRAFTED],
+        ["a draft, no license", { status: "DRAFT" }, () => licensed(productId), DRAFTED],
+        ["a draft, can't be sold to them", { status: "DRAFT" }, restricted, DRAFTED],
+        [
+          "a draft, Monday's holds a family",
+          { status: "DRAFT" },
+          () => since(otherId, { kind: "FAMILY" }),
+          DRAFTED,
+        ],
+        ["live, Monday's holds a family", {}, () => since(otherId, { kind: "FAMILY" }), LIVE],
+      ])("staff's Merge, Friday's is %s: saved on its own", async (_name, is, change, own) => {
+        await fridayIs(is);
+        await change();
+        await staff(MONDAY, "merge");
+        expect(await kinds()).toEqual([LIVE, own]);
+        expect((await book()).filter(([day]) => day === FRIDAY)).toEqual([FRIDAYS]);
+      });
+
+      it("staff's Merge becomes a draft, the same key twice at once and once more: one draft", async () => {
+        await fridayIs({ status: "DRAFT" });
+        await rules(40);
+        const press = () => staff(MONDAY, "merge", `d-${run}`, { immediateDelivery: true });
+        const both = [press(), press()];
+        await Promise.allSettled(both); // a refused press must not leave the other running into the next test
+        const [a, b] = await Promise.all(both);
+        expect([b.id, (await press()).id]).toEqual([a.id, a.id]);
+        expect(await kinds()).toEqual([LIVE, DRAFTED]);
+      });
+
+      it.each<[string, () => Promise<unknown>]>([
+        ["credit on block for one", () => rules(125, "block")],
+        ["stock for one (staff may oversell)", () => rules(null, undefined, CART)],
+        ["Friday's has a discount, nothing stored", () => fridayIs({ discountAmount: 5 })],
+      ])(
+        "staff's Merge, the license lapsed, %s: the same key twice at once is one order",
+        async (...row) => {
+          const [name, change] = row;
+          await lapsed();
+          await change();
+          const left = await stock();
+          const press = () => staff(MONDAY, "merge", `o-${run}-${name.length}`);
+          const both = [press(), press()];
+          await Promise.allSettled(both);
+          const [a, b] = await Promise.all(both);
+          expect(b.id).toBe(a.id);
+          expect(await kinds()).toEqual([LIVE, LIVE]);
+          expect(await stock()).toBe(left - CART);
+        },
+      );
+
+      it("staff saved a draft, then Merge with the same key: refused, as on master (guard)", async () => {
+        await fridayIs({ status: "CANCELLED" });
+        const key = `g-${run}`;
+        const { id } = await staff(MONDAY, "separate", key, { status: "DRAFT" });
+        await raw.order.update({ where: { id }, data: { skipAutoMerge: false } });
+        const { code } = await refusal(staff(MONDAY, "merge", key));
+        expect(code).toBe("IDEMPOTENCY_KEY_DRAFT_MISMATCH");
+      });
+
+      it("staff's Merge, Friday's is live, over the limit: refused, as on master (guard)", async () => {
+        await rules(85);
+        expect((await refusal(staff(MONDAY, "merge")))?.code).toBe("CREDIT_LIMIT_EXCEEDED");
+        expect(await kinds()).toEqual([LIVE]);
+      });
+
       it("Tuesday, it still waits, the license lapsed: staff's Merge with Monday typed is saved without a day", async () => {
         await lapsed();
         at("2027-01-05T18:00:00.000Z");
@@ -723,6 +813,26 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
         ["the buyer's cart", () => cart(MONDAY)],
         ["staff's Merge", () => staff(MONDAY, "merge")],
       ];
+      it.each(doors)("its sale is booked in a filed month: %s is saved", async (_name, press) => {
+        const { id: orderId } = await mondays();
+        const category = { tenantId, name: `f ${randomUUID()}` };
+        const { id: trackedCategoryId } = await raw.trackedCategory.create({ data: category });
+        const booked = { tenantId, trackedCategoryId, orderId, qty: CART };
+        const soldAt = new Date("2026-11-10");
+        await raw.regulatedSalesLedger.create({
+          data: { ...booked, soldAt, periodBucket: "2026-11" },
+        });
+        const period = { periodStart: new Date("2026-11-01"), periodEnd: new Date("2026-12-01") };
+        const filing = { tenantId, trackedCategoryId, reportTemplate: "GENERIC", ...period };
+        await raw.regulatedFiling.create({
+          data: { ...filing, periodKey: "2026-11", status: "LOCKED", rows: [] },
+        });
+        await press();
+        const monday = (await kinds()).filter(([day]) => day === MONDAY);
+        expect(monday.reduce((n, [, , qty]) => n + Number(qty), 0)).toBe(2 * CART);
+        expect(await book()).toContainEqual(FRIDAYS);
+      });
+
       it.each(doors)(
         "over the limit too (nothing stored): %s is refused (guard)",
         async (...row) => {

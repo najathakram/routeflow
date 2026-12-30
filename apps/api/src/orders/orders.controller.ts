@@ -66,7 +66,7 @@ import {
   mapLockError,
 } from "./merge-contention";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "./merge-discount-guard";
-import { refusalCode } from "./merge-candidates";
+import { OWN_ORDER_INSTEAD, refusalCode, saveOrTwin } from "./merge-candidates";
 import type { CreateOrderOptions } from "./order-create-options";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { calendarStampFromInput, tenantTodayDay } from "../common/calendar-date";
@@ -193,6 +193,7 @@ export class OrdersController {
     // W-762 / SA-918: an order discount on either side never merges — the order is created on its own.
     let separateForDiscount = false;
     let beside = undefined as CreateOrderOptions["besideOrder"];
+    let own: { asDraft: boolean; requestHash?: string } | undefined; // a refused Merge, saved as its own order
     if (isStaff && dto.customerId && !offline) {
       // A merge target must share the incoming order's fulfil path (merge-candidates.ts).
       const mergeAs = {
@@ -440,14 +441,16 @@ export class OrdersController {
           } catch (e) {
             // 55P03 → 409 MERGE_IN_PROGRESS, no lock connection → 503, anything else rethrown.
             // This is PRE-commit: nothing has been written, so a retryable 409 is honest here.
-            // W-3578: that day's order holds an item whose license lapsed. Only the newest order, or the cart itself, may
-            // refuse for it: else the cart is its own order (a day gone by is left out, as above).
-            if (refusalCode(e) !== API_ERROR_CODES.REGULATED_AUTH_REQUIRED) mapLockError(e);
+            // W-3578: that day's order refused. Only the newest order, or the cart itself, may: else the cart is its own
+            // order (a day gone by is left out, as above), a draft if the newest is one: a draft isn't judged.
+            if (!OWN_ORDER_INSTEAD.includes(refusalCode(e))) mapLockError(e);
             const anyDay = { forMerge: true, mergeAs };
             const newest = await this.ordersService.findActiveOrder(dto.customerId, anyDay);
             if (!newest || newest.id === joining) mapLockError(e);
             merged = { kind: "stale" };
-            if (!mergeBlockedByDiscount([newest])) beside = newest;
+            const joins = !mergeBlockedByDiscount([newest]);
+            if (joins) beside = newest;
+            own = { asDraft: joins && newest.status === "DRAFT", requestHash };
             dto.requestedDeliveryDate = typedDay && day;
           }
           if (merged.kind === "discounted") {
@@ -493,9 +496,8 @@ export class OrdersController {
       }
     }
 
-    const created = await this.ordersService.create(
-      idempotencyKey ? ({ ...dto, idempotencyKey } as CreateOrderDto) : dto,
-      user,
+    const body = idempotencyKey ? ({ ...dto, idempotencyKey } as CreateOrderDto) : dto;
+    const options =
       // SA-923: a discount keeps this order apart ONCE; persisting skipAutoMerge would opt it out of every future merge.
       // SA-1124: an offline request never asks and never merges; it is created apart and its open order is flagged.
       offline
@@ -504,8 +506,20 @@ export class OrdersController {
             skipAutoMerge: choice === "separate",
             ...(separateForDiscount && { separateOnce: true }),
             ...(beside && { besideOrder: beside }),
-          },
-    );
+          };
+    const save = (asDraft: boolean) => {
+      const draft = { ...body, status: "DRAFT" as const, immediateDelivery: false };
+      return this.ordersService.create(asDraft ? draft : body, user, options);
+    };
+    const created = own
+      ? await saveOrTwin(this.ordersService, idempotencyKey, dto.customerId!, save, own.asDraft)
+      : await save(false);
+    // The same press sent again finds this key and gets the draft, as after a Merge. Held already: the other press did it.
+    if (own?.asDraft && idempotencyKey) {
+      const key = { key: idempotencyKey, responseHash: own.requestHash! };
+      const db = this.ordersService.prisma.forTenant();
+      await this.ordersService.recordMergeIdempotencyKey(db, created.id, key).catch(() => null);
+    }
     // SA-1063 A-1: the customer's pending orders BEFORE the sweep. The sweep keeps the newest order and deletes the
     // folded ones, so this read is how the office email can name them. It never rejects.
     const pendingBefore =

@@ -2150,22 +2150,26 @@ export function CreateOrderModal({
                 mergeChoice === "merge" ? { fromStatus: mergePrompt?.status } : undefined,
               );
             } else {
+              // W-3578: another order than the one asked about: that one refused, so the goods are their own order.
+              const apart =
+                mergeChoice === "merge" && !!mergePrompt && created?.id !== mergePrompt.id;
+              const joined = mergeChoice === "merge" && !apart;
+              const savedDraft = asDraft || (apart && created?.status === "DRAFT");
               // W-2082: a plain create also opens the new order; the toast keeps its View order action.
-              const opensNew =
-                !asDraft && mergeChoice !== "merge" && !!created?.id && !created.creditsPending;
+              const opensNew = !savedDraft && !joined && !!created?.id && !created.creditsPending;
               showOrderCreatedToast(toastApi, {
-                mergeChoice,
-                asDraft,
+                mergeChoice: apart ? "separate" : mergeChoice,
+                asDraft: savedDraft,
+                dayLeftOut: apart && !!typedDay && !created?.requestedDeliveryDate,
                 created,
                 onViewOrder,
                 // N01: what the merge added, in the lines' own words (the total comes from the response).
-                addedLines:
-                  mergeChoice === "merge"
-                    ? itemsForToast.map((li) => ({
-                        name: li.productName,
-                        qty: addedLineQty(li),
-                      }))
-                    : undefined,
+                addedLines: joined
+                  ? itemsForToast.map((li) => ({
+                      name: li.productName,
+                      qty: addedLineQty(li),
+                    }))
+                  : undefined,
               });
               if (opensNew) onViewOrder?.(created.id);
             }

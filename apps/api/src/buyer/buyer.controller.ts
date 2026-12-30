@@ -6,7 +6,6 @@ import {
   Get,
   Headers,
   HttpCode,
-  HttpException,
   HttpStatus,
   Logger,
   Optional,
@@ -79,7 +78,12 @@ import {
   normalizeBoxUnawareSnapshots,
 } from "../orders/merge-items";
 import { withAdvisoryLock } from "../common/db-locks";
-import { OWN_ORDER_INSTEAD, refusalCode, savedAsDraftBefore } from "../orders/merge-candidates";
+import {
+  OWN_ORDER_INSTEAD,
+  refusalCode,
+  savedAsDraftBefore,
+  saveOrTwin,
+} from "../orders/merge-candidates";
 import type { CreateOrderOptions } from "../orders/order-create-options";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "../orders/merge-discount-guard";
@@ -1018,15 +1022,8 @@ export class BuyerController {
         ...(Object.keys(options).length ? [options] : []),
       );
     };
-    // W-3578: refused, but the same key's other press made its order meanwhile: that order is the answer (a replay).
     const place = (asDraft: boolean) =>
-      save(asDraft).catch(async (e: unknown) => {
-        if (!idempotencyKey || !(e instanceof HttpException) || e.getStatus() >= 500) throw e;
-        const { customerId } = ctx;
-        const twin = await this.ordersService.findReplayCandidateByKey(idempotencyKey, customerId);
-        if (!twin || twin.customerId !== customerId) throw e; // a key can be another customer's
-        return save(twin.status === "DRAFT");
-      });
+      saveOrTwin(this.ordersService, idempotencyKey, ctx.customerId, save, asDraft);
     // Refused, so a draft that staff check when they confirm it; never live by another way.
     const created = joinRefused
       ? await place(true)

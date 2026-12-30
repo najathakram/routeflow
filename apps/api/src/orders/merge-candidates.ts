@@ -21,6 +21,7 @@ import {
 } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
+import type { OrdersService } from "./orders.service";
 import { resolveFulfilPath, type FulfilCaller, type FulfilPathDeps } from "./fulfil-path-resolver";
 import { EDIT_BLOCKING_INVOICE_WHERE } from "../invoices/order-edit-revert-set";
 import { mergeBlockedByDiscount } from "./merge-discount-guard";
@@ -229,9 +230,25 @@ const DRAFT_TAKES: readonly string[] = [
 export const OWN_ORDER_INSTEAD: readonly string[] = [
   ...DRAFT_TAKES,
   LINE_CANCELLED_BY_SELLER,
+  API_ERROR_CODES.FILED_PERIOD_LOCKED,
   API_ERROR_CODES.BUYER_LINE_QTY_OVER_MAX,
   API_ERROR_CODES.FAMILY_NOT_SELLABLE,
 ];
+
+/** W-3578: `save` is refused, but the same key's other press made its order meanwhile: that order is the answer (a replay). */
+export const saveOrTwin = <T>(
+  orders: Pick<OrdersService, "findReplayCandidateByKey">,
+  key: string | undefined,
+  customerId: string,
+  save: (asDraft: boolean) => Promise<T>,
+  asDraft: boolean,
+): Promise<T> =>
+  save(asDraft).catch(async (e: unknown) => {
+    if (!key || !(e instanceof HttpException) || e.getStatus() >= 500) throw e;
+    const twin = await orders.findReplayCandidateByKey(key, customerId);
+    if (!twin || twin.customerId !== customerId) throw e; // a key can be another customer's
+    return save(twin.status === "DRAFT");
+  });
 
 /**
  * W-3578: a buyer's cart was refused, but before days were kept apart it was taken in: by a waiting draft, unjudged, or by
