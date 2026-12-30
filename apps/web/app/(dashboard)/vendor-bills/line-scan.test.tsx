@@ -816,6 +816,18 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(boxes(0).cost).toHaveFocus();
     });
 
+    it("Put it back once its line has moved up: on that line", async () => {
+      await page.open([["Acme Crate", "7"]]);
+      const before = shown()[1].split(" | ").slice(0, 3).join(" | ");
+      await scan(boxes(1).cost, NONE);
+      await reply();
+      removeLine(0);
+      press("Put it back");
+      expect(shown()).toHaveLength(1);
+      expect(shown()[0]).toMatch(`${before} | `);
+      expect(boxes(0).cost.value).toContain(NONE);
+    });
+
     it("Put it back once its line is gone: the other lines stay", async () => {
       await page.open([["Acme Cola", "7"]]);
       await scan(boxes(0).cost, NONE);
