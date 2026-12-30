@@ -177,7 +177,8 @@ export async function loadCustomerPriceHistory(
 
   return Object.fromEntries(
     [...newest.values()].flatMap(({ l: item, day }) =>
-      item.productId
+      // STANDARD: a line put back to its list price (W-3621). It ends an older price and gives none itself.
+      item.productId && item.priceType !== PriceType.STANDARD
         ? [
             [
               item.productId,

@@ -197,6 +197,7 @@ describeDb("W-2616: a sale invoice never goes back to draft, real Postgres", () 
       { syncInvoiceCommissionSafe: jest.fn().mockResolvedValue(undefined) } as never,
       { assertLinesSellable: jest.fn().mockResolvedValue(undefined) } as never,
       { can: async () => false } as never,
+      { assertAuthorizedOrThrow: async () => undefined } as never,
     );
     const move = async (user: JwtPayload) =>
       inTenant(async () =>

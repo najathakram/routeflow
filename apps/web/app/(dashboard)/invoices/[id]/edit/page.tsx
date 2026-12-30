@@ -1024,6 +1024,7 @@ export default function EditInvoicePage() {
           invoice?.items?.find((x) => x.product?.id === it.productId)?.product,
         description: it.description,
         price: Number(it.unitPrice),
+        list: it.unitLabel ? undefined : Number(aids.productOf.get(it.productId!)?.pricePerUnit),
         // a unit chosen here has no stored row yet: size it by that unit, never as a single
         stored: it.unitFactor
           ? { unitLabel: it.unitLabel, unitsPerBox: it.unitFactor }
@@ -1037,6 +1038,9 @@ export default function EditInvoicePage() {
           : orderLines && it.startOnDefaultUnit
             ? STAYS.waiting
             : undefined,
+        amount: invoice?.items
+          ?.filter((x) => x.id === it.id)
+          .map((x) => ({ ...x, kept: orderLines ? 0 : x.discount }))[0],
         credited: !!invoice?.creditedLineIds?.includes(it.id!),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,

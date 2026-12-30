@@ -252,6 +252,7 @@ function book() {
       return (!c.gte || v >= c.gte) && (!c.lte || v <= c.lte);
     });
   const db = {
+    emailDelivery: { findMany: async () => [] },
     invoicePayment: {
       create: async ({ data }: any) => {
         const row = { id: `pay-${payments.length + 1}`, tenantId: "t1", ...data };

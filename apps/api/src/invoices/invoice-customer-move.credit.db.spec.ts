@@ -96,7 +96,8 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
       h.ctx.commission as never,
       { assertLinesSellable: jest.fn().mockResolvedValue(undefined) } as never,
       { can: async () => false } as never,
-      undefined, // featureConfig (5th): absent reads as the switch on
+      { assertAuthorizedOrThrow: async () => undefined } as never,
+      undefined, // featureConfig (6th): absent reads as the switch on
       new PolicyService(prisma as never),
       { hasFlag: async () => true } as never,
     );

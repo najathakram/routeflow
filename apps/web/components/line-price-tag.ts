@@ -1,4 +1,4 @@
-import { isAboveListLine } from "@routeflow/pricing";
+import { showOriginalPrice } from "@routeflow/pricing";
 
 /**
  * How a read-only order line explains its unit price (Special / Upsell / Discounted / Promo /
@@ -12,8 +12,8 @@ export interface LinePriceTag {
   label: "Special" | "Upsell" | "Promo" | "Adjusted" | "Discounted";
   /** Colour of the shown price + pill: green = at/above list for the customer, amber = below list. */
   tone: "emerald" | "amber";
-  /** Show the original (list) price struck through. A line charged ABOVE its list (an upsell, or a tier above
-   *  Retail: pricing's `isAboveListLine`) never strikes the lower base — a strike reads as "this was the price". */
+  /** Show the original (list) price struck through: pricing's `showOriginalPrice`, so never on a line charged AT or
+   *  ABOVE its list (an upsell, or a tier above Retail) — a strike reads as "this was the price". */
   strikeOriginal: boolean;
 }
 
@@ -31,7 +31,7 @@ export function linePriceTag(input: {
     return {
       label: "Special",
       tone: "emerald",
-      strikeOriginal: hasOriginal && !isAboveListLine(input),
+      strikeOriginal: showOriginalPrice(input, false),
     };
   }
   if (priceType === "MANUAL" && hasOriginal && unit > original) {
@@ -43,7 +43,7 @@ export function linePriceTag(input: {
   ) {
     const label =
       priceType === "MANUAL" ? "Adjusted" : priceType === "PROMO" ? "Promo" : "Discounted";
-    return { label, tone: "amber", strikeOriginal: true };
+    return { label, tone: "amber", strikeOriginal: showOriginalPrice(input, false) };
   }
   return null;
 }

@@ -64,6 +64,8 @@ export interface OrderCreatedToastInput {
     /** The merged order's total AS THE SERVER RETURNED IT (a number or a Decimal string); shown, never recomputed. */
     total?: number | string | null;
   } | null;
+  /** W-3578: a delivery day was typed, but it had passed: the order has none. */
+  dayLeftOut?: boolean;
   /** N01, merge only: what the merge added, one entry per submitted line ("3 cases" of "Corn Chips"). */
   addedLines?: AddedLine[];
   /** Navigates to an order. Optional: with no handler the toast has no action (the old behaviour). */
@@ -83,6 +85,7 @@ export function orderCreatedToast({
   mergeChoice,
   asDraft,
   created,
+  dayLeftOut,
   addedLines,
   onViewOrder,
 }: OrderCreatedToastInput): Omit<ToastData, "id"> {
@@ -110,6 +113,9 @@ export function orderCreatedToast({
   }
   return {
     title: asDraft ? "Order saved as draft" : "Order created",
+    ...(dayLeftOut && {
+      description: "The delivery day has passed, so the order was saved without one.",
+    }),
     variant: "success",
     action,
     ...(action ? { duration: ACTION_TOAST_MS } : {}),

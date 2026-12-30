@@ -11,6 +11,7 @@ import { customerIsTaxExempt } from "../orders/order-totals";
 import { recomputeLineCategoryTaxes } from "../orders/recompute-line-category-taxes";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { billedRaiseFrom, type DeliveredBasis } from "./delivered-basis-by-line";
+import type { OrderBacksyncAgg } from "./order-backsync-aggregate";
 
 /**
  * The denomination (qty, boxes, pieces, pack, unit label) an order line is written with by the invoice ->
@@ -151,6 +152,38 @@ export function orderLineUnchanged(
 }
 
 /**
+ * W-3621: a new price brings its label from the invoice; nothing when it didn't move, or its invoice lines differ in it.
+ * A line that had an original price keeps one, at its new price: without it an older, higher remembered price would return.
+ */
+export function movedPriceLabel(
+  line: any,
+  agg: OrderBacksyncAgg,
+  invoices: ReadonlyArray<{ items: any[] }>,
+) {
+  const { priceType, originalPrice, overrideReason, overriddenBy } = agg.sample;
+  const label = { priceType, originalPrice, overrideReason, overriddenBy };
+  const text = (row: any) => JSON.stringify(Object.keys(label).map((k) => String(row[k] ?? "")));
+  const agree = invoices
+    .flatMap((i) => i.items)
+    .every((r) => !agg.itemIds.includes(r.id) || text(r) === text(label));
+  // billed in parts and corrected in two saves: the price came with the first, the line's money still holds both prices
+  const ownMoney = () =>
+    computeLineSubtotal({
+      ...line,
+      unitPrice: Number(line.unitPrice),
+      qty: Number(line.qty),
+      unitsPerBox: Number(line.unitsPerBox ?? 0),
+      freeUnits: Number(line.promoFreeUnits ?? 0),
+    });
+  const moved =
+    !sameValue(line.unitPrice, agg.unitPrice) ||
+    (agg.n > 1 && !sameValue(line.subtotal, ownMoney()));
+  if (!agree || !moved) return {};
+  const kept = line.originalPrice == null ? null : agg.unitPrice;
+  return { ...label, originalPrice: originalPrice ?? kept };
+}
+
+/**
  * W-3234: an order line its one draft bills short takes the price typed there, at its own quantity. Its money is the price's
  * own figure when a rebuild prorates that back to what the draft says, else the draft's money scaled up (a line discount, an
  * odd cent). Two invoice rows on it, or an issued one (SA-760): the order's price stands. True when it was written.
@@ -158,8 +191,8 @@ export function orderLineUnchanged(
 export async function repriceShortLine(
   db: any,
   customerId: string,
-  agg: { line: any; n: number; qty: number; subtotal: number; unitPrice: number; sample: any },
-  invoices: ReadonlyArray<{ id: string; status: unknown }>,
+  agg: OrderBacksyncAgg,
+  invoices: ReadonlyArray<{ id: string; status: unknown; items: any[] }>,
 ): Promise<boolean> {
   const { line, sample, unitPrice } = agg;
   if (agg.n !== 1 || invoices.find((i) => i.id === sample.invoiceId)?.status !== "DRAFT")
@@ -173,8 +206,9 @@ export async function repriceShortLine(
   if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
   const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
   const subtotal = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
-  Object.assign(line, { unitPrice, subtotal }); // the caller sums the lines it was handed
-  await db.orderItem.update({ where: { id: line.id }, data: { unitPrice, subtotal } });
+  const data = { unitPrice, subtotal, ...movedPriceLabel(line, agg, invoices) };
+  Object.assign(line, data); // the caller sums the lines it was handed
+  await db.orderItem.update({ where: { id: line.id }, data });
   const exempt = await customerIsTaxExempt(db, customerId);
   await recomputeLineCategoryTaxes(db, [line], undefined, exempt);
   return true;

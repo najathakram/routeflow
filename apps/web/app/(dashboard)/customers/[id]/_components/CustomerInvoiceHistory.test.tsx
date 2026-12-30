@@ -61,6 +61,20 @@ function captureSaves() {
   Object.assign(URL, { createObjectURL: jest.fn(() => "blob:x"), revokeObjectURL: jest.fn() });
   return { saved, restore: () => spy.mockRestore() };
 }
+let mockSold = false;
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => mockSold, loading: false, picker: null }),
+}));
+const mockSoldAsked = jest.fn();
+jest.mock("@/lib/api/invoices-sold", () => ({
+  useInvoicesSold: (list: { data?: { data: { id: string }[] } }, on: boolean) => {
+    mockSoldAsked(
+      on,
+      list.data?.data.map((inv) => inv.id),
+    );
+    return () => [{ name: "Acme Bolt", headline: "3 pcs" }];
+  },
+}));
 const apiGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: (...a: unknown[]) => apiGet(...a) },
@@ -134,6 +148,7 @@ beforeEach(() => {
   downloadCsv.mockReset();
   toast.mockReset();
   mockLimit = 20;
+  mockSold = false;
   mockSetLimit.mockClear();
   rows = [row("1")];
   total = 1;
@@ -166,6 +181,26 @@ const view = () =>
       tenantDay="2026-11-29"
     />,
   );
+
+describe("W-3656 what was sold", () => {
+  it("the tab asks for the page's invoices and shows it; the CSV does not ask", async () => {
+    mockSold = true;
+    apiGet.mockResolvedValue({ data: { data: rows, meta: { total: 1 } } });
+    view();
+    expect(mockSoldAsked).toHaveBeenLastCalledWith(true, [row("1").id]);
+    expect(screen.getByRole("columnheader", { name: "What was sold" })).toBeInTheDocument();
+    expect(screen.getByRole("listitem")).toHaveTextContent("Acme Bolt · 3 pcs");
+    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    await act(async () => {});
+    expect(apiGet).toHaveBeenCalledTimes(1);
+    expect(apiGet.mock.calls[0][0]).toBe("/invoices");
+  });
+  it("the column is off for the business: no cell, no request", () => {
+    view();
+    expect(mockSoldAsked).toHaveBeenLastCalledWith(false, expect.anything());
+    expect(document.body).not.toHaveTextContent(/What was sold|Acme Bolt/);
+  });
+});
 
 describe("T10 paging", () => {
   it("starts on page 1 of 20 newest first (IF-9b: was 25) and pages through the server", () => {

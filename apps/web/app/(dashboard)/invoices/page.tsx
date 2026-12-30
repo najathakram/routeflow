@@ -59,6 +59,8 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { InvoiceNoteCell } from "@/components/InvoiceNote";
+import { useInvoicesSold } from "@/lib/api/invoices-sold";
+import { InvoiceSoldCell } from "@/components/InvoiceSoldCell";
 import { INVOICE_COLUMNS } from "./invoice-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
@@ -604,6 +606,7 @@ export default function InvoicesPage() {
   const showToCollect = !isCustomer && show("toCollect");
   const showStatusCell = show("status") || showToCollect;
   const showNote = !isCustomer && show("note"); // W-3530: staff only
+  const showSold = !isCustomer && show("sold"); // W-3656: staff only; shares the note's cell
   // With Status hidden nothing else says "late", "Void" or "Draft" in words (Due Date may be hidden
   // too): the word moves next to the Invoice #.
   const lateMark = (inv: Invoice) => {
@@ -621,7 +624,7 @@ export default function InvoicesPage() {
     3 +
     [
       show("date"),
-      showNote,
+      showSold || showNote,
       showStatusCell,
       show("dueDate"),
       show("total"),
@@ -631,6 +634,10 @@ export default function InvoicesPage() {
   const isLoading = invoicesQuery.isLoading || (!pageSize.ready && !data) || columns.loading;
 
   const invoices = data?.data ?? [];
+  // Asked once the columns are known, so only a list that shows the column asks.
+  const soldOf = useInvoicesSold(invoicesQuery, showSold && !columns.loading, listParams.search);
+  const soldCell = (inv: Invoice, card?: boolean) =>
+    showSold && <InvoiceSoldCell sold={soldOf(inv.id)} of={inv.invoiceNumber} card={card} />;
   const meta = data?.meta;
   const totalPages = meta?.totalPages ?? 1;
   useClampPage(setPage, page, meta?.totalPages);
@@ -986,7 +993,12 @@ export default function InvoicesPage() {
                   <MovedFromLabel movedFrom={inv.movedFrom} />
                 </>
               }
-              extra={showNote && <InvoiceNoteCell inv={inv} card />}
+              extra={
+                <>
+                  {soldCell(inv, true)}
+                  {showNote && <InvoiceNoteCell inv={inv} card />}
+                </>
+              }
               badges={
                 <>
                   {!show("status") ? null : isCustomer ? (
@@ -1051,9 +1063,9 @@ export default function InvoicesPage() {
                 <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
                   Customer
                 </th>
-                {showNote && (
+                {(showSold || showNote) && (
                   <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
-                    Note
+                    {showSold ? "What was sold" : "Note"}
                   </th>
                 )}
                 {showStatusCell &&
@@ -1199,9 +1211,15 @@ export default function InvoicesPage() {
                         {inv.customer?.businessName ?? "—"}
                         <MovedFromLabel movedFrom={inv.movedFrom} />
                       </td>
-                      {showNote && (
-                        <td className="min-w-[9rem] max-w-[16rem] px-4 py-3">
-                          <InvoiceNoteCell inv={inv} />
+                      {(showSold || showNote) && (
+                        <td
+                          className={cn(
+                            "max-w-[16rem] px-4 py-3",
+                            showSold ? "min-w-[14rem]" : "min-w-[9rem]",
+                          )}
+                        >
+                          {soldCell(inv)}
+                          {showNote && <InvoiceNoteCell inv={inv} />}
                         </td>
                       )}
                       {showStatusCell && (

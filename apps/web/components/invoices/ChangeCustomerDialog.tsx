@@ -49,6 +49,7 @@ import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { IdWithAck } from "@/lib/api/restriction-warning";
+import { emailedOf } from "@routeflow/types/invoice-send-state";
 import { moveFailureCopy } from "@/lib/invoice-customer-move-failure-copy";
 import { unvoidFailureCopy } from "@/lib/unvoid-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
@@ -59,6 +60,7 @@ import {
   CreditMemoForm,
   useCreditMemoModes,
 } from "@/app/(dashboard)/credit-notes/_components/CreditMemoForm";
+import { useInvoiceLicenseGuard } from "@/app/(dashboard)/invoices/new/_components/InvoiceLicenseGuard";
 import { invoiceTakesCredit } from "@/app/(dashboard)/credit-notes/_components/memo-invoice-status";
 
 /**
@@ -184,7 +186,7 @@ export function ChangeCustomerDialog({
     | "orderId"
     | "customer"
     | "payments"
-    | "sentAt"
+    | "sendState"
     | "voidSaleOffered"
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
@@ -221,6 +223,7 @@ export function ChangeCustomerDialog({
   };
   const rw = useRestrictionWarningRetry(); // the new customer's selling restrictions: warn, acknowledge, resend
   const [picked, setPicked] = React.useState<PickedCustomer | null>(null);
+  const licence = useInvoiceLicenseGuard(picked); // W-3620: the licence question a new order for this customer gets
   const [term, setTerm] = React.useState("");
   const [reason, setReason] = React.useState("");
   const [refusal, setRefusal] = React.useState<Refusal | null>(null);
@@ -312,6 +315,7 @@ export function ChangeCustomerDialog({
       {
         onSuccess: (moved) => {
           if (oneStep) {
+            const mail = invoice.sendState;
             // Stays open on the result, with Move back and Done, no timer (apple-ux #4).
             setPhase({
               kind: "moved",
@@ -322,7 +326,7 @@ export function ChangeCustomerDialog({
               backId: invoice.customer?.id,
               backName: oldName,
               oneStep: true,
-              sentOn: invoice.sentAt ? fmtDate(invoice.sentAt) : undefined,
+              sentOn: emailedOf(mail) && mail?.lastSentAt ? fmtDate(mail.lastSentAt) : undefined,
             });
             onMoved?.();
             return;
@@ -379,7 +383,8 @@ export function ChangeCustomerDialog({
           });
         },
         onError: (e) => {
-          if (rw.handle(e, submit)) return;
+          if (rw.handle(e, submit) || licence.handle(e, submit, invoice.orderId ?? undefined))
+            return;
           // W-1954: re-read the switch on close (see onClose), not now.
           if ((e as any)?.response?.data?.code === API_ERROR_CODES.CHANGE_CUSTOMER_OFF)
             switchedOff.current = true;
@@ -782,6 +787,7 @@ export function ChangeCustomerDialog({
         </div>
       )}
       {rw.dialog}
+      {licence.dialog}
     </Modal>
   );
 }
@@ -807,7 +813,7 @@ export function ChangeCustomerAction({
     | "orderId"
     | "customer"
     | "payments"
-    | "sentAt"
+    | "sendState"
     | "invoiceNumber"
     | "routed"
   >;

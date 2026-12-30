@@ -45,6 +45,7 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
       h.ctx.commission as never,
       { assertLinesSellable: jest.fn().mockResolvedValue(undefined) } as never,
       { can: async () => false } as never,
+      { assertAuthorizedOrThrow: async () => undefined } as never,
     );
     await warmLockPool("order-merge", 2);
   });

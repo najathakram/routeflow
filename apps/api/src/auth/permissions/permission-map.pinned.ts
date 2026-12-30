@@ -472,6 +472,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "InvoicesController.void": "FINANCE",
   "InvoicesController.voidPayment": "FINANCE",
   "InvoiceIssueSaleController.issueSale": "ORDERS|FINANCE",
+  "InvoiceSoldController.sold": "FINANCE",
   "InvoiceVoidSaleController.voidSale": "FINANCE",
   "InvoicesController.writeOff": "FINANCE",
   "ItemReviewController.items": "ADMIN",
