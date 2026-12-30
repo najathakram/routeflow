@@ -493,10 +493,10 @@ const ENTRIES: IndexEntry[] = [
     id: "packing-slips",
     kind: "item",
     label: "Packing slips",
-    desc: "Which orders get a packing slip",
+    desc: "Which orders get a packing slip, and if it prints order notes",
     href: "/settings#packing-slips",
     groupKey: "fulfilment",
-    keywords: ["packing slip", "slip", "pack", "route order", "pickup", "print"],
+    keywords: ["packing slip", "slip", "pack", "route order", "pickup", "print", "notes"],
   },
   {
     id: "statement-grouping",

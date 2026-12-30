@@ -25,6 +25,7 @@
  */
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import type { PrismaService } from "../prisma/prisma.service";
 import { appendOrderRevisionInTx } from "./order-revisions";
 import { type buildStatusUpdateData, writeStatusIfUnchanged } from "./order-status-claim";
@@ -77,15 +78,35 @@ export function shipStateMarker(
 
 /** SA-1101 A-5 (B1272): a live return stands on the order only while it is DELIVERED or REFUSED, so the two edges out of DELIVERED refuse. */
 async function guardDeliveredDemotion(
-  tx: Parameters<typeof lockThenAssertNoLiveReturn>[0],
-  order: { id: string; status: OrderStatus },
+  tx: Parameters<typeof lockThenAssertNoLiveReturn>[0] & {
+    auditLog: { create(args: any): Promise<unknown> };
+  },
+  order: Pick<ShipStateOrder, "id" | "status" | "tenantId" | "deliveredAt">,
   to: OrderStatus,
+  tenantId: string | null,
+  user: JwtPayload | undefined,
 ) {
   if (
     order.status === OrderStatus.DELIVERED &&
     (to === OrderStatus.CONFIRMED || to === OrderStatus.PARTIALLY_DELIVERED)
   ) {
     await lockThenAssertNoLiveReturn(tx, [order.id], DEMOTE_RETURN_MESSAGE);
+    // W-3761: the write below clears the delivery day; "Back to delivered" reads it from here.
+    if (order.deliveredAt)
+      await tx.auditLog.create({
+        data: {
+          tenantId: order.tenantId ?? tenantId,
+          userId: user?.sub ?? null,
+          impersonatedBy: user?.impersonatedBy ?? null,
+          action: AUDIT_ACTIONS.ORDER_DELIVERY_REOPENED,
+          entityType: "Order",
+          entityId: order.id,
+          meta: {
+            deliveredAt: order.deliveredAt.toISOString(),
+            toStatus: to,
+          },
+        },
+      });
   }
 }
 
@@ -94,6 +115,7 @@ type ShipStateOrder = {
   customerId: string;
   tenantId?: string | null;
   status: OrderStatus;
+  deliveredAt?: Date | null;
   fulfillPath: FulfillPath;
   subtotal: unknown;
   tax: unknown;
@@ -134,7 +156,7 @@ export async function updateStatusWithShipMarker(
     if (to === OrderStatus.PARTIALLY_DELIVERED) {
       // B692: a manual PARTIALLY_DELIVERED books its per-line quantities (or refuses) in the SAME tx as the status.
       return prisma.tenantTransaction(async (tx) => {
-        await guardDeliveredDemotion(tx, order, to);
+        await guardDeliveredDemotion(tx, order, to, prisma.getTenantId(), user);
         const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
         await recordPartialDeliveryInTx(tx, order.id, deliveries);
         return row;
@@ -153,7 +175,7 @@ export async function updateStatusWithShipMarker(
       if (order.status === OrderStatus.DELIVERED) {
         // SA-1101 A-5: the delivered demotion alone moves into a transaction, for the lock and the live-return count.
         return prisma.tenantTransaction(async (tx) => {
-          await guardDeliveredDemotion(tx, order, to);
+          await guardDeliveredDemotion(tx, order, to, prisma.getTenantId(), user);
           return writeStatusIfUnchanged(tx, order.id, order.status, data);
         });
       }
@@ -195,7 +217,7 @@ export async function updateStatusWithShipMarker(
     });
   }
   return prisma.tenantTransaction(async (tx) => {
-    await guardDeliveredDemotion(tx, order, to);
+    await guardDeliveredDemotion(tx, order, to, prisma.getTenantId(), user);
     const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
     if (to === OrderStatus.PARTIALLY_DELIVERED)
       await recordPartialDeliveryInTx(tx, order.id, deliveries);

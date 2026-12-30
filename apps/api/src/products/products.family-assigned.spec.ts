@@ -248,8 +248,8 @@ describe("ProductsService: a parent change writes one product.family_assigned ro
 
   it("SA-823: the import door re-reads family pricing inside the transaction: ON since the plan was made refuses the move and writes nothing", async () => {
     seed(null);
-    // the pre-transaction read (plan time) says off; the read after the locks says on
-    featureMode.mockResolvedValueOnce("off").mockResolvedValue("on");
+    // a link reads the mode once, after the locks (W-3743): on by now, whatever the plan saw
+    featureMode.mockResolvedValue("on");
     await expect(
       service.assignToParent("prod-1", "fam", "Mint", { via: "import", actorId: "u1" }),
     ).rejects.toMatchObject({
