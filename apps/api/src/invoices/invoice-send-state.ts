@@ -9,6 +9,7 @@ import type { EmailKind } from "../email/email-kinds";
 import { resolvePendingMirror } from "./pending-mirror";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
 import { invoiceItemCode } from "./invoice-item-code";
+import { CUSTOMER_MOVE_ACTION } from "./invoice-moved-from";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 
@@ -310,45 +311,72 @@ export const DELIVERED_WITHOUT_ROW = {
 export const wasEmailed = (hasEmailRow: boolean, sentAt: Date | null): boolean =>
   hasEmailRow || (sentAt != null && sentAt < TRACKING_SINCE);
 
-/** The same fact for one page of invoices, in one read. A failed read leaves the ids out: the word is then "Issued". */
-export async function emailedByInvoice(
-  db: { $queryRaw: (sql: Prisma.Sql) => Promise<unknown> },
+type RawDb = { $queryRaw: (sql: Prisma.Sql) => Promise<unknown> };
+/** `emailId`: the email that counts, an `invoice.emailed` row (`tracked`) before a delivery row, then the newest. */
+type Emails = { sentAt: Date | null; hasRow: boolean; tracked: boolean | null; emailId: string };
+
+/**
+ * W-3650: only what was sent while the invoice was its present customer's counts, so the first customer's email counts
+ * again once the invoice is moved back. Whose it was at a time = who the next move row after it took it from.
+ * One read for a whole page. A failed read leaves the ids out.
+ */
+async function emailsOf(
+  db: RawDb,
   tenantId: string | null | undefined,
   ids: string[],
-): Promise<Map<string, boolean>> {
+): Promise<Map<string, Emails>> {
   if (!tenantId || !ids.length) return new Map();
   try {
+    const theirs = (at: Prisma.Sql) => Prisma.sql`i."customerId" = COALESCE((
+      SELECT m.meta #>> '{before,customerId}' FROM "AuditLog" m
+      WHERE m."tenantId" = ${tenantId} AND m."entityType" = 'invoice' AND m."entityId" = i.id
+        AND m.action = ${CUSTOMER_MOVE_ACTION} AND m."createdAt" >= ${at}
+      ORDER BY m."createdAt" LIMIT 1), i."customerId")`;
     const rows = (await db.$queryRaw(Prisma.sql`
-      SELECT i.id, i."sentAt", EXISTS (
-        SELECT 1 FROM "AuditLog" a
-        WHERE a."tenantId" = ${tenantId} AND a."entityType" = 'invoice' AND a."entityId" = i.id
-          AND a.action = ${AUDIT_ACTIONS.INVOICE_EMAILED}
-      ) OR EXISTS (
-        SELECT 1 FROM "EmailDelivery" d
-        WHERE d."tenantId" = ${tenantId} AND d."entityType" = ${DELIVERED.entityType} AND d."entityId" = i.id
-          AND d.status::text = ${DELIVERED.status} AND d.kind = ANY(${DELIVERED.kind.in}::text[])
-      ) AS "hasRow"
-      FROM "Invoice" i
-      WHERE i."tenantId" = ${tenantId} AND i.id = ANY(${ids}::text[])`)) as Array<{
-      id: string;
-      sentAt: Date | null;
-      hasRow: boolean;
-    }>;
-    return new Map(rows.map((r) => [r.id, wasEmailed(r.hasRow, r.sentAt)]));
+      SELECT i.id, CASE WHEN ${theirs(Prisma.sql`i."sentAt"`)} THEN i."sentAt" END AS "sentAt",
+        t.id IS NOT NULL AS "hasRow", t.tracked, t.id AS "emailId"
+      FROM "Invoice" i LEFT JOIN LATERAL (
+        SELECT e.id, e.tracked FROM (
+          SELECT a.id, a."createdAt", true AS tracked FROM "AuditLog" a
+          WHERE a."tenantId" = ${tenantId} AND a."entityType" = 'invoice' AND a."entityId" = i.id
+            AND a.action = ${AUDIT_ACTIONS.INVOICE_EMAILED}
+          UNION ALL
+          SELECT d.id, d."createdAt", false FROM "EmailDelivery" d
+          WHERE d."tenantId" = ${tenantId} AND d."entityType" = ${DELIVERED.entityType} AND d."entityId" = i.id
+            AND d.status::text = ${DELIVERED.status} AND d.kind = ANY(${DELIVERED.kind.in}::text[])
+        ) e WHERE ${theirs(Prisma.sql`e."createdAt"`)}
+        ORDER BY e.tracked DESC, e."createdAt" DESC LIMIT 1
+      ) t ON true
+      WHERE i."tenantId" = ${tenantId} AND i.id = ANY(${ids}::text[])`)) as Array<
+      { id: string } & Emails
+    >;
+    return new Map(rows.map((r) => [r.id, r]));
   } catch (err) {
     logger.warn(`emailed read skipped: ${(err as Error)?.message ?? err}`);
     return new Map();
   }
 }
 
+/** The same fact for one page of invoices, in one read. An id left out by a failed read reads "Issued". */
+export async function emailedByInvoice(
+  db: RawDb,
+  tenantId: string | null | undefined,
+  ids: string[],
+): Promise<Map<string, boolean>> {
+  const emails = await emailsOf(db, tenantId, ids);
+  return new Map([...emails].map(([id, e]) => [id, wasEmailed(e.hasRow, e.sentAt)]));
+}
+
 /**
  * The pure decision. `last` = the newest tracked email row (or null); `current` = the invoice's fingerprint now;
- * `legacySentAt` = `Invoice.sentAt` (an invoice emailed before tracking has it but no row).
+ * `legacySentAt` = `Invoice.sentAt` (an invoice emailed before tracking has it but no row); `theirs` = the same, null when
+ * another customer had the invoice then.
  */
 export function decideSendState(
   last: EmailRow | null,
   current: string | null,
   legacySentAt: Date | null,
+  theirs: Date | null = legacySentAt,
 ): InvoiceSendState {
   if (last) {
     const { to, fp } = metaOf(last);
@@ -367,7 +395,7 @@ export function decideSendState(
     // No row: before tracking began this may well have been an email (changes cannot be checked); on/after it every
     // real email has a row, so this send was only MARKED (Mark as Sent, deposit, a counter sale or hand-over with no email).
     return {
-      state: wasEmailed(false, legacySentAt) ? "sentBeforeTracking" : "markedSentNotEmailed",
+      state: wasEmailed(false, theirs) ? "sentBeforeTracking" : "markedSentNotEmailed",
       lastSentAt: legacySentAt.toISOString(),
       lastSentTo: null,
     };
@@ -375,11 +403,18 @@ export function decideSendState(
   return { state: "never", lastSentAt: null, lastSentTo: null };
 }
 
-/** The newest tracked email row of an invoice (tenant-scoped through the caller's client). */
-export function lastEmailRow(db: any, tenantId: string | null | undefined, invoiceId: string) {
+/** The tracked email row that counts for an invoice (tenant-scoped); with no `emails` read, the newest. */
+async function lastEmailRow(
+  db: any,
+  tenantId: string | null | undefined,
+  invoiceId: string,
+  emails?: Emails,
+) {
+  if (emails && !emails.tracked) return null;
   return db.auditLog.findFirst({
     where: {
       ...(tenantId ? { tenantId } : {}),
+      ...(emails ? { id: emails.emailId } : {}),
       entityType: "invoice",
       entityId: invoiceId,
       action: AUDIT_ACTIONS.INVOICE_EMAILED,
@@ -389,11 +424,21 @@ export function lastEmailRow(db: any, tenantId: string | null | undefined, invoi
   }) as Promise<EmailRow | null>;
 }
 
-/** The newest delivery of an invoice that has no tracked row. A failed read is logged and the page opens. */
-async function lastDelivery(prisma: PrismaLike, entityId: string): Promise<EmailRow | null> {
+/** The delivery that counts for an invoice with no tracked row. A failed read is logged and the page opens. */
+async function lastDelivery(
+  prisma: PrismaLike,
+  entityId: string,
+  emails?: Emails,
+): Promise<EmailRow | null> {
+  if (emails && !emails.hasRow) return null;
   try {
     const row = await prisma.forTenant().emailDelivery.findFirst({
-      where: { ...DELIVERED, tenantId: prisma.getTenantId() ?? undefined, entityId },
+      where: {
+        ...DELIVERED,
+        ...(emails ? { id: emails.emailId } : {}),
+        tenantId: prisma.getTenantId() ?? undefined,
+        entityId,
+      },
       orderBy: { createdAt: "desc" },
       select: { createdAt: true, toAddress: true },
     });
@@ -410,9 +455,12 @@ export async function readSendState(
   featureConfig: any,
   inv: { id: string; sentAt: Date | null },
 ): Promise<InvoiceSendState> {
-  const last = await lastEmailRow(prisma.forTenant(), prisma.getTenantId(), inv.id);
+  const [db, tenantId] = [prisma.forTenant(), prisma.getTenantId()];
+  const emails = (await emailsOf(db, tenantId, [inv.id])).get(inv.id);
+  const last = await lastEmailRow(db, tenantId, inv.id, emails);
   const current = last ? await invoiceFingerprintOf(prisma, featureConfig, inv.id) : null;
-  return decideSendState(last ?? (await lastDelivery(prisma, inv.id)), current, inv.sentAt);
+  const email = last ?? (await lastDelivery(prisma, inv.id, emails));
+  return decideSendState(email, current, inv.sentAt, emails ? emails.sentAt : inv.sentAt);
 }
 
 /**
@@ -432,8 +480,9 @@ export async function changedSinceSentNumbers(
   const tenantId = prisma.getTenantId();
   const changed: string[] = [];
   try {
+    const emails = await emailsOf(db, tenantId, ids);
     for (const id of ids) {
-      const last = await lastEmailRow(db, tenantId, id);
+      const last = await lastEmailRow(db, tenantId, id, emails.get(id));
       const sent = last ? metaOf(last).fp : null;
       if (!sent?.startsWith(`${FINGERPRINT_VERSION}:`)) continue;
       const inv = await db.invoice.findUnique({ where: { id }, include: FINGERPRINT_INCLUDE });

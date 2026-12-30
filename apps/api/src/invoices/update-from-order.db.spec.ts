@@ -1034,7 +1034,23 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     const emailed = { tenantId: s.tenantId, entityType: "invoice", entityId: s.invoiceId };
     const row = await prisma.auditLog.create({ data: { ...emailed, action: "invoice.emailed" } });
     expect((await preview(s, c)).previouslySent).toBe(true);
-    await prisma.auditLog.delete({ where: { id: row.id } });
+    // emailed to another customer, then moved to this one: this one has no earlier copy; moved back, it has
+    const { customerId } = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } });
+    const moved = (from: string, to: string) =>
+      prisma.auditLog.create({
+        data: {
+          ...emailed,
+          action: "invoice.customer-changed",
+          meta: { before: { customerId: from }, after: { customerId: to } },
+        },
+      });
+    const away = await moved("acme-old", customerId);
+    expect((await preview(s, c)).previouslySent).toBe(false);
+    await prisma.auditLog.delete({ where: { id: away.id } });
+    const there = await moved(customerId, "acme-new");
+    const back = await moved("acme-new", customerId);
+    expect((await preview(s, c)).previouslySent).toBe(true);
+    await prisma.auditLog.deleteMany({ where: { id: { in: [row.id, there.id, back.id] } } });
     settle.mockClear(); // the preview's rolled-back dry run settles too
     sendInvoice.mockClear();
     const res = await as(s, () =>
