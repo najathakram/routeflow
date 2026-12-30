@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { CostPage } from "@/test-utils/cost-page";
 import { Cost, CostDisplayProvider, CostEye, CostField, useCostDisplay } from "./CostDisplay";
 
@@ -183,6 +183,22 @@ describe("CostField", () => {
       </>
     );
   };
+
+  it("stays open while the person is in it, whatever the value becomes, and hides after", () => {
+    render(
+      <CostPage>
+        <Field />
+      </CostPage>,
+    );
+    const cost = screen.getByLabelText("Cost");
+    act(() => cost.focus());
+    fireEvent.click(screen.getByRole("button", { name: "next line moves up" }));
+    expect(screen.getByLabelText("Cost")).toBe(cost);
+    fireEvent.blur(cost); // another window in front: the field still has the focus
+    expect(screen.getByLabelText("Cost")).toBe(cost);
+    act(() => cost.blur());
+    expect(screen.queryByLabelText("Cost")).toBeNull();
+  });
 
   it("a cost already in the field is hidden, value and all, until the eye", () => {
     const { container } = render(

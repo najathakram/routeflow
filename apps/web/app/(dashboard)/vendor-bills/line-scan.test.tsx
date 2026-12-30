@@ -1,6 +1,7 @@
 import * as React from "react";
 import { act, createEvent } from "@testing-library/react";
 import { screen, within, fireEvent, renderWithProviders } from "@/test-utils/render";
+import { CostDisplayProvider } from "@/components/cost/CostDisplay";
 import NewBillPage from "./page";
 import SavedBillPage from "./[id]/page";
 
@@ -11,6 +12,20 @@ jest.mock("next/navigation", () => ({
   usePathname: () => "/vendor-bills",
   useSearchParams: () => new URLSearchParams("tab=inventory"),
 }));
+let mockCosts: string | undefined; // the Costs menu; undefined: as without the setting
+jest.mock("@/lib/tenant-features", () => {
+  const actual = jest.requireActual("@/lib/tenant-features");
+  return {
+    ...actual,
+    useTenantFeatures: () =>
+      mockCosts
+        ? { data: { modes: { "pricing.costDisplay": mockCosts } } }
+        : actual.useTenantFeatures(),
+  };
+});
+/** The page as in the dashboard: the figures can be hidden. */
+const inDashboard = (page: React.ReactElement) =>
+  mockCosts ? <CostDisplayProvider>{page}</CostDisplayProvider> : page;
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
 /** The real button, for the scanner's keys, and beside it a press that ends as a camera scan does. */
@@ -270,7 +285,7 @@ const pages = {
   "New bill": {
     save: "Create bill",
     async open(more: Array<[string, string]> = []) {
-      renderWithProviders(<NewBillPage />);
+      renderWithProviders(inDashboard(<NewBillPage />));
       fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
       const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
       set(within(dialog).getAllByRole("combobox")[0], "s1");
@@ -280,7 +295,7 @@ const pages = {
         if (n) press("Add Item");
         if (name) await pick(n, name);
         set(boxes(n).qty, qty);
-        if (name === "Acme Cola") set(boxes(n).cost, "9.99");
+        if (name === "Acme Cola" && boxes(n).cost) set(boxes(n).cost, "9.99"); // hidden: 8.25 stays
       }
       act(() => (document.activeElement as HTMLElement)?.blur());
     },
@@ -299,7 +314,7 @@ const pages = {
             9.99,
           ),
         );
-      renderWithProviders(<SavedBillPage />);
+      renderWithProviders(inDashboard(<SavedBillPage />));
       fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
       jest.useFakeTimers();
       for (const [name, qty] of more) {
@@ -1072,7 +1087,7 @@ describe("saved draft, old lines", () => {
 
   it("lines without a product or a case size: a scan beside them changes nothing on them", async () => {
     bill.items = [line("i1", null, 2, 15), line("i2", COLA, 3, 9.99, { packSize: null })];
-    renderWithProviders(<SavedBillPage />);
+    renderWithProviders(inDashboard(<SavedBillPage />));
     fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
     jest.useFakeTimers();
     await scan(boxes(0).cost, B);
@@ -1404,6 +1419,39 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, the scan box
     scanInBox(C);
     await reply();
     expect(shown()).toEqual(["Acme Cola | 2 |  | 9.99"]);
+  });
+});
+
+describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, costs hidden", (name) => {
+  afterEach(() => (mockCosts = undefined));
+  describe.each([
+    ["by the eye", "shown"],
+    ["by the Costs menu", "hidden"],
+  ])("%s", (_, mode) => {
+    it.each([
+      ["12.5", "bag 2 x 12.5"],
+      ["", "bag 2 x 2.5"],
+    ])("cost '%s' typed on an empty line, two scans in it: both count", async (typed, bag) => {
+      mockCosts = mode;
+      await pages[name].open();
+      if (mode === "shown") press("Hide cost");
+      press(/^add item$/i);
+      const cost = numbers().at(-1)!;
+      focus(cost);
+      if (typed) await type(cost, typed, 150);
+      for (const _scan of [1, 2]) {
+        expect(document.activeElement).toBe(cost);
+        await scan(cost, B);
+        await reply();
+      }
+      expect(document.activeElement).toBe(cost);
+      act(() => cost.blur());
+      expect(cost).not.toBeInTheDocument(); // out of the field it hides as before
+      press(pages[name].save);
+      await wait(0);
+      const cola = name === "New bill" && mode === "hidden" ? "8.25" : "9.99";
+      expect(sent()).toEqual([[`cola 3 x ${cola}`, bag]]);
+    });
   });
 });
 
