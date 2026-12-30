@@ -1,9 +1,12 @@
 import * as React from "react";
 import {
+  computeLineSubtotal,
   familyPriceOffer,
   familySizeKey,
+  flavorGroups,
   pluralize,
   productFamily,
+  roundMoney,
   unitWords,
   type FamilyPriceLine,
   type HeldSplitLine,
@@ -24,6 +27,7 @@ export type StayReason = { one: string; many: string; then?: { one: string; many
 export const STAYS = {
   unreadable: { one: "can't be changed here", many: "can't be changed here" },
   credited: { one: "was credited or returned", many: "were credited or returned" },
+  discount: { one: "has a discount", many: "have discounts" },
   waiting: {
     one: "is waiting for its unit",
     many: "are waiting for their units",
@@ -35,6 +39,8 @@ export const STAYS = {
 export type FamilyLine<T> = FamilyPriceLine & {
   name: string;
   familyName?: string;
+  /** Its flavor, when the family was found by its name (W-3657). */
+  flavor?: string;
   /** Its unit and size in words ("boxes of 20"). */
   sizeWord: string;
   /** The invoice already holds this price. */
@@ -64,6 +70,18 @@ export function familySizeWord(
   return pack > 1 ? `${w.pack.lowerOther} of ${pack}` : w.base.lowerOther;
 }
 
+/** W-3657: the stored amount holds a discount beyond `kept`: a new price drops it. An old row may count pieces: read both. */
+function dropsDiscount(row: any): boolean {
+  if (row?.subtotal == null) return false;
+  const [qty, pack] = [Number(row.qty), Number(row.unitsPerBox ?? row.product?.unitsPerBox ?? 0)];
+  const own = { ...row, qty, unitPrice: +row.unitPrice, freeUnits: +(row.promoFreeUnits ?? 0) };
+  const split = { ...own, boxes: Math.floor(qty / pack), pieces: qty % pack, unitsPerBox: pack };
+  const gaps = (pack > 1 ? [own, split] : [own])
+    .map((l) => roundMoney(computeLineSubtotal(l) - Number(row.kept ?? 0) - Number(row.subtotal)))
+    .filter((gap) => gap >= 0);
+  return gaps.length > 0 && Math.min(...gaps) > 0.01;
+}
+
 /** A stored invoice line (Edit invoice, Adjust prices) as a family line. */
 export function storedFamilyLine<T>(l: {
   key: string;
@@ -87,6 +105,8 @@ export function storedFamilyLine<T>(l: {
   locked?: boolean;
   credited?: boolean;
   stays?: StayReason;
+  /** The row its amount is stored on; `kept` = the discount a save here keeps. */
+  amount?: object;
   list?: number | null;
   unsized?: boolean;
   layerOf?: (productId: string | undefined) => unknown;
@@ -101,7 +121,8 @@ export function storedFamilyLine<T>(l: {
     : pack
       ? { unit: l.product?.unit, unitsPerBox: pack }
       : undefined;
-  const stays = l.stays ?? (l.credited ? STAYS.credited : size ? undefined : STAYS.noSize);
+  const held = dropsDiscount(l.amount) ? STAYS.discount : size ? undefined : STAYS.noSize;
+  const stays = l.stays ?? (l.credited ? STAYS.credited : held);
   return {
     key: l.key,
     productId: l.productId,
@@ -142,6 +163,27 @@ function stayWords(stayers: FamilyLine<unknown>[]): string {
     return `, and ${first.name} stays at ${money(first.price)}.`;
   const n = new Set(stayers.map((l) => l.productId)).size;
   return `, and ${n} flavors keep their own prices.`;
+}
+
+/**
+ * W-3657: products no parent links, but whose names differ only in the flavor, are one family here too. Like a line
+ * without a size of its own, one at another list price moves only from the typed line's old price.
+ */
+function useFlavors<T>(lines: FamilyLine<T>[]): FamilyLine<T>[] {
+  const products = JSON.stringify(
+    lines.flatMap(({ productId: id, name, family, familyName }) =>
+      id && family
+        ? { id, name, parentProductId: family === id ? null : family, parent: { name: familyName } }
+        : [],
+    ),
+  );
+  const groups = React.useMemo(() => flavorGroups(JSON.parse(products)), [products]);
+  return lines.map((l) => {
+    const found = l.family && groups.get(l.productId!);
+    if (!found) return l;
+    const { key: family, name: familyName, flavor } = found;
+    return { ...l, family, familyName, flavor, unsized: true };
+  });
 }
 
 /** " Peach and Kiwi were delivered, so they stay at $13.00.", a sentence for each reason. */
@@ -185,7 +227,7 @@ function sizeWords(others: FamilyLine<unknown>[]): string {
 }
 
 export function useFamilyPriceOffer<T>({
-  lines,
+  lines: given,
   hold,
   customerId,
   write,
@@ -204,6 +246,7 @@ export function useFamilyPriceOffer<T>({
   /** Focus the scan field: after a moment, or `now` to receive the key being pressed. */
   toScan?: (now?: boolean) => void;
 }) {
+  const lines = useFlavors(given);
   const afterPress = useAfterPress();
   const tappedAt = React.useRef(0);
   const tooSoon = () => Date.now() - tappedAt.current < TAP_GUARD_MS;
@@ -213,6 +256,8 @@ export function useFamilyPriceOffer<T>({
   const [changed, setChanged] = React.useState(false);
   /** The line of an Undo with nothing left to ask: its sentence stays, for the cursor is on it. */
   const [undone, setUndone] = React.useState<string>();
+  /** The line last put back by its own Undo: its words stay for the cursor too. */
+  const [undoneOne, setUndoneOne] = React.useState<string>();
   // Keys the offer (seq + 1) and its Undo (seq), so a tap and an Undo keep the element with the cursor.
   const [seq, setSeq] = React.useState(0);
 
@@ -220,6 +265,7 @@ export function useFamilyPriceOffer<T>({
     setEditing(false);
     setChanged(false);
     setUndone(undefined);
+    setUndoneOne(undefined);
   };
 
   const sizeOf = (key?: string) => {
@@ -308,7 +354,7 @@ export function useFamilyPriceOffer<T>({
    */
   function offButton(e: React.MouseEvent<HTMLElement>) {
     const line = e.currentTarget.parentElement;
-    line?.querySelector<HTMLElement>("[role=status]")?.focus();
+    line?.querySelector("span")?.focus();
     // once the lines have grown: back into view, clear of the bar (the page's scroll padding)
     setTimeout(() => line?.isConnected && line.scrollIntoView?.({ block: "nearest" }), 60);
     // a phone's keyboard would rise over the page, so no field takes the cursor there
@@ -333,6 +379,7 @@ export function useFamilyPriceOffer<T>({
         : { ...at, before: offer.target, of: sizeOf(at.key) },
     );
     setUndone(undefined);
+    setUndoneOne(undefined);
     setSeq(seq + 1);
     write.move(movers, offer.target);
   }
@@ -346,6 +393,17 @@ export function useFamilyPriceOffer<T>({
     setUndone(doneAt || undefined);
     setSeq(seq - 1);
     setDone(null);
+  }
+
+  /** One line back to its price; the others keep theirs, and a question that isn't open doesn't open. */
+  function undoOne(e: React.MouseEvent<HTMLElement>, was: FamilyLine<T>) {
+    if (tooSoon()) return;
+    tappedAt.current = Date.now();
+    offButton(e);
+    write.restore(new Map([[was.key, was.item]]));
+    setDone((d) => d && { ...d, lines: d.lines.filter((l) => l.key !== was.key) });
+    if (!offer && !editing) setAnchor(null);
+    setUndoneOne(was.key);
   }
 
   /** After a customer change: the typed prices that stayed, said once under each family's last line. */
@@ -368,11 +426,23 @@ export function useFamilyPriceOffer<T>({
         ? offerAt(at, offer)
         : undone === key &&
           !offer && <FamilyPriceOffer key={seq + 1} text="The earlier prices are back." />;
+    const was = back.get(key);
     // The new offer first, the Undo under it.
     return (
       <>
         {offerHere}
         {undoHere}
+        {(was || undoneOne === key) && (
+          <FamilyPriceOffer
+            key="one"
+            quiet
+            text={was ? `Was ${money(was.price)}.` : "The earlier price is back."}
+            action={was && "Undo"}
+            label={was && `Undo ${was.flavor ?? was.name}: back to ${money(was.price)}`}
+            onAction={was && ((e) => undoOne(e, was))}
+            onScanKey={toScan && (() => toScan(true))}
+          />
+        )}
       </>
     );
   }
@@ -415,6 +485,8 @@ export function useFamilyPriceOffer<T>({
         l.size !== me.size &&
         l.price !== offer.target,
     );
+    const movers = lines.filter((l) => offer.movers.includes(l.key));
+    const names = [...new Set(movers.map((l) => l.flavor ?? l.name))];
     const who = added ? `${n} ${nouns(n, offer.byLine)}` : theOther(n, offer.byLine, some);
     return (
       <FamilyPriceOffer
@@ -427,6 +499,7 @@ export function useFamilyPriceOffer<T>({
           notes +
           sizeWords([...offer.otherSizes, ...otherSizes])
         }
+        names={names.sort((a, b) => a.localeCompare(b)).join(" · ")}
         action={n === 1 ? `Make it ${at} too` : `Make the ${added ? "" : "other "}${n} ${at}`}
         onAction={apply}
       />
