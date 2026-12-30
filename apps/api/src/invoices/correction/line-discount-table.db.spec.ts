@@ -10,7 +10,6 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import { describeDb } from "../../common/testing/db-spec";
-import { withLineDiscounts } from "../../orders/line-discounts";
 import { latestEditRevisionNumber } from "../../orders/order-revisions";
 import { A, B, lineDiscountWorlds, type Line } from "./testing/line-discount-worlds";
 
@@ -80,7 +79,7 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
     /** The draft's page: its line as it opens, `change` typed. */
     const save = async (index: number, change = {}) => {
       const bill = (await bills())[index];
-      const [r]: any[] = await withLineDiscounts(p, bill.orderId, bill.items);
+      const [r] = bill.items;
       const item = {
         ...{ id: r.id, productId: r.productId, description: r.description },
         qty: Number(r.qty),
@@ -182,7 +181,7 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
   /** Counted units typed on the draft's page, as the page sends them. */
   type Typed = { unitPrice?: number; units?: number; discount?: number; bill?: number };
   type Step = Typed | { order: number } | { delivered: number };
-  /** Bills of these units, then the steps; every bill's amount after each. A part bill's are live's own (82deae1f7e). */
+  /** Bills of these units, then the steps; every bill's amount after each. */
   const SAVES: Array<
     [string, { unit?: string; less?: number; bills: number[] }, Step[], string[]]
   > = [
@@ -226,19 +225,19 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
       "bill of 6: 0.50 and back",
       { bills: [6] },
       [{ unitPrice: 0.5 }, { unitPrice: 20 }],
-      ["3.00", "120.00"],
+      ["0.00", "114.00"],
     ],
     [
       "bill of 6: 0.50, 3.00 typed, 20.00",
       { bills: [6] },
       [{ unitPrice: 0.5 }, { discount: 3 }, { unitPrice: 20 }],
-      ["3.00", "0.00", "117.00"],
+      ["0.00", "0.00", "117.00"],
     ],
     [
       "bill of 5: 0.50, 2.50 typed, 20.00",
       { bills: [5] },
       [{ unitPrice: 0.5 }, { discount: 2.5 }, { unitPrice: 20 }],
-      ["2.50", "0.00", "97.50"],
+      ["0.00", "0.00", "97.50"],
     ],
     [
       "bills of 6 and 4, the second at 0.00, 1.00 typed on the first, 19.00",
@@ -253,7 +252,7 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
         { units: 2, unitPrice: 0.5 },
         { units: 6, unitPrice: 20 },
       ],
-      ["1.00", "120.00"],
+      ["0.00", "114.00"],
     ],
     [
       "a discount typed as 0.00 on a whole bill stays gone at 19.50",
@@ -316,8 +315,8 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
     await t.fresh(10);
     await t.w.part(6);
     await t.w.adjust(18);
-    expect((await t.rows()).map((r) => cents(+r.subtotal))).toEqual(["108.00"]);
-    expect(cents(+(await t.w.order()).lineItems[0].subtotal)).toBe("180.00");
+    expect((await t.rows()).map((r) => cents(+r.subtotal))).toEqual(["102.00"]);
+    expect(cents(+(await t.w.order()).lineItems[0].subtotal)).toBe("170.00");
   });
 
   /** One delivered order of ten at 20.00, and the draft's own page. */
@@ -338,7 +337,10 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
       10,
     );
     const where = { tenantId: w.tenantId };
-    await w.p.invoiceItem.updateMany({ where, data: { discount: 10, subtotal: 190 } });
+    await w.p.invoiceItem.updateMany({
+      where,
+      data: { discount: 10, lineDiscount: null, subtotal: 190 },
+    });
     await w.p.invoice.updateMany({ where, data: { subtotal: 190, total: 190 } });
     await w.p.orderItem.updateMany({ where, data: { lineDiscount: null } });
     expect((await w.body()).items[0].discount).toBe(10);
@@ -373,7 +375,7 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
         const bill = (await w.p.invoice.findMany({ where, orderBy, include: { items: true } }))[
           index
         ];
-        const items = (await withLineDiscounts(w.p, id, bill.items as any[])).map((r) => ({
+        const items = bill.items.map((r: any) => ({
           ...{ id: r.id, productId: r.productId, description: r.description, taxRate: 0 },
           ...{ qty: Number(r.qty), unitPrice: Number(r.unitPrice), notes: r.notes },
           ...{ discount: Number(r.lineDiscount ?? r.discount), ...change },

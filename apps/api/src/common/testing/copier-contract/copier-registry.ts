@@ -96,7 +96,8 @@ const W3345_STOCK_RESET = " backPieces saidBackPieces keptPieces";
 
 /**
  * W-3647: `lineDiscount`, a line's discount in full. A new sale starts without one (its first save after a discount fills
- * it); a merge carries it, or adds the two lines' together.
+ * it); a merge carries it, or adds the two lines' together. On an invoice line it is that bill's part; an invoice without an
+ * order has none.
  */
 const W3647_NEW_SALE = " lineDiscount";
 
@@ -169,7 +170,7 @@ export const COPIERS: Copier[] = [
     // W-1485: productCategoryLabel is the heading the line was created under, read from the order line's product at THIS build
     // (productCategoryLabelOf); the restatement rebuilds carry the stored label by orderItemId (invoice-line-grouping.ts).
     rederived:
-      "description msrp taxRate discount compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal; discount: the gap the order line's amount holds (W-3647)
+      "description msrp taxRate discount lineDiscount compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal; discount, lineDiscount: this bill's part of the order line's (W-3647)
     components: "carried",
     reset: INVOICE_UNIT_RESET,
     // #2169 (SA-395): built from a request line, never a copy of a system-stamped source line.
@@ -190,7 +191,7 @@ export const COPIERS: Copier[] = [
       "overrideReason overriddenBy " + // H3b: travel with the override price they explain
       "productCategoryLabel", // W-1485: a copy keeps the heading its source line was created under (the copy's lineGrouping is re-seeded)
     // unit lines are refused (409); order-linked invoices are refused (RF-011), and composed lines exist only on those
-    na: "unitLabel orderItemId compositionMode recipeId recipeVersion",
+    na: "unitLabel orderItemId compositionMode recipeId recipeVersion" + W3647_NEW_SALE,
     // row 510: a duplicate is a new sale, re-judged; the source line's override is never copied.
     // SA-827: the display-unit snapshot is re-frozen at the copy's own first issue.
     reset: R510_STAMP + " " + INVOICE_UNIT_RESET,
@@ -230,7 +231,7 @@ export const COPIERS: Copier[] = [
       "taxRate msrp trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax position productCategoryLabel", // position: stampInvoicePositions after the literal; productCategoryLabel: W-1485, the live product/category at convert time
     // row 510: the estimate line has no stamp; a convert is re-judged (a fresh override is a new stamp, not a copy).
     // SA-827: the display-unit snapshot is frozen at the new invoice's own first issue.
-    reset: "discount " + R510_STAMP + " " + INVOICE_UNIT_RESET,
+    reset: "discount " + R510_STAMP + " " + INVOICE_UNIT_RESET + W3647_NEW_SALE,
     // The estimate line has no such column / no order link; unit-aware lines are refused (409 UNIT_AWARE_LINE).
     // #2169 (SA-395): an estimate line, never a copy of a system-stamped source line.
     // H3b: EstimateItem has no overrideReason / overriddenBy columns.
@@ -256,7 +257,7 @@ export const COPIERS: Copier[] = [
     na: "originalPrice priceType promoFreeUnits notes orderItemId systemKind compositionMode recipeId recipeVersion overrideReason overriddenBy", // RecurringInvoiceItem has none of these columns
     // row 510 (#2093): a breached line is skipped, never stamped; an override is never carried forward.
     // SA-827: the display-unit snapshot is frozen at the generated invoice's own first issue.
-    reset: R510_STAMP + " " + INVOICE_UNIT_RESET,
+    reset: R510_STAMP + " " + INVOICE_UNIT_RESET + W3647_NEW_SALE,
     components: "na",
     gaps: {
       ...P0A_LABELS_LINECODE,
@@ -434,7 +435,7 @@ export const COPIERS: Copier[] = [
     target: "InvoiceItem",
     anchor: { via: "push", name: "itemsData" },
     carried: "description productId qty unitPrice subtotal discount",
-    reset: "taxRate " + INVOICE_UNIT_RESET, // taxRate forced 0
+    reset: "taxRate " + INVOICE_UNIT_RESET + W3647_NEW_SALE, // taxRate forced 0
     rederived: R510_STAMP + " position", // position: stampInvoicePositions in the file's row order; row 510: the import marker (see R510_STAMP), written after the loop, not in this literal
     // #2169 (SA-395): an imported CSV line, never a copy of a system-stamped source line.
     na: "productCategoryLabel originalPrice msrp priceType boxes pieces unitsPerBox promoFreeUnits notes orderItemId trackedCategoryId trackedSubcategoryId categoryTaxAmount unitLabel categoryTaxType categoryTaxRate categoryPriceIncludesTax systemKind compositionMode recipeId recipeVersion overrideReason overriddenBy",
@@ -459,13 +460,12 @@ export const COPIERS: Copier[] = [
     target: "OrderItem",
     anchor: { via: "delegate", model: "orderItem" },
     carried:
-      "productId qty unitPrice subtotal boxes pieces unitsPerBox unitLabel categoryTaxAmount promoFreeUnits " +
+      "productId qty unitPrice subtotal lineDiscount boxes pieces unitsPerBox unitLabel categoryTaxAmount promoFreeUnits " +
       "trackedCategoryId trackedSubcategoryId categoryTaxType categoryTaxRate categoryPriceIncludesTax " + // row 373
       "position " + // W-1187: a line the invoice edit adds goes last (linePositionAllocator)
       R510_STAMP, // row 510: a line rebuilt from an invoice line keeps its staff-override stamp
     // SA-716: a line rebuilt from invoice lines has no sale-time stock history — backorderedPieces stays 0.
-    // W-3647: lineDiscount stays empty: the sync never writes it, and an empty one is read from the invoice row.
-    reset: "priceType status invoicedQty backorderedPieces lineDiscount" + W3345_STOCK_RESET,
+    reset: "priceType status invoicedQty backorderedPieces" + W3345_STOCK_RESET,
     // SA ruling (#3418): an invoice edit is a staff-initiated path, so the back-synced new line is STAFF.
     rederived: "name compositionMode recipeId recipeVersion authorChannel",
     components: "rederived", // #2717 M3: syncOrderLineCompositions runs right after the back-sync loop

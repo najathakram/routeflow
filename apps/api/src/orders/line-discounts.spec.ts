@@ -1,33 +1,49 @@
-import { wholeLine } from "./line-discounts";
+import { roundMoney } from "@routeflow/pricing";
+import { billedShare, type BillOpts } from "../invoices/line-discount-share";
+import { orderLineDiscount } from "./line-discounts";
 
-/** W-3647: 10 x 20.00 less 10.00. Only a line on no bill, or on one that took its whole discount, keeps that discount. */
-describe("wholeLine", () => {
-  const money = { boxes: null, pieces: null, unitsPerBox: null, promoFreeUnits: null };
-  const bill = (qty: number, subtotal: number, discount: number, more = {}, status = "DRAFT") => ({
-    ...money,
-    ...{ qty, unitPrice: 20, subtotal, discount, invoice: { status }, ...more },
-  });
-  const line = (...invoiceItems: Array<ReturnType<typeof bill>>) => ({
-    ...money,
-    ...{ qty: 10, unitPrice: 20, subtotal: 190, lineDiscount: 10, invoiceItems },
-  });
-  const cheap = { unitPrice: 0.5 };
+/** W-3647: 10 x 20.00 less 10.00, and the bills of it. */
+const money = { boxes: null, pieces: null, unitsPerBox: null, promoFreeUnits: null };
+const bill = (qty: number, discount: number, lineDiscount?: number, status = "DRAFT") => ({
+  ...{ ...money, qty, unitPrice: 20, subtotal: qty * 20 - discount, discount, lineDiscount },
+  ...{ invoiceId: `of ${qty}`, invoice: { status } },
+});
+const line = (lineDiscount: number | null, ...invoiceItems: Array<ReturnType<typeof bill>>) => ({
+  ...{ ...money, qty: 10, unitPrice: 20, subtotal: 190, lineDiscount, invoiceItems },
+});
+
+describe("the discount of an order line", () => {
   it.each([
-    ["no bill", line(), true],
-    ["one bill of 10 less 10.00", line(bill(10, 190, 10)), true],
-    ["the same bill cut to 7 less 10.00", line(bill(7, 130, 10)), true],
-    ["a copied 6 of 10 at 114.00", line(bill(6, 114, 0)), false],
-    ["two bills", line(bill(6, 114, 0), bill(4, 76, 0)), false],
-    ["one void bill", line(bill(6, 114, 0, {}, "VOID")), true],
+    ["stored", line(10), 10],
+    ["stored as none", { ...line(0), subtotal: 200 }, 0],
+    ["old, its one bill has it", line(null, bill(10, 10)), 10],
+    ["old, two bills have it", line(null, bill(6, 6), bill(4, 4)), 10],
+    ["old, a part bill has its share", line(null, bill(6, 6)), 10],
+    ["old, only a void bill has it", line(null, bill(10, 10, undefined, "VOID")), 10],
+    ["old, its bill recorded none", line(null, bill(10, 0)), 0],
+    ["old, and its amount lacks nothing", { ...line(null, bill(10, 10)), subtotal: 200 }, 0],
+    ["old, never billed", line(null), 0],
+  ])("%s", (_name, held, discount) => expect(orderLineDiscount(held)).toBe(discount));
+});
+
+describe("one bill's part of it", () => {
+  const share = (li: ReturnType<typeof line>, opts: BillOpts & { qty: number }) =>
+    billedShare(li, opts, (own) => roundMoney((own * opts.qty) / 10));
+  it.each([
+    ["all of it", line(10), { qty: 10 }, 190, 10],
+    ["6 of 10", line(10), { qty: 6 }, 114, 6],
+    ["the 4 left", line(10, bill(6, 6, 6)), { qty: 4, priorBilledQty: 6 }, 76, 4],
     [
-      "a bill at 0.00 of a line worth less than its discount",
-      { ...line(bill(10, 0, 5, cheap)), ...cheap, subtotal: 0 },
-      true,
+      "the 4 left of a first bill at 0.00",
+      line(10, bill(6, 0, 0)),
+      { qty: 4, priorBilledQty: 6 },
+      70,
+      10,
     ],
-    [
-      "a bill whose line gave way: 15.00 of goods beside 8.00 off the order takes 7.00 of the 10.00",
-      { ...line(bill(10, 8, 7, { unitPrice: 1.5 })), unitPrice: 1.5, subtotal: 8 },
-      true,
-    ],
-  ])("%s", (_name, held, whole) => expect(wholeLine(held)).toBe(whole));
+    ["2 of the 4 left", line(10, bill(6, 6, 6)), { qty: 2, priorBilledQty: 6 }, 38, 2],
+    ["one that has its own", line(10), { qty: 6, own: 9 }, 111, 9],
+    ["a line without one", { ...line(0), subtotal: 200 }, { qty: 6 }, 120, 0],
+  ])("%s", (_name, li, opts, subtotal, discount) =>
+    expect(share(li, opts)).toEqual({ subtotal, discount, lineDiscount: discount }),
+  );
 });

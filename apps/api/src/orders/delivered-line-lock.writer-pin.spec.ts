@@ -62,11 +62,6 @@ const REGISTRY: Record<string, Entry> = {
     ],
     reason: "W-3647: the line amount its discount leaves, after the edit's own line writes",
   },
-  "orders/line-discounts.ts::fillLineDiscounts": {
-    kind: "not-a-lock-column",
-    reason:
-      "W-3647: writes down the discount an old line already gives; no quantity, price or amount",
-  },
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
     kind: "via-guarded",
     callee: "settleSplitFreeUnits",

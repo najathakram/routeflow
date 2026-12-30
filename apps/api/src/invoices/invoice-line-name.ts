@@ -1,4 +1,7 @@
+import { roundMoney } from "@routeflow/pricing";
+import { taxRateFractionFrom } from "../common/tax-rate";
 import { LINE_INVOICE_ROWS } from "../orders/line-discounts";
+import { taxedGoods } from "../orders/order-totals";
 import { productDisplayName, type DisplayNameProduct } from "../products/product-display-name";
 
 /**
@@ -72,7 +75,19 @@ export async function orderToBill(
   how: "findUnique" | "findFirst" = "findUnique",
 ): Promise<any> {
   const lineItems = { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE };
-  return db.order[how]({ where, include: { lineItems } });
+  const order = await db.order[how]({ where, include: { lineItems } });
+  return statedTaxRate(db, order);
+}
+
+/** W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: the tenant's then, as the order page takes. */
+export async function statedTaxRate(db: any, order: any): Promise<any> {
+  if (order && !Number(order.tax)) {
+    const { tenantId } = order;
+    const set = await db.systemConfig?.findFirst({ where: { tenantId, key: "settings.taxRate" } });
+    const rate = taxRateFractionFrom(set?.value ?? null);
+    if (!roundMoney(Math.max(0, taxedGoods(order)) * rate)) order.statedTaxRate = rate;
+  }
+  return order;
 }
 
 export interface LineNameProduct extends DisplayNameProduct {

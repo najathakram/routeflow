@@ -1,6 +1,5 @@
 import { randomUUID } from "crypto";
 import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
-import { withLineDiscounts } from "../../../orders/line-discounts";
 import { latestEditRevisionNumber } from "../../../orders/order-revisions";
 import { UpdateFromOrderService } from "../../update-from-order";
 import { InvoiceSaleEditor } from "../invoice-line-to-order-edit";
@@ -143,13 +142,12 @@ export async function lineDiscountWorlds() {
     const body = async (change: Record<string, any> = {}, header = {}) => {
       const s = await inv();
       const own = !h.switchOn.has(tenantId); // the draft's own page sends its box, in full; a sale's sends none
-      const rows = await withLineDiscounts(p, s.orderId, s.items as any[]);
       return {
         expectedUpdatedAt: s.updatedAt.toISOString(),
         ...(s.status === "DRAFT"
           ? { expectedOrderRevisionNumber: await latestEditRevisionNumber(p, s.orderId) }
           : {}),
-        items: rows.map((r: any) => ({
+        items: s.items.map((r: any) => ({
           id: r.id,
           productId: r.productId,
           description: r.description,

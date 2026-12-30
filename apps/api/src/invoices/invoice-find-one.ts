@@ -32,7 +32,6 @@ import { movedPricesOf } from "./moved-prices";
 import { resolvePendingMirror } from "./pending-mirror";
 import { onlinePaymentGroups } from "../payment-requests/online-payment-kind";
 import { latestEditRevisionNumber } from "../orders/order-revisions";
-import { withLineDiscounts } from "../orders/line-discounts";
 
 /**
  * Moved verbatim out of `invoices.service.ts` (size ratchet, W-1898). `InvoicesService.findOne` is a
@@ -126,7 +125,6 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     redactUpsellForCustomer(inv);
   }
   // Rides the payload (/settings/invoice is staff-only), so a CUSTOMER viewer honours the layout too.
-  else inv.items = await withLineDiscounts(deps.prisma.forTenant(), inv.orderId, inv.items); // W-3647
   const layout = await readInvoiceLayout(deps.systemConfig); // + SA-1197: the account block's switch
   stampHandedOverBy(inv.order, user); // row 342: staff only (`invoiceDetailFor` drops `order` for a buyer)
   await iGate.stampOverrideNames(deps.prisma.forTenant(), inv.items, user); // row 510: staff only

@@ -40,7 +40,7 @@ import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
 import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 import { paidByDiscounts } from "./order-edit-revert-set";
-import { withLineDiscounts } from "../orders/line-discounts";
+import { giveWay } from "../orders/line-discounts";
 
 const logger = new Logger("PriceAdjustment");
 
@@ -208,6 +208,8 @@ export function buildPriceAdjustmentUpdates(args: {
   isTaxExempt: boolean;
   /** The invoice's status: it picks the remedy in a refusal's copy (a DRAFT can be edited, an issued one cannot). */
   invoiceStatus?: string;
+  /** W-3647: the invoice's own discount; its lines give way beside it as they do on the order page. */
+  off?: unknown;
   /** Where the B297 "stamped a NULL snapshot" warn goes, naming the line. Left out by the pre-flight projection (it writes nothing). */
   warn?: (message: string) => void;
 }): Array<{ id: string; data: Record<string, any> }> {
@@ -232,24 +234,48 @@ export function buildPriceAdjustmentUpdates(args: {
       li.unitsPerBox ?? (li.productId ? unitsPerBoxByProduct.get(li.productId) : null) ?? 0,
     ).unitBasisQty;
   const updates: Array<{ id: string; data: Record<string, any> }> = [];
-  for (const item of items) {
-    const requested = localPriceMap.get(item.id);
-    if (requested == null) continue;
-    const newPrice = roundMoney(requested); // B1120: whole cents, the price the line is priced AT and stored as
+  const lines = items.map((item) => {
+    const held = Number(item.subtotal);
+    const price = roundMoney(Number(item.unitPrice));
+    // B1120: whole cents, the price the line is priced AT and stored as
+    const newPrice = roundMoney(localPriceMap.get(item.id) ?? price);
+    const recorded = Number(item.discount ?? 0);
+    const moved = newPrice !== price;
+    const was = moved ? repricedLineTotal(item, newPrice, recorded, invoiceStatus) : held;
+    const own = roundMoney(was + recorded);
+    // W-3647: a line of an order keeps its whole discount, as far as it is worth that much
+    const full = Math.max(recorded, Number(item.lineDiscount ?? 0));
+    const now = moved ? roundMoney(own - (item.orderItemId ? Math.min(full, own) : full)) : held;
+    return {
+      item,
+      newPrice,
+      held,
+      moved,
+      worth: own,
+      full,
+      was: now,
+      own: item.lineDiscount == null ? now : own,
+    };
+  });
+  const off = Number(args.off ?? 0);
+  const again = off > 0 && roundMoney(lines.reduce((n, l) => n + l.held, 0)) <= off;
+  const to = giveWay(
+    lines.map((l) => (l.item.lineDiscount == null ? { ...l, full: 0 } : l)),
+    off,
+    again,
+  );
+  for (const [i, { item, newPrice, held, moved, worth, full }] of lines.entries()) {
     // SA-640 / SA-698b: a line whose price is UNCHANGED is left alone, BEFORE anything is re-derived or refused:
     // no new subtotal, no category tax, no negative-line judgement. A request can still carry a line at its stored
     // price (SINGLE scope, a retyped price, a bulk repeat), and re-deriving it is what once moved untouched lines
     // (and refused a whole save over a line the operator never touched). Untouched lines are never re-derived,
     // never refused and never moved.
-    if (newPrice === roundMoney(Number(item.unitPrice))) continue;
-    const recorded = Number(item.discount ?? 0);
-    const worth = roundMoney(repricedLineTotal(item, newPrice, recorded, invoiceStatus) + recorded);
-    // W-3647: a line of an order keeps its whole discount, as far as it is worth that much
-    const full = Math.max(recorded, item.lineDiscount ?? 0);
-    const discount = item.orderItemId ? Math.min(full, worth) : full;
-    const newSubtotal = roundMoney(worth - discount);
+    if (!moved && to[i] === held) continue;
+    const newSubtotal = to[i];
+    const discount = roundMoney(worth - newSubtotal);
     const data: Record<string, any> = { unitPrice: newPrice, subtotal: newSubtotal };
-    if (discount !== recorded) data.discount = discount;
+    if (discount !== Number(item.discount ?? 0)) data.discount = discount;
+    if (moved && item.orderItemId) data.lineDiscount = full;
     if (item.trackedCategoryId && isTaxExempt) {
       data.categoryTaxAmount = 0; // A4: the price-adjust path zeroes for an exempt customer (the order path does not)
     } else if (item.trackedCategoryId) {
@@ -593,10 +619,11 @@ export async function preflightBulkPriceAdjustment(
       });
       const reference = await loadPriceAdjustmentReference(db, inv.items, localMap);
       const updates = buildPriceAdjustmentUpdates({
-        items: await withLineDiscounts(db, inv.orderId ?? null, inv.items as any[]),
+        items: inv.items as any[],
         localPriceMap: localMap,
         isTaxExempt,
         invoiceStatus: inv.status ?? undefined,
+        off: inv.discount,
         ...reference,
       });
       assertAdjustedTotalsSane(inv, updates, isTaxExempt);
@@ -974,7 +1001,6 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
     include: { items: true, payments: true, ...DISCOUNT_SOURCE_SELECT }, // SA-1141 R6: the row's own mode
   });
   if (!live) return inv;
-  live.items = await withLineDiscounts(tx, live.orderId, live.items ?? []);
   if (
     (live.status === InvoiceStatus.PAID && !paidByDiscounts(live)) ||
     live.status === InvoiceStatus.WRITTEN_OFF ||

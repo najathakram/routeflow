@@ -1,7 +1,7 @@
 import { InvoiceStatus } from "@prisma/client";
 import { orderLineTest, roundMoney, unitNameKey } from "@routeflow/pricing";
 import type { Projected } from "../orders/edit-overpay-judge";
-import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { ORDER_LINE_INCLUDE, statedTaxRate } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
 // discount-source: exempt (isPreTaxDoc reads the ORDER's own createdAt (an order has no source); the invoice rows it loads never reach the mode)
@@ -251,10 +251,12 @@ export async function loadResyncInputs(
   // B1659 PR-K: the order's lines (cancelled ones too) are read BEFORE the partition only when an invoice holds a loose
   // (unlinked, non-NSF) line the fee rule must vouch for; the reach judge reads the same facts in the same transaction.
   const readOrder = () =>
-    db.order.findUnique({
-      where: { id: orderId },
-      include: { lineItems: { include: ORDER_LINE_INCLUDE } },
-    });
+    db.order
+      .findUnique({
+        where: { id: orderId },
+        include: { lineItems: { include: ORDER_LINE_INCLUDE } },
+      })
+      .then((o: any) => statedTaxRate(db, o));
   const loose = invoices.some((i: any) =>
     (i.items ?? []).some((it: any) => !it.orderItemId && !isNsfLine(it)),
   );

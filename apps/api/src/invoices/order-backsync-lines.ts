@@ -1,4 +1,4 @@
-import { lessDiscount } from "../orders/line-discounts";
+import { lessDiscount, orderLineDiscount, takenDiscount } from "../orders/line-discounts";
 import {
   computeLineSubtotal,
   normalizeBoxesPieces,
@@ -186,15 +186,14 @@ export function movedPriceLabel(
 
 /**
  * W-3234: an order line its one draft bills short takes the price typed there, at its own quantity. Its money is the price's
- * own figure when a rebuild prorates that back to what the draft says, else the draft's money scaled up (a line discount, an
- * odd cent). Two invoice rows on it, or an issued one (SA-760): the order's price stands. True when it was written.
+ * own figure less the line's discount (W-3647). Two invoice rows on it, or an issued one (SA-760): the order's price
+ * stands. True when it was written.
  */
 export async function repriceShortLine(
   db: any,
   customerId: string,
   agg: OrderBacksyncAgg,
   invoices: ReadonlyArray<{ id: string; status: unknown; items: any[] }>,
-  whole = false,
 ): Promise<boolean> {
   const { line, sample, unitPrice } = agg;
   if (agg.n !== 1 || invoices.find((i) => i.id === sample.invoiceId)?.status !== "DRAFT")
@@ -207,12 +206,8 @@ export async function repriceShortLine(
     prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
   if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
   const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
-  const subtotal = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
-  // W-3647: a whole line cut on its bill keeps its own discount; a part bill scales as before and keeps none
-  const money = whole
-    ? lessDiscount(full, Number(line.lineDiscount ?? 0))
-    : { subtotal, lineDiscount: null };
-  if (whole && sameValue(line.unitPrice, unitPrice) && money.subtotal === Number(line.subtotal))
+  const money = lessDiscount(full, orderLineDiscount(line)); // W-3647
+  if (sameValue(line.unitPrice, unitPrice) && money.subtotal === Number(line.subtotal))
     return false;
   const data = { unitPrice, ...money, ...movedPriceLabel(line, agg, invoices) };
   Object.assign(line, data); // the caller sums the lines it was handed
@@ -239,9 +234,10 @@ export async function putBackRaise(
   if (!(qty < was - QTY_EPSILON)) return false;
   const { boxes, pieces, unitsPerBox } = orderLineShape(line, { ...agg, qty, n: 2 });
   const part = (sum: unknown) => roundMoney((Number(sum ?? 0) * qty) / was);
+  const off = orderLineDiscount(line); // W-3647: per piece before the discount, which stays
   const data = {
     ...{ qty, boxes, pieces, unitsPerBox },
-    subtotal: part(line.subtotal),
+    ...lessDiscount(part(Number(line.subtotal) + takenDiscount(line, off)), off),
     categoryTaxAmount: part(line.categoryTaxAmount),
   };
   Object.assign(line, data);

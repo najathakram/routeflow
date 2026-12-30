@@ -133,6 +133,7 @@ export async function planPartialPriceFollow(
           promoFreeUnits: true, // the staleness rule compares it (BUY_N_GET_M lines)
           categoryTaxAmount: true,
           systemKind: true,
+          lineDiscount: true, // W-3647
         },
       },
     },
@@ -169,6 +170,7 @@ export async function planPartialPriceFollow(
       try {
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
           priorBilledQty: priorOf(it.orderItemId),
+          own: it.lineDiscount == null ? undefined : Number(it.lineDiscount),
           earlier: rowsBefore.get(it.orderItemId) ?? [],
           priorPack: it.unitsPerBox,
         });
@@ -210,6 +212,7 @@ export async function planPartialPriceFollow(
             overrideReason: f.overrideReason,
             overriddenBy: f.overriddenBy,
             discount: f.discount,
+            lineDiscount: f.lineDiscount,
             subtotal: f.subtotal,
             taxRate: rate,
             categoryTaxAmount: isTaxExempt ? 0 : f.categoryTaxAmount,

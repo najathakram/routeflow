@@ -31,7 +31,12 @@
  */
 
 import { BadRequestException } from "@nestjs/common";
-import { editableFreeUnits } from "@routeflow/pricing";
+import {
+  editableFreeUnits,
+  heldLineDiscount,
+  roundMoney,
+  type HeldLineMoney,
+} from "@routeflow/pricing";
 import { issueDateStamp } from "../common/calendar-date";
 import { finiteStoredLevy, finiteStoredMoney } from "../common/money-invariants.util";
 import { assertSellableLines } from "../products/sellable-lines";
@@ -112,7 +117,7 @@ const same = (a: unknown, b: unknown): boolean =>
 const storedUnitCount = (row: StoredEditRow): unknown =>
   Number(row.unitsPerBox ?? 1) <= 1 ? (row.boxes ?? row.qty) : row.boxes;
 
-/** W-3647: what the edit page's box shows: the discount of the order line in full (`withLineDiscounts`), else the row's own. */
+/** W-3647: what the edit page's box shows: the bill's own discount in full, else (an old row) what it took off. */
 const shownDiscount = (row: StoredEditRow): unknown => row.lineDiscount ?? row.discount ?? 0;
 
 /**
@@ -238,13 +243,15 @@ export interface EditedLine {
   untouched: boolean;
   /** The operator's explicit pack when it was the ONLY source of this line's pack (SA-189: audited). */
   attestedPack?: number;
-  /** W-3647: a person changed the discount of this order-linked line; what its box showed. */
-  typed?: "whole" | "part";
+  /** W-3647: by how much a person changed the discount of this order-linked line. */
+  typed?: number;
   /** Every column the line writes (create shape minus tenantId, which the caller adds). */
   data: Record<string, any>;
 }
 
 interface PlanCtx {
+  /** W-3647: what each line gives way to the invoice's own discount. */
+  give?: ReadonlyArray<number>;
   items: EditPayloadLine[];
   /** The invoice's stored rows (the same ones `matches` were computed against). */
   stored: StoredEditRow[];
@@ -423,16 +430,16 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     const box = rawItem.discount ?? 0;
     const keepsRow = row != null && !productChanged;
     // W-3647: a box left alone keeps its discount, as far as the new figures are worth it (`worth`: before discount)
-    const keepsDiscount = keepsRow && row.lineDiscount != null && same(box, shownDiscount(row));
-    const discountOf = (worth: () => number) => (keepsDiscount ? Math.min(box, worth()) : box);
-    const typed =
-      row?.lineDiscount == null
-        ? Number(box) > 0
-          ? "part"
-          : undefined
-        : keepsDiscount
-          ? undefined
-          : "whole";
+    const linked = keepsRow && !!row.orderItemId;
+    const keepsDiscount = linked && same(box, shownDiscount(row));
+    const discountOf = (worth: () => number) =>
+      keepsDiscount ? roundMoney(Math.min(box, worth()) - (ctx.give?.[i] ?? 0)) : box;
+    const had = () =>
+      Number(
+        row!.lineDiscount ?? (Number(row!.discount) || heldLineDiscount(row as HeldLineMoney)),
+      );
+    const typed = linked && !keepsDiscount ? roundMoney(box - had()) : undefined;
+    const lineDiscount = linked ? box : null;
     if (product && unitRes && isUnitAware(unitRes)) {
       // VU-4a (D3): the SAME builder create() uses for a unit line; a changed line writes its whole data.
       const category = product.trackedCategoryId
@@ -469,6 +476,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
           : (product.trackedSubcategoryId ?? null),
         categoryTaxAmount: levy.amount,
         ...levy.categoryTrio,
+        lineDiscount,
       };
       return { rowId: row?.id ?? null, untouched: false, typed, data };
     }
@@ -562,6 +570,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         qty,
         unitPrice: item.unitPrice,
         discount,
+        lineDiscount,
         taxRate: item.taxRate ?? 0,
         subtotal: lineSub,
         boxes,

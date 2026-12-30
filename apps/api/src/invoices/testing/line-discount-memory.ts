@@ -1,19 +1,13 @@
 /**
  * W-3647: one order line and its bills in memory, saved by the product's own functions: the copier, the draft page's plan, a
- * typed discount, the back-sync and the price follow. The functions are handed in, so the same saves also ran on the server
- * as it was before the change (`line-discount-part-bills.live.json`). Real Postgres: `correction/line-discount-kept.db.spec.ts`.
+ * typed discount, the back-sync and the price follow. Real Postgres: `correction/line-discount-kept.db.spec.ts`.
  */
 export interface Fns {
-  build(li: any, qty: number, tenantId: null, opts: any): any;
+  build: (li: any, qty: number, tenantId: null, opts: any) => any;
   plan(a: any): Promise<{ editLines: any[] }>;
   sync(host: any, orderId: string, db: any, actor: null, lines?: any): Promise<unknown>;
   follow(deps: any, db: any, orderId: string): Promise<{ drafts: any[] }>;
-  /** Absent before the change. */
-  own?: {
-    fill(db: any, id: string): Promise<void>;
-    shown(db: any, id: string, rows: any[]): Promise<any[]>;
-  };
-  saveTyped?(db: any, invoice: any, lines: any[]): Promise<boolean>;
+  saveTyped(db: any, invoice: any, lines: any[], led: boolean): Promise<boolean>;
 }
 export type Unit = "piece" | "box" | "free";
 export type Step =
@@ -84,13 +78,13 @@ export class OneLine {
     const packed = { boxes: 10, pieces: 0, unitsPerBox: 12 };
     this.li = {
       ...{ id: LINE, orderId: "order", productId: "p", status: "PENDING", priceType: "STANDARD" },
-      ...{ qty: 10 * this.size, unitPrice: 20, invoicedQty: 0, categoryTaxAmount: 0 },
+      ...{ qty: 10 * this.size, unitPrice: 20, invoicedQty: 0 },
       ...{ boxes: null, pieces: null, unitsPerBox: null, originalPrice: null },
       ...(this.size > 1 ? packed : {}),
       promoFreeUnits: free || null,
       subtotal: Math.max(0, (10 - free) * 20 - s.less),
       product: { name: "A", unitsPerBox: this.size },
-      ...(fns.own ? { lineDiscount: s.less } : {}),
+      lineDiscount: s.less,
     };
     this.order = {
       ...{ id: "order", customerId: "c", status: "DELIVERED", createdAt: new Date("2026-12-29") },
@@ -108,8 +102,6 @@ export class OneLine {
   }
 
   private get db(): any {
-    const lines = async ({ where }: any = {}) =>
-      where && "lineDiscount" in where && this.li.lineDiscount != null ? [] : [this.full()];
     const write = async ({ data }: any) => Object.assign(this.li, data);
     const none = async () => [];
     return {
@@ -124,10 +116,9 @@ export class OneLine {
           this.bills.map((b) => ({ ...b, items: b.items.map((r: any) => ({ ...r })) })),
       },
       orderItem: {
-        findMany: lines,
+        findMany: async () => [this.full()],
         findFirst: async () => this.full(),
         update: write,
-        updateMany: async (a: any) => (Number(this.li.lineDiscount) > 0 ? write(a) : null),
       },
       customer: {
         findFirst: async () => ({ isTaxExempt: false }),
@@ -156,15 +147,10 @@ export class OneLine {
     this.li.invoicedQty = prior + units * this.size;
   }
 
-  /** The row as the draft's page opens it. */
-  private page = async (bill: number) => {
-    const rows = this.bills[bill].items;
-    return (this.fns.own ? await this.fns.own.shown(this.db, "order", rows) : rows)[0];
-  };
-  box = async (bill: number) => {
-    const row = await this.page(bill);
-    return Number(row.lineDiscount ?? row.discount ?? 0);
-  };
+  /** The discount box as the draft's page opens it. */
+  box = (bill: number) => Number(this.rows()[bill].lineDiscount);
+  /** The order line's amount and discount. */
+  line = () => [this.li.subtotal, this.li.lineDiscount].map(Number);
 
   /** False: the save is refused. Null: there is nothing to do here (a sent bill, or more than the line has). */
   async run(step: Step): Promise<boolean | null> {
@@ -179,7 +165,7 @@ export class OneLine {
     }
     if (step.do === "elsewhere") return this.elsewhere();
     const bill = this.bills[step.bill];
-    const row = await this.page(step.bill);
+    const [row] = bill.items;
     const more = step.qty == null ? 0 : step.qty - Number(row.qty) / this.size;
     if (bill.status !== "DRAFT" || (this.s.bills[0] < 10 && more > this.left())) return null;
     const count = step.qty ?? Number(row.qty) / this.size;
@@ -188,30 +174,30 @@ export class OneLine {
       qty: count * this.size,
       ...(this.size > 1 ? { boxes: count, pieces: 0 } : {}),
       unitPrice: step.price ?? Number(row.unitPrice),
-      discount: step.discount ?? (await this.box(step.bill)),
+      discount: step.discount ?? this.box(step.bill),
       promoFreeUnits: row.promoFreeUnits,
     };
-    const { own } = this.fns;
-    if (own && (Number(bill.items[0].discount) > 0 || item.discount > 0))
-      await own.fill(this.db, "order");
-    const storedRows = own ? await own.shown(this.db, "order", bill.items) : bill.items;
     const { editLines } = await this.fns.plan({
-      ...{ readDb: this.db, items: [item], storedRows, restampRate: null, override: undefined },
+      ...{
+        readDb: this.db,
+        items: [item],
+        storedRows: bill.items,
+        restampRate: null,
+        override: undefined,
+      },
       productMap: new Map([["p", { id: "p", name: "A", unitsPerBox: this.size }]]),
       ...{ categoryMap: new Map(), unitsByProduct: new Map(), warn: () => undefined },
     });
     const [line] = editLines;
     if (!line.untouched && Number(line.data.subtotal) < 0) return false;
-    const { lineDiscount: _shown, ...data } = line.data;
-    Object.assign(bill.items[0], data);
-    const whole = new Map(storedRows.map((r: any) => [r.orderItemId, r.lineDiscount != null]));
-    const typed = (await this.fns.saveTyped?.(this.db, { customerId: "c" }, editLines)) ?? false;
+    Object.assign(row, line.data);
+    const typed = await this.fns.saveTyped(this.db, bill, editLines, this.s.led);
     const host = {
       prisma: { getTenantId: () => null },
       logger: { warn: () => undefined, log: () => undefined },
       featureConfig: { led: this.s.led },
     };
-    await this.fns.sync(host, "order", this.db, null, { typed, whole });
+    await this.fns.sync(host, "order", this.db, null, { typed });
     return true;
   }
 

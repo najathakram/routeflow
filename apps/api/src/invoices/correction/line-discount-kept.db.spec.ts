@@ -138,7 +138,7 @@ describeDb("W-3647: a line keeps its discount", () => {
         const w = await world(state);
         await w.p.invoiceItem.updateMany({
           where: { tenantId: w.tenantId },
-          data: { discount: 0 },
+          data: { discount: 0, lineDiscount: null },
         });
         await w.p.orderItem.updateMany({
           where: { tenantId: w.tenantId },
@@ -285,14 +285,14 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
   // a line billed in parts works as before this change; W-3783 makes its bills keep their share
   describe("part bills", () => {
     it.each([
-      ["T12 price 18.00", { unitPrice: 18 }, "A 6x18 less 0 = 108", 180],
-      ["T22 raised to 12", { qty: 12 }, "A 6x20 less 0 = 120", 240],
+      ["T12 price 18.00", { unitPrice: 18 }, "A 6x18 less 6 = 102", 170],
+      ["T22 raised to 12", { qty: 12 }, "A 6x20 less 5 = 115", 230],
     ])(
       "%s: a draft of 6 of 10",
       async (_n, change, bill, orderTotal) => {
         const w = await world("NO_BILL", ONE);
         await w.part(6);
-        expect(await w.bills()).toEqual(["A 6x20 less 0 = 114"]);
+        expect(await w.bills()).toEqual(["A 6x20 less 6 = 114"]);
         await w.edit({ A: change });
         expect(await w.bills()).toEqual([bill]);
         expect(Number((await w.order()).total)).toBe(orderTotal);
@@ -301,7 +301,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
     );
 
     it(
-      "T13 three bills of 3, 3 and 4 give 190.00 in all, and record no discount",
+      "T13 three bills of 3, 3 and 4 give 190.00 in all, and the 10.00",
       async () => {
         const w = await world("NO_BILL", ONE);
         for (const n of [3, 3, 4]) await w.part(n);
@@ -309,7 +309,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
         const sum = (k: string) => items.reduce((n: number, r: any) => n + Number(r[k]), 0);
         expect([sum("subtotal"), sum("discount")].map((n) => n.toFixed(2))).toEqual([
           "190.00",
-          "0.00",
+          "10.00",
         ]);
       },
       T,
@@ -638,11 +638,11 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       await w.part(6);
       await w.part(4);
       await w.adjust(0.5, { index: 0 });
-      expect(await w.bills()).toEqual(["A 6x0.5 less 0 = 3", "A 4x20 less 0 = 76"]);
+      expect(await w.bills()).toEqual(["A 6x0.5 less 3 = 0", "A 4x20 less 4 = 76"]);
       await w.adjust(20, { index: 0 });
-      expect(await w.bills()).toEqual(["A 6x20 less 0 = 120", "A 4x20 less 0 = 76"]);
+      expect(await w.bills()).toEqual(["A 6x20 less 6 = 114", "A 4x20 less 4 = 76"]);
       const o = await w.order();
-      expect(Number(o.total)).toBe(196); // the bills' own sum, as before this change
+      expect(Number(o.total)).toBe(190);
     },
     T,
   );
@@ -717,7 +717,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
   );
 
   it(
-    "5 less 5.00 merged into a line billed 6 of 10: 300.00 as today (W-3783)",
+    "5 less 5.00 merged into a line billed 6 of 10: 285.00, both discounts kept (W-3783)",
     async () => {
       const w = await world("NO_BILL", ONE);
       await w.part(6);
@@ -744,7 +744,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       const live = await w.p.order.findMany({
         where: { tenantId: w.tenantId, status: { not: "CANCELLED" } },
       });
-      expect(live.map((o: any) => Number(o.total))).toEqual([300]);
+      expect(live.map((o: any) => Number(o.total))).toEqual([285]);
     },
     T,
   );

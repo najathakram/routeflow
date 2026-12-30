@@ -9,7 +9,7 @@ import {
 import { sendAfterCommit } from "./send-after-commit";
 import * as share from "./line-discount-share";
 import type { BillOpts, LineDiscounts } from "./line-discount-share";
-import * as ld from "../orders/line-discounts";
+import { isInvoiceLed } from "./invoice-led";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -876,7 +876,7 @@ export class InvoicesService {
     const billedThrough = (cumQty: number) =>
       onPaidBasis ? cumQty - freeUnitsThrough(cumQty) * freeUnitSize : cumQty;
 
-    let [subtotal, discount] = [0, 0];
+    let [subtotal, discount, lineDiscount]: Array<number | null> = [0, 0, null];
     if (storedSubtotal == null || orderQty <= 0) {
       // Legacy/degenerate line with no stored money: fall back to the shared helper
       // using the STORED split (never a live re-split).
@@ -901,8 +901,10 @@ export class InvoicesService {
       // Unreachable at freeUnitSize 1; a full bill still copies the stored subtotal verbatim.
       const through = (whole: number, qty: number) =>
         roundMoney((whole * Math.min(billedThrough(qty), basisQty)) / basisQty);
-      ({ subtotal, discount } = share.billedShare(li, { ...opts, qty: billQty, prior }, (whole) =>
-        roundMoney(through(whole, prior + billQty) - through(whole, prior)),
+      ({ subtotal, discount, lineDiscount } = share.billedShare(
+        li,
+        { ...opts, qty: billQty },
+        (whole) => roundMoney(through(whole, prior + billQty) - through(whole, prior)),
       ));
     }
 
@@ -945,8 +947,9 @@ export class InvoicesService {
       // `unitPrice` is ALREADY the net (post-override) price: the order stores the override as a reduced unitPrice
       // plus `originalPrice` for the strikethrough. Re-deriving a `discount` from originalPrice double-counts it:
       // every invoice consumer computes `computeLineSubtotal(unitPrice) - discount`, so {unitPrice 90, discount 10}
-      // would bill 80 for a 100→90 override. W-3647: a bill of the whole line records the line's own discount.
+      // would bill 80 for a 100→90 override. W-3647: a bill records its own part of the line's discount.
       discount,
+      lineDiscount,
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
       priceType: li.priceType ?? "STANDARD",
       overrideReason: li.overrideReason ?? null, // H3b: verbatim with the override price; STAFF-ONLY
@@ -2751,12 +2754,7 @@ export class InvoicesService {
         // SA-184/186: match the payload to THIS invoice's stored rows (by id, tenant-scoped; never by
         // productId), keep untouched rows verbatim and in place, re-price only changed lines. Rules
         // and reasoning: invoice-edit-plan.ts.
-        const { isTaxExempt, invoice: cur } = locked;
-        // W-3647: a line's box shows its order line's discount in full; a price here may cut what the row holds of it
-        if (inv.orderId && [...locked.storedRows, ...items].some((r) => Number(r.discount) > 0))
-          await ld.fillLineDiscounts(tx, inv.orderId);
-        const storedRows = await ld.withLineDiscounts(tx, inv.orderId, locked.storedRows);
-        ownLines.whole = new Map(storedRows.map((r) => [r.orderItemId, r.lineDiscount != null]));
+        const { isTaxExempt, invoice: cur, storedRows } = locked;
         // IF-2p: the line build is ONE body with the "What changes" preview (invoice-edit-figures.ts); the refusals that
         // judge the matches run first, before any line is built and before any write.
         const { matches, editLines } = await planEditedLines({
@@ -2768,6 +2766,9 @@ export class InvoicesService {
           categoryMap,
           unitsByProduct,
           override,
+          off: inv.orderId
+            ? [Number(cur.discount), Number(dto.discount ?? cur.discount)]
+            : undefined,
           warn: (m) => this.logger.warn(`update(): invoiceId ${id} ${m}`),
           beforeBuild: (m) => {
             if (carrierLocked) assertCarrierLinesUnchanged(items, m, storedRows);
@@ -2867,7 +2868,8 @@ export class InvoicesService {
             payments: true,
           },
         });
-        ownLines.typed = await share.saveTyped(tx, cur, editLines);
+        const led = await isInvoiceLed(this.featureConfig, this.prisma.getTenantId());
+        ownLines.typed = await share.saveTyped(tx, cur, editLines, led);
         await overridden?.stamp(tx, id);
         const said = await moveCut(tx, { ...cur, items: storedRows }, u, cut); // W-3086
         const syncLines = orderSyncLines(editLines, storedRows, cur, invDiscount, shipping);
@@ -4063,12 +4065,6 @@ export class InvoicesService {
       // B662 (N-1/N-2): the status guard, the lines and the payments are all re-read UNDER the Invoice
       // lock (lockInvoiceForPriceAdjustment), and the writes are built from THOSE lines.
       // B662: item writes, invoice totals and the regulated-ledger sync commit or fail TOGETHER.
-      const { orderId } = inv; // W-3647: in a transaction of its own, as the order row is locked before the invoice's
-      if (orderId && inv.items.some((i) => Number(i.discount) > 0))
-        await this.prisma.tenantTransaction(async (tx: any) => {
-          await lockOrderRow(tx, this.prisma.getTenantId(), orderId);
-          await ld.fillLineDiscounts(tx, orderId);
-        });
       await this.prisma.tenantTransaction(async (tx: any) => {
         // W-2009: customer-credit before the Invoice row lock (Block with a limit only), re-checked under it
         const creditFor = await lockRaiseCredit(tx, creditOn, iGate.tenantId(this.prisma), inv);
@@ -4088,6 +4084,7 @@ export class InvoicesService {
           unitsPerBoxByProduct,
           isTaxExempt,
           invoiceStatus: live.status,
+          off: live.discount,
           warn: (m) => this.logger.warn(m),
         });
         if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row

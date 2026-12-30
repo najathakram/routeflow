@@ -477,7 +477,6 @@ const FREE_WRITER_FILES = [
 /** Pre-existing free-function line writers under orders/ that predate this scan (shrink-only; classify one to remove it). */
 const KNOWN_UNSCANNED_FREE_WRITERS = [
   "orders/line-composition.ts::syncLineCompositions",
-  "orders/line-discounts.ts::fillLineDiscounts",
   "orders/line-discounts.ts::refit",
   "orders/merge-lock-recheck.ts::deleteLoserGuarded",
   "orders/merge-unlisted-lines.ts::createUnlistedLoserLine",
@@ -536,6 +535,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "boxes",
     "categoryTaxAmount",
     "invoicedQty",
+    "lineDiscount",
     "orderId",
     "pieces",
     "position",
@@ -1228,10 +1228,6 @@ const REVISIONS: Record<string, RevisionRow> = {
       "W-3647: a discount typed on a draft invoice; the save's back-sync is told (`typed`) and bumps, but beside a part bill the revision stays, as above",
     ),
     caller: "invoices/invoices.service.ts::InvoicesService.update",
-  },
-  "orders/line-discounts.ts::fillLineDiscounts": {
-    kind: "STATUS_ONLY",
-    why: "W-3647: writes down what an old line already gives; the sale is unchanged",
   },
   "orders/line-discounts.ts::refit": covered(
     UPDATE_ITEMS,

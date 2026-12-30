@@ -58,8 +58,11 @@ describe("one pairing helper for the buyer, staff and driver edits (row 373b)", 
         else if (
           /\.ts$/.test(e.name) &&
           !/\.(spec|test)\.ts$/.test(e.name) &&
-          path.relative(path.resolve(__dirname, ".."), p).split(path.sep).join("/") !==
-            "inventory/testing/order-stock-world.ts" // B695: a DB-spec fixture seeding test lines, not a builder
+          // DB-spec fixtures seeding test lines, not builders (B695, W-3647)
+          ![
+            "inventory/testing/order-stock-world.ts",
+            "invoices/correction/testing/line-discount-worlds.ts",
+          ].includes(path.relative(path.resolve(__dirname, ".."), p).split(path.sep).join("/"))
         ) {
           if (
             /\borderItem\.(create|createMany|upsert)\(|lineItems:\s*\{\s*create/.test(

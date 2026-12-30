@@ -17,8 +17,8 @@ import {
 } from "./finalize-order-recompute";
 import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { isInvoiceLed } from "./invoice-led";
-import { syncedDiscount, type LineDiscounts } from "./line-discount-share";
-import { LINE_DISCOUNT_INCLUDE, wholeLine } from "../orders/line-discounts";
+import type { LineDiscounts } from "./line-discount-share";
+import { LINE_DISCOUNT_INCLUDE, orderLineDiscount } from "../orders/line-discounts";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import {
   movedPriceLabel,
@@ -108,8 +108,6 @@ export async function recomputeOrderFromInvoices(
   const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates
   const partly = !coverage.fullyCovered;
   const led = await isInvoiceLed(host.featureConfig, tenantId);
-  // W-3647: as the save found this invoice's lines; any other line as its rows stand now
-  const isWhole = (li: any) => lines?.whole?.get(li.id) ?? wholeLine(li);
   let follows = true;
   if (!coverage.fullyCovered) {
     await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
@@ -131,12 +129,12 @@ export async function recomputeOrderFromInvoices(
     if (partly && existing && (await putBackRaise(db, agg, deliveredBasis))) touched.lines = true;
     if (partly && existing && agg.qty < Number(existing.qty) - QTY_EPSILON) {
       // billed short on purpose: the order keeps its quantity and takes a new price; its money is summed below
-      if (await repriceShortLine(db, order.customerId, agg, invoices, isWhole(existing)))
-        touched.lines = true;
+      if (await repriceShortLine(db, order.customerId, agg, invoices)) touched.lines = true;
       continue;
     }
     const lineSubtotal = roundMoney(agg.subtotal);
     const lineCategoryTax = roundMoney(agg.categoryTax);
+    const lineDiscount = roundMoney(agg.lineDiscount); // W-3647: what its bills give
     // BUY_N_GET_M: mirror the BILLED free units back too, so the order line's
     // snapshot can never contradict the subtotal it just took from the invoice.
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
@@ -145,7 +143,10 @@ export async function recomputeOrderFromInvoices(
     const shape = orderLineShape(existing, agg);
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.
-      if (!orderLineUnchanged(existing, shape, agg)) {
+      if (
+        !orderLineUnchanged(existing, shape, agg) ||
+        lineDiscount !== orderLineDiscount(existing)
+      ) {
         // invoicedQty / levy-only normalisation is bookkeeping, not a change to the sale (row 372 MF2)
         if (!orderLineUnchanged(existing, shape, agg, SALE_NEUTRAL_COLUMNS)) touched.lines = true;
         await db.orderItem.update({
@@ -159,17 +160,7 @@ export async function recomputeOrderFromInvoices(
             unitPrice: agg.unitPrice,
             ...movedPriceLabel(existing, agg, invoices),
             subtotal: lineSubtotal,
-            ...syncedDiscount(
-              existing,
-              {
-                ...shape,
-                unitPrice: agg.unitPrice,
-                promoFreeUnits: lineFreeUnits,
-                subtotal: lineSubtotal,
-              },
-              agg.n,
-              isWhole(existing),
-            ),
+            lineDiscount,
             // RF-4: mirror the billed category tax back onto the order line.
             categoryTaxAmount: lineCategoryTax,
             promoFreeUnits: lineFreeUnits > 0 ? lineFreeUnits : null,
@@ -193,6 +184,7 @@ export async function recomputeOrderFromInvoices(
           ...(shape.unitLabel !== undefined ? { unitLabel: shape.unitLabel } : {}),
           unitPrice: agg.unitPrice,
           subtotal: lineSubtotal,
+          lineDiscount,
           // RF-4: mirror the billed category tax back onto the new order line.
           categoryTaxAmount: lineCategoryTax,
           // B297 row 373: ...and the category, subcategory and rate trio it was billed under: the source

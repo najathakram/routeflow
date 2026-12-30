@@ -308,10 +308,6 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "subtotal and lineDiscount only (W-3647)",
   },
-  "orders/line-discounts.ts::fillLineDiscounts": {
-    kind: "exempt",
-    reason: "lineDiscount only (W-3647)",
-  },
   "invoices/line-discount-share.ts::saveTyped": {
     kind: "exempt",
     reason: "subtotal and lineDiscount only (W-3647)",

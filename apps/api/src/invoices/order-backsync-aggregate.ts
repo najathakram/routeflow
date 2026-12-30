@@ -1,5 +1,6 @@
 import { finiteStoredMoney } from "../common/money-invariants.util"; // discount-source: exempt (line aggregation for the order back-sync; reads no mode)
 import { QTY_EPSILON } from "../orders/merge-idempotency";
+import { orderLineDiscount } from "../orders/line-discounts";
 import { resolveProductMatches } from "./finalize-order-recompute";
 
 /**
@@ -18,6 +19,7 @@ export interface OrderBacksyncAgg {
   productId: string | null;
   qty: number;
   subtotal: number;
+  lineDiscount: number; // W-3647: sum of its bills' own discounts
   categoryTax: number; // RF-4: sum of billed category tax for this source line
   freeUnits: number; // BUY_N_GET_M: sum of billed free selling units for this source line
   unitPrice: number;
@@ -83,6 +85,7 @@ export function aggregateInvoiceLines(
         productId: it.productId ?? null,
         qty: 0,
         subtotal: 0,
+        lineDiscount: 0,
         categoryTax: 0,
         freeUnits: 0,
         unitPrice,
@@ -96,6 +99,7 @@ export function aggregateInvoiceLines(
       prev.packs.add(Number(it.unitsPerBox ?? 0));
       prev.qty += money("qty", it.qty);
       prev.subtotal += money("subtotal", it.subtotal);
+      prev.lineDiscount += orderLineDiscount(it);
       prev.categoryTax += money("category tax", it.categoryTaxAmount);
       prev.freeUnits += Math.max(0, Math.trunc(Number(it.promoFreeUnits ?? 0) || 0));
       prev.unitPrice = unitPrice; // most-recent line wins for display

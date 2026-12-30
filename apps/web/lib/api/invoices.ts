@@ -191,7 +191,7 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
    *  boxed line). MUST be round-tripped by the edit form — the PATCH items path
    *  replaces every line, and dropping it re-prices the line to full. */
   promoFreeUnits?: number | null;
-  /** W-3647: its order line's discount in full, even while the line is too low for it (staff reads). */
+  /** W-3647: this bill's own discount in full, even while the line is too low for it (staff reads). */
   lineDiscount?: number | string | null;
   /** Per-line note carried from the order line (buyer-visible; prints on the PDF). */
   notes?: string | null;

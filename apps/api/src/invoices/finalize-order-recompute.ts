@@ -2,7 +2,13 @@ import { appendInvoiceSyncRevisionInTx } from "../orders/order-revisions";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { holdsValues } from "./order-backsync-lines";
 import { Prisma } from "@prisma/client";
-import { billedTaxRounding, roundMoney, sumSignedMoney, taxRateBaseOf } from "@routeflow/pricing";
+import {
+  billedTaxRounding,
+  flatRateFromTotals,
+  roundMoney,
+  sumSignedMoney,
+  taxRateBaseOf,
+} from "@routeflow/pricing";
 import { orderTotalsOfSums } from "../orders/order-totals";
 import { effectiveTaxRateFromTotals } from "../common/tax-rate";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
@@ -374,10 +380,6 @@ export async function finalizeOrderRecompute(params: {
   // replaced — the shared helper's zero-subtotal guard lands on the same 0.
   // SA-1141 R4/R5: the ORDER's mode; its stored tax was levied on subtotal - discount in PRE_TAX, so the rate divides by that.
   const discountBase = discountModeOf(order);
-  const effectiveTaxRate = effectiveTaxRateFromTotals(order.tax, prevSubtotal, false, {
-    discount: order.discountAmount,
-    discountBase,
-  });
   // Shipping back-sync: the order's fee is DEFINED as Σ(non-void invoice fees) — an invoice-side
   // fee edit lands here and updates the order, which is what lets the order-driven reconciles
   // treat the order as source of truth.
@@ -391,6 +393,21 @@ export async function finalizeOrderRecompute(params: {
   const discountSum =
     params.discount ??
     roundMoney(invoices.reduce((s: number, inv: any) => s + Number(inv.discount ?? 0), 0));
+  const base = taxRateBaseOf(subtotal, discountSum, discountBase);
+  const prevBase = taxRateBaseOf(prevSubtotal, Number(order.discountAmount ?? 0), discountBase);
+  const billed = invoices.reduce((s: number, inv: any) => s + Number(inv.taxAmount ?? 0), 0);
+  // W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: billed whole, its invoices do
+  const told =
+    params.discount === undefined
+      ? flatRateFromTotals(roundMoney(billed - categoryTaxSum), base)
+      : 0;
+  const effectiveTaxRate =
+    !Number(order.tax) && !roundMoney(Math.max(0, prevBase) * told)
+      ? told
+      : effectiveTaxRateFromTotals(order.tax, prevSubtotal, false, {
+          discount: order.discountAmount,
+          discountBase,
+        });
   const own = orderTotalsOfSums(
     { subtotal, levy: categoryTaxSum },
     { taxRate: effectiveTaxRate, shipping: shippingFeeSum, discount: discountSum, discountBase },
@@ -398,8 +415,6 @@ export async function finalizeOrderRecompute(params: {
   // W-3086: billed whole, the order's tax is what its invoices charge; the read-back rate is cents off
   const follows = own.regularTax > 0 && params.discount === undefined;
   const bills = follows ? invoices.map((inv: any) => Number(inv.taxAmount ?? 0)) : [];
-  const base = taxRateBaseOf(subtotal, discountSum, discountBase);
-  const prevBase = taxRateBaseOf(prevSubtotal, Number(order.discountAmount ?? 0), discountBase);
   const cents = billedTaxRounding(own.regularTax + own.categoryTax, bills, base, prevBase);
   const tax = roundMoney(own.regularTax + cents);
   const total = roundMoney(own.total + cents);
