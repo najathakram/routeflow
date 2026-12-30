@@ -230,7 +230,7 @@ export function editBody({
         ...(it.unitLabel
           ? { unitLabel: it.unitLabel }
           : // W-3151: a unit line now on the plain pack says so with a blank unit
-            orderLines && current?.items?.some((x) => x.id === it.id && x.unitLabel?.trim())
+            current?.items?.some((x) => x.id === it.id && x.unitLabel?.trim())
             ? { unitLabel: "" }
             : {}),
         unitPrice: Number(it.unitPrice),

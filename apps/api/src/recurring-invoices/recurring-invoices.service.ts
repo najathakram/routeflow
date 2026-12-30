@@ -33,11 +33,15 @@ import {
 } from "../orders/staff-override";
 import { loadTierBaseline } from "../invoices/invoice-line-override";
 import { EntitlementsService } from "../billing/entitlements.service";
-import { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS } from "./recurring-run-issued";
+import {
+  RUN_SEND_FAILED_ERROR,
+  RUN_STATUS_SUCCESS,
+  RUN_UNFINALIZED_ERROR,
+  runSendFailure,
+} from "./recurring-run-issued";
 import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
 import { countSuppressedByRemoval } from "../common/suppressed-by-removal";
 
-export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS };
 /** REG-B106: RecurringInvoice.lastRunStatus values (schema comment: "SUCCESS" | "FAILED"). */
 export const RUN_STATUS_FAILED = "FAILED";
 /** F-05: the `lastError` prefix a selling-restriction suspension records (reactivation clears exactly that notice). */
@@ -47,11 +51,11 @@ export const RUN_INTERRUPTED_ERROR = "Generation was interrupted before the invo
 /**
  * REG-B106 / B1251: the two "already billed" lastError prefixes (finalize failed, auto-send failed). The cycle is ALREADY
  * BILLED, so the schedule is never given back and operator surfaces must not offer a re-run. The api never value-imports
- * `@routeflow/types` (raw TS: `node dist/main.js` would require it and crash), so these are literals (the send one in
- * ./recurring-run-issued.ts); the single-source
- * spec pins them equal to `RUN_SEND_FAILED_PREFIX` / `RUN_UNFINALIZED_PREFIX` in `packages/types/api/finance.ts`.
+ * `@routeflow/types` (raw TS: `node dist/main.js` would require it and crash), so these are literals in
+ * ./recurring-run-issued.ts; the single-source spec pins them equal to
+ * `RUN_SEND_FAILED_PREFIX` / `RUN_UNFINALIZED_PREFIX` in `packages/types/api/finance.ts`.
  */
-export const RUN_UNFINALIZED_ERROR = "The invoice was created but the run could not be finalized";
+export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS, RUN_UNFINALIZED_ERROR };
 
 /** B351: the template read joins each line's product so the archived ones can be listed live (no stored text). */
 const ITEMS_WITH_PRODUCT = {
@@ -689,30 +693,28 @@ export class RecurringInvoicesService {
       throw err;
     }
 
-    // If autoSend, actually EMAIL the invoice to the customer. R5: this previously used
-    // the mark-as-sent-only path (`send`), so the invoice flipped to SENT without any
-    // email going out — despite the "Auto-send generated invoices to customer" setting.
-    // Failures (no email on file, email not configured, send error) are logged and leave
-    // the invoice as a DRAFT for the operator to send manually — never a dishonest SENT.
-    let sendFailure: string | null = null;
-    if (ri.autoSend) {
-      try {
-        await this.invoicesService.sendEmail(invoice.id);
-      } catch (err: any) {
-        const reason = err?.response?.code ?? err?.message ?? "unknown error";
-        this.logger.warn(
-          `Recurring invoice ${invoice.id} generated but auto-send email failed (${reason}) — left as DRAFT.`,
-        );
-        sendFailure = String(reason); // B1251: the run is recorded as FAILED below, never SUCCESS
-      }
-    }
-
     try {
-      // Update recurringInvoice.recurringInvoiceId on the new invoice
+      // The link goes first (W-3664): it moves the invoice's version, and a send that emailed and then failed to issue is
+      // recognised only while the invoice has not changed since the email.
       await this.prisma.forTenant().invoice.update({
         where: { id: invoice.id },
         data: { recurringInvoiceId: ri.id },
       });
+
+      // If autoSend, actually EMAIL the invoice to the customer. R5: this previously used
+      // the mark-as-sent-only path (`send`), so the invoice flipped to SENT without any
+      // email going out — despite the "Auto-send generated invoices to customer" setting.
+      // Failures (no email on file, email not configured, send error) are logged and leave
+      // the invoice as a DRAFT for the operator to send manually — never a dishonest SENT.
+      let sendFailure: string | null = null;
+      if (ri.autoSend) {
+        try {
+          await this.invoicesService.sendEmail(invoice.id);
+        } catch (err: any) {
+          sendFailure = runSendFailure(invoice.id, err); // B1251: the run is recorded as FAILED below, never SUCCESS
+          this.logger.warn(`Recurring invoice ${invoice.id}: left as DRAFT. ${sendFailure}`);
+        }
+      }
 
       // REG-B106: only now — invoice created and linked — is the cycle a success. Never
       // carries nextRunAt (the claim above is the single schedule write on this path).
@@ -723,17 +725,11 @@ export class RecurringInvoicesService {
         data:
           sendFailure === null
             ? { lastRunStatus: RUN_STATUS_SUCCESS, lastError: null }
-            : {
-                lastRunStatus: RUN_STATUS_FAILED,
-                lastError: `${RUN_SEND_FAILED_ERROR} (invoice ${invoice.id}): ${sendFailure}`.slice(
-                  0,
-                  500,
-                ),
-              },
+            : { lastRunStatus: RUN_STATUS_FAILED, lastError: sendFailure },
       });
     } catch (err) {
-      // REG-B106: the invoice EXISTS here — committed, and already emailed when autoSend is
-      // on — and only the bookkeeping after it failed. Two rules follow. (1) Never restore
+      // REG-B106: the invoice EXISTS here — committed, and maybe already emailed when autoSend is
+      // on — and only the bookkeeping failed. Two rules follow. (1) Never restore
       // nextRunAt: this cycle IS billed, so giving the schedule back would bill it twice.
       // (2) Never leave the claim's "interrupted before the invoice was created" text
       // behind: it is false, and a FAILED cycle reads as retryable on the operator

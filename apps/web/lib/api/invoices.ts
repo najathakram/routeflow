@@ -827,13 +827,17 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
           .post(`/invoices/${shown.id}/send-email`, {
             variant,
             expectedUpdatedAt,
+            // W-3664: the last email the person was shown, so the server can tell a repeat from a wanted second email
+            shownLastSentAt: shown.sendState ? shown.sendState.lastSentAt : undefined,
             // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
             ...(ccRemove?.length ? { ccRemove } : {}),
           })
           .then((r) => r.data),
       ),
-    onSuccess: (_, { shown }) => {
+    onSuccess: async (res, { shown }) => {
       invalidateInvoiceMoney(qc, shown.id);
+      // W-3664: busy until the email they did not know of is read, so the next press is a wanted second one
+      if (res.alreadyEmailed) await qc.prefetchQuery({ ...invoiceQuery(shown.id), staleTime: 0 });
     },
   });
 }
