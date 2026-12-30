@@ -108,6 +108,7 @@ export function IssuedEditReview({
   lineChanges = [],
   saveFailed,
   orderNumber,
+  mirror = false,
   soldAs = [],
   onStock,
   hideBalance,
@@ -152,8 +153,9 @@ export function IssuedEditReview({
   lineChanges?: LineChange[];
   /** W-2705: the last save ended without success, so the list follows the stored invoice again. */
   saveFailed?: boolean;
-  /** W-2593: set only for an undelivered order's draft: saving changes the order too. */
   orderNumber?: string;
+  /** W-2593: an undelivered order's draft: saving changes the order too. */
+  mirror?: boolean;
   /** W-2602: the invoice's lines, so counts read the way each line is sold. */
   soldAs?: readonly SoldLine[];
   /** W-2602: the stock rows of the answer being saved, for the page's toast. */
@@ -163,7 +165,6 @@ export function IssuedEditReview({
   /** W-3148: label and "old → new" for each date this save moves. */
   dates?: string[][];
 }) {
-  const mirror = orderNumber !== undefined;
   // W-2705: held from Save until it fails, so the saved invoice read before the page leaves can't rewrite the list.
   const [atSave, setAtSave] = useState<LineChange[]>();
   const changes = (!saveFailed && atSave) || lineChanges;
@@ -276,9 +277,9 @@ export function IssuedEditReview({
       <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-navy">
         What changes
       </h2>
-      {mirror && canSave && (
+      {canSave && (mirror || chosen?.orderBackToPending) && (
         <div className="text-sm text-navy">
-          <p>Order #{orderNumber} changes too.</p>
+          {mirror && <p>Order #{orderNumber} changes too.</p>}
           {chosen?.orderBackToPending && <p>Order #{orderNumber} goes back to Pending.</p>}
         </div>
       )}

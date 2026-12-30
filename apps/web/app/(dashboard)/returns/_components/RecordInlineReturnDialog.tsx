@@ -25,7 +25,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
-import { useInvoices } from "@/lib/api/invoices";
+import { invalidateInvoiceMoney, useInvoices } from "@/lib/api/invoices";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { returnPickerOptions } from "./return-picker";
 import {
@@ -218,7 +218,10 @@ export function RecordInlineReturnDialog({
 
   const qc = useQueryClient();
   // a refund or store credit is its own call, after the save's refresh; also on an error, its answer may be lost
-  const rereadReturns = () => void qc.invalidateQueries({ queryKey: ["returns"] });
+  const rereadReturns = () => {
+    void qc.invalidateQueries({ queryKey: ["returns"] });
+    invalidateInvoiceMoney(qc); // W-3745: the credit comes off the order's invoice
+  };
   const captureMutation = useCaptureInlineReturn();
   const requoteMutation = useInlineReturnQuote();
 
