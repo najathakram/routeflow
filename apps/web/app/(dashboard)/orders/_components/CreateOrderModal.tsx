@@ -2517,8 +2517,7 @@ export function CreateOrderModal({
   const handleProductCreated = (product: any) => {
     addLineItem({
       id: product.id,
-      // A just-created variant's `name` is the bare flavor — compose
-      // "Parent - Flavor" so the line label matches picked products.
+      // the full name, so the line label matches picked products
       name: displayProductName(product),
       variantName: product.variantName,
       nameIsWhole: product.nameIsWhole,
