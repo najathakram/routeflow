@@ -209,6 +209,7 @@ describe("OrdersController — merge choice vs orderDate", () => {
     for (const [, opts] of calls)
       expect(opts).toEqual({
         forMerge: true,
+        orOtherDay: true,
         mergeAs: { explicit: "SHIP", audience: "staff", role: "OPERATOR", deniedGroups: [] },
       });
   });
@@ -229,16 +230,19 @@ describe("OrdersController — merge choice vs orderDate", () => {
     await controller.getActiveOrderForCustomer("cust-1", "SHIP", operatorPayload);
     expect(ordersService.findActiveOrder).toHaveBeenLastCalledWith("cust-1", {
       forMerge: true,
+      orOtherDay: true,
       mergeAs: { explicit: "SHIP", audience: "staff", role: "OPERATOR", deniedGroups: [] },
     });
     await controller.getActiveOrderForCustomer("cust-1", undefined, operatorPayload);
     expect(ordersService.findActiveOrder).toHaveBeenLastCalledWith("cust-1", {
       forMerge: true,
+      orOtherDay: true,
       mergeAs: { explicit: undefined, audience: "staff", role: "OPERATOR", deniedGroups: [] },
     });
     await controller.getActiveOrderForCustomer("cust-1", "garbage", operatorPayload);
     expect(ordersService.findActiveOrder).toHaveBeenLastCalledWith("cust-1", {
       forMerge: true,
+      orOtherDay: true,
       mergeAs: { explicit: undefined, audience: "staff", role: "OPERATOR", deniedGroups: [] },
     });
   });
@@ -260,6 +264,7 @@ describe("OrdersController — merge choice vs orderDate", () => {
       for (const [, opts] of calls)
         expect(opts).toEqual({
           forMerge: true,
+          orOtherDay: true,
           mergeAs: {
             explicit: "PICKUP",
             audience: "staff",
@@ -278,6 +283,7 @@ describe("OrdersController — merge choice vs orderDate", () => {
     });
     expect(ordersService.findActiveOrder).toHaveBeenLastCalledWith("cust-1", {
       forMerge: true,
+      orOtherDay: true,
       mergeAs: {
         explicit: "PICKUP",
         audience: "staff",

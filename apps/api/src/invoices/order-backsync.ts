@@ -19,6 +19,7 @@ import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { isInvoiceLed } from "./invoice-led";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import {
+  movedPriceLabel,
   orderLineShape,
   orderLineUnchanged,
   putBackRaise,
@@ -148,6 +149,7 @@ export async function recomputeOrderFromInvoices(
             unitsPerBox: shape.unitsPerBox,
             ...(shape.unitLabel !== undefined ? { unitLabel: shape.unitLabel } : {}),
             unitPrice: agg.unitPrice,
+            ...movedPriceLabel(existing, agg, invoices),
             subtotal: lineSubtotal,
             // RF-4: mirror the billed category tax back onto the order line.
             categoryTaxAmount: lineCategoryTax,

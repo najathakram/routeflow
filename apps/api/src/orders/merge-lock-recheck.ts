@@ -150,7 +150,7 @@ export async function readMergeGroup(
   // force: a loser with MORE THAN ONE DRAFT invoice, or a batch draft, is skipped (the merge removes only one plain mirror)
   const eligible = kind === "force" ? await withoutMultiDraftOrders(db, found) : found;
   const multiDraftSkipped = kind === "force" ? found.filter((o) => !eligible.includes(o)) : [];
-  // W-3576 (owner Q57): RouteFlow itself keeps a later day's order apart; a person's consolidate (`force`) joins all.
+  // W-3576 (owner Q57): RouteFlow itself joins only orders for one day; a person's consolidate (`force`) joins all.
   const dated =
     kind === "auto" && eligible.length > 1 && eligible.some((o) => o.requestedDeliveryDate);
   // a SHIP order never folds into a ROUTE one; a post-create sweep folds only the new order's path

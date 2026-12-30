@@ -9,6 +9,8 @@ import BuyerCartPage from "./page";
  */
 const mutateAsync = jest.fn();
 let capability: Record<string, unknown> | undefined;
+/** The open order the server would add a cart for `day` to; "" is the cart with no day. */
+let openFor: (day: string) => Record<string, unknown> | null = () => null;
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ seller: "acme" }),
@@ -37,13 +39,19 @@ jest.mock("@/lib/api/buyer", () => ({
   useBuyerCartQuote: () => ({ quote: undefined, busy: false }),
   useBuyerProducts: () => ({ data: { data: [] } }),
   useBuyerCreateOrder: () => ({ mutateAsync, isPending: false }),
-  useBuyerActiveOrder: () => ({ data: null, isSuccess: true, isError: false, refetch: jest.fn() }),
+  useBuyerActiveOrder: (_path?: string, day = "") => ({
+    data: openFor(day),
+    isSuccess: true,
+    isError: false,
+    refetch: jest.fn(),
+  }),
   useBuyerPromotions: () => ({ data: [] }),
   toPromotionRules: () => [],
 }));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  openFor = () => null;
   mutateAsync.mockResolvedValue({ id: "o1", orderNumber: "SO-1" });
 });
 
@@ -98,5 +106,53 @@ describe("buyer cart — a typed delivery date follows the gate (B1164)", () => 
     fireEvent.click(await screen.findByRole("button", { name: /place order/i }));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     expect(mutateAsync.mock.calls[0][0].requestedDeliveryDate).toBe("2026-12-01");
+  });
+});
+
+describe("buyer cart — orders for different days stay different orders (W-3578)", () => {
+  const friday = {
+    id: "o9",
+    orderNumber: "ORD-9",
+    fulfillPath: "ROUTE",
+    requestedDeliveryDate: "2027-01-01T00:00:00.000Z",
+  };
+  const pick = (value: string) => {
+    capability = { portalMethods: ["ROUTE"], portalDefault: "ROUTE", fleet: true };
+    const { container } = render(<BuyerCartPage />);
+    const input = container.querySelector('input[type="date"]') as HTMLInputElement;
+    if (value) fireEvent.change(input, { target: { value } });
+  };
+
+  it.each(["", "2027-01-01"])("day %p: the banner names the order's day", (day) => {
+    openFor = (d) => (d === "" || d === "2027-01-01" ? friday : null);
+    pick(day);
+    expect(screen.getByText(/will be added to your existing order/)).toHaveTextContent(
+      "Items will be added to your existing order #ORD-9 (delivery requested Jan 1, 2027)",
+    );
+    expect(screen.getByRole("button", { name: "Add to existing order" })).toBeEnabled();
+    expect(screen.queryByText(/stays as it is/)).not.toBeInTheDocument();
+  });
+
+  it("another day: the waiting order stays as it is, and the button places a new one", async () => {
+    openFor = (d) => (d === "" ? friday : null);
+    pick("2027-01-04");
+    expect(screen.getByText(/stays as it is/)).toHaveTextContent(
+      "Your order #ORD-9 stays as it is. This cart becomes its own order for Jan 4, 2027.",
+    );
+    expect(screen.queryByText(/will be added to your existing order/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Place order" }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(mutateAsync.mock.calls[0][0]).toMatchObject({
+      requestedDeliveryDate: "2027-01-04",
+      forceNew: false,
+    });
+  });
+
+  it("an order without a day: the banner names none; no open order: no sentence", () => {
+    openFor = (d) => (d === "" ? { ...friday, requestedDeliveryDate: null } : null);
+    pick("");
+    expect(screen.getByText(/will be added to your existing order/)).not.toHaveTextContent(
+      /delivery requested/,
+    );
   });
 });

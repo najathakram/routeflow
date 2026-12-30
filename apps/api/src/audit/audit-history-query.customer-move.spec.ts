@@ -51,6 +51,7 @@ function harness(
   const db = {
     auditLog: { findMany },
     invoicePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    emailDelivery: { findMany: jest.fn().mockResolvedValue([]) },
     stockMovement: { findMany: jest.fn() },
     user: { findMany: jest.fn().mockResolvedValue([{ id: "u1", username: "pat" }]) },
     customer: { findMany: customerFindMany },

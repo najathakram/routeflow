@@ -105,6 +105,12 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
   },
 }));
 
+let mockPriceEditAllowed = true;
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  usePriceEditAllowed: () => mockPriceEditAllowed,
+}));
+
 // scan_v2: the flag and the camera are the two seams. The flag is a mutable stub; the camera hook
 // hands the test the screen's onDetect so a barcode can be injected without getUserMedia.
 let mockScanV2 = false;
@@ -230,6 +236,20 @@ describe("CreateOrderModal - the remembered price pre-fill (SA-1072)", () => {
   });
   afterEach(() => {
     mockPriceHistory = undefined;
+    mockPriceEditAllowed = true;
+  });
+
+  // W-3621: a sent price is refused (403) without the price right; with none sent the server books the memory itself.
+  it.each([
+    ["typed down to 7", { lastPrice: 7, stickyPrice: null }, "$10.00"],
+    ["typed up to 12", { lastPrice: 12, stickyPrice: 12 }, "$12.00"],
+  ])("no price right, %s: the line sends no unitPrice", async (_, row, shown) => {
+    mockPriceEditAllowed = false;
+    mockPriceHistory = { "prod-1": { ...row, listPriceAtTime: 10 } };
+    expect(await scanned(1)).toContain(shown);
+    fireEvent.click(screen.getByRole("button", { name: "Create Order" }));
+    await waitFor(() => expect(createOrderMutate).toHaveBeenCalled());
+    expect(createOrderMutate.mock.calls[0][0].items[0]).not.toHaveProperty("unitPrice");
   });
 
   it("B13: a tier price remembered from a SPECIAL line doesn't pre-fill", async () => {

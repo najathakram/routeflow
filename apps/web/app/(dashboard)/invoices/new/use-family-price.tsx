@@ -67,6 +67,7 @@ export function useFamilyPrice({
       family: productFamily(g.product)?.key,
       size,
       price: Number(g.unitPrice),
+      list: Number(g.unitLabel ? g.listPrice : g.product?.pricePerUnit) || undefined,
       typed: !!g.priceEdited,
       special:
         !!g.product &&
