@@ -70,7 +70,7 @@ function entry<T>(e: PolicyEntry<T>): PolicyEntry<T> {
 }
 
 /** W-2207: how cost figures beside a product or sale line show on screen. Display only, never access control (maySeeCost is). */
-export const COST_DISPLAY_VALUES = ["off", "hidden", "visible"] as const;
+export const COST_DISPLAY_VALUES = ["standard", "off", "hidden", "shown"] as const;
 export type CostDisplay = (typeof COST_DISPLAY_VALUES)[number];
 
 export const AT_DOOR_EDIT_MODES = ["amend", "replace", "disabled"] as const;
@@ -400,11 +400,13 @@ export const POLICY_REGISTRY = [
     area: "pricing",
     kind: "enum",
     schema: z.enum(COST_DISPLAY_VALUES),
-    default: "visible",
+    // W-3689: "nothing chosen" is its own value, so a page can tell it from a business that chose. The older API
+    // answered "visible" for that, so "shown" is a new word: a page never takes the old answer for a choice.
+    default: "standard",
     scopes: ["TENANT"],
     description:
-      "How cost shows beside products and sale lines: 'visible' = always shown (today); " +
-      "'hidden' = behind an eye the person taps; 'off' = not shown on those screens. " +
+      "How pages with cost figures start: 'standard' = nothing chosen (New sale hidden, other pages shown); " +
+      "'shown' = shown; 'hidden' = behind an eye the person taps; 'off' = not shown on those screens. " +
       "This hides cost from people looking at the screen; it does not change who may see cost.",
     added: "2026-12-15",
   }),
