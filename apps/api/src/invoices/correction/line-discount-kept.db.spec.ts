@@ -725,8 +725,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       const { id: _l, orderId: _o, components: _c, ...li } = lineItems[0];
       await w.p.order.update({ where: { id }, data: { status: "PENDING" } });
       const money = { status: "PENDING" as const, subtotal: 95, total: 95 };
-      const createdAt = new Date(one.createdAt.getTime() - 60_000); // the newest order takes the others in
-      const two = await w.p.order.create({ data: { ...one, ...money, createdAt } });
+      const two = await w.p.order.create({ data: { ...one, ...money } });
       const base = {
         ...li,
         orderId: two.id,
@@ -740,6 +739,8 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
         where: { tenantId: w.tenantId },
         data: { updatedAt: new Date(Date.now() - 60_000) },
       });
+      const updatedAt = new Date(Date.now() - 120_000); // the order changed last takes the others in
+      await w.p.order.update({ where: { id: two.id }, data: { updatedAt } });
       await w.run(() => all.h.orders.forceConsolidateCustomer(w.customer.id));
       const live = await w.p.order.findMany({
         where: { tenantId: w.tenantId, status: { not: "CANCELLED" } },
