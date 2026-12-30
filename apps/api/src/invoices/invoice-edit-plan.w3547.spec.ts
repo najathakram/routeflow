@@ -55,12 +55,12 @@ const item = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const edit = (items: any[], stored: StoredEditRow[]) =>
+const edit = (items: any[], stored: StoredEditRow[], products = productMap) =>
   buildEditedLines({
     items,
     stored,
     matches: matchEditLines(items, stored),
-    productMap,
+    productMap: products,
     categoryMap,
     clampFreeUnits: clampLineFreeUnits,
     warn: jest.fn(),
@@ -157,6 +157,80 @@ describe("W-3547: what keeps its stored answer", () => {
   it("a quoted line keeps its quote's pack, and its quote's 'none recorded'", () => {
     expect(create({ packSnapshot: 6 })).toMatchObject({ unitsPerBox: 6, categoryTaxAmount: 6 });
     expect(create({ packSnapshot: null })).toMatchObject({ unitsPerBox: null });
+  });
+});
+
+describe("W-3547: a line stored without a split keeps its pack only as the fallback", () => {
+  const boxed = (unitsPerBox: number | null) =>
+    new Map([["prod-box", { id: "prod-box", unitsPerBox, trackedCategoryId: "cat-lv" }]]) as never;
+  const today24 = boxed(24);
+  const at = (unitsPerBox: number | null, over: Record<string, unknown> = {}) =>
+    row({ productId: "prod-box", unitsPerBox, categoryTaxAmount: 12, ...over });
+  const sent = (over: Record<string, unknown>) => [item({ boxes: 2, pieces: 0, ...over })];
+
+  // The same request on a line stored with no pack at all is what the line answered before W-3547.
+  it.each([
+    ["a split at today's 24", { qty: 48 }, { boxes: 2, subtotal: 62 }],
+    ["a split at a size of its own, 18", { qty: 36 }, { unitsPerBox: 18, categoryTaxAmount: 18 }],
+    ["a split and its size", { qty: 48, unitsPerBox: 24 }, { boxes: 2, subtotal: 62 }],
+    ["under one box and the size", { qty: 6, boxes: 0, pieces: 6, unitsPerBox: 24 }, { pieces: 6 }],
+  ])("%s is saved as before, money included", (_what, over, want) => {
+    const saved24 = edit(sent(over), [at(12)], today24);
+
+    expect(saved24).toMatchObject({ unitsPerBox: 24, ...want });
+    expect(saved24).toEqual(edit(sent(over), [at(null)], today24));
+  });
+
+  it("a split at the line's own 12 stays at 12, also under one box and with no pack on the product", () => {
+    const own = { unitsPerBox: 12, boxes: 2, subtotal: 62, categoryTaxAmount: 12 };
+
+    expect(edit(sent({ qty: 24 }), [at(12)], today24)).toMatchObject(own);
+    expect(edit(sent({ qty: 24 }), [at(12)], boxed(null))).toMatchObject(own);
+    expect(edit(sent({ qty: 6, boxes: 0, pieces: 6 }), [at(12)], today24)).toMatchObject({
+      unitsPerBox: 12,
+      subtotal: 15.5,
+      categoryTaxAmount: 3,
+    });
+  });
+
+  it("a count that names no size falls back on the line's own; with none it is refused", () => {
+    expect(edit(sent({ qty: 25 }), [at(12)], today24)).toMatchObject({
+      unitsPerBox: 12,
+      qty: 25,
+      boxes: 2,
+      subtotal: 62,
+      categoryTaxAmount: 12.5,
+    });
+    expect(() => edit(sent({ qty: 25 }), [at(null)], today24)).toThrow("set the box and piece");
+  });
+
+  it("a size that contradicts the sent count is refused", () => {
+    for (const over of [
+      { qty: 24, unitsPerBox: 24 },
+      { qty: 25, unitsPerBox: 24 },
+      { qty: 48, unitsPerBox: 12 },
+    ])
+      expect(() => edit(sent(over), [at(12)], today24)).toThrow(/disagrees|is not 2 boxes/);
+  });
+
+  it("a line stored WITH a split keeps its own size over today's", () => {
+    const split = at(12, { qty: 24, boxes: 2, pieces: 0 });
+
+    expect(() => edit(sent({ qty: 48 }), [split], today24)).toThrow("this line's pack is 12");
+    expect(edit(sent({ qty: 24, unitPrice: 32 }), [split], today24)).toMatchObject({
+      unitsPerBox: 12,
+      categoryTaxAmount: 12,
+      subtotal: 64,
+    });
+  });
+
+  it("a price change alone keeps the line's 12, not today's 24", () => {
+    expect(edit([item({ unitPrice: 32 })], [at(12)], today24)).toMatchObject({
+      unitsPerBox: 12,
+      boxes: null,
+      categoryTaxAmount: 12,
+      subtotal: 64,
+    });
   });
 });
 

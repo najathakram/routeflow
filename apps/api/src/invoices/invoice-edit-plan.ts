@@ -24,11 +24,12 @@
  *     re-pack and needs the operator's `unitsPerBox` (SA-196); with no stored pack it comes from the
  *     payload's own split, else the operator's explicit `unitsPerBox` (integer >= 2, checked: qty must equal
  *     boxes x pack + pieces, and it may never disagree with a recoverable pack). Never the live
- *     product, never a sibling's pack. A changed line that was stored with a box split (or is sent
- *     with one) and has no recoverable pack is refused: "set the box and piece count for <line> to
- *     edit it". A brand-new line (no stored row) or a row swapped to another product has no snapshot:
- *     the write moment is the snapshot moment, so the live pack is its last resort (SA-077), stored
- *     with or without a split.
+ *     product, never a sibling's pack. A line stored WITHOUT a split holds its pack only as the fallback:
+ *     a sent count that names a size is taken at that size (W-3547). A changed line that was stored
+ *     with a box split (or is sent with one) and has no recoverable pack is refused: "set the box and
+ *     piece count for <line> to edit it". A brand-new line (no stored row) or a row swapped to another
+ *     product has no snapshot: the write moment is the snapshot moment, so the live pack is its last
+ *     resort (SA-077), stored with or without a split.
  */
 
 import { BadRequestException } from "@nestjs/common";
@@ -291,7 +292,7 @@ function recoverChangedPack(
   productChanged: boolean,
 ): { pack: number | null; boxes: number | null; pieces: number | null; attested?: boolean } {
   const hasSplit = item.boxes != null || item.pieces != null;
-  const ownPack = rowOwnPack(row, productChanged);
+  const rowPack = rowOwnPack(row, productChanged);
   const splitPack = hasSplit
     ? packFromOwnSplit({ qty: item.qty, boxes: item.boxes, pieces: item.pieces })
     : null;
@@ -301,6 +302,11 @@ function recoverChangedPack(
       `Line "${lineLabel(item)}": unitsPerBox must be a whole number of 2 or more`,
     );
   }
+  // W-3547: a line stored without a split never had its pack counted out, so a sent count that names a size (its own, or
+  // with unitsPerBox) is taken at that size; the line's pack is only the fallback.
+  const sentPack = hasSplit ? (splitPack ?? explicit) : null;
+  const loose = row.boxes == null && row.pieces == null;
+  const ownPack = loose && sentPack != null && sentPack !== rowPack ? null : rowPack;
   // SA-196: a NEW split that implies a different pack than the row's own snapshot never wins
   // silently — it is a re-pack, so the operator must attest it (unitsPerBox = the implied pack),
   // which is then audited.
