@@ -115,6 +115,16 @@ it("a draft with a Case line: the prices by name, and Adjust prices opens the pa
   expect(screen.getByText(/^Override unit prices on this invoice/)).toBeInTheDocument();
 });
 
+it("back at a former customer, the price it had there is not called today's", () => {
+  show({ movedPrices: [{ id: "li-Cola", was: 20, price: 18, back: true }] }, [
+    line("Cola", 20),
+    line("Water", 120, { unitLabel: "Case", qty: 72, boxes: 3, unitsPerBox: 24 }),
+  ]);
+  expect(
+    screen.getByText("When this invoice was last with acme-b: Cola $18.00."),
+  ).toBeInTheDocument();
+});
+
 it("the draft of an open order with a Case line opens Edit, which takes it", () => {
   show(
     {

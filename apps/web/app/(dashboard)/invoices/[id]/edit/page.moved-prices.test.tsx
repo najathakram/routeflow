@@ -391,17 +391,23 @@ it("no record of the move: Undo until Save, and the page says so", async () => {
   expect(values()).toEqual(["20.00"]);
 });
 
-it("no button: its price is named once, or that there is none; a line that already has it is not named", async () => {
+it("no button: the lines not changed, each with its price or why there is none; one that already has it is not named", async () => {
   const { user } = await open(
-    [cola(), gum(), water()],
-    own({
-      Cola: { left: true },
-      Gum: { left: true, price: undefined },
-      Water: { left: true, price: 120 },
-    }),
+    [cola(), gum(), water(), line("Tea", 20, { qty: 1 }), line("Milk", 20, { qty: 1 })],
+    [
+      ...own({
+        Cola: { left: true },
+        Gum: { left: true, price: undefined },
+        Water: { left: true, price: 120 },
+      }),
+      { id: "li-Tea", was: 20, left: true, price: 21, back: true },
+      { id: "li-Milk", was: 20, left: true, unread: true },
+    ],
   );
   expect(
-    screen.getByText("acme-b's prices: Cola $18.00. No price found for acme-b: Gum."),
+    screen.getByText(
+      "Not changed: Cola (acme-b's price is $18.00), Gum (no price found for acme-b), Tea (it was $21.00 when this invoice was last with acme-b), Milk (acme-b's price couldn't be read just now).",
+    ),
   ).toBeInTheDocument();
   expect(button(/^(Use|Update|Undo)/)).not.toBeInTheDocument();
   await type(user, 0, "18");

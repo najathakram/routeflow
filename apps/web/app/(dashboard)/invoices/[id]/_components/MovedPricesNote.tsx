@@ -17,7 +17,7 @@ export function MovedPricesNote(o: { invoice: Invoice; onAdjust: () => void }) {
     const line = invoice.items?.find((it) => it.id === m.id);
     const now = Number(line?.unitPrice);
     const price = line && offerOf(m, now, m.was ?? now);
-    return price === undefined ? [] : [{ name: line!.description, price }];
+    return price === undefined ? [] : [{ ...m, name: line!.description, price }];
   });
   if (
     invoice.status !== "DRAFT" ||

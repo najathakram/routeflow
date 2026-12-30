@@ -109,10 +109,6 @@ export function useMovedPrices(o: {
       row(offered, false, offer, words.updateAll(n || k)),
       row(updated, true, after, k === 1 ? "Undo" : "Undo all"),
     ];
-    const left = (known: boolean) =>
-      leftOut
-        .filter((r) => (r.m.price != null) === known)
-        .map((r) => ({ name: r.it.description, price: r.m.price! }));
     return (
       <div
         data-moved-prices=""
@@ -121,7 +117,12 @@ export function useMovedPrices(o: {
         {n + k > 0 && (n ? two : two.reverse())}
         {!n && !k && back && <FamilyPriceOffer text={words.areBack} />}
         {leftOut.length > 0 && (
-          <FamilyPriceOffer text={words.leftOut(left(true), left(false), who)} />
+          <FamilyPriceOffer
+            text={words.leftOut(
+              leftOut.map((r) => ({ ...r.m, name: r.it.description })),
+              who,
+            )}
+          />
         )}
       </div>
     );
