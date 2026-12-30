@@ -147,6 +147,7 @@ describe("buildReceiptModel (stored rows -> the shared ReceiptModel)", () => {
             product: {
               name: "Strawberry",
               variantName: "Strawberry",
+              nameIsWhole: false,
               parentProductId: "p-1",
               parent: { name: "Vape 50K" },
             },

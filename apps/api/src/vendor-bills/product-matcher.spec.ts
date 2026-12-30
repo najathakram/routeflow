@@ -13,6 +13,7 @@ const product = (overrides: Partial<CatalogProduct> = {}): CatalogProduct => ({
   unitSku: null,
   parentProductId: null,
   parent: null,
+  nameIsWhole: false,
   ...overrides,
 });
 
@@ -44,6 +45,52 @@ describe("composedProductName", () => {
       parent: { name: "Big Red Chewing Gum" },
     });
     expect(composedProductName(variant)).toBe("Big Red Chewing Gum Cinnamon");
+  });
+
+  it("keeps a marked product's whole name after its family was renamed (W-3743)", () => {
+    const variant = product({
+      name: "Acme Bar 15K - Mint",
+      variantName: "Mint",
+      nameIsWhole: true,
+      parentProductId: "fam-1",
+      parent: { name: "Acme Bar 20K" },
+    });
+    expect(composedProductName(variant)).toBe("Acme Bar 15K - Mint");
+  });
+});
+
+describe("matchLine: one flavor name in two families (W-3743)", () => {
+  const flavor = (id: string, family: string, sku: string | null = null) =>
+    product({
+      id,
+      name: "Mint",
+      variantName: "Mint",
+      sku,
+      parentProductId: `fam-${id}`,
+      parent: { name: family },
+    });
+  const two = [flavor("b", "Acme Pod", "POD-1"), flavor("a", "Acme Bar")];
+  const match = (raw: string, sku: string | null, products: CatalogProduct[]) =>
+    matchLine(raw, sku, products, buildTokenWeights(products));
+
+  it("offers both and picks neither", () => {
+    expect(match("Mint", null, two)).toEqual({
+      matchedProductId: null,
+      matchedProductName: null,
+      confidence: "low",
+      candidates: [
+        { productId: "a", name: "Acme Bar - Mint", sku: null, score: 1 },
+        { productId: "b", name: "Acme Pod - Mint", sku: "POD-1", score: 1 },
+      ],
+    });
+  });
+
+  it.each([
+    ["the only product named so", "Mint", null, two.slice(1), "a"],
+    ["the whole name", "acme pod - mint", null, two, "b"],
+    ["the item code", "Mint", "POD-1", two, "b"],
+  ])("stays sure with %s", (_label, raw, sku, products, id) => {
+    expect(match(raw, sku, products)).toMatchObject({ matchedProductId: id, confidence: "high" });
   });
 });
 
