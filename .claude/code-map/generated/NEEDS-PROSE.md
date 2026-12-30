@@ -37,6 +37,7 @@
 - api `apps/api/src/tracked-categories/` (11 files)
 - api `apps/api/src/units/` (9 files)
 - api `apps/api/src/users/` (15 files)
+- web `apps/web/components/cost/` (1 files)
 - web `apps/web/components/credits/` (1 files)
 - web `apps/web/components/customers/` (1 files)
 - web `apps/web/components/record-kit/` (1 files)

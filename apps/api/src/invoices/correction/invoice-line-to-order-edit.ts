@@ -9,7 +9,7 @@ import { roundMoney } from "@routeflow/pricing";
 import type { ExcessHold, OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
-import { mayEditIssuedInvoice } from "../issued-edit-permission";
+import { accessMayEditSale, mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { heldWithCounts } from "../../orders/old-delivered-count";
 import { keptLooseSplit, requestsUnit } from "../../orders/unit-line-build";
@@ -65,7 +65,7 @@ import { takesReason } from "../../orders/staff-override";
  *
  * This file holds no transaction, takes no row lock and never names the Order lock (order-lock-callers.guard.spec.ts):
  * its reads are plain and unlocked, and the engine re-judges everything under its own locks. With the switch off it
- * answers `null` and the save gets today's 409 ORDER_LINKED.
+ * answers `null` and the save gets today's 409 ORDER_LINKED, except to a person who may edit any invoice (`isSaleEdit`).
  */
 
 const EPS = 0.0005;
@@ -450,7 +450,8 @@ interface SaleEditReads {
 
 /**
  * The translator's checks and reads, shared by the save and the preview (one body: the preview is a dry run of the save).
- * `null`: not a sale correction (no order, switch off, a draft the mirror door doesn't take): today's answer.
+ * `null`: not a sale correction (no order, a draft the mirror door doesn't take, or the switch off for anyone but a person
+ * whose access may edit any invoice, W-3734): today's answer.
  * `preview` skips the token checks (the preview is advisory; the save re-judges the token under the invoice lock), except
  * when a sent line id is gone.
  */
@@ -462,9 +463,10 @@ async function readSaleEdit(
   preview: boolean,
 ): Promise<SaleEditReads | null> {
   const tenantId = deps.prisma.getTenantId();
-  // order-less, a draft, or the switch off: today's answer (409 ORDER_LINKED for an issued sale invoice)
+  // not a sale edit (`isSaleEdit`): today's answer (409 ORDER_LINKED for an issued sale invoice)
   const mirror = !!dto.items && (await mirrorDoorOpen(deps, tenantId, inv, actor));
-  if (!mirror && !(await isSaleEdit(deps.featureConfig, tenantId, inv))) return null;
+  const byAccess = () => accessMayEditSale(deps.prisma, actor, tenantId, inv.orderId);
+  if (!mirror && !(await isSaleEdit(deps.featureConfig, tenantId, inv, byAccess))) return null;
   const orderId: string = inv.orderId;
   // VOID, WRITTEN_OFF and NOT_ADMIN refuse as today; ORDER_LINKED does not. B1593 (R3): status, PAID, FILED and
   // ZERO_TOTAL are judged at the write seam under the lock (`SaleRevision.assertEditable`), never on this read.
@@ -639,7 +641,7 @@ async function editOrderOfSale(
   return send(items);
 }
 
-/** `null`: not a sale correction (no order, a draft, switch off, or only a fee line left out): today's answer. */
+/** `null`: not a sale correction (`readSaleEdit`), or only a fee line left out: today's answer. */
 export async function translateInvoiceEdit(
   deps: SaleEditDeps,
   inv: Record<string, any>,
@@ -786,7 +788,7 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
  * run, once with the lines' own answers when the request sends them (W-2581), else once per answer to a shipped cut (once
  * when nothing shipped is cut), each as a dry run the engine rolls back after restating the invoice (`SaleRevisionInput.dryRun`), so the figures are the order engine's own, never a second planner.
  * A refusal the save would answer (HttpException with a code) is `wouldRefuse`, not an error. `null`: not a sale edit
- * (switch off, a draft): the caller's answer stands. W-2580: with every line as stored it is the details' own dry run.
+ * (`readSaleEdit`): the caller's answer stands. W-2580: with every line as stored it is the details' own dry run.
  */
 export async function previewSaleEdit(
   deps: SaleEditDeps,

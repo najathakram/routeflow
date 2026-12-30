@@ -30,7 +30,12 @@ type ToastFn = NonNullable<ReturnType<typeof useOptionalToast>>["toast"];
  * The way out for a print that silently did nothing. Best effort and AFTER every PDF was handed to the printer: a missing
  * toast provider or a browser without object URLs must never stop (or fail) the printing itself.
  */
-function offerOpenPdf(toast: ToastFn | undefined, blob: Blob, index: number, total: number): void {
+export function offerOpenPdf(
+  toast: ToastFn | undefined,
+  blob: Blob,
+  index: number,
+  total: number,
+): void {
   if (!toast) return;
   try {
     // A URL of its own: the print helper revokes its own after a minute, and this one outlives the toast.

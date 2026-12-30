@@ -28,6 +28,32 @@ export function readMoveMeta(meta: unknown): MoveMeta | null {
   };
 }
 
+/** The latest `invoice.customer-changed` row of an invoice (the one reader of "the last move": Undo and the response id). */
+export async function lastCustomerMove(
+  db: any,
+  tenantId: string | null | undefined,
+  invoiceId: string,
+) {
+  return db.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "invoice",
+      entityId: invoiceId,
+      action: CUSTOMER_MOVE_ACTION,
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, createdAt: true, meta: true },
+  });
+}
+
+/** W-3621: a line as the invoice's last move wrote it down, when its price was no staff discount then. */
+export async function lineBeforeMove(db: any, tenantId: string | null | undefined, id: string) {
+  const move = await lastCustomerMove(db, tenantId, id);
+  const lines: any[] = JSON.parse(move?.meta?.extra?.lines ?? "[]");
+  return (lineId?: string) =>
+    lines.find((l) => l.id === lineId && ["STANDARD", "SPECIAL"].includes(l.priceType));
+}
+
 /** A tenant client or the global one: only the customer model is read here, and every where carries `tenantId`. */
 type Db = { auditLog: any; customer: any };
 

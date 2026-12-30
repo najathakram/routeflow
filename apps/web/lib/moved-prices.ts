@@ -57,6 +57,8 @@ export const movedWords = {
       .filter(Boolean)
       .join(" ");
   },
+  /** Instead of naming every line. */
+  unread: (who: string) => `${who}'s prices couldn't be read just now.`,
   /** Lines without a button. */
   leftOut: (lines: Named[], who: string) =>
     `Not changed: ${lines.map((l) => `${l.name} (${reason(l, who)})`).join(", ")}.`,

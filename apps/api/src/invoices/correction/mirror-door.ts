@@ -1,4 +1,4 @@
-import { accessMayEdit } from "../issued-edit-permission";
+import { accessMayEdit, accessMayEditSale } from "../issued-edit-permission";
 import { ConflictException, ForbiddenException } from "@nestjs/common"; // discount-source: exempt (reads no money; the draft is restated by reconcileOrderDraftInvoice)
 import { InvoiceStatus, OrderStatus, RouteRunStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
@@ -90,6 +90,7 @@ export async function billsWholeOrder(db: any, orderId: string): Promise<boolean
  * May this person change this invoice's lines before delivery? Asked by the save, the preview and the offer below.
  * `false` is today's answer (the 400 that points to the order). A caller the door is not for is refused with 403.
  * W-2672: a saved draft (order DRAFT) opens by the switch alone, for whoever may issue it; anyone else gets today's 400.
+ * W-3734: an undelivered order's draft opens by its switch, or for a person whose access may edit any invoice.
  */
 export async function mirrorDoorOpen(
   deps: { prisma: DoorPrisma; featureConfig: InvoiceLedConfig },
@@ -106,7 +107,11 @@ export async function mirrorDoorOpen(
     if (!(await readInvoiceLedStrict(db, tenantId))) return false;
     if (!(await issueSaleOffered(deps, actor, inv as IssuableInvoice))) return false;
   } else {
-    if (!(await readModeStrict(db, tenantId, INVOICE_EDIT_BEFORE_DELIVERY_KEY))) return false;
+    if (
+      !(await readModeStrict(db, tenantId, INVOICE_EDIT_BEFORE_DELIVERY_KEY)) &&
+      !(await accessMayEditSale(deps.prisma, actor, tenantId, inv.orderId))
+    )
+      return false;
     const order = await undeliveredOrder(db, inv.orderId);
     if (!order || (await billsAtShipment(deps.featureConfig, tenantId, order, true))) return false;
   }

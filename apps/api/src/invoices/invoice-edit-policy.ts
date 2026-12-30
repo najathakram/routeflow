@@ -9,7 +9,7 @@ import type {
 } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { mayEditIssuedInvoice } from "./issued-edit-permission";
+import { accessMayEditSale, mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
 import { QTY_EPSILON, shouldSkipInPlaceResync } from "../orders/merge-idempotency";
@@ -752,7 +752,8 @@ export async function invoiceStaffDetailFields(
       ? await loadInvoiceEditInputs(prisma.forTenant(), inv)
       : {};
   // B1593 (P2): the translator's own test, so a sale invoice's Edit button answers what its PATCH answers (no lock)
-  const saleEdit = admin && (await isSaleEdit(featureConfig, prisma.getTenantId(), inv));
+  const byAccess = () => accessMayEditSale(prisma, actor, prisma.getTenantId(), inv.orderId!);
+  const saleEdit = admin && (await isSaleEdit(featureConfig, prisma.getTenantId(), inv, byAccess));
   // IF-2a: the switch, so the Edit button agrees with the save (which re-reads it under the lock); read only where it
   // can change the decision, and the per-line credit only when there is credit to judge (a sale's is the engine's).
   const correctIssued =
