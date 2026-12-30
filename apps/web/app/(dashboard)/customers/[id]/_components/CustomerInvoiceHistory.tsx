@@ -96,21 +96,19 @@ export function CustomerInvoiceHistory({
     return () => clearTimeout(timer);
   }, [searchText, search]);
 
+  const invoicesQuery = useInvoices(
+    historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page, limit }),
+    { enabled: pageSize.ready },
+  );
   const {
     data: invoicesData,
     isLoading: invoicesQueryLoading,
     isError: invoicesFailed,
     refetch,
-  } = useInvoices(
-    historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page, limit }),
-    { enabled: pageSize.ready },
-  );
+  } = invoicesQuery;
   const invoicesLoading = invoicesQueryLoading || (!pageSize.ready && !invoicesData);
   const invoices = invoicesData?.data ?? [];
-  const soldOf = useInvoicesSold(
-    showSold && !columns.loading ? invoices.map((inv) => inv.id) : [],
-    search || undefined,
-  );
+  const soldOf = useInvoicesSold(invoicesQuery, showSold && !columns.loading, search || undefined);
   const meta = invoicesData?.meta;
   const total = meta?.total ?? invoices.length;
   const totalPages = meta?.totalPages ?? 1;

@@ -124,10 +124,20 @@ describe("W-3656 what was sold on the invoices of a page", () => {
       ...{ name: "Mint", variantName: "Mint", parentProductId: "f" },
       parent: { name: "Acme Shot", tenantId },
     });
-    expect(await rows([line("i1", "a", 2, flavor("t1"))])).toEqual([
+    expect(await rows([line("i1", "Mint", 2, flavor("t1"))])).toEqual([
       ["i1", "Acme Shot - Mint: 2 pcs"],
     ]);
-    expect(await rows([line("i1", "a", 2, flavor("t2"))])).toEqual([["i1", "Mint: 2 pcs"]]);
+    expect(await rows([line("i1", "Mint", 2, flavor("t2"))])).toEqual([["i1", "Mint: 2 pcs"]]);
+  });
+
+  it("a product renamed since, a line typed over: one line reads as on the invoice; two read the product", async () => {
+    const zero = { id: "p1", name: "Acme Zero" };
+    const cola = line("i1", "Acme Cola", 2, zero);
+    const lines = [cola, line("i1", "Printed for Acme Deli", 4, { name: "Acme Bag" })];
+    expect(await rows(lines, { search: "cola" })).toEqual([
+      ["i1", "Acme Cola: 2 pcs", "Printed for Acme Deli: 4 pcs"],
+    ]);
+    expect(await rows([cola, cola])).toEqual([["i1", "Acme Zero: 4 pcs"]]);
   });
 
   it("a product that couldn't be read: no answer for that invoice only", async () => {

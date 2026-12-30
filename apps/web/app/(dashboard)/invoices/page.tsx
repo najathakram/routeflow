@@ -635,10 +635,7 @@ export default function InvoicesPage() {
 
   const invoices = data?.data ?? [];
   // Asked once the columns are known, so only a list that shows the column asks.
-  const soldOf = useInvoicesSold(
-    showSold && !columns.loading ? invoices.map((inv) => inv.id) : [],
-    listParams.search,
-  );
+  const soldOf = useInvoicesSold(invoicesQuery, showSold && !columns.loading, listParams.search);
   const soldCell = (inv: Invoice, card?: boolean) =>
     showSold && <InvoiceSoldCell sold={soldOf(inv.id)} of={inv.invoiceNumber} card={card} />;
   const meta = data?.meta;

@@ -67,8 +67,11 @@ jest.mock("@/lib/hooks/useBusinessColumns", () => ({
 }));
 const mockSoldAsked = jest.fn();
 jest.mock("@/lib/api/invoices-sold", () => ({
-  useInvoicesSold: (ids: string[]) => {
-    mockSoldAsked(ids);
+  useInvoicesSold: (list: { data?: { data: { id: string }[] } }, on: boolean) => {
+    mockSoldAsked(
+      on,
+      list.data?.data.map((inv) => inv.id),
+    );
     return () => [{ name: "Acme Bolt", headline: "3 pcs" }];
   },
 }));
@@ -184,7 +187,7 @@ describe("W-3656 what was sold", () => {
     mockSold = true;
     apiGet.mockResolvedValue({ data: { data: rows, meta: { total: 1 } } });
     view();
-    expect(mockSoldAsked).toHaveBeenLastCalledWith([row("1").id]);
+    expect(mockSoldAsked).toHaveBeenLastCalledWith(true, [row("1").id]);
     expect(screen.getByRole("columnheader", { name: "What was sold" })).toBeInTheDocument();
     expect(screen.getByRole("listitem")).toHaveTextContent("Acme Bolt · 3 pcs");
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
@@ -194,7 +197,7 @@ describe("W-3656 what was sold", () => {
   });
   it("the column is off for the business: no cell, no request", () => {
     view();
-    expect(mockSoldAsked).toHaveBeenLastCalledWith([]);
+    expect(mockSoldAsked).toHaveBeenLastCalledWith(false, expect.anything());
     expect(document.body).not.toHaveTextContent(/What was sold|Acme Bolt/);
   });
 });

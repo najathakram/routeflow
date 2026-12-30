@@ -172,7 +172,9 @@ describe("invoices list: the business's columns", () => {
     const { container } = renderWithProviders(<InvoicesPage />);
     await ready();
     expect(await screen.findAllByText("Acme Bolt")).toHaveLength(2);
-    expect(soldReads()).toEqual([["/invoices/sold", { params: { ids: "inv-1" } }]]);
+    expect(soldReads()).toEqual([
+      ["/invoices/sold", { params: { ids: "inv-1" }, signal: expect.anything() }],
+    ]);
     for (const where of [row(), card(container)]) {
       const products = () =>
         within(where)

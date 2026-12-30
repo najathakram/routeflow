@@ -28,9 +28,13 @@ describeDb("W-3656: what was sold, list and page - real Postgres", () => {
       { productId: (await make(pods[1])).id, qty: 5, boxes: 0, pieces: 5, unitsPerBox: 10 },
       { productId: (await flavor("Lime", family.id)).id, ...boxed },
       { productId: (await flavor("Plum", family.id)).id, ...boxed },
-      { productId: (await flavor("Fig", theirs.id)).id, ...boxed },
-      { productId: (await make("Acme Bolt")).id, qty: 3 }, // an old line: no split, no pack size
-      { productId: (await make("Acme Can", { unitsPerBox: null, unit: "can" })).id, qty: 4 },
+      { productId: (await flavor("Fig", theirs.id)).id, ...boxed, description: "Fig" },
+      { productId: (await make("Acme Bolt")).id, qty: 3, description: "Acme Bolt, old name" }, // no split, no pack size
+      {
+        productId: (await make("Acme Can", { unitsPerBox: null, unit: "can" })).id,
+        qty: 4,
+        description: "Acme Can",
+      },
       { qty: 1 },
     ];
     await prisma.invoiceItem.createMany({
@@ -56,7 +60,7 @@ describeDb("W-3656: what was sold, list and page - real Postgres", () => {
       { name: "Acme Pod 30K 5-CT", headline: "31 pcs" },
       { name: "Acme Shot", headline: "52 pcs" },
       { name: "Fig", headline: "26 pcs" },
-      { name: "Acme Bolt", headline: "1 line" },
+      { name: "Acme Bolt, old name", headline: "1 line" },
       { name: "Acme Can", headline: "4 cans" },
       { name: "Other lines", headline: "1 line" },
     ]);
