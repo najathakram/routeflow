@@ -67,10 +67,6 @@ const EXEMPT: Record<string, { writes: number; reason: string }> = {
     writes: 3,
     reason: "a unit rename rewrites baseUnitLabel, packLabel and unit by nameKey; never category",
   },
-  "products/product-name-rules.ts": {
-    writes: 1,
-    reason: "W-3743: a kept name makes way; writes the name only",
-  },
   "products/product-code-release.ts": {
     writes: 2,
     reason: "moves sku/barcode/unitSku to and from their retired columns only",

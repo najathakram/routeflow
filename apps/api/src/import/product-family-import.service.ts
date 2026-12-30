@@ -25,6 +25,7 @@ import { productDisplayName, sameName } from "../products/product-display-name";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { assertValidParent, HAS_VARIANTS_MESSAGE, type ParentDb } from "../products/product-parent";
 import {
+  enterFamily,
   bareVariantLabel,
   isPrefixOnly,
   stripParentPrefix,
@@ -32,7 +33,7 @@ import {
   type VariantName,
 } from "../products/product-variant-name";
 import type { CatalogTx } from "../products/product-catalog-sync";
-import { nameHolder, nameTakenMessage } from "../products/product-name-rules";
+import { nameHolder } from "../products/product-name-rules";
 import { ProductsService } from "../products/products.service";
 
 /** SA-823 section 5: the most rows a file with a Family column may carry (it fits the largest known catalog, 2,202). */
@@ -330,11 +331,9 @@ export class ProductFamilyImportService {
     for (let moved = true; moved;) {
       moved = false;
       byLabel = new Map();
-      const given: string[] = [];
       for (const r of rows) {
         const d = plan.decisions.get(r.index)!;
         if (d.skip !== undefined) continue;
-        if (!d.existing) given.push(d.shown);
         const k = `${d.target.key}\u0000${d.shown.toLowerCase()}`;
         byLabel.set(k, [...(byLabel.get(k) ?? []), r.index]);
       }
@@ -346,11 +345,10 @@ export class ProductFamilyImportService {
           (!d.existing && repeated.has(i)) ||
           byLabel.get(`${key}\u0000${d.shown.toLowerCase()}`)!.length > 1;
         const excludeIds = d.existing ? [d.existing.id] : [];
-        const q = { tenantId, parentProductId: id, name: d.shown, family: name, excludeIds, given };
+        const q = { tenantId, parentProductId: id, name: d.shown, family: name, excludeIds };
         // eslint-disable-next-line no-await-in-loop -- only a row that has another name to go to
-        if (shared || (id && (await nameHolder(this.prisma.forTenant(), q, false)))) {
-          const end = !shared && !d.existing && "shown" in d.next && d.next.shown === d.shown;
-          plan.decisions.set(i, end ? { skip: nameTakenMessage(d.label, true) } : d.next);
+        if (shared || (id && (await nameHolder(this.prisma.forTenant(), q)))) {
+          plan.decisions.set(i, d.next);
           moved = true;
         }
       }
@@ -642,8 +640,11 @@ export class ProductFamilyImportService {
       !sameName(r.nameCell, target.name)
         ? r.nameCell
         : undefined;
-    const write = (name?: string) =>
-      variantNameWrite(existing, target.name, { name, variantName: label });
+    const write = (name?: string) => {
+      const names = variantNameWrite(existing, target.name, { name, variantName: label });
+      const inside = !!existing?.parentProductId && existing.parentProductId === target.id;
+      return inside ? names : enterFamily(names, target.name);
+    };
     // The file's name, else the product's own, else the flavor alone, as before W-3743 (a new row: "Family - flavor").
     const short = existing
       ? { name: own, variantName: own, nameIsWhole: false }

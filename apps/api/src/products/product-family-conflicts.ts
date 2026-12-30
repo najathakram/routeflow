@@ -111,23 +111,23 @@ export async function codeTakenBy(
   return out;
 }
 
-/** The active-only name rule (SA-603a): an ACTIVE same-name product in the same parent scope conflicts. `check`: only look. */
+/** The active-only name rule (SA-603a): an ACTIVE same-name product in the same parent scope conflicts. */
 export async function nameTakenBy(
   tx: CatalogTx,
   tenantId: string,
   names: readonly FamilyNameInput[],
-  opts?: { excludeProductIds?: readonly string[]; check?: boolean },
+  opts?: { excludeProductIds?: readonly string[] },
 ): Promise<FamilyRowConflict[]> {
   const out: FamilyRowConflict[] = [];
   const gone = opts?.excludeProductIds ?? [];
-  const given = names.map((n) => n.name.trim());
   for (const n of names) {
     // eslint-disable-next-line no-await-in-loop
-    const holder = await nameHolder(
-      tx,
-      { ...n, tenantId, name: n.name.trim(), excludeIds: gone.concat(n.excludeId ?? []), given },
-      !opts?.check,
-    );
+    const holder = await nameHolder(tx, {
+      ...n,
+      tenantId,
+      name: n.name.trim(),
+      excludeIds: gone.concat(n.excludeId ?? []),
+    });
     if (holder) {
       out.push({
         row: n.row,

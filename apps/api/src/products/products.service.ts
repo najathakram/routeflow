@@ -1,6 +1,7 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { productCodeInUse } from "./product-code-in-use";
 import {
+  enterFamily,
   bareVariantNames,
   stripParentPrefix,
   variantNameWrite,
@@ -842,7 +843,7 @@ export class ProductsService {
       const excludeIds = excludeId ? [excludeId] : [];
       // SA-603a: an INACTIVE product never holds a name or a code (released in the write tx).
       const named = { tenantId, name, family, parentProductId, excludeIds };
-      if (await nameHolder(this.prisma.forTenant(), named, false)) {
+      if (await nameHolder(this.prisma.forTenant(), named)) {
         throw new ConflictException(
           nameTakenMessage(stripParentPrefix(p.name, p.family), !!p.parentProductId),
         );
@@ -1245,7 +1246,7 @@ export class ProductsService {
       excludeIds: [existing.id],
     };
     const isTaken = async (name: string) =>
-      !!(await nameHolder(this.prisma.forTenant(), { ...inFamily, name }, false));
+      !!(await nameHolder(this.prisma.forTenant(), { ...inFamily, name }));
     if (parentId) {
       // An old short row is judged by its stored label, as it always was, not by the flavor beside it.
       const judged = (n: VariantName, family?: string | null) =>
@@ -1254,8 +1255,9 @@ export class ProductsService {
           family,
         );
       const moves = parentId !== existing.parentProductId;
-      let names = planned ?? variantNameWrite(stored, familyName, sent);
-      let keptShortName = false;
+      const asked = planned ?? variantNameWrite(stored, familyName, sent);
+      let names = moves && !planned ? enterFamily(asked, familyName) : asked;
+      let keptShortName = names !== asked;
       const isStored = names.name === stored.name;
       const typed =
         sent.name !== undefined &&
@@ -1371,7 +1373,8 @@ export class ProductsService {
       options.names,
     );
     if (names) {
-      if (dto.name !== undefined || names.name !== existing.name) dto.name = names.name;
+      if (names.name !== existing.name) dto.name = names.name;
+      else delete dto.name; // a name another save wrote meanwhile stays
       if (dto.variantName !== undefined || names.variantName !== (existing.variantName ?? null)) {
         dto.variantName = names.variantName as string;
       }
@@ -1813,11 +1816,6 @@ export class ProductsService {
           excludeId: id,
           reactivating,
         });
-      } else if (names && nameParentId && names.variantName !== existing.variantName) {
-        // a flavor-only change is never refused; a kept name that reads the same still makes way
-        const name = productDisplayName({ ...names, parentProductId: nameParentId }, familyName);
-        const named = { tenantId, parentProductId: nameParentId, name, family: familyName };
-        await nameHolder(tx, { ...named, excludeIds: [id] }, true);
       }
       if (effectiveBarcode) {
         await assertBarcodeAvailable(tx, { tenantId, productId: id, code: effectiveBarcode });

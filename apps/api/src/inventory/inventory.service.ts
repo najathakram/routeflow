@@ -1197,7 +1197,7 @@ export class InventoryService {
               const named = { ...inFamily, name: `${parent.name} - ${bare}`, family: parent.name };
               const nameTaken =
                 (await tx.product.findFirst({ where: shows, select: { id: true } })) ??
-                (await nameHolder(tx, named, true));
+                (await nameHolder(tx, named));
               if (nameTaken) {
                 throw new BadRequestException(
                   `A variant named "${input.newVariant.name}" already exists for this product`,

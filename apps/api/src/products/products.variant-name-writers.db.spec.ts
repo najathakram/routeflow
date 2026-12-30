@@ -244,9 +244,9 @@ describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real
           await patch(t, p.id, dto);
         }
         expect(await fresh(p.id)).toMatchObject({
-          name: "Mint plain",
+          name: "Acme Bar - Mint plain",
           variantName: "Mint plain",
-          nameIsWhole: false,
+          nameIsWhole: true,
           parentProductId: fam.id,
         });
       },
@@ -318,13 +318,26 @@ describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real
       expect(Number(after.pricePerUnit)).toBe(4);
     });
 
-    describe("a kept name that names another flavor makes way", () => {
-      /** "Acme Bar - Mint" linked with the flavor "Mint plain": the name stays whole. */
+    it("a complete name that says its flavor stays, and holds itself", async () => {
+      const { t, fam, bulk } = await setUp("holds");
+      const p = await mk(t, "Acme Bar - Mint 5ct");
+      expect(await bulk(p.id, "Mint")).toMatchObject({ failed: [], keptShortNames: [] });
+      const add = (name: string) => mk(t, name, { parentProductId: fam.id, variantName: name });
+      await expect(add("Mint 5ct")).rejects.toMatchObject({ status: 409 });
+      await add("Mint");
+      expect(await fresh(p.id)).toMatchObject({ name: "Acme Bar - Mint 5ct", variantName: "Mint" });
+    });
+
+    describe("a product linked with another flavor settles its own name; no later save touches it", () => {
+      /** "Acme Bar - Mint" linked with the flavor "Mint plain". */
       const withKept = async (label: string, ...labels: string[]) => {
         const s = await setUp(label, ...labels);
         const kept = await mk(s.t, "Acme Bar - Mint");
-        expect((await s.bulk(kept.id, "Mint plain")).failed).toEqual([]);
-        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint");
+        expect(await s.bulk(kept.id, "Mint plain")).toMatchObject({
+          failed: [],
+          keptShortNames: [kept.id],
+        });
+        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint plain");
         const grid = (dto: Record<string, unknown>) =>
           inTenant(s.t, () => families.updateVariants(s.fam.id, dto as never, null));
         const split = (name: string) => splitInto(s.t, s.fam.id, name);
@@ -358,13 +371,12 @@ describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real
         );
       };
       const BOTH = ["Acme Bar - Mint", "Acme Bar - Mint plain"];
-      const renames = (id: string) =>
-        prisma.auditLog.findMany({ where: { entityId: id, action: "product.name-changed" } });
 
       it.each(["create", "grid", "split", "link", "page rename", "grid rename", "variant window"])(
         "%s: the new Mint is saved, each product reads its own name",
         async (door) => {
           const { t, fam, rows, bulk, kept, grid, split, seen } = await withKept("way", "Ice");
+          const linked = await fresh(kept.id);
           const mint = { name: "Mint", variantName: "Mint" };
           const before = ["Acme Bar - Ice"];
           if (door === "create") await mk(t, "Mint", { ...mint, parentProductId: fam.id });
@@ -385,13 +397,8 @@ describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real
             name: "Acme Bar - Mint plain",
             variantName: "Mint plain",
             nameIsWhole: true,
+            updatedAt: linked.updatedAt,
           });
-          expect((await renames(kept.id)).map((r) => r.meta)).toEqual([
-            expect.objectContaining({
-              before: { name: "Acme Bar - Mint" },
-              after: { name: "Acme Bar - Mint plain" },
-            }),
-          ]);
           if (door === "variant window") return; // an old short row only shows its flavor: it holds "Ice"
           // once more: now it is taken
           await expect(mk(t, "Mint", { ...mint, parentProductId: fam.id })).rejects.toMatchObject({
@@ -426,21 +433,9 @@ describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real
         await grid({ add: [{ name: "Mint", pricePerUnit: "1" }], deactivate: [kept.id] });
         expect(await seen()).toEqual(["Acme Bar - Mint"]);
         expect(await labels(kept.id)).toEqual({
-          name: "Acme Bar - Mint",
+          name: "Acme Bar - Mint plain",
           variantName: "Mint plain",
         });
-      });
-
-      it("its own name is taken too: refused, and nothing is written", async () => {
-        const { t, fam, kept, grid } = await withKept("both");
-        await grid({ add: [{ name: "Mint plain", pricePerUnit: "1" }] });
-        const mint = { parentProductId: fam.id, variantName: "Mint" };
-        await expect(mk(t, "Mint", mint)).rejects.toMatchObject({ status: 409 });
-        await expect(grid({ add: [{ name: "Mint", pricePerUnit: "1" }] })).rejects.toMatchObject({
-          status: 409,
-        });
-        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint");
-        expect(await renames(kept.id)).toEqual([]);
       });
 
       it.each([
@@ -464,23 +459,19 @@ describeDb("B1 / W-3743 every variant-name writer: whole name, bare flavor (real
         await expect(
           inTenant(t, () => inventory.assignToVariants(dto as never, user.id)),
         ).rejects.toMatchObject({ status: 400 });
-        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint");
+        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint plain");
       });
 
       it("a check before a save answers the same and writes nothing", async () => {
-        const { t, kept, grid, fam } = await withKept("check");
-        const check = () =>
+        const { t, kept, fam } = await withKept("check");
+        const linked = await fresh(kept.id);
+        const check = (name: string) =>
           inTenant(t, () =>
-            products.assertIdentityAvailable({
-              name: "Acme Bar - Mint",
-              family: "Acme Bar",
-              parentProductId: fam.id,
-            }),
+            products.assertIdentityAvailable({ name, family: "Acme Bar", parentProductId: fam.id }),
           );
-        await check();
-        expect((await fresh(kept.id)).name).toBe("Acme Bar - Mint");
-        await grid({ add: [{ name: "Mint plain", pricePerUnit: "1" }] });
-        await expect(check()).rejects.toMatchObject({ status: 409 });
+        await check("Acme Bar - Mint");
+        await expect(check("Acme Bar - Mint plain")).rejects.toMatchObject({ status: 409 });
+        expect(await fresh(kept.id)).toEqual(linked);
       });
 
       it("stock split: a flavor an old row only shows stays refused", async () => {

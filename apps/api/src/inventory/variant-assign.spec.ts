@@ -474,14 +474,7 @@ describe("InventoryService.assignToVariants", () => {
     expect(probe.OR).toEqual(
       expect.arrayContaining([
         { name: { equals: "Zero", mode: "insensitive" }, nameIsWhole: false },
-        {
-          name: { equals: "Cola 24pk - Zero", mode: "insensitive" },
-          OR: [
-            { nameIsWhole: false },
-            { variantName: null },
-            { variantName: { equals: "Zero", mode: "insensitive" } },
-          ],
-        },
+        { name: { equals: "Cola 24pk - Zero", mode: "insensitive" } },
       ]),
     );
   });

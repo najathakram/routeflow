@@ -201,6 +201,20 @@ export function variantNameWrite(
 }
 
 /**
+ * W-3743: a product that enters a family settles its own name, once. "<family> - X" that doesn't say its flavor would
+ * show one thing and store another, so the flavor takes X's place; any other name stays as it is.
+ */
+export function enterFamily(names: VariantName, family: string | null): VariantName {
+  const label = stripParentPrefix(names.name, family);
+  const flavor = parentPattern(names.variantName);
+  if (!names.nameIsWhole || !flavor || label === names.name) return names;
+  const says = new RegExp(`(^|[^\\p{L}\\p{N}])${flavor}($|[^\\p{L}\\p{N}])`, "iu").test(label);
+  return says
+    ? names
+    : { ...names, name: `${family}${PRODUCT_NAME_SEPARATOR}${names.variantName}` };
+}
+
+/**
  * Writers that hold a batch of rows and already know the parent's name (family create / add / rename, a grid):
  * rewrites each row's `name` in place to its bare label.
  */

@@ -77,7 +77,7 @@ async function deriveHolders(
       });
     }
   }
-  const holder = await nameHolder(tx, { ...input, excludeIds: [productId] }, false);
+  const holder = await nameHolder(tx, { ...input, excludeIds: [productId] });
   if (holder) {
     out.push({
       code: API_ERROR_CODES.NAME_TAKEN,
