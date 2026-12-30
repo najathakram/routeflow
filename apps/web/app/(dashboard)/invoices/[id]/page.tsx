@@ -170,6 +170,7 @@ import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { MirrorDelivery } from "./_components/MirrorDelivery";
+import { MovedPricesNote } from "./_components/MovedPricesNote";
 import { NoEmailModal, type SendBlocked } from "./_components/NoEmailModal";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
@@ -1683,6 +1684,7 @@ export default function InvoiceDetailPage() {
 
       <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
       {saleUi.notice}
+      {isStaff && <MovedPricesNote invoice={invoice} onAdjust={() => setShowAdjustPanel(true)} />}
       <MirrorDelivery
         {...{ invoice, orderStoreOnly, rw, credit }}
         show={isPendingMirror && !saleUi.issuable}

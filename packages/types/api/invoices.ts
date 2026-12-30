@@ -1,5 +1,6 @@
 import type { API_ERROR_CODES } from "./error-codes";
 import type { ExcessHold } from "./order-edit-invoice-out-of-step";
+import type { MovedPrice } from "./moved-prices";
 
 /**
  * SA-1029: the per-piece price printed beside a pack line (display only; never stored, summed or multiplied back).
@@ -141,6 +142,8 @@ export interface InvoiceEditFields {
   issuedEditOn?: boolean;
   /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
   creditedLineIds?: string[];
+  /** W-3621: after a customer change, each line's price before and this customer's own (staff only). */
+  movedPrices?: MovedPrice[];
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
   voidSaleOffered?: boolean;
   /** W-2592: the save's own test: this person may change this draft's lines here before delivery (staff, an order's draft only). */

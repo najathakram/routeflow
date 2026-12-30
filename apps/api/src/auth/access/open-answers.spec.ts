@@ -380,11 +380,13 @@ describe("errors", () => {
     it("the invoice carries what the edit page needs, with the switch only, and no credit figure", async () => {
       const row = {
         id: "i1", status: "SENT", issuedEditOn: true, creditedLineIds: ["l1"], unitCost: 7,
+        movedPrices: [{ id: "l1", was: 20, reason: null, price: 18, unitCost: 7 }],
         editBlocked: { reason: "CREDIT", creditedTotal: 45 }, items: [{ id: "l1", overrideReason: "Deal", unitCost: 7 }],
       }; // prettier-ignore
       const key = "InvoicesController.findOne";
       expect(await as([access], key, row, SWITCH)).toEqual({
         id: "i1", status: "SENT", editableByMe: false, issuedEditOn: true, creditedLineIds: ["l1"],
+        movedPrices: [{ id: "l1", was: 20, reason: null, price: 18 }],
         editBlocked: { reason: "CREDIT" }, items: [{ id: "l1", overrideReason: "Deal" }],
       }); // prettier-ignore
       expect(await as([access], key, row)).toEqual({ id: "i1", status: "SENT", editableByMe: false, items: [{ id: "l1" }] }); // prettier-ignore
