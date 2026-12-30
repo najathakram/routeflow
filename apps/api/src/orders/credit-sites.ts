@@ -286,9 +286,9 @@ export interface CreditFacts {
   projectedTotal: number;
   /**
    * W-2907: the edited order's total before the edit, read under its lock. An edit that doesn't raise it is never refused:
-   * over the limit it is saved and recorded. Absent (a new order): judged.
+   * over the limit it is saved and recorded. Absent (a new order): judged. A function is read only over the limit.
    */
-  storedTotal?: number;
+  storedTotal?: number | (() => Promise<number>);
   /**
    * W-2801: the total a refusal is judged on when it is lower than `projectedTotal` (an edit's `totalWithoutKeptPieces`),
    * read only when `projectedTotal` is over the limit. The write is then saved and recorded, never refused.
@@ -346,7 +346,8 @@ export async function judgeCreditAt(
       return "allow";
     }
     const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
-    const { storedTotal } = facts;
+    const stored = facts.storedTotal;
+    const storedTotal = typeof stored === "function" ? await stored() : stored;
     const raised =
       storedTotal == null || roundMoney(facts.projectedTotal) > roundMoney(storedTotal);
     if (act === "refuse" && raised) {

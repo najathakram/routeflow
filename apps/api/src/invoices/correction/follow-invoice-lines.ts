@@ -9,7 +9,8 @@ const pick = (row: any, keys: string[]) => Object.fromEntries(keys.map((k) => [k
 
 /** A box line whose count can't be read: its split doesn't add up, or it has none and its amount isn't count x price. */
 const unreadable = (row: any, line: any, amount: number) => {
-  const unitsPerBox = Number(row.unitsPerBox ?? line.unitsPerBox ?? 0);
+  const pack = row.unitsPerBox ?? line.unitsPerBox ?? row.orderItem.product?.unitsPerBox; // the product's only decides this
+  const unitsPerBox = Number(pack ?? 0);
   if (!(unitsPerBox > 1)) return false;
   const count = { qty: Number(row.qty), boxes: row.boxes, pieces: row.pieces, unitsPerBox };
   if (row.boxes != null || row.pieces != null) return !splitMatchesQty(count);
@@ -26,7 +27,8 @@ const unreadable = (row: any, line: any, amount: number) => {
  */
 export async function followInvoiceLines(tx: any, orderId: string, held: readonly any[]) {
   const invoice = { orderId, status: { not: InvoiceStatus.VOID } };
-  for (const row of await tx.invoiceItem.findMany({ where: { invoice } })) {
+  const include = { orderItem: { select: { product: { select: { unitsPerBox: true } } } } };
+  for (const row of await tx.invoiceItem.findMany({ where: { invoice }, include })) {
     const line = held.find((l) => l.id === row.orderItemId && l.status !== "CANCELLED");
     const alike = (keys: string[]) => keys.every((k) => same(row[k], line[k]));
     // the same pieces with no split on the invoice: the order's split stays

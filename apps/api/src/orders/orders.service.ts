@@ -3352,7 +3352,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 // computeLineSubtotal results + regular tax + category tax, cents-
                 // rounded, less the order's discount (W-762).
                 projectedTotal: total,
-                storedTotal: dl.totalBefore(priorOrderTotal),
+                storedTotal: () => dl.totalBefore(tx, priorOrderTotal, total),
                 refusalTotal: () =>
                   unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], order, {
                     taxRate,
@@ -3366,7 +3366,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 principal: user,
               },
             );
-          if (!inlineRet?.preview) await creditGate();
+          if (!inlineRet?.preview && !opts?.sale) await creditGate();
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
@@ -3417,6 +3417,7 @@ export class OrdersService implements OnApplicationBootstrap {
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
+        if (opts?.sale) await creditGate?.(); // the invoices' plan needs the order as written above
         await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, inlineRet); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
