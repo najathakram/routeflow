@@ -514,7 +514,11 @@ export class InlineReturnsQuoteService {
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
       seenOrderIds,
       edited: await editedPricesOf(db, dto, () =>
-        readInvoiceLed(this, this.prisma, this.prisma.getTenantId()),
+        readInvoiceLed(
+          { featureConfig: this.featureConfig },
+          this.prisma,
+          this.prisma.getTenantId(),
+        ),
       ),
       isTaxExempt: customer.isTaxExempt === true,
     });

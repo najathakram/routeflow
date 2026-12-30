@@ -143,7 +143,10 @@ export interface DeliveredLineEditInput {
     RestatedMoneyDeps & {
       invoicesService?: Pick<
         InvoicesService,
-        "resyncOrderInvoicesForEdit" | "voidInvoiceInTx" | "reconcileOrderDraftInvoice"
+        | "resyncOrderInvoicesForEdit"
+        | "followPartialPrices"
+        | "voidInvoiceInTx"
+        | "reconcileOrderDraftInvoice"
       >;
     };
   /** The pre-tx order read (with `lineItems`). */
