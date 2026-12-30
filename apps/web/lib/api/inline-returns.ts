@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { invalidateInvoiceMoney } from "./invoices";
+import { patchOrderItems, type OrderItemsSave } from "./orders";
 import type {
   CaptureInlineReturnRequest,
   InlineReturnQuoteResponse,
@@ -41,6 +42,9 @@ export type {
 // the server. The Returns section asks for it live (useLiveReturnQuote: 350 ms after the last
 // change, one request at a time), so there is no "Get quote" button.
 
+/** W-3747: with `edit` (the order page's save, not sent yet) the credit is asked of that save, which is then rolled back. */
+export type InlineReturnAsk = QuoteInlineReturnRequest & { edit?: OrderItemsSave };
+
 /**
  * POST /returns/inline/quote — read-only, customer-scoped (no orderId). Never writes a
  * Return row. Render its `chunks`/totals exactly as returned — no client-side money math
@@ -48,8 +52,16 @@ export type {
  * prices anything).
  */
 export function useInlineReturnQuote() {
-  return useMutation<InlineReturnQuoteResponse, Error, QuoteInlineReturnRequest>({
-    mutationFn: (dto) => apiClient.post("/returns/inline/quote", dto).then((r) => r.data),
+  return useMutation<InlineReturnQuoteResponse, Error, InlineReturnAsk>({
+    mutationFn: ({ edit, ...dto }) =>
+      edit
+        ? patchOrderItems({
+            ...edit,
+            ackSentRevert: true, // nothing is kept: the save itself still asks
+            inlineReturn: { items: dto.items, returnKey: "preview" },
+            previewReturn: true,
+          })
+        : apiClient.post("/returns/inline/quote", dto).then((r) => r.data),
     // the dialog shows the one message for a failed quote; the global error toast would stack a second on top of it
     meta: { localErrorToast: true },
   });

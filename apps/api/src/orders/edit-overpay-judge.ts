@@ -35,6 +35,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
+import { EditDryRun } from "./edit-dry-run";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
@@ -373,12 +374,7 @@ export async function judgeEditTail(
   throw new EditDryRun({ dryRun: true, invoicePreview: done.preview, wouldRefuse });
 }
 
-/** The dry run's answer travels as this error: thrown at the tail, it rolls the edit back; the controller returns 200. */
-export class EditDryRun extends Error {
-  constructor(readonly result: UpdateFromOrderDryRunResult) {
-    super("order edit dry run");
-  }
-}
+export { EditDryRun };
 
 /** B1659 C1b: what the edit hands the tail about "Update from order": the builder, the actor and the block, if any. */
 export interface EditInvoiceUpdate {

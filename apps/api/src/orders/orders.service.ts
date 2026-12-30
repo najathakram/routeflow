@@ -2027,7 +2027,7 @@ export class OrdersService implements OnApplicationBootstrap {
       (await cancelledLines.planCancelledLines(this.prisma, order, dto, user, isDiffPayload)).noop
     )
       return cancelledLines.readEditedOrder(this.prisma, orderId);
-    const inlineRet = await prepareInlineReturn(this.inlineReturns, dto.inlineReturn, user);
+    const inlineRet = await prepareInlineReturn(this.inlineReturns, dto.inlineReturn, user, dto);
     let inlineMinted: any = null; // #2094: emitted after the commit
     // units_v1: every branch below re-derives factor + price from the LIVE product (see the guard).
     const findOwner = () =>
@@ -2118,7 +2118,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // a SENT pending-mirror flips to DRAFT so the reconcile below re-syncs into it, and
     // a paid one throws cleanly before any mutation so money never detaches from a sent
     // document. No-op when there's no such invoice.
-    await inlineReturn.preflightInlineReturn(inlineRet, order, user, !postDeliveryEdit, dto.items); // #2178
+    await inlineReturn.preflightInlineReturn(inlineRet, order, user, !postDeliveryEdit); // #2178
     if (!postDeliveryEdit && !carrier.billsShip && !opts?.sale) {
       // Row 586: read-only here (a paid mirror still refuses cleanly before any mutation); the revert itself runs in the
       // edit tx under the Order lock (carrierRevertUnderLock), so a binding 409 rolls it back instead of stranding DRAFT.
@@ -3417,7 +3417,7 @@ export class OrdersService implements OnApplicationBootstrap {
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
-        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
+        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, inlineRet); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
         if (opts?.idempotency) {

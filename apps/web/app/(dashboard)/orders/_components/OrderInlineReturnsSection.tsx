@@ -14,8 +14,13 @@ import Link from "next/link";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
-import { hasAnyQtyEntered, type InlineReturnLineDraft } from "@routeflow/returns";
-import type { EditedLinePrice, InlineReturnQuoteResponse, ReturnReason } from "@routeflow/types";
+import {
+  creditOverrideProblem,
+  hasAnyQtyEntered,
+  type InlineReturnLineDraft,
+} from "@routeflow/returns";
+import type { OrderItemsSave } from "@/lib/api/orders";
+import type { InlineReturnQuoteResponse, ReturnReason } from "@routeflow/types";
 import {
   InlineReturnSection,
   type InlineReturnSectionState,
@@ -49,8 +54,8 @@ export interface OrderInlineReturnsSectionProps {
   /** Pre-fills lines from this order's own line items — the edit-mode host passes the order
    *  being edited; CreateOrderModal omits it (the order doesn't exist yet). */
   entryOrderId?: string;
-  /** W-3747: the edit's prices not saved yet, so the credit shown is the one the save gives. */
-  editedPrices?: EditedLinePrice[];
+  /** W-3747: that order's unsaved change, so the credit shown is the one the save gives. */
+  edit?: OrderItemsSave;
   /** Shown under the section — the host's own save-refusal message (item 4 of SA-484: kept
    *  visible with the form/edit mode still open, never the quote-only inline error
    *  InlineReturnSection already renders for its own quote calls). */
@@ -71,7 +76,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
   {
     customerId,
     entryOrderId,
-    editedPrices,
+    edit,
     refusalMessage,
     refusalReturn,
     reasonContext,
@@ -89,6 +94,8 @@ export const OrderInlineReturnsSection = React.forwardRef<
   const expandedRef = React.useRef(false);
   const genRef = React.useRef(0);
   expandedRef.current = expanded;
+  const editRef = React.useRef(edit);
+  editRef.current = edit;
   const hasLines = () => !!stateRef.current && hasAnyQtyEntered(stateRef.current.lines);
   const discard = () => {
     genRef.current += 1;
@@ -107,7 +114,12 @@ export const OrderInlineReturnsSection = React.forwardRef<
         return {
           lines: state.lines,
           captureReason: state.captureReason,
-          quoted: state.quoteStatus === "current",
+          // W-3747: a save the server refuses still goes, so its own dialogs (a warning, a paid invoice) can answer it
+          quoted:
+            state.quoteStatus === "current" ||
+            (!!editRef.current &&
+              state.quoteStatus === "refused" &&
+              !creditOverrideProblem(state.lines)),
           quote: state.quoteStatus === "current" ? state.quote : null,
           problem: state.problem,
         };
@@ -163,7 +175,7 @@ export const OrderInlineReturnsSection = React.forwardRef<
           entryOrderId={entryOrderId}
           // SA-1060 A-4: in edit mode the quote names the order being edited, so it prices what the save will see
           editingOrderId={entryOrderId}
-          editedPrices={editedPrices}
+          edit={edit}
           resetToken={resetToken}
           // the return's credit note is held for THIS order first, so it is not "for the next order"
           creditContext="thisOrder"

@@ -84,17 +84,6 @@ export class QuoteInlineReturnItemDto {
   reason?: string;
 }
 
-/** W-3747: one line's price as typed on the order being edited. */
-export class EditedLinePriceDto {
-  @IsString()
-  @IsNotEmpty()
-  orderItemId!: string;
-
-  @IsNumber()
-  @Min(0)
-  unitPrice!: number;
-}
-
 export class QuoteInlineReturnDto {
   @IsString()
   @IsNotEmpty()
@@ -144,13 +133,6 @@ export class QuoteInlineReturnDto {
   @IsString()
   @IsNotEmpty()
   editingOrderId?: string;
-
-  /** W-3747: with `editingOrderId`, its new prices not saved yet: one save credits the return at these. Read-only here. */
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => EditedLinePriceDto)
-  editedPrices?: EditedLinePriceDto[];
 
   /** B1660: the capture's reason (the items' fallback), read only for `restockDefault`. */
   @IsOptional()

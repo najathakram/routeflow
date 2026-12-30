@@ -36,6 +36,8 @@ export interface CandidateInvoiceLine {
   sourceOrderId: string;
   sourceInvoiceItemId: string;
   sourceOrderItemId: string | null;
+  invoiceId?: string; // W-3747
+  given?: number; // W-3747: money already given back on this line, its taxes included, by any memo or return
   productId: string;
   /** InvoiceItem.qty — the line's own axis (pieces for a box-split line, selling units
    * otherwise). Used ONLY as the proration axis inside `priceMatchedChunk` — never for
@@ -77,9 +79,6 @@ export interface CandidateInvoiceLine {
   /** SA-1091 A-1: the same, summed over EVERY line of the invoice and this request so far. ONE object shared by the invoice's lines,
    * so a slice also stops at what is left of each charge across the invoice (returns stored at an older price are not repriced). */
   invoiceTaken?: TakenAmounts;
-  /** W-3747: this line at the price it was invoiced at, when the save carrying the return changes it: a typed credit may go up
-   * to the higher of the two. */
-  before?: CandidateInvoiceLine;
 }
 
 /** Net (after the discount share), regular tax and category tax already taken from an invoice line or an invoice. */

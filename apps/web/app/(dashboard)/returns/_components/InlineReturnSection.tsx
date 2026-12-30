@@ -25,7 +25,6 @@ import { LINE_UNDO_MS } from "@/app/(dashboard)/orders/_components/useCounterLin
 import { useProducts } from "@/lib/api/products";
 import { useOptionalAuth } from "@/lib/auth-context";
 import type {
-  EditedLinePrice,
   InlineReturnQuoteChunk,
   InlineReturnQuoteResponse,
   ReturnReason,
@@ -58,7 +57,7 @@ import { unitWords } from "@routeflow/pricing";
 import { countNoun } from "@/lib/plural";
 import { creditOutcomeLine, type CreditContext } from "./refund-copy";
 import { useLiveReturnQuote, type LiveQuoteStatus } from "./useLiveReturnQuote";
-import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
+import type { InlineReturnAsk, useInlineReturnQuote } from "@/lib/api/inline-returns";
 
 // U-3a: returns carry no per-product label yet, so this prints the default words.
 const UW = unitWords();
@@ -107,8 +106,8 @@ export interface InlineReturnSectionProps {
   /** SA-1060 A-4: the order being EDITED, sent on the quote so it prices what the edit's save will see (the order edit's Returns
    *  section passes it; New order, the counter and the Returns dialog never do). */
   editingOrderId?: string;
-  /** W-3747: that order's prices typed and not saved yet. */
-  editedPrices?: EditedLinePrice[];
+  /** W-3747: that order's unsaved change: the credit is then the one its save gives. */
+  edit?: InlineReturnAsk["edit"];
   /** Bumping this value resets every field and re-seeds from `entryOrderId` — mirrors the
    *  original dialog's "fresh attempt every time it opens" effect. */
   resetToken?: string | number;
@@ -179,7 +178,7 @@ export function InlineReturnSection({
   sourceOrderId,
   preferOrderId,
   editingOrderId,
-  editedPrices,
+  edit,
   resetToken,
   getQuoteEnabled = true,
   waitingFor,
@@ -226,7 +225,7 @@ export function InlineReturnSection({
     sourceOrderId,
     preferOrderId,
     editingOrderId,
-    editedPrices,
+    edit,
     enabled: getQuoteEnabled && !locked,
     quoteMutation,
     quoteWhenEmpty,

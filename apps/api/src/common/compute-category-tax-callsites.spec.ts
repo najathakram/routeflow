@@ -59,7 +59,6 @@ const ALLOWLIST: { file: string; count: number; role: Role }[] = [
   { file: "invoices/price-adjustment-ledger.ts", count: 1, role: "recompute" }, // buildPriceAdjustmentUpdates (B662)
   { file: "orders/recompute-line-category-taxes.ts", count: 1, role: "recompute" }, // B297 PR3
   { file: "invoices/moved-prices.ts", count: 1, role: "recompute" }, // W-3621 putsBack: compares with the stored amount, writes nothing
-  { file: "returns/edited-price-quote.ts", count: 1, role: "recompute" }, // W-3747: a return's preview at a typed price, writes nothing
 ];
 
 describe("computeCategoryTax callsites — writer vs recompute (B297-SPEC.md §1/§2)", () => {
@@ -90,8 +89,8 @@ describe("computeCategoryTax callsites — writer vs recompute (B297-SPEC.md §1
     expect(offenders).toEqual([]);
   });
 
-  it("total computeCategoryTax( calls across apps/api/src is exactly 11 — 6 writer + 5 recompute", () => {
+  it("total computeCategoryTax( calls across apps/api/src is exactly 10 — 6 writer + 4 recompute", () => {
     const total = FILES.reduce((n, f) => n + callCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(11);
+    expect(total).toBe(10);
   });
 });

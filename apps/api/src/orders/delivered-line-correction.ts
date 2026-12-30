@@ -69,7 +69,12 @@ import {
   stockLinesOf,
   type SaleRevisionInput,
 } from "../invoices/correction/sale-revision";
-import { lockInlineReturnCustomer } from "./order-inline-return";
+import {
+  lockInlineReturnCustomer,
+  noteSale,
+  type PreparedInlineReturn,
+} from "./order-inline-return";
+import { pricesMoved } from "./edit-return-price";
 import {
   POST_DELIVERY_EDIT_STATUSES,
   routedByHeldLines,
@@ -143,13 +148,17 @@ export interface DeliveredLineEditInput {
     RestatedMoneyDeps & {
       invoicesService?: Pick<
         InvoicesService,
-        "resyncOrderInvoicesForEdit" | "voidInvoiceInTx" | "reconcileOrderDraftInvoice"
+        | "resyncOrderInvoicesForEdit"
+        | "voidInvoiceInTx"
+        | "reconcileOrderDraftInvoice"
+        | "followPartialPrices"
       >;
     };
   /** The pre-tx order read (with `lineItems`). */
   order: DeliveredModeInput["order"] & {
     lineItems?: DeliveredModeInput["held"];
     tenantId?: string | null;
+    customerId?: string;
   };
   dto: {
     items?: readonly DeliveredLockEntry[];
@@ -224,6 +233,8 @@ export interface DeliveredLineEdit {
     corrected: Map<string, number> | undefined,
     /** The after-save resync will run: it rebuilds an emptied draft to 0.00 (W-2646). */
     resyncFollows?: boolean,
+    /** W-3747: the return this save carries; a new price reaches the invoice before the return is credited from it. */
+    ret?: PreparedInlineReturn | null,
   ): Promise<void>;
   /** SA-1544 (ar): this attempt restated the invoices inside the edit tx, so the post-commit tail neither resyncs nor follows prices. */
   restatedInTx(): boolean;
@@ -382,6 +393,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restated = false;
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
+  let heldBefore: DeliveredModeInput["held"] = []; // W-3747: the lines under the Order lock, before the line writes
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
   let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
@@ -442,7 +454,35 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
-    async restateInvoices(tx, corrected, resyncFollows) {
+    async restateInvoices(tx, corrected, resyncFollows, ret) {
+      /** W-3747: what the after-save step would write, written now; that step then finds it done. */
+      const invoicesFirst = async (): Promise<void> => {
+        const staff = i.user?.role === UserRole.OPERATOR || i.user?.role === UserRole.TENANT_ADMIN;
+        if (!ret || restatedByEdit || !POST_DELIVERY_EDIT_STATUSES.has(lockedStatus)) return;
+        if (!(await pricesMoved(tx, i.order.id, heldBefore))) return;
+        const order = { orderId: i.order.id, customerId: i.order.customerId! };
+        await noteSale(tx, ret, order, i.user as never);
+        if (resyncFollows) {
+          const rows = await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
+            i.order.id,
+            unbilled,
+            tx,
+            after,
+            i.user?.sub ?? null,
+          );
+          restated = rows !== null; // null: the after-save update runs and reports it, as without a return
+          restatedRows = rows ?? [];
+        } else if (staff) {
+          const followed = await i.deps.invoicesService!.followPartialPrices(
+            i.order.id,
+            tx,
+            undefined,
+            unbilled,
+          );
+          restatedRows = followed.rows; // still said after the save, whose own follow finds nothing left to move
+          unbilled = 0; // handed on by that write
+        }
+      };
       // IF-1S.4 PR 4a: a preview stops here, whatever the restatement did: it reads the figures and throws, so the tx rolls back
       const dryRunStop = async (db: any): Promise<void> => {
         if (!i.sale?.dryRun) return;
@@ -471,6 +511,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
       restatedRows = [];
+      if (ret) ret.sale = undefined;
       if (isStampedAnswerOnly(i.dto)) return ended(tx); // W-2172: no money moves, so no invoice is restated and no credit settled
       // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
       if (projectedPass) {
@@ -489,6 +530,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if ((!corrected || corrected.size === 0) && !led) {
         // W-2646: this edit rebuilds no invoice in this tx.
         if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
+        await invoicesFirst();
         return ended(tx);
       }
       const live: Array<{
@@ -636,6 +678,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         select: { status: true },
       });
       lockedStatus = locked?.status ?? i.order.status;
+      heldBefore = held.map((l) => ({ ...l }));
       partsBefore = await readPartLines(tx, i.order.id);
       unbilled = await unbilledDiscount(tx, i.order.id);
       behind = (await loadResyncInputs(tx, i.order.id, ""))?.pairs ?? [];

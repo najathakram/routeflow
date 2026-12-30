@@ -123,7 +123,7 @@ describe("InlineReturnsService.assertWithinLineHeadroom (B948)", () => {
   });
   it("source pin: captureInTx calls it right after pricing and before the driver-cap read", () => {
     const src = readFileSync(join(__dirname, "inline-returns.service.ts"), "utf8");
-    const at = src.indexOf("await this.assertWithinLineHeadroom(tx, priced.chunks, {");
+    const at = src.indexOf("await this.assertWithinLineHeadroom(tx, priced.chunks)");
     expect(at).toBeGreaterThan(src.indexOf("priceInlineReturn("));
     expect(at).toBeLessThan(src.indexOf("sumInlineReturnCredit(tx, dto.orderId)"));
   });
@@ -148,7 +148,7 @@ describe("InlineReturnsService.assertWithinLineHeadroom (B948)", () => {
       src.indexOf("async preflightCapture("),
       src.indexOf("captureInTx + the credit issue"),
     );
-    expect(pre).toMatch(/assertWithinLineHeadroom\(db, priced\.chunks, \{\s*readOnly: true,/);
+    expect(pre).toMatch(/assertWithinLineHeadroom\(db, priced\.chunks, \{ readOnly: true \}\)/);
     expect(pre.indexOf("assertWithinLineHeadroom")).toBeLessThan(
       pre.indexOf("return priced.total"),
     );

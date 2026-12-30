@@ -83,7 +83,8 @@ import { withAfterCommit } from "../common/after-commit";
 import { alreadyUndone, billCashLeftInTx, shownCash, type CashInvoice } from "./cash-left";
 import type { UndoReturnDto } from "./dto/undo-return.dto";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
-import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
+import { InlineReturnsQuoteService, type SaleAsTyped } from "./inline-returns-quote.service";
+import { holdCredit } from "@routeflow/pricing";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { creditOverrideAuditItems } from "./inline-returns-pricing";
 import { assertWalkInCaptureRefused } from "./walk-in-return-guard";
@@ -131,11 +132,12 @@ import { returnCustomerLockKey } from "./return-customer-lock";
 import { denialText } from "../billing/denial-text";
 import { doorSkipsAddon, type InlineReturnDoor } from "./inline-returns-doors";
 import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
-import type { EditedPrices } from "./edited-price-quote";
 import type { InlineReturnHeadroomRefusal } from "@routeflow/types";
+import { totalChunks, type PricedChunk, type QuoteBreakdown } from "./inline-returns-pricing";
 
 /** The chunk fields the line-headroom check reads (the quote's and the capture's priced chunks both carry them). */
 type HeadroomChunk = {
+  productId?: string;
   sourceInvoiceItemId: string | null;
   pieces: number;
   subtotal: number;
@@ -395,6 +397,32 @@ export class InlineReturnsService {
     this.emitCreditNoteCreated(tenantId, minted);
   }
 
+  /** The return's credit as this transaction's save gives it: the capture's figure, and (W-3747) the edit page's preview. */
+  private async pricedInTx(
+    tx: any,
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    sale: SaleAsTyped | undefined,
+    lockGapOrders: readonly string[],
+  ) {
+    const priced = await this.quoteService.priceInlineReturn(
+      {
+        customerId: dto.customerId,
+        items: dto.items,
+        routeRunStopId: dto.routeRunStopId,
+        sourceOrderId: dto.sourceOrderId,
+        preferOrderId: dto.preferOrderId,
+      },
+      user,
+      tx,
+      { defaultSourceOrderId: dto.orderId, lockGapOrders, sale },
+    );
+    // B948 / SA-628a (c): a source line may never be credited past its value by a credit note + an inline return.
+    if (!sale) await this.assertWithinLineHeadroom(tx, priced.chunks);
+    else await this.holdToWhatIsLeft(tx, priced);
+    return priced;
+  }
+
   /**
    * capture()'s transaction body, VERBATIM, minus the customer advisory lock: the CALLER holds it
    * (`standalone capture` takes it first thing in its own tx; the order create/edit paths take it as
@@ -410,7 +438,7 @@ export class InlineReturnsService {
     tx: any,
     dto: CaptureInlineReturnDto,
     user: JwtPayload,
-    opts: { orderRouteRunId?: string | null; forRefund?: boolean; edited?: EditedPrices } = {},
+    opts: { orderRouteRunId?: string | null; forRefund?: boolean; sale?: SaleAsTyped } = {},
   ): Promise<{ replayed: boolean; ret: any; overCap: boolean }> {
     const tenantId = this.prisma.getTenantId();
     // SA-740 (row 190): lock the carrying order, plus the SOURCE sale when it is a different one, in ONE id-sorted,
@@ -486,23 +514,9 @@ export class InlineReturnsService {
 
     // Same pricing engine the quote endpoint uses, run on THIS transaction's client so
     // it reads the matching-set/prior-returned snapshot under the lock just taken.
-    const priced = await this.quoteService.priceInlineReturn(
-      {
-        customerId: dto.customerId,
-        items: dto.items,
-        routeRunStopId: dto.routeRunStopId,
-        sourceOrderId: dto.sourceOrderId,
-        preferOrderId: dto.preferOrderId,
-      },
-      user,
-      tx,
-      // SA-740: a WALK-IN's return is from the sale carrying it unless the caller names another source. F8: each source
-      // order's never-billed gap is read and taken under that order's row lock.
-      { defaultSourceOrderId: dto.orderId, lockGapOrders: lockedOrderIds, edited: opts.edited },
-    );
-
-    // B948 / SA-628a (c): a source line may never be credited past its value by a credit note + an inline return.
-    await this.assertWithinLineHeadroom(tx, priced.chunks, { moved: opts.edited?.moved });
+    // SA-740: a WALK-IN's return is from the sale carrying it unless the caller names another source. F8: each source
+    // order's never-billed gap is read and taken under that order's row lock.
+    const priced = await this.pricedInTx(tx, dto, user, opts.sale, lockedOrderIds);
 
     // W-913: a walk-in return is a till refund, never store credit: judged before any write (a REFUND keeps assertRefundable)
     if (!opts.forRefund) {
@@ -811,11 +825,7 @@ export class InlineReturnsService {
     // #2178: set on an UNDELIVERED order edit, whose linked-invoice revert runs next: price against
     // the matching set as it will be AFTER that revert (the reverted invoices left out), so a return
     // whose only pack evidence is this order's own SENT invoice refuses HERE, before the revert.
-    // W-3747: `editedPrices`: the prices the same save types, so this refuses what the capture would refuse and nothing else.
-    opts: {
-      revertOrderId?: string;
-      editedPrices?: ReadonlyArray<{ orderItemId: string; unitPrice: number }>;
-    } = {},
+    opts: { revertOrderId?: string } = {},
   ): Promise<number | null> {
     // B1106: same staff-path proof as preflightNewOrderReturn, before any read (the order edit's own entry).
     if (user.role !== UserRole.DRIVER) {
@@ -845,9 +855,6 @@ export class InlineReturnsService {
     const excludeInvoiceIds = opts.revertOrderId
       ? (await selectEditRevertedInvoices(db, opts.revertOrderId)).map((inv) => inv.id)
       : [];
-    const edited = opts.editedPrices
-      ? await this.quoteService.typedPrices(db, { ...dto, editedPrices: opts.editedPrices })
-      : undefined;
     const priced = await this.quoteService.priceInlineReturn(
       {
         customerId: dto.customerId,
@@ -857,17 +864,54 @@ export class InlineReturnsService {
       },
       user,
       db,
-      { excludeInvoiceIds, defaultSourceOrderId: dto.orderId, ...(edited ? { edited } : {}) },
+      { excludeInvoiceIds, defaultSourceOrderId: dto.orderId },
     );
     // B961: staff without the reason refuse HERE too (before the caller's revert commits); a driver is held at capture.
     this.alreadyReturnedPolicy(dto.items, priced.chunks, user);
     // B948 (Opus r1, B215 class): the SAME line-headroom refusal, read-only (no Invoice write, no lock), BEFORE the caller's
     // un-tx'd revert commits SENT->DRAFT; the in-tx check stays as the race backstop.
-    await this.assertWithinLineHeadroom(db, priced.chunks, {
-      readOnly: true,
-      moved: edited?.moved,
-    });
+    await this.assertWithinLineHeadroom(db, priced.chunks, { readOnly: true });
     return priced.total; // the dry-run total: a gate only; the edit path reserves ahead regardless (SA-292)
+  }
+
+  /** W-3747: the sale before this save's new prices reach its invoice. */
+  async saleAsTyped(tx: any, dto: CaptureInlineReturnDto, user: JwtPayload): Promise<SaleAsTyped> {
+    return this.quoteService.saleAsTyped(tx, dto, user);
+  }
+
+  /** W-3747: the edit page's preview: the save's own figure, in the save's own transaction (the caller rolls it back). */
+  async quoteInTx(tx: any, dto: CaptureInlineReturnDto, user: JwtPayload, sale?: SaleAsTyped) {
+    const priced = await this.pricedInTx(tx, dto, user, sale, []);
+    return this.quoteService.quote(dto as never, user, { inTx: { db: tx, priced } });
+  }
+
+  /**
+   * W-3747: a save that also changes the price is never refused for money given back earlier: the return gets what the goods are
+   * still worth at the new price. More PIECES than are left is refused as always.
+   */
+  private async holdToWhatIsLeft(
+    tx: any,
+    priced: QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> },
+  ): Promise<void> {
+    // goods already paid back for more than the whole sale is now worth: they come back for 0.00, there is nothing left to hold
+    const spent = new Set<HeadroomChunk>();
+    for (let n = 0; ; n++) {
+      let mine: PricedChunk[] = [];
+      const left = priced.chunks.filter((c) => !spent.has(c));
+      const over = await this.lineHeadroomRefusal(tx, left, {
+        over: (hit) => (mine = left.filter(hit)),
+      });
+      if (!over) break;
+      if (
+        n > priced.chunks.length * 3 ||
+        (over.requestedQty ?? 0) > (over.remainingQty ?? 0) + 0.001
+      )
+        throw new ConflictException(over);
+      holdCredit(mine, over.remaining, over.orderBound ? "gross" : "net");
+      if (over.remaining <= 0) mine.forEach((c) => spent.add(c));
+    }
+    for (const b of Object.values(priced.productBreakdown)) Object.assign(b, totalChunks(b.chunks));
+    Object.assign(priced, totalChunks(priced.chunks));
   }
 
   /**
@@ -890,13 +934,12 @@ export class InlineReturnsService {
        * The standalone capture() passes false: its intent has always been the whole credit, as issueCredit() writes it.
        */
       capIntentToOrderBalance?: boolean;
-      /** W-3747: the prices the order edit carrying this return has just written. */
-      edited?: EditedPrices;
+      sale?: SaleAsTyped;
     } = {},
   ): Promise<{ replayed: boolean; ret: any; overCap: boolean; minted: any }> {
     const captured = await this.captureInTx(tx, dto, user, {
       orderRouteRunId: opts.orderRouteRunId,
-      edited: opts.edited,
+      sale: opts.sale,
     });
     if (captured.replayed || captured.overCap) return { ...captured, minted: null };
     const ret = captured.ret;
@@ -921,7 +964,7 @@ export class InlineReturnsService {
   private async assertWithinLineHeadroom(
     tx: any,
     chunks: HeadroomChunk[],
-    opts: { readOnly?: boolean; moved?: ReadonlyMap<string, number> } = {},
+    opts: { readOnly?: boolean } = {},
   ): Promise<void> {
     const refusal = await this.lineHeadroomRefusal(tx, chunks, opts);
     if (refusal) throw new ConflictException(refusal);
@@ -935,12 +978,9 @@ export class InlineReturnsService {
   private async lineHeadroomRefusal(
     tx: any,
     chunks: HeadroomChunk[],
-    // W-3747: `moved` is what this save's new prices add, per invoice line (net) and per order (gross): the rows read here
-    // still hold the old prices.
-    opts: { readOnly?: boolean; moved?: ReadonlyMap<string, number> } = {},
+    // W-3747 `over`: told which of the chunks the refusal is about
+    opts: { readOnly?: boolean; over?: (hit: (c: HeadroomChunk) => boolean) => void } = {},
   ): Promise<InlineReturnHeadroomRefusal | null> {
-    const raiseOf = (id: string | null) => Math.max(0, (id && opts.moved?.get(id)) || 0);
-    const raise = (l: HeadroomLine) => ({ ...l, subtotal: l.subtotal + raiseOf(l.id) });
     const takes = new Map<string, { qty: number; amount: number }>();
     for (const c of chunks) {
       if (!c.sourceInvoiceItemId) continue;
@@ -986,7 +1026,7 @@ export class InlineReturnsService {
       });
       const lines: HeadroomLine[] = rows.map(toHeadroomLine);
       const credited = await loadLineCredits(tx, invoiceId, lines);
-      for (const line of lines.map(raise)) {
+      for (const line of lines) {
         const take = takes.get(line.id);
         if (!take) continue;
         if (line.productId) {
@@ -1007,6 +1047,7 @@ export class InlineReturnsService {
           amount: take.amount,
         });
         if (refusal) {
+          opts.over?.((c) => c.sourceInvoiceItemId === line.id);
           return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
@@ -1035,6 +1076,11 @@ export class InlineReturnsService {
         })) as Array<{ id: string; orderId: string | null }>
       ).map((r) => [r.id, r.orderId]),
     );
+    /** The source order of a chunk; its invoice when that has no order. */
+    const keyOf = (c: HeadroomChunk): string | null => {
+      const invoiceId = srcRows.find((r) => r.id === c.sourceInvoiceItemId)?.invoiceId;
+      return invoiceId ? (invoiceOrder.get(invoiceId) ?? `invoice:${invoiceId}`) : null;
+    };
     const takesBySourceOrder = new Map<string, Map<string, { qty: number; amount: number }>>();
     for (const t of invoiceProductTakes.values()) {
       const orderId = invoiceOrder.get(t.invoiceId);
@@ -1049,9 +1095,9 @@ export class InlineReturnsService {
     )) {
       if ((await countCreditableInvoices(tx, orderId)) < 2) continue;
       const pool = await loadOrderPool(tx, orderId);
-      pool.lines = pool.lines.map(raise);
       for (const [productId, take] of perProduct) {
         const refusal = pooledTakeRefusal(pool, productId, { amount: take.amount, qty: take.qty });
+        if (refusal) opts.over?.((c) => c.productId === productId && keyOf(c) === orderId);
         if (refusal)
           return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
@@ -1085,16 +1131,14 @@ export class InlineReturnsService {
       prev.gross += Number(c.subtotal) + Number(c.taxAmount ?? 0) + Number(c.categoryTax ?? 0);
       grossBySource.set(key, prev);
     }
-    for (const [, src] of [...grossBySource].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
-      const room = await loadOrderRefundRoom(tx, {
-        orderId: src.orderId,
-        invoiceId: src.invoiceId,
-      });
-      const more = raiseOf(src.orderId);
+    for (const [source, src] of [...grossBySource].sort(([x], [y]) =>
+      x < y ? -1 : x > y ? 1 : 0,
+    )) {
       const roomRefusal = orderRoomRefusal(
-        room && { ...room, billed: room.billed + more, room: room.room + more },
+        await loadOrderRefundRoom(tx, { orderId: src.orderId, invoiceId: src.invoiceId }),
         roundMoney(src.gross),
       );
+      if (roomRefusal) opts.over?.((c) => keyOf(c) === source);
       if (roomRefusal)
         return {
           code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,

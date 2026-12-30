@@ -243,8 +243,6 @@ const MODE_SITES: Record<string, string[]> = {
   "apps/api/src/orders/order-totals.ts": ["discountModeOf(order)"],
   // W-2801: the credit check's second total (the order without its kept loose pieces), on the ORDER's own mode (SA-1141 R3).
   "apps/api/src/orders/unit-line-edit.ts": ["discountModeOf(order)"],
-  // W-3747: a return's preview re-totals the stored invoice at a price typed on its order, on the invoice's own source.
-  "apps/api/src/returns/edited-price-quote.ts": ["discountModeOf(inv)"],
   // C-10: the mobile twin of web's seam below
   "apps/mobile/lib/discount-tax-base.ts": [
     "DISCOUNT_PRE_TAX_FROM",

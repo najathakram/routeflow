@@ -13,12 +13,8 @@ import {
   extractRefusalMessage,
   type InlineReturnLineDraft,
 } from "@routeflow/returns";
-import type {
-  EditedLinePrice,
-  InlineReturnQuoteResponse,
-  QuoteInlineReturnRequest,
-} from "@routeflow/types";
-import { useInlineReturnQuote } from "@/lib/api/inline-returns";
+import type { InlineReturnQuoteResponse } from "@routeflow/types";
+import { useInlineReturnQuote, type InlineReturnAsk } from "@/lib/api/inline-returns";
 import { QUOTE_FAILED_COPY, isQuoteFailure } from "./quote-failure";
 
 export const RETURN_QUOTE_DEBOUNCE_MS = 350;
@@ -59,7 +55,7 @@ export function useLiveReturnQuote({
   sourceOrderId,
   preferOrderId,
   editingOrderId,
-  editedPrices,
+  edit,
   enabled = true,
   quoteMutation,
   quoteWhenEmpty = false,
@@ -71,8 +67,8 @@ export function useLiveReturnQuote({
   preferOrderId?: string;
   /** SA-1060 A-4: the order being edited, sent only by the order edit's Returns section. */
   editingOrderId?: string;
-  /** W-3747: that order's prices typed and not saved yet. */
-  editedPrices?: EditedLinePrice[];
+  /** W-3747: that order's unsaved change, as its save would send it. */
+  edit?: InlineReturnAsk["edit"];
   /** False = the host is not ready (no carrying order yet) or the draft is locked: nothing is asked. */
   enabled?: boolean;
   /** B1660 PR-3b: another quote route (the credit memo's). Omitted = the gated inline quote, as always. */
@@ -86,9 +82,9 @@ export function useLiveReturnQuote({
     () => ({
       ...buildQuoteRequest(customerId, lines, undefined, sourceOrderId, editingOrderId),
       ...(preferOrderId ? { preferOrderId } : {}),
-      ...(editedPrices?.length ? { editedPrices } : {}),
+      ...(edit ? { edit } : {}),
     }),
-    [customerId, lines, sourceOrderId, preferOrderId, editingOrderId, editedPrices],
+    [customerId, lines, sourceOrderId, preferOrderId, editingOrderId, edit],
   );
   const key = React.useMemo(() => JSON.stringify(request), [request]);
   const invalid = React.useMemo(() => creditOverrideProblem(lines), [lines]);
@@ -103,9 +99,9 @@ export function useLiveReturnQuote({
   const [lastQuote, setLastQuote] = React.useState<InlineReturnQuoteResponse | null>(null);
 
   const latestKey = React.useRef("");
-  const latestRequest = React.useRef<QuoteInlineReturnRequest | null>(null);
+  const latestRequest = React.useRef<InlineReturnAsk | null>(null);
   const inFlight = React.useRef(false);
-  const wanted = React.useRef<{ key: string; request: QuoteInlineReturnRequest } | null>(null);
+  const wanted = React.useRef<{ key: string; request: InlineReturnAsk } | null>(null);
   const mounted = React.useRef(true);
   const mutateRef = React.useRef(mutation.mutate);
   mutateRef.current = mutation.mutate;
@@ -120,7 +116,7 @@ export function useLiveReturnQuote({
   }, []);
 
   const send = React.useCallback(
-    (sentKey: string, sentRequest: QuoteInlineReturnRequest) => {
+    (sentKey: string, sentRequest: InlineReturnAsk) => {
       if (inFlight.current) {
         wanted.current = { key: sentKey, request: sentRequest }; // one at a time: it goes when the one in flight is back
         return;

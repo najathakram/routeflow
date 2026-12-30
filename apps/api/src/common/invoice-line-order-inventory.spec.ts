@@ -67,8 +67,6 @@ const NOT_SHOWN: Record<string, string> = {
     "reads invoice line ids to find a credit standing on the order; shows no list (W-1726)",
   "orders/edit-overpay-judge.ts": "matches lines by id for the credit floor (B1595)",
   "orders/open-order-lines.ts": "sums",
-  "returns/edited-price-quote.ts":
-    "re-prices the lines a return's preview reads, by order line id (W-3747); shows no list",
   "returns/inline-returns-pricing.ts": "caps a return credit at the last paid price (W-1316)",
   "returns/inline-returns-quote.service.ts": "matches lines for a return",
   "returns/never-billed-gap.ts": "sums the billed split per line for the never-billed gap",

@@ -206,6 +206,50 @@ describe("order detail edit mode — Returns section (#2406)", () => {
     expect(patch.mock.calls[0][1].inlineReturn.reason).toBe("EXCESS_ORDER");
   });
 
+  const typePrice = (value: string) => {
+    const box = screen.getByLabelText("Price each, Widget");
+    fireEvent.change(box, { target: { value } });
+    fireEvent.blur(box);
+  };
+  const previews = () => patch.mock.calls.filter(([, body]) => body.previewReturn);
+  const saves = () => patch.mock.calls.filter(([, body]) => !body.previewReturn);
+
+  it("W-3747: with a price typed the credit is asked of the save itself, and that same body is saved", async () => {
+    await enterEditModeAndOpenReturns();
+    await waitForCurrentQuote();
+    expect(patch).not.toHaveBeenCalled(); // no change pending: the plain quote
+    patch.mockResolvedValue({ data: { ...QUOTE_REPLY, subtotal: 5.4, total: 5.4 } });
+
+    typePrice("1.8");
+    await waitFor(() => expect(previews()).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("return-summary")).toHaveTextContent("$5.40"));
+    expect(post.mock.calls.filter(([url]) => url === "/returns/inline/quote")).toHaveLength(1);
+
+    patch.mockResolvedValue({ data: order });
+    fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    const { previewReturn, ackSentRevert, inlineReturn, ...asked } = previews()[0][1];
+    const { inlineReturn: returned, ...saved } = saves()[0][1];
+    expect([previewReturn, ackSentRevert]).toEqual([true, true]);
+    expect(asked).toEqual(saved);
+    expect(asked.items).toEqual([expect.objectContaining({ id: "li-1", unitPrice: 1.8 })]);
+    expect(inlineReturn.items).toEqual(returned.items);
+  });
+
+  it("W-3747: a save the server refuses says so in the section, and Save still goes to its own dialogs", async () => {
+    await enterEditModeAndOpenReturns();
+    await waitForCurrentQuote();
+    patch.mockRejectedValue(
+      Object.assign(new Error("Request failed"), {
+        response: { status: 409, data: { message: "This change cuts an invoice" } },
+      }),
+    );
+    typePrice("1.8");
+    await screen.findByText("This change cuts an invoice");
+    fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+  });
+
   it("a refusal (4xx) keeps edit mode open and shows the message near the Returns section", async () => {
     await enterEditModeAndOpenReturns();
     await waitForCurrentQuote();
