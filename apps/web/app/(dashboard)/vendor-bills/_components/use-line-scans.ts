@@ -14,8 +14,10 @@ type Field = {
   rest: ReturnType<typeof createScanRest>;
   after?: Line;
   held: string; // its text before the key
+  tail?: string; // a number typed behind the last asked scan; undefined: none, or it can't be told
 };
 const done = () => "";
+const digits = (text: string) => text.replace(/\D/g, "");
 
 /** W-3584: a scan in a line's field counts on the bill. Its text leaves only when the catalog has exactly that code. */
 export function useLineScans<Row extends Line>(
@@ -32,7 +34,13 @@ export function useLineScans<Row extends Line>(
   const taken = React.useRef(new WeakMap<object, object>());
   scans.lines.current = {
     now: () => live.current?.rest.now(),
-    calm: () => live.current?.rest.calm(),
+    /** Also waits for the digit after "13.": a number box can't be given that, and the next key would go on at 13. */
+    calm: async () => {
+      for (let f; (f = live.current); await new Promise((next) => setTimeout(next, 50))) {
+        await f.rest.calm();
+        if (document.activeElement !== f.input || !/\D$/.test(f.tail ?? "")) return;
+      }
+    },
   };
   React.useEffect(() => () => live.current?.rest.end(), [scans.formNo]);
   const find = (line: object) => newest.current.find((row) => row[LINE] === line);
@@ -54,7 +62,7 @@ export function useLineScans<Row extends Line>(
   function settle(line: object, was: Line, product: ProductOption, f?: Field, there = true) {
     const name = f?.input.type !== "number";
     const picker = !f || f.input.dataset.enter !== undefined;
-    const typed = name ? "" : f!.rest.open().reduce((all, p) => (p.asked ? all : all + p.text), "");
+    const typed = name ? "" : f!.tail;
     let counts = true;
     change((prev) => {
       const scan = { line, was, after: f?.after, typed, name, picker, there };
@@ -64,6 +72,7 @@ export function useLineScans<Row extends Line>(
       return landed.rows ?? prev;
     }, f);
     if (f && counts && !f.input.value) f.input.value = ""; // a number box still shows "00-12", which is no value
+    if (typed === "" && !name && document.activeElement === f!.input) f!.input.select(); // the next figure goes over it
     return counts;
   }
 
@@ -73,7 +82,7 @@ export function useLineScans<Row extends Line>(
     const whole = run.reduce((all, p) => all + p.text, "").trim();
     const worth = (code: string) =>
       type === "number"
-        ? codeLike(code) && code.replace(/\D/g, "").length >= 8 // no count or cost has as many
+        ? codeLike(code) && digits(code).length >= 8 // no count or cost has as many
         : codeLike(code) || (end === "Enter" && !!code && code === whole);
     const codes = run.map((p) => p.text).filter(worth);
     if (!codes.length && !worth(whole)) return false;
@@ -85,6 +94,7 @@ export function useLineScans<Row extends Line>(
     const by = { end: !!end };
     run.forEach((p) => (p.by = by));
     f.after = find(f.line);
+    f.tail = "";
     const ours = () => run[0].by === by; // else Enter has asked again
     const lookup = (code: string) => resolveBillScan(code, scans);
     const asked = askRest(run, lookup, scans.timeoutMs, { worth, sure: !!end });
@@ -128,7 +138,10 @@ export function useLineScans<Row extends Line>(
     }
     return live.current;
   }
-  const push = (f: Field, [text, at, was]: Keys) => f.rest.push(f.rest.text() + text, at, was);
+  function push(f: Field, [text, at, was]: Keys) {
+    if (f.tail !== undefined) f.tail += text.replace(/[^\d.eE+-]/g, ""); // a number box takes no other
+    f.rest.push(f.rest.text() + text, at, was);
+  }
   /** Text that is not behind what the field held went over it: a new run. A number box has no value at "12.". */
   const typedOver = ({ input: { value }, held }: Field, text: string) =>
     !!value && (!value.startsWith(held) || (value === held && /\w/.test(text)));
@@ -154,7 +167,10 @@ export function useLineScans<Row extends Line>(
           if (!f.input.validity.badInput) f.held = f.input.value;
           return push(f, (keyed.current = [e.key, e.timeStamp, find(f.line)]));
         }
-        if (/^(Arrow|Back|Del|Esc|Home|End|Page)/.test(e.key)) return f.rest.end();
+        if (/^(Arrow|Back|Del|Esc|Home|End|Page)/.test(e.key)) {
+          f.tail = e.key === "Backspace" && f.tail ? f.tail.slice(0, -1) : undefined;
+          return f.rest.end();
+        }
         if (e.key !== "Enter" && (e.key !== "Tab" || e.shiftKey)) return;
         const open = f.rest.open();
         const run = open.filter((p) => !p.by?.end);
@@ -175,7 +191,10 @@ export function useLineScans<Row extends Line>(
         const keys = key ?? (data && !isComposing ? [data, e.timeStamp, find(f.line)] : undefined);
         const over = keys && typedOver(f, keys[0]);
         if (!keys || over) f.rest.end();
+        if (over) f.tail &&= "";
         if (keys && (over || !key)) push(f, keys);
+        // The box doesn't take a second point, so only the digits tell.
+        if (f.tail && !digits(f.input.value).endsWith(digits(f.tail))) f.tail = undefined;
         f.held = f.input.value || f.held;
       },
       onBlurCapture(e: React.FocusEvent) {

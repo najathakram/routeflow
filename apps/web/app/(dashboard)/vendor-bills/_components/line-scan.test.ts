@@ -41,6 +41,33 @@ describe("putBack", () => {
     expect(read(putBack(now, { line, after, was, typed: "5" }))).toEqual(["cola 5 x 9.99"]);
   });
 
+  it.each([
+    ["1234.50", "1234.50"],
+    [".75", ".75"],
+    ["13.0", "13.0"], // a 5 may still come
+    ["5.", "5"],
+    ["+5", "5"],
+    [".", "9.99"],
+    ["-", "9.99"],
+    ["5e", "9.99"],
+  ])("%j typed behind the scan leaves the cost at %s", (keys, cost) => {
+    const { line, was, after } = typed(row("cola", "3"), { unitCost: "3733000000035" });
+    const now = [{ ...after, unitCost: "" }]; // what a number box holds after a bad key
+    expect(read(putBack(now, { line, after, was, typed: keys }))).toEqual([`cola 3 x ${cost}`]);
+  });
+
+  it.each([
+    [undefined, 3733000000035, "24", 24], // New bill keeps a number
+    [6, 3733000000035, "0", undefined],
+    [6, 3733000000035, "-", 6],
+    ["", "3733000000035", "24", "24"], // a saved bill keeps text
+  ])("a pack of %j, %j scanned in, %j typed: %j", (before, scanned, keys, packSize) => {
+    const { line, was, after } = typed(row("cola", "3", "9.99", { packSize: before }), {
+      packSize: scanned,
+    } as object);
+    expect(putBack([after], { line, after, was, typed: keys })[0]).toMatchObject({ packSize });
+  });
+
   it("another line of the same product is not touched", () => {
     const { line, was, after } = typed(row("cola", "3"), { qty: "3733" });
     const now = [row("cola", "3733"), after];

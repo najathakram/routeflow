@@ -159,11 +159,11 @@ function timed(event: Event, el: HTMLElement) {
   Object.defineProperty(event, "timeStamp", { value: clock });
   return fireEvent(el, event);
 }
-/** Text that arrives at the end of a box. A number box shows no letters. */
+/** Text that arrives at the end of a box. A number box takes no letters and, as Chromium, no second point. */
 let dot = ""; // jsdom has no number "4.", a browser waits for the next digit
 function put(el: HTMLInputElement, text: string) {
   const number = el.type === "number";
-  if (number && text === ".") return void (dot = ".");
+  if (number && text === ".") return void (dot = el.value.includes(".") ? "" : ".");
   const value = el.value + (number ? dot + text.replace(/[^\d.]/g, "") : text);
   dot = "";
   if (value !== el.value)
@@ -177,6 +177,14 @@ async function type(el: HTMLInputElement, text: string, gap = 10) {
     timed(createEvent.keyDown(el, { key }), el);
     put(el, key);
   }
+}
+/** As the key does in a browser: a point just typed goes first. */
+function backspace(el: HTMLInputElement) {
+  key(el, "Backspace");
+  if (dot) return void (dot = "");
+  const target = { value: el.value.slice(0, -1).replace(/\.$/, "") };
+  if (/\.\d$/.test(el.value)) dot = ".";
+  timed(createEvent.input(el, { target, inputType: "deleteContentBackward" }), el);
 }
 /** Types over what the box holds, as after a double click or Tab into it. */
 async function typeOver(el: HTMLInputElement, text: string, gap = 150) {
@@ -777,6 +785,10 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       ["qty", "5", "Enter", "Acme Cola | 5 |  | 9.99"],
       ["qty", "24", "Tab", "Acme Cola | 24 |  | 9.99"],
       ["cost", "13.75", "Enter", "Acme Cola | 3 |  | 13.75"],
+      ["cost", "1,234.50", "Enter", "Acme Cola | 3 |  | 1234.5"],
+      ["pack", "24", "Enter", "Acme Cola | 3 | 24 | 9.99"],
+      ["qty", " ", "Enter", COLA_3],
+      ["qty", "x", "Enter", COLA_3],
     ] as Array<[Box, string, End, string]>)(
       "a scan in %s, then %s typed before the answer to its %s: the figure stays, the code goes",
       async (box, figure, end, line) => {
@@ -789,6 +801,88 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
         save();
         await wait(0);
         expect(sent()[0]).toHaveLength(2);
+        const [, qty, pack, cost] = line.split(" | ").map(Number);
+        expect(mockSend.mock.calls.find(([, body]) => body?.items)![1].items[0]).toMatchObject({
+          qty,
+          unitCost: cost,
+          ...(pack ? { packSize: pack } : {}), // a number: the server takes no text
+        });
+      },
+    );
+
+    it.each([
+      ["qty", "24", "5", "between two keys", "Acme Cola | 25 |  | 9.99"],
+      ["qty", "24", "5", "at the end", "Acme Cola | 25 |  | 9.99"],
+      ["qty", "2", "5", "at the end", "Acme Cola | 5 |  | 9.99"],
+      ["cost", "13.7", "85", "between two keys", "Acme Cola | 3 |  | 13.85"],
+      ["cost", "13.7", "85", "at the end", "Acme Cola | 3 |  | 13.85"],
+      ["pack", "24", "5", "at the end", "Acme Cola | 3 | 25 | 9.99"],
+    ] as Array<[Box, string, string, string, string]>)(
+      "R-5216, a scan in %s, then %s, Backspace, %s, the answer %s: nothing typed is lost",
+      async (box, first, rest, answer, line) => {
+        await page.open();
+        await scan(boxes(0)[box], B);
+        await type(boxes(0)[box], first, 150);
+        backspace(boxes(0)[box]);
+        if (answer === "between two keys") await reply();
+        await type(boxes(0)[box], rest, 150);
+        await reply();
+        await wait(400);
+        expect(shown()).toEqual([line, BAG_1]);
+      },
+    );
+
+    it.each([
+      ["9.99", "13.", "75", "Acme Cola | 3 |  | 13.75"],
+      ["", "13.", "75", "Acme Cola | 3 |  | 13.75"],
+      ["9.99", "13.0", "5", "Acme Cola | 3 |  | 13.05"],
+      ["9.99", "13.", "", "Acme Cola | 3 |  | 13"],
+      ["9.99", "-", "", COLA_3],
+    ])("R-5216, a scan in a cost of %j, the answer after %s, then %j", async (...given) => {
+      const [before, first, rest, line] = given;
+      await page.open();
+      const { cost } = boxes(0);
+      set(cost, before);
+      await scan(cost, B);
+      await type(cost, first, 150);
+      await reply();
+      await wait(2_000);
+      await type(cost, rest, 150);
+      await wait(400);
+      if (!rest) act(() => cost.blur());
+      await wait(100);
+      expect(shown()).toEqual([line, BAG_1]);
+    });
+
+    it("R-5216, a scan's digits taken back with Backspace: the box is left as it is", async () => {
+      await page.open();
+      await scan(boxes(0).qty, B);
+      await type(boxes(0).qty, "2", 150);
+      backspace(boxes(0).qty);
+      backspace(boxes(0).qty);
+      const left = boxes(0).qty.value;
+      await type(boxes(0).qty, "5", 150);
+      await reply();
+      await wait(400);
+      expect(boxes(0).qty).toHaveValue(Number(left + "5"));
+    });
+
+    it.each(["qty", "pack", "cost"] as Box[])(
+      "R-5216, a scan in %s: what is put back is selected, so the count typed next goes over it",
+      async (box) => {
+        const selected = jest.spyOn(HTMLInputElement.prototype, "select");
+        await page.open();
+        await scan(boxes(0)[box], B);
+        selected.mockClear();
+        await reply();
+        expect(selected.mock.contexts).toEqual([boxes(0)[box]]);
+        await scan(boxes(0)[box], B);
+        await type(boxes(0)[box], "24", 150);
+        selected.mockClear();
+        await reply();
+        await wait(400);
+        expect(selected).not.toHaveBeenCalled(); // the next key goes on behind 24
+        selected.mockRestore();
       },
     );
 
