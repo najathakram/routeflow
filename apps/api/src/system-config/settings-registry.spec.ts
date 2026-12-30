@@ -184,6 +184,7 @@ describe("settings registry — rules", () => {
       "orders.buyerOversell",
       "orders.buyerBackorderVisibility",
       "orders.packingSlipAllPaths",
+      "orders.packingSlipNotes",
       "invoicing.statementGrouping",
       "invoicing.dueAlertOffsets",
       "pricing.costDisplay",

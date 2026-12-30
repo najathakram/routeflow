@@ -185,6 +185,7 @@ describe("operator access group (SA-976 §8, spec T3.6)", () => {
       "orders.buyerOversell": "ORDERS",
       "orders.buyerBackorderVisibility": "ORDERS",
       "orders.packingSlipAllPaths": "ORDERS",
+      "orders.packingSlipNotes": "ORDERS",
       "notifications.staffOrderEmail": "ADMIN",
       "invoicing.paymentMethods": "FINANCE",
       "invoicing.defaultPaymentMethod": "FINANCE",
