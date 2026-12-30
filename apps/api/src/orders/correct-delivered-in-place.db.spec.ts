@@ -28,7 +28,13 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 const run = randomUUID().slice(0, 8);
 const DAY = new Date("2026-12-03T18:30:00.000Z");
 
-type Sold = { pack: number | null; qty: number; boxes?: number; pieces?: number };
+type Sold = {
+  pack: number | null;
+  qty: number;
+  boxes?: number;
+  pieces?: number;
+  unitLabel?: string;
+};
 const PIECES: Sold = { pack: null, qty: 10 };
 const BOXES: Sold = { pack: 24, qty: 10 };
 const SPLIT: Sold = { pack: 24, qty: 240, boxes: 10, pieces: 0 };
@@ -39,6 +45,10 @@ type Setup = {
   paid?: number;
   openReturn?: boolean;
   ownLine?: boolean;
+  /** Billed short: 6 of the 10 boxes, or all of A and none of C. */
+  short?: "line" | "order";
+  /** A named unit of A: label, pieces in it, price. */
+  unit?: [string, number, number];
 };
 type Count = { qty?: number; boxes?: number; pieces?: number };
 type Change = Count & { price?: number; remove?: boolean; add?: number };
@@ -104,6 +114,12 @@ describeDb("W-3175: a Delivered order is corrected without Reopen", () => {
       ).id as string;
     const a = await product(sold.pack, 50);
     const c = await product(null, 10);
+    if (setup.unit) {
+      const [label, factorToBase, price] = setup.unit;
+      await prisma.productUnit.create({
+        data: { tenantId, productId: a, label, factorToBase, price },
+      });
+    }
     const { pack: _pack, ...count } = sold;
     const items = [{ productId: a, ...count }, ...(setup.two ? [{ productId: c, qty: 5 }] : [])];
     const inRun = <T>(fn: () => Promise<T>): Promise<T> => h.tenantCtx.run(tenantId, fn);
@@ -137,15 +153,35 @@ describeDb("W-3175: a Delivered order is corrected without Reopen", () => {
         data: { subtotal: 520, total: 520 },
       });
     }
-    if (setup.openReturn)
-      await prisma.return.create({
+    if (setup.short) {
+      const line = setup.short === "line" ? a : c;
+      const [billed, total] = setup.short === "line" ? [6, 300] : [0, 500];
+      await prisma.orderItem.updateMany({
+        where: { orderId, productId: line },
+        data: { invoicedQty: billed },
+      });
+      const row = { invoiceId: invoice.id, productId: line };
+      if (billed)
+        await prisma.invoiceItem.updateMany({
+          where: row,
+          data: { qty: billed, subtotal: total },
+        });
+      else await prisma.invoiceItem.deleteMany({ where: row });
+      await prisma.invoice.update({
+        where: { id: invoice.id },
+        data: { subtotal: total, total },
+      });
+    }
+    const openReturn = () =>
+      prisma.return.create({
         data: {
           ...{ tenantId, orderId, customerId: customer.id },
           ...{ reason: "EXCESS_ORDER", status: "PENDING" },
         },
       });
+    if (setup.openReturn) await openReturn();
     const line = await prisma.orderItem.findFirstOrThrow({ where: { orderId, productId: a } });
-    return { tenantId, orderId, a, c, lineId: line.id, admin, buyer, person, inRun };
+    return { tenantId, orderId, a, c, lineId: line.id, admin, buyer, person, inRun, openReturn };
   }
   type Sale = Awaited<ReturnType<typeof sell>>;
 
@@ -297,6 +333,121 @@ describeDb("W-3175: a Delivered order is corrected without Reopen", () => {
       } finally {
         orders.inlineReturns = wired;
       }
+    },
+    60_000,
+  );
+
+  // Another unit is no correction: the page marks it (or sends no quantity when the number stays), and it saves as before.
+  const PALLET: [string, number, number] = ["Pallet", 240, 480];
+  it.each<[string, Sold, [string, number, number], object, number, number]>([
+    ["10 boxes to 1 Pallet", BOXES, PALLET, { qty: 1 }, 760, 480],
+    ["10 boxes to 2 Pallets", BOXES, PALLET, { qty: 2 }, 520, 960],
+    ["10 pieces to 1 Pack of 10", PIECES, ["Pack", 10, 480], { qty: 1 }, 990, 480],
+    ["10 stored split boxes to 1 Pallet", SPLIT, PALLET, { qty: 1 }, 760, 480],
+    ["1 box to 1 Pallet, no quantity sent", { pack: 24, qty: 1 }, PALLET, {}, 760, 480],
+    [
+      "1 box to a unit at the same price, with a note",
+      { pack: 24, qty: 1 },
+      ["Tray", 48, 50],
+      { notes: "Trays now" },
+      952,
+      50,
+    ],
+  ])(
+    "another unit: %s",
+    async (_name, sold, unit, more: { qty?: number; notes?: string }, shelf, total) => {
+      const s = await sell(sold, { unit });
+      const entry = {
+        ...{ id: s.lineId, action: "UPDATE", unitLabel: unit[0], productId: s.a, ...more },
+        ...(more.qty != null ? { correctDelivered: true } : {}),
+        ...(more.notes ? {} : { unitPrice: unit[2] }),
+      };
+      await endsAt(s, () => save(s, [entry]), shelf, total);
+      const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineId } });
+      expect(line).toMatchObject({ unitLabel: unit[0], notes: more.notes ?? null });
+    },
+    60_000,
+  );
+
+  it("another unit beside a correction of a second line: both are saved", async () => {
+    const s = await sell(BOXES, { two: true, unit: PALLET });
+    const second = await prisma.orderItem.findFirstOrThrow({ where: { productId: s.c } });
+    const mark = { action: "UPDATE", correctDelivered: true };
+    const items = [
+      { id: s.lineId, ...mark, qty: 1, unitLabel: "Pallet", productId: s.a, unitPrice: 480 },
+      { id: second.id, ...mark, qty: 3 },
+    ];
+    await endsAt(s, () => save(s, items), 760, 510);
+    const c = await prisma.product.findUniqueOrThrow({ where: { id: s.c } });
+    expect(Number(c.currentStock)).toBe(997);
+  }, 60_000);
+
+  it("a new price sent alone for a line sold by the Case keeps its count", async () => {
+    const s = await sell({ pack: 24, qty: 2, unitLabel: "Case" }, { unit: ["Case", 12, 30] });
+    const line = { id: s.lineId, action: "UPDATE", unitLabel: "Case", productId: s.a };
+    await endsAt(s, () => save(s, [{ ...line, unitPrice: 28 }]), 976, 56);
+  }, 60_000);
+
+  it.each<[string, Sold, "return" | "box size"]>([
+    ["whole boxes, a return opened", BOXES, "return"],
+    ["whole boxes, the box size changed", BOXES, "box size"],
+    ["stored split boxes, a return opened", SPLIT, "return"],
+    ["stored split boxes, the box size changed", SPLIT, "box size"],
+  ])(
+    "a new price is saved when the line stopped being correctable after the page was opened: %s",
+    async (_name, sold, event) => {
+      const s = await sell(sold);
+      const items = sent(s, await pageLine(s), { price: 45 });
+      expect(items[0]).not.toHaveProperty("qty");
+      if (event === "return") await s.openReturn();
+      else await prisma.product.update({ where: { id: s.a }, data: { unitsPerBox: 12 } });
+      await endsAt(s, () => save(s, items), 760, 450);
+    },
+    60_000,
+  );
+
+  it.each<[string, Setup, number, number]>([
+    ["6 of the 10 boxes billed", { short: "line" }, 500, 300],
+    ["the second line not billed", { short: "order", two: true }, 550, 500],
+  ])(
+    "partly invoiced (%s): 10 boxes to 7 is refused with today's words, a new price is saved",
+    async (_name, setup, order, billed) => {
+      const s = await sell(BOXES, setup);
+      const cut = { id: s.lineId, action: "UPDATE", qty: 7 };
+      for (const item of [cut, { ...cut, correctDelivered: true }])
+        expect(await answer(save(s, [item]))).toBe(
+          "LINE_ALREADY_DELIVERED: Reopen the order to correct delivered items.",
+        );
+      expect(await state(s)).toMatchObject({ shelf: 760, order, invoice: [billed] });
+      await change(s, { price: 45 });
+      expect(await state(s)).toMatchObject({ shelf: 760, order: order - 50 });
+    },
+    60_000,
+  );
+
+  // W-3647: a line's own discount would be lost by a correction, so its order asks for Reopen, as before.
+  it.each<[string, object, object]>([
+    ["on the invoice", { discount: 20 }, {}],
+    ["left only in the order line's amount", {}, { subtotal: 480 }],
+  ])(
+    "a delivered line with a discount %s still asks for Reopen: 550.00 less 20.00, 10 boxes to 7",
+    async (_name, onInvoice, onLine) => {
+      const s = await sell(BOXES, { two: true });
+      await prisma.invoiceItem.updateMany({
+        where: { productId: s.a },
+        data: { subtotal: 480, ...onInvoice },
+      });
+      await prisma.orderItem.update({ where: { id: s.lineId }, data: onLine });
+      await prisma.invoice.updateMany({
+        where: { orderId: s.orderId },
+        data: { subtotal: 530, total: 530 },
+      });
+      expect((await pageLine(s)).lineEditMode).toBe("LOCKED");
+      const cut = { id: s.lineId, action: "UPDATE", qty: 7, correctDelivered: true };
+      expect(await answer(save(s, [cut]))).toBe(
+        "LINE_ALREADY_DELIVERED: Reopen the order to correct delivered items.",
+      );
+      expect(await state(s)).toMatchObject({ shelf: 760, invoice: [530] });
     },
     60_000,
   );

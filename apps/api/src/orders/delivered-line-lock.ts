@@ -463,7 +463,7 @@ export function withHeldQtyWhenPriceOnly<T extends DeliveredLockEntry>(
   held: DeliveredLockLine,
 ): T {
   const priceOnly =
-    entry.unitPrice != null &&
+    (entry.unitPrice != null || renamesUnit(entry, held)) &&
     entry.qty === undefined &&
     entry.boxes == null &&
     entry.pieces == null;

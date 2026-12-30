@@ -324,21 +324,20 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     // W-3234: beside a line billed short, a change not marked as a correction gets the answer it always got
     const facts = factsOfModes(modes);
     if (facts?.inPlaceLineIds) {
-      // W-3175: on a Delivered order only an entry marked as a correction is one, or a price sent alone (the page sends it
-      // so for a line it may correct; judged as before it would be dropped). Every other save is judged as before.
-      const priceAlone = (e: DeliveredLockEntry) =>
-        e.unitPrice != null && (e.qty ?? e.boxes ?? e.pieces ?? e.substituteProductId) == null;
-      const marked = (id: string) =>
+      // W-3175: on a Delivered order only an entry marked as a correction is one. Every other save is judged as before: a
+      // price sent alone (`reduce` keeps it), and another unit too, which a correction never changes.
+      const marked = (l: (typeof held)[number]) =>
         i.isDiffPayload &&
         i.dto.inlineReturn == null &&
         (i.dto.items ?? []).some(
           (e) =>
-            (e.id ?? e.orderItemId) === id &&
-            (e.correctDelivered || (e.deliveredTo ?? e.customerHas) != null || priceAlone(e)),
+            (e.id ?? e.orderItemId) === l.id &&
+            !renamesUnit(e, l) &&
+            (e.correctDelivered || (e.deliveredTo ?? e.customerHas) != null),
         );
-      for (const [id, d] of modes)
-        if (d.mode === "CORRECT" && !marked(id))
-          (modes as Map<string, object>).set(id, { mode: "LOCKED", reason: "REOPEN_FIRST" });
+      for (const l of held)
+        if (modes.get(l.id)?.mode === "CORRECT" && !marked(l))
+          (modes as Map<string, object>).set(l.id, { mode: "LOCKED", reason: "REOPEN_FIRST" });
       return modes;
     }
     if (!facts?.invoiceLed || !facts.partlyInvoiced || deliveredLockApplies(status)) return modes;
@@ -662,13 +661,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return modes;
     },
     reduce: (modes, held, items) => {
-      // W-3175: beside a return these lines are no correction, but the page still sends their new price alone: keep it
-      const inPlace = i.dto.inlineReturn != null ? factsOfModes(modes)?.inPlaceLineIds : undefined;
-      const kept = !inPlace
+      // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own
+      // quantity goes along, whatever the line is by now (a return, another box size), or the change would be dropped
+      const kept = !factsOfModes(modes)?.inPlaceLineIds
         ? items
         : items?.map((e) => {
             const line = held.find((l) => l.id === (e.id ?? e.orderItemId));
-            return line && inPlace.has(line.id) ? withHeldQtyWhenPriceOnly(e, line) : e;
+            return line && line.status !== "CANCELLED" ? withHeldQtyWhenPriceOnly(e, line) : e;
           });
       return reduceDeliveredLineEntries(
         { status: lockedStatus },

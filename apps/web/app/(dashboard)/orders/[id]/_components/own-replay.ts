@@ -65,16 +65,9 @@ function drift(
 
 // Keys a plain qty/price/note UPDATE or a CANCEL/DELETE carries, a delivered line's marks included (W-3175); any other key (productId, boxes, unitLabel,
 // substituteProductId, name ...) means a shape this check does not model.
-const PLAIN = new Set([
-  "id",
-  "action",
-  "qty",
-  "unitPrice",
-  "overrideReason",
-  "notes",
-  "correctDelivered",
-  "deliveredTo",
-]);
+const PLAIN = new Set(
+  "id action qty unitPrice overrideReason notes correctDelivered deliveredTo".split(" "),
+);
 // Derived by the server from a SENT price: skipped only when the edit sent unitPrice. boxes / pieces are always
 // compared: a plain qty edit never splits a loose line, so a box split there is another user's change.
 const PRICE_DERIVED = ["priceType", "originalPrice"];
