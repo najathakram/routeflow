@@ -99,6 +99,8 @@ interface DueTemplate {
   id: string;
   customerId: string;
   name: string;
+  /** W-3787: required, so a road that loads a template without its note fails the type check. */
+  notes: string | null;
   isActive?: boolean;
   createdByRole?: string | null;
   itemsEditedByRole?: string | null;
@@ -1011,6 +1013,7 @@ export class OrderTemplatesService {
       id: string;
       customerId: string;
       name: string;
+      notes: string | null;
       isActive?: boolean;
       createdByRole?: string | null;
       itemsEditedByRole?: string | null;

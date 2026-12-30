@@ -135,6 +135,31 @@ describe("OrderTemplatesService — pricing via the shared resolver, PATCH item 
     expect(notesWithoutStatusLines(notes)).toBe(kept);
   });
 
+  it("W-3787: the scheduled run's order carries the note, loaded with every template column", async () => {
+    prisma.tenant.findMany.mockResolvedValue([{ id: "tn-1" }] as any);
+    prisma.orderTemplate.findMany.mockResolvedValue([
+      {
+        id: "t1",
+        customerId: "c1",
+        name: "Weekly",
+        notes: "Gate code 42",
+        items: [{ productId: "p1", qty: 1 }],
+      },
+    ] as any);
+    prisma.orderTemplate.count.mockResolvedValue(0);
+    prisma.product.findMany.mockResolvedValue([
+      { id: "p1", pricePerUnit: 10, unitsPerBox: null, category: null, trackedCategoryId: null },
+    ]);
+
+    await service.generateDailyOrders();
+
+    expect(prisma.order.create.mock.calls[0][0].data.notes).toBe(
+      "Auto-generated from standing order: Weekly\nGate code 42",
+    );
+    // an `include` loads every column of the template; a `select` here could drop the note
+    expect(prisma.orderTemplate.findMany.mock.calls[0][0]).not.toHaveProperty("select");
+  });
+
   it("REG-B48 prices a template line via the tier ladder (tier 2 -> priceTier2) and computes the subtotal (T9)", async () => {
     prisma.customer.findUnique.mockResolvedValue({ id: "c1", pricingTier: 2 });
     prisma.product.findMany.mockResolvedValue([
