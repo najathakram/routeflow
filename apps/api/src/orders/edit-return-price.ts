@@ -34,7 +34,7 @@ export async function pricesMoved(
     const old = { ...was, product: is.product, invoiceItems: is.invoiceItems } as any; // eslint-disable-line @typescript-eslint/no-explicit-any -- the locked read has neither: both sides use the same pack and bills
     const had = pieces(old);
     if (!(had > 0) || !(pieces(is) > 0)) return false;
-    if (Math.abs(orderLineDiscount(old) - orderLineDiscount(is as never)) > 0.005) return true;
+    if (roundMoney(orderLineDiscount(old) - orderLineDiscount(is as never))) return true;
     const worth = (l: Line) => Number(l.subtotal) + takenDiscount(l as never);
     return Math.abs(roundMoney((worth(old) * pieces(is)) / had) - worth(is)) > 0.011;
   });
