@@ -1,0 +1,152 @@
+/**
+ * W-3658: the paper for a credit memo. Every figure is the stored one the memo page shows, one line per invoice it was
+ * used on, a void memo says "Void", and there is no payment text anywhere.
+ */
+import * as path from "path";
+import { compilePdfTsx, walkPdfTree } from "../invoices/testing/invoice-pdf-template-tree";
+import { buildCreditMemoPdfModel, type CreditMemoPdfSource } from "./credit-memo-pdf-model";
+
+const NOW = new Date("2026-12-20T12:00:00.000Z");
+
+const source = (over: Partial<CreditMemoPdfSource> = {}): CreditMemoPdfSource => ({
+  creditNoteNumber: "CN-0001",
+  status: "ISSUED",
+  createdAt: new Date("2026-12-01T15:00:00.000Z"),
+  expiresAt: null,
+  amount: "1234.50",
+  amountUsed: "70.00",
+  amountApplied: 30,
+  paidOut: 40,
+  reason: "Damaged case",
+  customer: { businessName: "Acme Market" },
+  invoice: { invoiceNumber: "INV-7" },
+  lines: [{ description: "Cola 12oz", amount: "1200.00" }],
+  uses: [
+    { invoiceNumber: "INV-9", amount: 20, status: "LIVE" },
+    { invoiceNumber: "INV-10", amount: 10, status: "LIVE" },
+    { invoiceNumber: "INV-11", amount: 99, status: "UNDONE" },
+  ],
+  ...over,
+});
+
+const PAYMENT_TEXT =
+  /pay now|payable|remit|due date|\bdue\b|balance due|amount due|how to pay|payment (link|method|terms)|bank|routing|zelle/i;
+
+describe("credit memo paper: words and figures (W-3658)", () => {
+  it("prints the stored figures to the cent, the same ones the page shows", () => {
+    const m = buildCreditMemoPdfModel(source(), "UTC", NOW);
+    expect(m.number).toBe("CN-0001");
+    expect(m.title).toBe("Credit memo CN-0001");
+    expect(m.dateLabel).toBe("Dec 1, 2026");
+    expect(m.customerName).toBe("Acme Market");
+    expect(m.amount).toBe("$1,234.50");
+    expect(m.totals).toEqual([
+      { label: "Applied", value: "$30.00" },
+      { label: "Refunded", value: "$40.00" },
+    ]);
+    expect(m.remaining).toBe("$1,164.50");
+    expect(m.rows).toEqual([{ description: "Cola 12oz", amount: "$1,200.00" }]);
+    expect(m.linesAreBeforeTax).toBe(true);
+  });
+
+  it("lists one line for each invoice it was used on, and no undone use", () => {
+    const m = buildCreditMemoPdfModel(source(), "UTC", NOW);
+    expect(m.uses).toEqual(["Used $20.00 on INV-9", "Used $10.00 on INV-10"]);
+  });
+
+  it("a memo with no stored lines prints one line for its whole amount", () => {
+    const m = buildCreditMemoPdfModel(source({ lines: [], paidOut: 0 }), "UTC", NOW);
+    expect(m.rows).toEqual([{ description: "Credit", amount: "$1,234.50" }]);
+    expect(m.linesAreBeforeTax).toBe(false);
+    expect(m.totals).toEqual([{ label: "Applied", value: "$30.00" }]);
+  });
+
+  it("a void memo says Void and has nothing left", () => {
+    const m = buildCreditMemoPdfModel(
+      source({ status: "VOID", amountUsed: "0", amountApplied: 0, paidOut: 0, uses: [] }),
+      "UTC",
+      NOW,
+    );
+    expect(m.statusLabel).toBe("Void");
+    expect(m.remaining).toBe("$0.00");
+  });
+
+  it("says when it expires, and that it has", () => {
+    const at = new Date("2027-01-31T00:00:00.000Z");
+    expect(buildCreditMemoPdfModel(source({ expiresAt: at }), "UTC", NOW).expiryLabel).toBe(
+      "Expires Jan 31, 2027",
+    );
+    const past = new Date("2026-12-10T00:00:00.000Z");
+    expect(buildCreditMemoPdfModel(source({ expiresAt: past }), "UTC", NOW).expiryLabel).toBe(
+      "Expired Dec 10, 2026",
+    );
+  });
+
+  it("dates the memo on the business's day, as the page does", () => {
+    const late = new Date("2026-12-02T03:00:00.000Z");
+    const m = buildCreditMemoPdfModel(source({ createdAt: late }), "America/Chicago", NOW);
+    expect(m.dateLabel).toBe("Dec 1, 2026");
+  });
+});
+
+/** Every string drawn by the real template (compiled here: Jest has no .tsx transform). */
+function drawnText(model: ReturnType<typeof buildCreditMemoPdfModel>, logo?: string): string[] {
+  const { CreditMemoPdfTemplate } = compilePdfTsx(
+    path.join(__dirname, "credit-memo-pdf-template.tsx"),
+  ) as { CreditMemoPdfTemplate: (p: Record<string, unknown>) => unknown };
+  const tenant = {
+    businessName: "Acme Supply",
+    addressLine1: null,
+    addressLine2: null,
+    city: null,
+    state: null,
+    zip: null,
+    country: null,
+    phone: null,
+    website: null,
+    customerEmail: null,
+    primaryColor: null,
+    logoKey: null,
+    logoDataUri: logo,
+  };
+  const els = walkPdfTree(CreditMemoPdfTemplate({ model, tenant, generatedAt: NOW }));
+  const out: string[] = [];
+  for (const el of els) {
+    const kids = ([] as unknown[]).concat(el.props?.children ?? []);
+    const own = kids.filter((k) => typeof k === "string" || typeof k === "number").join("");
+    if (own) out.push(own);
+    if (typeof el.props?.src === "string") out.push(el.props.src);
+  }
+  return out;
+}
+
+describe("credit memo paper: the drawn page (W-3658)", () => {
+  it("carries the words Credit memo, the number, customer, lines, uses, what is left and the logo", () => {
+    const text = drawnText(buildCreditMemoPdfModel(source(), "UTC", NOW), "data:image/png;base64,");
+    for (const want of [
+      "Credit memo",
+      "CN-0001",
+      "Acme Market",
+      "Cola 12oz",
+      "$1,200.00",
+      "$1,234.50",
+      "Used $20.00 on INV-9",
+      "Used $10.00 on INV-10",
+      "$1,164.50",
+      "data:image/png;base64,",
+    ]) {
+      expect(text.join("\n")).toContain(want);
+    }
+  });
+
+  it("prints Void on a void memo and only then", () => {
+    const voided = buildCreditMemoPdfModel(source({ status: "VOID", uses: [] }), "UTC", NOW);
+    expect(drawnText(voided)).toContain("Void");
+    expect(drawnText(buildCreditMemoPdfModel(source(), "UTC", NOW))).not.toContain("Void");
+  });
+
+  it("has no payment text", () => {
+    const text = drawnText(buildCreditMemoPdfModel(source(), "UTC", NOW)).join("\n");
+    expect(text).not.toMatch(PAYMENT_TEXT);
+  });
+});
