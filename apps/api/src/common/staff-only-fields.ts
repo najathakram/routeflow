@@ -154,6 +154,7 @@ const CUSTOMER_PRODUCT_FIELDS = [
   "unitsPerBox",
   // W-2424: what a line needs to read "<Family> - <Variant>"; the parent goes out as its name only
   "variantName",
+  "nameIsWhole",
   "parentProductId",
 ] as const;
 const CUSTOMER_COMPONENT_FIELDS = [

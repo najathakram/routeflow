@@ -1,4 +1,9 @@
-import { invoiceLineQtyText } from "@routeflow/pricing";
+import {
+  invoiceLineQtyText,
+  lineAmbiguity,
+  unitLineCount,
+  type HeldSplitLine,
+} from "@routeflow/pricing";
 
 /** The ONE qty-text formatter — web, api (PDF + email) and mobile all call this same
  *  function from @routeflow/pricing (B653 review: no second copy of the decision). */
@@ -28,3 +33,23 @@ export const hasUnitLine = (items: ReadonlyArray<UnitLabelled> | null | undefine
 export const unitLabelsOf = (items: ReadonlyArray<UnitLabelled> | null | undefined): string[] => [
   ...new Set((items ?? []).filter(isUnitLine).map((it) => (it.unitLabel as string).trim())),
 ];
+
+/** A line the edit form can say by its count alone: no loose pieces or free units, and a split that agrees with its `qty`. */
+const isWholeUnits = (it: HeldSplitLine & { promoFreeUnits?: number | null }): boolean =>
+  !it.pieces &&
+  !it.promoFreeUnits &&
+  unitLineCount(it) === Number(it.boxes ?? it.qty) &&
+  !lineAmbiguity({ ...it, qty: Number(it.qty), unitsPerBox: Number(it.unitsPerBox) });
+
+/**
+ * W-3623: true when this invoice's own edit saves its unit lines: a draft with no order, the server's rule
+ * (`assertNoUnitLineOnIssuedEdit`), holding every one of them in whole units.
+ */
+export const unitLinesOpen = (inv: {
+  status?: string | null;
+  orderId?: string | null;
+  items?: ReadonlyArray<Parameters<typeof isWholeUnits>[0]> | null;
+}): boolean =>
+  inv.status === "DRAFT" &&
+  !inv.orderId &&
+  (inv.items ?? []).filter(isUnitLine).every(isWholeUnits);

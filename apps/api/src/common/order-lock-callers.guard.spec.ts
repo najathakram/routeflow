@@ -932,14 +932,18 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
   it("deliverEmail judges before the email and never refuses after it", () => {
     const src = strip(fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8"));
     const from = src.indexOf("private async deliverEmail(");
-    const body = src.slice(from, src.indexOf("\n  }\n", from));
+    // W-3664: the after-delivery half is `issueEmailed`, directly after it (a press that finishes an earlier email uses it too)
+    const issue = src.indexOf("private async issueEmailed(", from);
+    expect(issue).toBeGreaterThan(from);
+    expect(src.slice(from, issue)).toMatch(/sendInvoice\([\s\S]*this\.issueEmailed\(/);
+    const body = src.slice(from, src.indexOf("\n  }\n", issue));
     const gate = body.indexOf("credit.gateEmailSend(");
     const send = body.indexOf("emailService.sendInvoice(");
     const after = body.indexOf("credit.holdSendCredit(");
     expect(gate).toBeGreaterThan(-1);
     expect(send).toBeGreaterThan(gate); // the late judge sits before the transport ...
     expect(after).toBeGreaterThan(send); // ... and the hold around markSent only after it
-    expect(body.slice(after, after + 400)).toMatch(/markSent\([^)]*true\)[\s\S]*true,/); // afterDelivery
+    expect(body.slice(after, after + 400)).toMatch(/markSent\([^)]*true, \{[^)]*\)[\s\S]*true,/); // afterDelivery
   });
 
   /** Any Order, Stop, Invoice or Return-draft ROW lock: `customer-credit` is outermost of these in its transaction. */

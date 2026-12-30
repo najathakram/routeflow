@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Eye, EyeOff, History, X } from "lucide-react";
+import { History, X } from "lucide-react";
+import { CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { cn } from "@routeflow/ui/web";
 import { AnchoredPopover } from "@/components/AnchoredPopover";
 import {
@@ -180,7 +181,7 @@ function PanelBody({
   keyRef: React.MutableRefObject<((e: React.KeyboardEvent) => void) | null>;
 }) {
   const fmtDate = useIsoDayLabel();
-  const [showCost, setShowCost] = React.useState(false);
+  const { shown: showCost } = useCostDisplay();
   // -1 = nothing chosen. A scanner's keyboard ends in Enter and cannot press arrows, so Enter alone must never commit a row.
   const [active, setActive] = React.useState(-1);
   const bodyRef = React.useRef<HTMLDivElement>(null);
@@ -408,17 +409,7 @@ function PanelBody({
           {data.costVisible && (
             <Stat label="Avg cost now" value={costCell(summary?.currentAvgCost ?? null)} />
           )}
-          {data.costVisible && (
-            <button
-              type="button"
-              onClick={() => setShowCost((v) => !v)}
-              aria-pressed={showCost}
-              className="ml-auto flex items-center gap-1 self-end text-[11px] text-navy/70 hover:text-navy"
-            >
-              {showCost ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              {showCost ? "Hide cost" : "Show cost"}
-            </button>
-          )}
+          {data.costVisible && <CostEye className="ml-auto self-end" />}
         </div>
       )}
 

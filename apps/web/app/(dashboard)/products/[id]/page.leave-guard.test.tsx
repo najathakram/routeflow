@@ -2,6 +2,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, fireEvent, waitFor } from "@/test-utils/render";
+import { CostPage } from "@/test-utils/cost-page";
 import ProductDetailPage from "./page";
 
 /**
@@ -190,5 +191,17 @@ describe("Product page: unsaved Details edits are never lost silently (F03)", ()
   it("not editing: the link is not stopped", () => {
     renderWithProviders(<Screen />);
     expect(clickMenu()).toBe(false);
+  });
+
+  it("W-3689: the cost eye stays on the page while editing", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <CostPage>
+        <Screen />
+      </CostPage>,
+    );
+    expect(screen.getByRole("button", { name: "Show cost" })).toBeInTheDocument();
+    await startEditing(user);
+    expect(screen.getByRole("button", { name: "Show cost" })).toBeInTheDocument();
   });
 });

@@ -11,7 +11,7 @@ import { HiddenCost } from "@/components/HiddenCost";
 
 /**
  * W-3689: cost, margin and profit behind ONE eye per page. `pricing.costDisplay` picks how a page starts: "hidden",
- * "shown", or "standard" (no choice made: New sale starts hidden, every other page shown). A press holds until the page
+ * "shown", or "standard" (no choice made: see STANDARD_STARTS_HIDDEN). A press holds until the page
  * is left. This is privacy at the screen, never access control: the server decides who may see cost. A setting or a
  * right that is not read yet counts as hidden, so a figure never flashes in front of a customer; a word this page does
  * not know (an older API) counts as no choice.
@@ -24,8 +24,8 @@ export interface CostDisplay {
   toggle: () => void;
 }
 
-/** The pages that opened hidden before a business could choose. */
-const STANDARD_STARTS_HIDDEN: readonly string[] = ["/invoices/new"];
+/** The pages that opened hidden before a business could choose: New sale, invoice edit, the order pages. */
+const STANDARD_STARTS_HIDDEN = /^\/(orders(\/|$)|invoices\/(new|[^/]+\/edit)\/?$)/;
 
 /**
  * Supplier bills belong to "Invoices & payments": who holds that reads and types every amount on them, with or without
@@ -57,8 +57,7 @@ export function CostDisplayProvider({ children }: { children: React.ReactNode })
   if (pressed && pressed.path !== pathname) setPressed(null);
 
   const starts =
-    mode === "shown" ||
-    (!!features && mode !== "hidden" && !STANDARD_STARTS_HIDDEN.includes(pathname));
+    mode === "shown" || (!!features && mode !== "hidden" && !STANDARD_STARTS_HIDDEN.test(pathname));
   const shown = canToggle && (pressed?.path === pathname ? pressed.shown : starts);
   const value = React.useMemo<CostDisplay>(
     () => ({ shown, canToggle, toggle: () => setPressed({ path: pathname, shown: !shown }) }),

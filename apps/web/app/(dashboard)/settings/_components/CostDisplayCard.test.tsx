@@ -29,7 +29,8 @@ const policies = (active: unknown[]) => ({
 const row = (value: string) => [{ scopeType: "TENANT", scopeId: null, value }];
 const hidden = () => screen.findByRole("radio", { name: /Costs start hidden/ });
 const shown = () => screen.getByRole("radio", { name: /Costs start shown/ });
-const NOT_CHOSEN = /New sale opens with costs hidden, the other pages with costs shown/;
+const NOT_CHOSEN =
+  /New sale, invoice edit and orders open with costs hidden, the other pages with costs shown/;
 
 beforeEach(() => {
   jest.clearAllMocks();

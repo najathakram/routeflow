@@ -9,6 +9,7 @@ const product = (over: Partial<MatchCandidate>): MatchCandidate => ({
   barcode: null,
   kind: "STANDARD",
   isActive: true,
+  nameIsWhole: false,
   parentProductId: null,
   parent: null,
   unitsPerBox: null,

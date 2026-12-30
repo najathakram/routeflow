@@ -15,6 +15,7 @@ import {
 } from "@nestjs/common";
 import { createReplay } from "../common/create-replay";
 import { IdempotencyService } from "../common/idempotency.service";
+import { lineReceivedQty } from "./line-received-qty";
 import { lockBillRows, lockSupplierCredits } from "./bill-locks";
 import {
   billHasPoChargesMessage,
@@ -446,25 +447,6 @@ export class VendorBillsService {
       items.map((i) => this.billLineToPieces(i)),
     );
     return po.id;
-  }
-
-  /**
-   * How much of a line has actually been received, in BILL denomination.
-   * Null `qtyReceived` is ambiguous: on a bill received before per-line
-   * tracking existed (receivedDate set, EVERY line null) it means fully
-   * received; on a bill with tracking (any line non-null) it means that line
-   * was never received. Receive, revert and void all read through this one
-   * helper so top-ups and reversals stay consistent with what was applied.
-   */
-  private lineReceivedQty(
-    bill: { receivedDate: Date | null; items: { qtyReceived: Prisma.Decimal | null }[] },
-    item: { qty: Prisma.Decimal; qtyReceived: Prisma.Decimal | null },
-  ): Prisma.Decimal {
-    if (item.qtyReceived != null) return new Prisma.Decimal(item.qtyReceived);
-    const tracked = bill.items.some((i) => i.qtyReceived != null);
-    return bill.receivedDate != null && !tracked
-      ? new Prisma.Decimal(item.qty)
-      : new Prisma.Decimal(0);
   }
 
   /**
@@ -1662,7 +1644,7 @@ export class VendorBillsService {
     // tracking shows quantity still outstanding (partial-receipt top-up).
     const linked = bill.items.filter((i) => i.productId && i.product);
     const remainingOf = (item: (typeof bill.items)[number]) => {
-      const remaining = new Prisma.Decimal(item.qty).sub(this.lineReceivedQty(bill, item));
+      const remaining = new Prisma.Decimal(item.qty).sub(lineReceivedQty(bill, item));
       return remaining.gt(0) ? remaining : new Prisma.Decimal(0);
     };
     if (bill.receivedDate != null) {
@@ -1756,7 +1738,7 @@ export class VendorBillsService {
         this.logger,
         this.prisma.getTenantId(),
         plan
-          .filter(({ item }) => item.productId && this.lineReceivedQty(bill, item).lte(0))
+          .filter(({ item }) => item.productId && lineReceivedQty(bill, item).lte(0))
           .map(({ item }) => ({
             id: item.id,
             // Opus review (B743 PR A, finding 3): this array is FILTERED
@@ -1785,7 +1767,7 @@ export class VendorBillsService {
     // receipt truth lives in receivedDate + per-line qtyReceived.
     const fullyReceived = linked.every((item) => {
       const adding = plan.find((p) => p.item.id === item.id)?.receiveQty ?? new Prisma.Decimal(0);
-      return this.lineReceivedQty(bill, item).add(adding).gte(new Prisma.Decimal(item.qty));
+      return lineReceivedQty(bill, item).add(adding).gte(new Prisma.Decimal(item.qty));
     });
 
     // SA-767 L-1: re-run the whole tx on a 40P01 / 40001 / P2034. Every local the body fills
@@ -1933,7 +1915,7 @@ export class VendorBillsService {
           items: {
             update: plan.map(({ item, receiveQty }) => ({
               where: { id: item.id },
-              data: { qtyReceived: this.lineReceivedQty(bill, item).add(receiveQty) },
+              data: { qtyReceived: lineReceivedQty(bill, item).add(receiveQty) },
             })),
           },
         },
@@ -2066,7 +2048,7 @@ export class VendorBillsService {
     }[] = [];
     for (const item of movesStock ? bill.items : []) {
       if (!item.productId) continue;
-      const receivedQty = this.lineReceivedQty(bill, item);
+      const receivedQty = lineReceivedQty(bill, item);
       if (receivedQty.lte(0)) continue;
       const { qty, unitCost } = this.lineInventoryDelta({
         qty: receivedQty,
@@ -3038,6 +3020,10 @@ export class VendorBillsService {
           sku: true,
           barcode: true,
           unitSku: true,
+          kind: true,
+          isActive: true,
+          variantName: true,
+          nameIsWhole: true,
           parentProductId: true,
           // tenantId only for the cross-tenant check below (B1211).
           parent: { select: { name: true, tenantId: true } },
@@ -3051,6 +3037,8 @@ export class VendorBillsService {
               name: true,
               sku: true,
               barcode: true,
+              variantName: true,
+              nameIsWhole: true,
               parentProductId: true,
               parent: { select: { name: true, tenantId: true } },
             },
@@ -3861,7 +3849,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
     if (totalPaid > 0.001) return "PARTIAL";
     const fullyReceived = bill.items
       .filter((i) => i.productId)
-      .every((i) => this.lineReceivedQty(bill, i).gte(new Prisma.Decimal(i.qty)));
+      .every((i) => lineReceivedQty(bill, i).gte(new Prisma.Decimal(i.qty)));
     return fullyReceived ? "RECEIVED" : "PARTIAL";
   }
 
