@@ -406,6 +406,15 @@ describe("ProductsService: a parent change writes one product.family_assigned ro
         expect(written().nameIsWhole).not.toBe(true);
       });
 
+      it.each([
+        ["stays", { variantName: "Berry" }, `${HOUSE} China - Berry`],
+        ["leaves", { parentProductId: null }, whole.name],
+      ])("a blank name counts as not sent when it %s", async (_, sent, name) => {
+        member(whole);
+        await save({ name: "  ", ...sent });
+        expect(written().name ?? whole.name).toBe(name);
+      });
+
       it("unlinking a short row gives it the name people saw", async () => {
         member({ name: "Mint", variantName: "Mint", nameIsWhole: false });
         await service.unlinkFromParent("prod-1", { via: "editor" });

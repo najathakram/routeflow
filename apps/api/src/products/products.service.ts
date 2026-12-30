@@ -1282,7 +1282,7 @@ export class ProductsService {
     // Unlinked. The page sends the stored name or the flavor back with the unlink: that is no rename.
     const variantName = sent.variantName === undefined ? stored.variantName : sent.variantName;
     const typed =
-      sent.name !== undefined &&
+      !!sent.name?.trim() &&
       ![existing.name, stored.variantName, shownBefore].some((v) => sameName(sent.name, v));
     const name = typed ? (sent.name as string) : shownBefore;
     const short = existing.nameIsWhole ? (variantName ?? existing.name) : existing.name;

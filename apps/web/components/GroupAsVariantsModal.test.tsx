@@ -4,7 +4,7 @@ import { GroupAsVariantsModal } from "./GroupAsVariantsModal";
 
 const mockMutate = jest.fn();
 const mockToast = jest.fn();
-const mockProducts = [
+const mockProducts: Record<string, unknown>[] = [
   { id: "f", name: "Acme Bar 20K" },
   { id: "a", name: "Acme Bar 15K 5CT - Mint" },
   { id: "b", name: "Acme Gum" },
@@ -83,4 +83,15 @@ it("a refused product says which name is taken, in the server's words", async ()
   fireEvent.click(screen.getByText("pick family"));
   fireEvent.click(screen.getByRole("button", { name: /^Group/ }));
   await waitFor(() => expect(mockToast.mock.lastCall?.[0].description).toContain(reason));
+});
+
+it("shows the name a product gets when the family already has one of its name", () => {
+  const taken = { variantName: "Mint", nameIsWhole: true, parentProductId: "f" };
+  mockProducts.push({ id: "z", name: "Acme Bar 15K 5CT - Mint", ...taken });
+  render(<GroupAsVariantsModal isOpen onClose={jest.fn()} selectedIds={["a"]} />);
+  fireEvent.click(screen.getByText("pick family"));
+  expect(screen.getByTestId("name-after-save")).toHaveTextContent(
+    "Name will be: Acme Bar 20K - Mint",
+  );
+  mockProducts.pop();
 });

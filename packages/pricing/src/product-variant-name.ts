@@ -167,7 +167,8 @@ export function enterFamily(names: VariantName, family: string | null): VariantN
 
 /**
  * W-3743, the whole decision for one save, asked by the save itself and by every "Name will be: ..." line: `sent` is the
- * body as sent, `moves` says the product joins this family or comes from another. Only a name nobody typed `settles`.
+ * body as sent, `moves` says the product joins this family or comes from another. Only a name nobody typed `settles`; a
+ * blank name counts as not typed.
  */
 export function variantNameSave(
   stored: (VariantName & { parentProductId: string | null }) | null,
@@ -175,7 +176,8 @@ export function variantNameSave(
   sent: NameDto,
   moves: boolean,
 ): { names: VariantName; settled: boolean } {
-  const asked = variantNameWrite(stored, family, sent);
+  const name = sent.name?.trim() ? sent.name : undefined;
+  const asked = variantNameWrite(stored, family, { ...sent, name });
   const names = moves && asked.name === stored?.name ? enterFamily(asked, family) : asked;
   return { names, settled: names !== asked };
 }

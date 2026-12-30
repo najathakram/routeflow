@@ -1,4 +1,4 @@
-import { variantNameSave } from "@routeflow/pricing";
+import { sameName, stripParentPrefix, variantNameSave } from "@routeflow/pricing";
 import { displayProductName } from "@routeflow/types";
 
 /** What a product stores about its name now. */
@@ -40,12 +40,23 @@ export function nameBody(
   };
 }
 
-/** The name people see once `body` is saved in `family`: the server's own rule, on the body the page sends. */
+/** The active products of one family, out of the whole list. */
+export const activeInFamily = <T extends StoredProductName & { isActive?: boolean }>(
+  products: readonly T[],
+  familyId: string | null | undefined,
+): T[] =>
+  products.filter((p) => !!familyId && p.parentProductId === familyId && p.isActive !== false);
+
+/**
+ * The name people see once `body` is saved in `family`: the server's own rule, on the body the page sends. `members` are
+ * the family's active products: a product that joins with a name nobody typed, which one of them has, is stored short.
+ */
 export function nameAfterSave(
   stored: StoredProductName | null,
   family: string,
   body: NameBody,
   moves = !stored?.parentProductId,
+  members: readonly StoredProductName[] = [],
 ): string {
   const { names } = variantNameSave(
     stored && {
@@ -58,5 +69,13 @@ export function nameAfterSave(
     body,
     moves,
   );
-  return displayProductName({ ...names, parent: { name: family } });
+  const parent = { name: family };
+  const shown = displayProductName({ ...names, parent });
+  const typed = names.name !== stored?.name && sameName(body.name, names.name);
+  if (!stored || !moves || !names.nameIsWhole || !names.variantName || typed) return shown;
+  // As the server's check: case doesn't count, and an old short product has its name by its label.
+  const is = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const label = stripParentPrefix(shown, family);
+  const taken = members.some((m) => is(m.name, shown) || (!m.nameIsWhole && is(m.name, label)));
+  return taken ? displayProductName({ name: names.variantName, parent }) : shown;
 }

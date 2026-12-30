@@ -22,6 +22,8 @@ const MARKED = {
 const SHORT = { ...inFamily, id: "v2", name: "Lime", variantName: "Lime", nameIsWhole: false };
 const ALONE = { ...base, id: "s1", name: "Acme Bar 15K 5CT - Berry", parentProductId: null };
 let current: Record<string, unknown> = MARKED;
+/** More products of the family "Acme Bar 20K". */
+let others: Record<string, unknown>[] = [];
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: (current as { id: string }).id }),
@@ -40,7 +42,7 @@ jest.mock("@/lib/auth-context", () => ({
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
   useProduct: () => ({ data: current, isLoading: false }),
-  useProducts: () => ({ data: { data: [FAMILY, MARKED, SHORT, ALONE] } }),
+  useProducts: () => ({ data: { data: [FAMILY, MARKED, SHORT, ALONE, ...others] } }),
   useUpdateProduct: () => ({ mutate, isPending: false }),
   useUploadProductImages: () => ({ mutate: jest.fn(), isPending: false }),
   useDeleteProductImage: () => ({ mutate: jest.fn(), isPending: false }),
@@ -73,6 +75,7 @@ function mount() {
 beforeEach(() => {
   mutate.mockReset();
   toast.mockReset();
+  others = [];
 });
 // The sticky edit bar renders its own Save; target the header one.
 const headerSave = () =>
@@ -263,6 +266,78 @@ it("a product joining a family keeps its name, and the window says so before the
   current = { ...ALONE, name: "Acme Bar 20K - Mint" };
   link("Mint plain");
   expect(line()).toBe("Name will be: Acme Bar 20K - Mint plain");
+});
+
+describe("W-3743: the family already has a product of this name", () => {
+  const NAME = "Acme Bar 15K 5CT - Mint";
+  const HOLDER = { ...MARKED, id: "v9", name: NAME };
+  const TWIN = { ...ALONE, name: NAME };
+  const STAYS = "The name stays as it is. You can change it above.";
+  const join = (typed?: string) => {
+    edit(TWIN);
+    type("Variant of", "p1");
+    type("Flavor / variety", "Mint");
+    if (typed) type("Product name", typed);
+  };
+  /** The answer of a save whose name was taken: the row as stored. */
+  const answer = { name: "Mint", variantName: "Mint", nameIsWhole: false, keptShortName: true };
+  const answers = () =>
+    mutate.mockImplementation((_p: unknown, opts: { onSuccess: (d: unknown) => void }) =>
+      opts.onSuccess(answer),
+    );
+  const CALLED = 'This product is now called "Acme Bar 20K - Mint".';
+
+  it("the page says the family's name and the flavor, before and after Save", () => {
+    others = [HOLDER];
+    join();
+    expect(line()).toBe("Name will be: Acme Bar 20K - Mint");
+    answers();
+    saved();
+    expect(toast.mock.calls[0][0].description).toBe(CALLED);
+  });
+
+  it("so does the make variant window", () => {
+    others = [HOLDER];
+    current = TWIN;
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: /make variant of/i }));
+    fireEvent.change(document.querySelector("select:not(#costing-method-select)")!, {
+      target: { value: "p1" },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: "Mint" } });
+    expect(line()).toBe("Name will be: Acme Bar 20K - Mint");
+  });
+
+  it("an old short product holds its name by its label", () => {
+    others = [{ ...SHORT, id: "v8", name: "Acme Bar 15K 5CT", variantName: null }];
+    edit({ ...ALONE, name: "Acme Bar 20K - Acme Bar 15K 5CT", variantName: "15K" });
+    type("Variant of", "p1");
+    expect(line()).toBe("Name will be: Acme Bar 20K - 15K");
+  });
+
+  it.each([
+    ["turned off", { ...HOLDER, isActive: false }],
+    ["in another family", { ...HOLDER, parentProductId: "p9" }],
+  ])("a product %s takes no name", (_case, other) => {
+    others = [other];
+    join();
+    expect(line()).toBe(STAYS);
+  });
+
+  it("a typed name is not replaced: the server refuses it when it is taken", () => {
+    others = [HOLDER, { ...HOLDER, id: "v7", name: "Acme Bar 9K - Mint" }];
+    join("Acme Bar 9K - Mint");
+    expect(line()).toBe("Name will be: Acme Bar 9K - Mint");
+  });
+});
+
+it.each(["", "  "])("an emptied name (%j) counts as not typed: the stored name stays", (blank) => {
+  edit(MARKED);
+  type("Product name", blank);
+  expect(line()).toBeNull();
+  type("Flavor / variety", "Berry");
+  expect(line()).toBe("Name will be: Acme Bar 15K - Berry");
+  expect(saved()).toMatchObject({ name: "Berry", variantName: "Berry" });
 });
 
 it("the variants list tells two flavors of one label apart", () => {

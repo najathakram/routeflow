@@ -1,3 +1,5 @@
+import { displayProductName } from "@routeflow/types";
+
 /**
  * H2: moving a variant to another parent (or unlinking it) keeps the labels it carried through the old parent as its own,
  * so a selling restriction never silently stops applying. The API reports the kept label NAMES (`keptLabels`); this is the
@@ -12,13 +14,21 @@ export function keptLabelsNote(labels: readonly string[] | null | undefined): st
 /** What the api says it kept when a product moved into, between or out of a family. */
 export interface MoveResult {
   name?: string;
+  variantName?: string | null;
+  nameIsWhole?: boolean;
   keptLabels?: string[];
   /** W-3743: the product took another name, its flavor's: the whole one is taken, or didn't say the flavor. */
   keptShortName?: boolean;
 }
 
-export function moveNote(data: MoveResult | null | undefined): string | null {
-  const shortName = data?.keptShortName ? `This product is now called "${data.name}".` : null;
+/** `family`: the name of the family it is in now, so the note says the name the lists show. */
+export function moveNote(
+  data: MoveResult | null | undefined,
+  family?: string | null,
+): string | null {
+  const parent = family ? { name: family } : null;
+  const name = displayProductName({ ...data, name: data?.name ?? "", parent });
+  const shortName = data?.keptShortName ? `This product is now called "${name}".` : null;
   return [shortName, keptLabelsNote(data?.keptLabels)].filter(Boolean).join(" ") || null;
 }
 

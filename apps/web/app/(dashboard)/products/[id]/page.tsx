@@ -81,7 +81,7 @@ import { CountAdjustModal } from "./CountAdjustModal";
 import { FamilyVariantsEditor } from "@/components/family/FamilyVariantsEditor";
 import { NameAfterSave } from "@/components/family/NameAfterSave";
 import { displayProductName, nameInFamily } from "@/lib/product-display";
-import { nameAfterSave, nameBody, nameIsBuilt } from "@/lib/name-after-save";
+import { activeInFamily, nameAfterSave, nameBody, nameIsBuilt } from "@/lib/name-after-save";
 import { ProductNameField } from "./ProductNameField";
 import { useReactivateFlow } from "./useReactivateFlow";
 import { ProductHeaderControls } from "./ProductHeaderControls";
@@ -428,14 +428,24 @@ export default function ProductDetailPage() {
       (editDraft.parentProductId === product.parentProductId ? product.parent?.name : null) ??
       null)
     : null;
+  // An emptied field counts as not typed: the stored name stays.
   const typedName =
-    editDraft.name === editDraft.nameWas ? undefined : (editDraft.name as string | undefined);
+    editDraft.name === editDraft.nameWas || !(editDraft.name as string | undefined)?.trim()
+      ? undefined
+      : (editDraft.name as string);
   // One body: the lines above and below the fields show what Save sends.
   const draftParentId = (editDraft.parentProductId as string) || undefined;
   const draftFlavor = (editDraft.variantName as string) ?? "";
   const draftNames = nameBody(product, draftParentId, draftFlavor, typedName);
   const draftMoves = draftParentId !== product.parentProductId;
-  const draftShownName = nameAfterSave(product, draftFamily ?? "", draftNames, draftMoves);
+  const draftMembers = activeInFamily(allProducts, draftParentId);
+  const draftShownName = nameAfterSave(
+    product,
+    draftFamily ?? "",
+    draftNames,
+    draftMoves,
+    draftMembers,
+  );
 
   const startEdit = () => {
     packWhenEditStartedRef.current = {
@@ -580,7 +590,7 @@ export default function ProductDetailPage() {
         // Close edit mode ONLY once the PATCH lands. A 409/500 keeps the form open with the typed draft
         // (startEdit re-seeds the draft, so closing early threw the operator's edits away).
         onSuccess: (data: MoveResult & { movedVariants?: number }) => {
-          const kept = moveNote(data);
+          const kept = moveNote(data, draftFamily);
           toast(
             kept
               ? { title: "Product moved", description: kept, variant: "success" }
@@ -905,7 +915,7 @@ export default function ProductDetailPage() {
           onSuccess: (data: MoveResult) => {
             toast({
               title: "Product linked as variant",
-              description: moveNote(data) ?? undefined,
+              description: moveNote(data, parentProduct?.name) ?? undefined,
               variant: "success",
             });
             setMakeVariantOpen(false);
@@ -978,7 +988,7 @@ export default function ProductDetailPage() {
           onSuccess: (data: MoveResult) => {
             toast({
               title: "Product linked as variant",
-              description: moveNote(data) ?? undefined,
+              description: moveNote(data, product.name) ?? undefined,
               variant: "success",
             });
             setLinkExistingOpen(false);
@@ -1646,6 +1656,7 @@ export default function ProductDetailPage() {
                               body={draftNames}
                               canType={!nameIsBuilt(product, draftParentId)}
                               enters={draftMoves}
+                              members={draftMembers}
                             />
                           </div>
                         }
@@ -2727,7 +2738,12 @@ export default function ProductDetailPage() {
               const parent = allProducts.find((p: any) => p.id === makeVariantParentId) as any;
               return parent ? (
                 <div className="rounded bg-surface-raised px-3 py-2 text-xs text-navy/70 space-y-0.5">
-                  <NameAfterSave stored={product} family={parent.name} flavor={makeVariantName} />
+                  <NameAfterSave
+                    stored={product}
+                    family={parent.name}
+                    flavor={makeVariantName}
+                    members={activeInFamily(allProducts, parent.id)}
+                  />
                   {makeVariantParentOwnName.trim() && !parent.variantName && (
                     <p>
                       {parent.name} variant name:{" "}
@@ -2843,6 +2859,7 @@ export default function ProductDetailPage() {
                 stored={linkCandidates.find((p: any) => p.id === linkExistingProductId)}
                 family={product.name}
                 flavor={linkExistingVariantName}
+                members={activeInFamily(allProducts, product.id)}
               />
               {linkExistingParentVariantName.trim() && !product.variantName && (
                 <p>

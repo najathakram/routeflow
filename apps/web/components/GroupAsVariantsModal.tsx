@@ -6,7 +6,7 @@ import { X, GitBranch, AlertCircle, ArrowRight } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { groupNote } from "@/lib/kept-labels-copy";
 import { useBulkAssignParent, type BulkAssignParentResult } from "@/lib/api/products";
-import { nameAfterSave } from "@/lib/name-after-save";
+import { activeInFamily, nameAfterSave } from "@/lib/name-after-save";
 import { PRODUCT_NAME_SEPARATOR, displayProductName } from "@/lib/product-display";
 import { NameAfterSave } from "./family/NameAfterSave";
 import { SearchableProductPicker } from "./SearchableProductPicker";
@@ -94,9 +94,10 @@ export function GroupAsVariantsModal({
     overrides[p.id] ?? p.variantName ?? suggestVariantName(p.name, parent?.name ?? "");
   /** What the save sends for this product; the line under its field is made from the same. */
   const bodyOf = (p: ProductLite) => ({ variantName: flavorOf(p).trim() });
+  const members = activeInFamily(allProducts, parentId);
   const changesName = (p: ProductLite) =>
     !!parent &&
-    nameAfterSave(p, parent.name, bodyOf(p), p.parentProductId !== parentId) !==
+    nameAfterSave(p, parent.name, bodyOf(p), p.parentProductId !== parentId, members) !==
       displayProductName(p, allProducts);
 
   // The picker should hide products that are themselves children of another
@@ -277,6 +278,7 @@ export function GroupAsVariantsModal({
                               flavor={flavorOf(p)}
                               body={bodyOf(p)}
                               enters={p.parentProductId !== parentId}
+                              members={members}
                             />
                           )}
                         </td>

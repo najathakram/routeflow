@@ -13,6 +13,7 @@ export function NameAfterSave({
   body = { variantName: flavor.trim() },
   canType = false,
   enters,
+  members,
 }: {
   /** Null for a product that doesn't exist yet. */
   stored?: StoredProductName | null;
@@ -25,10 +26,12 @@ export function NameAfterSave({
   canType?: boolean;
   /** Joins this family, or moves here from another. */
   enters?: boolean;
+  /** The family's active products: one of them may already have the name. */
+  members?: readonly StoredProductName[];
 }) {
   // A blank flavor can still change the name: when the product joins or moves, or beside a typed name.
   if (!family || (!flavor.trim() && !enters && !canType)) return null;
-  const after = nameAfterSave(stored, family, body, enters);
+  const after = nameAfterSave(stored, family, body, enters, members);
   const sameFlavor =
     enters !== true && stored?.parentProductId && flavor.trim() === (stored.variantName ?? "");
   if (!after || (canType && sameFlavor && after === (typedName?.trim() ?? stored.name)))
