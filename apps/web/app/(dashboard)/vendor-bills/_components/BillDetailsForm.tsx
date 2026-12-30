@@ -14,20 +14,8 @@ import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { BILL_TERMS_OPTIONS, getDaysForBillTerms } from "./bill-line";
 import { DuplicateBillBanner } from "./DuplicateBillBanner";
 
-export type BillDetails = Partial<
-  Record<"supplierInvoiceNumber" | "termsLabel" | "dueDate" | "notes", string>
->;
-
-/**
- * W-3628: what a received or paid bill still takes, edited in place. Sends only what the person changed.
- * `typed`: what they had already typed on the draft before it was received.
- */
-export function BillDetailsForm(props: {
-  bill: VendorBill;
-  typed: BillDetails;
-  onClose: () => void;
-}) {
-  const { bill, onClose } = props;
+/** W-3628: what a received or paid bill still takes, edited in place. Sends only what the person changed. */
+export function BillDetailsForm({ bill, onClose }: { bill: VendorBill; onClose: () => void }) {
   const formBox = React.useRef<HTMLFormElement>(null);
   const updateBill = useUpdateVendorBill();
   const { toast } = useToast();
@@ -38,9 +26,9 @@ export function BillDetailsForm(props: {
     dueDate: bill.dueDate?.slice(0, 10) ?? "",
     notes: bill.notes ?? "",
   });
-  const [form, setForm] = React.useState({ ...opened, ...props.typed });
+  const [form, setForm] = React.useState(opened);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
-  const set = (patch: BillDetails) => setForm((prev) => ({ ...prev, ...patch }));
+  const set = (patch: Partial<typeof opened>) => setForm((prev) => ({ ...prev, ...patch }));
 
   // Terms from a scan or an import may not be in the list: keep them choosable.
   const termsOptions = BILL_TERMS_OPTIONS.some((o) => o.value === opened.termsLabel)
@@ -55,7 +43,7 @@ export function BillDetailsForm(props: {
 
   const save = async (allowDuplicate = false) => {
     if (!formBox.current?.reportValidity()) return; // "Save anyway" too: a half-typed date reads as empty
-    const changed: BillDetails = {};
+    const changed: Partial<typeof opened> = {};
     for (const key of Object.keys(opened) as (keyof typeof opened)[]) {
       if (form[key].trim() !== opened[key].trim()) changed[key] = form[key].trim();
     }

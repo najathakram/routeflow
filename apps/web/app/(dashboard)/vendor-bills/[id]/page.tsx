@@ -55,7 +55,7 @@ import { withScanned } from "../_components/bill-scan";
 import { isOverdue, shownBillStatus } from "../bill-due";
 import { useBillScans } from "../_components/use-bill-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
-import { BillDetailsForm, type BillDetails } from "../_components/BillDetailsForm";
+import { BillDetailsForm } from "../_components/BillDetailsForm";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
@@ -602,6 +602,14 @@ function ReceiveBillModal({
   );
 }
 
+/** W-3628: the bill stopped being a draft under an open draft form. Names the revert only where the server takes it. */
+function closedWhileEditing({ status, receivedDate }: VendorBill) {
+  if ((status === "RECEIVED" || status === "PARTIAL") && receivedDate)
+    return "This bill was received while you were editing. Your changes aren't saved. Revert the bill to draft to save them, or press Cancel to see the bill as it is now.";
+  const what = status === "VOID" ? "This bill was voided" : "A payment was recorded";
+  return `${what} while you were editing. Your changes can't be saved. Press Cancel to see the bill.`;
+}
+
 // ─── Revert to Draft Confirm Modal ────────────────────────────────────────────
 
 function RevertToDraftModal({
@@ -948,17 +956,15 @@ export default function VendorBillDetailPage() {
   >(undefined);
 
   // Edit mode state
-  const [editOn, setIsEditing] = React.useState(false);
-  const isEditing = editOn && bill?.status === "DRAFT";
+  const [isEditing, setIsEditing] = React.useState(false);
   const [costRequired, setCostRequired] = React.useState(false);
   const [editSupplierId, setEditSupplierId] = React.useState("");
   const [editBillDate, setEditBillDate] = React.useState("");
   const [editDueDate, setEditDueDate] = React.useState("");
   const [editNotes, setEditNotes] = React.useState("");
   const [editInvoiceNo, setEditInvoiceNo] = React.useState("");
-  // W-3628: null = never opened; false = just closed, so the focus goes back to its Edit button; else open with this typed.
-  const [detailsOpen, setDetailsOpen] = React.useState<BillDetails | false | null>(null);
-  const [editedFrom, setEditedFrom] = React.useState<VendorBill | null>(null);
+  // W-3628: null = never opened; false = just closed, so the focus goes back to its Edit button.
+  const [detailsOpen, setDetailsOpen] = React.useState<boolean | null>(null);
   const dueDateBox = React.useRef<HTMLInputElement>(null);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
@@ -976,24 +982,14 @@ export default function VendorBillDetailPage() {
     if (bill) setTitle(bill.billNumber);
   }, [bill, setTitle]);
 
-  // The bill was received while its draft was being edited: what was typed moves to the details form.
+  // A draft has no details form: one left open must not come back when the bill is received again.
   React.useEffect(() => {
-    if (!editOn || !bill || bill.status === "DRAFT") return;
-    const typed: BillDetails = {};
-    if (editNotes !== (editedFrom?.notes ?? "")) typed.notes = editNotes;
-    if (editInvoiceNo !== (editedFrom?.supplierInvoiceNumber ?? ""))
-      typed.supplierInvoiceNumber = editInvoiceNo;
-    // An empty box may be a half-typed date: the bill keeps its own.
-    if (editDueDate && editDueDate !== editedFrom?.dueDate?.slice(0, 10))
-      typed.dueDate = editDueDate;
-    setDetailsOpen(Object.keys(typed).length > 0 ? typed : null);
-    setEditing(false);
-  }, [editOn, bill, editedFrom, editNotes, editInvoiceNo, editDueDate, setEditing]);
+    if (bill?.status === "DRAFT") setDetailsOpen(null);
+  }, [bill?.status]);
 
   // Initialise edit form from bill data
   const startEditing = React.useCallback(() => {
     if (!bill) return;
-    setEditedFrom(bill);
     setEditSupplierId(bill.supplierId);
     setEditBillDate(bill.billDate ? bill.billDate.slice(0, 10) : "");
     setEditDueDate(bill.dueDate ? bill.dueDate.slice(0, 10) : "");
@@ -1410,26 +1406,26 @@ export default function VendorBillDetailPage() {
             </>
           )}
 
+          {isEditing && (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<X className="h-4 w-4" />}
+              onClick={() => setEditing(false)}
+              disabled={updateBill.isPending}
+            >
+              Cancel
+            </Button>
+          )}
           {status === "DRAFT" && isEditing && (
-            <>
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<X className="h-4 w-4" />}
-                onClick={() => setEditing(false)}
-                disabled={updateBill.isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                leftIcon={<Save className="h-4 w-4" />}
-                onClick={() => handleSaveEdit()}
-                loading={updateBill.isPending || scans.waiting}
-              >
-                Save changes
-              </Button>
-            </>
+            <Button
+              size="sm"
+              leftIcon={<Save className="h-4 w-4" />}
+              onClick={() => handleSaveEdit()}
+              loading={updateBill.isPending || scans.waiting}
+            >
+              Save changes
+            </Button>
           )}
 
           {(status === "RECEIVED" || status === "PARTIAL") && (
@@ -1516,7 +1512,15 @@ export default function VendorBillDetailPage() {
         {/* ── Bill detail (2/3) ── */}
         <div className="space-y-5 lg:col-span-2">
           <Card>
-            {isEditing && duplicate && (
+            {isEditing && status !== "DRAFT" && (
+              <p
+                role="status"
+                className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              >
+                {closedWhileEditing(bill)}
+              </p>
+            )}
+            {isEditing && status === "DRAFT" && duplicate && (
               <div className="mb-4">
                 <DuplicateBillBanner
                   duplicate={duplicate}
@@ -1606,11 +1610,7 @@ export default function VendorBillDetailPage() {
                 </div>
               </div>
             ) : isPosted && detailsOpen ? (
-              <BillDetailsForm
-                bill={bill}
-                typed={detailsOpen}
-                onClose={() => setDetailsOpen(false)}
-              />
+              <BillDetailsForm bill={bill} onClose={() => setDetailsOpen(false)} />
             ) : (
               <div className="mb-6 grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
@@ -1653,7 +1653,7 @@ export default function VendorBillDetailPage() {
                         variant="secondary"
                         className="max-sm:min-h-11"
                         autoFocus={detailsOpen === false}
-                        onClick={() => setDetailsOpen({})}
+                        onClick={() => setDetailsOpen(true)}
                       >
                         Edit
                       </Button>

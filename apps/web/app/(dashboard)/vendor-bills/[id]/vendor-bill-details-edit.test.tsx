@@ -1,4 +1,4 @@
-import { fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import VendorBillDetailPage from "./page";
 
@@ -15,6 +15,7 @@ jest.mock("@/lib/tenant-timezone", () => ({
 let bill: Record<string, unknown>;
 let history: unknown[];
 const mockPatch = jest.fn();
+const mockPost = jest.fn();
 const mockGet = jest.fn((url: string) => {
   if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
   if (url === "/audit/history")
@@ -24,7 +25,7 @@ const mockGet = jest.fn((url: string) => {
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string) => mockGet(url),
-    post: jest.fn(),
+    post: (...a: unknown[]) => mockPost(...a),
     patch: (...a: unknown[]) => mockPatch(...a),
     delete: jest.fn(),
   },
@@ -149,41 +150,134 @@ describe("VendorBillDetailPage: details of a posted bill (W-3628)", () => {
     );
   });
 
-  /** Another person receives the bill (and moves its due date) while this one edits the draft. */
-  const refusedDraftSave = async (typeFirst: () => void) => {
-    bill = { ...bill, status: "DRAFT" };
-    mockPatch.mockImplementationOnce(() => {
-      bill = { ...bill, status: "RECEIVED", dueDate: "2027-01-20T00:00:00.000Z" };
-      return Promise.reject({ response: { status: 400, data: { code: "BILL_NOT_EDITABLE" } } });
+  describe("the bill stops being a draft while its draft form is open", () => {
+    const RECEIVED =
+      "This bill was received while you were editing. Your changes aren't saved. Revert the bill to draft to save them, or press Cancel to see the bill as it is now.";
+    const received = {
+      status: "RECEIVED",
+      receivedDate: "2027-01-09T00:00:00.000Z",
+      dueDate: "2027-01-20T00:00:00.000Z",
+    };
+    const draftSave = () => screen.queryByRole("button", { name: /save changes/i });
+    /** Edits the draft: the line's cost, the note and the due date. */
+    const editDraft = async () => {
+      bill = { ...bill, status: "DRAFT" };
+      const { queryClient } = renderWithProviders(<VendorBillDetailPage />);
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      for (const [was, now] of [
+        ["40", "55"],
+        ["old note", "typed note"],
+        ["2027-01-05", "2027-02-01"],
+      ])
+        fireEvent.change(screen.getByDisplayValue(was!), { target: { value: now } });
+      return queryClient;
+    };
+    /** A colleague changes the bill; the save is refused. */
+    const refusedSave = async (over: Record<string, unknown>) => {
+      await editDraft();
+      mockPatch.mockImplementationOnce(() => {
+        bill = { ...bill, ...over };
+        return Promise.reject({ response: { status: 400, data: { code: "BILL_NOT_EDITABLE" } } });
+      });
+      fireEvent.click(draftSave()!);
+      await waitFor(() => expect(draftSave()).not.toBeInTheDocument());
+    };
+    /** The bill is read again with no save sent. */
+    const reread = async (over: Record<string, unknown>) => {
+      const queryClient = await editDraft();
+      bill = { ...bill, ...over };
+      await act(() => queryClient.invalidateQueries());
+      await waitFor(() => expect(draftSave()).not.toBeInTheDocument());
+      expect(mockPatch).not.toHaveBeenCalled();
+    };
+    const typedIsThere = () => {
+      for (const value of ["55", "typed note", "2027-02-01"])
+        expect(screen.getByDisplayValue(value)).toBeInTheDocument();
+    };
+    const revert = async () => {
+      mockPost.mockImplementationOnce(() => {
+        bill = { ...bill, status: "DRAFT", receivedDate: null };
+        return Promise.resolve({ data: bill });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Revert to draft" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Revert to draft" }));
+      await waitFor(() => expect(draftSave()).toBeInTheDocument());
+    };
+
+    it.each([
+      ["a refused save", refusedSave],
+      ["a re-read, no save sent", reread],
+    ])("received, %s: all that was typed stays, with a notice and Cancel", async (_how, happen) => {
+      await happen(received);
+      expect(screen.getByText(RECEIVED)).toHaveAttribute("role", "status");
+      typedIsThere();
+      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect((await screen.findAllByText("Jan 20, 2027")).length).toBeGreaterThan(0);
+      expect(screen.queryByText(RECEIVED)).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue("typed note")).not.toBeInTheDocument();
+      // The details form starts from the bill, not from the draft.
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      expect(screen.getByLabelText("Notes")).toHaveValue("old note");
     });
-    await open();
-    typeFirst();
-    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /save changes/i })).not.toBeInTheDocument(),
-    );
-  };
 
-  it("a draft received meanwhile: the draft fields go, and the details Edit shows", async () => {
-    await refusedDraftSave(() => {});
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("old note")).not.toBeInTheDocument();
-  });
+    it.each([
+      [
+        "voided",
+        { status: "VOID" },
+        "This bill was voided while you were editing. Your changes can't be saved. Press Cancel to see the bill.",
+      ],
+      [
+        "paid",
+        { status: "PAID", totalPaid: 40 },
+        "A payment was recorded while you were editing. Your changes can't be saved. Press Cancel to see the bill.",
+      ],
+      [
+        "paid in part, never received",
+        { status: "PARTIAL", totalPaid: 10 },
+        "A payment was recorded while you were editing. Your changes can't be saved. Press Cancel to see the bill.",
+      ],
+    ])("%s: says so and promises no revert", async (_what, over, notice) => {
+      await reread(over);
+      expect(screen.getByText(notice)).toBeInTheDocument();
+      typedIsThere();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    });
 
-  it("a draft received meanwhile: only what the person typed is carried into the details form", async () => {
-    await refusedDraftSave(() =>
-      fireEvent.change(screen.getByDisplayValue("old note"), { target: { value: "typed note" } }),
-    );
-    expect(await screen.findByLabelText("Notes")).toHaveValue("typed note");
-    expect(screen.getByLabelText("Due date")).toHaveValue("2027-01-20");
-    save();
-    await waitFor(() => expect(mockPatch.mock.calls[1]?.[1]).toEqual({ notes: "typed note" }));
-    // Closed: the next Edit starts from the bill again.
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    type("Notes", "other");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    expect(screen.getByLabelText("Notes")).toHaveValue("typed note");
+    it("after a revert Save is back, sends what stands in the form, and no older text returns", async () => {
+      await refusedSave(received);
+      await revert();
+      expect(screen.queryByText(RECEIVED)).not.toBeInTheDocument();
+      typedIsThere();
+      fireEvent.change(screen.getByDisplayValue("2027-02-01"), { target: { value: "2027-02-15" } });
+      fireEvent.click(draftSave()!);
+      await waitFor(() =>
+        expect(mockPatch.mock.calls[1]?.[1]).toMatchObject({
+          notes: "typed note",
+          dueDate: "2027-02-15",
+          items: [{ unitCost: 55 }],
+        }),
+      );
+      await waitFor(() => expect(draftSave()).not.toBeInTheDocument());
+    });
+
+    it("a details form open at a revert does not open by itself when the bill is received again", async () => {
+      bill = { ...bill, ...received };
+      const { queryClient } = renderWithProviders(<VendorBillDetailPage />);
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      for (const over of [{ status: "DRAFT", receivedDate: null }, received]) {
+        bill = { ...bill, ...over };
+        await act(() => queryClient.invalidateQueries());
+        await waitFor(() =>
+          expect(screen.queryAllByRole("button", { name: "Mark received" })).toHaveLength(
+            over.status === "DRAFT" ? 1 : 0,
+          ),
+        );
+      }
+      expect(screen.queryByLabelText("Notes")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    });
   });
 
   it("a half-typed due date on a draft holds the save, with the field's own message", async () => {
