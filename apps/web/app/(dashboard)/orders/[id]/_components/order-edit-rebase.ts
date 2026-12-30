@@ -11,7 +11,7 @@
  * revived) appear. Pure and generic over the page's own `buildEditItemFromLine` (passed in: this module must
  * not import the page).
  */
-type Line = { id: string; status?: string | null };
+type Line = { id: string; status?: string | null; lineEditMode?: string };
 type Edit = { id: string; isNew?: boolean };
 
 export interface RebaseDeps<E extends Edit, L extends Line> {
@@ -20,6 +20,9 @@ export interface RebaseDeps<E extends Edit, L extends Line> {
 }
 
 const isLive = (l: Line) => l.status !== "CANCELLED";
+/** W-3175: delivered since the editor opened. Taking it off now moves stock and money, so an earlier removal is asked again. */
+const nowDelivered = (base: Line | undefined, fresh: Line) =>
+  !!base && fresh.lineEditMode === "CORRECT" && base.lineEditMode !== "CORRECT";
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The keys that give `qty` / `unitPrice` their meaning: never merged field by field across two writers. */
@@ -107,6 +110,11 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
       out.push(deps.seed(freshLine));
       continue;
     }
+    if (field(e, "cancelled") && nowDelivered(baseLine, freshLine)) {
+      out.push(deps.seed(freshLine));
+      conflicts += 1;
+      continue;
+    }
     const merged = mergeRow(e, deps.seed(baseLine), deps.seed(freshLine));
     if (merged.conflict) conflicts += 1;
     out.push(merged.row);
@@ -114,14 +122,26 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
   // a line another writer ADDED (or revived from CANCELLED) since edit-open: visible, untouched
   for (const [id, line] of live) {
     const b = baseById.get(id);
-    if (!seen.has(id) && (!b || !isLive(b))) out.push(deps.seed(line));
+    if (seen.has(id)) continue;
+    if (!b || !isLive(b)) out.push(deps.seed(line));
+    else if (nowDelivered(b, line)) {
+      out.push(deps.seed(line)); // the user's queued removal, dropped by `rebasePendingDeletes`
+      conflicts += 1;
+    }
   }
   return { items: out, dropped, conflicts };
 }
 
-/** A queued DELETE for a line that no longer exists would 409 on every save: drop it. */
-export function rebasePendingDeletes<L extends Line>(ids: string[], fresh: L[]): string[] {
-  const live = new Set(fresh.filter(isLive).map((l) => l.id));
+/** A queued DELETE for a line that no longer exists would 409 on every save: drop it. So is one for a line delivered since. */
+export function rebasePendingDeletes<L extends Line>(
+  ids: string[],
+  fresh: L[],
+  base: L[] = [],
+): string[] {
+  const was = new Map(base.map((l) => [l.id, l]));
+  const live = new Set(
+    fresh.filter((l) => isLive(l) && !nowDelivered(was.get(l.id), l)).map((l) => l.id),
+  );
   return ids.filter((id) => live.has(id));
 }
 
@@ -159,7 +179,7 @@ export function rebaseOnReload<E extends Edit, L extends Line>(
   const [bl, fl] = [base.lines ?? [], fresh.lines ?? []];
   const lines = rebaseEditItems(s.editItems, bl, fl, s.deps);
   s.setEditItems((prev) => rebaseEditItems(prev, bl, fl, s.deps).items);
-  s.setPendingDeletes((ids) => rebasePendingDeletes(ids, fl));
+  s.setPendingDeletes((ids) => rebasePendingDeletes(ids, fl, bl));
 
   const [bf, ff] = [base.fee ?? 0, fresh.fee ?? 0];
   const moved = (a: number, b: number) => Math.abs(a - b) > 0.0001;

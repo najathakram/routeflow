@@ -508,7 +508,10 @@ export function buildItemUpdates(
     }
     const origQty =
       orig.unitLabel != null ? (unitLineCount(orig) ?? edited.originalQty) : Number(orig.qty);
-    const qtyChanged = Math.abs(edited.qty - origQty) > 0.0001;
+    const qtyChanged =
+      Math.abs(edited.qty - origQty) > 0.0001 ||
+      // W-3175: 10 boxes made 10 loose pieces keep the number, not the goods
+      (!!edited.boxSplit && edited.originalBoxSplit === false && !edited.unitLabel);
     const priceChanged =
       Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
       // the stored price was for another unit, so the same figure typed here is a new price

@@ -458,7 +458,7 @@ const isUnitLine = (held: DeliveredLockLine): boolean => (held.unitLabel ?? "").
  * W-2816: an entry's `qty` on a unit line COUNTS the unit, and the line stores pieces, so it carries the count (3 Cases,
  * never 36). "0 Cases + 8 pcs" has no count: it carries its own split back, and the unit writer keeps it (`keptLooseSplit`).
  */
-function withHeldQtyWhenPriceOnly<T extends DeliveredLockEntry>(
+export function withHeldQtyWhenPriceOnly<T extends DeliveredLockEntry>(
   entry: T,
   held: DeliveredLockLine,
 ): T {

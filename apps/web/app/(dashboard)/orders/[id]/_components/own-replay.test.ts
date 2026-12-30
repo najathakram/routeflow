@@ -168,3 +168,29 @@ describe("W-2854: a lost answer after a reason-only save", () => {
     ).toBe(false);
   });
 });
+
+describe("W-3175: a lost answer after a corrected delivery", () => {
+  const off = server([L("a", 4, 2, { status: "CANCELLED" })]);
+
+  it("recognises the person's own cut, take-off, price alone and note alone", () => {
+    const cut = [{ id: "a", action: "UPDATE", qty: 3, correctDelivered: true }];
+    expect(serverHoldsWhatWasSent(cut, server([L("a", 3)]), A0)).toBe(true);
+    const gone = [{ id: "a", action: "DELETE", deliveredTo: 0 }];
+    expect(serverHoldsWhatWasSent(gone, off, A0)).toBe(true);
+    const price = [{ id: "a", action: "UPDATE", unitPrice: 3 }];
+    expect(serverHoldsWhatWasSent(price, server([L("a", 4, 3)]), A0)).toBe(true);
+    const note = [{ id: "a", action: "UPDATE", notes: "x" }];
+    expect(serverHoldsWhatWasSent(note, server([L("a", 4, 2, { notes: "x" })]), A0)).toBe(true);
+  });
+
+  it("anything else on the line is still a difference", () => {
+    const price = [{ id: "a", action: "UPDATE", unitPrice: 3 }];
+    expect(serverHoldsWhatWasSent(price, server([L("a", 9, 3)]), A0)).toBe(false);
+    expect(serverHoldsWhatWasSent([{ id: "a", action: "DELETE" }], off, A0)).toBe(false);
+    const answer = [{ id: "a", action: "UPDATE", deliveredTo: 4 }];
+    expect(serverHoldsWhatWasSent(answer, server([L("a", 4)]), A0)).toBe(false);
+    expect(serverHoldsWhatWasSent([{ id: "a", action: "UPDATE" }], server([L("a", 4)]), A0)).toBe(
+      false,
+    );
+  });
+});

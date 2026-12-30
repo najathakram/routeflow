@@ -620,7 +620,7 @@ export default function OrderDetailPage() {
 
   /** What Save and Publish send: a hard delete (or CANCEL) for each removed line, then the edits. */
   const lineUpdates = (mayPrice: boolean): ItemUpdate[] => [
-    ...deleteUpdates(order!.lineItems, pendingDeletes),
+    ...deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes),
     ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice),
   ];
 
