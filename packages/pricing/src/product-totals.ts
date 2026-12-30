@@ -9,6 +9,8 @@ export interface FamilyProduct {
   name: string;
   parentProductId?: string | null;
   parent?: { name: string } | null;
+  /** The name a line of it reads ("Family - Flavor"), where `name` holds the flavor only. */
+  fullName?: string;
 }
 
 /**

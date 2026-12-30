@@ -267,11 +267,13 @@ function surePieces(li: CountableLine): { word: string; count: number } | null {
  * W-2719: one row per product family, in first-seen order; lines with no product go in one last row,
  * "Other lines", so the rows add up to the line count. `familyOf`: null = no product, undefined = a
  * product whose family isn't known, which empties the answer (a short total is worse than none).
- * Empty too unless some family has two or more counted lines. An unclear line marks its own row only.
+ * Empty too unless some family has two or more counted lines, or `singles` asks for every row.
+ * An unclear line marks its own row only.
  */
 export function summarizeByFamily<L extends CountableLine>(
   lines: ReadonlyArray<L>,
   familyOf: (line: L) => LineFamily | null | undefined,
+  singles = false,
 ): FamilyRow[] {
   const groups = new Map<string, { name: string; lines: L[]; unclear?: true }>();
   const loose: L[] = [];
@@ -295,7 +297,7 @@ export function summarizeByFamily<L extends CountableLine>(
       groups.set(fam.key, g);
     }
   }
-  if (![...groups.values()].some((g) => g.lines.length > 1)) return [];
+  if (!singles && ![...groups.values()].some((g) => g.lines.length > 1)) return [];
   const rows = [...groups].map(([key, g]): FamilyRow => {
     if (g.unclear) {
       // all sold in packs of 1: the Qty column has one meaning, so its sum is whole

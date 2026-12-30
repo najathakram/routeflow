@@ -109,6 +109,15 @@ export async function applyDueSoonBalanceFilter(
 const MAX_PRODUCT_WORDS = 8;
 
 /**
+ * The words a product search looks for on one line; none for a search with no letter (an invoice number).
+ * A word runs from its first letter or digit to its last: "(pod)," is "pod", "3.5" and "x-2" stay whole.
+ */
+export const productSearchWords = (search = ""): string[] =>
+  /\p{L}/u.test(search)
+    ? (search.match(/[\p{L}\p{N}](?:\S*[\p{L}\p{N}])?/gu) ?? []).slice(0, MAX_PRODUCT_WORDS)
+    : [];
+
+/**
  * Search / issue-date / due-date filters: the second stage, after the buyer scoping.
  * @param productsOf W-3532: the tenant whose lines the search reads too: ONE line holds every word. `forTenant()` doesn't
  * scope a relation filter, so the line names its tenant. A search with no letter (an invoice number) reads no lines.
@@ -126,12 +135,8 @@ export function applyInvoiceSearchAndDateFilters(
       { invoiceNumber: has(search) },
       { shippingTrackingNumber: has(search) },
     ];
-    if (productsOf && /\p{L}/u.test(search)) {
-      // A word runs from its first letter or digit to its last: "(pod)," is "pod", "3.5" and "x-2" stay whole.
-      const words = (search.match(/[\p{L}\p{N}](?:\S*[\p{L}\p{N}])?/gu) ?? []).slice(
-        0,
-        MAX_PRODUCT_WORDS,
-      );
+    const words = productsOf ? productSearchWords(search) : [];
+    if (productsOf && words.length) {
       // The parent's name too: an older line of a flavor holds only "Mint", and the page shows "Acme Pod - Mint".
       const AND = words.map((w) => ({
         OR: [

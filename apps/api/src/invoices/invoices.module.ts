@@ -7,6 +7,7 @@ import { InvoicesService } from "./invoices.service";
 import { OverdueSweepService } from "./overdue-sweep.service";
 import { DueAlertService } from "./due-alert.service";
 import { OutOfStepReportJob } from "./out-of-step-report.job";
+import { InvoiceSoldController } from "./invoice-sold.controller";
 import { PaymentKeyStatusController } from "./payment-key-status.controller";
 import { PaymentKeyStatusService } from "./payment-key-status.service";
 import { PaymentAllocationController } from "./payment-allocation.controller";
@@ -58,6 +59,7 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
     PaymentKeyStatusController,
     AdvanceBounceController,
     LoweredAfterPaymentController,
+    InvoiceSoldController, // before InvoicesController: "sold" is no invoice id
     InvoicesController,
   ],
   providers: [
