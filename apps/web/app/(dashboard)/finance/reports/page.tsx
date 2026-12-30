@@ -2506,14 +2506,14 @@ function FinanceReportsContent() {
           {false ? null : (
             <div className="space-y-5 p-4 md:p-6">
               {/* Report header */}
-              <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-semibold text-navy">
                     {activeInfo?.label ?? activeReport}
                   </h2>
                   <p className="text-sm text-navy/70">{activeInfo?.description}</p>
                 </div>
-                <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   {activeReport === "profit-loss" && <CostEye />}
                   <button
                     onClick={handleExport}
