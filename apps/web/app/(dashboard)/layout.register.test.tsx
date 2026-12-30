@@ -41,6 +41,8 @@ const mockSetDriveMode = jest.fn();
 const BLOCKED = /A sale is in progress\. Wait for the receipt or check its status before leaving\./;
 jest.mock("@/lib/api/counter-sale", () => ({ useCounterSaleGate: () => mockGate }));
 jest.mock("@/lib/auth-context", () => ({
+  // W-3689: the cost eye reads the role from the optional context to decide whether to ask for permissions; none here.
+  useOptionalAuth: () => null,
   useAuth: () => ({
     isAuthenticated: true,
     isLoading: false,
