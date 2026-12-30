@@ -124,3 +124,29 @@ it("works over an open window and leaves it as it was (W-2974)", async () => {
   await expect(declined).resolves.toBe(false);
   expect(onClose).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["no network", { request: {} }, "reauth.noAnswer"],
+  ["502", { response: { status: 502, data: "<html>Bad gateway</html>" } }, "reauth.noAnswer"],
+  ["401", { response: { status: 401, data: { message: "Unauthorized" } } }, "reauth.badPassword"],
+  ["403", { response: { status: 403, data: { message: "x" } } }, /Your account can't do this/],
+  ["429", { response: { status: 429, data: { message: "x" } } }, /Too many requests/],
+])(
+  "an unlock that ends in %s says so, and the sheet stays (W-3695)",
+  async (_n, failure, shown) => {
+    apiClient.defaults.adapter = async (config) => {
+      throw Object.assign(new Error("Network Error"), { config, ...failure });
+    };
+    render(
+      <ReAuthProvider>
+        <p>page</p>
+      </ReAuthProvider>,
+    );
+    act(() => void requestReauth({ username: "acme-owner" }));
+    const password = document.getElementById("reauth-pw") as HTMLInputElement;
+    fireEvent.change(password, { target: { value: "pw" } });
+    fireEvent.submit(password.closest("form")!);
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(document.getElementById("reauth-pw")).toHaveValue("pw");
+  },
+);

@@ -1,12 +1,15 @@
 import axios from "axios";
 import { adminLoginUrl } from "@/lib/platform-admin/admin-return-path";
 import { serverDidNotJudge } from "@/lib/refresh-no-answer";
+import { renewOnce, sameUser, sentToken, type TokenPair } from "@/lib/renew-once";
 
 const BASE_URL =
   typeof window !== "undefined"
     ? (process.env.NEXT_PUBLIC_API_URL ??
       `${window.location.protocol}//${window.location.hostname}:3000/api/v1`)
     : "http://localhost:3000/api/v1";
+
+const ADMIN_KEYS = { accessToken: "superAdminToken", refreshToken: "superAdminRefreshToken" };
 
 export const superAdminClient = axios.create({ baseURL: BASE_URL });
 
@@ -53,10 +56,12 @@ superAdminClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    const sent = sentToken(original);
     if (isRefreshing) {
       return new Promise((resolve, reject) => {
         failedQueue.push({
           resolve: (token) => {
+            if (!sameUser(sent, token)) return reject(error);
             original.headers.Authorization = `Bearer ${token}`;
             resolve(superAdminClient(original));
           },
@@ -69,18 +74,20 @@ superAdminClient.interceptors.response.use(
     isRefreshing = true;
 
     try {
-      const refreshToken =
-        typeof window !== "undefined" ? localStorage.getItem("superAdminRefreshToken") : null;
+      const { token } = await renewOnce<TokenPair>(
+        ADMIN_KEYS,
+        (refreshToken, limit) => axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }, limit),
+        sent,
+      );
+      // Someone else signed in here meanwhile: this call is never sent as them.
+      if (!sameUser(sent, token)) {
+        processQueue(error, null);
+        window.location.href = "/admin/dashboard";
+        return Promise.reject(error);
+      }
 
-      if (!refreshToken) throw new Error("No refresh token");
-
-      const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
-
-      localStorage.setItem("superAdminToken", data.accessToken);
-      localStorage.setItem("superAdminRefreshToken", data.refreshToken);
-
-      original.headers.Authorization = `Bearer ${data.accessToken}`;
-      processQueue(null, data.accessToken);
+      original.headers.Authorization = `Bearer ${token}`;
+      processQueue(null, token);
       return superAdminClient(original);
     } catch (refreshError) {
       processQueue(refreshError, null);

@@ -12,6 +12,7 @@ import { GoogleIcon, startGoogleSignIn } from "@/lib/google-oauth";
 import { usePortalPresence } from "@/lib/hooks/usePortalPresence";
 import { AuthShell } from "@/components/auth";
 import { isInShell } from "@/lib/in-shell";
+import { SIGN_IN_NO_ANSWER_COPY, signInUnanswered } from "@/lib/sign-in-error-copy";
 import { takeBuyerLoginEmail } from "@/lib/role-choice";
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -75,7 +76,8 @@ function BuyerLoginInner() {
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
         "Invalid email or password.";
-      setApiError(typeof msg === "string" ? msg : "Sign-in failed.");
+      const shown = typeof msg === "string" ? msg : "Sign-in failed.";
+      setApiError(signInUnanswered(err) ? SIGN_IN_NO_ANSWER_COPY : shown);
       setIsLoading(false);
     }
   };

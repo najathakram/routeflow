@@ -2,6 +2,7 @@ import axios from "axios";
 import type { BuyerSeller } from "./buyer-auth";
 import { BUYER_KEYS } from "./auth-keys";
 import { serverDidNotJudge } from "./refresh-no-answer";
+import { renewOnce, sameUser, sentToken, type TokenPair } from "./renew-once";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1").replace(
   /\/$/,
@@ -54,10 +55,12 @@ buyerApiClient.interceptors.response.use(
     const original = error.config as typeof error.config & { _retry?: boolean };
     if (error.response?.status !== 401 || original._retry) return Promise.reject(error);
 
+    const sent = sentToken(original);
     if (isRefreshing) {
       return new Promise((resolve, reject) => {
         failedQueue.push({
           resolve: (token) => {
+            if (!sameUser(sent, token)) return reject(error);
             original.headers.Authorization = `Bearer ${token}`;
             resolve(buyerApiClient(original));
           },
@@ -70,16 +73,21 @@ buyerApiClient.interceptors.response.use(
     isRefreshing = true;
 
     try {
-      const refreshToken =
-        typeof window !== "undefined" ? localStorage.getItem(BUYER_KEYS.refreshToken) : null;
-      if (!refreshToken) throw new Error("No buyer refresh token");
+      const { token } = await renewOnce<TokenPair>(
+        BUYER_KEYS,
+        (refreshToken, limit) =>
+          axios.post(`${BASE_URL}/buyer/auth/refresh`, { refreshToken }, limit),
+        sent,
+      );
+      // Someone else signed in here meanwhile: this call is never sent as them.
+      if (!sameUser(sent, token)) {
+        processQueue(error, null);
+        if (window.location.pathname.startsWith("/buyer")) window.location.href = "/buyer/portal";
+        return Promise.reject(error);
+      }
 
-      const { data } = await axios.post(`${BASE_URL}/buyer/auth/refresh`, { refreshToken });
-      localStorage.setItem(BUYER_KEYS.accessToken, data.accessToken);
-      localStorage.setItem(BUYER_KEYS.refreshToken, data.refreshToken);
-
-      original.headers.Authorization = `Bearer ${data.accessToken}`;
-      processQueue(null, data.accessToken);
+      original.headers.Authorization = `Bearer ${token}`;
+      processQueue(null, token);
       return buyerApiClient(original);
     } catch (refreshError) {
       processQueue(refreshError, null);

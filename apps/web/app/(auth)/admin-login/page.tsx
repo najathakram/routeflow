@@ -6,6 +6,7 @@ import { Shield } from "lucide-react";
 import axios from "axios";
 import { BRAND } from "@routeflow/types/brand";
 import { isInShell } from "@/lib/in-shell";
+import { SIGN_IN_NO_ANSWER_COPY, signInUnanswered } from "@/lib/sign-in-error-copy";
 import { safeAdminReturnPath } from "@/lib/platform-admin/admin-return-path";
 
 // ─── Google Icon (inline SVG, no external requests) ───────────────────────────
@@ -109,7 +110,8 @@ export default function AdminLoginPage() {
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
         "Invalid username or password.";
-      setError(typeof msg === "string" ? msg : "Sign-in failed.");
+      const shown = typeof msg === "string" ? msg : "Sign-in failed.";
+      setError(signInUnanswered(err) ? SIGN_IN_NO_ANSWER_COPY : shown);
       setIsLoading(false);
     }
   };

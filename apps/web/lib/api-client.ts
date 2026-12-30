@@ -17,6 +17,9 @@ import { parsePlanGate, type PlanGateBody } from "./plan-gate";
 import { getImpersonation, expireImpersonation, isImpersonationExpiring } from "./impersonation";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
 import { serverDidNotJudge } from "./refresh-no-answer";
+import { renewOnce, sameUser, sentToken, tokenClaims, type TokenPair } from "./renew-once";
+
+export { tokenClaims };
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1";
 
@@ -29,18 +32,6 @@ export const apiClient = axios.create({
   // Mirrors `buyerApiClient` in apps/mobile/lib/buyer-auth.ts.
   paramsSerializer: { indexes: null },
 });
-
-/** An operator token's payload, even if expired; null if unreadable. */
-export function tokenClaims(
-  token: string | null,
-): { sub?: string; username?: string; tenantId?: string | null; tenantSlug?: string } | null {
-  try {
-    const part = token!.split(".")[1]!;
-    return JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
-  } catch {
-    return null;
-  }
-}
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -195,10 +186,12 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    const sent = sentToken(original);
     if (isRefreshing) {
       return new Promise((resolve, reject) => {
         failedQueue.push({
           resolve: (token) => {
+            if (!sameUser(sent, token)) return reject(error);
             original.headers.Authorization = `Bearer ${token}`;
             resolve(apiClient(original));
           },
@@ -210,11 +203,9 @@ apiClient.interceptors.response.use(
     original._retry = true;
     isRefreshing = true;
 
-    const sent = String(original.headers.Authorization ?? "").replace(/^Bearer\s+/, "");
     // A paused request is only ever sent again for the person who made it.
     const resend = (token: string) => {
-      const [was, now] = [tokenClaims(sent)?.sub, tokenClaims(token)?.sub];
-      if (was && now && was !== now) {
+      if (!sameUser(sent, token)) {
         processQueue(error, null);
         window.location.href = "/dashboard";
         return Promise.reject(error);
@@ -225,36 +216,24 @@ apiClient.interceptors.response.use(
     };
 
     try {
-      const refreshToken =
-        typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.refreshToken) : null;
-      if (!refreshToken) throw new Error("No refresh token");
-
-      const { data } = await axios.post(`${BASE_URL}/auth/refresh`, {
-        refreshToken,
-      });
-      localStorage.setItem(OP_KEYS.accessToken, data.accessToken);
-      localStorage.setItem(OP_KEYS.refreshToken, data.refreshToken);
-      // Sliding presence window — the middleware's landing-page redirect keys
-      // on this cookie, so it must track the live session (presence-cookies.ts).
-      setOpPresenceCookie();
-      // W-2916: the refresh re-reads the Workspace ID; send and show the current one.
-      if (data.user?.tenantSlug) {
-        setTenantCookie(data.user.tenantSlug);
-        rememberLastWorkspace(data.user.tenantSlug); // /login fills it in after sign-out
+      const { token, data } = await renewOnce<TokenPair & { user?: { tenantSlug?: string } }>(
+        OP_KEYS,
+        (refreshToken, limit) => axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }, limit),
+        sent,
+      );
+      if (data) {
+        // Sliding presence window — the middleware's landing-page redirect keys
+        // on this cookie, so it must track the live session (presence-cookies.ts).
+        setOpPresenceCookie();
+        // W-2916: the refresh re-reads the Workspace ID; send and show the current one.
+        if (data.user?.tenantSlug) {
+          setTenantCookie(data.user.tenantSlug);
+          rememberLastWorkspace(data.user.tenantSlug); // /login fills it in after sign-out
+        }
+        announceSessionRefresh();
       }
-      announceSessionRefresh();
-
-      return resend(data.accessToken);
+      return resend(token);
     } catch (refreshError) {
-      // Concurrent-refresh race: another request/tab may have already rotated
-      // the pair. If a fresh access token exists that differs from the one
-      // this request sent, retry with it instead of declaring the session
-      // dead. isRefreshing resets in the finally block below, same as every
-      // other exit path through this catch.
-      const raced =
-        typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.accessToken) : null;
-      if (raced && raced !== sent) return resend(raced);
-
       if (serverDidNotJudge(refreshError)) {
         processQueue(refreshError, null);
         return Promise.reject(refreshError);

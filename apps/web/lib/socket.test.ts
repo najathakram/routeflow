@@ -173,13 +173,13 @@ describe("#2167 expiry recovery", () => {
     expect(socket.connect).not.toHaveBeenCalled();
   });
 
-  it("connect_error on an expired token refreshes; socket.io's retry then reads the new token", async () => {
+  it("connect_error on an expired token refreshes and connects on the new token", async () => {
     const { socket, refresh, onSessionExpired } = setup(true, jwtWithExp(nowSec() - 5));
     socket.emit("connect_error", new Error("xhr poll error"));
     await flush();
     expect(refresh).toHaveBeenCalledTimes(1);
-    // socket.io is still retrying on its own (the auth getter reads the fresh token): no manual connect.
-    expect(socket.connect).not.toHaveBeenCalled();
+    // W-3695: a refused socket is not retried by socket.io; while it does retry, connect() does nothing.
+    expect(socket.connect).toHaveBeenCalledTimes(1);
     expect(onSessionExpired).not.toHaveBeenCalled();
   });
 
@@ -245,6 +245,93 @@ describe("#2167 expiry recovery", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  describe("W-3695: the server doesn't answer the refresh", () => {
+    const noAnswer = () =>
+      Promise.reject(Object.assign(new Error("Network Error"), { request: {} }));
+    const wait = (ms: number) => jest.advanceTimersByTimeAsync(ms);
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it("asks again until it does, more often than the cap, then connects", async () => {
+      let up = false;
+      const { socket, refresh, onSessionExpired } = setup(
+        () => (up ? Promise.resolve(true) : noAnswer()),
+        jwtWithExp(nowSec() - 5),
+      );
+      socket.emit("disconnect", "io server disconnect");
+      await wait(2_000 + 4_000 + 8_000 + 15_000);
+      expect(refresh).toHaveBeenCalledTimes(5);
+      expect(onSessionExpired).not.toHaveBeenCalled();
+      expect(socket.connect).not.toHaveBeenCalled();
+      up = true;
+      await wait(15_000);
+      expect(socket.connect).toHaveBeenCalledTimes(1);
+      expect(onSessionExpired).not.toHaveBeenCalled();
+    });
+
+    it("the unanswered tries are one recovery: two more are still allowed", async () => {
+      const token = jwtWithExp(nowSec() - 5);
+      const refresh = jest.fn(async () => true);
+      for (let i = 0; i < 4; i++) refresh.mockImplementationOnce(noAnswer);
+      const onSessionExpired = jest.fn();
+      const socket = connectSocket(() => token, {
+        refresh,
+        onSessionExpired,
+      }) as unknown as FakeSocket;
+      for (let kick = 1; kick <= 3; kick++) {
+        socket.emit("disconnect", "io server disconnect");
+        await wait(60_000);
+        expect(socket.connect).toHaveBeenCalledTimes(kick);
+      }
+      expect(onSessionExpired).not.toHaveBeenCalled();
+      socket.emit("disconnect", "io server disconnect");
+      await wait(0);
+      expect(onSessionExpired).toHaveBeenCalledTimes(1);
+    });
+
+    it("a refusal after the wait ends the session", async () => {
+      const answers = [noAnswer, () => Promise.resolve(false)];
+      const { socket, onSessionExpired } = setup(
+        () => answers.shift()!(),
+        jwtWithExp(nowSec() - 5),
+      );
+      socket.emit("connect_error", new Error("xhr poll error"));
+      await wait(1_999);
+      expect(onSessionExpired).not.toHaveBeenCalled();
+      await wait(1);
+      expect(onSessionExpired).toHaveBeenCalledTimes(1);
+      expect(socket.connect).not.toHaveBeenCalled();
+    });
+
+    it("closing the socket ends the asking", async () => {
+      const { socket, refresh, onSessionExpired } = setup(noAnswer, jwtWithExp(nowSec() - 5));
+      socket.emit("disconnect", "io server disconnect");
+      await wait(0);
+      disconnectSocket();
+      await wait(120_000);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(socket.connect).not.toHaveBeenCalled();
+      expect(onSessionExpired).not.toHaveBeenCalled();
+    });
+
+    it("a new socket in its place ends the old one's asking", async () => {
+      const { socket, refresh } = setup(noAnswer, jwtWithExp(nowSec() - 5));
+      socket.emit("disconnect", "io server disconnect");
+      await wait(0);
+      connectSocket("tok-staff");
+      await wait(120_000);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("W-3695: only a socket with recovery goes on retrying through a long outage", () => {
+    setup(true, jwtWithExp(nowSec() + 3600));
+    expect(mockIo.mock.calls[0][1].reconnectionAttempts).toBe(Infinity);
+    disconnectSocket();
+    connectSocket("tok-staff");
+    expect(mockIo.mock.calls[1][1].reconnectionAttempts).toBe(5);
   });
 
   it("a refresh that lands after disconnectSocket() never reconnects the discarded socket", async () => {

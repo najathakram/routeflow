@@ -12,6 +12,8 @@ import { GoogleIcon, startGoogleSignIn } from "@/lib/google-oauth";
 import { registerReauthHandler, type ReauthRequest } from "@/lib/session-expiry";
 import { useI18n } from "@/lib/i18n";
 import { isInShell } from "@/lib/in-shell";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { signInUnanswered } from "@/lib/sign-in-error-copy";
 
 /**
  * Mounts the session re-auth sheet and wires it to `api-client` via
@@ -132,8 +134,11 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiLogin(req.username, password, tenantId);
       finish(true);
-    } catch {
-      setError(t("reauth.badPassword"));
+    } catch (err) {
+      const status = (err as { response?: { status?: number } } | null)?.response?.status;
+      if (signInUnanswered(err)) setError(t("reauth.noAnswer"));
+      else if (status === 400 || status === 401) setError(t("reauth.badPassword"));
+      else setError(genericToastCopy(err));
       setSubmitting(false);
     }
   };
