@@ -58,11 +58,12 @@ function prismaWith(findMany: jest.Mock) {
   };
   return { getTenantId: () => null, forTenant: () => db } as never;
 }
+const admin = { sub: "u0", role: "TENANT_ADMIN" as const, tenantId: "t1" };
 const moves = () => jest.fn().mockResolvedValue([{ meta }]);
 
 describe("W-3621 T9: who gets the moved prices", () => {
   it("prices that can't be read (503) leave the price before, and the invoice opens", async () => {
-    expect(await movedPricesOf(prismaWith(moves()), undefined, inv)).toEqual([
+    expect(await movedPricesOf(prismaWith(moves()), undefined, inv, admin)).toEqual([
       { id: "l1", was: 20, reason: "deal for a" },
     ]);
   });
@@ -117,7 +118,7 @@ describe("W-3621 T9: who gets the moved prices", () => {
           step("a", "b", productId ? came : undefined),
         ]);
       const items = [at("l1", 19), at("l2", 19)];
-      const out = await movedPricesOf(prismaWith(read), undefined, { ...inv, items });
+      const out = await movedPricesOf(prismaWith(read), undefined, { ...inv, items }, admin);
       expect(out?.map((m) => m.price)).toEqual([price, price]);
     },
   );
@@ -132,10 +133,15 @@ describe("W-3621 T9: who gets the moved prices", () => {
   ])("back at a former customer, the price already right: %s", async (_name, more, then) => {
     const back = { before: { customerId: "b" }, after: { customerId: "a" } };
     const read = jest.fn().mockResolvedValue([{ meta }, { meta: { ...meta, ...back } }]);
-    const out = await movedPricesOf(prismaWith(read), undefined, {
-      ...inv,
-      items: [{ ...line, ...more }],
-    });
+    const out = await movedPricesOf(
+      prismaWith(read),
+      undefined,
+      {
+        ...inv,
+        items: [{ ...line, ...more }],
+      },
+      admin,
+    );
     expect(out).toEqual([{ id: "l1", was: 20, reason: "deal for a", ...then }]);
   });
 

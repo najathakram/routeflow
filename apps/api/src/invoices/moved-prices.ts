@@ -7,6 +7,9 @@ import {
   roundMoney,
 } from "@routeflow/pricing";
 import type { MovedPrice } from "@routeflow/types";
+import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
+import { mayEditPrice } from "../auth/permissions/price-edit-answer";
 import { packBaseline } from "../orders/staff-override";
 import { loadUnitLadders } from "../orders/unit-line-build";
 import { norm } from "../orders/unit-label-norm";
@@ -106,6 +109,7 @@ export async function movedPricesOf(
   prisma: PrismaService,
   entitlements: Parameters<typeof loadTierBaseline>[2],
   inv: any,
+  user: PermissionPrincipal,
 ): Promise<MovedPrice[] | undefined> {
   if (inv.status === "VOID") return undefined;
   const db = prisma.forTenant();
@@ -136,6 +140,11 @@ export async function movedPricesOf(
     log.warn(`invoice ${inv.id}: customer prices not read: ${(e as Error)?.message}`);
     return null; // Undo needs only what the move wrote down
   });
+  const typesPrices = await operatorDeniedGroups(prisma, user).then(
+    (denied) => mayEditPrice(user.role, denied),
+    () => false,
+  );
+  const zero = inv.status !== "DRAFT" && !Number(inv.total); // an issued invoice can't go back to 0.00
   return lines.map((l: any): MovedPrice => {
     const now = Number(l.unitPrice);
     const was = records[0](l);
@@ -143,7 +152,14 @@ export async function movedPricesOf(
     const own = prices?.get(l.id);
     const back = !!then && then.unitPrice !== now;
     const price = then ? (back ? then.unitPrice : undefined) : (own ?? undefined);
-    const left = own === null || credited.has(l.id) || !putsBack(l, inv.orderId, price ?? now);
+    // without the price right the save takes this customer's own price and refuses any other
+    const refused = !typesPrices && (price !== own || now === (own ?? now));
+    const left =
+      own === null ||
+      zero ||
+      refused ||
+      credited.has(l.id) ||
+      !putsBack(l, inv.orderId, price ?? now);
     return {
       id: l.id,
       ...(was && { was: was.unitPrice, reason: was.reason }),
