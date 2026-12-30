@@ -284,7 +284,7 @@
 - `apps/web/lib/scan-camera.ts`: `IDEAL_VIDEO`, `CAMERA_ATTEMPTS`, `openCamera()`, `hasTorch(track)`, `setTorch(track, on)`, `nudgeFocus(track)`, `classifyScannerError(err)`
 - `apps/web/lib/scan-create-label.ts`: `scanCreateLabel(o)`
 - `apps/web/lib/scan-cue.ts`: `type ScanCue`, `unlockScanCue()`, `playScanCue(cue)`
-- `apps/web/lib/scan-failure-copy.ts`: `scanFailureCopy(err, planLocked, isAdmin)`
+- `apps/web/lib/scan-failure-copy.ts`: `SCAN_UNAVAILABLE_COPY`, `scanFailureCopy(err, planLocked, isAdmin)`
 - `apps/web/lib/scan-invoice-tenant-dates.ts`: `fillEmptyDates(invoices, day)`, `useFillTenantDates(invoices, invoicesRef, setInvoices)`
 - `apps/web/lib/scan-line-pack-choice.ts`: `type PackChoice`, `interface PackChoiceInput`, `scanLinePackChoice(i)`, `boxesTapPack(i)`, `scanLinePackFields(i)`, `undecidedCount(lines)`
 - `apps/web/lib/scan-line-units.ts`: `type ScanLineUnit`, `interface PieceSnapshot`, `interface BillLineDenomination`, `toBillLine(snap, unit, piecesPerBox, catalogUnitsPerBox?)`
