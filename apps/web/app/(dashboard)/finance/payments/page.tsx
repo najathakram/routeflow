@@ -131,13 +131,15 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   const keyScope = customerId ? paymentKeyScope.standalone(customerId) : null;
   const paymentKey = usePaymentSubmitKey(true, keyScope);
   const uploadPaymentImage = useUploadPaymentImage({ localErrorToast: true });
+  // A found payment's photo: no error reaches this page, so the app-wide message says why it failed.
+  const uploadFoundImage = useUploadPaymentImage();
   // SA-824: an unknown outcome offers "Check payment status"; found closes like a 2xx, and attaches the
   // selected proof photo to the found payment (the same upload the 2xx path runs).
   const statusCheck = usePaymentStatusCheck(paymentKey, async (payment) => {
     // No scope (no customer chosen) means no key and no remembered proof: skip the lookup.
     const photo = keyScope
       ? await finishFoundPayment<File>(keyScope, payment, (paymentId, f) =>
-          uploadPaymentImage.mutateAsync({ paymentId, file: f }),
+          uploadFoundImage.mutateAsync({ paymentId, file: f }),
         )
       : "none";
     toast(
@@ -271,10 +273,10 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       if (file && createdPaymentId) {
         try {
           await uploadPaymentImage.mutateAsync({ paymentId: createdPaymentId, file });
-        } catch {
+        } catch (err) {
           toast({
             title: "Payment saved, image upload failed",
-            description: "You can attach it later from the payment detail page.",
+            description: `${genericToastCopy(err)} You can attach it later from the payment detail page.`,
             variant: "error",
           });
         }

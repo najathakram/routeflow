@@ -13,6 +13,7 @@ import {
   creditNoteErrorCopy,
   refusalCopy,
 } from "@/lib/credit-note-error-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useInvoice } from "@/lib/api/invoices";
 import { ReturnBackedNotice } from "./ReturnBackedNotice";
@@ -130,7 +131,7 @@ export function EditCreditNoteModal({
     } catch (err) {
       ownedErrorToast(toast, err, () => ({
         title: "Couldn't save the credit memo",
-        description: creditNoteErrorCopy(err, "Please try again."),
+        description: creditNoteErrorCopy(err, genericToastCopy(err)),
         variant: "error",
       }));
     }
@@ -170,7 +171,7 @@ export function EditCreditNoteModal({
       setConfirming(false);
       ownedErrorToast(toast, err, () => ({
         title: "Couldn't change the amount",
-        description: creditNoteErrorCopy(err, "Nothing was changed. Please try again."),
+        description: creditNoteErrorCopy(err, genericToastCopy(err)),
         variant: "error",
       }));
     }

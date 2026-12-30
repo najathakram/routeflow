@@ -175,7 +175,7 @@ describe("finance/payments: a closed-day refusal raises exactly one toast (row 3
   it("353: a proof photo that fails after the payment saved is the page's one message", async () => {
     mockPost.mockImplementation((url: string) =>
       url.endsWith("/image")
-        ? Promise.reject(refusal(500, {}))
+        ? Promise.reject(refusal(413, {}))
         : Promise.resolve({ data: { payments: [{ id: "p1" }] } }),
     );
     const { baseElement } = render();
@@ -189,7 +189,10 @@ describe("finance/payments: a closed-day refusal raises exactly one toast (row 3
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Payment saved, image upload failed" }),
+        expect.objectContaining({
+          title: "Payment saved, image upload failed",
+          description: expect.stringContaining("That's too big. Use a smaller file"),
+        }),
       ),
     );
     expect(mockGlobalToast).not.toHaveBeenCalled();

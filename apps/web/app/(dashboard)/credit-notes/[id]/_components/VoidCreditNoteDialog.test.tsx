@@ -5,6 +5,7 @@ import { renderWithProviders, screen, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import { VoidCreditNoteDialog } from "./VoidCreditNoteDialog";
 import { CREDIT_NOTE_ERROR_COPY } from "@/lib/credit-note-error-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 
 const voidMutate = jest.fn();
 let previewData: any;
@@ -156,7 +157,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
         ).not.toBeInTheDocument();
       } else {
         expect(
-          await screen.findByText("Nothing was changed. Please try again."),
+          await screen.findByText(genericToastCopy({ response: { data: { code } } })),
         ).toBeInTheDocument();
       }
       expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();

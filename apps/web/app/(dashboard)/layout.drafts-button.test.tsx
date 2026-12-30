@@ -200,6 +200,7 @@ describe("the parked-drafts button sits in the dashboard header (W-1765)", () =>
     const pill = screen.getByTitle("Exit drive mode");
     expect(pill).toHaveTextContent("Drive mode"); // still named when the words are hidden
     expect(pill.querySelector(".dm-word")).toHaveTextContent("Drive mode");
-    expect(pill.parentElement).toHaveClass("max-xl:[&_.dm-word]:sr-only");
+    // min-w-fit: the row never gets narrower than the pill, so the drafts button beside it can't cover the pill.
+    expect(pill.parentElement).toHaveClass("max-xl:[&_.dm-word]:sr-only", "min-w-fit");
   });
 });

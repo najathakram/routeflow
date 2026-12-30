@@ -1782,12 +1782,8 @@ function OtherExpensesTab() {
         description: "Line items have been populated from the receipt.",
         variant: "success",
       });
-    } catch (err: any) {
-      ownedErrorToast(toast, err, () => ({
-        title: "Extraction failed",
-        description: err?.response?.data?.message ?? "Please check the receipt quality.",
-        variant: "error",
-      }));
+    } catch (err) {
+      failed("Extraction failed", err);
     }
   };
 

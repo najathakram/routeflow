@@ -6,6 +6,7 @@ import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { ReasonField } from "@/components/audit/ReasonField";
 import { fmt } from "@/lib/formatting";
 import { creditNoteErrorCopy, refusalCopy } from "@/lib/credit-note-error-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useVoidPreview, useVoidWithReversal } from "@/lib/api/credit-notes";
 import { API_ERROR_CODES, undoAmendedPeriodNote } from "@routeflow/types";
@@ -71,7 +72,7 @@ export function VoidCreditNoteDialog({
       }
       ownedErrorToast(toast, err, () => ({
         title: "Couldn't void the credit memo",
-        description: creditNoteErrorCopy(err, "Nothing was changed. Please try again."),
+        description: creditNoteErrorCopy(err, genericToastCopy(err)),
         variant: "error",
       }));
     }

@@ -6,6 +6,7 @@ import { EditCreditNoteModal } from "./EditCreditNoteModal";
 import type { CreditNote } from "@/lib/api/credit-notes";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { CREDIT_NOTE_ERROR_COPY } from "@/lib/credit-note-error-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 
 const push = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -304,7 +305,7 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
 
       const expected = code
         ? CREDIT_NOTE_ERROR_COPY[code as keyof typeof CREDIT_NOTE_ERROR_COPY]
-        : "Nothing was changed. Please try again.";
+        : genericToastCopy(apiError(code));
       expect(await screen.findByText(expected)).toBeInTheDocument();
       expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
     },

@@ -2,6 +2,7 @@ import * as React from "react";
 import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { API_ERROR_CODES } from "@routeflow/types";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import ExpensesPage from "./page";
 
 /**
@@ -97,7 +98,7 @@ describe("Other expenses: one refused action is one message (353)", () => {
     await sent();
     await act(async () => refuse(refusal(500, {})));
     expect(titles()).toEqual([title]);
-    expect(mockToast.mock.calls[0][0].description).toEqual(expect.any(String)); // it still says what to do
+    expect(mockToast.mock.calls[0][0].description).toBe(genericToastCopy(refusal(500, {})));
   });
 
   it.each(ACTIONS)(

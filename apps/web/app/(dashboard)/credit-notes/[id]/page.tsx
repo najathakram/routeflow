@@ -29,6 +29,7 @@ import {
   useUndoReturnAccess,
 } from "../../returns/_components/UndoReturnSheet";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useInvoices } from "@/lib/api/invoices";
 import { useIsoDate } from "@/lib/day-label";
@@ -274,7 +275,7 @@ export default function CreditNoteDetailPage() {
       // the toast shows its FIXED copy (the same map mobile uses), never the server message.
       ownedErrorToast(toast, err, () => ({
         title: "Failed to apply credit memo",
-        description: creditNoteErrorCopy(err, "Please try again."),
+        description: creditNoteErrorCopy(err, genericToastCopy(err)),
         variant: "error",
       }));
     }

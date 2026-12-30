@@ -846,7 +846,7 @@ function Header({
       <HeaderBack leaves={navLeaves(navIndex)} />
 
       {/* Narrow header: the back link's name and the drive pill's words give way, the drafts button does not. */}
-      <div className="flex flex-1 items-center gap-2 min-w-0 max-xl:[&_.dm-word]:sr-only">
+      <div className="flex flex-1 items-center gap-2 min-w-fit max-xl:[&_.dm-word]:sr-only">
         <PageTitleHeading />
         <DriveModePill />
       </div>

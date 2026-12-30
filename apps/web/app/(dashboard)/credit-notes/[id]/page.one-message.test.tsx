@@ -1,6 +1,7 @@
 import * as React from "react";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { CREDIT_NOTE_ERROR_COPY } from "@/lib/credit-note-error-copy";
 import type { CreditNote } from "@/lib/api/credit-notes";
@@ -147,6 +148,17 @@ describe("credit memo: one refused save is one message (W-1104)", () => {
       CREDIT_NOTE_ERROR_COPY[API_ERROR_CODES.CREDIT_NOTE_CHANGED_CONCURRENTLY],
     );
   });
+
+  it.each(SAVES)(
+    "%s: a broken answer or a missing right is never worded as nothing changed",
+    async (_n, _t, save) => {
+      await save();
+      const broken = refusal(502, {});
+      await answer(broken);
+      expect(mockToast.mock.calls[0][0].description).toBe(genericToastCopy(broken));
+      expect(genericToastCopy(refusal(403, {}))).not.toMatch(/try again/i);
+    },
+  );
 
   it.each(SAVES)(
     "%s: staff left the page first, still the same one message",
