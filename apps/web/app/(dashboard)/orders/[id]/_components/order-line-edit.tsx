@@ -18,6 +18,7 @@ import { EditCasesPieces } from "./EditCasesPieces";
 import { isCasesPiecesLine } from "../edit-cases-pieces";
 import { useEditLineStock } from "../edit-line-stock";
 import { DiscountUsed } from "@/components/DiscountUsed";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { LineStockNote } from "@/components/LineStockNote";
 import { EDIT_QTY_INPUT, EDIT_TAP_BELOW_LG } from "../edit-line-controls";
 import { EditScanBar } from "./EditScanBar";
@@ -1187,6 +1188,11 @@ export function EditableLineItems({
 
   return (
     <div ref={linesRef} className="space-y-2">
+      {items.some((i) => i.unitCost != null) && (
+        <div className="flex justify-end">
+          <CostEye />
+        </div>
+      )}
       {items.map((item) => (
         <div
           key={item.id}

@@ -4,6 +4,7 @@ import { priceForMarginFloor } from "@routeflow/pricing";
 import { renderWithProviders } from "@/test-utils/render";
 import type { LineItemRowItem } from "@/components/LineItemRow";
 import { PriceEditor, type PriceEditorProps } from "./PriceEditor";
+import { CostPage } from "@/test-utils/cost-page";
 
 // Unlike PriceEditor.test.tsx this renders the REAL MarginHint (no mock), so the margin floor is
 // proven end to end through the sheet: a below-cost / below-floor price surfaces the warning and the
@@ -25,12 +26,15 @@ const caseLine = (o: Partial<LineItemRowItem> = {}): LineItemRowItem => ({
   ...o,
 });
 
-function setup(li: LineItemRowItem, over: Partial<PriceEditorProps> = {}) {
+function setup(
+  li: LineItemRowItem,
+  over: Partial<PriceEditorProps> = {},
+  start: "hidden" | "shown" = "shown",
+) {
   const props: PriceEditorProps = {
     line: li,
     marginFloor: 0.15,
     floorAcked: false,
-    costRevealed: true,
     onQtyDelta: jest.fn(),
     onSetBoxes: jest.fn(),
     onSetPieces: jest.fn(),
@@ -39,11 +43,14 @@ function setup(li: LineItemRowItem, over: Partial<PriceEditorProps> = {}) {
     onSetDiscountedPrice: jest.fn(),
     onSetToFloor: jest.fn(),
     onAckFloor: jest.fn(),
-    onToggleCostRevealed: jest.fn(),
     onClose: jest.fn(),
     ...over,
   };
-  renderWithProviders(<PriceEditor {...props} />);
+  renderWithProviders(
+    <CostPage start={start}>
+      <PriceEditor {...props} />
+    </CostPage>,
+  );
   return props;
 }
 
@@ -74,8 +81,16 @@ describe("PriceEditor - the real margin floor", () => {
     expect(screen.queryByRole("button", { name: /set to floor/i })).not.toBeInTheDocument();
   });
 
-  it("the warning still renders with the cost concealed - the floor is a selling price, not raw cost", () => {
-    setup(caseLine({ unitPrice: 4 }), { costRevealed: false });
+  it("hidden: the warning shows without the cost, and the sheet's eye shows the cost", () => {
+    setup(caseLine({ unitPrice: 4 }), {}, "hidden");
     expect(screen.getByRole("button", { name: /set to floor/i })).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toMatch(/cost \$/);
+    fireEvent.click(screen.getByRole("button", { name: "Show cost" }));
+    expect(screen.getByText(/cost \$6\.00/)).toBeInTheDocument();
+  });
+
+  it("a line with no cost has no eye", () => {
+    setup(caseLine({ unitCost: undefined }), {}, "hidden");
+    expect(screen.queryByRole("button", { name: /cost/i })).toBeNull();
   });
 });
