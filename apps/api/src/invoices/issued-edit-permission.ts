@@ -77,7 +77,7 @@ export async function accessMayEdit(
  * switches? The ONE rule the save, the detail read and the draft door ask. An invoice with a line discount still follows
  * its order, because the edit would drop the discount (W-3647). A ready-made access has no order page to go to, so any
  * other sale is theirs. Whoever else may edit an issued invoice keeps the order's way where the invoice's would refuse: a
- * draft, a sale on invoices that aren't one group, a part-delivered order, an invoice of part of its order, issued
+ * sale on invoices that aren't one group, a part-delivered order, an invoice of part of its order, issued
  * corrections switched off.
  */
 export async function mayEditSaleOnInvoice(
@@ -87,11 +87,11 @@ export async function mayEditSaleOnInvoice(
   inv: { orderId?: string | null; status?: unknown },
 ): Promise<boolean> {
   if (!actor || !tenantId || !inv.orderId) return false;
-  if (!actor.access && inv.status === InvoiceStatus.DRAFT) return false;
   if (!(await mayEditIssuedInvoice(prisma, actor, tenantId))) return false;
   const db = prisma.forTenant() as any;
   if (await hasLineDiscount(db, inv.orderId)) return false;
-  if (actor.access) return true;
+  // a draft: the door itself asks whether its order is still here and billed in full (mirror-door.ts)
+  if (actor.access || inv.status === InvoiceStatus.DRAFT) return true;
   const order = await db.order.findUnique({ where: { id: inv.orderId }, select: { status: true } }); // discount-source: exempt (status only)
   return (
     order?.status !== OrderStatus.PARTIALLY_DELIVERED &&

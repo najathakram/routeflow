@@ -82,7 +82,7 @@ async function assertMayEditBoth(
  * May this person change this invoice's lines before delivery? Asked by the save, the preview and the offer below.
  * `false` is today's answer (the 400 that points to the order). A caller the door is not for is refused with 403.
  * W-2672: a saved draft (order DRAFT) opens by the switch alone, for whoever may issue it; anyone else gets today's 400.
- * W-3734: an undelivered order's draft opens by its switch, or for a person whose access may edit any invoice.
+ * W-3734: an undelivered order's draft opens by its switch, or for whoever may edit an issued invoice (W-3773).
  */
 export async function mirrorDoorOpen(
   deps: { prisma: DoorPrisma; featureConfig: InvoiceLedConfig },

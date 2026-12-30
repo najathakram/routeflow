@@ -630,9 +630,9 @@ describeDb("W-3424: an invoice's lines, its order and the stock are one save", (
       }, 60_000);
     });
 
-    // Only an open order is joined, and its own draft takes no line save: the two never meet in one save.
+    // W-3773: the admin's save of the open order's draft now meets the join: it lands first, or is told to reload.
     it.each(["office", "customer"] as const)(
-      "a new order (%s) joins an open order while its invoice is saved: always joined, the invoice save refused as before",
+      "a new order (%s) joins an open order while its invoice is saved: always joined, the invoice save lands whole or is refused",
       async (who) => {
         const staff = new (OrdersController as any)(h.orders, {}, {}, {}, {});
         const deps: any[] = Array.from({ length: 19 }, () => ({}));
@@ -661,8 +661,13 @@ describeDb("W-3424: an invoice's lines, its order and the stock are one save", (
           });
           return [send(s, dto), joined];
         });
-        expect(seen).toEqual({ "INVOICE_SENDS_AFTER_DELIVERY + saved": TIMES });
-        expect(orders).toEqual(Array.from({ length: TIMES }, () => [1, 15]));
+        for (const both of Object.keys(seen))
+          expect(both).toMatch(
+            /^(INVOICE_STALE|ORDER_REVISION_STALE|ORDER_CHANGED_DURING_EDIT|saved) \+ saved$/,
+          );
+        const landed = seen["saved + saved"] ?? 0;
+        expect(orders.filter(([count, qty]) => count === 1 && qty === 17)).toHaveLength(landed);
+        expect(orders.filter(([count, qty]) => count === 1 && qty === 15)).toHaveLength(TIMES - landed); // prettier-ignore
       },
       240_000,
     );

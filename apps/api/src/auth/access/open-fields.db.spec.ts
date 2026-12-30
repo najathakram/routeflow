@@ -902,8 +902,6 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(await s.figures()).toEqual(["SENT", 50, "DELIVERED", 50, 95, []]);
     expect(await s.onOrder({ qty: 7 }, all)).toBe("saved");
     expect(await s.figures()).toEqual(["SENT", 70, "DELIVERED", 70, 93, []]);
-    const later = await ordered(LATER_DRAFT);
-    expect(await code(later.t.edit(later.id, await later.to({ unitPrice: 10 }), later.t.admin))).toBe("INVOICE_SENDS_AFTER_DELIVERY");
   }, 180_000); // prettier-ignore
 
   it("O8 void, written off, part of an order, another business, an old copy: refused, nothing written", async () => {
@@ -1092,6 +1090,44 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(await s.figures()).toEqual(["SENT", grouped ? 50 : 100, "DELIVERED", grouped ? 80 : 130, 93, []]);
     expect(Number((await s.t.stored(other)).total)).toBe(30);
   }, 180_000); // prettier-ignore
+
+  it.each<[string, object, unknown[]]>([
+    ["price to 10.00", { unitPrice: 10 }, ["DRAFT", 50, "PENDING", 50, 95, []]],
+    ["5 to 3", { qty: 3 }, ["DRAFT", 60, "PENDING", 60, 97, []]],
+    ["price to 0.00", { unitPrice: 0 }, ["DRAFT", 0, "PENDING", 0, 95, []]],
+  ])("A7 a draft of an undelivered order, %s: as on the order, twice, still a draft that can't be sent", async (_n, typed, after) => {
+    const change = { ...typed, overrideReason: "x" };
+    const [here, order] = [await ordered(LATER_DRAFT), await ordered(LATER_DRAFT)];
+    expect((await here.t.read(here.id, here.t.admin)).linesEditableBeforeDelivery).toBe(true);
+    expect(await byAdmin(here, change)).toBeNull();
+    expect(await order.onOrder(change)).toBe("saved");
+    expect(await here.figures()).toEqual(after);
+    const now = await left(here);
+    expect(now).toEqual(await left(order));
+    expect(await byAdmin(here, {})).toBeNull();
+    expect(await left(here)).toEqual(now);
+    const send = h.tenantCtx.run(here.t.tenantId, () => h.invoicesService.send(here.id));
+    expect(await code(send)).toBe("INVOICE_SENDS_AFTER_DELIVERY");
+    expect((await here.t.stored(here.id)).sentAt).toBeNull();
+  }, 180_000); // prettier-ignore
+
+  it("A8 a draft on a running route, with a line discount, or for a colleague: as today", async () => {
+    const lines = async (s: Awaited<ReturnType<typeof ordered>>, who = s.t.admin) => {
+      const before = await left(s);
+      const open = (await s.t.read(s.id, who)).linesEditableBeforeDelivery ?? false;
+      const said = await code(s.t.edit(s.id, await s.to({ unitPrice: 10 }), who));
+      expect(await left(s)).toEqual(before);
+      return [open, said];
+    };
+    const road = await ordered(LATER_DRAFT);
+    await road.onRun("IN_PROGRESS", "PENDING");
+    expect(await lines(road)).toEqual([false, "INVOICE_SENDS_AFTER_DELIVERY"]);
+    const discounted = await ordered(LATER_DRAFT);
+    await h.prisma.invoiceItem.updateMany({ where: { invoiceId: discounted.id }, data: { discount: 20, subtotal: 80 } }); // prettier-ignore
+    expect(await lines(discounted)).toEqual([false, "INVOICE_SENDS_AFTER_DELIVERY"]);
+    const plain = await ordered(LATER_DRAFT);
+    expect((await lines(plain, plain.t.colleague))[0]).toBe(false);
+  }, 180_000);
 
   it("A6 a line sold by the box, 1 box at 100.00 to 2 at 90.00: as on the order", async () => {
     const [here, order] = [await ordered(), await ordered()];

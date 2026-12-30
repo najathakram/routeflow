@@ -15,7 +15,7 @@ import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { GiveCreditAction } from "../../GiveCreditAction";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { useVoidSaleMenu } from "../../VoidSaleDialog";
-import { EditOnOrderLink } from "../../_components/EditOnOrder";
+import { EditOnOrderLink, useEditOnOrder } from "../../_components/EditOnOrder";
 
 /**
  * W-2583: a sent sale can't be saved with no lines. ONE home for that message and its way out (M3+W3 replaces it):
@@ -82,6 +82,7 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus();
 export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
   const [open, setOpen] = React.useState(false);
   const { limited } = useStaffAccess();
+  const orderWay = useEditOnOrder(invoice);
   const mayVoid = !useDeniedGroups().includes("FINANCE") && !limited;
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
   const { toast } = useToast();
@@ -103,9 +104,12 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
           : `${only} on this invoice. ${
               invoice.voidCancelsSale
                 ? "To cancel the sale, void this invoice: the goods go back in stock."
-                : `Void this invoice, then take ${them} off on the order.`
+                : orderWay
+                  ? `Take ${them} off on the order.`
+                  : `Void this invoice, then take ${them} off on the order.`
             }`}
       </p>
+      <EditOnOrderLink invoice={invoice} />
       {mayVoid && (
         <WriteButton size="sm" variant="secondary" onClick={() => setOpen(true)}>
           Void invoice

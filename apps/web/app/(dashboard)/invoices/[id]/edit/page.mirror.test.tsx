@@ -20,6 +20,11 @@ jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
   useRouter: () => ({ push, replace, back: jest.fn() }),
 }));
+let mockLed = true;
+jest.mock("@/lib/invoice-first-business", () => ({
+  ...jest.requireActual("@/lib/invoice-first-business"),
+  useInvoiceLedSwitch: () => mockLed,
+}));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -132,6 +137,7 @@ beforeEach(() => {
   [updateMutate, previewMutate, toast, push, replace].forEach((m) => m.mockReset());
   mockInvoice = invoice();
   mockChecking = false;
+  mockLed = true;
   mockOrder = { id: "o1", orderCreditNotes: [] };
 });
 
@@ -389,6 +395,21 @@ describe("pending mirror: lines editable", () => {
     await press("Save changes");
     await waitFor(() => expect(screen.getByText(words).parentElement).toHaveFocus());
     expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("W-3773: a business that takes orders: the last product comes off on the order, one link away", async () => {
+    mockLed = false;
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(refused("ORDER_EDIT_EMPTIES_INVOICE")));
+    renderWithProviders(<EditInvoicePage />);
+    await user().type(screen.getByPlaceholderText(/add any notes/i), "gate code 4");
+    await removeFirst();
+    await press("Save changes");
+    await screen.findByText("This is the only product on this invoice. Take it off on the order.");
+    expect(screen.getByRole("link", { name: "Edit on order" })).toHaveAttribute(
+      "href",
+      "/orders/o1?edit=invoice&invoice=INV-x",
+    );
+    expect(screen.getByPlaceholderText(/add any notes/i)).toHaveValue("gate code 4");
   });
 
   it("thrown at the save, the emptied refusal shows the same notice", async () => {
