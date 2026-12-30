@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { auditHistoryKey } from "./audit";
+import { invalidateInvoiceMoney } from "./invoices";
 import type { SelectablePaymentMethod } from "../payment-methods";
 import type {
   AdvanceUnavailableReason,
@@ -161,6 +162,7 @@ export function useUpdateCustomer(options?: { localErrorToast?: boolean }) {
       void qc.invalidateQueries({ queryKey: auditHistoryKey("Customer", vars.id) }); // W-3030
       qc.invalidateQueries({ queryKey: ["customers", vars.id] });
       qc.invalidateQueries({ queryKey: ["customers"] });
+      invalidateInvoiceMoney(qc); // W-3745: open invoices and orders show the customer's name and address
     },
   });
 }
