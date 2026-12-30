@@ -234,6 +234,30 @@ it.each([
   },
 );
 
+it("the box on top keeps its height, so no line moves under a second press", async () => {
+  const { user, container } = await open([cola(), gum(), water()], own());
+  const rows = () => container.querySelector("[data-moved-prices]")!.children.length;
+  expect(rows()).toBe(2); // room for the second sentence from the start
+  expect(button(/^Undo/)).not.toBeInTheDocument(); // it can't be seen, pressed or read out
+  await press(user, "Use $18.00 for Cola");
+  expect(rows()).toBe(2);
+  expect(button("Undo")).toBeInTheDocument();
+  await press(user, "Update all 2 prices");
+  expect(rows()).toBe(2);
+  expect(button(/^Update/)).not.toBeInTheDocument();
+  expect(screen.getByText(/^3 prices updated\./)).toHaveFocus();
+  await press(user, "Undo all");
+  expect(rows()).toBe(2);
+});
+
+it("one line needs no spare room", async () => {
+  const { user, container } = await open([cola()], own());
+  const rows = () => container.querySelector("[data-moved-prices]")!.children.length;
+  expect(rows()).toBe(1);
+  await press(user, "Update the price");
+  expect(rows()).toBe(1);
+});
+
 it("two lines one right after the other: both presses count", async () => {
   const { user } = await open([cola(), gum(), water()], own());
   clock += 700;
@@ -367,13 +391,17 @@ it("no record of the move: Undo until Save, and the page says so", async () => {
   expect(values()).toEqual(["20.00"]);
 });
 
-it("left out: named once, no button; a line whose price is already right is not named", async () => {
+it("no button: its price is named once, or that there is none; a line that already has it is not named", async () => {
   const { user } = await open(
     [cola(), gum(), water()],
-    own({ Cola: { left: true }, Gum: { left: true, price: undefined }, Water: { price: 120 } }),
+    own({
+      Cola: { left: true },
+      Gum: { left: true, price: undefined },
+      Water: { left: true, price: 120 },
+    }),
   );
   expect(
-    screen.getByText("Not changed: Cola, Gum. Type their price if it should change."),
+    screen.getByText("acme-b's prices: Cola $18.00. No price found for acme-b: Gum."),
   ).toBeInTheDocument();
   expect(button(/^(Use|Update|Undo)/)).not.toBeInTheDocument();
   await type(user, 0, "18");

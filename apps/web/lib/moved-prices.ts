@@ -12,6 +12,10 @@ export const offerOf = (m: MovedPrice, now: number, before: number) =>
 const count = (n: number, one = "", many = "") =>
   n === 1 ? `1 price${one}` : `${n} prices${many}`;
 
+type Priced = { name: string; price: number };
+const named = (lines: Priced[], who: string) =>
+  `${who}'s prices: ${lines.map((l) => `${l.name} ${money(l.price)}`).join(", ")}.`;
+
 /** Every word about prices after a customer change, for each page that shows them. */
 export const movedWords = {
   differ: (n: number, who: string) => `${count(n, " is", " are")} different for ${who}.`,
@@ -22,8 +26,6 @@ export const movedWords = {
     `${count(n)} updated. The total was ${money(from)} and is now ${money(to)}. Not saved yet.`,
   noRecord: " Save keeps the new prices. The earlier ones aren't kept.",
   updatedBefore: (n: number, who: string) => `${count(n, " was", " were")} updated for ${who}.`,
-  leftOut: (names: string[]) =>
-    `Not changed: ${names.join(", ")}. Type ${names.length === 1 ? "its" : "their"} price if it should change.`,
   own: (price: number, who: string) => `${who}'s price is ${money(price)}.`,
   use: (price: number) => `Use ${money(price)}`,
   then: (price: number, who: string) =>
@@ -37,6 +39,13 @@ export const movedWords = {
   areBack: "The earlier prices are back.",
   hover: (before: number, now: number, who: string) =>
     `Changed from ${money(before)} to ${money(now)} for ${who}.`,
-  named: (lines: { name: string; price: number }[], who: string) =>
-    `${who}'s prices: ${lines.map((l) => `${l.name} ${money(l.price)}`).join(", ")}.`,
+  named,
+  /** Lines without a button: this customer's price, or that there is none. */
+  leftOut: (known: Priced[], none: Priced[], who: string) =>
+    [
+      known.length && named(known, who),
+      none.length && `No price found for ${who}: ${none.map((l) => l.name).join(", ")}.`,
+    ]
+      .filter(Boolean)
+      .join(" "),
 };

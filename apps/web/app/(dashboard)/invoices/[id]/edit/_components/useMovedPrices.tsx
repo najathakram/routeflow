@@ -83,42 +83,45 @@ export function useMovedPrices(o: {
     const back = undone === at("all");
     if (!n && !k && !leftOut.length && !back) return null;
     const now = o.totalOf(items);
-    const after = updated.some((r) => priceMoved(r.it))
-      ? words.updated(
-          k,
-          totalWith(updated, (r) => r.before),
-          now,
-        ) + (updated.some((r) => r.m.was == null) ? words.noRecord : "")
-      : words.updatedBefore(k, who);
+    const after =
+      !k || updated.some((r) => priceMoved(r.it))
+        ? words.updated(
+            k || n,
+            totalWith(updated, (r) => r.before),
+            now,
+          ) + ((k ? updated : offered).some((r) => r.m.was == null) ? words.noRecord : "")
+        : words.updatedBefore(k, who);
+    const offer =
+      words.differ(n || k, who) +
+      words.ifUpdated(
+        n || k,
+        now,
+        totalWith(offered, (r) => r.to!),
+      );
+    // with two lines or more both sentences keep their room, so a press moves no line under the pointer
+    const row = (those: Row[], undo: boolean, text: string, action: string) =>
+      (those.length > 0 || n + k > 1) && (
+        <div key={String(undo)} style={{ visibility: those.length ? undefined : "hidden" }}>
+          <FamilyPriceOffer text={text} action={action} onAction={press(those, "all", undo)} />
+        </div>
+      );
+    const two = [
+      row(offered, false, offer, words.updateAll(n || k)),
+      row(updated, true, after, k === 1 ? "Undo" : "Undo all"),
+    ];
+    const left = (known: boolean) =>
+      leftOut
+        .filter((r) => (r.m.price != null) === known)
+        .map((r) => ({ name: r.it.description, price: r.m.price! }));
     return (
       <div
         data-moved-prices=""
-        className="space-y-2 rounded-lg border border-purple-200 bg-purple-50 p-3 [&>div]:md:justify-between"
+        className="space-y-2 rounded-lg border border-purple-200 bg-purple-50 p-3 [&_div]:md:justify-between"
       >
-        {n > 0 && (
-          <FamilyPriceOffer
-            text={
-              words.differ(n, who) +
-              words.ifUpdated(
-                n,
-                now,
-                totalWith(offered, (r) => r.to!),
-              )
-            }
-            action={words.updateAll(n)}
-            onAction={press(offered, "all", false)}
-          />
-        )}
-        {k > 0 && (
-          <FamilyPriceOffer
-            text={after}
-            action={k === 1 ? "Undo" : "Undo all"}
-            onAction={press(updated, "all", true)}
-          />
-        )}
+        {n + k > 0 && (n ? two : two.reverse())}
         {!n && !k && back && <FamilyPriceOffer text={words.areBack} />}
         {leftOut.length > 0 && (
-          <FamilyPriceOffer text={words.leftOut(leftOut.map((r) => r.it.description))} />
+          <FamilyPriceOffer text={words.leftOut(left(true), left(false), who)} />
         )}
       </div>
     );
