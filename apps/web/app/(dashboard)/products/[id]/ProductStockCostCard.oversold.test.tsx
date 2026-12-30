@@ -2,6 +2,11 @@ import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import { ProductStockCostCard, onHandLabel } from "./ProductStockCostCard";
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
+
 /**
  * UX audit 2026-11-24 F56: the page header said "0 in stock · 4 oversold" while this card, on the same screen, said
  * "-4 bag". One stock number: the card now says what the header says, never a minus count.

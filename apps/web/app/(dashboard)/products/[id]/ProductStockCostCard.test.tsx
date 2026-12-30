@@ -2,6 +2,11 @@ import * as React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ProductStockCostCard } from "./ProductStockCostCard";
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
+
 const product = {
   id: "p1",
   unit: "case",
