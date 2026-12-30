@@ -94,10 +94,10 @@ describe("VendorBillsService — coded refusals the bill page explains (row 648)
 
   it("BILL_NOT_EDITABLE: an update of a non-DRAFT bill", async () => {
     prisma.vendorBill.findUnique.mockResolvedValue({ id: "b", status: "RECEIVED", items: [] });
-    const { status, body } = await refusal(() => service.update("b", { notes: "x" }));
+    const { status, body } = await refusal(() => service.update("b", { billDate: "2027-01-01" }));
     expect(status).toBe(400);
     expect(body.code).toBe("BILL_NOT_EDITABLE");
-    expect(body.message).toMatch(/Only DRAFT bills can be edited/);
+    expect(body.message).toMatch(/only on a DRAFT bill/);
   });
 
   it("BILL_PO_SUPPLIER_LOCKED: re-pointing a PO-linked bill's supplier", async () => {
