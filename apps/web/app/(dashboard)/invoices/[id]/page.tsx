@@ -791,7 +791,7 @@ export default function InvoiceDetailPage() {
     if (sending.current) return;
     sending.current = true;
     sendInvoiceEmail.mutate(
-      { shown: invoice, email: customerEmail, variant: pdfVariant, ccRemove },
+      { shown: invoice, variant: pdfVariant, ccRemove },
       {
         onSettled: () => (sending.current = false),
         onSuccess: (res) => {
@@ -889,7 +889,7 @@ export default function InvoiceDetailPage() {
       return;
     }
     sendInvoiceReminder.mutate(
-      { id: invoice.id, email: customerEmail },
+      { id: invoice.id },
       {
         onSuccess: (res) => {
           // Same disclosure as the send path — a reminder rescued by Resend must
