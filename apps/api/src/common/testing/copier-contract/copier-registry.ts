@@ -95,6 +95,12 @@ const W3345_STOCK_GAP: Record<string, GapRef> = { packAtSale: "unfiled", outPiec
 const W3345_STOCK_RESET = " backPieces saidBackPieces keptPieces";
 
 /**
+ * W-3647: `lineDiscount`, an empty column on OrderItem (decision record of 2026-12-30); nothing writes it yet. A known gap
+ * on every OrderItem copier until its writer ships: a merge adds the two lines' discounts.
+ */
+const W3647_DISCOUNT_GAP: Record<string, GapRef> = { lineDiscount: "unfiled" };
+
+/**
  * Row 510: the staff restriction-override stamp on OrderItem / InvoiceItem (the four columns below). Lead + owner ruling
  * 2026-10-13 (#2093 stands): order->invoice (C1, which also builds the SPLIT-out lines: split is a copy that keeps the
  * stamp), invoice->order back-sync (C17) and merge (C9a/C9b: carry and warn) CARRY it; duplicate (C2), estimate convert
@@ -138,6 +144,7 @@ const MERGE = {
     ...P0A_LABELS,
     ...SA772_ORDER_TAX_GAP,
     ...W3345_STOCK_GAP,
+    ...W3647_DISCOUNT_GAP,
     // B776/SA-124a (#938): buildMergeLineWrites now carries the contributing line's OWN
     // snapshot pack through every write (the whole point of the fix — never re-split at the
     // live product's CURRENT pack) — unitsPerBox moved to carried above, gap closed.
@@ -284,6 +291,7 @@ export const COPIERS: Copier[] = [
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
       ...W3345_STOCK_GAP,
+      ...W3647_DISCOUNT_GAP,
       boxes: "B647",
       pieces: "B647",
       unitsPerBox: "B647",
@@ -318,6 +326,7 @@ export const COPIERS: Copier[] = [
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
       ...W3345_STOCK_GAP,
+      ...W3647_DISCOUNT_GAP,
       unitLabel: "unfiled",
       notes: "unverified",
     },
@@ -340,7 +349,13 @@ export const COPIERS: Copier[] = [
     components: "rederived", // written by OrdersService.create, which syncs compositions in its tx
     na: "deliveredQty invoicedQty status notes",
     reset: R510_STAMP + W3345_STOCK_RESET, // a banned line never reaches here: the template is judged first, and the principal acknowledges nothing
-    gaps: { ...P0A_LABELS, ...SA772_ORDER_TAX_GAP, ...W3345_STOCK_GAP, unitLabel: "unfiled" },
+    gaps: {
+      ...P0A_LABELS,
+      ...SA772_ORDER_TAX_GAP,
+      ...W3345_STOCK_GAP,
+      ...W3647_DISCOUNT_GAP,
+      unitLabel: "unfiled",
+    },
   },
   { id: "C9a", fn: "mergeAllPendingForCustomerImpl", ...MERGE },
   { id: "C9b", fn: "forceConsolidateCustomerImpl", ...MERGE },
@@ -361,6 +376,7 @@ export const COPIERS: Copier[] = [
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
+      ...W3647_DISCOUNT_GAP,
       unitLabel: "unfiled",
       trackedSubcategoryId: "unverified",
       // the loser line's staff-override stamp is not carried onto an unlisted line (the catalog literal carries it)
@@ -462,6 +478,7 @@ export const COPIERS: Copier[] = [
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
       ...W3345_STOCK_GAP,
+      ...W3647_DISCOUNT_GAP,
       originalPrice: "unfiled",
       notes: "unfiled",
     },
