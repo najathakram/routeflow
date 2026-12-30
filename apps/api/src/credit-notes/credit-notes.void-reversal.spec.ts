@@ -466,7 +466,7 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
     // delegates to voidWithReversal; the URL stays, voidCreditNote is gone.
     describe("B957: POST :id/void is the SAME door as :id/void-with-reversal", () => {
       const door = () =>
-        new CreditNotesController(service as never, {} as never).voidNote(
+        new CreditNotesController(service as never, {} as never, {} as never).voidNote(
           "cn-a",
           { sub: "user-7" } as never,
           { reason: "  duplicate  " } as never,

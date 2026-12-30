@@ -632,6 +632,7 @@
 - `apps/web/app/(dashboard)/settings/_components/BusinessCard.tsx`: `useBusinessStatus()`, `BusinessCard(props)`
 - `apps/web/app/(dashboard)/settings/_components/BusinessIdentityFields.tsx`: `NAME_ADMIN_ONLY_COPY`, `NAME_SAVE_FAILED_COPY`, `EMAIL_READ_ONLY_COPY`, `splitProfileIdentity(values)`, `useSaveBusinessName()`, `BusinessIdentityFields(props)`
 - `apps/web/app/(dashboard)/settings/_components/BuyerOversellCard.tsx`: `OVERSELL_COPY`, `BuyerOversellCard({…})`
+- `apps/web/app/(dashboard)/settings/_components/CostDisplayCard.tsx`: `COST_DISPLAY_COPY`, `CostDisplayCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/CreditAutoApplyCard.tsx`: `CREDIT_AUTO_APPLY_HELPER`, `CreditAutoApplyCard()`
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
 - `apps/web/app/(dashboard)/settings/_components/DueDigestCard.tsx`: `DUE_DIGEST_COPY`, `DueDigestCard({…})`
@@ -664,4 +665,3 @@
 - `apps/web/app/(dashboard)/settings/_components/RouteDefaultsCard.tsx`: `RouteDefaultsCard()`
 - `apps/web/app/(dashboard)/settings/_components/SendingDomainCard.tsx`: `SendingDomainCard()`
 - `apps/web/app/(dashboard)/settings/_components/SettingsCardLoadState.tsx`: `SettingsCardLoadState({…})`
-- `apps/web/app/(dashboard)/settings/_components/SettingsFinder.tsx`: `SettingsFinder({…})`
