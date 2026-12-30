@@ -24,13 +24,15 @@ function scrubbedEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   delete env.DATABASE_URL;
   delete env.RUN_SMTP_SPECS;
   delete env.MAILPIT_API_URL;
+  delete env.MAILPIT_URL;
   delete env.NODE_EXTRA_CA_CERTS;
   for (const key of Object.keys(env)) {
     if (
       key.startsWith("RAILWAY_") ||
       key.startsWith("POSTGRES_") ||
       key.startsWith("SMOKE_") ||
-      key.startsWith("SMTP_TEST_")
+      key.startsWith("SMTP_TEST_") ||
+      /^RF_.*_PORT$/.test(key)
     ) {
       delete env[key];
     }
@@ -60,6 +62,10 @@ beforeAll(() => {
       "    [process.env.SMOKE_BASE_URL, process.env.SMOKE_TENANT_SLUG, process.env.SMOKE_WAIT_RETRIES].join(','),",
       "  );",
       "else if (mode === 'db-specs') process.stdout.write(String(process.env.RUN_DB_SPECS));",
+      "else if (mode === 'e2e')",
+      "  process.stdout.write(",
+      "    [process.env.PLAYWRIGHT_BASE_URL, process.env.SMOKE_BASE_URL, process.env.E2E_SEED_DATABASE_URL, process.env.MAILPIT_URL].join(','),",
+      "  );",
       "else if (mode === 'smtp-specs')",
       "  process.stdout.write(",
       "    [",
@@ -170,6 +176,53 @@ describe("local-env.mjs contract (F10)", () => {
     expect(ca).toBe(path.join(REPO_ROOT, "docker", "mailpit-tls", "cert.pem"));
     expect(res.status).toBe(0);
   }, 10_000);
+
+  // W-894: a second stack on other ports must get its own ports here too, or its seed writes into the first one.
+  it("RF_*_PORT reach --db, --smoke, --smtp-specs and --e2e", () => {
+    const ports = scrubbedEnv({
+      RF_PG_PORT: "15432",
+      RF_API_PORT: "13000",
+      RF_WEB_PORT: "13001",
+      RF_SMTP_PORT: "11025",
+      RF_MAILPIT_UI_PORT: "18025",
+    });
+    const db = "postgresql://user:pass@localhost:15432/routeflow_dev";
+    expect(run(["--db", "--", shim("db-url")], ports).stdout.trim()).toBe(db);
+    expect(run(["--smoke", "--", shim("smoke")], ports).stdout.trim()).toBe(
+      "http://localhost:13000,test,30",
+    );
+    const smtp = run(["--smtp-specs", "--", shim("smtp-specs")], ports)
+      .stdout.trim()
+      .split("|");
+    expect([smtp[2], smtp[5]]).toEqual(["11025", "http://127.0.0.1:18025"]);
+    expect(run(["--e2e", "--", shim("e2e")], ports).stdout.trim()).toBe(
+      `http://localhost:13001,http://localhost:13000,${db},http://localhost:18025`,
+    );
+  }, 60_000);
+
+  it("docker-compose.yml fixes no container name or host port, and unset gives today's values", () => {
+    const compose = fs.readFileSync(path.join(REPO_ROOT, "docker-compose.yml"), "utf8");
+    const names = [...compose.matchAll(/^\s+container_name: (\S+)/gm)].map((m) => m[1]);
+    expect(names).toEqual(
+      ["postgres", "redis", "redis_ui", "mailpit", "migrate", "api", "web"].map(
+        (s) => `\${COMPOSE_PROJECT_NAME:-routeflow}_${s}`,
+      ),
+    );
+    const published = [...compose.matchAll(/^\s+- "(?:127\.0\.0\.1:)?(.+):\d+"/gm)].map(
+      (m) => m[1],
+    );
+    expect(published).toEqual(
+      [
+        "PG_PORT:-5432",
+        "REDIS_PORT:-6379",
+        "REDIS_UI_PORT:-8082",
+        "MAILPIT_UI_PORT:-8025",
+        "SMTP_PORT:-1025",
+        "API_PORT:-3000",
+        "WEB_PORT:-3001",
+      ].map((v) => `\${RF_${v}}`),
+    );
+  });
 
   it("passes the child's exit status through", () => {
     const res = run(["--", shim("exit", "3")], scrubbedEnv());

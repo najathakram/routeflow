@@ -1942,7 +1942,7 @@ describe("VendorBillsService", () => {
       await expect(service.update("bill-1", { supplierId: "sup-2" })).resolves.toBeDefined();
     });
 
-    it("a RECEIVED bill accepts a patch of only supplierInvoiceNumber and refuses any other key", async () => {
+    it("a RECEIVED bill accepts a patch of only supplierInvoiceNumber; a VOID one refuses it", async () => {
       prisma.vendorBill.findUnique.mockResolvedValue(stored({ status: "RECEIVED" }) as any);
       prisma.vendorBill.update.mockResolvedValue({ id: "bill-1", status: "RECEIVED" } as any);
 
@@ -1955,19 +1955,123 @@ describe("VendorBillsService", () => {
       });
       expect(prisma.billPayment.create).not.toHaveBeenCalled();
 
-      prisma.vendorBill.update.mockClear();
-      await expect(
-        service.update("bill-1", { supplierInvoiceNumber: "INV-3", notes: "x" }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      await expect(service.update("bill-1", { notes: "x" })).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
-      expect(prisma.vendorBill.update).not.toHaveBeenCalled();
-
       prisma.vendorBill.findUnique.mockResolvedValue(stored({ status: "VOID" }) as any);
       await expect(
         service.update("bill-1", { supplierInvoiceNumber: "INV-3" }),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    describe("note, due date and terms on a posted bill (W-3628)", () => {
+      const posted = (over: Record<string, unknown> = {}) => {
+        const row = stored({
+          status: "RECEIVED",
+          notes: "old note",
+          termsLabel: "Net 15",
+          dueDate: new Date("2027-01-05T00:00:00.000Z"),
+          ...over,
+        });
+        prisma.vendorBill.findUnique.mockResolvedValue(row as any);
+        prisma.vendorBill.update.mockImplementation((async ({ data }: any) => ({
+          ...row,
+          ...data,
+        })) as any);
+      };
+      const written = () => prisma.vendorBill.update.mock.calls.map((c: any) => c[0].data);
+
+      it.each(["RECEIVED", "PARTIAL", "PAID"])(
+        "a %s bill saves all four in one write, and no money or stock moves",
+        async (status) => {
+          posted({ status });
+          await service.update("bill-1", {
+            supplierInvoiceNumber: "inv 2002",
+            notes: " new note ",
+            dueDate: "2027-01-20",
+            termsLabel: "Net 30",
+          });
+          expect(written()).toEqual([
+            {
+              supplierInvoiceNumber: "INV2002",
+              notes: "new note",
+              dueDate: new Date("2027-01-20T00:00:00.000Z"),
+              termsLabel: "Net 30",
+            },
+          ]);
+          expect(prisma.billPayment.create).not.toHaveBeenCalled();
+          expect(prisma.stockMovement.create).not.toHaveBeenCalled();
+        },
+      );
+
+      it("a draft's emptied note is stored as null too", async () => {
+        posted({ status: "DRAFT" });
+        await service.update("bill-1", { notes: "" });
+        expect(prisma.vendorBill.update.mock.calls[0]![0].data).toMatchObject({ notes: null });
+      });
+
+      it("an emptied note and due date are empty afterwards", async () => {
+        posted();
+        await service.update("bill-1", { notes: "", dueDate: "" });
+        expect(written()).toEqual([{ notes: null, dueDate: null }]);
+      });
+
+      it("the same values again write nothing", async () => {
+        posted();
+        await service.update("bill-1", {
+          notes: "old note",
+          dueDate: "2027-01-05",
+          termsLabel: "Net 15",
+          supplierInvoiceNumber: "inv 1001",
+        });
+        expect(written()).toEqual([]);
+      });
+
+      it("a number kept only in the note survives a new note", async () => {
+        posted({ supplierInvoiceNumber: null, notes: "Supplier invoice #INV7" });
+        await service.update("bill-1", { notes: "called the driver" });
+        expect(written()).toEqual([{ notes: "called the driver", supplierInvoiceNumber: "INV7" }]);
+      });
+
+      it("a number kept only in the note survives a new note on a draft too", async () => {
+        posted({ status: "DRAFT", supplierInvoiceNumber: null, notes: "Supplier invoice #INV7" });
+        await service.update("bill-1", { notes: "called the driver" });
+        expect(written()[0]).toMatchObject({ supplierInvoiceNumber: "INV7" });
+      });
+
+      it.each([
+        { items: [{ description: "Acme Cola", qty: 1, unitCost: 1 }] },
+        { supplierId: "sup-2" },
+        { billDate: "2027-01-01" },
+        { taxAmount: 5 },
+      ])("a note sent with %j is refused and nothing is written", async (more) => {
+        posted();
+        await expect(service.update("bill-1", { notes: "x", ...more })).rejects.toMatchObject({
+          response: { code: "BILL_NOT_EDITABLE" },
+        });
+        expect(written()).toEqual([]);
+      });
+
+      it("a void that lands before the lock refuses the save", async () => {
+        posted();
+        prisma.vendorBill.findUnique
+          .mockResolvedValueOnce(stored({ status: "RECEIVED" }) as any)
+          .mockResolvedValueOnce(stored({ status: "VOID" }) as any);
+        await expect(service.update("bill-1", { notes: "x" })).rejects.toMatchObject({
+          response: { code: "BILL_NOT_EDITABLE" },
+        });
+        expect(written()).toEqual([]);
+      });
+
+      it("a duplicate number holds the note back until the person saves anyway", async () => {
+        posted();
+        dupMatch.findVendorBillDuplicate.mockResolvedValue(duplicateMatch());
+        prisma.supplier.findFirst.mockResolvedValue({ name: "Acme Foods" });
+        const typed = { supplierInvoiceNumber: "INV-9", notes: "x" };
+        await expect(service.update("bill-1", typed)).rejects.toMatchObject({
+          response: { code: "DUPLICATE_VENDOR_BILL" },
+        });
+        expect(written()).toEqual([]);
+        await service.update("bill-1", { ...typed, allowDuplicate: true });
+        expect(written()).toEqual([typed]);
+      });
     });
 
     it("findAll search 'inv 1001' finds a bill stored as INV1001", async () => {

@@ -13,7 +13,8 @@
 //    --at <sha> starts the detached tree at that commit instead of origin/master (a reader's tree at a PR head, since
 //    guard.mjs blocks `git checkout --detach <sha>` in a shared checkout). The sha must be on origin: it is fetched
 //    from there, a short sha must already resolve here, and an unknown or local-only commit is refused. --at implies
-//    --no-install unless --install is given, and it cannot be combined with --branch (a detached read tree has none).
+//    --no-install unless --install is given. --branch with --at is for --role builder only (a new branch stacked on
+//    that commit, installed by default); every other role reads detached.
 // 4. Records the session in <the tree's git dir>/session-tree.json (name, role, branch, base, machine, time), for the
 //    prune job's box 4; it is outside the work tree, so the tree stays clean.
 //
@@ -22,7 +23,7 @@
 //    branches already merged into origin/master and not checked out. It deletes, prunes and removes nothing.
 //
 // Refuses (exit 2, nothing created): a bad name or flag; an existing folder; a branch that exists here or on origin;
-// --at with --branch, --at with a sha origin does not have; an install with under 20 GB free (MIN_FREE_GB, the house floor). Exit 1: the tree was made but its install failed
+// --at with --branch below --role builder, --at with a sha origin does not have; an install with under 20 GB free (MIN_FREE_GB, the house floor). Exit 1: the tree was made but its install failed
 // or left a linked node_modules; the message names the recovery.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -35,6 +36,8 @@ import { parseWorktreeBranches } from "../janitor.mjs";
 
 export const MARKER = "session-tree.json";
 export const ROLES = ["builder", "reviewer", "sa", "lead", "infra"];
+/** `git worktree add` alone gets this long (W-2276): a loaded disk outruns the 120 s of every other git call. */
+export const WORKTREE_ADD_TIMEOUT_MS = 15 * 60_000;
 const SHA_RE = /^[0-9a-f]{7,40}$/i;
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/i;
 const SELF = fileURLToPath(import.meta.url);
@@ -128,11 +131,11 @@ export function parseArgs(argv) {
   if (argv.includes("--at") && !o.at) throw new Refusal("--at needs a commit sha");
   if (o.at && !SHA_RE.test(o.at))
     throw new Refusal(`--at ${JSON.stringify(o.at)}: give a commit sha (7 to 40 hex digits)`);
-  if (o.at && o.branch)
+  if (o.at && o.branch && o.role !== "builder")
     throw new Refusal(
-      "--at and --branch cannot be combined: a tree at a given sha is detached (reads)",
+      "--at and --branch cannot be combined without --role builder: a tree at a given sha is detached (reads)",
     );
-  o.install = noInstall ? false : (o.install ?? !o.at);
+  o.install = noInstall ? false : (o.install ?? (!o.at || !!o.branch));
   return o;
 }
 
@@ -243,7 +246,17 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const add = o.branch
       ? ["worktree", "add", "-b", o.branch, tree, base]
       : ["worktree", "add", "--detach", tree, base];
-    git(add);
+    try {
+      git(add, { timeout: deps.addTimeoutMs ?? WORKTREE_ADD_TIMEOUT_MS });
+    } catch (e) {
+      if (e?.code !== "ETIMEDOUT") throw e;
+      // The time limit ends git itself, not the children it started.
+      log(
+        `session-tree: failed: \`git worktree add\` did not finish in time. git's children may still be writing in ` +
+          `${tree}: leave it, do not reuse the name "${o.name}"${o.branch ? ` or the branch ${o.branch}` : ""}.`,
+      );
+      return 1;
+    }
     const gitDir = path.resolve(tree, gitIn(tree, env)(["rev-parse", "--git-dir"]));
     const marker = {
       name: o.name,

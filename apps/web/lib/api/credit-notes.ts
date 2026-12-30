@@ -171,6 +171,7 @@ export function useCreateCreditNote(options?: LocalErrorToastOption) {
 export function useApplyCreditNote() {
   const qc = useQueryClient();
   return useMutation<CreditNote, Error, { id: string; invoiceId: string }>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: ({ id, invoiceId }) =>
       apiClient.post(`/credit-notes/${id}/apply`, { invoiceId }).then((r) => r.data),
     onSuccess: (data, { id, invoiceId }) => {
@@ -216,6 +217,7 @@ export interface UpdateCreditNoteDto {
 export function useUpdateCreditNote() {
   const qc = useQueryClient();
   return useMutation<CreditNote, Error, { id: string } & UpdateCreditNoteDto>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/credit-notes/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
@@ -252,6 +254,7 @@ export function useVoidWithReversal() {
     Error,
     { id: string; reason?: string }
   >({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: ({ id, reason }) =>
       apiClient
         .post(`/credit-notes/${id}/void-with-reversal`, reason ? { reason } : {})
@@ -277,6 +280,7 @@ export function useReissueCreditNote() {
     Error,
     { id: string; idempotencyKey: string } & ReissueCreditNoteDto
   >({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: ({ id, idempotencyKey, ...dto }) =>
       apiClient
         .post(`/credit-notes/${id}/reissue`, dto, {

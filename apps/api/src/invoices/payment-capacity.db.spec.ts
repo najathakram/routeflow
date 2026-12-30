@@ -259,8 +259,9 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
       orderBy: { createdAt: "asc" },
       select: { id: true, amount: true, status: true },
     });
+  // W-2042: compared without order. Two rows can share one `createdAt` millisecond, and no test here proves an order.
   const shape = async (invoiceId: string) =>
-    (await rowsOf(invoiceId)).map((r) => `${r.status} ${Number(r.amount)}`);
+    (await rowsOf(invoiceId)).map((r) => `${r.status} ${Number(r.amount)}`).sort();
   const invoiceStatus = async (invoiceId: string) =>
     (await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).status;
   const overReserved = (tenantId: string) =>
@@ -322,7 +323,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     await s.row(s.invs[0].id, 60, "PAID");
     const d = await s.row(s.invs[0].id, 40, "DRAFT");
     await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(40), { by: TEST_RECORDER }));
-    expect(await shape(s.invs[0].id)).toEqual(["PAID 60", "DRAFT 40", "PAID 40"]);
+    expect(await shape(s.invs[0].id)).toEqual(["DRAFT 40", "PAID 40", "PAID 60"]);
     expect(await invoiceStatus(s.invs[0].id)).toBe("PAID");
     expect((await overReserved(s.tenant.id))[0]?.meta).toMatchObject({ displaced: [d.id] });
   }, 60_000);
@@ -338,7 +339,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     const stamped = await paidAtOf(s.invs[0].id);
     expect(stamped).not.toBeNull();
     await s.asTenant(() => invoices.voidPayment(s.invs[0].id, d.id, TILL_ADMIN));
-    expect(await shape(s.invs[0].id)).toEqual(["PAID 60", "VOID 40", "PAID 40"]);
+    expect(await shape(s.invs[0].id)).toEqual(["PAID 40", "PAID 60", "VOID 40"]);
     expect(await invoiceStatus(s.invs[0].id)).toBe("PAID");
     expect(await paidAtOf(s.invs[0].id)).toEqual(stamped);
   }, 60_000);
@@ -362,7 +363,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
         },
       ),
     );
-    expect(await shape(s.invs[0].id)).toEqual(["PAID 60", "VOID 40", "PAID 40"]);
+    expect(await shape(s.invs[0].id)).toEqual(["PAID 40", "PAID 60", "VOID 40"]);
     expect(await invoiceStatus(s.invs[0].id)).toBe("PAID");
     expect(await paidAtOf(s.invs[0].id)).toEqual(stamped);
   }, 60_000);
@@ -468,7 +469,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
       .catch((e) => e);
     expect(status(err)).toBe(400);
     expect(err.message).toBe("Payment exceeds remaining balance of 30.00");
-    expect(await shape(s.invs[0].id)).toEqual(["PAID 70", "DRAFT 50"]);
+    expect(await shape(s.invs[0].id)).toEqual(["DRAFT 50", "PAID 70"]);
   }, 60_000);
 
   it("C2b reopening a VOID 50 to PAID with PAID 100 stored: 409 UNCONFIRMED_PAYMENT_SUPERSEDED (SA-922 answer 2)", async () => {

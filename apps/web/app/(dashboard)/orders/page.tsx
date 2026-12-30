@@ -51,7 +51,6 @@ import { downloadCsv, csvDate } from "@/lib/export";
 import { apiClient } from "@/lib/api-client";
 import { useDeliveryAccess, useFleetAccess } from "@/lib/api/addons";
 import { useOrderStatusLabel, useStaffFulfilment } from "@/lib/fulfilment-caps";
-import { useDrafts } from "@/lib/api/drafts";
 import { saveTripDraft } from "@/lib/trip-draft";
 import { bulkCancelFailureTitle } from "@/lib/bulk-cancel-summary";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -561,12 +560,6 @@ export default function OrdersPage() {
   // The bulk cancel shows its own single summary toast — no per-order global error toasts.
   const updateStatus = useUpdateOrderStatus({ localErrorToast: true });
   const bulkDelete = useBulkDeleteOrders();
-  // B823: DraftDock (layout.tsx) floats over the bottom-left of every dashboard screen. Below md the list reserves bottom
-  // clearance (the spacer after the pager) only when a draft is actually parked, so the last card can clear the dock — same
-  // react-query cache key as the dock's own fetch, so this costs no extra request.
-  const { data: drafts } = useDrafts();
-  const hasDrafts = (drafts?.length ?? 0) > 0;
-
   const toggleSelect = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -1727,11 +1720,6 @@ export default function OrdersPage() {
           />
         </div>
       )}
-
-      {/* B823 review (Opus): the DraftDock sits `absolute` outside <main>'s scroll container, so it stays pinned to the same
-          screen band regardless of scroll position. Scrolled all the way down, the LAST card and this pager land in that
-          exact band: this bottom clearance lets the end of the list clear it. */}
-      {hasDrafts && <div className="h-40 md:hidden" aria-hidden />}
 
       {canStartOrder && (
         <CreateOrderModal

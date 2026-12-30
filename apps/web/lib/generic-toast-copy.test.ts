@@ -506,7 +506,7 @@ describe("genericToastCopy: codes users rely on", () => {
 
     it("row 648: the vendor bill refusals say what happened and what to do", () => {
       expect(genericToastCopy(err(400, { code: API_ERROR_CODES.BILL_NOT_EDITABLE }))).toBe(
-        "Only draft bills can be edited. Revert the bill to draft first.",
+        "Nothing was saved. A void bill can't be changed. On a received or paid bill, lines, costs, tax, supplier and bill date are locked. Revert it to draft to change them.",
       );
       expect(genericToastCopy(err(400, { code: API_ERROR_CODES.BILL_PO_SUPPLIER_LOCKED }))).toBe(
         "This bill is linked to a purchase order, so its supplier can't be changed. Nothing was saved. Choose the original supplier, then save again.",

@@ -70,6 +70,15 @@ describe("#2183 local:test:db runs on its own fresh database", () => {
     ]);
   });
 
+  it("W-894: RF_PG_PORT moves the lane to a second stack's Postgres; empty keeps 5432", () => {
+    expect(
+      probe(`[
+        m.composeConnection({ RF_PG_PORT: "15432" }, "postgres").port,
+        m.composeConnection({ RF_PG_PORT: "" }, "postgres").port,
+      ]`),
+    ).toEqual([15432, 5432]);
+  });
+
   it("RF_DBSPEC_HOST overrides the default host, loopback only; an empty value keeps the default", () => {
     expect(
       probe(`[

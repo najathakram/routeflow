@@ -231,6 +231,50 @@ describe("B288 — a bill with cash payments", () => {
       expectNothingWritten();
     });
 
+    // The page's notice over an open draft form promises a revert for exactly the `true` rows (W-3628):
+    // the same rows are in apps/web/app/(dashboard)/vendor-bills/[id]/vendor-bill-details-edit.test.tsx.
+    it.each([
+      ["DRAFT", false, "none", false],
+      ["DRAFT", false, "CREDIT_NOTE", false],
+      ["RECEIVED", true, "none", true],
+      ["RECEIVED", true, "CREDIT_NOTE", true],
+      ["RECEIVED", true, "CASH", false],
+      ["PARTIAL", true, "none", true],
+      ["PARTIAL", true, "CREDIT_NOTE", true],
+      ["PARTIAL", true, "CASH", false],
+      ["PARTIAL", false, "CASH", false],
+      ["PAID", true, "CREDIT_NOTE", false],
+      ["PAID", true, "CASH", false],
+      ["PAID", false, "CASH", false],
+      ["VOID", true, "none", false],
+      ["VOID", false, "none", false],
+    ])(
+      "which bills go back to draft: %s, receipt %s, payment %s: %s",
+      async (status, receipt, payment, accepted) => {
+        const payments =
+          payment === "none" ? [] : [payment === "CASH" ? cashPayment() : creditDraw()];
+        seed(
+          partPaidBill({
+            status,
+            receivedDate: receipt ? new Date("2026-05-02") : null,
+            items: [],
+            payments,
+          }),
+        );
+        prisma.vendorBill.update.mockResolvedValue({ id: "bill-1", payments: [] } as any);
+        const err = await service.revertToDraft("bill-1", "user-1").then(
+          () => null,
+          (e) => e,
+        );
+        const wrote = prisma.vendorBill.update.mock.calls.map(([arg]) => arg.data.status);
+        expect({ err: err?.constructor?.name ?? null, wrote }).toEqual(
+          accepted
+            ? { err: null, wrote: ["DRAFT"] }
+            : { err: expect.stringMatching(/^(BadRequest|Conflict)Exception$/), wrote: [] },
+        );
+      },
+    );
+
     it("delete is 409, not the 400 status refusal, and writes nothing (master destroyed the payments)", async () => {
       seed(partPaidBill());
       await expect409(() => service.delete("bill-1"));

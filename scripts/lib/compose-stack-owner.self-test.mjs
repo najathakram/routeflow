@@ -27,7 +27,23 @@ const MAIN = String.raw`C:\ClaudeCode\routeflow`;
 const TREE = String.raw`C:\ClaudeCode\wt\some-tree`;
 const VOLS = ["routeflow_postgres_data", "routeflow_redis_data"];
 
-check("the compose project is routeflow", guard.STACK_PROJECT, "routeflow");
+check(
+  "the compose project is routeflow unless COMPOSE_PROJECT_NAME says so",
+  guard.STACK_PROJECT,
+  process.env.COMPOSE_PROJECT_NAME || "routeflow",
+);
+// W-894: the guard must judge the project the command will act on.
+process.env.COMPOSE_PROJECT_NAME = "acme-second";
+const second = await import("./compose-stack-owner.mjs?second");
+const asked = [];
+second.readStackWorkingDirs(
+  (_bin, args) => (asked.push(args.join(" ")), { status: 0, stdout: "" }),
+);
+check(
+  "a second project: the guard reads that project's containers",
+  [second.STACK_PROJECT, asked[0].includes("com.docker.compose.project=acme-second")],
+  ["acme-second", true],
+);
 
 // --- reading docker's answer -------------------------------------------------------------------
 check(

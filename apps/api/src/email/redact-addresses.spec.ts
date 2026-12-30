@@ -43,13 +43,16 @@ describe("redactAddresses", () => {
 
   it("a 50k-char hostile no-@ string completes quickly", () => {
     for (const filler of ["a".repeat(50_000), "a.".repeat(25_000), '"'.repeat(50_000)]) {
-      const c0 = process.cpuUsage();
-      redactAddresses(filler);
-      const c = process.cpuUsage(c0);
-      const cpuMs = (c.user + c.system) / 1000;
       // L-165: CPU time (process.cpuUsage), not wall time: wall stretches 3-10x under host load, a
       // ReDoS blowup costs seconds of CPU. Quiet-host max ~80 ms (15 ms tick); budget ~10x.
-      expect(cpuMs).toBeLessThan(800);
+      // W-2851: best of 3, the helper threads' CPU counts too. A real blow-up is over the budget all three times.
+      const cpuMs = [1, 2, 3].map(() => {
+        const c0 = process.cpuUsage();
+        redactAddresses(filler);
+        const c = process.cpuUsage(c0);
+        return (c.user + c.system) / 1000;
+      });
+      expect(Math.min(...cpuMs)).toBeLessThan(800);
     }
   });
 });
