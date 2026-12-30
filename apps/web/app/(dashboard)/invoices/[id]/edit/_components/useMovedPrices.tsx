@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { MovedPrice } from "@routeflow/types";
 import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
+import { unitPickerValueOf } from "@/lib/order-line-unit";
 import { movedWords as words, offerOf, priceDiffers } from "@/lib/moved-prices";
 import { priceMoved, type LineItemState } from "./edit-body";
 
@@ -10,6 +11,8 @@ import { priceMoved, type LineItemState } from "./edit-body";
  */
 export function useMovedPrices(o: {
   items: LineItemState[];
+  /** The invoice's lines, for the unit each is stored in. */
+  stored: { id: string; unitLabel?: string | null }[] | undefined;
   /** Undefined for whoever may not change prices here. */
   moved: MovedPrice[] | undefined;
   who: string;
@@ -17,14 +20,15 @@ export function useMovedPrices(o: {
   totalOf: (items: LineItemState[]) => number;
 }) {
   const { items, who, updateItem } = o;
-  const pressedAt = React.useRef(0);
-  /** What the last Undo put back, a line's key or "all": its sentence stays, for the cursor is on it. */
+  const pressed = React.useRef({ key: "", at: 0 });
+  /** What the last Undo put back, a line's key or "all", and whose: its sentence stays, for the cursor is on it. */
   const [undone, setUndone] = React.useState<string>();
 
   const rows = items.flatMap((it) => {
     const m = o.moved?.find((x) => x.id === it.id);
+    const unit = o.stored?.find((x) => x.id === it.id)?.unitLabel?.trim() ?? "";
     // sold by another unit or pack in this edit: the earlier price was for something else
-    if (!m || it.locked || it.attestedPack || it.sellBy) return [];
+    if (!m || it.locked || it.attestedPack || unitPickerValueOf(it) !== unit) return [];
     const now = Number(it.unitPrice);
     const before = m.was ?? it.offeredPrice ?? now;
     const marked = priceDiffers(now, before);
@@ -53,25 +57,31 @@ export function useMovedPrices(o: {
         priceEdited: undefined,
       }),
     );
-  /** `undo` = its key, or "all". */
-  const press = (those: Row[], undo?: string) => (e: React.MouseEvent<HTMLElement>) => {
-    if (Date.now() - pressedAt.current < 600) return; // a double tap is not an Undo
-    pressedAt.current = Date.now();
-    setUndone(undo);
-    write(those, (r) => (undo ? r.before : r.to!));
-    // by itself: a price that moves drops a reason that reads like the saved one
-    if (undo)
-      for (const { it, m, before } of those)
-        if (priceDiffers(before, it.offeredPrice ?? before))
-          updateItem(it.key, { overrideReason: m.reason ?? undefined });
-    // off the button, so a scan that follows presses nothing
-    const box = e.currentTarget.closest("[data-moved-prices]");
-    setTimeout(() => box?.querySelector("span")?.focus());
-  };
+  const at = (key: string) => `${who} ${key}`;
+  /** `key` = the line's, or "all". */
+  const press =
+    (those: Row[], key: string, undo: boolean) => (e: React.MouseEvent<HTMLElement>) => {
+      const last = pressed.current;
+      if (last.key === key && Date.now() - last.at < 600) return; // a double tap is not an Undo
+      pressed.current = { key, at: Date.now() };
+      const box = e.currentTarget.closest("[data-moved-prices]");
+      const toSentence = () => box?.querySelector("span")?.focus();
+      toSentence(); // first: a price field with the cursor in it keeps what was typed
+      setUndone(undo ? at(key) : undefined);
+      write(those, (r) => (undo ? r.before : r.to!));
+      // by itself: a price that moves drops a reason that reads like the saved one
+      if (undo)
+        for (const { it, m, before } of those)
+          if (priceDiffers(before, it.offeredPrice ?? before))
+            updateItem(it.key, { overrideReason: m.reason ?? undefined });
+      // off the button, so a scan that follows presses nothing
+      setTimeout(toSentence);
+    };
 
   function sentence() {
     const [n, k] = [offered.length, updated.length];
-    if (!n && !k && !leftOut.length && undone !== "all") return null;
+    const back = undone === at("all");
+    if (!n && !k && !leftOut.length && !back) return null;
     const now = o.totalOf(items);
     const after = updated.some((r) => priceMoved(r.it))
       ? words.updated(
@@ -96,17 +106,17 @@ export function useMovedPrices(o: {
               )
             }
             action={words.updateAll(n)}
-            onAction={press(offered)}
+            onAction={press(offered, "all", false)}
           />
         )}
         {k > 0 && (
           <FamilyPriceOffer
             text={after}
             action={k === 1 ? "Undo" : "Undo all"}
-            onAction={press(updated, "all")}
+            onAction={press(updated, "all", true)}
           />
         )}
-        {!n && !k && undone === "all" && <FamilyPriceOffer text={words.areBack} />}
+        {!n && !k && back && <FamilyPriceOffer text={words.areBack} />}
         {leftOut.length > 0 && (
           <FamilyPriceOffer text={words.leftOut(leftOut.map((r) => r.it.description))} />
         )}
@@ -116,7 +126,7 @@ export function useMovedPrices(o: {
 
   function under(key: string) {
     const r = rows.find((x) => x.it.key === key);
-    if (!r || (r.to === undefined && !r.marked && undone !== key)) return null;
+    if (!r || (r.to === undefined && !r.marked && undone !== at(key))) return null;
     const [text, action] =
       r.to !== undefined
         ? r.m.back
@@ -137,7 +147,7 @@ export function useMovedPrices(o: {
               ? words.undoFor(r.it.description, r.before)
               : words.useFor(action, r.it.description))
           }
-          onAction={press([r], r.marked ? key : undefined)}
+          onAction={press([r], key, r.marked)}
         />
       </div>
     );

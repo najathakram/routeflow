@@ -28,10 +28,20 @@ const mockPreview = jest.fn();
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
   useInvoiceEditPreview: () => ({ mutate: mockPreview, isPending: false }),
 }));
+let mockUnits = false;
 jest.mock("@/lib/api/product-units", () => ({
-  useUnitsEnabled: () => false,
-  useUnitsFlag: () => ({ enabled: false, isLoading: false, isError: false }),
-  useProductUnits: () => ({ data: undefined, isLoading: false, isError: false }),
+  useUnitsEnabled: () => mockUnits,
+  useUnitsFlag: () => ({ enabled: mockUnits, isLoading: false, isError: false }),
+  useProductUnits: () => ({
+    data: mockUnits
+      ? [
+          { id: "u-case", label: "Case", factorToBase: 12, price: 216, sortOrder: 0 },
+          { id: "u-pallet", label: "Pallet", factorToBase: 120, price: 2000, sortOrder: 1 },
+        ]
+      : undefined,
+    isLoading: false,
+    isError: false,
+  }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
@@ -39,7 +49,9 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomerPrices: () => ({ data: [], isLoading: false }),
 }));
 jest.mock("@/lib/api/products", () => ({
-  useProductsByIds: () => ({ data: [] }),
+  useProductsByIds: (ids: string[]) => ({
+    data: mockUnits ? ids.map((id) => ({ id, name: id.slice(2), pricePerUnit: 20 })) : [],
+  }),
   useProducts: () => ({ data: undefined }),
 }));
 let mockRight = true;
@@ -107,6 +119,7 @@ beforeEach(() => {
   mockPreview.mockReset();
   mockRight = true;
   mockLimited = false;
+  mockUnits = false;
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -200,6 +213,80 @@ it("each: one line, its own Undo, and the rest still offered", async () => {
   await press(user, "Undo Cola: back to $20.00");
   expect(values()).toEqual(["20.00", "24.00", "120.00"]);
   expect(screen.getByText("acme-b's price is $18.00.")).toHaveFocus();
+});
+
+it.each([
+  ["19", "Undo Cola: back to $20.00", ["20.00", "24.00"]],
+  ["20", "Use $18.00 for Cola", ["18.00", "24.00"]],
+  ["20", "Update all 2 prices", ["18.00", "22.80"]],
+])(
+  "typed %s with the cursor still in the field, then %s: shown is saved",
+  async (text, name, after) => {
+    const { user } = await open([cola(), gum()], own(), {});
+    await user.click(fields()[0]);
+    await user.keyboard(text);
+    await press(user, name);
+    expect(values()).toEqual(after);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(mockUpdate.mock.calls[0][0].items.map((i: any) => i.unitPrice)).toEqual(
+      after.map(Number),
+    );
+  },
+);
+
+it("two lines one right after the other: both presses count", async () => {
+  const { user } = await open([cola(), gum(), water()], own());
+  clock += 700;
+  await user.click(button("Use $18.00 for Cola")!);
+  await user.click(button("Use $22.80 for Gum")!);
+  expect(values()).toEqual(["18.00", "22.80", "120.00"]);
+});
+
+const cases = () =>
+  line("Cola", 216, { qty: 36, boxes: 3, pieces: 0, unitsPerBox: 12, unitLabel: "Case" });
+it.each([
+  ["a single to a Case", cola(), 18, "Case", ""],
+  ["boxes and pieces to a Case", line("Cola", 20, gum()), 18, "Case", ""],
+  ["a Case to a Pallet", cases(), 200, "Pallet", "Case"],
+])(
+  "%s: no earlier price for another unit; back at its own, the offer returns",
+  async (_, sold, price, unit, was) => {
+    mockUnits = true;
+    const cola = { ...sold, id: "li-Cola", orderItemId: "oi-Cola", productId: "p-Cola" };
+    const { user } = await open(
+      [{ ...cola, description: "Cola" }, gum()],
+      own({ Cola: { was: Number(sold.unitPrice), price } }),
+      { status: "SENT", orderId: "o1", issuedEditOn: true, editAction: "EDIT" },
+    );
+    const use = `Use $${price}.00 for Cola`;
+    const sellBy = (value: string) =>
+      user.selectOptions(screen.getByRole("combobox", { name: "Sell Cola by" }), value);
+    expect(button(use)).toBeInTheDocument();
+    await sellBy(unit);
+    const now = unit === "Case" ? "216.00" : "2000.00";
+    expect(values()).toEqual([now, "24.00"]);
+    expect(button(/Cola/)).not.toBeInTheDocument();
+    expect(cell(0)).not.toHaveAttribute("title");
+    await press(user, "Update the price");
+    await press(user, "Undo");
+    expect(values()).toEqual([now, "24.00"]);
+    await sellBy(was);
+    expect(button(use)).toBeInTheDocument();
+  },
+);
+
+it("the words of an Undo all go with the customer", async () => {
+  const { user, rerender } = await open([cola()], own());
+  await press(user, "Update the price");
+  await press(user, "Undo");
+  mockInvoice = {
+    ...mockInvoice,
+    customerId: "c3",
+    customer: { id: "c3", businessName: "acme-c" },
+    movedPrices: own({ Cola: { price: 20 } }),
+  };
+  rerender(<EditInvoicePage />);
+  expect(screen.queryByText(/back\.$/)).not.toBeInTheDocument();
 });
 
 it("Undo all leaves the form as it was: Change customer opens again", async () => {

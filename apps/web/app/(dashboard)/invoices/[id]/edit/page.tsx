@@ -1068,6 +1068,7 @@ export default function EditInvoicePage() {
   const mayPrice = priceEditAllowed && !limited && (!mirror || mirrorEdit);
   const moved = useMovedPrices({
     items,
+    stored: invoice?.items,
     moved: mayPrice ? invoice?.movedPrices : undefined,
     who: invoice?.customer?.businessName ?? "this customer",
     updateItem,
