@@ -60,8 +60,12 @@ describe("assertNoLiveReturn census (SA-1101 A-4)", () => {
     // SA-1101 A-5: the demotion guard locks first (lockThenAssertNoLiveReturn) and is the FIRST statement of each of the
     // three transaction bodies that write a DELIVERED demotion, ahead of the status write.
     const ship = read("orders/order-ship-state.ts");
-    expect(ship.match(/guardDeliveredDemotion\(tx, order, to\)/g)).toHaveLength(3);
-    for (const m of ship.matchAll(/guardDeliveredDemotion\(tx, order, to\)/g)) {
+    expect(
+      ship.match(/guardDeliveredDemotion\(tx, order, to, prisma\.getTenantId\(\), user\)/g),
+    ).toHaveLength(3);
+    for (const m of ship.matchAll(
+      /guardDeliveredDemotion\(tx, order, to, prisma\.getTenantId\(\), user\)/g,
+    )) {
       expect(ship.slice(0, m.index)).toMatch(/tenantTransaction\(async \(tx\) => \{\s*await $/);
       expect(ship.indexOf("writeStatusIfUnchanged(tx", m.index)).toBeGreaterThan(m.index!);
     }

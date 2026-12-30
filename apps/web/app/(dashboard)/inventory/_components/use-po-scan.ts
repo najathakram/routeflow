@@ -82,6 +82,8 @@ export function usePurchaseOrderScan<L extends POLineItem>({
           unitsPerBox: product.unitsPerBox,
           kind: product.kind,
           parentProductId: product.parentProductId ?? null,
+          variantName: product.variantName,
+          nameIsWhole: product.nameIsWhole,
         },
       ]);
     setLines(next.lines);

@@ -1506,6 +1506,7 @@ describe("row 317b: the unit word ('each') is ONE text on the live receipt, the 
       name,
       unit,
       variantName: null,
+      nameIsWhole: false,
       parentProductId: null,
       parent: null,
     },

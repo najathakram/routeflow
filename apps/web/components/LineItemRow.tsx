@@ -83,7 +83,6 @@ export interface LineItemRowProps {
   /** `floorForCategory(marginConfig, item.category)` — resolved by the caller. */
   marginFloor: number;
   floorAcked: boolean;
-  costRevealed: boolean;
   priceHistoryEntry?: { lastPrice: number };
   /** New-order only: shows the customer price-history popover beside the price. Omitted by vendor
    *  bills, the scan screen and read-only rows, which therefore get no button. "Use this price" must
@@ -118,7 +117,6 @@ export interface LineItemRowProps {
   onSetDiscountedPrice: (value: number | null) => void;
   onSetToFloor: (floorPrice: number) => void;
   onAckFloor: () => void;
-  onToggleCostRevealed: () => void;
   onToggleNoteOpen: () => void;
   onSetNote: (note: string) => void;
   onUpdateUnlistedName: (name: string) => void;
@@ -244,7 +242,6 @@ export function LineItemRow({
   category,
   marginFloor,
   floorAcked,
-  costRevealed,
   priceHistoryEntry,
   customerPriceHistory,
   highlighted,
@@ -258,7 +255,6 @@ export function LineItemRow({
   onSetDiscountedPrice,
   onSetToFloor,
   onAckFloor,
-  onToggleCostRevealed,
   onToggleNoteOpen,
   onSetNote,
   onUpdateUnlistedName,
@@ -604,8 +600,6 @@ export function LineItemRow({
               acked={floorAcked}
               onSetToFloor={onSetToFloor}
               onSellAnyway={onAckFloor}
-              concealed={!costRevealed}
-              onToggleConcealed={onToggleCostRevealed}
             />
           </div>
           {(li.noteOpen || li.note?.trim()) && (

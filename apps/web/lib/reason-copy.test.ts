@@ -96,6 +96,20 @@ describe("reason-copy: run failures, return reasons, save errors (#1965)", () =>
     expect(describeRunFailure(`${RUN_UNFINALIZED_PREFIX} (invoice 1): x`).retryable).toBe(false);
   });
 
+  it("describeRunFailure: emailed but not issued says the draft still has to be issued (W-3664)", () => {
+    const lastError = `${RUN_UNFINALIZED_PREFIX} (invoice abc): INVOICE_SENT_STATUS_PENDING: Emailed to ap@acme.test, but not issued yet.`;
+    const r = describeRunFailure(lastError);
+    expect(r.text).toBe(
+      "The invoice was created and emailed, but it is still a draft. Open it and issue it. Don't run it again.",
+    );
+    expect(r.retryable).toBe(false);
+    expect(isRetryableRunFailure(lastError)).toBe(false);
+    // the other "could not be finalized" runs keep their sentence: their invoice may be issued
+    expect(describeRunFailure(`${RUN_UNFINALIZED_PREFIX} (invoice abc): db down`).text).toBe(
+      "The invoice was created, but the run couldn't be finalized. Don't run it again.",
+    );
+  });
+
   // W-2573: a sale run that saved its order spent the cycle; "run it again" would bill the customer twice.
   it("describeRunFailure: every sale run key is billed, never retryable and has its own sentence", () => {
     const generic = describeRunFailure("boom").text;
