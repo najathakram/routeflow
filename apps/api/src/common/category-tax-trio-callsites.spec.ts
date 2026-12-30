@@ -150,6 +150,11 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
     count: 5,
     note: "SA-760 Q-760-1 price follow (the fingerprint also counts the member reads f.categoryTaxAmount / it.categoryTaxAmount): copies the amount and the trio verbatim from the shared builder's output for a stale DRAFT-partial line (categoryTaxType et al. in the same write); no derivation of its own",
   },
+  {
+    file: "invoices/moved-prices.ts",
+    count: 1,
+    note: "W-3621: the storedAmount member read, for recomputeCategoryTax; it only judges whether a price can be put back exactly and writes nothing",
+  },
 ];
 
 describe("category tax trio callsites — every categoryTaxAmount writer enumerated (B297-SPEC.md guard i, SA-096)", () => {
@@ -189,8 +194,8 @@ describe("category tax trio callsites — every categoryTaxAmount writer enumera
     expect(offenders).toEqual([]);
   });
 
-  it("total categoryTaxAmount writes across apps/api/src is exactly 31", () => {
+  it("total categoryTaxAmount writes across apps/api/src is exactly 32", () => {
     const total = FILES.reduce((n, f) => n + writeCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(31);
+    expect(total).toBe(32);
   });
 });

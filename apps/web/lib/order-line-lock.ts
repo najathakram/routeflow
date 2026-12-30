@@ -132,6 +132,10 @@ export function savedTitle(
     correctable?: boolean;
     qty: number;
     originalQty: number;
+    unitPrice?: number;
+    originalUnitPrice?: number;
+    boxSplit?: boolean;
+    originalBoxSplit?: boolean;
     cancelled: boolean;
   }>,
   pendingDeletes: ReadonlyArray<string>,
@@ -139,6 +143,13 @@ export function savedTitle(
   const correctable = new Set(order.lineItems.filter(isLineCorrectable).map((l) => l.id as string));
   const touched =
     pendingDeletes.some((id) => correctable.has(id)) ||
-    items.some((it) => correctable.has(it.id) && (it.cancelled || it.qty !== it.originalQty));
+    items.some(
+      (it) =>
+        correctable.has(it.id) &&
+        (it.cancelled ||
+          it.qty !== it.originalQty ||
+          it.unitPrice !== it.originalUnitPrice ||
+          it.boxSplit !== it.originalBoxSplit), // 10 boxes made 10 loose pieces keep the number
+    );
   return touched ? CORRECTED_SAVED_TITLE : "Order updated";
 }

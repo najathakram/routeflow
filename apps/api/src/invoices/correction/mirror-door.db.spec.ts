@@ -2371,8 +2371,8 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       expect(await deliver(s)).toBe("saved");
       expect(await anyNote(s)).toBe("saved");
       expect(await priceB(s)).toBe("saved");
-      // switch off: a delivered line keeps its price, on the order too
-      expect(await totals(s)).toEqual([50, led ? 22.5 : 20]);
+      // W-3175: with the switch off too, a price sent with no quantity is saved, never dropped
+      expect(await totals(s)).toEqual([50, 22.5]);
       expect(await flagged(s)).toBe(false);
     },
     90_000,
@@ -2423,8 +2423,8 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       expect(await deliver(s)).toBe("saved");
       expect(await anyNote(s)).toBe("saved");
       expect(await priceB(s)).toBe("saved");
-      // switch off: a delivered line keeps its price, on the order too
-      expect(await totals(s)).toEqual([50, led ? 22.5 : 20]);
+      // W-3175: with the switch off too, a price sent with no quantity is saved, never dropped
+      expect(await totals(s)).toEqual([50, 22.5]);
     },
     90_000,
   );
