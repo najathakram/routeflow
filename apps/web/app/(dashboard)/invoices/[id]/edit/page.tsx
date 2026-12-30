@@ -1038,6 +1038,9 @@ export default function EditInvoicePage() {
           : orderLines && it.startOnDefaultUnit
             ? STAYS.waiting
             : undefined,
+        amount: invoice?.items
+          ?.filter((x) => x.id === it.id)
+          .map((x) => ({ ...x, kept: orderLines ? 0 : x.discount }))[0],
         credited: !!invoice?.creditedLineIds?.includes(it.id!),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,

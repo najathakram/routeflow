@@ -163,6 +163,7 @@ export function AdjustPricesPanel({
         saved: true,
         moved: changed.some((c) => c.itemId === item.id),
         locked: isNsfLine(item),
+        amount: { ...item, kept: item.discount },
         credited: !!invoice.creditedLineIds?.includes(item.id),
         item: raw,
       });

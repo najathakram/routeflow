@@ -26,5 +26,6 @@ module.exports = {
   setupFilesAfterEnv: [
     ...(base.setupFilesAfterEnv ?? []),
     "<rootDir>/../test/db-lane-close-pools.cjs",
+    "<rootDir>/../test/db-lane-tx-start.cjs",
   ],
 };

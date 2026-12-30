@@ -271,3 +271,15 @@ it("asks for flavors that are single products, with an Undo on each line", async
   expect(values()).toEqual(["12", "13.00", "12.00"]);
   expect(screen.getByText("The earlier price is back.")).toHaveFocus();
 });
+
+it("a discount the row doesn't record stays and is named; a recorded one is kept, so it moves", async () => {
+  const user = open([
+    line("Lime"),
+    line("Mango", 13, { subtotal: 16, discount: 10 }),
+    line("Peach", 13, { subtotal: 16, discount: 0 }),
+  ]);
+  await type(user, 0, "12");
+  expect(screen.getByText(/Peach has a discount, so it stays at \$13\.00\./)).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  expect(values().map(Number)).toEqual([12, 12, 13]);
+});

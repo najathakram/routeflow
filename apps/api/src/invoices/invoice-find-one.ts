@@ -153,7 +153,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
     pendingMirror: await resolvePendingMirror(deps.featureConfig, inv.tenantId, inv, inv.order),
     // F3: the server's default PDF stage (a shipment invoice is FINAL); clients read it, never re-derive.
-    pdfVariant: await resolveInvoiceVariant(deps.featureConfig, inv.tenantId, inv, inv.order),
+    pdfVariant: await resolveInvoiceVariant(deps.featureConfig, inv.tenantId, inv, inv.order, db),
     // #2088: the tracked send state ("emailed, modified since") and the pre-delivery lock, staff only.
     ...(user?.role === UserRole.CUSTOMER
       ? {}

@@ -54,6 +54,14 @@ describe("OrderChangeCustomer (W-1854)", () => {
     expect(screen.getByText("Now billed to Acme Old.")).toBeInTheDocument();
   });
 
+  it.each(["DRAFT", "PENDING", "CONFIRMED", "OUT_FOR_DELIVERY"])(
+    "W-3620: is shown for a %s order that is not on a run",
+    (status) => {
+      renderWithProviders(<OrderChangeCustomer order={order({ status })} />);
+      expect(screen.getByRole("button", { name: "Change customer" })).toBeInTheDocument();
+    },
+  );
+
   it.each([
     ["a sent invoice", order({ invoices: [{ id: "inv-1", status: "SENT" }] })],
     ["no invoice", order({ invoices: [] })],
@@ -66,7 +74,9 @@ describe("OrderChangeCustomer (W-1854)", () => {
         ],
       }),
     ],
-    ["an order not yet delivered", order({ status: "CONFIRMED" })],
+    ["a part-delivered order", order({ status: "PARTIALLY_DELIVERED" })],
+    ["an undelivered order on a run", order({ status: "CONFIRMED", routeRunId: "run-1" })],
+    ["an undelivered order on a stop", order({ status: "CONFIRMED", routeRunStopId: "stop-1" })],
     ["a counter sale", order({ counterSale: true })],
   ])("is hidden for %s", (_label, o) => {
     renderWithProviders(<OrderChangeCustomer order={o} />);

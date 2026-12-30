@@ -66,6 +66,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       h.ctx.commission as never,
       restrictions as never,
       authority as never,
+      { assertAuthorizedOrThrow: async () => undefined } as never,
     );
     realCommission = new CommissionEngineService(
       prisma,
@@ -77,6 +78,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       realCommission,
       restrictions as never,
       authority as never,
+      { assertAuthorizedOrThrow: async () => undefined } as never,
     );
     await warmLockPool("order-merge", 2);
   });
@@ -210,9 +212,12 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await refuses(p, (await customerOf(p)).id, "NOT_DRAFT", { nextStep: "VOID_INVOICE" });
     });
 
-    it("ORDER_LINKED: an order that is not a delivered single-invoice office sale (W-1854 lifts the rest)", async () => {
+    it("ORDER_LINKED: an order that is part-delivered (W-3620 lifts the undelivered ones)", async () => {
       const s = await draft("order", { withOrder: true });
-      await prisma.order.update({ where: { id: s.orderId! }, data: { status: "PENDING" } });
+      await prisma.order.update({
+        where: { id: s.orderId! },
+        data: { status: "PARTIALLY_DELIVERED" },
+      });
       await refuses(s, (await customerOf(s)).id, "ORDER_LINKED", { nextStep: "OPEN_ORDER" });
     });
 
@@ -850,10 +855,6 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
 
     it("T20: each order condition refuses ORDER_LINKED and writes nothing", async () => {
       const cases: Array<[string, (s: S) => Promise<unknown>]> = [
-        [
-          "confirmed",
-          (s) => prisma.order.update({ where: { id: s.orderId! }, data: { status: "CONFIRMED" } }),
-        ],
         [
           "partial",
           (s) =>
@@ -1911,6 +1912,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         } as never,
         restrictions as never,
         authority as never,
+        { assertAuthorizedOrThrow: async () => undefined } as never,
       );
       const moving = move(s, b.id, { reason: "wrong account" }, gated);
       await reached; // the move holds the row inside its transaction

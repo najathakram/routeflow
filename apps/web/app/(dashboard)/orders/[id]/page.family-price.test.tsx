@@ -1010,3 +1010,19 @@ it("W-3657: asks for flavors that are single products, with an Undo on each line
     ["li-Kiwi", 12],
   ]);
 });
+
+it("a line with a discount is not asked, and is named; an old count of pieces is no discount", async () => {
+  const pieces = { boxes: null, pieces: null, subtotal: 26 };
+  const user = await open([
+    line("Lime"),
+    line("Mango", 13, pieces),
+    line("Peach", 13, { subtotal: 16 }),
+  ]);
+  await type(user, row("Lime"), "12");
+  expect(screen.getByText(/Peach has a discount, so it stays at \$13\.00\./)).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  expect(await pricesSent(user)).toEqual([
+    ["li-Lime", 12],
+    ["li-Mango", 12],
+  ]);
+});
