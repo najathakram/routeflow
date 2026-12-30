@@ -97,6 +97,7 @@ import {
   type LineItemState,
 } from "./_components/edit-body";
 import { undoOffer } from "./_components/undo-save";
+import { useLineLevy } from "./_components/line-levy";
 import { useMovedPrices } from "./_components/useMovedPrices";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
 import { invoiceFooterTotals, wireDiscountBase } from "@/lib/discount-tax-base";
@@ -857,10 +858,14 @@ export default function EditInvoicePage() {
   // plain qty*unitPrice would over-charge by unitsPerBox. Matches server pricing.
   const invDiscount = parseFloat(discount) || 0;
   const shipping = parseFloat(shippingFee) || 0;
+  const levyOf = useLineLevy(items, invoice?.items); // W-3746
   // One rounded footer, the same arithmetic the server stores (subtotal, tax rounded once, total).
   const footerOf = (lines: LineItemState[]) =>
     invoiceFooterTotals(
-      lines.map((it) => toTotalsLine({ ...it, taxRate: shownRate(it) })),
+      lines.map((it) => {
+        const priced = toTotalsLine({ ...it, taxRate: shownRate(it) });
+        return { ...priced, categoryTaxAmount: levyOf(it, priced) };
+      }),
       {
         discount: invDiscount,
         shipping,
@@ -1297,6 +1302,7 @@ export default function EditInvoicePage() {
           if (invoice) rememberSavedCredit(id, invoice.customerId, before, saved);
           // only a mirror's line save carries the order's revision
           const orderToo = !savedDraft && dto.expectedOrderRevisionNumber !== undefined;
+          const linesMoved = JSON.stringify(items) !== JSON.stringify(opened.current?.lines);
           const status = String(saved?.status ?? "");
           const said = [
             status && status !== invoice?.status
@@ -1307,7 +1313,11 @@ export default function EditInvoicePage() {
             saved?.notice,
           ];
           const done = {
-            title: orderToo ? "Saved. The order changed too." : "Invoice updated",
+            title: orderToo
+              ? "Saved. The order changed too."
+              : saleEdit && linesMoved
+                ? "Invoice updated. The order changed too."
+                : "Invoice updated",
             description: orderToo
               ? undefined
               : issued
@@ -1578,7 +1588,8 @@ export default function EditInvoicePage() {
         preview={review.preview}
         emailed={emailedOf(invoice.sendState)}
         body={review.dto}
-        orderNumber={mirror ? orderNo : undefined}
+        orderNumber={orderNo}
+        mirror={mirror}
         soldAs={soldLines}
         onStock={(rows) => (stockRows.current = rows)}
         hideBalance={hideBalance}

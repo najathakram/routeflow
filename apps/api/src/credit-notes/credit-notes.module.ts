@@ -8,6 +8,9 @@ import { RegulatedModule } from "../regulated/regulated.module";
 import { CommissionsModule } from "../sales-agents/commissions.module";
 import { NumberingModule } from "../import/numbering.module";
 import { EntitlementsModule } from "../billing/entitlements.module";
+import { EmailModule } from "../email/email.module";
+import { StorageModule } from "../storage/storage.module";
+import { CreditMemoPaperService } from "./credit-memo-paper.service";
 
 @Module({
   imports: [
@@ -19,9 +22,12 @@ import { EntitlementsModule } from "../billing/entitlements.module";
     // note numbers through the shared NumberingService.
     NumberingModule,
     EntitlementsModule,
+    // W-3658: the credit memo email and its PDF letterhead (logo).
+    EmailModule,
+    StorageModule,
   ],
   controllers: [CreditNotesController],
-  providers: [CreditNotesService, CreditNoteReissueService],
+  providers: [CreditNotesService, CreditNoteReissueService, CreditMemoPaperService],
   exports: [CreditNotesService],
 })
 export class CreditNotesModule {}

@@ -27,6 +27,7 @@ import {
 import { norm } from "../orders/unit-label-norm";
 import { customerPricing } from "../orders/units-prices-v2";
 import type { CreateInvoiceDto } from "./dto/create-invoice.dto";
+import { lineBeforeMove } from "./invoice-moved-from";
 import type { ManualLineItem } from "./manual-invoice-lines";
 
 /**
@@ -77,6 +78,8 @@ export interface LineOverrideCtx {
     product: PricedProduct & { id: string },
     label: string | null,
   ) => CustomerLayerPrice | null;
+  /** W-3621: a stored line before the invoice's last customer change, for an Undo that comes after a save. */
+  beforeMove?: Awaited<ReturnType<typeof lineBeforeMove>>;
 }
 
 /** The product columns the decision reads. */
@@ -166,7 +169,14 @@ export async function loadOverride(
   {
     customerId,
     items,
-  }: { customerId: string; items: ReadonlyArray<{ productId?: string | null }> },
+    id,
+    tenantId,
+  }: {
+    customerId: string;
+    items: ReadonlyArray<{ productId?: string | null }>;
+    id?: string;
+    tenantId?: string | null;
+  },
   ladders: ReadonlyMap<string, readonly LadderUnit[]>,
   actor: { sub?: string; role?: string | null; tenantId?: string | null } | undefined,
   /** Required, never defaulted here: `create()` and the edit say which they are (SA-1034 rule 6). */
@@ -190,6 +200,10 @@ export async function loadOverride(
           ),
     ladders,
     ...baseline,
+    // only a label hangs on it, so a failed read never stops the save
+    beforeMove: id
+      ? await lineBeforeMove(prisma.forTenant(), tenantId, id).catch(() => undefined)
+      : undefined,
   };
 }
 
@@ -244,6 +258,17 @@ export function priceInvoiceLine(args: {
       ? decision.overridden
       : decision.priceType === "DISCOUNTED" || decision.priceType === "MANUAL";
   if (overridden) assertPriceEditAllowed(ctx.priceEditAllowed); // SA-1034: pack and unit line alike
+  const was = overridden && !reason && held ? ctx.beforeMove?.(held.id) : undefined;
+  if (
+    was &&
+    norm(was.unitLabel ?? "") === norm(unitLabel ?? "") &&
+    (was.unitsPerBox ?? 1) === (held!.unitsPerBox ?? 1) &&
+    withinStaffOverrideTolerance(typed, was.unitPrice)
+  ) {
+    const { unitPrice, priceType, originalPrice } = was;
+    const stamp = { priceType, originalPrice, overrideReason: null, overriddenBy: null };
+    return { unitPrice, stamp };
+  }
   return {
     unitPrice: decision.unitPrice,
     stamp: {
