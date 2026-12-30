@@ -20,6 +20,7 @@ import {
   toHistoryFields,
   type StoredAuditRow,
 } from "./audit-history-fields";
+import { AUDIT_ACTIONS } from "./audit-actions.constant";
 import { auditSubjects } from "./audit-subjects";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -31,6 +32,7 @@ import {
   readMoveMeta,
   type MoveMeta,
 } from "../invoices/invoice-moved-from";
+import { DELIVERED_WITHOUT_ROW } from "../invoices/invoice-send-state";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -47,6 +49,7 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   its line. The five are: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
  *   rows of those that ref the invoice; for a product, one `StockMovement` page (SA-Q10: the stock ledger IS the
  *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
+ * - W-3651: an invoice also reads one page of its delivered emails that wrote no row of their own (`DELIVERED_WITHOUT_ROW`).
  * - W-2963: a page holding a customer price line reads those customers' names once more.
  * - W-3020: the feed also reads each line's subjects, one query per record type on the page (`audit-subjects.ts`).
  * - Interceptor rows (`POST /api/...`) are request logs and never returned.
@@ -58,6 +61,7 @@ export type AuditReadDb = Pick<
   | "auditLog"
   | "creditNote"
   | "customer"
+  | "emailDelivery"
   | "invoice"
   | "invoicePayment"
   | "product"
@@ -451,6 +455,26 @@ export async function readAuditHistory(
       ...(type === "Customer" ? { action: { in: auditReadableActions() } } : NOT_INTERCEPTOR),
     });
     if (type === "invoice") {
+      const mails = await db.emailDelivery.findMany({
+        where: { AND: [{ tenantId, entityId: id }, DELIVERED_WITHOUT_ROW, after(cursor)] },
+        orderBy: ORDER,
+        take,
+        select: { id: true, createdAt: true, kind: true, toAddress: true },
+      });
+      for (const m of mails) {
+        const line = auditLine({
+          id: m.id,
+          createdAt: m.createdAt,
+          userId: null,
+          impersonatedBy: null,
+          action: AUDIT_ACTIONS.INVOICE_EMAILED,
+          entityType: "invoice",
+          entityId: id,
+          meta: { to: m.toAddress },
+        });
+        if (m.kind === "INVOICE_REMINDER") line.entry.label = "Payment reminder emailed";
+        lines.push(line);
+      }
       const children = await db.invoicePayment.findMany({
         where: { tenantId, invoiceId: id },
         select: { id: true, creditNoteId: true },
