@@ -1082,7 +1082,8 @@ export function CreateOrderModal({
     const start = lastGivenStart({
       linePrice,
       listPrice,
-      hist: priceHistory?.[product.id as string],
+      // no price right: a sent price is refused (403); the server books the memory itself
+      hist: priceEditAllowed ? priceHistory?.[product.id as string] : undefined,
       rowUnitsPerBox: priceHistory?.[product.id as string]?.lastUnitsPerBox,
       productUnitsPerBox: packOf(product.unitsPerBox),
       memory: memoryOf({

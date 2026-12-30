@@ -72,7 +72,7 @@ const offer = () => screen.queryByRole("button", { name: /^Make / });
 const tap = async (user: User, name: string | RegExp) => {
   clock += 700;
   const button = screen.getByRole("button", { name });
-  const sentence = button.previousElementSibling;
+  const sentence = button.parentElement!.querySelector("[role=status]");
   await user.click(button);
   await waitFor(() => expect(sentence).toHaveFocus());
 };
@@ -188,7 +188,7 @@ it("Undo puts the exact text back", async () => {
   const user = open([line("Lime"), line("Mango")]);
   await type(user, 0, "12");
   await tap(user, "Make it $12.00 too");
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   expect(values()).toEqual(["12", "13.00"]);
 });
 
@@ -198,7 +198,7 @@ it("Apply is off again when Undo leaves nothing changed", async () => {
   await tap(user, "Make it $12.00 too");
   await type(user, 0, "13");
   expect(apply()).toBeEnabled();
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   expect(values()).toEqual(["13", "13.00"]);
   expect(apply()).toBeDisabled();
 });
@@ -249,9 +249,37 @@ it("Undo with nothing left to ask keeps the cursor on a sentence, so Escape stil
   await type(user, 0, "12");
   await tap(user, "Make it $12.00 too");
   await type(user, 0, "13");
-  await tap(user, /^Undo/);
+  await tap(user, /^Undo:/);
   expect(values()).toEqual(["13", "13.00"]);
   expect(screen.getByText("The earlier prices are back.")).toHaveFocus();
   await user.keyboard("{Escape}");
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+const loose = (flavor: string) => {
+  const own = { name: `Acme Bar 15K 5CT - ${flavor}`, parentProductId: null, parent: null };
+  return { ...line(flavor), product: { ...line(flavor).product, ...own } };
+};
+
+it("asks for flavors that are single products, with an Undo on each line", async () => {
+  const user = open([loose("Mint"), loose("Lime"), loose("Kiwi")]);
+  await type(user, 0, "12");
+  expect(screen.getByText("Kiwi · Lime")).toBeInTheDocument();
+  await tap(user, "Make the other 2 $12.00");
+  clock += 700;
+  await user.click(screen.getByRole("button", { name: "Undo Lime: back to $13.00" }));
+  expect(values()).toEqual(["12", "13.00", "12.00"]);
+  expect(screen.getByText("The earlier price is back.")).toHaveFocus();
+});
+
+it("a discount the row doesn't record stays and is named; a recorded one is kept, so it moves", async () => {
+  const user = open([
+    line("Lime"),
+    line("Mango", 13, { subtotal: 16, discount: 10 }),
+    line("Peach", 13, { subtotal: 16, discount: 0 }),
+  ]);
+  await type(user, 0, "12");
+  expect(screen.getByText(/Peach has a discount, so it stays at \$13\.00\./)).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  expect(values().map(Number)).toEqual([12, 12, 13]);
 });

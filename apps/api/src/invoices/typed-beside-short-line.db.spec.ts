@@ -2854,4 +2854,57 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       expect(await books(s)).toEqual(same);
     });
   });
+
+  // W-3621 (R-5178): typed away and back, the order line holds an original price equal to its price and the draft's row
+  // none. The next order edit must not read that as a moved price and rewrite the row.
+  const awayAndBack = async (cola: Row, tax = 0) => {
+    const s = await sell({
+      on: false,
+      tax,
+      lines: [
+        { qty: 5, billed: 5, price: 25 },
+        { qty: 20, billed: 20, price: 10 },
+      ],
+      split: [
+        [5, 0],
+        [0, 20],
+      ],
+      sent: 1,
+    });
+    for (const unitPrice of [25, 20, 25])
+      expect(await type(s, { 0: { ...cola, unitPrice } })).toBe("saved");
+    const [a, b] = s.invoices;
+    const voided = h.tenantCtx.run(s.tenantId, () =>
+      h.invoicesService.voidInvoice(b, s.actor as any, { reason: "test" } as any),
+    );
+    expect(await said(voided)).toBe("saved");
+    const row = () =>
+      h.prisma.invoiceItem.findFirstOrThrow({
+        where: { invoiceId: a, orderItemId: s.rows[0].id },
+      });
+    const bill = async () => {
+      const inv = await h.prisma.invoice.findUniqueOrThrow({ where: { id: a } });
+      return { total: Number(inv.total), tax: Number(inv.taxAmount) };
+    };
+    const chips = () => save(s, { items: [{ id: s.rows[1].id, qty: 21, correctDelivered: true }] });
+    return { s, row, bill, chips };
+  };
+
+  it("W-3621: a price typed away and back keeps the draft's line discount", async () => {
+    const t = await awayAndBack({ discount: 1 });
+    expect((await t.bill()).total).toBe(124);
+    expect(await t.chips()).toBe("saved");
+    expect(Number((await t.row()).discount)).toBe(1);
+    expect(await type(t.s, { 0: { qty: 6, discount: Number((await t.row()).discount) } })).toBe(
+      "saved",
+    );
+    expect((await t.bill()).total).toBe(149);
+  });
+
+  it("W-3621: a price typed away and back puts no tax on the draft's untaxed line", async () => {
+    const t = await awayAndBack({ taxRate: 0 }, 0.1);
+    expect(await t.bill()).toEqual({ total: 125, tax: 0 });
+    expect(await t.chips()).toBe("saved");
+    expect(await t.bill()).toEqual({ total: 125, tax: 0 });
+  });
 });
