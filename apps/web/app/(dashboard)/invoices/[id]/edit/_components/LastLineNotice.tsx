@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { VoidConfirmModal, voidedToast } from "../../_components/VoidReasonModals";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { GiveCreditAction } from "../../GiveCreditAction";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { useVoidSaleMenu } from "../../VoidSaleDialog";
 
 /**
@@ -22,7 +23,17 @@ import { useVoidSaleMenu } from "../../VoidSaleDialog";
 export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
   const { readOnly } = useReadOnlyGate();
   const voidSale = useVoidSaleMenu(invoice, useInvoiceFirstBusiness(), onDone);
+  const { limited } = useStaffAccess();
   const voidItem = Number(invoice.paidAmount ?? 0) > 0 ? undefined : voidSale.items[0];
+  if (limited)
+    return (
+      <p
+        role="status"
+        className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
+      >
+        {STAFF_ACCESS_COPY.lastLine}
+      </p>
+    );
   return (
     <div
       role="status"

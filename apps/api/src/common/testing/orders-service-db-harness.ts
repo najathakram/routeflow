@@ -68,6 +68,7 @@ export function buildDbOrdersService(
     creditNotes: {
       settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),
       releaseOrderCreditsInTx: async () => [],
+      previewOrderCreditRelease: async () => [],
     },
   });
   return orders;

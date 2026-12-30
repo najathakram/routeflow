@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useInvoice } from "@/lib/api/invoices";
 import { MY_PERMISSIONS_KEY } from "@/lib/api/my-permissions";
 import { usePageTitle } from "@/lib/page-title-context";
-import { STAFF_ACCESS_COPY } from "@/lib/staff-access";
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { LimitedInvoice } from "./LimitedInvoice";
 import { LimitedCustomer, LimitedProduct, RecordState } from "./LimitedRecords";
 
@@ -40,6 +40,7 @@ export function StaffAccessPages({
   limited: boolean;
   children: React.ReactNode;
 }) {
+  const { pricesOpen } = useStaffAccess();
   const pathname = usePathname();
   const router = useRouter();
   const next = limited ? LEADS_TO[pathname] : undefined;
@@ -59,7 +60,7 @@ export function StaffAccessPages({
   const [, section, id] = (limited && RECORD.exec(pathname)) || [];
   const Page = section && RECORD_PAGE[section.toLowerCase() as keyof typeof RECORD_PAGE];
   const closed = limited && !draftId && !OPEN.test(pathname);
-  const instead = draftId ? insteadOfDraft(draft) : closed ? <ClosedPage /> : null;
+  const instead = draftId ? insteadOfEdit(draft, pricesOpen) : closed ? <ClosedPage /> : null;
   return <>{Page ? <Page key={id} id={id!} /> : (instead ?? children)}</>;
 }
 
@@ -81,11 +82,12 @@ function ClosedPage() {
 }
 
 /**
- * Only a draft this person saved opens for changes: the server says which (`editableByMe`) and checks again on save.
- * Null: the page itself.
+ * A draft this person saved opens for changes: the server says which (`editableByMe`) and checks again on save. With the
+ * admin's switch every invoice does (W-3599), and the page itself says why one can't be changed. Null: the page itself.
  */
-function insteadOfDraft(query: ReturnType<typeof useInvoice>) {
+function insteadOfEdit(query: ReturnType<typeof useInvoice>, pricesOpen?: boolean) {
   const { data } = query;
   if (!data) return <RecordState query={query} what="invoice" back="/invoices" />;
-  return data.status === "DRAFT" && data.editableByMe !== false ? null : <ClosedPage />;
+  const opens = pricesOpen || (data.status === "DRAFT" && data.editableByMe !== false);
+  return opens ? null : <ClosedPage />;
 }

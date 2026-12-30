@@ -83,6 +83,7 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
     await raw.stockMovement.deleteMany({ where: { product: { tenantId } } });
     await raw.orderItem.deleteMany({ where: { tenantId } });
     await raw.order.deleteMany({ where: { tenantId } });
+    await raw.idempotencyKey.deleteMany({ where: { response: { contains: tenantId } } }); // the run's own keys
     await raw.product.update({ where: { id: productId }, data: { currentStock: START_STOCK } });
     await raw.product.update({
       where: { id: otherProductId },
@@ -187,7 +188,10 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
     // other member is forwarded to the real PrismaService, bound to it (its internals are private).
     const scoped = new Proxy(prisma, {
       get(target, key) {
-        if (key === "tenant") return { findMany: async () => [{ id: tenantId }] };
+        if (key === "tenant")
+          return {
+            findMany: (args: any) => raw.tenant.findMany({ ...args, where: { id: tenantId } }),
+          };
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -241,7 +245,7 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
     const where = { where: { tenantId } };
     await raw.stockMovement.deleteMany({ where: { product: { tenantId } } }).catch(swallow);
     await raw.orderItem.deleteMany(where).catch(swallow);
-    await raw.order.deleteMany(where).catch(swallow);
+    await reset().catch(swallow);
     await raw.orderTemplateItem.deleteMany(where).catch(swallow);
     await raw.orderTemplate.deleteMany(where).catch(swallow);
     await raw.product.deleteMany(where).catch(swallow);

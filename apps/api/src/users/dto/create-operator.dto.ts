@@ -1,4 +1,4 @@
-import { IsEmail, IsIn, IsOptional, IsString } from "class-validator";
+import { IsBoolean, IsEmail, IsIn, IsOptional, IsString } from "class-validator";
 import { UserRole } from "@prisma/client";
 import type { StaffAccess } from "@routeflow/types";
 import { STAFF_ACCESSES } from "../../auth/access/invoices-only";
@@ -14,4 +14,6 @@ export class CreateOperatorDto {
   @IsOptional() @IsIn(CREATABLE_STAFF_ROLES) role?: CreatableStaffRole;
   /** W-3531: a ready-made access, in force from the first request. */
   @IsOptional() @IsIn(STAFF_ACCESSES) access?: StaffAccess;
+  /** W-3599: the price switch on that access; ignored without one. */
+  @IsOptional() @IsBoolean() mayChangePrices?: boolean;
 }

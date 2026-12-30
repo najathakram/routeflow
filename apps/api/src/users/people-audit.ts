@@ -16,6 +16,7 @@ export const USER_AUDIT_SELECT = {
   canActAsDriver: true,
   deniedPermissionGroups: true,
   deniedCapabilities: true,
+  grantedCapabilities: true,
   permissionsVersion: true,
   forcePasswordChange: true,
   failedLoginAttempts: true,
@@ -30,6 +31,7 @@ export type UserAuditRow = {
   canActAsDriver: boolean;
   deniedPermissionGroups: string[];
   deniedCapabilities: string[];
+  grantedCapabilities: string[];
   permissionsVersion: number;
   forcePasswordChange: boolean;
   failedLoginAttempts: number;
@@ -97,7 +99,7 @@ export const USER_EVENTS = {
   role: { action: "user.role-changed", fields: ["role"] },
   permissions: {
     action: "user.permissions-changed",
-    fields: ["deniedPermissionGroups", "deniedCapabilities"],
+    fields: ["deniedPermissionGroups", "deniedCapabilities", "grantedCapabilities"],
   },
   status: { action: "user.status-changed", fields: ["status"] },
   admin: { action: "user.admin-changed", fields: ["isAdmin"] },
@@ -155,9 +157,11 @@ export async function auditUserCreated(
     tenantId: string;
     userId: string;
     actor: AuditActor;
-    after: Pick<UserAuditRow, "role" | "status" | "forcePasswordChange">;
+    after: Pick<UserAuditRow, "role" | "status" | "forcePasswordChange"> &
+      Partial<Pick<UserAuditRow, "deniedCapabilities" | "grantedCapabilities">>;
   },
 ): Promise<void> {
+  const { deniedCapabilities, grantedCapabilities } = args.after;
   await writeAuditEvent(tx, {
     tenantId: args.tenantId,
     action: "user.created",
@@ -168,6 +172,8 @@ export async function auditUserCreated(
       role: args.after.role,
       status: args.after.status,
       [storedName("forcePasswordChange")]: args.after.forcePasswordChange,
+      // W-3599: a ready-made access given at once, and what was added to it
+      ...(deniedCapabilities?.length ? { deniedCapabilities, grantedCapabilities } : {}),
     },
     refs: [],
   });

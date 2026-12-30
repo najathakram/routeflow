@@ -28,7 +28,7 @@ describe("CreateOrderModal default selling unit wiring (#2784)", () => {
 
   it("Opus #2865 B1: setLineUnit CONSUMES the flag, so a remount after any unit choice (even the pack) cannot re-apply the default", () => {
     // setLineUnit is the shared writer now (lib/default-unit-line.ts applyUnitToLines): that one function consumes the flag.
-    const fn = src.slice(src.indexOf("const setLineUnit"), src.indexOf("const setDiscountedPrice"));
+    const fn = src.slice(src.indexOf("const setLineUnit"), src.indexOf("const withPrice"));
     expect(fn).toMatch(/applyUnitToLines\(prev, tempId, option, refresh,/);
     expect(fn).toMatch(/tier, layer, remembered\)/); // SA-1068 M22: back on the pack, the memory
     expect(src).toMatch(/remembered: rememberedOf\(product\.id, packOf\(product\.unitsPerBox\)\),/); // SA-1068 M25: a re-ordered unit too
@@ -89,7 +89,7 @@ describe("CreateOrderModal default selling unit wiring (#2784)", () => {
     for (const [name, next] of [
       ["const stepLineUnit", "const addLineItem"],
       ["const merge = (li: LineItem)", "// Built once, outside the updater"],
-      ["const setDiscountedPrice", "const setOverrideReason"],
+      ["const withPrice", "const setOverrideReason"],
     ] as const) {
       // a merge keeps the flag ONLY for a default-start add to a still-pending line (SA-626d), and then ONLY counts a tap (SA-632 M2: no box increment)
       const rule = name.startsWith("const merge")
@@ -102,11 +102,8 @@ describe("CreateOrderModal default selling unit wiring (#2784)", () => {
     }
   });
 
-  it("SA-632 H1/H2: setDiscountedPrice refuses a pending line, addLineItem asks the shared scan rule", () => {
-    const price = src.slice(
-      src.indexOf("const setDiscountedPrice"),
-      src.indexOf("const setOverrideReason"),
-    );
+  it("SA-632 H1/H2: withPrice refuses a pending line, addLineItem asks the shared scan rule", () => {
+    const price = src.slice(src.indexOf("const withPrice"), src.indexOf("const setOverrideReason"));
     expect(price).toMatch(/refusesLineEdit\(li, "price"\)/);
     expect(src).toMatch(/pendingScanDecision\(/);
     expect(src).toMatch(/UNITS_LOADING_SCAN_MESSAGE/);

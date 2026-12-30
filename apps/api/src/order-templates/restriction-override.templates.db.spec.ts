@@ -201,6 +201,7 @@ describeDb(
       await raw.stockMovement.deleteMany({ where: { product: { tenantId: w.tenantId } } });
       await raw.orderItem.deleteMany({ where: { tenantId: w.tenantId } });
       await raw.order.deleteMany({ where: { tenantId: w.tenantId } });
+      await raw.idempotencyKey.deleteMany({ where: { response: { contains: w.tenantId } } }); // the run's own keys
       await raw.orderTemplateItem.deleteMany({ where: { tenantId: w.tenantId } });
       await raw.orderTemplate.deleteMany({ where: { tenantId: w.tenantId } });
     });

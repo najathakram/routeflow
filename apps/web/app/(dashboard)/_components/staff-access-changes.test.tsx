@@ -64,6 +64,7 @@ function Page() {
   return (
     <>
       <p>{useStaffAccess().limited ? "his page" : "the page"}</p>
+      {useStaffAccess().pricesOpen && <p>prices open</p>}
       <input aria-label="Notes" />
     </>
   );
@@ -247,6 +248,16 @@ describe("an open tab learns of a change", () => {
       expect(await screen.findByText("his page")).toBeInTheDocument();
     },
   );
+
+  it("the price switch goes on in an open tab: a refused price asks again, and the page is told", async () => {
+    const priced = { ...LIMITED, priceEditAllowed: true };
+    answers([LIMITED, priced], () => refusal(403, "PRICE_EDIT_NOT_PERMITTED"));
+    open("/customers");
+    expect(await screen.findByText("prices open")).toBeInTheDocument();
+    expect(screen.getAllByText(STAFF_ACCESS_COPY.changed)).not.toHaveLength(0);
+    await settle(300);
+    expect(get.mock.calls.filter(([u]) => u === `/invoices/${ID}`)).toHaveLength(1);
+  });
 
   it("payments are added: the open invoice is read again, for its amounts", async () => {
     const amounts = { groups: [], access: "INVOICES_AND_PAYMENTS" };

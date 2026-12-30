@@ -47,7 +47,7 @@ const controllers = controllersOf(AppModule);
 const handlers = allHandlers(path.resolve(__dirname, "../.."));
 const OPERATOR = { sub: "u1", tenantId: "t1", role: UserRole.OPERATOR };
 /** Open, but the walk's empty request is not one they take (sale-body.spec.ts and open-fields.db.spec.ts send real ones). */
-const ASKS_MORE = ["update", "recordStandalonePayment", "uploadPaymentImage"].map(
+const ASKS_MORE = ["update", "editPreview", "recordStandalonePayment", "uploadPaymentImage"].map(
   (m) => `InvoicesController.${m}`,
 );
 const ALL_GROUPS = Object.values(OperatorPermissionGroup);

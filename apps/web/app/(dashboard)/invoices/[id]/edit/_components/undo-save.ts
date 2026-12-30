@@ -102,7 +102,8 @@ export function undoOffer({
   opened: RebaseServer<LineItemState> | undefined;
   /** The order's status before the save: a save that moved it can't be undone by another. */
   orderStatus: string | undefined;
-  saved: (Invoice & { invoicesRestated?: InvoiceRestated[] | null }) | undefined;
+  saved:
+    (Invoice & { invoicesRestated?: InvoiceRestated[] | null; creditMoved?: true }) | undefined;
   /** The answers the save sent for shipped lines it cut. */
   sent: { shippedLines?: Array<{ orderItemId: string; answer: string }> };
   /** The check the save was made from. */
@@ -118,7 +119,9 @@ export function undoOffer({
   if (answered.some((a) => a.answer !== "CAME_BACK")) return null;
   const did = sale.byAnswer.CAME_BACK;
   const lines = savedRows(opened.lines, saved);
-  if (!lines || movedCredit(did) || creditMovedWords(saved.invoicesRestated ?? [])) return null;
+  if (!lines || movedCredit(did)) return null;
+  // on any invoice of the sale; a ready-made access is told only that it moved (W-3599)
+  if (saved.creditMoved || creditMovedWords(saved.invoicesRestated ?? [])) return null;
   if (saved.order?.status === "PENDING" || saved.order?.status !== orderStatus) return null;
 
   // The id goes in the URL; the server takes no `id` in the body.

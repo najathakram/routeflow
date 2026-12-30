@@ -14,7 +14,9 @@ import {
   permissionDeniedException,
   permissionsVersionConflictException,
 } from "./permission-errors";
+import { costVisibleFor } from "../../common/cost-read-viewer";
 import { operatorDeniedGroups } from "./operator-denied-groups";
+import { priceEditAllowedFor } from "./price-edit";
 import {
   OPERATOR_DEFAULT_DENIED_GROUPS,
   OPERATOR_GRANT_REQUIRED_GROUPS,
@@ -114,13 +116,18 @@ describe("OperatorPermissionsService.effective", () => {
     expect(out).toEqual({ groups: [], version: 0 });
   });
 
-  it("reads the row on the BASE client, scoped by id + tenantId + not-deleted, selecting only the three columns", async () => {
+  it("reads the row on the BASE client, scoped by id + tenantId + not-deleted, selecting only the four columns", async () => {
     prisma.user.findFirst.mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 0 });
     await service.effective({ sub: "op1", tenantId: "t9", role: UserRole.OPERATOR });
     expect(prisma.user.findFirst).toHaveBeenCalledTimes(1);
     expect(prisma.user.findFirst).toHaveBeenCalledWith({
       where: { id: "op1", tenantId: "t9", deletedAt: null },
-      select: { deniedPermissionGroups: true, permissionsVersion: true, deniedCapabilities: true },
+      select: {
+        deniedPermissionGroups: true,
+        permissionsVersion: true,
+        deniedCapabilities: true,
+        grantedCapabilities: true,
+      },
     });
     // The tenant-scoped client shares its model mocks with the base client, so assert it was never asked for.
     expect(prisma.forTenant).not.toHaveBeenCalled();
@@ -214,10 +221,27 @@ describe("OperatorPermissionsService.mine (the /me payload)", () => {
         deniedCapabilities: [v],
       });
       const op = { sub: "op1", tenantId: "t1", role: UserRole.OPERATOR };
-      expect(await service.effective(op)).toEqual({ groups: [], version: 5, access });
+      const held = { groups: [], version: 5, access, priceEditAllowed: false };
+      expect(await service.effective(op)).toEqual(held);
       expect(await service.mine(op)).toMatchObject({ groups: [], version: 5, access });
     },
   );
+
+  it("the price switch counts only with a ready-made access (W-3599)", async () => {
+    const op = { sub: "op1", tenantId: "t1", role: UserRole.OPERATOR };
+    const asks = async (deniedCapabilities: string[], grantedCapabilities: string[]) => {
+      const row = { deniedPermissionGroups: ["PRICING"], permissionsVersion: 5 };
+      prisma.user.findFirst.mockResolvedValue({ ...row, deniedCapabilities, grantedCapabilities });
+      const { priceEditAllowed, groups } = await service.mine(op);
+      const server = await priceEditAllowedFor(prisma as any, op, "spec");
+      return [priceEditAllowed, server, await costVisibleFor(prisma as any, op), groups.length];
+    };
+    for (const access of ["ALL_EXCEPT_INVOICING", "ALL_EXCEPT_INVOICING_AND_PAYMENTS"]) {
+      expect(await asks([access], ["EDIT_LINE_PRICE"])).toEqual([true, true, false, 0]); // eslint-disable-line no-await-in-loop
+      expect(await asks([access], [])).toEqual([false, false, false, 0]); // eslint-disable-line no-await-in-loop
+    }
+    expect((await asks([], ["EDIT_LINE_PRICE"])).slice(0, 2)).toEqual([false, false]);
+  });
 
   it("nobody else's answer names an access: the payload is the same JSON as before", async () => {
     prisma.user.findFirst.mockResolvedValue({
