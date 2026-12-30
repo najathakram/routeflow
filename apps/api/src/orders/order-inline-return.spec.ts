@@ -1,5 +1,5 @@
 import { ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
-import { ConflictException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { INLINE_RETURN_KEY_TAKEN } from "../returns/inline-returns.service";
 import {
   applyInlineReturnInTx,
@@ -446,5 +446,53 @@ describe("preflightInlineReturn (Opus R1)", () => {
       { routeRunId: "run-1" },
       {}, // #2178: willRevert defaults to false, so no revertOrderId
     );
+  });
+});
+
+describe("W-3747: a return beside a new price in one save", () => {
+  const order = { id: "o1", customerId: "c1", routeRunId: null } as any;
+  const refusing = (code: string, Refusal = ConflictException) => ({
+    ...svcStub(),
+    preflightCapture: jest.fn().mockRejectedValue(new Refusal({ code, message: "no" })),
+  });
+  const run = async (svc: any, willRevert: boolean) => {
+    const p = await prepareInlineReturn(svc, LINES, STAFF);
+    await preflightInlineReturn(p, order, STAFF, willRevert);
+    return p;
+  };
+
+  it.each([
+    ["RETURN_REFUND_OVER_LINE_HEADROOM", ConflictException],
+    ["RETURN_CREDIT_OVER_CAP", BadRequestException],
+  ])(
+    "%s at the old prices: a delivered order's own save decides, any other order is refused here",
+    async (code, Refusal) => {
+      const svc = refusing(code, Refusal as typeof ConflictException);
+      const p = await run(svc, false);
+      await reserveEditReturnNumber(p);
+      expect(p!.creditNoteNumber).toBe("CN-2026-0001");
+      await expect(run(svc, true)).rejects.toThrow(Refusal);
+    },
+  );
+
+  it("any other refusal stands", async () => {
+    await expect(run(refusing("INLINE_RETURN_PACK_UNKNOWN"), false)).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it("a preview: only staff, only with a return, and no credit memo number is taken", async () => {
+    const svc = refusing("INLINE_RETURN_PACK_UNKNOWN");
+    const ask = { previewReturn: true };
+    const p = await prepareInlineReturn(svc as any, LINES, STAFF, ask);
+    await preflightInlineReturn(p, order, STAFF, false);
+    await reserveEditReturnNumber(p);
+    expect(svc.reserveCreditNoteNumber).not.toHaveBeenCalled();
+    await expect(prepareInlineReturn(svc as any, undefined, STAFF, ask)).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(
+      prepareInlineReturn(svc as any, LINES, { ...STAFF, role: "DRIVER" }, ask),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

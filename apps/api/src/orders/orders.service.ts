@@ -2027,7 +2027,7 @@ export class OrdersService implements OnApplicationBootstrap {
       (await cancelledLines.planCancelledLines(this.prisma, order, dto, user, isDiffPayload)).noop
     )
       return cancelledLines.readEditedOrder(this.prisma, orderId);
-    const inlineRet = await prepareInlineReturn(this.inlineReturns, dto.inlineReturn, user);
+    const inlineRet = await prepareInlineReturn(this.inlineReturns, dto.inlineReturn, user, dto);
     let inlineMinted: any = null; // #2094: emitted after the commit
     // units_v1: every branch below re-derives factor + price from the LIVE product (see the guard).
     const findOwner = () =>
@@ -2093,7 +2093,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // order's lines onto that sent mirror. Re-judged under the row lock (order-edit-restrictions.ts).
     let restrictionPlan: rGate.EditPlan | null = null;
     const judgeEdit = await rGate.editIsJudged(this.prisma, order, orderId);
-    if (judgeEdit) {
+    if (judgeEdit && !inlineRet?.preview) {
       const tenant = rGate.tenantId(this.prisma, user, order.tenantId);
       restrictionPlan = await rGate.editPlan(
         { restrictions: this.sellingRestrictions, prisma: this.prisma },
@@ -2133,7 +2133,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // mutation so a block can't leave a half-edited order. Categories resolve from
     // the incoming products — the same snapshot the created/substituted lines now
     // persist below. orderId is passed so ORDER-scoped §8 overrides apply.
-    if (order.status !== "DRAFT") {
+    if (order.status !== "DRAFT" && !inlineRet?.preview) {
       const pids = (dto.items ?? []).map((i) => i.productId).filter(Boolean) as string[];
       const products = pids.length
         ? await this.prisma.forTenant().product.findMany({
@@ -3366,7 +3366,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 principal: user,
               },
             );
-          await creditGate();
+          if (!inlineRet?.preview) await creditGate();
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
@@ -3417,7 +3417,7 @@ export class OrdersService implements OnApplicationBootstrap {
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
-        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
+        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, inlineRet); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
         if (opts?.idempotency) {

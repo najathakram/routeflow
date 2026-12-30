@@ -569,7 +569,12 @@ export class ProductFamilyImportService {
         state: target.state,
         variantName: label,
         displayName: productDisplayName(
-          { name: label, variantName: label, parentProductId: target.id ?? "new" },
+          {
+            name: label,
+            variantName: label,
+            nameIsWhole: false,
+            parentProductId: target.id ?? "new",
+          },
           target.name,
         ),
         movesFrom,

@@ -101,6 +101,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
       // transaction-scoped lock keyed on the tenant id, taken inside vendor-bills create(); it opens no lock pool.
       // "payment-ref" (2026-10-22, row 498) serialises the payment-reference duplicate check per tenant:method:normRef
       // around every InvoicePayment writer that carries a reference; a merge lock is taken BEFORE it, never after.
+      // "invoice-send" (2026-12-30, W-3664) serialises one invoice's emails across servers, keyed `tenantId:invoiceId`.
       expect(mod.LOCK_FAMILIES).toEqual([
         "order-merge",
         "cron",
@@ -122,6 +123,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
         "invoice-first-sale",
         "nav-layout",
         "customer-credit",
+        "invoice-send",
         "po-send",
         "estimate-send",
         "credit-memo-send",
@@ -448,6 +450,18 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
         connectionTimeoutMillis: 5_000,
         keepAlive: true,
         keepAliveInitialDelayMillis: 30_000,
+      });
+    });
+
+    it("(p4) invoice-send: an email with no free slot waits its turn up to 60 s, it is not refused after 5 (W-3664)", async () => {
+      await mod._resetLockPoolForTests?.();
+      mockPoolCtor.mockClear();
+
+      await acquireOnce("invoice-send");
+
+      expect(callArgs(mockPoolCtor, 0)[0]).toMatchObject({
+        max: 4,
+        connectionTimeoutMillis: 60_000,
       });
     });
 

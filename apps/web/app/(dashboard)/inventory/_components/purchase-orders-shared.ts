@@ -53,6 +53,7 @@ export interface POItem {
     /** Family linkage (the detail read selects it) so the name composes without the active-only catalog. */
     parentProductId?: string | null;
     variantName?: string | null;
+    nameIsWhole?: boolean;
     parent?: { name: string } | null;
   } | null;
   qtyOrdered: number | string;

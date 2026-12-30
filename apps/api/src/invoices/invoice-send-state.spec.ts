@@ -13,9 +13,8 @@ import {
   assertOrderInvoiceUnlockedFor,
   sendFieldsFor,
   SEND_THROTTLE_MAX,
-  acquireSendSlot,
+  assertSendSlot,
   decideSendState,
-  guardedEmail,
   readSendState,
   invoiceFingerprint,
   invoiceFingerprintOf,
@@ -342,9 +341,8 @@ describe("the per-invoice throttle", () => {
   const dbWith = (count: number) => ({ auditLog: { count: jest.fn().mockResolvedValue(count) } });
 
   it(`allows up to ${SEND_THROTTLE_MAX - 1} recent emails and refuses the ${SEND_THROTTLE_MAX}th with a coded 429`, async () => {
-    const release = await acquireSendSlot(dbWith(SEND_THROTTLE_MAX - 1), "t-1", "inv-a");
-    release();
-    const err = await acquireSendSlot(dbWith(SEND_THROTTLE_MAX), "t-1", "inv-b").catch((e) => e);
+    await assertSendSlot(dbWith(SEND_THROTTLE_MAX - 1), "t-1", "inv-a");
+    const err = await assertSendSlot(dbWith(SEND_THROTTLE_MAX), "t-1", "inv-b").catch((e) => e);
     expect(err).toBeInstanceOf(HttpException);
     expect(err.getStatus()).toBe(429);
     expect(err.getResponse()).toMatchObject({ code: "EMAIL_SEND_THROTTLED" });
@@ -353,7 +351,7 @@ describe("the per-invoice throttle", () => {
   it("counts only the window, only this invoice and this tenant", async () => {
     const db = dbWith(0);
     const now = new Date("2026-10-14T12:00:00Z");
-    (await acquireSendSlot(db, "t-1", "inv-c", now))();
+    await assertSendSlot(db, "t-1", "inv-c", now);
     const where = db.auditLog.count.mock.calls[0][0].where;
     expect(where).toMatchObject({
       tenantId: "t-1",
@@ -362,31 +360,6 @@ describe("the per-invoice throttle", () => {
       action: AUDIT_ACTIONS.INVOICE_EMAILED,
     });
     expect(where.createdAt.gte.toISOString()).toBe("2026-10-14T11:45:00.000Z");
-  });
-
-  it("a second send for the same invoice while one is in flight is a 429; the slot frees afterwards", async () => {
-    const prisma = { getTenantId: () => "t-1", forTenant: () => dbWith(0) } as never;
-    let finish!: () => void;
-    const first = guardedEmail(
-      prisma,
-      "inv-d",
-      () => new Promise<string>((r) => (finish = () => r("sent"))),
-    );
-    await new Promise((r) => setImmediate(r));
-    await expect(guardedEmail(prisma, "inv-d", async () => "x")).rejects.toMatchObject({
-      status: 429,
-    });
-    finish();
-    await expect(first).resolves.toBe("sent");
-    await expect(guardedEmail(prisma, "inv-d", async () => "again")).resolves.toBe("again");
-  });
-
-  it("the slot is freed when the delivery throws", async () => {
-    const prisma = { getTenantId: () => "t-1", forTenant: () => dbWith(0) } as never;
-    await expect(
-      guardedEmail(prisma, "inv-e", async () => Promise.reject(new Error("smtp"))),
-    ).rejects.toThrow("smtp");
-    await expect(guardedEmail(prisma, "inv-e", async () => "ok")).resolves.toBe("ok");
   });
 });
 

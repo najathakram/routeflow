@@ -3,11 +3,30 @@ import { render, screen } from "@testing-library/react";
 import * as fs from "fs";
 import * as path from "path";
 import { ToastProvider } from "@routeflow/ui/web";
+import { useBottomBarInset } from "@/hooks/useBottomBarInset";
+import { useToastInset } from "@/app/(dashboard)/invoices/new/use-bar-height";
 
 /** B1182: a page with a sticky bar lifts the toasts clear of it through --toast-bottom-inset; unset keeps 1rem. */
 const viewportOf = () =>
   screen.getByRole("region", { name: /notifications/i }).querySelector("ol") as HTMLElement;
-const INSET_CLASS = "bottom-[max(1rem,var(--toast-bottom-inset,1rem))]";
+const INSET_CLASS =
+  "bottom-[max(1rem,var(--toast-bottom-inset,1rem),calc(var(--rf-bottom-bar-h,0px)+12px))]";
+
+/** The viewport's distance from the bottom edge in px: its own class, worked out with the variables <html> holds now. */
+function liftPx(): number {
+  const expr = /(?:^|\s)bottom-\[(\S+)\](?:\s|$)/.exec(viewportOf().className)![1];
+  const js = expr
+    .replace(
+      /var\((--[\w-]+),([^()]+)\)/g,
+      (_m, name, fallback) =>
+        document.documentElement.style.getPropertyValue(name).trim() || fallback,
+    )
+    .replace(/calc\(/g, "(")
+    .replace(/max\(/g, "Math.max(")
+    .replace(/([\d.]+)rem/g, (_m, n) => String(Number(n) * 16))
+    .replace(/([\d.]+)px/g, "$1");
+  return new Function(`return ${js}`)() as number;
+}
 
 describe("Toast viewport bottom inset (B1182)", () => {
   afterEach(() => document.documentElement.style.removeProperty("--toast-bottom-inset"));
@@ -36,6 +55,88 @@ describe("Toast viewport bottom inset (B1182)", () => {
       getComputedStyle(document.documentElement).getPropertyValue("--toast-bottom-inset"),
     ).toBe("120px");
     expect(viewportOf().className).toContain(INSET_CLASS);
+  });
+});
+
+/** W-2425, W-2767: a message must not lie on the buttons of a bar at the bottom, on a phone or a computer. */
+describe("messages sit above a bottom bar (W-2425, W-2767)", () => {
+  type BarProps = { id: string; h: number; position?: "fixed" | "sticky" | "static" };
+  function Bar({ id, h, position = "fixed" }: BarProps) {
+    const ref = React.useRef<HTMLDivElement>(null);
+    useBottomBarInset(ref);
+    return <div ref={ref} data-testid={id} data-h={h} style={{ position }} />;
+  }
+  /** What the new sale page does beside its bar: it publishes --toast-bottom-inset itself. */
+  function OwnInset({ px }: { px: number }) {
+    useToastInset(px);
+    return null;
+  }
+  const ui = (children?: React.ReactNode) => <ToastProvider>{children}</ToastProvider>;
+
+  beforeEach(() => {
+    const h = (el: HTMLElement) => Number(el.dataset.h ?? 0);
+    jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return h(this);
+    });
+    jest.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return { top: window.innerHeight - h(this) } as DOMRect;
+    });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it("no bar: 16 px, as everywhere", () => {
+    render(ui());
+    expect(liftPx()).toBe(16);
+  });
+
+  it.each(["fixed", "sticky"] as const)("a %s bar of 70 px lifts them to 82 px", (position) => {
+    render(ui(<Bar id="a" h={70} position={position} />));
+    expect(liftPx()).toBe(82);
+  });
+
+  it("the same bar as an ordinary row (the selection bar on a computer) lifts nothing", () => {
+    render(ui(<Bar id="a" h={70} position="static" />));
+    expect(liftPx()).toBe(16);
+  });
+
+  it("two bars: the taller counts; both gone: 16 px again", () => {
+    const { rerender } = render(
+      ui(
+        <>
+          <Bar id="a" h={70} />
+          <Bar id="b" h={110} />
+        </>,
+      ),
+    );
+    expect(liftPx()).toBe(122);
+    rerender(ui());
+    expect(liftPx()).toBe(16);
+  });
+
+  it("a page that sets its own distance is not lifted twice: the larger one counts", () => {
+    const { rerender } = render(
+      ui(
+        <>
+          <Bar id="a" h={70} />
+          <OwnInset px={70} />
+        </>,
+      ),
+    );
+    expect(liftPx()).toBe(82);
+    // the new sale page with its More menu open: bar + menu
+    rerender(
+      ui(
+        <>
+          <Bar id="a" h={70} />
+          <OwnInset px={270} />
+        </>,
+      ),
+    );
+    expect(liftPx()).toBe(282);
   });
 });
 

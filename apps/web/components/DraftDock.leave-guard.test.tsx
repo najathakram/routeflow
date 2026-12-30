@@ -2,9 +2,10 @@ import * as React from "react";
 import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 import { ToastProvider } from "@routeflow/ui/web";
 import { DraftDock } from "./DraftDock";
+import { DraftDockSlot } from "./DraftDockSlot";
 import { setCounterCartBusy } from "@/lib/counter-cart-signal";
 
-/** POS-7: the dock floats over the counter; Resume and "Start a new order instead" are ways out and obey the leave guard. */
+/** POS-7: Resume and "Start a new order instead" are ways out and obey the leave guard. */
 const mockPush = jest.fn();
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush, replace: jest.fn() }),
@@ -29,6 +30,7 @@ jest.mock("@/lib/api/drafts", () => ({
 
 const ui = () => (
   <ToastProvider>
+    <DraftDockSlot />
     <DraftDock />
   </ToastProvider>
 );
@@ -43,8 +45,7 @@ afterEach(() => {
   act(() => setCounterCartBusy(false));
 });
 
-// UX guide improvement 2: collapsed, the dock is the pill on every width; one click opens the chips.
-const openDock = () => fireEvent.click(screen.getByRole("button", { name: /parked draft/ }));
+const openDock = () => fireEvent.click(screen.getByRole("button", { name: "Drafts (1)" }));
 
 describe("DraftDock leave guard", () => {
   it("Resume does not navigate while a sale is being recorded", () => {

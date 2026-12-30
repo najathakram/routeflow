@@ -103,6 +103,13 @@ describe("AuditInterceptor: a dry-run order edit writes no generic row", () => {
     expect(await run([patch(undefined)])).toEqual(["PATCH /orders/:id/items"]);
   });
 
+  it("W-3747: a return's preview (previewReturn: true) logs nothing; the save itself does", async () => {
+    const inlineReturn = { items: [], returnKey: "k" };
+    expect(await run([patch({ inlineReturn, previewReturn: true })])).toEqual([]);
+    expect(await run([patch({ inlineReturn })])).toHaveLength(1);
+    expect(await run([patch({ inlineReturn, previewReturn: "true" })])).toHaveLength(1);
+  });
+
   it("a truthy non-boolean dryRun still logs (strict true only)", async () => {
     expect(
       await run([

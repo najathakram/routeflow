@@ -506,7 +506,7 @@ describe("genericToastCopy: codes users rely on", () => {
 
     it("row 648: the vendor bill refusals say what happened and what to do", () => {
       expect(genericToastCopy(err(400, { code: API_ERROR_CODES.BILL_NOT_EDITABLE }))).toBe(
-        "Only draft bills can be edited. Revert the bill to draft first.",
+        "Nothing was saved. A void bill can't be changed. On a received or paid bill, lines, costs, tax, supplier and bill date are locked. Revert it to draft to change them.",
       );
       expect(genericToastCopy(err(400, { code: API_ERROR_CODES.BILL_PO_SUPPLIER_LOCKED }))).toBe(
         "This bill is linked to a purchase order, so its supplier can't be changed. Nothing was saved. Choose the original supplier, then save again.",
@@ -1365,6 +1365,19 @@ describe("genericToastCopy: W-2474 estimate send in progress", () => {
   it("ESTIMATE_SEND_IN_PROGRESS maps to the API's fixed sentence, not the neutral 409", () => {
     expect(codedToastCopy(err(409, { code: "ESTIMATE_SEND_IN_PROGRESS" }))).toBe(
       "This estimate is already being sent. Wait a moment, then check its status.",
+    );
+  });
+});
+
+describe("genericToastCopy: W-3664 the invoice email went and the invoice did not follow", () => {
+  it("says the email went out, never that something failed to send", () => {
+    const copy = genericToastCopy(err(503, { code: "INVOICE_SENT_STATUS_PENDING" }));
+    expect(copy).toMatch(/^The email went out, but .* Refresh the page/);
+  });
+  it("shows the server's sentence when it sent one: it names the address and the next step", () => {
+    const message = "Emailed to ap@acme.test, but not issued yet. Refresh the page.";
+    expect(genericToastCopy(err(503, { code: "INVOICE_SENT_STATUS_PENDING", message }))).toBe(
+      message,
     );
   });
 });

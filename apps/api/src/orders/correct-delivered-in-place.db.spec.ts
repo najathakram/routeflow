@@ -325,6 +325,7 @@ describeDb("W-3175: a Delivered order is corrected without Reopen", () => {
         reserveCreditNoteNumber: async () => "CM-1",
         lockCustomerInTx: async () => undefined,
         captureAndIssueInTx: async () => ({ minted: null }),
+        saleAsTyped: async () => undefined, // W-3747: the new price, read before the invoice is rewritten
       };
       try {
         const items = sent(s, await pageLine(s), { price: 45 });

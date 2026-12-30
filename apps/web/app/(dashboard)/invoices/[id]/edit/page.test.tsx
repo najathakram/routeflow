@@ -4,10 +4,9 @@ import { renderWithProviders, screen } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /**
- * units_v1 FAIL-CLOSED guard on the invoice edit form (B641). update() refuses a unit line (4c-2 is not
- * built) and this form holds no unit state, so opening a draft that holds a line sold by a unit and
- * saving it would silently store a PACK line: 3 Cases (864 pieces) -> 72 pieces, money unchanged.
- * The page must REFUSE VISIBLY — say why and what to do — and never offer a save.
+ * units_v1 FAIL-CLOSED guard on the invoice edit form (B641). update() refuses a unit line on the draft of an order that
+ * isn't edited as a sale, so the page must REFUSE VISIBLY — say why and what to do — and never offer a save.
+ * W-3623: a draft with NO order is saved by the server and opens (page.unit-line-draft.test.tsx).
  */
 
 const updateMutate = jest.fn();
@@ -81,9 +80,9 @@ beforeEach(() => {
   mockInvoice = undefined;
 });
 
-describe("invoice edit page — a draft holding a unit line", () => {
+describe("invoice edit page — the draft of an order holding a unit line", () => {
   it("refuses visibly: names the unit and what to do, offers a way back, and NO save", () => {
-    mockInvoice = draft([packLine, caseLine]);
+    mockInvoice = { ...draft([packLine, caseLine]), orderId: "o1" };
     renderWithProviders(<EditInvoicePage />);
 
     expect(screen.getByText(/sold by the Case and can.t be edited here yet/i)).toBeInTheDocument();
@@ -103,9 +102,21 @@ describe("invoice edit page — a draft holding a unit line", () => {
   });
 
   it("names every distinct unit on the invoice", () => {
-    mockInvoice = draft([caseLine, { ...caseLine, id: "li-3", unitLabel: "Pallet" }]);
+    const lines = [caseLine, { ...caseLine, id: "li-3", unitLabel: "Pallet" }];
+    mockInvoice = { ...draft(lines), orderId: "o1" };
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByText(/sold by the Case \/ Pallet/i)).toBeInTheDocument();
+  });
+
+  it("W-3623: with no order the same draft opens, and its 3 Cases go back as 3 Cases beside the 2 boxes", async () => {
+    mockInvoice = draft([packLine, caseLine]);
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    const [pack, cases] = updateMutate.mock.calls[0][0].items;
+    expect(pack).toMatchObject({ id: "li-1", qty: 48, boxes: 2, pieces: 0, unitPrice: 42 });
+    expect(pack).not.toHaveProperty("unitLabel");
+    expect(cases).toMatchObject({ id: "li-2", qty: 3, unitLabel: "Case", unitPrice: 480 });
+    expect(cases).not.toHaveProperty("boxes");
   });
 });
 

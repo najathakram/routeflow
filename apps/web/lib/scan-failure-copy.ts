@@ -7,6 +7,9 @@ import {
 import { SCAN_FAILED_COPY, scanCapPausedCopy } from "./reason-copy";
 import { SCAN_LOCK_BODY, SCAN_LOCK_TITLE } from "./scan-po-lock";
 
+export const SCAN_UNAVAILABLE_COPY =
+  "Scanning isn't available right now. You can still enter the bill by hand.";
+
 /**
  * What a failed bill scan says (the toast in the single flow, the row text in a batch). Closed sentences only, never
  * the server's text. Order: a closed PO plan gate, then any refusal in the shared table (W-1568), then the business's monthly allowance (SA-1102 A-4 M1: a pause, not a
@@ -46,7 +49,7 @@ export function scanFailureCopy(
     return {
       title: "Scanning isn't available right now",
       description: "Please try again later. You can still enter the bill by hand.",
-      rowError: "Scanning isn't available right now. You can still enter the bill by hand.",
+      rowError: SCAN_UNAVAILABLE_COPY,
     };
   }
   return {

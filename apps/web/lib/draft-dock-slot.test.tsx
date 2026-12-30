@@ -1,8 +1,10 @@
 import * as React from "react";
 import { render, act, cleanup } from "@testing-library/react";
+import { readdirSync, readFileSync } from "fs";
+import { join, relative } from "path";
 import { registerDraftDockSlot, useDraftDockSlot } from "./draft-dock-slot";
 
-/** SA-1066 A-3: the store that carries the till header's slot element to the draft dock, which sits elsewhere in the tree. */
+/** SA-1066 A-3: the store that carries the header's slot element to the draft dock, which sits elsewhere in the tree. */
 function Reader({ onRender }: { onRender: (el: HTMLElement | null) => void }) {
   onRender(useDraftDockSlot());
   return null;
@@ -45,4 +47,22 @@ describe("draft-dock-slot store", () => {
     act(() => registerDraftDockSlot(document.createElement("div")));
     expect(renders).toBe(after);
   });
+});
+
+/** W-1765: the store holds one element. A page with a slot of its own would take the button and leave none on closing. */
+it("only the dashboard header mounts a slot", () => {
+  const web = join(__dirname, "..");
+  const sources = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) return e.name === "node_modules" ? [] : sources(p);
+      return /\.tsx$/.test(e.name) && !/\.test\.tsx$/.test(e.name) ? [p] : [];
+    });
+  const mounts = ["app", "components"]
+    .flatMap((d) => sources(join(web, d)))
+    .filter((p) =>
+      /<DraftDockSlot[\s/>]/.test(readFileSync(p, "utf8").replace(/`<DraftDockSlot \/>`/g, "")),
+    )
+    .map((p) => relative(web, p).replace(/\\/g, "/"));
+  expect(mounts).toEqual(["app/(dashboard)/layout.tsx"]);
 });

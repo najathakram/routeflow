@@ -68,7 +68,7 @@ export const createdCustomer = only("", { customer });
 export const customerPrice = only("id productId pricingTier orderUnitRef invoiceUnitRef", {
   product: only(`${PRODUCT} pricePerUnit priceTier2 priceTier3 priceTier4 priceTier5`),
 });
-export const sentEmail = only("success sentTo copiedTo warning");
+export const sentEmail = only("success sentTo alreadyEmailed copiedTo warning");
 export const settings =
   only(`businessName phone street city state zip taxRate logoUrl receiptFooter hideOriginalPrice
   productTotalsPlaces invoiceNotes invoiceTerms timezone navLayout listColumns listDefaultPageSize listKitRollout

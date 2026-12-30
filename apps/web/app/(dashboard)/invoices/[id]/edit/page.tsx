@@ -60,7 +60,7 @@ import {
   type MirrorStop,
   mirrorState,
 } from "./_components/mirror-edit";
-import { hasUnitLine, isUnitLine, unitLabelsOf } from "@/lib/invoice-line-unit";
+import { hasUnitLine, isUnitLine, unitLabelsOf, unitLinesOpen } from "@/lib/invoice-line-unit";
 import {
   useCustomers,
   useCustomer,
@@ -82,7 +82,6 @@ import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
-import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { editTotalsLines } from "./_components/edit-totals-lines";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
@@ -679,6 +678,8 @@ export default function EditInvoicePage() {
   const savedDraft = !!(seeded ?? live)?.draft; // W-2672
   // Its lines read and lock as a sent sale's do (unit lines count their unit).
   const orderLines = saleEdit || mirror;
+  const unitRefused =
+    !!invoice && !orderLines && hasUnitLine(invoice.items) && !unitLinesOpen(invoice);
   const orderNo = invoice?.order?.orderNumber ?? "";
   // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
   const { data: order } = useOrder(mirror && !limited ? (invoice?.orderId ?? "") : "");
@@ -831,7 +832,7 @@ export default function EditInvoicePage() {
       openedUpdatedAt.current = invoice.updatedAt;
       opened.current = serverState(invoice);
       setSeeded(mirrorState(invoice));
-      const form = hydrateForm(invoice, orderLines);
+      const form = hydrateForm(invoice, orderLines || unitLinesOpen(invoice));
       applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
@@ -1499,7 +1500,7 @@ export default function EditInvoicePage() {
     !isLoading &&
     !!invoice &&
     (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
-    (orderLines || !hasUnitLine(invoice.items)) &&
+    !unitRefused &&
     (!review || quiet);
   const invoiceNumber = invoice?.invoiceNumber ?? "Edit invoice";
   React.useEffect(() => {
@@ -1512,10 +1513,6 @@ export default function EditInvoicePage() {
     return (
       <div className="flex items-center justify-center p-12">
         <Loader2 className="h-8 w-8 animate-spin text-navy/70" />
-        {/* Hold the parked-drafts button here, out of sight, so the dock does not float and then jump into the bar. */}
-        <div className="hidden">
-          <DraftDockSlot />
-        </div>
       </div>
     );
   }
@@ -1562,10 +1559,8 @@ export default function EditInvoicePage() {
     );
   }
 
-  // units_v1, FAIL CLOSED (B641): update() refuses a unit line (4c-2 is not built) and this form holds no
-  // unit state, so re-saving would silently store the line as a PACK line — 3 Cases (864 pieces) become
-  // 72 pieces while the money still reads $1,440. Refuse visibly instead of converting.
-  if (!orderLines && hasUnitLine(invoice.items)) {
+  // W-3623: what the server refuses, or the count alone would change, is said before anything is typed.
+  if (unitRefused) {
     return (
       <div className="mx-auto flex max-w-xl flex-col items-center gap-4 p-12 text-center">
         {noticeBox}
@@ -1574,8 +1569,9 @@ export default function EditInvoicePage() {
           can&apos;t be edited here yet.
         </p>
         <p className="text-sm text-navy/70">
-          Saving from this form would turn that line into a pack line and change its quantity. Open
-          the invoice to review it, or delete this draft and create it again.
+          {invoice.status === "DRAFT"
+            ? "Saving from this form would turn that line into a pack line and change its quantity. Open the invoice to review it, or delete this draft and create it again."
+            : `${invoiceEditRefusalCopy("UNIT_LINE")} Add a credit memo or a new invoice to change what is owed.`}
         </p>
         <Button variant="secondary" href={`/invoices/${id}`}>
           Back to invoice

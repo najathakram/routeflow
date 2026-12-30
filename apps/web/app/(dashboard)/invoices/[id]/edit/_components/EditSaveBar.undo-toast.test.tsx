@@ -5,7 +5,6 @@ import { ToastProvider, useToast } from "@routeflow/ui/web";
 import { EditSaveBar } from "./EditSaveBar";
 
 /** W-2739: the Undo message of the last save closes when an edit page opens, so it never sits over Save changes. */
-jest.mock("@/components/DraftDockSlot", () => ({ DraftDockSlot: () => null }));
 
 function App({ id }: { id?: string }) {
   const { toast } = useToast();
