@@ -1608,6 +1608,7 @@ export default function EditInvoicePage() {
               }
             : undefined
         }
+        walkIn={invoice.customer?.isWalkIn}
         onReload={() => {
           setReview(null);
           setConsent(null);

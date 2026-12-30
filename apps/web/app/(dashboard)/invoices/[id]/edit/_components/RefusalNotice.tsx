@@ -66,8 +66,10 @@ export function RefusalNotice({
         </p>
       )}
       <p className="text-sm text-danger">{refusal.sentence}</p>
-      {limited && refusal.door === "memo" && (
-        <p className="text-sm text-danger">{STAFF_ACCESS_COPY.memoByAdmin}</p>
+      {limited && refusal.door !== "back" && (
+        <p className="text-sm text-danger">
+          {refusal.door === "memo" ? STAFF_ACCESS_COPY.memoByAdmin : STAFF_ACCESS_COPY.helpByAdmin}
+        </p>
       )}
       {backFirst && (
         <Button className="min-h-[44px]" href={`/invoices/${invoiceId}`}>

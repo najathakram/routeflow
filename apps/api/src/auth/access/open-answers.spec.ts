@@ -17,6 +17,7 @@ import { runAs } from "./testing/run-as";
  */
 const PREVIEW = "InvoicesController.editPreview"; // its own test below: closed without the switch
 const SWITCH = ["EDIT_LINE_PRICE"];
+const STAYED = "A line can't be taken off here, so it stayed on the invoice. Ask your admin.";
 const USER = { sub: "u1", tenantId: "t1", role: UserRole.OPERATOR };
 jest.mock("./own-draft", () => ({
   ownSavedDraft: async (_db: unknown, _user: unknown, id: string) =>
@@ -314,11 +315,11 @@ describe("errors", () => {
     const answer = {
       route: "in_place", wouldRefuse: null, statusAfter: "PAID", totalAfter: 80, balanceAfter: 0, creditCreated: 20,
       stock: [{ productId: "p1", pieces: 2 }], delivered: 5, lineId: "l1", retryable: false,
-      creditReturned: 7, creditUsed: 7, memoUsed: 7, creditNoteId: "cn", creditedTotal: 7, heldBy: "UNCONFIRMED",
+      creditReturned: 7, creditUsed: 7, memoUsed: 7, creditNoteId: "cn", creditedTotal: 7, heldBy: "UNCONFIRMED", by: "lowered", uncited: false,
       notice: "Credit of $7.00 moved.", aFieldOfTomorrow: 7,
     }; // prettier-ignore
     const preview = {
-      route: "in_place", orderId: "o1", paid: 100, totalBefore: 100, totalAfter: 80, balanceAfter: 0, excess: 0,
+      route: "in_place", orderId: "o1", paid: 100, totalBefore: 100, totalAfter: 80, balanceAfter: 0, excess: 7,
       wouldRefuse: "CREDIT_LIMIT_EXCEEDED", creditedBefore: 7, aFieldOfTomorrow: 7,
       refusal: { reason: "CREDIT_LIMIT_EXCEEDED", limit: 700, exposure: 900, creditedTotal: 7 },
       saleEdit: {
@@ -331,9 +332,9 @@ describe("errors", () => {
       await expect(as([access], PREVIEW, preview)).rejects.toMatchObject({ status: 403 });
       const out = await as([access], PREVIEW, preview, SWITCH);
       expect(out).toMatchObject({ paid: 100, totalAfter: 80, refusal: { reason: "CREDIT_LIMIT_EXCEEDED" } }); // prettier-ignore
-      expect(out.saleEdit.byAnswer.KEPT).toMatchObject({ totalAfter: 80, creditCreated: 20, delivered: 5 }); // prettier-ignore
+      expect(out.saleEdit.byAnswer.KEPT).toMatchObject({ totalAfter: 80, creditCreated: 20, delivered: 5, heldBy: "UNCONFIRMED", by: "lowered", uncited: false, creditMoved: true, notice: STAYED }); // prettier-ignore
       const got = keysOf(out);
-      const closed = `creditedBefore creditReturned creditUsed memoUsed creditNoteId creditedTotal heldBy notice limit
+      const closed = `creditedBefore creditReturned creditUsed memoUsed creditNoteId creditedTotal excess limit
         exposure cost aFieldOfTomorrow`;
       expect(closed.split(/\s+/).filter((k) => got.has(k))).toEqual([]);
       expect(await as([], PREVIEW, preview)).toBe(preview);
@@ -345,11 +346,18 @@ describe("errors", () => {
         [PREVIEW, "INVOICE_TOTAL_BELOW_PAID"],
         [PREVIEW, "INVOICE_EDIT_REFUSED"],
       ] as const) {
-        const body = { code, reason: "CREDIT", message: "$45.00 was credited.", creditedTotal: 45 };
+        const body = {
+          code,
+          reason: "CREDIT",
+          message: "$45.00 was credited.",
+          creditedTotal: 45,
+          excess: 45,
+          heldBy: "UNCONFIRMED",
+        };
         const err: any = await as([access], key, new ConflictException(body), SWITCH).catch(
           (e) => e,
         ); // eslint-disable-line no-await-in-loop
-        expect([err.getStatus(), err.getResponse()]).toEqual([409, { code, reason: "CREDIT", message: "This change can't be saved. Ask your admin." }]); // prettier-ignore
+        expect([err.getStatus(), err.getResponse()]).toEqual([409, { code, reason: "CREDIT", heldBy: "UNCONFIRMED", message: "This change can't be saved. Ask your admin." }]); // prettier-ignore
       }
       const old = new ConflictException({ code: "INVOICE_STALE", message: "Reload." });
       const err: any = await as([access], PREVIEW, old, SWITCH).catch((e) => e);
@@ -367,6 +375,13 @@ describe("errors", () => {
         editBlocked: { reason: "CREDIT" }, items: [{ id: "l1", overrideReason: "Deal" }],
       }); // prettier-ignore
       expect(await as([access], key, row)).toEqual({ id: "i1", status: "SENT", editableByMe: false, items: [{ id: "l1" }] }); // prettier-ignore
+      const save = "InvoicesController.update";
+      const saved = {
+        ...row,
+        notice: "“A” stayed on the invoice. $45.00 was credited.",
+        invoicesRestated: [{ creditCreated: 45 }],
+      };
+      expect(await as([access], save, saved, SWITCH)).toEqual({ id: "i1", status: "SENT", items: [{ id: "l1", overrideReason: "Deal" }], notice: STAYED }); // prettier-ignore
       const draft = { id: "i1", status: "DRAFT" };
       expect(await as([access], key, draft, SWITCH)).toEqual({ ...draft, editableByMe: true });
     });

@@ -450,7 +450,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     const product = await h.prisma.product.findUniqueOrThrow({ where: { id: t.product.id } });
     return {
       invoice: [inv.status, n(inv.total), n(inv.discount), inv.notes, inv.dueDate && +inv.dueDate, +inv.issueDate],
-      lines: inv.items.map((l) => [n(l.qty), n(l.unitPrice), n(l.originalPrice), n(l.subtotal)]).sort(),
+      lines: inv.items.map((l) => [n(l.qty), n(l.unitPrice), n(l.originalPrice), n(l.subtotal), l.overrideReason]).sort(),
       orders: orders.map((o) => [o.status, n(o.total)]),
       payments: payments.map((x) => [n(x.amount), x.status, x.method]),
       advances: advances.map((a) => n(a.amount)),
@@ -583,4 +583,106 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(Number((await t.stored(theirs.id)).total)).toBe(50);
     expect(Number((await t.stored(mine.id)).total)).toBe(100);
   }, 120_000);
+
+  /** Answers of a refused save beside its code. */
+  const refusedWith = (p: Promise<unknown>) => p.then(() => null, (e) => e.getResponse()); // prettier-ignore
+  const money = (t: World, invoiceId: string, method: string, amount: number, status = "PAID") =>
+    h.prisma.invoicePayment.create({
+      data: { tenantId: t.tenantId, invoiceId, method, amount, status } as never,
+    });
+
+  it.each([
+    ["100.00 cash and an earlier memo of 15.00, to 60.00", [["CASH", 100]], 15, 12, 25],
+    ["60.00 cash and 40.00 credit, to 30.00", [["CASH", 60], ["CREDIT_NOTE", 40]], 0, 6, 30],
+    ["100.00 credit alone, to 80.00", [["CREDIT_NOTE", 100]], 0, 16, 0],
+  ] as const)("R8 no order, paid by %s: refused for both, and no figure gives the memo away", async (_n, paid, memo, unitPrice, room) => {
+    const got = await asTwins(INVOICES_ONLY, async (t, who) => {
+      const own = { tenantId: t.tenantId, customerId: t.customer.id };
+      const { id } = await h.prisma.invoice.create({
+        data: {
+          ...own, invoiceNumber: `INV-${randomUUID().slice(0, 8)}`, status: "PAID", subtotal: 100, taxAmount: 0, total: 100,
+          issueDate: new Date("2026-12-01T00:00:00.000Z"), items: { create: [{ tenantId: t.tenantId, productId: t.product.id, description: "A", qty: 5, unitPrice: 20, originalPrice: 20, subtotal: 100, taxRate: 0 }] },
+        } as never,
+      });
+      for (const [method, amount] of paid) await money(t, id, method, amount); // eslint-disable-line no-await-in-loop
+      if (memo) await h.prisma.creditNote.create({ data: { ...own, invoiceId: id, creditNoteNumber: `CM-${randomUUID().slice(0, 8)}`, amount: memo } });
+      const change = { items: (await t.stored(id)).items.map((l) => line(l, { unitPrice })) };
+      const shown = await t.preview(id, change, who);
+      expect(shown).toMatchObject({ route: "credit_note", paid: 100, totalAfter: unitPrice * 5 });
+      const refused = await refusedWith(t.edit(id, change, who));
+      if (who === t.me) for (const body of [shown, refused]) for (const key of ["excess", "creditedBefore"]) expect(body).not.toHaveProperty(key);
+      else expect([shown.excess, shown.creditedBefore]).toEqual([room, memo]);
+      return { id, codes: [refused.code] };
+    });
+    expect([got.codes, got.invoice[1]]).toEqual([["INVOICE_TOTAL_BELOW_PAID"], 100]);
+  }, 180_000); // prettier-ignore
+
+  it("R9 paid by a check that hasn't cleared: the answer and the refusal say which payment holds it", async () => {
+    const got = await asTwins(INVOICES_ONLY, async (t, who) => {
+      const { id } = await t.sell(t.sale(5));
+      await money(t, id, "CHECK", 100, "PENDING");
+      const change = { items: (await t.stored(id)).items.map((l) => line(l, { unitPrice: 16 })) };
+      expect((await t.preview(id, change, who)).saleEdit.byAnswer.KEPT).toMatchObject({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "UNCONFIRMED" });
+      const refused = await refusedWith(t.edit(id, change, who));
+      expect(refused.heldBy).toBe("UNCONFIRMED");
+      return { id, codes: [refused.code] };
+    });
+    expect([got.codes, got.invoice[1]]).toEqual([["ORDER_EDIT_WOULD_OVERPAY"], 100]);
+  }, 180_000); // prettier-ignore
+
+  it("R10 two people save at the same moment: one save lands, the other is refused", async () => {
+    const t = await world(INVOICES_ONLY, true);
+    const { id } = await t.sell(t.sale(5));
+    const { items } = await t.stored(id);
+    let there = 0;
+    let go!: () => void;
+    const both = new Promise<void>((done) => (go = done));
+    const together = async () => {
+      if (++there === 2) go();
+      await both;
+    };
+    const save = (unitPrice: number, who: JwtPayload) =>
+      code(t.edit(id, { items: items.map((l) => line(l, { unitPrice })) }, who, together));
+    const codes = await Promise.all([save(10, t.me), save(12, t.admin)]);
+    expect(codes.filter((c) => c === "saved")).toHaveLength(1);
+    const now = await rows(t, id);
+    expect([now.invoice[1], now.history]).toEqual([codes[0] === "saved" ? 50 : 60, 1]);
+  }, 180_000);
+
+  it.each([
+    ["the price to 10.00: saved", { unitPrice: 10 }, ["in_place", null, "saved"], 50],
+    ["5 cut to 3: refused", { qty: 3 }, ["through_order", "LINE_ALREADY_DELIVERED", "LINE_ALREADY_DELIVERED"], 100],
+  ] as const)("R11 delivered on a route, %s, as the admin's twin", async (_n, change, codes, total) => {
+    const got = await asTwins(INVOICES_ONLY, async (t, who) => {
+      const { id } = await t.sell(t.sale(5));
+      const own = { tenantId: t.tenantId };
+      const { orderId, items: [l] } = await t.stored(id);
+      const route = await h.prisma.route.create({ data: { ...own, name: "R" } as never });
+      const stop = await h.prisma.routeStop.create({ data: { ...own, routeId: route.id, stopNumber: 1, customerId: t.customer.id } as never });
+      const run = await h.prisma.routeRun.create({ data: { ...own, routeId: route.id, status: "COMPLETED", scheduledDate: new Date() } as never });
+      const runStop = await h.prisma.routeRunStop.create({
+        data: { ...own, routeRunId: run.id, routeStopId: stop.id, customerId: t.customer.id, stopNumber: 1, status: "COMPLETED" } as never,
+      });
+      await h.prisma.order.update({ where: { id: orderId! }, data: { routeRunId: run.id, routeRunStopId: runStop.id } });
+      const body = { items: [line(l, change)], ...("qty" in change && { shippedLines: [{ orderItemId: l!.orderItemId, answer: "KEPT" }] }) };
+      const { route: way, wouldRefuse } = (await t.preview(id, { items: body.items }, who)).saleEdit.byAnswer.KEPT;
+      return { id, codes: [way, wouldRefuse, await code(t.edit(id, body, who))] };
+    });
+    expect([got.codes, got.invoice[1]]).toEqual([codes, total]);
+  }, 180_000); // prettier-ignore
+
+  it("R12 a reason typed with a new quantity comes back in the answer, and the save Undo sends takes it off", async () => {
+    const got = await asTwins(INVOICES_ONLY, async (t, who) => {
+      const { id } = await t.sell(at(t, 16));
+      const [was] = (await t.stored(id)).items;
+      const saved = await t.edit(id, { items: [line(was, { qty: 6, overrideReason: "Old stock" })] }, who);
+      expect(saved.items[0].overrideReason).toBe("Old stock");
+      const [now] = (await t.stored(id)).items;
+      expect([Number(now!.qty), now!.overrideReason]).toEqual([6, "Old stock"]);
+      // the body the page test of Undo pins (limited-pages.test.tsx)
+      const undo = { items: [line(now, { qty: 5, overrideReason: "" })], shippedLines: [{ orderItemId: now!.orderItemId, answer: "CAME_BACK" }] };
+      return { id, codes: [await code(t.edit(id, undo, who))] };
+    });
+    expect([got.codes, got.invoice[1], got.stock, got.lines[0]!.at(-1)]).toEqual([["saved"], 80, 95, null]);
+  }, 180_000); // prettier-ignore
 });

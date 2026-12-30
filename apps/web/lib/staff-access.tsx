@@ -39,6 +39,9 @@ export const STAFF_ACCESS_COPY = {
   },
   followsOrder: "This invoice follows its order. Ask your admin.",
   memoByAdmin: "Ask your admin to add a credit memo.",
+  helpByAdmin: "Ask your admin for help.",
+  belowPaid:
+    "More than the new total was already paid or credited on this invoice, so this change can't be saved. Ask your admin for help.",
   lastLine: "An invoice keeps at least one line. If everything came back, ask your admin.",
   freeLine: "This line is free.",
   noPriceYet: "No price yet, so this line is free. Ask your admin to set one.",

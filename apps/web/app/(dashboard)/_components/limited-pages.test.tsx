@@ -952,4 +952,96 @@ describe("Edit", () => {
     expect(mockAsked.filter((u) => u.startsWith("/orders/") && !OPEN.test(u))).toEqual([]);
     expect(closedReads()).toEqual([]);
   });
+
+  /** W-3599: a finished invoice, one change, "What changes" with the answer as this person is served it. */
+  const review = async (stored: object, preview: object, access = I_PRICES) => {
+    mockAnswers[`/invoices/${ID}`] = { ...invoice, status: "PAID", issuedEditOn: true, editAction: "EDIT", ...stored }; // prettier-ignore
+    switchOn();
+    mockSend.mockResolvedValue({ data: { statusBefore: "PAID", totalBefore: 100, paid: 100, stockEffect: [], ...preview } }); // prettier-ignore
+    show(<EditInvoicePage />, access);
+    fireEvent.change((await screen.findAllByLabelText("Unit price"))[0], { target: { value: "30" } }); // prettier-ignore
+    await userEvent.click(screen.getByRole("button", { name: /review|save/i }));
+    return screen.findByTestId("issued-edit-review");
+  };
+  it("below what was paid: one sentence without a figure, a way on, no Save", async () => {
+    const step = await review({}, { route: "credit_note", wouldRefuse: null, totalAfter: 60 });
+    expect(step).toHaveTextContent(STAFF_ACCESS_COPY.belowPaid);
+    expect(step).not.toHaveTextContent(/\$|less than that/);
+    expect(within(step).getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
+    expect(within(step).queryByRole("button", { name: /save/i })).toBeNull();
+  });
+  const sold = {
+    orderId: "o1",
+    order: { orderNumber: "1042", status: "DELIVERED" },
+    items: [{ ...line, orderItemId: "oi-1", taxRate: 0, discount: 0 }],
+  };
+  const held = (more: object) => {
+    const answer = {
+      route: "through_order",
+      retryable: false,
+      totalAfter: null,
+      stock: [],
+      ...more,
+    };
+    return { route: "through_order", wouldRefuse: null, saleEdit: { shippedCuts: [], byAnswer: { KEPT: answer, CAME_BACK: answer } } }; // prettier-ignore
+  };
+  const OVERPAY = "ORDER_EDIT_WOULD_OVERPAY";
+  it.each([
+    ["an uncleared check", { wouldRefuse: OVERPAY, heldBy: "UNCONFIRMED" }, {}, "Mark the check cleared, then make this change.", "helpByAdmin"],
+    ["money on a till", { wouldRefuse: OVERPAY, heldBy: "PAYMENT_ON_RUN_OR_TILL" }, {}, "This money is on a till or a driver's run", "memoByAdmin"],
+    ["a walk-in", { wouldRefuse: OVERPAY, heldBy: "WALK_IN" }, { isWalkIn: true }, "void the payment", "helpByAdmin"],
+    ["credit on the whole invoice", { wouldRefuse: "ORDER_EDIT_BELOW_CREDIT", uncited: false }, {}, "This invoice can't go below what was already credited on it.", "helpByAdmin"],
+  ] as const)("a sale held by %s: why, and who can help", async (_n, answer, who, why, copy) => {
+    const step = await review({ ...sold, customer: { ...invoice.customer, ...who } }, held(answer));
+    expect(step).toHaveTextContent(why);
+    expect(step).toHaveTextContent(STAFF_ACCESS_COPY[copy]);
+    if (copy !== "memoByAdmin") expect(step).not.toHaveTextContent(/add a credit memo/i);
+  }); // prettier-ignore
+
+  /** 2 pieces at 50.00 to 3 with a typed reason, saved. */
+  const saveWithReason = async (more: object = {}) => {
+    const stored = { ...invoice, ...sold, issuedEditOn: true, editAction: "EDIT", discount: "0", shippingFee: "0" }; // prettier-ignore
+    stored.items = [{ ...stored.items[0], priceType: "MANUAL", originalPrice: 60 }] as never;
+    mockAnswers[`/invoices/${ID}`] = stored;
+    switchOn();
+    const check = (before: number, after: number, pieces: number, cuts: object[]) => {
+      const figures = { route: "in_place", wouldRefuse: null, statusAfter: "SENT", totalAfter: after, balanceAfter: after }; // prettier-ignore
+      const answer = {
+        ...figures,
+        retryable: false,
+        stock: [{ productId: PROD, pieces }],
+        ...more,
+      };
+      return { ...figures, statusBefore: "SENT", totalBefore: before, paid: 0, stockEffect: [], saleEdit: { shippedCuts: cuts, byAnswer: { KEPT: answer, CAME_BACK: answer } } }; // prettier-ignore
+    };
+    const at = "2026-12-02T00:00:00.000Z";
+    const saved = { ...stored, updatedAt: at, items: [{ ...stored.items[0], qty: 3, overrideReason: "Old stock" }] }; // prettier-ignore
+    mockSend.mockImplementation((method: string, _url: string, body: any) => {
+      if (method === "PATCH") return Promise.resolve({ data: saved });
+      const cut = { orderItemId: "oi-1", description: "Widget", delivered: 3, qtyBefore: 3, qtyAfter: 2 }; // prettier-ignore
+      return Promise.resolve({ data: body.items[0].qty === 3 ? check(100, 150, -1, []) : check(150, 100, 1, [cut]) }); // prettier-ignore
+    });
+    show(<EditInvoicePage />, I_PRICES);
+    fireEvent.change(await screen.findByLabelText("Qty"), { target: { value: "3" } });
+    await userEvent.click(screen.getByRole("button", { name: /reason/i }));
+    await userEvent.type(screen.getByLabelText(/reason/i), "Old stock");
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save changes" }));
+  };
+  const patches = () => mockSend.mock.calls.filter(([m]) => m === "PATCH").map((c) => c[2]);
+  it("Undo after a new quantity with a reason: sends the old quantity and takes the reason off", async () => {
+    await saveWithReason();
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findAllByText("Change undone.")).not.toHaveLength(0);
+    const [first, undo] = patches();
+    expect(first.items[0]).toMatchObject({ qty: 3, overrideReason: "Old stock" });
+    expect(undo.items[0]).toMatchObject({ qty: 2, unitPrice: 50, overrideReason: "" });
+    expect(undo.shippedLines).toEqual([{ orderItemId: "oi-1", answer: "CAME_BACK" }]);
+  });
+  it("credit moved with the save: no Undo is offered", async () => {
+    await saveWithReason({ creditMoved: true });
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    await settled();
+    expect(button("Undo")).toBeNull();
+  });
 });

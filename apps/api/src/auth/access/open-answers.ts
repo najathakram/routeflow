@@ -94,6 +94,11 @@ export const customerPage = page(customer);
 const editFields = only("issuedEditOn creditedLineIds", {
   editBlocked: only("reason orderId orderNumber draft"),
 });
+const withReasons = (out: Row, row: Row): Row => {
+  const reasons = only("", { items: only("id overrideReason") })(row).items as Row[] | undefined;
+  const items = out.items as Row[] | undefined;
+  return items ? { ...out, items: items.map((line, i) => ({ ...line, ...reasons![i] })) } : out;
+};
 export const invoiceDetail: Answer = (row, who) => {
   const payment = only("id paidAt method amount status reference checkNumber");
   const payments = (p: Row) => ({ ...payment(p), mine: p.recordedById === who.sub });
@@ -102,15 +107,16 @@ export const invoiceDetail: Answer = (row, who) => {
     ...(who.access === "INVOICES_AND_PAYMENTS" ? only("", { payments })(row) : {}),
     editableByMe: who.editable || (who.mayEdit && row.status === "DRAFT"),
   };
-  if (!who.mayEdit) return out;
-  const reasons = only("", { items: only("id overrideReason") })(row).items as Row[] | undefined;
-  const items = (out as Row).items as Row[] | undefined;
-  return {
-    ...out,
-    ...editFields(row),
-    ...(items && { items: items.map((line, i) => ({ ...line, ...reasons![i] })) }),
-  };
+  return who.mayEdit ? { ...withReasons(out, row), ...editFields(row) } : out;
 };
+/** The save's `notice` names a line it couldn't take off and quotes the reason, which can hold an amount: fixed words. */
+const stayed = (row: Row) =>
+  row.notice
+    ? { notice: "A line can't be taken off here, so it stayed on the invoice. Ask your admin." }
+    : {};
+/** A save's answer. With the switch also each line's reason, which Undo puts back. */
+export const savedInvoice: Answer = (row, who) =>
+  who.mayEdit ? { ...withReasons(invoice(row), row), ...stayed(row) } : invoice(row);
 export const recordedPayment: Answer = (row, who) => ({
   ...withFigures(row, who),
   ...pick(row, ["createdPaymentId"]),
@@ -125,13 +131,24 @@ export const recordedWithCredit: Answer = (out) => ({
 
 const FIGURES = `route wouldRefuse statusAfter totalAfter subtotalAfter taxAfter taxDifference balanceAfter creditCreated
   reason`;
-const saleAnswer = only(
-  `${FIGURES} delivered billed lineId productName uncited retryable orderBackToPending`,
+/** Which rule or payment holds a refused change: words and a yes/no, never an amount. */
+const HOLD = "heldBy by uncited";
+const saleFigures = only(
+  `${FIGURES} ${HOLD} delivered billed lineId productName retryable orderBackToPending`,
   { stock: only("productId pieces") },
 );
-/** W-3599: "What changes" of this one invoice. The customer's credit, credit limit and credit memos are not in it. */
+const saleAnswer = (row: Row): Row => ({
+  ...saleFigures(row),
+  ...stayed(row),
+  // that credit moved, not how much: Undo can't give it back
+  ...((row.creditReturned || row.creditUsed || row.memoUsed) && { creditMoved: true }),
+});
+/**
+ * W-3599: "What changes" of this one invoice. The customer's credit, credit limit and credit memos are not in it, nor
+ * `excess`: beside what was paid and the new total it gives the amount of an earlier credit memo.
+ */
 export const editPreview = only(
-  `${FIGURES} orderId periodKey stockOwner statusBefore totalBefore taxBefore paid excess`,
+  `${FIGURES} orderId periodKey stockOwner statusBefore totalBefore taxBefore paid`,
   {
     refusal: only("reason"),
     resyncs: only("commission ledger"),
@@ -152,8 +169,8 @@ const refusal = only("statusCode error code message orderId invoiceId missing", 
 });
 /** Of a refused edit also its reason and this invoice's own figures, never a sentence that may hold an amount. */
 const editRefusal = only(
-  `reason draft storedTotal newTotal difference storedTax newTax cause paid excess periodKey lineId productName
-  delivered billed`,
+  `reason draft storedTotal newTotal difference storedTax newTax cause paid periodKey lineId productName
+  delivered billed ${HOLD}`,
 );
 /** Refusals of the gate itself and an old copy keep their words. */
 const KEEPS_WORDS: unknown[] = [

@@ -101,6 +101,7 @@ export function IssuedEditReview({
   onSave,
   onBack,
   creditMemo,
+  walkIn = creditMemo?.customer.isWalkIn,
   onRerunPreview,
   initialReason = "",
   onReason,
@@ -140,6 +141,8 @@ export function IssuedEditReview({
     /** What was paid by an applied credit note or advance (not cash); a memo is made only for cash paid beyond the total. */
     nonCashPaid?: number;
   };
+  /** A walk-in can't hold credit, so no memo is named; said here for a person who gets no `creditMemo`. */
+  walkIn?: boolean;
   /** W-1884: re-run the edit preview on the same body; called when the server refuses a memo as more than is left to credit. */
   onRerunPreview?: () => unknown;
   /** W-2583: the page holds the typed reason, so a second review still has it. */
@@ -223,7 +226,7 @@ export function IssuedEditReview({
   const refusedReason = serverPreview.wouldRefuse ?? null;
   const about = {
     paid: serverPreview.paid,
-    walkIn: creditMemo?.customer.isWalkIn,
+    walkIn,
     creditedBefore: serverPreview.creditedBefore,
     cuts,
   };
@@ -292,11 +295,13 @@ export function IssuedEditReview({
           </Button>
         </div>
       )}
+      {preview.route === "credit_note" && limited && (
+        // `excess` is not in this person's answer (open-answers.ts), so no figure and no cause is claimed.
+        <p className="text-sm text-navy">{STAFF_ACCESS_COPY.belowPaid}</p>
+      )}
       {preview.route === "credit_note" && preview.excess > 0 && (
         <p className="text-sm text-navy" data-testid="credit-memo-sums">
-          {limited
-            ? `Paid ${formatMoney(preview.paid)}. The new total ${formatMoney(preview.totalAfter ?? 0)} is ${formatMoney(preview.excess)} less than that. ${STAFF_ACCESS_COPY.memoByAdmin}`
-            : sumsSentence(preview, creditMemo?.nonCashPaid ?? 0)}
+          {sumsSentence(preview, creditMemo?.nonCashPaid ?? 0)}
         </p>
       )}
       {preview.route === "credit_note" && preview.excess <= 0 && (
@@ -318,7 +323,7 @@ export function IssuedEditReview({
           )}
         </>
       )}
-      {preview.route === "credit_note" && preview.excess <= 0 && (
+      {preview.route === "credit_note" && (limited || preview.excess <= 0) && (
         <Link className={DOOR_LINK} href={`/invoices/${body.id}`}>
           Open the invoice
         </Link>
