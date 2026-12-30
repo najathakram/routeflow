@@ -209,8 +209,8 @@ export function InvoiceLineAids({
 }
 
 /**
- * The live cost and margin under a line's price (the negotiation floor). `onDemand` puts the cost text behind the eye
- * (W-1870: "if they want to check"); the below-floor warning and its actions always show, the floor being a selling price.
+ * The live cost and margin under a line's price (the negotiation floor). The cost text is behind the page's
+ * eye (W-3689); the below-floor warning and its actions always show, the floor being a selling price.
  */
 export function InvoiceLineCost({
   item,
@@ -218,7 +218,6 @@ export function InvoiceLineCost({
   acked,
   onSetToFloor,
   onSellAnyway,
-  onDemand,
   costShown,
   cueSize,
 }: {
@@ -233,16 +232,11 @@ export function InvoiceLineCost({
   acked: boolean;
   onSetToFloor: (key: string, price: number) => void;
   onSellAnyway: (key: string) => void;
-  onDemand?: boolean;
-  /**
-   * W-1870 PR-9: the page's ONE "Show cost" toggle (New sale). Defined: cost follows it on every line and there is no
-   * per-line eye; undefined (the Edit page, which has no toggle yet): `onDemand` keeps the eye.
-   */
+  /** False: never show the cost here (New sale for an invoicing access). Otherwise it follows the page's one eye. */
   costShown?: boolean;
   /** Forwarded to MarginHint: "body" makes the floor cues body-size (the New sale form only). */
   cueSize?: "body";
 }) {
-  const [shown, setShown] = React.useState(false);
   const wrapRef = React.useRef<HTMLDivElement>(null);
   // W-1870 PR-10 (F12): when the red cue first appears BECAUSE the product or price changed (a pick, an edit), it scrolls
   // itself clear of the sticky bar, once. A load, a restored draft or arriving cost data (also the Edit page) never moves
@@ -282,11 +276,7 @@ export function InvoiceLineCost({
         onSetToFloor={setToFloor}
         onSellAnyway={() => onSellAnyway(item.key)}
         cueSize={cueSize}
-        {...(costShown !== undefined
-          ? { concealed: !costShown }
-          : onDemand
-            ? { concealed: !shown, onToggleConcealed: () => setShown((v) => !v) }
-            : {})}
+        concealed={costShown === false}
       />
     </div>
   );

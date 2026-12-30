@@ -4,6 +4,7 @@
  * is a 409 with no email, no PDF and no SENT write. Real gate and guard; the exposure derivation is mocked at its module
  * boundary. Bootstrap copied from invoices.service.send-failure.spec.ts (the size ratchet keeps that file closed).
  */
+jest.mock("../common/db-locks", () => require("../common/testing/pass-through-locks").locks());
 jest.mock("./credit-exposure", () => ({
   ...jest.requireActual("./credit-exposure"),
   loadCreditExposure: jest.fn().mockResolvedValue({

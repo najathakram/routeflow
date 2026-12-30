@@ -320,7 +320,13 @@ export class InvoicesController {
   sendEmail(
     @Param("id") id: string,
     @Body()
-    body: { email?: string; variant?: string; ccRemove?: string[]; expectedUpdatedAt?: string },
+    body: {
+      email?: string;
+      variant?: string;
+      ccRemove?: string[];
+      expectedUpdatedAt?: string;
+      shownLastSentAt?: string | null; // W-3664: `sendState.lastSentAt` as the page showed it
+    },
     @CurrentUser() user: JwtPayload,
   ) {
     const variant =
@@ -331,6 +337,7 @@ export class InvoicesController {
       copyActorId,
       principal: user,
       expectedUpdatedAt: body?.expectedUpdatedAt,
+      shownLastSentAt: body?.shownLastSentAt,
       // IF-8b: staff pressed Send; the send dialog may have removed CC addresses for this one send
       staffCc: {
         remove: Array.isArray(body?.ccRemove)
