@@ -16,6 +16,7 @@
 - `apps/web/app/(dashboard)/_components/nav-layout.ts`: `PINNED_GROUP_LABEL`, `applyNavLayout(nav, layout, keep?)`
 - `apps/web/app/(dashboard)/_components/nav-parent.ts`: `parentOf(pathname, leaves)`, `pageName(path, leaves)`
 - `apps/web/app/(dashboard)/_components/operator-nav-context.tsx`: `OperatorNavContextProvider({…})`, `useOperatorNavContext()`
+- `apps/web/app/(dashboard)/_components/staff-access/FreeLineNote.tsx`: `FreeLineNote({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/InvoicePayments.tsx`: `useInvoicePaymentForm(invoice)`, `InvoicePayments({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/LimitedInvoice.tsx`: `LimitedInvoice({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/LimitedRecords.tsx`: `RecordState({…})`, `Facts({…})`, `LimitedCustomer({…})`, `LimitedProduct({…})`
@@ -206,6 +207,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/KeepAsCreditPayment.tsx`: `KeepAsCreditPayment({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/MirrorDelivery.tsx`: `MirrorDelivery(props)`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/MovedPricesNote.tsx`: `MovedPricesNote(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/NoEmailModal.tsx`: `type SendBlocked`, `NoEmailModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status, saleInvoice)`, `PaymentRowActions({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
@@ -233,13 +235,14 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/StoredLineUnit.tsx`: `StoredLineUnit({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/UnitLineQty.tsx`: `UnitLineQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`, `servedOnly(input)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`, `servedOnly(input, short)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-totals-lines.ts`: `editTotalsLines(items, stored)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-changes.ts`: `type LineChange`, `lineWords(l, amount)`, `lineChangesOf(stored, typed)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts`: `mirrorLines(i)`, `savedDraftLines(i)`, `mirrorState(i)`, `headerOnlyBody(dto)`, `type MirrorStop`, `OWN_INVOICE_WORDS`, `mirrorStopOfAnswer(p)`, `mirrorStopOfError(err)`, `isBare400(err)`, `mirrorRefusalWords(err, mirror)`, `isEditStale(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/nothing-surprising.ts`: `movedCredit(a)`, `nothingSurprising(preview, shownTotal, exemptButTaxed)`, `interface SoldLine`, `interface Sold`, `soldAs(lines, match)`, `soldQty(pieces, {…})`, `stockCount(rows, lines)`, `stockWords(rows, lines)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/undo-save.ts`: `useCloseUndo()`, `undoOffer({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useMovedPrices.tsx`: `useMovedPrices(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useStartCarry.ts`: `useStartCarry(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
@@ -352,7 +355,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/invoice-out-of-step.ts`: `type OutOfStepInvoice`, `type OutOfStep`, `outOfStepOf(invoices?)`, `OUT_OF_STEP_BADGE_COPY`, `OUT_OF_STEP_NOTICE_COPY`, `LANDED_ON_INVOICE_COPY`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-far-from-list.ts`: `lineFarFromListReference(it)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-status.ts`: `displayLineStatus(li, orderStatus, fulfillPath?)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/order-edit-rebase.ts`: `interface RebaseDeps`, `rebaseEditItems(items, base, fresh, deps)`, `rebasePendingDeletes(ids, fresh)`, `interface ReloadSnapshot`, `rebaseOnReload(s, fresh, base)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/order-edit-rebase.ts`: `interface RebaseDeps`, `rebaseEditItems(items, base, fresh, deps)`, `rebasePendingDeletes(ids, fresh, base)`, `interface ReloadSnapshot`, `rebaseOnReload(s, fresh, base)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original, priceEditAllowed)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/own-replay.ts`: `type SentLine`, `interface ServerOrder`, `interface Baseline`, `serverHoldsWhatWasSent(sentLines, server, base, opts)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/phone-action-items.ts`: `interface PhoneActionContext`, `phoneActionItems(c)`
@@ -458,6 +461,7 @@
 - `apps/web/app/(dashboard)/orders/_components/use-create-order-submit-key.ts`: `{SubmitOutcome}`, `mintSubmitKey()`, `isUnknownOutcome(err)`, `useCreateOrderSubmitKey(isOpen, onChange?)`, `idempotencyConflictOrderId(err)`, `{CREDITS_PENDING_COPY} from @routeflow/types`, `creditsPendingOrderId(err)`
 - `apps/web/app/(dashboard)/orders/_components/use-customer-change-undo.ts`: `interface CustomerSnapshot`, `useCustomerChangeUndo({…})`
 - `apps/web/app/(dashboard)/orders/_components/use-merge-return-change.ts`: `useMergeReturnChange(targetId, returnsRef, customerId)`
+- `apps/web/app/(dashboard)/orders/_components/use-new-order-family-price.tsx`: `useNewOrderFamilyPrice({…})`
 - `apps/web/app/(dashboard)/orders/_components/use-order-draft-autosave.ts`: `interface OrderDraftIdentity`, `interface UseOrderDraftAutosaveArgs`, `SUBMIT_FLUSH_BUDGET_MS`, `parseDraftChanged(err)`, `draftMetaOf(payload)`, `useOrderDraftAutosave(args)`
 - `apps/web/app/(dashboard)/orders/_components/use-order-inline-return-save.ts`: `isGuardHandledRefusal(err)`, `interface OrderInlineReturnSave`, `RETURN_SAVE_BLOCKED`, `useOrderInlineReturnSave(returnsRef, onBlocked?)`
 - `apps/web/app/(dashboard)/orders/_components/use-order-suggestion-actions.ts`: `type SuggestionAddLine`, `suggestionLadderProduct(p)`, `orderedUnitOption(options, label)`, `useOrderSuggestionActions({…})`
@@ -661,7 +665,3 @@
 - `apps/web/app/(dashboard)/settings/_components/SendingDomainCard.tsx`: `SendingDomainCard()`
 - `apps/web/app/(dashboard)/settings/_components/SettingsCardLoadState.tsx`: `SettingsCardLoadState({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsFinder.tsx`: `SettingsFinder({…})`
-- `apps/web/app/(dashboard)/settings/_components/SettingsHub.tsx`: `type LooseCard`, `SettingsHub({…})`
-- `apps/web/app/(dashboard)/settings/_components/SettingsRail.tsx`: `SettingsRail({…})`
-- `apps/web/app/(dashboard)/settings/_components/SettingsShell.tsx`: `SettingsShell({…})`
-- `apps/web/app/(dashboard)/settings/_components/SidebarEditor.tsx`: `SidebarEditor()`

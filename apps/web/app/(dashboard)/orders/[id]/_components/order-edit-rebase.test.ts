@@ -250,6 +250,36 @@ describe("order edit rebase (row 372 MF3)", () => {
     expect(rebasePendingDeletes(["a", "b"], fresh)).toEqual(["b"]);
     expect(rebasePendingDeletes(["z"], fresh)).toEqual([]);
   });
+
+  describe("W-3175: a line delivered since the editor opened", () => {
+    const delivered = [
+      line("a", 5, { deliveredQty: 5, lineEditMode: "CORRECT" }),
+      line("b", 3, { deliveredQty: 3, lineEditMode: "CORRECT" }),
+    ];
+
+    it("a removal queued before is dropped, the line is back in the editor and counted", () => {
+      const r = rebaseEditItems(seedAll([base[1]]), base, delivered, deps);
+      expect(rebasePendingDeletes(["a"], delivered, base)).toEqual([]);
+      expect(r.items.map((i) => i.id).sort()).toEqual(["a", "b"]);
+      expect(r.conflicts).toBe(1);
+      expect(buildItemUpdates(r.items, delivered)).toEqual([]);
+    });
+
+    it("a 'Not available' typed before is asked again too", () => {
+      const edits = seedAll(base);
+      edits[0] = { ...edits[0], cancelled: true };
+      const r = rebaseEditItems(edits, base, delivered, deps);
+      expect(r.conflicts).toBe(1);
+      expect(buildItemUpdates(r.items, delivered)).toEqual([]);
+    });
+
+    it("a removal queued on a line that was delivered already stands", () => {
+      const r = rebaseEditItems(seedAll([delivered[1]]), delivered, delivered, deps);
+      expect(rebasePendingDeletes(["a"], delivered, delivered)).toEqual(["a"]);
+      expect(r.items.map((i) => i.id)).toEqual(["b"]);
+      expect(r.conflicts).toBe(0);
+    });
+  });
 });
 
 describe("rebaseOnReload: fee and credits follow the same rule as a line field (row 372)", () => {

@@ -112,6 +112,8 @@ describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
     invoice: { findFirst: jest.fn(async () => null) },
     invoiceItem: { findMany: jest.fn(async () => []) },
     order: { findUnique: jest.fn(async () => ({ routeRunId: null, routeRunStopId: null })) },
+    stockMovement: { findMany: jest.fn(async () => []) }, // W-3175: the box-size check of a DELIVERED order
+    product: { findMany: jest.fn(async () => []) },
   };
   const load = (
     mode: string,

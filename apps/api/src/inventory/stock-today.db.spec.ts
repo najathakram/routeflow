@@ -1785,12 +1785,12 @@ const WORKS: Story[] = [
     out: 20,
   },
   {
-    name: "a delivered line lowered by the order page, switch off: refused, nothing moves",
+    name: "a delivered line lowered by the order page, switch off: the 3 come back (W-3175)",
     run: async (s) => {
       await s.newInvoice(10);
-      await refused(s.orderTo(7), 409);
+      await s.orderTo(7);
     },
-    out: 10,
+    out: 7,
   },
   {
     name: "reopened, then corrected to 7 by an admin",

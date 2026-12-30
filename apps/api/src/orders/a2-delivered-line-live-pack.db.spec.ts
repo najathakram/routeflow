@@ -462,13 +462,25 @@ describeDb(
       };
     }
 
-    it("A2-0: a payload with ONLY unitPrice never reaches the line rewrite (nothing changes): the web client always echoes qty", async () => {
+    it("A2-0: a payload with ONLY unitPrice (10.00 -> 12.00) re-prices the delivered line at 120.00 and keeps its 10 boxes, never the live 24-pack (W-3175)", async () => {
       const s = await seed("onlyprice", null, 24);
       const before = await state(s);
       await edit(s, { unitPrice: 12 });
       const after = await state(s);
       measure("A2-0 only-unitPrice payload: line", after.line);
-      expect(after.line).toEqual(before.line);
+      expect(after.line).toEqual({
+        qty: 10,
+        boxes: 10,
+        pieces: 0,
+        unitsPerBox: null, // the live 24-pack is not adopted
+        unitPrice: 12,
+        subtotal: 120,
+        overrideReason: null,
+      });
+      expect(after.order.total).toBe(120);
+      expect(after.invoices[0]!.total).toBe(120);
+      expect(after.stock).toBe(before.stock);
+      expect(after.ledger).toEqual(before.ledger);
     }, 120_000);
 
     it("A2-1: a PRICE-ONLY edit (10.00 -> 12.00, qty echoed unchanged) re-prices the delivered line at 120.00 (10 boxes), not on the live pack", async () => {

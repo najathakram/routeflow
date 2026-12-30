@@ -537,6 +537,8 @@ export function useFamilyPriceOffer<T>({
 
   return {
     under,
+    /** This line has its own "Was" and Undo here. */
+    was: (key: string) => back.has(key),
     typed,
     /** The page read its lines again: the old prices are no longer the ones to go back to. */
     reset: () => {
