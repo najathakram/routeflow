@@ -136,6 +136,30 @@ describe("bills list: the supplier's invoice number", () => {
   });
 });
 
+it("W-3323, sorted by Status: a bill that credit paid stands with the Paid ones", async () => {
+  const user = userEvent.setup();
+  const [a, b] = BILLS;
+  BILLS[1] = { ...b, totalPaid: 200 };
+  try {
+    renderWithProviders(<ExpensesPage />);
+    await ready();
+    const order = () =>
+      within(table())
+        .getAllByText(/^BILL-[AB]$/)
+        .map((el) => el.textContent);
+    const status = within(table()).getByRole("columnheader", { name: /^Status/ });
+    await user.click(status);
+    const first = order();
+    await user.click(status);
+    expect([first, order()].sort()).toEqual([
+      ["BILL-A", "BILL-B"],
+      ["BILL-B", "BILL-A"],
+    ]);
+  } finally {
+    [BILLS[0], BILLS[1]] = [a, b];
+  }
+});
+
 describe("bills list: the business's columns", () => {
   it("hides the stored columns from the table and the cards, and keeps Bill # and Supplier", async () => {
     stored = ["billNumber", "supplier", "supplierInvoiceNumber", "balance", "status", "nope"];

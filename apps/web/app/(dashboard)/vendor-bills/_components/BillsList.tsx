@@ -8,7 +8,7 @@ import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import type { ListKitColumn } from "@/components/list-kit/useListKit";
 import type { VendorBill } from "@/lib/api/vendor-bills";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { billBalance, isOverdue } from "../bill-due";
+import { billBalance, isOverdue, shownBillStatus } from "../bill-due";
 import { SupplierNameLink } from "./SupplierBillsFilter";
 import { TakenOutOfStockMark } from "./TakenOutOfStock";
 
@@ -103,7 +103,7 @@ export function BillsList({
                   subtitle={bill.supplier?.name ?? "—"}
                   badges={
                     <>
-                      {show("status") && <Badge status={bill.status} />}
+                      {show("status") && <Badge status={shownBillStatus(bill)} />}
                       {bill.takenOutOfStock && <TakenOutOfStockMark />}
                       {bill.status === "DRAFT" &&
                         ((bill.items ?? []).length === 0 ||
@@ -378,7 +378,7 @@ export function BillsList({
                       )}
                       {show("status") && (
                         <td className="px-4 py-3">
-                          <Badge status={bill.status} />
+                          <Badge status={shownBillStatus(bill)} />
                         </td>
                       )}
                       <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>

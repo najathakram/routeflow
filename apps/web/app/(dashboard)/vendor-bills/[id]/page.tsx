@@ -21,7 +21,6 @@ import {
 import { Button, Card, Modal, cn, TAP_TARGET, useToast, Badge } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useTenantToday } from "@/lib/tenant-timezone";
-import { calendarDateFromIso } from "@/lib/calendar-date";
 import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { editItemsField } from "@/lib/vendor-bill-edit-items";
 import {
@@ -53,6 +52,7 @@ import {
 } from "@/lib/api/vendor-bills";
 import { BillScanBox } from "../_components/BillScanBox";
 import { withScanned } from "../_components/bill-scan";
+import { isOverdue, shownBillStatus } from "../bill-due";
 import { useBillScans } from "../_components/use-bill-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
@@ -1024,12 +1024,8 @@ export default function VendorBillDetailPage() {
   const payments: VendorBillPayment[] = bill.payments ?? [];
   const status = bill.status;
 
-  const isOverdue =
-    !!bill.dueDate &&
-    status !== "PAID" &&
-    status !== "VOID" &&
-    !!tenantToday &&
-    calendarDateFromIso(bill.dueDate) < tenantToday; // SA-964 §4: the tenant's day; unknown zone claims nothing
+  const overdue = isOverdue(bill, tenantToday);
+  const shown = shownBillStatus(bill);
 
   // Lines not linked to a product don't update stock or average costs when received.
   const billItems = bill.items ?? [];
@@ -1370,8 +1366,8 @@ export default function VendorBillDetailPage() {
                 {unlinkedCount} unlinked {unlinkedCount === 1 ? "item" : "items"}
               </span>
             )}
-            <Badge status={status} />
-            {isOverdue && (
+            <Badge status={shown} />
+            {overdue && (
               <span className="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-red-700">
                 Overdue
               </span>
@@ -1457,13 +1453,15 @@ export default function VendorBillDetailPage() {
               >
                 Revert to draft
               </Button>
-              <WriteButton
-                size="sm"
-                leftIcon={<CreditCard className="h-4 w-4" />}
-                onClick={() => setIsPaymentOpen(true)}
-              >
-                Record payment
-              </WriteButton>
+              {shown !== "PAID" && (
+                <WriteButton
+                  size="sm"
+                  leftIcon={<CreditCard className="h-4 w-4" />}
+                  onClick={() => setIsPaymentOpen(true)}
+                >
+                  Record payment
+                </WriteButton>
+              )}
               <WriteButton
                 size="sm"
                 variant="danger"
@@ -1707,12 +1705,12 @@ export default function VendorBillDetailPage() {
                   <p
                     className={cn(
                       "text-sm",
-                      isOverdue ? "text-red-600 font-semibold" : "text-navy/70",
+                      overdue ? "text-red-600 font-semibold" : "text-navy/70",
                     )}
                   >
                     <span className="font-medium text-navy">Due date:</span>{" "}
                     {fmtCalendarDate(bill.dueDate)}
-                    {isOverdue && " (Overdue)"}
+                    {overdue && " (Overdue)"}
                   </p>
                 </div>
               </div>
@@ -1959,7 +1957,7 @@ export default function VendorBillDetailPage() {
                 ))}
               </ul>
             )}
-            {(status === "RECEIVED" || status === "PARTIAL") && !isEditing && (
+            {(shown === "RECEIVED" || shown === "PARTIAL") && !isEditing && (
               <div className="mt-4">
                 <WriteButton
                   variant="secondary"
@@ -1989,9 +1987,7 @@ export default function VendorBillDetailPage() {
               </div>
               <div className="flex justify-between gap-3 border-b border-surface-border py-2">
                 <dt className="text-navy/70">Due date</dt>
-                <dd
-                  className={cn("text-right font-medium", isOverdue ? "text-danger" : "text-navy")}
-                >
+                <dd className={cn("text-right font-medium", overdue ? "text-danger" : "text-navy")}>
                   {fmtCalendarDate(bill.dueDate)}
                 </dd>
               </div>

@@ -2828,7 +2828,15 @@ export class VendorBillsService {
     const needsMappingOr = [{ items: { none: {} } }, { items: { some: { productId: null } } }];
     const where: any = {};
     if (supplierId) where.supplierId = supplierId;
-    if (status) where.status = status;
+    if (status && !needsMapping) {
+      // W-3323: supplier credit pays a bill without moving its stored status, so Paid is judged by the amounts.
+      const { totalOwed } = this.prisma.vendorBill.fields;
+      const settled = {
+        status: { in: ["RECEIVED", "PARTIAL"] },
+        totalPaid: { gt: 0, gte: totalOwed },
+      };
+      where.AND = [status === "PAID" ? { OR: [{ status }, settled] } : { status, NOT: settled }];
+    }
     if (dateFrom || dateTo) {
       where.billDate = {};
       if (dateFrom) where.billDate.gte = new Date(dateFrom);
