@@ -147,6 +147,7 @@ describeDb("W-3576: waiting orders are joined by delivery day, real Postgres", (
     await raw.stockMovement.deleteMany({ where: { productId: { in: [productId, otherId] } } });
     await raw.orderItem.deleteMany(where);
     await raw.order.deleteMany(where);
+    await raw.idempotencyKey.deleteMany({ where: { response: { contains: tenantId } } }); // the run's own keys
     await raw.routeRun.deleteMany(where);
     await raw.route.deleteMany(where);
     await raw.authorizationOverride.deleteMany(where);

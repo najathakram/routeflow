@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface"; // discount-source: exempt (creates a NEW document (own createdAt via stampDiscountMode))
 import { OrderStatus, UserRole } from "@prisma/client";
+import * as Sentry from "@sentry/node";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 import { LeaderCron } from "../common/cron-lock";
@@ -63,7 +64,9 @@ import { authorMarkerOf, orderSourceForChannel, withAuthor } from "../orders/lin
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { isoWeekdayUtc, startOfUtcDay } from "../common/utc-day";
 import { startOfCalendarDay } from "../common/calendar-date";
-import { tenantTimeZone } from "../common/tenant-time-zone";
+import { IdempotencyService } from "../common/idempotency.service";
+import { countSuppressedByRemoval } from "../common/suppressed-by-removal";
+import { TENANT_ZONE_SELECT, tenantTimeZone, zoneFromConfig } from "../common/tenant-time-zone";
 import { retryStockTx } from "../common/tx-retry";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
 import {
@@ -74,6 +77,20 @@ import {
 } from "./generate-replay";
 import { runHourFor } from "./standing-run";
 import { NOT_LIMITED_STAFF } from "../auth/access/invoices-only";
+
+const runKeys = new IdempotencyService();
+const RUN_SCOPE = "standing-order-run";
+
+/** What one template's run knows and already did; the second try gets the first one's. */
+interface CronRun {
+  ban: { count: number; names: string } | null;
+  placed?: boolean;
+  replayed?: boolean;
+  /** The first try already suspended + audited the banned lines / told both sides about regulated skips. */
+  suspended?: boolean;
+  licenceTold?: boolean;
+  nothingLeft?: boolean;
+}
 
 /** A due template as the 06:00 cron loads it (its items and the customer's name for operator notices). */
 interface DueTemplate {
@@ -716,10 +733,17 @@ export class OrderTemplatesService {
 
     // RF-008: cron has no HTTP request context so ALS is empty. Fetch all
     // active tenants and run each in its own ALS scope so forTenant() works.
-    const activeTenants = await this.prisma.tenant.findMany({
+    // The zones come with the list, so whose run this is never hangs on a read of one business.
+    const businesses = await this.prisma.tenant.findMany({
       where: { status: "ACTIVE" },
-      select: { id: true },
+      select: { id: true, config: { select: TENANT_ZONE_SELECT } },
     });
+    const activeTenants = businesses.filter(
+      (t) =>
+        !tick ||
+        runHourFor(startOfUtcDay(tick), zoneFromConfig(t.config, { tenantId: t.id }).zone) ===
+          tick.getUTCHours(),
+    );
 
     let totalCreated = 0;
     let totalSkipped = 0;
@@ -727,31 +751,15 @@ export class OrderTemplatesService {
     let totalFailed = 0;
 
     const heldForCredit = new Map<string, number>(); // W-1963 C4: tenant -> orders saved as held drafts this run
-    const heldForPrices: Array<{
-      tenantId: string;
-      template: DueTemplate;
-      ban: { count: number; names: string } | null;
-    }> = [];
-    // One unattended attempt for one template. "held" = the coded customer-prices 503 or a busy credit lock (`busy`), which the caller re-attempts once;
-    // any other failure is logged, counted as failed and announced to the tenant's operators (B340). `retry` (the second attempt) carries the first
-    // attempt's ban note and tells createOrderFromTemplate its pre-pricing side effects already ran.
+    const toRetry: Array<{ tenantId: string; template: DueTemplate; ctx: CronRun }> = [];
+    // One unattended attempt for one template. The caller tries everything but "created" and "skipped" once more, with the same `ctx`
+    // (what the first try already did); only the `last` try tells anyone. "held" = the coded customer-prices 503, "busy" = a busy credit lock.
     const attemptOne = async (
       tenantId: string,
       template: DueTemplate,
-      retry: { ban: { count: number; names: string } | null } | null,
-    ): Promise<{
-      outcome: "created" | "skipped" | "held" | "failed";
-      ban: { count: number; names: string } | null;
-      busy?: true;
-    }> => {
-      // F-05: the ban notice is sent AFTER the attempt, whatever its outcome (the suspension already
-      // committed, so a throw past it must not lose the one notice for good).
-      const ctx: {
-        ban: { count: number; names: string } | null;
-        placed?: boolean;
-        replayed?: boolean;
-        retry?: boolean;
-      } = { ban: retry?.ban ?? null, retry: retry != null };
+      ctx: CronRun,
+      last: boolean,
+    ): Promise<"created" | "skipped" | "held" | "busy" | "failed"> => {
       let held = false;
       try {
         // Unattended cron run — same warn-and-oversell posture as an operator.
@@ -768,32 +776,30 @@ export class OrderTemplatesService {
           undefined,
           startOfUtcDay(today),
         );
-        if (order?.status === OrderStatus.DRAFT && !ctx.replayed)
+        // On the last try a replayed draft is the first try's own: saved, but its answer was lost.
+        if (order?.status === OrderStatus.DRAFT && (!ctx.replayed || last))
           heldForCredit.set(tenantId, (heldForCredit.get(tenantId) ?? 0) + 1); // C4: held for credit
         // null = all lines were license-gated + skipped → nothing created.
         // ctx.replayed = a concurrent manual run placed today's order first → nothing created here.
-        return { outcome: order && !ctx.replayed ? "created" : "skipped", ban: null };
+        return order && !ctx.replayed ? "created" : "skipped";
       } catch (err) {
         const busy = isCreditLockBusy(err);
-        const pricesDown = isCustomerPricesUnavailable(err) || busy;
-        // Only the FIRST attempt hands a held template to the retry; the second one gives up.
-        held = pricesDown && retry == null;
+        const pricesDown = isCustomerPricesUnavailable(err);
+        // An order that exists (see B340 below) is never tried again.
+        held = !last && !ctx.placed && !ctx.replayed;
         this.logger.error(
           `[tenant:${tenantId}] Failed to generate order for template ${template.id} (${template.name})` +
             (held
-              ? ` (${busy ? "credit lock busy" : "customer prices unavailable"}; will retry once)`
+              ? ` (${busy ? "credit lock busy; " : pricesDown ? "customer prices unavailable; " : ""}will retry once)`
               : ""),
           err instanceof Error ? err.stack : String(err),
         );
         // B340: the order tx committed (placed) or a concurrent run placed it (replayed) before this threw, so
         // the order EXISTS: it is not "failed" and gets no "not placed" notice (same test as the ban notice below).
-        if (ctx.placed || ctx.replayed)
-          return { outcome: ctx.placed ? "created" : "skipped", ban: ctx.ban };
-        return {
-          outcome: pricesDown ? "held" : "failed",
-          ban: ctx.ban,
-          ...(busy && { busy: true as const }),
-        };
+        if (ctx.placed || ctx.replayed) return ctx.placed ? "created" : "skipped";
+        if (busy || pricesDown) return busy ? "busy" : "held";
+        if (last) Sentry.captureException(err);
+        return "failed";
       } finally {
         // A replay means today's order exists (a manual run placed it; that path sends no ban
         // notice), so the customer is told it went ahead, not that it was held. A first attempt
@@ -808,12 +814,9 @@ export class OrderTemplatesService {
       }
     };
 
-    for (const tenant of activeTenants) {
-      await this.tenantCtx.run(tenant.id, async () => {
-        if (tick) {
-          const zone = await tenantTimeZone(this.prisma, { tenantId: tenant.id });
-          if (runHourFor(startOfUtcDay(tick), zone) !== tick.getUTCHours()) return;
-        }
+    const attempted = new Set<string>(); // templates this run already dealt with: a business's second try passes them by
+    const runBusiness = (tenant: { id: string }) =>
+      this.tenantCtx.run(tenant.id, async () => {
         const templates = await this.prisma.forTenant().orderTemplate.findMany({
           // REG-B131: a removed (soft-deleted) customer's standing orders stop firing. Stateless on
           // purpose: restoreCustomer() clears deletedAt and the template resumes with no other write.
@@ -821,25 +824,16 @@ export class OrderTemplatesService {
           include: { items: true, customer: { select: { businessName: true } } },
         });
 
-        // REG-B131: a template the filter above dropped enters neither counter, so a tenant whose only
-        // due template belongs to a removed customer would log "0 created, 0 skipped" — identical to a
-        // day with no templates at all. Count the suppressed set once per tenant per tick (cron path).
-        const suppressed =
-          (await this.prisma.forTenant().orderTemplate.count({
-            where: {
-              isActive: true,
-              daysOfWeek: { has: dayOfWeek },
-              customer: { deletedAt: { not: null } },
-            },
-          })) ?? 0;
-        if (suppressed > 0) {
-          totalSuppressed += suppressed;
-          this.logger.warn(
-            `[tenant:${tenant.id}] REG-B131: ${suppressed} standing-order template(s) suppressed — customer removed`,
-          );
-        }
+        const suppressed = await countSuppressedByRemoval(
+          this.prisma.forTenant().orderTemplate,
+          { isActive: true, daysOfWeek: { has: dayOfWeek } },
+          this.logger,
+          tenant.id,
+          "standing-order template(s)",
+        );
 
         for (const template of templates) {
+          if (attempted.has(template.id)) continue;
           // Idempotency: skip if ANY order (even a since-CANCELLED one) was already generated today for
           // this template. Cron-only rule: an order the operator cancelled is not placed again at 06:00.
           // Manual "Generate now" is different on purpose (findReplayOrder ignores cancelled orders).
@@ -851,48 +845,66 @@ export class OrderTemplatesService {
               requestedDeliveryDate: startOfUtcDay(today),
             },
           });
+          attempted.add(template.id);
           if (existing) {
             totalSkipped++;
             continue;
           }
 
-          const r = await attemptOne(tenant.id, template, null);
-          if (r.outcome === "created") totalCreated++;
-          else if (r.outcome === "skipped") totalSkipped++;
-          else if (r.outcome === "held")
-            heldForPrices.push({ tenantId: tenant.id, template, ban: r.ban });
-          else {
-            totalFailed++;
-            await this.notifyStandingOrderFailed(template);
-          }
+          const ctx: CronRun = { ban: null };
+          const outcome = await attemptOne(tenant.id, template, ctx, false);
+          if (outcome === "created") totalCreated++;
+          else if (outcome === "skipped") totalSkipped++;
+          else toRetry.push({ tenantId: tenant.id, template, ctx });
         }
+        totalSuppressed += suppressed;
+      });
+
+    // W-3672: one business's error never ends the run for the others; it gets one more try after the pause below.
+    const failedBusinesses: typeof activeTenants = [];
+    for (const tenant of activeTenants) {
+      await runBusiness(tenant).catch((err) => {
+        failedBusinesses.push(tenant);
+        this.logger.error(`[tenant:${tenant.id}] Run stopped, one more try: ${err?.stack ?? err}`);
       });
     }
 
-    // SA-812a G-1: a template whose customer prices could not be loaded was NOT priced at the tier and nothing was
-    // written. After EVERY tenant has run, wait ONCE (a wide outage costs one backoff, not one per tenant) and re-attempt
-    // each held template once, in its own tenant scope. One still failing is announced to that tenant's operators so the
-    // day's order is not lost silently. The retry must not repeat the side effects the first attempt already had
-    // (see `retry` on the ctx and the carried ban note), so the buyer gets exactly one notice.
-    if (heldForPrices.length > 0) {
+    // SA-812a G-1, W-3672: an order that failed for any reason was not placed, or was saved and its answer lost. After EVERY
+    // tenant has run, wait ONCE (a wide outage costs one backoff, not one per tenant) and try each once more, in order, in its own
+    // tenant scope; the run's key, saved with the order, finds a saved one. What still fails is announced to that tenant's
+    // operators, once. `ctx` keeps the second try from repeating what the first already did, so the buyer gets one notice.
+    if (toRetry.length > 0 || failedBusinesses.length > 0) {
       await this.pause(CUSTOMER_PRICES_RETRY_BACKOFF_MS);
-      for (const held of heldForPrices) {
-        await this.tenantCtx.run(held.tenantId, async () => {
-          const r = await attemptOne(held.tenantId, held.template, { ban: held.ban });
-          if (r.outcome === "created") totalCreated++;
-          else if (r.outcome === "skipped") totalSkipped++;
-          else if (r.outcome === "held") {
+      // Before the failed templates, so one that fails here is tried again with them.
+      for (const tenant of failedBusinesses) {
+        await runBusiness(tenant).catch(async (err) => {
+          this.logger.error(`[tenant:${tenant.id}] Run stopped again: ${err?.stack ?? err}`);
+          Sentry.captureException(err);
+          await this.tenantCtx.run(tenant.id, () =>
+            this.notifyOperators(
+              "Some of today's standing orders may not have been placed. " +
+                "Check today's orders first, then use \"Generate order now\" on the customer's page for any that are missing.",
+            ).catch(() => {}),
+          );
+        });
+      }
+      for (const { tenantId, template, ctx } of toRetry) {
+        await this.tenantCtx.run(tenantId, async () => {
+          const outcome = await attemptOne(tenantId, template, ctx, true);
+          if (outcome === "created") totalCreated++;
+          else if (outcome === "skipped") totalSkipped++;
+          else if (outcome === "held" || outcome === "busy") {
             totalSkipped++; // never counted failed: the day is placed by "Generate now"
             await this.notifyStandingOrderHeld(
-              held.template,
-              r.busy
+              template,
+              outcome === "busy"
                 ? "the customer's credit was being updated"
                 : "the customer's prices could not be loaded",
             );
           } else {
-            // The retry failed for another reason: one failed notice (the first attempt said nothing).
+            // One failed notice (the first attempt said nothing).
             totalFailed++;
-            await this.notifyStandingOrderFailed(held.template);
+            await this.notifyStandingOrderFailed(template);
           }
         });
       }
@@ -932,15 +944,7 @@ export class OrderTemplatesService {
     isStaffRole: boolean,
     unattended = false,
     /** Unattended runs: filled with the ban note, so the CALLER can notify after the attempt (finally). */
-    ctx?: {
-      ban: { count: number; names: string } | null;
-      placed?: boolean;
-      replayed?: boolean;
-      /**
-       * The cron's ONE re-attempt after a customer-prices 503: the first attempt already suspended + audited the banned
-       * lines and told the buyer about regulated skips, so none of that is repeated (`ctx.ban` is carried in).
-       */
-      retry?: boolean;
+    ctx?: CronRun & {
       /** A buyer's manual run: the lines left out because a selling restriction hides them from this buyer. */
       restricted?: BuyerReorderSkippedLine[];
     },
@@ -1044,8 +1048,9 @@ export class OrderTemplatesService {
           : [],
       );
       if (banned.size > 0) {
-        // the retry only re-derives WHICH lines are banned: they are already suspended and audited
-        if (!ctx?.retry) await this.suspendBannedLines(template, banned, verdict.reasons);
+        // the retry only re-derives WHICH lines are banned when they are already suspended and audited
+        if (!ctx?.suspended) await this.suspendBannedLines(template, banned, verdict.reasons);
+        if (ctx) ctx.suspended = true;
         banNote = {
           count: banned.size,
           names: [...new Set(verdict.reasons.map((r) => r.productName).filter(Boolean))].join(", "),
@@ -1099,8 +1104,11 @@ export class OrderTemplatesService {
         // unattended and nothing left to order: no order will follow, so suspend, deactivate the
         // template once (the cron no longer selects it) and tell both sides ONCE, now, in one notice
         // that says it was deactivated and covers any banned line suspended earlier in this same run.
+        // The cron's second try finishes what the first began: the lines may be suspended, the rest not done.
+        const begun = ctx?.nothingLeft;
+        if (ctx) ctx.nothingLeft = true;
         const suspended = await this.suspendInactiveLines(template, inactiveIds);
-        if (suspended > 0) {
+        if (suspended > 0 || begun) {
           await this.deactivateForRestriction(template, "NO_ACTIVE_PRODUCTS");
           await this.notifyDeactivatedNoOrderableLines(template, banNote, inactiveCount, names);
         }
@@ -1147,8 +1155,11 @@ export class OrderTemplatesService {
     const unavailableNote =
       inactiveCount > 0 ? ` (${inactiveCount} item(s) skipped — no longer available)` : "";
 
-    if (skippedCount > 0 && !ctx?.retry) {
-      await this.notifySkippedRegulatedLines(template, blocked, skippedCount).catch(() => {});
+    if (skippedCount > 0 && !ctx?.licenceTold) {
+      await this.notifySkippedRegulatedLines(template, blocked, skippedCount).then(
+        () => ctx && (ctx.licenceTold = true),
+        () => {},
+      );
     }
     // Every line was a license-gated category the customer isn't verified for —
     // there is nothing to order. Callers treat null as "skipped".
@@ -1348,6 +1359,17 @@ export class OrderTemplatesService {
             return prior;
           }
         }
+        // The scheduled run makes one order per template and day. Its key commits with the order and outlives it, whether that
+        // order is merged, cancelled or deleted since. An unreadable key fails this try. A person's own press never reads it.
+        const runKey = `${template.id}:${targetDay.toISOString().slice(0, 10)}`;
+        if (
+          unattended &&
+          (await runKeys.checkOrThrow(runKey, restrictionTenantId, RUN_SCOPE, tx))
+        ) {
+          replayed = true;
+          if (ctx) ctx.replayed = true;
+          return null;
+        }
         const authorChannel = authorMarkerOf(channel); // SA ruling (#3418): the run's judged channel
         await credit.inTx(tx); // C4: customer-credit lock (Block + a limit), judged after the replay check
         const order = await tx.order.create({
@@ -1375,6 +1397,14 @@ export class OrderTemplatesService {
           },
           include: GENERATED_ORDER_INCLUDE,
         });
+        if (unattended)
+          await runKeys.saveOrThrow(
+            runKey,
+            restrictionTenantId,
+            RUN_SCOPE,
+            { tenantId: restrictionTenantId, orderId: order.id },
+            tx,
+          );
         await tGate.stampOrder(tx, restrictionDecision, order.id); // row 510: the clicker's override, same tx
         await syncOrderLineCompositions(
           tx,
@@ -1669,14 +1699,6 @@ export class OrderTemplatesService {
     skippedCount: number,
   ): Promise<void> {
     const categories = [...new Set(blocked.map((b) => b.categoryName))].join(", ");
-    await this.notifications
-      .sendToCustomer(
-        template.customerId,
-        "Regulated items skipped from your standing order",
-        `${skippedCount} line(s) were skipped from "${template.name}" because a verified license is required (${categories}). Submit or renew your license to include them.`,
-      )
-      .catch(() => {});
-
     const tenantId = this.prisma.getTenantId();
     const operators = await this.prisma.user.findMany({
       where: {
@@ -1687,6 +1709,13 @@ export class OrderTemplatesService {
       },
       select: { id: true },
     });
+    await this.notifications
+      .sendToCustomer(
+        template.customerId,
+        "Regulated items skipped from your standing order",
+        `${skippedCount} line(s) were skipped from "${template.name}" because a verified license is required (${categories}). Submit or renew your license to include them.`,
+      )
+      .catch(() => {});
     const opBody = `Standing order "${template.name}" skipped ${skippedCount} unlicensed regulated line(s): ${categories}.`;
     for (const op of operators) {
       await this.notifications

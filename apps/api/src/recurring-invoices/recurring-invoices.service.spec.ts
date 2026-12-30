@@ -595,6 +595,17 @@ describe("RecurringInvoicesService (cron continues past a failing template, pin)
     await service.generateDueRecurringInvoices();
     expect(invoices.create).toHaveBeenCalledTimes(2);
   });
+
+  it("invoices the second business after the first one's read throws (W-3672)", async () => {
+    invoices.create.mockReset().mockResolvedValue({ id: "inv-2" });
+    prisma.tenant.findMany.mockResolvedValue([{ id: "t1" }, { id: "t2" }]);
+    prisma.recurringInvoice.findMany
+      .mockReset()
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValue([template("ri-2")]);
+    await service.generateDueRecurringInvoices();
+    expect(invoices.create).toHaveBeenCalledTimes(1);
+  });
 });
 
 // Honest stand-in for Postgres: applies the `where` the service actually sends, so a where-only fix is

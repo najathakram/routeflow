@@ -4,8 +4,8 @@
  * A template whose customer has typed prices is not priced at the tier when the flag read fails: createOrderFromTemplate
  * throws the coded CUSTOMER_PRICES_UNAVAILABLE 503. The cron must not just log it (the day's standing order would be lost
  * silently): the tenant loop re-attempts each such template ONCE after a short backoff, and if it still fails it tells the
- * tenant's operators the order was held and needs "Generate now", and counts it as skipped. Any other error is unchanged:
- * logged, not retried, and (B340) announced to the operators as failed.
+ * tenant's operators the order was held and needs "Generate now", and counts it as skipped. Any other error is tried
+ * once more too (W-3672), and (B340) announced to the operators as failed.
  */
 // @LeaderCron wraps the tick in a Postgres advisory lock (common/cron-lock.ts). There is no database here,
 // so the lock is a PASS-THROUGH that still runs the body (same mock as order-templates.removed-customer.spec.ts).
@@ -186,14 +186,14 @@ describe("OrderTemplatesService.generateDailyOrders: customer prices unavailable
     expect(summary()).toContain("0 created, 2 skipped");
   });
 
-  // B340: any other failure is not retried, but it is no longer silent: one notice per failed template per run
+  // B340: any other failure is not silent: one notice per failed template per run, after its second try (W-3672)
   // (to the tenant's operators, like a held one) and the run summary counts it.
-  it("any other error is not retried, but the operators get one notice and the summary counts it failed", async () => {
+  it("any other error twice: the operators get one notice and the summary counts it failed", async () => {
     await boot([template("t1", "Weekly", "c1", "Acme Foods")]);
     createSpy.mockRejectedValue(new Error("Product p9 not found"));
     await service.generateDailyOrders();
-    expect(createSpy).toHaveBeenCalledTimes(1);
-    expect(pauseSpy).not.toHaveBeenCalled();
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
     expect(sendToUser).toHaveBeenCalledTimes(2); // one per operator
     const body = sendToUser.mock.calls[0][1].body as string;
     expect(body).toContain("Acme Foods");
@@ -206,11 +206,11 @@ describe("OrderTemplatesService.generateDailyOrders: customer prices unavailable
     expect(summary()).toContain("1 failed");
   });
 
-  it("a different 503 (not the customer-prices code) is not retried, and counts as failed", async () => {
+  it("a different 503 (not the customer-prices code) twice counts as failed", async () => {
     await boot([template("t1", "Weekly", "c1", "Acme Foods")]);
     createSpy.mockRejectedValue(new ServiceUnavailableException("busy"));
     await service.generateDailyOrders();
-    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(createSpy).toHaveBeenCalledTimes(2);
     expect(sendToUser).toHaveBeenCalledTimes(2);
     expect(summary()).toContain("1 failed");
   });

@@ -17,6 +17,7 @@ import { Test } from "@nestjs/testing";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { IdempotencyService } from "../common/idempotency.service";
 import { OrdersService } from "../orders/orders.service";
 import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
 import { PrismaService } from "../prisma/prisma.service";
@@ -34,6 +35,7 @@ import { regulatedGateOpenProvider } from "./testing/regulated-gate-open-provide
  * made?" is answered by the condition the service sends and not by a canned row.
  */
 type Row = {
+  id?: string;
   templateId: string;
   status: string;
   createdAt: Date;
@@ -45,6 +47,7 @@ const inRange = (value: Date | null, range?: Date | { gte?: Date; lt?: Date }): 
     ? value?.getTime() === range.getTime()
     : value !== null && (!range.gte || value >= range.gte) && (!range.lt || value < range.lt));
 const matches = (row: Row, where: any): boolean =>
+  (!where.id || row.id === where.id) &&
   (!where.templateId || row.templateId === where.templateId) &&
   (!where.status || row.status !== where.status.not) &&
   inRange(row.createdAt, where.createdAt) &&
@@ -54,13 +57,34 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
   let service: OrderTemplatesService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let rows: Row[];
+  let keys: Map<string, unknown>; // the shared key table
+  const merge = jest.fn();
+  const sendToUser = jest.fn();
+  const template = (id: string) => ({
+    id,
+    customerId: "c1",
+    name: "Weekly",
+    isActive: true,
+    createdByRole: "OPERATOR",
+    itemsEditedByRole: "OPERATOR",
+    items: [{ productId: "p1", qty: 3, notes: null }],
+  });
 
   beforeEach(async () => {
     jest.clearAllMocks();
     rows = [];
+    keys = new Map();
+    jest
+      .spyOn(IdempotencyService.prototype, "checkOrThrow")
+      .mockImplementation(async (key, tenant) => (keys.get(`${tenant} ${key}`) as never) ?? null);
+    jest
+      .spyOn(IdempotencyService.prototype, "saveOrThrow")
+      .mockImplementation(async (key, tenant, _scope, made) => {
+        keys.set(`${tenant} ${key}`, made);
+      });
     prisma = createMockPrisma();
     const ordersService = {
-      mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
+      mergeAllPendingForCustomer: merge.mockReset().mockResolvedValue(null),
       loadActivePromotions: jest.fn().mockResolvedValue([]),
       getCustomerPriceHistory: jest.fn().mockResolvedValue({}),
       resolveBuyerLinePrice: (...a: any[]) =>
@@ -72,7 +96,7 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
       [SystemConfigService, { get: async () => "0", getAll: async () => ({}) }],
       [OrdersService, ordersService],
       [AuthorizationGuardService, { checkAuthorized: async () => ({ blocked: [] }) }],
-      [NotificationsService, { sendToCustomer: async () => 1, sendToUser: async () => 1 }],
+      [NotificationsService, { sendToCustomer: async () => 1, sendToUser }],
       [AuditService, { log: async () => undefined }],
       [
         SellingRestrictionsService,
@@ -92,18 +116,11 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     }).compile();
     service = mod.get(OrderTemplatesService);
 
-    const template = {
-      id: "t1",
-      customerId: "c1",
-      name: "Weekly",
-      isActive: true,
-      createdByRole: "OPERATOR",
-      itemsEditedByRole: "OPERATOR",
-      items: [{ productId: "p1", qty: 3, notes: null }],
-    };
+    jest.spyOn(service as any, "pause").mockResolvedValue(undefined);
+    sendToUser.mockReset().mockResolvedValue(1);
+    prisma.user.findMany.mockResolvedValue([{ id: "op-1" }]);
     prisma.getTenantId.mockReturnValue("test-tenant");
-    prisma.tenant.findMany.mockResolvedValue([{ id: "test-tenant" }]);
-    prisma.orderTemplate.findMany.mockResolvedValue([template]);
+    prisma.orderTemplate.findMany.mockResolvedValue([template("t1")]);
     prisma.orderTemplate.count.mockResolvedValue(0);
     prisma.customer.findUnique.mockResolvedValue({ id: "c1", pricingTier: 1 });
     prisma.customer.findFirst.mockResolvedValue({ fulfillPath: "ROUTE" });
@@ -114,8 +131,9 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
       return rows.find((row) => matches(row, where)) ?? null;
     });
     prisma.order.create.mockImplementation(async ({ data }: any) => {
-      rows.push({ status: "PENDING", ...data });
-      return { id: `o${rows.length}`, ...data };
+      const row = { status: "PENDING", ...data, id: `o${prisma.order.create.mock.calls.length}` };
+      rows.push(row);
+      return row;
     });
   });
 
@@ -127,7 +145,7 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
       now: new Date(at),
       doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"],
     });
-    prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: zone });
+    prisma.tenant.findMany.mockResolvedValue([{ id: "test-tenant", config: { timezone: zone } }]);
     const before = prisma.order.create.mock.calls.length;
     await service.runDailyOrders();
     return prisma.order.create.mock.calls.length - before;
@@ -182,10 +200,12 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     const alone: number[] = [];
     for (const hour of ["06", "08", "10"]) {
       rows = [];
+      keys.clear();
       alone.push(await runAt(zone, `${day}T${hour}:00:00Z`));
     }
     expect(alone).toEqual(made);
     rows = [];
+    keys.clear();
     expect(await runDay(zone, day)).toEqual(made);
   });
 
@@ -240,6 +260,101 @@ describe("OrderTemplatesService: standing orders on the business's own day (W-35
     prisma.order.findFirst.mockResolvedValueOnce(null); // not committed yet at the unlocked check
     expect(await runAt(PHOENIX, "2027-01-01T08:00:00Z")).toBe(0);
     expect(prisma.order.findFirst).toHaveBeenCalledTimes(2);
+  });
+
+  // W-3672: an outage. Every read of the one business fails; the list of businesses, read first, came through.
+  const outage = () => {
+    const down = new Error("connection lost");
+    prisma.tenantConfig.findUnique.mockRejectedValue(down);
+    prisma.orderTemplate.findMany.mockRejectedValue(down);
+  };
+  const back = () => prisma.orderTemplate.findMany.mockResolvedValue([template("t1")]);
+
+  it.each([
+    ["Los Angeles at 06:00 UTC, still Thursday evening there", LA, "06", 0],
+    ["New York at 08:00 UTC, all made at 06:00", "America/New_York", "08", 0],
+    ["Los Angeles at 08:00 UTC, its own run", LA, "08", 1],
+  ])("an outage, %s", async (_what, zone, hour, notices) => {
+    outage();
+    expect(await runAt(zone, `2027-01-01T${hour}:00:00Z`)).toBe(0);
+    expect(sendToUser).toHaveBeenCalledTimes(notices);
+  });
+
+  it("an outage at 06:00 UTC, an evening press, then Los Angeles's own run: one order for each day", async () => {
+    outage();
+    await runAt(LA, "2027-01-01T06:00:00Z");
+    back();
+    pressed("2027-01-01T06:30:00Z", "2026-12-31");
+    expect(await runAt(LA, "2027-01-01T08:00:00Z")).toBe(1);
+    expect(rows.map((row) => row.requestedDeliveryDate?.toISOString().slice(0, 10))).toEqual([
+      "2026-12-31",
+      "2027-01-01",
+    ]);
+    expect(sendToUser).not.toHaveBeenCalled();
+  });
+
+  it("the connection drops while the only order is being made, and is back after the pause: made once, no notice", async () => {
+    prisma.customer.findFirst.mockRejectedValueOnce(new Error("connection lost"));
+    expect(await runAt(null, "2027-01-01T06:00:00Z")).toBe(1);
+    expect(rows).toHaveLength(1);
+    expect(sendToUser).not.toHaveBeenCalled();
+  });
+
+  /** The first order is saved, then the connection drops before the answer arrives. */
+  const answerLost = () => {
+    const inTx = prisma.tenantTransaction.getMockImplementation() as (fn: unknown) => unknown;
+    prisma.tenantTransaction.mockImplementationOnce(async (fn: unknown) => {
+      await inTx(fn);
+      throw new Error("connection lost");
+    });
+  };
+
+  it("saved, answer lost, two standing orders for one customer: each made once, nothing folded away and made again", async () => {
+    prisma.orderTemplate.findMany.mockResolvedValue([template("t1"), template("t2")]);
+    // the merge keeps the newest pending order and deletes the others
+    merge.mockImplementation(async () => {
+      rows = rows.slice(-1);
+      return null;
+    });
+    answerLost();
+    expect(await runAt(null, "2027-01-01T06:00:00Z")).toBe(2);
+    expect(prisma.order.create.mock.calls.map(([a]: any[]) => a.data.templateId)).toEqual([
+      "t1",
+      "t2",
+    ]);
+    expect(sendToUser).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void]>([
+    ["joined to the customer's cart, and deleted by that", () => void (rows = [])],
+    ["deleted by a person", () => void (rows = [])],
+    ["cancelled by a person", () => void (rows[0].status = "CANCELLED")],
+    ["moved to Monday", () => void (rows[0].requestedDeliveryDate = new Date("2027-01-04"))],
+  ])("saved, answer lost, then %s before the second try: not made again", async (_what, change) => {
+    answerLost();
+    (service as any).pause.mockImplementation(async () => change());
+    expect(await runAt(LA, "2027-01-01T08:00:00Z")).toBe(1);
+    expect([...keys.keys()]).toEqual(["test-tenant t1:2027-01-01"]);
+    expect(sendToUser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["once: tried again and made", 1, 1, 0],
+    ["twice: not made, one notice", 2, 0, 1],
+  ])("the key can't be read, %s", async (_what, times, made, notices) => {
+    const read = jest.spyOn(IdempotencyService.prototype, "checkOrThrow");
+    for (let i = 0; i < times; i++) read.mockRejectedValueOnce(new Error("connection lost"));
+    expect(await runAt(LA, "2027-01-01T08:00:00Z")).toBe(made);
+    expect(sendToUser).toHaveBeenCalledTimes(notices);
+  });
+
+  it("the run made today's order; a person who presses the button later that day gets one too", async () => {
+    await runAt(LA, "2027-01-01T08:00:00Z");
+    jest.setSystemTime(new Date("2027-01-01T17:00:00Z"));
+    prisma.orderTemplate.findUnique.mockResolvedValue(template("t1"));
+    await service.generateOrder("t1");
+    expect(rows).toHaveLength(2);
+    expect(keys.size).toBe(1);
   });
 
   it("the cron's text and STANDING_RUN_HOURS name the same hours, in UTC, under the unchanged job name", () => {
