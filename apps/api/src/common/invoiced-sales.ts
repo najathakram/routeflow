@@ -72,13 +72,29 @@ export const ACCRUAL_REVENUE_STATUSES = {
   notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID],
 } as const;
 
+/** IF-3c: an opening balance alone. Only the credit limit uses it as it is: there a paid-back charge counts. */
+export const EXCLUDE_OPENING_INVOICES_ONLY = { legacyDocumentId: null } as const;
+
+/**
+ * W-3415: `Invoice.feeForPaymentId` starts with this on an invoice that bills kept credit which was paid back before its
+ * check bounced or its payment was voided. The rest is the id of that payment (or of the check kept whole as credit). A
+ * returned-check fee holds the bare payment id and stays a sale.
+ */
+export const PAID_BACK_CHARGE_PREFIX = "paid-back:";
+
 /**
  * IF-3c PR 23a: the sales predicate for opening-balance invoices. An invoice posted from a staged opening item carries the
  * marker `legacyDocumentId` (shape owned by legacy-import/post/opening-marker.ts); it is a receivable, not a sale. Spread this
  * into the `where` of every SALES, TAX, COMMISSION and ANALYTICS read of Invoice. Receivables, statements, aging and the
  * account block do NOT spread it: the customer still owes the money.
+ *
+ * W-3415: a paid-back charge is the same (owed, never a sale), so it is left out here too. The `not: null` keeps every
+ * ordinary invoice in: a NULL never matches a bare NOT LIKE.
  */
-export const EXCLUDE_OPENING_INVOICES = { legacyDocumentId: null } as const;
+export const EXCLUDE_OPENING_INVOICES = {
+  ...EXCLUDE_OPENING_INVOICES_ONLY,
+  NOT: { feeForPaymentId: { not: null, startsWith: PAID_BACK_CHARGE_PREFIX } },
+} as const;
 
 /**
  * IF-3c: credit notes against an opening-balance invoice come off neither net sales nor buyer spend (the invoice was never
@@ -87,11 +103,11 @@ export const EXCLUDE_OPENING_INVOICES = { legacyDocumentId: null } as const;
  * `where` of the net-sales and buyer-spend credit-note reads.
  */
 export const EXCLUDE_OPENING_CREDIT_NOTES = {
-  OR: [{ invoiceId: null }, { invoice: { legacyDocumentId: null } }],
+  OR: [{ invoiceId: null }, { invoice: EXCLUDE_OPENING_INVOICES }],
 } as const;
 
 /** The same predicate for a raw `FROM "Invoice"` query (unaliased table). */
-export const EXCLUDE_OPENING_INVOICES_SQL = Prisma.sql`AND "legacyDocumentId" IS NULL`;
+export const EXCLUDE_OPENING_INVOICES_SQL = Prisma.sql`AND "legacyDocumentId" IS NULL AND ("feeForPaymentId" IS NULL OR "feeForPaymentId" NOT LIKE ${`${PAID_BACK_CHARGE_PREFIX}%`})`;
 
 /** The same predicate for an invoice already in memory (a read by id, where there is no `where` to spread into). */
 export function isOpeningInvoice(invoice: { legacyDocumentId?: string | null }): boolean {

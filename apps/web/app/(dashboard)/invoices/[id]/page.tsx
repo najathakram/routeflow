@@ -131,6 +131,7 @@ import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
+import { paidBackDoneCopy } from "@routeflow/types/payment-void-reason-copy";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
 import { unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
@@ -1141,13 +1142,17 @@ export default function InvoiceDetailPage() {
         ...(ack ? { ackWriteOffGrow: true } : {}),
       },
       {
-        onSuccess: () => {
+        onSuccess: (done) => {
           if (checkStatus === "BOUNCED") setBouncingPayment(null);
+          const paidBack = done?.check?.paidBack;
           toast({
             title:
               checkStatus === "BOUNCED"
                 ? "Check marked as bounced"
                 : `Check marked as ${checkStatus.toLowerCase()}`,
+            ...(paidBack && {
+              description: paidBackDoneCopy(fmt(paidBack.amount), paidBack.invoice),
+            }),
             variant: checkStatus === "BOUNCED" ? "info" : "success",
           });
         },

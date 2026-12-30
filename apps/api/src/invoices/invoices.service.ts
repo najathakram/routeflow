@@ -3713,11 +3713,12 @@ export class InvoicesService {
   }
 
   /** The collaborators of the payment bodies in invoice-payments.ts (hygiene C1b, SA-065). */
-  private paymentDeps(): InvoicePaymentsDeps {
+  paymentDeps(): InvoicePaymentsDeps {
     return {
       prisma: this.prisma,
       gateway: this.gateway,
       commissionEngine: this.commissionEngine,
+      numbering: this.numbering,
       svc: this,
     };
   }

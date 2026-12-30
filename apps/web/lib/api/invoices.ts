@@ -9,6 +9,7 @@ import type {
   LineComponentView,
   OverrideStampView,
   PaymentListReceipt,
+  PaidBackCredit,
   PaymentVoidClientReason,
   PaymentVoidImpact,
   PerBaseUnit,
@@ -1275,7 +1276,11 @@ export function useVoidPayment() {
  */
 export function useSetCheckStatus() {
   const qc = useQueryClient();
-  return useMutation<{ success: boolean; checkStatus: CheckStatus }, Error, SetCheckStatusDto>({
+  return useMutation<
+    { success: boolean; checkStatus: CheckStatus; check?: { paidBack?: PaidBackCredit } },
+    Error,
+    SetCheckStatusDto
+  >({
     mutationFn: ({ invoiceId, paymentId, ...data }) =>
       apiClient
         .patch(`/invoices/${invoiceId}/payments/${paymentId}/check-status`, data)

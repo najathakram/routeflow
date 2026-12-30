@@ -5,17 +5,19 @@ import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { AfterCommit } from "../common/after-commit";
 import { startOfCalendarDay } from "../common/calendar-date";
+import { PAID_BACK_CHARGE_PREFIX } from "../common/invoiced-sales";
 import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (builds a NEW document: no source to load, its own createdAt)
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
 import { NSF_FEE_VISIBLE_KEY } from "../common/staff-only-fields";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
 import { planCheckBounce } from "./check-bounce";
 import { counterPay, type CounterPaymentScope, type TillUser } from "./counter-payment-guard";
-import { newInvoiceText } from "./default-terms";
+import { newInvoiceText, resolveDefaultTermsFor } from "./default-terms";
 import { BILLABLE_CUSTOMER_SELECT, isBillableCustomer } from "./invoice-customer-move";
 import { stampInvoicePositions } from "./invoice-line-position";
 import type { InvoicesService } from "./invoices.service";
@@ -288,21 +290,76 @@ export async function writeFeeInvoiceInTx(
   return { id: created.id, invoiceNumber: created.invoiceNumber };
 }
 
+/**
+ * The header of an invoice that bills money already paid out, made inside the caller's transaction. Every setting is read
+ * through that transaction, so it never waits for a second connection (B100). Shared by an undone return (W-3361) and by
+ * kept credit whose payment failed (W-3415).
+ */
+export async function planPaidOutInvoiceInTx(
+  tx: any,
+  of: { tenantId: string; customerId: string; invoiceNumber: string },
+): Promise<NsfFeeInvoicePlan & { zone: string | null }> {
+  const { tenantId, customerId, invoiceNumber } = of;
+  const zone = await tenantTimeZone(tx, { tenantId });
+  const issueDate = startOfCalendarDay(new Date(), zone);
+  const terms = await resolveDefaultTermsFor(
+    { forTenant: () => tx },
+    { get: async (key) => (await tx.systemConfig.findFirst({ where: { key } }))?.value ?? null },
+    customerId,
+  );
+  const config = await tx.tenantConfig.findUnique({
+    where: { tenantId },
+    select: { invoiceTerms: true },
+  });
+  return {
+    feeInvoiceId: randomUUID(),
+    invoiceNumber,
+    customerId,
+    issueDate,
+    ...orderInvoiceDue(undefined, issueDate, terms.terms, terms.dueDays),
+    terms: newInvoiceText(config?.invoiceTerms, null),
+    stamp: stampDiscountMode(),
+    zone,
+  };
+}
+
+/** One line per pay-out: "Cash paid out on Dec 22", then `tail`. */
+export function paidOutLineData(
+  out: { amount: number; refundedAt: Date },
+  what: "Cash" | "Credit",
+  zone: string | null,
+  tail: string,
+) {
+  const day = { timeZone: zone ?? "UTC", month: "short", day: "numeric" } as const;
+  return {
+    ...nsfFeeLineData({}, out.amount),
+    description: `${what} paid out on ${out.refundedAt.toLocaleDateString("en-US", day)}${tail}`,
+  };
+}
+
 /** How the line ends that bills credit paid out of an undone return (W-3361, `returns/cash-left.ts`). */
 export const PAID_OUT_LINE_END = "The goods are not back.";
 
-/** Why such a line can't be re-priced: a returned-check fee unless it is the paid-out credit's own line. */
-export const feeLinePriceLocked = (line: { description: string }): string =>
-  line.description.endsWith(PAID_OUT_LINE_END)
-    ? "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice."
-    : "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.";
+/** How the line ends that bills kept credit paid out before its payment failed (W-3415, `kept-credit-paid-out.ts`). */
+export const PAYMENT_FAILED_LINE_END = "The payment it came from never arrived.";
+
+/** Why such a line can't be re-priced: a returned-check fee unless it is one of the paid-out lines. */
+export const feeLinePriceLocked = (line: { description: string }): string => {
+  if (line.description.endsWith(PAID_OUT_LINE_END))
+    return "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice.";
+  if (line.description.endsWith(PAYMENT_FAILED_LINE_END))
+    return "This line bills credit that was paid out before its payment failed, so its price can't change. To waive the amount, void this invoice.";
+  return "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.";
+};
 
 /** R7: an invoice that bills a returned-check fee is voided, never deleted (its payment's link would dangle). */
 export function assertNotFeeInvoice(inv: { feeForPaymentId?: string | null }): void {
   if (inv.feeForPaymentId)
     throw new ConflictException({
       code: API_ERROR_CODES.NSF_FEE_INVOICE_LINKED,
-      message: "This invoice bills a returned-check fee, so it can't be deleted. Void it instead.",
+      message: inv.feeForPaymentId.startsWith(PAID_BACK_CHARGE_PREFIX)
+        ? "This invoice bills credit that was paid out before its payment failed, so it can't be deleted. Void it instead."
+        : "This invoice bills a returned-check fee, so it can't be deleted. Void it instead.",
     });
 }
 

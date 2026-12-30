@@ -40,6 +40,7 @@ const READER_IMPORTERS = [
   "customers/account-statement.ts", // SA-1552 PR5: the statement's refund lines
   "customers/advance-history.ts", // SA-1552 PR5: the advance history's refund lines
   "customers/available-credit.ts",
+  "invoices/kept-credit-paid-out.ts", // W-3415: the total of what an undone credit had paid back
   "invoices/kept-credit-undo.ts",
   "invoices/lowered-after-payment.ts", // W-2590: cash paid back out of a cut's credit
   "orders/counter-sale/counter-sale-today.service.ts", // SA-1552 R1: the drawer figure

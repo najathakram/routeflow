@@ -159,6 +159,11 @@ describe("assertNotFeeInvoice (R7): the delete guard", () => {
       message: "This invoice bills a returned-check fee, so it can't be deleted. Void it instead.",
     });
   });
+  it("a paid-back charge is refused with its own sentence (W-3415)", () => {
+    expect(() => assertNotFeeInvoice({ feeForPaymentId: "paid-back:pay-1" })).toThrow(
+      "This invoice bills credit that was paid out before its payment failed, so it can't be deleted. Void it instead.",
+    );
+  });
   it("lets every other invoice through", () => {
     expect(() => assertNotFeeInvoice({ feeForPaymentId: null })).not.toThrow();
     expect(() => assertNotFeeInvoice({})).not.toThrow();
@@ -264,6 +269,13 @@ describe("why the line can't be re-priced", () => {
     expect(said).toBe(
       "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice.",
     );
+    expect(
+      feeLinePriceLocked({
+        description: "Cash paid out on Dec 3. The payment it came from never arrived.",
+      }),
+    ).toBe(
+      "This line bills credit that was paid out before its payment failed, so its price can't change. To waive the amount, void this invoice.",
+    );
   });
 });
 
@@ -302,8 +314,9 @@ function scan(read: (file: string) => string = (f) => readFileSync(f, "utf8")) {
 
 describe("one writer of the link columns and of the NSF line (L-406, test 13)", () => {
   const found = scan();
-  it("the link columns are written in two places only: the fee invoice create and the bounce's compare-and-swap (the move's facts only read them)", () => {
+  it("the link columns are written in two places only: the fee invoice create and the bounce's compare-and-swap (the move's facts and the sales filter only read them)", () => {
     expect(found.link).toEqual({
+      "common/invoiced-sales.ts": 1, // W-3415: the sales filter leaves out a paid-back charge, never a write
       "invoices/nsf-fee-invoice.ts": 1, // feeForPaymentId on the fee invoice
       "invoices/invoice-payments.ts": 1, // nsfFeeInvoiceId in the bounce compare-and-swap data (no second payment update)
       "invoices/invoice-customer-move.ts": 2, // the facts type and the facts read: a refusal, never a write
@@ -312,11 +325,10 @@ describe("one writer of the link columns and of the NSF line (L-406, test 13)", 
   it("the NSF line's systemKind is stamped in nsf-fee-invoice.ts only", () => {
     expect(found.line).toEqual({ "invoices/nsf-fee-invoice.ts": 1 });
   });
-  it("every placement builds the line through nsfFeeLineData: the in-invoice writer, the fee-invoice writer and a return's paid-out credit", () => {
+  it("every placement builds the line through nsfFeeLineData: the in-invoice writer, the fee-invoice writer and the paid-out line", () => {
     expect(found.calls).toEqual({
       "invoices/invoice-payments.ts": 1,
-      "invoices/nsf-fee-invoice.ts": 1,
-      "returns/cash-left.ts": 1, // W-3361
+      "invoices/nsf-fee-invoice.ts": 2, // the fee, and paidOutLineData (W-3361, W-3415)
     });
   });
   it("probes (L-377): the scan goes red on a second writer, and sees a select as a read", () => {

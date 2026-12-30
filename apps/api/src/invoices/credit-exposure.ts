@@ -1,7 +1,7 @@
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { roundMoney, splitConfirmed } from "@routeflow/pricing";
 import { filterAvailableAdvances, type AvailableCreditDb } from "../customers/available-credit";
-import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
+import { EXCLUDE_OPENING_INVOICES_ONLY } from "../common/invoiced-sales";
 import { CREDIT_EXPOSURE_EXCLUDED, CREDIT_NOT_APPLICABLE } from "./invoice-status-sets";
 
 /**
@@ -419,7 +419,8 @@ export async function loadCreditExposure(
     where: {
       customerId,
       // IF-3c D6: opening-balance invoices (marked) are outside the credit limit by default; the ONE opening predicate.
-      ...EXCLUDE_OPENING_INVOICES,
+      // A paid-back charge (W-3415) is real debt, so it counts.
+      ...EXCLUDE_OPENING_INVOICES_ONLY,
       OR: [
         { status: { notIn: CREDIT_NOT_APPLICABLE } },
         // B577: a PAID invoice has no balance but still covers its OPEN order's value. Open orders

@@ -3,7 +3,7 @@
  * credit (`PaymentVoidImpact.reasonRequired`). One entry per value of `PAYMENT_VOID_CLIENT_REASON_VALUES`, so a third
  * reason is one row here (the compiler names the missing one). Pure: no React, no network.
  */
-import type { PaymentVoidClientReason } from "./api/payment-void-impact";
+import type { PaidBackCredit, PaymentVoidClientReason } from "./api/payment-void-impact";
 
 /** Pre-selected: the plain case, so the dialog never opens with an invalid choice. */
 export const PAYMENT_VOID_DEFAULT_REASON: PaymentVoidClientReason = "STAFF_VOID";
@@ -37,3 +37,15 @@ export const PAYMENT_VOID_NOW_NEEDS_REASON_COPY =
 /** The sentence above the choice: what the void touches. `credit` is already formatted by the caller. */
 export const paymentVoidReasonIntro = (credit: string) =>
   `This payment left ${credit} of credit. Say why you are voiding it.`;
+
+/** W-3415, before a bounce or a void: what happens to credit already paid back. `amount` is formatted by the caller. */
+export const paidBackCreditCopy = (amount: string, billable: boolean | undefined) =>
+  billable === false
+    ? `${amount} of this credit was already paid back. This customer can't be billed, so no invoice is made for it.`
+    : `${amount} of this credit was already paid back to the customer. They will owe it again, on a new invoice.`;
+
+/** W-3415, after it: where that money is now. */
+export const paidBackDoneCopy = (amount: string, invoice: PaidBackCredit["invoice"]) =>
+  invoice
+    ? `${amount} that was paid back is owed again on ${invoice.invoiceNumber}.`
+    : `${amount} that was paid back is not billed: this customer can't be billed.`;

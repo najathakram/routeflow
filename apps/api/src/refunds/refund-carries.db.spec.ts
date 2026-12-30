@@ -2,8 +2,8 @@
  * SA-1552 PR1, real Postgres: the R-3004 carries and the W-1899 rule that touch other modules. A refund row exists in each:
  *  - the customer merge re-points it to the primary (the secondary can then be deleted; a RESTRICT FK would abort it);
  *  - the tenant's financial-data wipe deletes it before the invoices and credit notes it points at;
- *  - a kept credit paid out in cash is a refund row the kept-credit set reader knows, and the receipt's void then refuses
- *    (KEPT_CREDIT_UNRECONCILED's own reconciliation) instead of reversing what is left as if nothing had left;
+ *  - a kept credit paid out in cash is a refund row the kept-credit set reader knows, and the receipt's void counts it
+ *    (W-3415: the balance reconciles, and what was paid out is billed again);
  *  - the credit of a bounced or unconfirmed receipt can never be paid out.
  * Every tenant is a throwaway `qa-1546c-<run>-<n>` slug (`assertTestTenant`).
  */
@@ -200,7 +200,7 @@ describeDb("SA-1552 PR1: the carries that touch other modules (real Postgres)", 
     expect(await raw.creditNote.count({ where: { tenantId: w.tenantId } })).toBe(0);
   }, 60_000);
 
-  it("W-1899: a kept credit paid out in cash is a refund row the receipt's set reader lists, and its void then refuses to reconcile", async () => {
+  it("W-1899: a kept credit paid out in cash is a refund row the receipt's set reader lists, and its void counts it", async () => {
     const w = await world();
     const inv = await invoice(w);
     const src = await raw.invoicePayment.create({
@@ -233,8 +233,8 @@ describeDb("SA-1552 PR1: the carries that touch other modules (real Postgres)", 
     const after: any = await ctx.run(w.tenantId, () => readKeptCreditSet(db, src.id));
     expect(after.refundIds).toEqual([r.id]); // the lock re-read sees a refund that lands in between
     const facts = await ctx.run(w.tenantId, () => readKeptCreditFacts(db, after));
-    expect(facts.reconciled).toBe(false); // 50 kept, nothing used, 30 left: the void's STAFF_VOID rule refuses it
-    expect(facts.advances[0]).toMatchObject({ amount: 50, balance: 30 });
+    expect(facts.reconciled).toBe(true); // 50 kept, nothing used, 20 paid out, 30 left
+    expect(facts.advances[0]).toMatchObject({ amount: 50, balance: 30, paidOut: 20 });
   });
 
   it("a kept credit whose receipt bounced, is still unconfirmed, or was voided can never be paid out", async () => {

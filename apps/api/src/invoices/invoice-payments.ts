@@ -57,6 +57,8 @@ import {
   customerOfPayment,
   withKeptCreditLock,
 } from "./kept-credit-undo"; // W-1899
+import { keptCreditDeps } from "./kept-credit-paid-out"; // W-3415
+import type { NumberingService } from "../import/numbering.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
@@ -77,6 +79,7 @@ export interface InvoicePaymentsDeps {
   prisma: PrismaService;
   gateway: RouteFlowGateway;
   commissionEngine: CommissionEngineService;
+  numbering: NumberingService;
   svc: InvoicesService;
 }
 
@@ -581,7 +584,7 @@ export async function setCheckStatus(
       status: newStatus,
       total: newTotal,
     });
-    const voidDeps = { voidPaymentInTx: deps.svc.voidPaymentInTx.bind(deps.svc) };
+    const voidDeps = keptCreditDeps(deps);
     const check = await checkBounce.bounceCheckInTx(voidDeps, tx, after, bounce, { by, now, tz });
     return {
       success: true,
@@ -611,7 +614,8 @@ export type StaffVoidBody = WriteOffGrowAck & { reason?: PaymentVoidClientReason
  *   row not confirmed, or its receipt kept no credit   plain void (the reason sent is recorded)
  *   confirmed, credit kept, no reason                  409 VOID_REASON_REQUIRED with the impact, nothing written
  *   ... STAFF_VOID                                     refuse an unreconciled or too wide credit; else undo its uses
- *                                                      (SOURCE_VOIDED), reverse the advance, THEN void the row
+ *                                                      (SOURCE_VOIDED), reverse the advance, bill what was paid back
+ *                                                      out of it, THEN void the row
  *   ... MISAPPLIED                                     void the row only; the credit stays as it is
  *
  * An unconfirmed row never runs the undo and never needs a reason: its money never counted as received.
@@ -631,7 +635,7 @@ export async function runStaffVoid<T>(
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   const customerId = await customerOfPayment(deps.prisma.forTenant(), invoiceId, paymentId);
   if (!customerId) throw new NotFoundException("Payment not found");
-  const voidDeps = { voidPaymentInTx: deps.svc.voidPaymentInTx.bind(deps.svc) };
+  const voidDeps = keptCreditDeps(deps);
   const reason = opts.body?.reason;
   return withKeptCreditLock(customerId, async () => {
     const plan = await planKeptCredit(deps.prisma, paymentId, user);
@@ -679,14 +683,16 @@ export async function runStaffVoid<T>(
               });
             if (reason === "STAFF_VOID") {
               if (!impact.reconciled) {
-                // The one reconciliation, summed: credit less its live uses is what should be left unspent.
+                // The one reconciliation, summed: credit less its live uses and its paid refunds should be left unspent.
                 const expectedCredit = roundMoney(
-                  impact.credit - impact.uses.reduce((t, u) => roundMoney(t + u.amount), 0),
+                  impact.credit -
+                    impact.uses.reduce((t, u) => roundMoney(t + u.amount), 0) -
+                    (impact.paidOut ?? 0),
                 );
                 const foundCredit = impact.unspent;
                 throw new ConflictException({
                   code: API_ERROR_CODES.KEPT_CREDIT_UNRECONCILED,
-                  message: `The credit this payment left should have $${roundMoney(expectedCredit).toFixed(2)} unspent, but the account shows $${roundMoney(foundCredit).toFixed(2)} (it may have been paid back). Nothing was changed. Check the customer's credit and refunds, fix the difference, then void again.`,
+                  message: `The credit this payment left should have $${roundMoney(expectedCredit).toFixed(2)} unspent, but the account shows $${roundMoney(foundCredit).toFixed(2)}. Nothing was changed. Check the customer's credit and refunds, fix the difference, then void again.`,
                   expectedCredit,
                   foundCredit,
                   impact,
@@ -713,6 +719,7 @@ export async function runStaffVoid<T>(
                 reversedAdvanceIds: r.advances
                   .filter((a) => !a.alreadyFrozen)
                   .map((a) => a.advanceId),
+                ...(r.paidBack && { paidBack: r.paidBack }),
               };
             }
           }
