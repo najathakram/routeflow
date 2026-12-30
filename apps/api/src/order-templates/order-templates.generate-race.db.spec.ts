@@ -374,8 +374,10 @@ describeDb("cron vs manual generate of one template places ONE order (B1054)", (
         const { id } = await generate();
         await change(id, otherTemplateId);
         const before = await total();
-        for (const hour of ["10", "12"])
+        for (const hour of ["10", "12"]) {
+          jest.setSystemTime(new Date(`2027-01-01T${hour}:00:00Z`));
           await cronTemplates.generateDailyOrders(new Date(`2027-01-01T${hour}:00:00Z`));
+        }
         expect(await total()).toBe(before);
       } finally {
         await reset();
