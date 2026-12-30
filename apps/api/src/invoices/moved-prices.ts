@@ -42,7 +42,7 @@ function recordOf(move: { meta: any }, items: readonly any[]) {
     const beside = (all: readonly any[]) => all.filter((x) => x.orderItemId === l.orderItemId);
     const alone = () => l.orderItemId && beside(items).length === 1 && beside(rows).length === 1;
     const r = byId.get(l.id) ?? (alone() ? beside(rows)[0] : undefined);
-    if (!text || (!r && l.orderItemId && beside(rows).length)) return null;
+    if (!text || (!r && rows.some((x) => x.productId === l.productId))) return null;
     return r?.productId === l.productId &&
       norm(r.unitLabel ?? "") === norm(l.unitLabel ?? "") &&
       packOf(r) === packOf(l)
@@ -147,7 +147,7 @@ export async function movedPricesOf(
     return {
       id: l.id,
       ...(was && { was: was.unitPrice, reason: was.reason }),
-      ...(price !== undefined && { price }),
+      ...(price !== undefined ? { price } : left && then && { price: now }),
       ...(back && { back }),
       ...(left && { left }),
     };

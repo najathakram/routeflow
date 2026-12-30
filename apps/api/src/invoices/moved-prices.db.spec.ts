@@ -531,18 +531,28 @@ describeDb("W-3621: prices after the customer changes, real Postgres", () => {
       expect((await s.shown(id))[0]).toEqual({ was: 18, reason: null, price: 20, back: true });
     }, 60_000);
 
-    it("a, b by mistake, a at 19.00, b: 18.00 is acme-b's; the 20.00 it came with was acme-a's", async () => {
-      const s = await business();
-      const id = await s.make("draft, no order");
-      await s.move(id, s.b);
-      await s.move(id, s.a);
-      await s.save(id, (l) => (l.productId === s.cola.id ? { unitPrice: 19 } : {}));
-      await s.move(id, s.b);
-      expect((await s.shown(id))[0]).toMatchObject({ was: 19, price: 18 });
-      expect(await s.book(id)).toMatchObject({ total: 515, prices: [19, 24, 120] });
-      await s.useAll(id); // Cola: 95.00 becomes 90.00, not 100.00
-      expect(await s.book(id)).toMatchObject({ total: 489, prices: [18, 22.8, 114] });
-    }, 60_000);
+    it.each([
+      ["", false],
+      [", its lines made again under new ids at acme-b", true],
+    ])(
+      "a, b by mistake%s, a at 19.00, b: 18.00 is acme-b's; the 20.00 it came with was acme-a's",
+      async (_how, again) => {
+        const s = await business();
+        const id = await s.make("draft, no order");
+        await s.move(id, s.b);
+        if (again)
+          for (const l of (await s.read(id)).items)
+            await s.prisma.invoiceItem.update({ where: { id: l.id }, data: { id: `${l.id}-2` } });
+        await s.move(id, s.a);
+        await s.save(id, (l) => (l.productId === s.cola.id ? { unitPrice: 19 } : {}));
+        await s.move(id, s.b);
+        expect((await s.shown(id))[0]).toMatchObject({ was: 19, price: 18 });
+        expect(await s.book(id)).toMatchObject({ total: 515, prices: [19, 24, 120] });
+        await s.useAll(id); // Cola: 95.00 becomes 90.00, not 100.00
+        expect(await s.book(id)).toMatchObject({ total: 489, prices: [18, 22.8, 114] });
+      },
+      60_000,
+    );
 
     it("a, b, a, b untouched: acme-b's own prices, as on the first move", async () => {
       const s = await business();

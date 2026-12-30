@@ -92,14 +92,15 @@ describe("W-3621 T9: who gets the moved prices", () => {
   });
 
   it.each([
-    ["was on the invoice when it came: not theirs", "o1", undefined, true],
-    ["was added while it was with them: theirs", "o2", 20, true],
-    ["came with a move that wrote no lines down: not theirs", "o2", undefined, false],
+    ["was on the invoice when it came: not theirs", "o1", undefined, "p1"],
+    ["was made again under new ids: not theirs", "o2", undefined, "p1"],
+    ["is of a product that wasn't there: theirs", "o2", 20, "p2"],
+    ["came with a move that wrote no lines down: not theirs", "o2", undefined, null],
   ])(
     "a line whose earlier price can't be told apart %s",
-    async (_name, orderItemId, price, written) => {
+    async (_name, orderItemId, price, productId) => {
       const at = (id: string, unitPrice: number) => ({ ...line, id, orderItemId, unitPrice });
-      const came = ["x1", "x2"].map((id) => ({ ...at(id, 20), orderItemId: "o1" }));
+      const came = ["x1", "x2"].map((id) => ({ ...at(id, 20), orderItemId: "o1", productId }));
       const step = (from: string, to: string, items?: object[]) => ({
         meta: {
           ...meta,
@@ -113,13 +114,30 @@ describe("W-3621 T9: who gets the moved prices", () => {
         .mockResolvedValue([
           step("a", "b", [at("l1", 19), at("l2", 19)]),
           step("b", "a", [at("l1", 20), at("l2", 20)]),
-          step("a", "b", written ? came : undefined),
+          step("a", "b", productId ? came : undefined),
         ]);
       const items = [at("l1", 19), at("l2", 19)];
       const out = await movedPricesOf(prismaWith(read), undefined, { ...inv, items });
       expect(out?.map((m) => m.price)).toEqual([price, price]);
     },
   );
+
+  it.each([
+    [
+      "a line that is only named says so with its price",
+      { priceType: "PROMO" },
+      { price: 20, left: true },
+    ],
+    ["any other line has nothing to offer", {}, {}],
+  ])("back at a former customer, the price already right: %s", async (_name, more, then) => {
+    const back = { before: { customerId: "b" }, after: { customerId: "a" } };
+    const read = jest.fn().mockResolvedValue([{ meta }, { meta: { ...meta, ...back } }]);
+    const out = await movedPricesOf(prismaWith(read), undefined, {
+      ...inv,
+      items: [{ ...line, ...more }],
+    });
+    expect(out).toEqual([{ id: "l1", was: 20, reason: "deal for a", ...then }]);
+  });
 
   it("History shows the move without its lines", async () => {
     const row = {
