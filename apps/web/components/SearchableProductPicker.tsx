@@ -270,15 +270,7 @@ export function SearchableProductPicker({
     !!asyncMode &&
     (typing.current || search !== debouncedSearch || isLoading || lookupNote === LOOKUP_FAILED);
   React.useEffect(() => () => void (pickersGone++, lookup.current++), []);
-  React.useEffect(() => {
-    if (!taken) return;
-    setSearch("");
-    setOpen(false);
-  }, [taken]);
-  // `named`: before the list has settled, Enter picks its row only when that has the text in its name.
-  const top = open ? visibleProducts[highlight] : undefined;
-  const typed = search.trim().toLowerCase();
-  const named = top && displayProductName(top).toLowerCase().includes(typed) ? top : undefined;
+  React.useEffect(() => void (taken && (setSearch(""), setOpen(false))), [taken]);
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
   // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
@@ -323,6 +315,9 @@ export function SearchableProductPicker({
       e.preventDefault();
       e.stopPropagation();
       e.currentTarget.select(); // the next scan replaces this code instead of adding to it
+      const row = visibleProducts[highlight];
+      const text = search.trim().toLowerCase();
+      const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
       if (named) handleSelect(named);
       void pickByCode(search, named);
       return;
@@ -353,7 +348,6 @@ export function SearchableProductPicker({
         }
       }}
       onKeyDown={handleKeyDown}
-      data-enter={(unsettled() ? named : top) ? "picks" : ""}
       aria-controls={open ? listId : undefined}
       aria-activedescendant={
         open && visibleProducts[highlight] ? `${listId}-${highlight}` : undefined

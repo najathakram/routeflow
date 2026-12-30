@@ -1,6 +1,6 @@
 import * as React from "react";
 import { act, createEvent } from "@testing-library/react";
-import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import { screen, within, fireEvent, renderWithProviders } from "@/test-utils/render";
 import NewBillPage from "./page";
 import SavedBillPage from "./[id]/page";
 
@@ -16,8 +16,10 @@ jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null
 /** The real button, for the scanner's keys, and beside it a press that ends as a camera scan does. */
 let mockCamera = "";
 jest.mock("@/components/BarcodeScannerButton", () => {
-  const { BarcodeScannerButton: Real } = jest.requireActual("@/components/BarcodeScannerButton");
+  const actual = jest.requireActual("@/components/BarcodeScannerButton");
+  const Real = actual.BarcodeScannerButton;
   return {
+    ...actual,
     BarcodeScannerButton: (props: { onScan: (code: string) => void; title?: string }) => (
       <>
         <Real {...props} />
@@ -132,6 +134,18 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
+/** The box whose text is highlighted: as in a browser the next key goes over it. */
+let marked: unknown;
+beforeEach(() => {
+  marked = undefined;
+  jest.spyOn(HTMLInputElement.prototype, "select").mockImplementation(function (
+    this: HTMLInputElement,
+  ) {
+    if (this.type === "number") marked = this; // the saved bill's product search highlights its own text
+  });
+});
+afterEach(() => jest.restoreAllMocks());
+
 const asked = () => mockGet.mock.calls.filter(([url]) => /\/products\/barcode\//.test(url)).length;
 const numbers = () => screen.getAllByRole<HTMLInputElement>("spinbutton"); // qty, pack, cost a line
 /** A line's boxes. The name is the first text box above its Qty. */
@@ -148,7 +162,9 @@ const shown = () =>
     return `${name.value} | ${qty.value} | ${pack.value} | ${Number(cost.value) || ""}`;
   });
 const set = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
-const press = (name: RegExp | string) => fireEvent.click(screen.getByRole("button", { name }));
+/** `hidden`: a notice lies outside New bill's window. */
+const press = (name: RegExp | string) =>
+  fireEvent.click(screen.getByRole("button", { name, hidden: true }));
 
 let clock = 0;
 async function wait(ms: number) {
@@ -159,12 +175,15 @@ function timed(event: Event, el: HTMLElement) {
   Object.defineProperty(event, "timeStamp", { value: clock });
   return fireEvent(el, event);
 }
-/** Text that arrives at the end of a box. A number box takes no letters and, as Chromium, no second point. */
+/** Text that arrives in a box: at its end, or over what is highlighted. A number box takes no letters, no second point. */
 let dot = ""; // jsdom has no number "4.", a browser waits for the next digit
 function put(el: HTMLInputElement, text: string) {
   const number = el.type === "number";
-  if (number && text === ".") return void (dot = el.value.includes(".") ? "" : ".");
-  const value = el.value + (number ? dot + text.replace(/[^\d.]/g, "") : text);
+  if (number && text && !/[\d.-]/.test(text)) return;
+  const before = marked === el ? "" : el.value;
+  marked = undefined;
+  if (number && text === ".") return void (dot = before.includes(".") ? "" : ".");
+  const value = before + (number ? dot + text.replace(/[^\d.]/g, "") : text);
   dot = "";
   if (value !== el.value)
     timed(createEvent.input(el, { target: { value }, data: text, inputType: "insertText" }), el);
@@ -174,26 +193,24 @@ async function type(el: HTMLInputElement, text: string, gap = 10) {
   focus(el);
   for (const key of text) {
     await wait(gap);
-    timed(createEvent.keyDown(el, { key }), el);
-    put(el, key);
+    if (timed(createEvent.keyDown(el, { key }), el)) put(el, key);
   }
 }
 /** As the key does in a browser: a point just typed goes first. */
 function backspace(el: HTMLInputElement) {
   key(el, "Backspace");
   if (dot) return void (dot = "");
+  if (marked === el) return put(el, "");
   const target = { value: el.value.slice(0, -1).replace(/\.$/, "") };
   if (/\.\d$/.test(el.value)) dot = ".";
   timed(createEvent.input(el, { target, inputType: "deleteContentBackward" }), el);
 }
 /** Types over what the box holds, as after a double click or Tab into it. */
 async function typeOver(el: HTMLInputElement, text: string, gap = 150) {
+  if (document.activeElement === el) fireEvent.mouseDown(el);
   focus(el);
-  await wait(gap);
-  timed(createEvent.keyDown(el, { key: text[0] }), el);
-  const target = { value: text[0] };
-  timed(createEvent.input(el, { target, data: text[0], inputType: "insertText" }), el);
-  await type(el, text.slice(1), gap);
+  marked = el;
+  await type(el, text, gap);
 }
 const key = (el: HTMLElement, name: string) => timed(createEvent.keyDown(el, { key: name }), el);
 /** As a browser: Tab leaves the box unless somebody stopped it. */
@@ -236,6 +253,7 @@ async function pick(n: number, name: string) {
   const el = boxes(n).name;
   if (document.activeElement === el) (fireEvent.mouseDown(el), fireEvent.click(el));
   focus(el);
+  if (!screen.queryByRole("listbox")) (act(() => el.blur()), focus(el)); // a scan shut the list
   if (el.value) set(el, "");
   await act(() => jest.advanceTimersByTimeAsync(400));
   fireEvent.mouseDown(screen.getAllByRole("option", { name: new RegExp(name) })[0]);
@@ -391,7 +409,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     await scan(boxes(1).cost, B);
     await reply();
     await reply();
-    expect(boxes(1).cost).toHaveValue(4.5);
+    expect(shown()).toEqual([COLA_3, "Acme Bag | 1 |  | 4.5"]);
     await pick(1, "Acme Crate");
     expect(shown()[1]).toBe("Acme Crate | 1 |  | 4.5");
   });
@@ -400,7 +418,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     await page.open([["", "1"]]);
     await scan(boxes(1).cost, B);
     await reply();
-    expect(shown()).toEqual([COLA_3, EMPTY, BAG_1]);
+    expect(shown()).toEqual([COLA_3, BAG_1]);
     await pick(1, "Acme Crate");
     expect(shown()[1]).toBe(CRATE_1);
   });
@@ -485,7 +503,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(shown()).toEqual([COLA_3, CRATE_1, BAG_1]);
     });
 
-    it("typed over before the answer: the text stays and the code is named", async () => {
+    it("typed over before the answer: the text stays, the scan is a line of its own", async () => {
       await page.open([["", "1"]]);
       await scan(boxes(1).name, B);
       set(boxes(1).name, "");
@@ -493,8 +511,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       await type(boxes(1).name, "Freight", 150);
       await reply();
       await wait(400);
-      expect(shown()).toEqual([COLA_3, "Freight | 1 |  | "]);
-      expect(screen.getByText(`Not on the bill: ${B}`)).toBeInTheDocument();
+      expect(shown()).toEqual([COLA_3, "Freight | 1 |  | ", BAG_1]);
     });
   });
 
@@ -502,11 +519,9 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     it.each(["cost", "name"] as Box[])("in %s: the line stays, one message", async (box) => {
       await page.open();
       focus(boxes(0)[box]);
-      const typed = boxes(0)[box].value + NONE;
       await scan(boxes(0)[box], NONE);
       await reply();
-      expect(boxes(0)[box].value).toBe(typed);
-      expect(shown()).toHaveLength(1);
+      expect(shown()).toEqual([COLA_3]);
       expect(screen.getAllByText(`Item not found: ${NONE}`)).toHaveLength(1);
       expect(screen.queryByText(/No product was picked/)).toBeNull();
     });
@@ -531,27 +546,23 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     });
   });
 
-  it("no network: nothing changes, it says so; Enter again counts it once", async () => {
+  it("no network: nothing changes, it says so; scanned again it counts once", async () => {
     await page.open();
     down = true;
     await scan(boxes(0).cost, B);
     await reply();
-    expect(boxes(0).cost.value).toBe(`9.99${B}`);
+    expect(shown()).toEqual([COLA_3]);
     expect(screen.getByText(`${B}: Scan lookup failed — try again`)).toBeInTheDocument();
     down = false;
-    key(boxes(0).cost, "Enter");
+    await scan(boxes(0).cost, B);
     await reply();
     expect(shown()).toEqual([COLA_3, BAG_1]);
   });
 
-  it("a longer saved code starts with it: counted only with Enter", async () => {
+  it("a longer saved code starts with it: the keys were a whole scan, so it counts without Enter", async () => {
     near["CRATE-1"] = [{ ...CRATE, sku: "CRATE-10" }];
     await page.open();
     await scan(boxes(0).name, "CRATE-1", "no end key");
-    await reply();
-    expect(shown()).toHaveLength(1);
-    expect(screen.getByText("CRATE-1: Press Enter to add it.")).toBeInTheDocument();
-    key(boxes(0).name, "Enter");
     await reply();
     expect(shown()).toEqual([COLA_3, BAG_1]);
   });
@@ -587,6 +598,188 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     expect(sent()).toEqual([["cola 3 x 9.99", "bag 1 x 2.5"]]);
   });
 
+  describe("the figures of a scanned line", () => {
+    const DELETE = (el: HTMLInputElement) => {
+      const target = { value: el.value.slice(0, -1) };
+      timed(createEvent.input(el, { target, inputType: "deleteContentBackward" }), el);
+    };
+
+    describe.each(["Enter", "Tab", "no end key"] as End[])("%s", (end) => {
+      it.each(["qty", "pack", "cost", "name"] as Box[])(
+        "in %s: the line is itself again before the lookup answers",
+        async (box) => {
+          await page.open();
+          await scan(boxes(0)[box], B, end);
+          expect(answers).toHaveLength(1);
+          expect(shown()).toEqual([COLA_3]);
+        },
+      );
+    });
+
+    it.each([
+      ["found", B, false],
+      ["not found", NONE, false],
+      ["no network", B, true],
+      ["no answer", "never", false],
+    ])("whatever the lookup answers, the field is not written: %s", async (_, code, offline) => {
+      await page.open();
+      down = offline;
+      await scan(boxes(0).qty, code === "never" ? B : code);
+      await type(boxes(0).qty, "5", 150);
+      if (code === "never") await wait(7_000);
+      else await reply();
+      expect(boxes(0).qty).toHaveValue(5);
+    });
+
+    it.each([
+      ["qty", "5", "Acme Cola | 5 |  | 9.99"],
+      ["cost", "13", "Acme Cola | 3 |  | 13"],
+    ] as Array<[Box, string, string]>)(
+      "R-5238, scan in %s, %s, scan before the first answer: the figure stays, both count",
+      async (box, figure, line) => {
+        await page.open();
+        await scan(boxes(0)[box], B);
+        await type(boxes(0)[box], figure, 150);
+        await scan(boxes(0)[box], K);
+        await reply();
+        await reply();
+        expect(shown()).toEqual([line, BAG_1, CRATE_1]);
+      },
+    );
+
+    it("R-5239, scan, 5, to the cost and back, 7: 7", async () => {
+      await page.open();
+      const { qty, cost } = boxes(0);
+      await scan(qty, B);
+      await type(qty, "5", 150);
+      tab(qty);
+      await typeOver(cost, "13.75");
+      tab(cost);
+      await typeOver(qty, "7");
+      await reply();
+      await wait(400); // the product waits for the last key
+      expect(shown()).toEqual(["Acme Cola | 7 |  | 13.75", BAG_1]);
+    });
+
+    it("R-5239, scan, 5, its own code: 6", async () => {
+      await page.open();
+      await scan(boxes(0).qty, B);
+      await type(boxes(0).qty, "5", 150);
+      await scan(boxes(0).qty, C);
+      await reply();
+      await reply();
+      expect(shown()).toEqual(["Acme Cola | 6 |  | 9.99", BAG_1]);
+    });
+
+    it("R-5239, scan, 24, the 4 replaced with the mouse: 25", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      await scan(qty, B);
+      await type(qty, "24", 150);
+      fireEvent.mouseDown(qty);
+      await wait(150);
+      timed(createEvent.keyDown(qty, { key: "5" }), qty);
+      const over = { target: { value: "25" }, data: "5", inputType: "insertText" };
+      timed(createEvent.input(qty, over), qty);
+      await reply();
+      await wait(400); // the product waits for the last key
+      expect(shown()).toEqual(["Acme Cola | 25 |  | 9.99", BAG_1]);
+    });
+
+    it("R-5239, scan, 5, a delete without a key, 2: 2", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      await scan(qty, B);
+      await type(qty, "5", 150);
+      DELETE(qty);
+      await type(qty, "2", 150);
+      await reply();
+      await wait(400); // the product waits for the last key
+      expect(shown()).toEqual(["Acme Cola | 2 |  | 9.99", BAG_1]);
+    });
+
+    it.each([150, 200, 250])("R-5239, no end key, 24 begun %s ms later: 24", async (gap) => {
+      await page.open();
+      const { qty } = boxes(0);
+      await wait(1_000);
+      await type(qty, B);
+      await wait(gap - 10);
+      await type(qty, "2");
+      await wait(140);
+      await type(qty, "4");
+      await reply();
+      await wait(400); // the product waits for the last key
+      expect(shown()).toEqual(["Acme Cola | 24 |  | 9.99", BAG_1]);
+    });
+
+    it("its own code while 24 is typed: 24, and one on its own line", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      await scan(qty, C);
+      await type(qty, "2", 150);
+      await reply();
+      await type(qty, "4", 150);
+      await wait(400); // the product waits for the last key
+      expect(shown().map((l) => l.split(" | ").slice(0, 2).join(" "))).toEqual([
+        "Acme Cola 24",
+        "Acme Cola 1",
+      ]);
+      expect(boxes(0).cost).toHaveValue(9.99);
+    });
+
+    it("a figure like a code: named, Put it back writes it", async () => {
+      await page.open();
+      await typeOver(boxes(0).cost, "12345678");
+      await wait(400);
+      expect(shown()).toEqual([COLA_3]);
+      await reply();
+      expect(screen.getByText("Item not found: 12345678")).toBeInTheDocument();
+      press("Put it back");
+      expect(shown()).toEqual(["Acme Cola | 3 |  | 12345678"]);
+      expect(boxes(0).cost).toHaveFocus();
+    });
+
+    it("Put it back once its line is gone: the other lines stay", async () => {
+      await page.open([["Acme Cola", "7"]]);
+      await scan(boxes(0).cost, NONE);
+      await reply();
+      removeLine(0);
+      press("Put it back");
+      expect(shown()).toEqual(["Acme Cola | 7 |  | 9.99"]);
+    });
+
+    it.each(["qty", "name"] as Box[])("a code in %s cut by a pause counts", async (box) => {
+      await page.open();
+      await type(boxes(0)[box], B.slice(0, 7));
+      await wait(200);
+      await type(boxes(0)[box], B.slice(7));
+      key(boxes(0)[box], "Enter");
+      await reply();
+      expect(shown()).toEqual([COLA_3, BAG_1]);
+    });
+
+    it("a slow scanner, 140 ms a key, counts", async () => {
+      await page.open();
+      await typeOver(boxes(0).qty, B, 140);
+      key(boxes(0).qty, "Enter");
+      await reply();
+      expect(shown()).toEqual([COLA_3, BAG_1]);
+    });
+
+    it("the product goes on an empty line while a cut scan is in its cost: no digit is left", async () => {
+      await page.open([["", "1"]]);
+      await scan(boxes(1).cost, B);
+      await type(boxes(1).cost, K.slice(0, 7));
+      await reply();
+      await wait(100);
+      await type(boxes(1).cost, K.slice(7));
+      key(boxes(1).cost, "Enter");
+      await reply();
+      await wait(400); // the product waits for the last key
+      expect(shown()).toEqual([COLA_3, BAG_1, CRATE_1]);
+    });
+  });
+
   describe("found in the reviews of W-3302", () => {
     it("scan, tap the same product in the list, scan again: 2", async () => {
       await page.open([["", "1"]]);
@@ -612,6 +805,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     it("Freight, Enter, then Qty: the list stays shut and nothing is said", async () => {
       await page.open([["", "1"]]);
       await type(boxes(1).name, "Freight", 150);
+      await wait(200); // a hand's Enter
       key(boxes(1).name, "Enter");
       tab(boxes(1).name);
       focus(boxes(1).qty);
@@ -621,16 +815,6 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(screen.queryByRole("listbox")).toBeNull();
       expect(screen.queryByText(/Item not found|Not on the bill/)).toBeNull();
     });
-
-    it("Escape before the answer drops the scan and names it", async () => {
-      await page.open([["", "1"]]);
-      await scan(boxes(1).name, B);
-      key(boxes(1).name, "Escape");
-      await reply();
-      expect(shown()).toHaveLength(2);
-      expect(screen.queryByDisplayValue("Acme Bag")).toBeNull();
-      expect(screen.getByText(`Not on the bill: ${B}`)).toBeInTheDocument();
-    });
   });
 
   describe("a person typing", () => {
@@ -639,7 +823,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       async (cost) => {
         await page.open();
         set(boxes(0).cost, "");
-        await type(boxes(0).cost, cost, 60);
+        await type(boxes(0).cost, cost, cost === "1234567" ? 150 : 60);
         key(boxes(0).cost, "Enter");
         await wait(500);
         tab(boxes(0).cost);
@@ -654,6 +838,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     ])("%s, Enter, then %s: whole", async (text, more) => {
       await page.open([["", "1"]]);
       await type(boxes(1).name, text, 150);
+      await wait(200); // a hand's Enter; the line's own scan button reads one within 150 ms
       key(boxes(1).name, "Enter");
       await wait(400);
       await reply();
@@ -837,7 +1022,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       ["", "13.", "75", "Acme Cola | 3 |  | 13.75"],
       ["9.99", "13.0", "5", "Acme Cola | 3 |  | 13.05"],
       ["9.99", "13.", "", "Acme Cola | 3 |  | 13"],
-      ["9.99", "-", "", COLA_3],
+      ["9.99", "-", "", "Acme Cola | 3 |  | "], // over the highlighted 9.99
     ])("R-5216, a scan in a cost of %j, the answer after %s, then %j", async (...given) => {
       const [before, first, rest, line] = given;
       await page.open();
@@ -854,35 +1039,16 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(shown()).toEqual([line, BAG_1]);
     });
 
-    it("R-5216, a scan's digits taken back with Backspace: the box is left as it is", async () => {
-      await page.open();
-      await scan(boxes(0).qty, B);
-      await type(boxes(0).qty, "2", 150);
-      backspace(boxes(0).qty);
-      backspace(boxes(0).qty);
-      const left = boxes(0).qty.value;
-      await type(boxes(0).qty, "7", 150); // no digit of the code: with it the box holds the scan again
-      await reply();
-      await wait(400);
-      expect(boxes(0).qty).toHaveValue(Number(left + "7"));
-    });
-
     it.each(["qty", "pack", "cost"] as Box[])(
       "R-5216, a scan in %s: what is put back is selected, so the count typed next goes over it",
       async (box) => {
-        const selected = jest.spyOn(HTMLInputElement.prototype, "select");
         await page.open();
         await scan(boxes(0)[box], B);
-        selected.mockClear();
-        await reply();
-        expect(selected.mock.contexts).toEqual([boxes(0)[box]]);
-        await scan(boxes(0)[box], B);
+        expect(marked).toBe(boxes(0)[box]);
         await type(boxes(0)[box], "24", 150);
-        selected.mockClear();
         await reply();
         await wait(400);
-        expect(selected).not.toHaveBeenCalled(); // the next key goes on behind 24
-        selected.mockRestore();
+        expect(marked).toBeUndefined(); // the next key goes on behind 24
       },
     );
 
@@ -895,6 +1061,15 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
 });
 
 describe("saved draft, old lines", () => {
+  // On New bill Escape closes the window when no list is open, as from any other field.
+  it("Escape before the answer: the scan has left the field, so it counts", async () => {
+    await pages["saved draft"].open([["", "1"]]);
+    await scan(boxes(1).name, B);
+    key(boxes(1).name, "Escape");
+    await reply();
+    expect(shown()).toEqual([COLA_3, BAG_1]);
+  });
+
   it("lines without a product or a case size: a scan beside them changes nothing on them", async () => {
     bill.items = [line("i1", null, 2, 15), line("i2", COLA, 3, 9.99, { packSize: null })];
     renderWithProviders(<SavedBillPage />);
@@ -942,7 +1117,118 @@ describe("New bill, its one empty line", () => {
     await scan(boxes(0).cost, B);
     await reply();
     await reply();
-    expect(shown()).toEqual([" | 4 |  | 4.5", BAG_1]);
+    expect(shown()).toEqual(["Acme Bag | 4 |  | 4.5"]);
+  });
+});
+
+/** The scanner stops for 0.8 s inside a code: its last digits look like a typed cost. */
+describe.each(Object.keys(pages) as Array<keyof typeof pages>)(
+  "%s, a scan in two parts",
+  (name) => {
+    const CHECK = /two parts.*Unit Cost on line 1/;
+    const submits = (el: HTMLElement) => key(el, "Enter"); // false: the form is not sent
+    async function broken() {
+      await pages[name].open();
+      const { cost } = boxes(0);
+      focus(cost);
+      await type(cost, B);
+      await wait(145);
+      await type(cost, "7330000", 75);
+      await wait(811);
+      await type(cost, "00011", 65);
+      return cost;
+    }
+
+    it("the scanner's Enter sends nothing and names the field; the next one goes", async () => {
+      const cost = await broken();
+      expect(submits(cost)).toBe(false);
+      expect(screen.getAllByText(CHECK).length).toBeGreaterThan(0);
+      expect([document.activeElement, marked]).toEqual([cost, cost]);
+      expect(cost.value).toBe("00011");
+      await wait(1100);
+      expect(submits(cost)).toBe(true);
+    });
+
+    it("a scanner that sends Enter twice: nothing is sent", async () => {
+      const cost = await broken();
+      expect([submits(cost), submits(cost)]).toEqual([false, false]);
+    });
+
+    it.each(["Tab", "no end key", "a click elsewhere"])(
+      "%s: the field is named too",
+      async (end) => {
+        const cost = await broken();
+        if (end === "Tab") tab(cost);
+        if (end === "a click elsewhere") act(() => cost.blur());
+        await wait(400);
+        expect(screen.getAllByText(CHECK).length).toBeGreaterThan(0);
+      },
+    );
+
+    it("in the product field: named, and its Enter picks and sends nothing", async () => {
+      await pages[name].open();
+      const field = boxes(0).name;
+      focus(field);
+      await type(field, B.slice(0, 9), 75);
+      await wait(811);
+      await type(field, "035", 65);
+      expect(submits(field)).toBe(false);
+      expect(screen.getAllByText(/two parts.*the product on line 1/).length).toBeGreaterThan(0);
+      tab(field);
+      expect(shown()).toEqual([COLA_3]);
+    });
+
+    it("two codes in one silence, the first one is found: the broken one is still named", async () => {
+      await pages[name].open();
+      const field = boxes(0).name;
+      focus(field);
+      await type(field, "CRATE-1");
+      await wait(145);
+      await type(field, "733000");
+      await wait(400);
+      await reply(1);
+      await type(field, "00011", 65);
+      expect(submits(field)).toBe(false);
+      expect(screen.getAllByText(/two parts.*the product on line 1/).length).toBeGreaterThan(0);
+    });
+
+    it("a click clears it: the next Enter goes", async () => {
+      const cost = await broken();
+      fireEvent.mouseDown(cost);
+      await wait(1100);
+      expect(submits(cost)).toBe(true);
+    });
+
+    it("5 digits typed slowly with no broken scan before: Enter goes, nothing is said", async () => {
+      await pages[name].open();
+      const { cost } = boxes(0);
+      await typeOver(cost, "12345", 250);
+      await wait(200);
+      expect(submits(cost)).toBe(true);
+      expect(screen.queryByText(/two parts/)).toBeNull();
+    });
+
+    it("a whole scan without an end key, then a typed cost: Enter goes, nothing is said", async () => {
+      await pages[name].open();
+      const { cost } = boxes(0);
+      await scan(cost, B, "no end key");
+      await reply();
+      await typeOver(cost, "12345", 250);
+      await wait(200);
+      expect(submits(cost)).toBe(true);
+      expect(screen.queryByText(/two parts/)).toBeNull();
+    });
+  },
+);
+
+describe("New bill, another line's scan", () => {
+  it("the empty line left alone on the bill keeps the cost typed on it", async () => {
+    await pages["New bill"].open([["", "1"]]);
+    await type(boxes(1).cost, "4.50", 250);
+    await scan(boxes(0).qty, B);
+    removeLine(0);
+    await reply();
+    expect(shown()).toEqual([" | 1 |  | 4.5", BAG_1]);
   });
 });
 
@@ -1012,22 +1298,20 @@ describe("text over a product's name (part C)", () => {
   });
 
   it.each(Object.keys(pages) as Array<keyof typeof pages>)(
-    "%s: a line saved as text because its code was not found is named after the save",
+    "%s: Put it back, then the code is sent as the line's text",
     async (name) => {
       await pages[name].open([["", "1"]]);
       // On a saved draft a line without a product has its text in Description.
       const text = screen.queryByPlaceholderText<HTMLInputElement>("Description") ?? boxes(1).name;
       await scan(text, NONE);
       await reply();
+      expect(text).toHaveValue("");
+      press("Put it back");
+      expect(text).toHaveValue(NONE);
       set(boxes(1).cost, "2");
       press(pages[name].save);
       await wait(0);
       expect(sent()).toEqual([["cola 3 x 9.99", `${NONE} 1 x 2`]]);
-      await waitFor(() =>
-        expect(
-          screen.getByText(`${NONE} is on the bill as text, without a product.`),
-        ).toBeInTheDocument(),
-      );
     },
   );
 });

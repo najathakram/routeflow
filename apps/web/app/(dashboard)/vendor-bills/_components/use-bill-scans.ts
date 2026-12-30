@@ -1,14 +1,14 @@
 import * as React from "react";
-import { useToast } from "@routeflow/ui/web";
+import { useToast, type ToastAction } from "@routeflow/ui/web";
 import { SCAN_LOOKUP_TIMEOUT_MS } from "@/lib/barcode-resolve";
 import type { resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
 type Found = Awaited<ReturnType<typeof resolveBillScan>>;
 /** `title`: why it is not on the bill. `quiet`: no end key, so no Save is taken back (W-3592). */
-type Scan = { title: string; said?: boolean; quiet?: Quiet };
+type Scan = { title: string; said?: boolean; quiet?: Quiet; action?: ToastAction };
 /** `calm`: no scan is being typed now. `left`: its text is still in the box, so there is something to name. */
-type Quiet = { calm: () => Promise<void>; left: () => boolean; line?: boolean }; // `line`: always a message
+type Quiet = { calm: () => Promise<void>; left: () => boolean };
 
 /**
  * W-3302: the scan box's lookups of one bill form. Save or Create waits for them, 6 seconds at most, then runs once
@@ -32,22 +32,21 @@ export function useBillScans(holds: boolean) {
   const box = React.useRef<HTMLInputElement>(null);
   /** Asks now about a scan still resting in the box, unless `late`; returns the text left in the box (W-3592). */
   const ask = React.useRef<(late?: boolean) => string>(() => "");
-  /** The scan being typed in a line's field (W-3584): `now` asks about it, `calm` waits for its last key. */
-  const lines = React.useRef<{ now: () => void; calm: () => Promise<void> | undefined }>(undefined);
-  const unfound = React.useRef(new Set<string>());
+  /** The scan being typed in a line's field (W-3584): `now` ends it, `calm` waits for its last key. */
+  const lines = React.useRef<{ now: () => void; calm: () => Promise<void> }>(undefined);
 
   /** Says a code that is not on the bill, once. A waiting Save on a saved bill is taken back. */
   function miss(scan: Scan, waits: boolean) {
     // The line under the box names one code, once nothing else is looked up. More than that needs a message.
     const seen = !waits && !scans.current.length && !scan.title.includes(", ");
-    const box = scan.quiet && !scan.quiet.line;
-    if (scan.said || (box && (waits || seen || !scan.quiet!.left()))) return;
+    if (scan.said || (scan.quiet && (waits || seen || !scan.quiet.left()))) return;
     scan.said = true;
     const back = waits && holds && !scan.quiet;
     if (back) setPressed(null);
-    else if (waits && !holds) left.current.push(scan);
+    else if (waits) left.current.push(scan);
     const description = "The bill isn't saved yet. Save again to save it without this item.";
-    toast({ title: scan.title, variant: "error", ...(back && { description }) });
+    const more = scan.action && { action: scan.action, duration: 8000 };
+    toast({ title: scan.title, variant: "error", ...(back && { description }), ...more });
   }
 
   React.useEffect(() => () => void (scans.current = []), []); // the page is left
@@ -88,10 +87,10 @@ export function useBillScans(holds: boolean) {
     find: Promise<Omit<Found, "product"> & { product?: P }>,
     add: (product: P) => string | void,
     quiet?: Quiet,
+    action?: ToastAction,
   ) {
-    const scan: Scan = { title: `${code.trim()} was not added in time.`, quiet };
+    const scan: Scan = { title: `${code.trim()} was not added in time.`, quiet, action };
     const before = turn.current;
-    code.split(", ").forEach((c) => unfound.current.add(c.trim()));
     const late = new Promise((end) => setTimeout(end, SCAN_LOOKUP_TIMEOUT_MS));
     const ready = Promise.all([find, before]).then(async ([answer]) => {
       await Promise.all([quiet?.calm(), lines.current?.calm()]);
@@ -104,7 +103,7 @@ export function useBillScans(holds: boolean) {
     const open = scans.current.includes(scan);
     keep(scans.current.filter((s) => s !== scan));
     const missing = found.product && open && add(found.product);
-    if (found.product && !missing) return void unfound.current.delete(code.trim());
+    if (found.product && !missing) return;
     if (missing) scan.title = `Not on the bill: ${missing}`;
     else
       scan.title = found.miss.includes(code.trim()) ? found.miss : `${code.trim()}: ${found.miss}`;
@@ -137,16 +136,11 @@ export function useBillScans(holds: boolean) {
       else if (text) toast({ title: `Left in the scan box, not added: ${text}`, variant: "error" });
       return wait;
     },
-    /** After a save: the lines whose code was not found, and after a create that waited the codes not on the bill. */
-    sayLeftOut(items: Array<{ productId?: string; description: string }>) {
-      const texts = items.filter((i) => !i.productId).map((i) => i.description.trim());
-      const codes = [...new Set(texts)].filter((text) => unfound.current.has(text));
-      for (const code of codes)
-        toast({ title: `${code} is on the bill as text, without a product.`, variant: "error" });
+    /** After a create that waited: the codes that are not on the bill. */
+    sayLeftOut() {
       const title = "The bill was created without this item.";
       for (const { title: description } of left.current.splice(0))
-        if (!codes.some((code) => description.includes(code)))
-          toast({ title, description, variant: "error" });
+        toast({ title, description, variant: "error" });
     },
   };
 }

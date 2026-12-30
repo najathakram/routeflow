@@ -62,7 +62,7 @@ import { ProductCombobox, type ProductOption } from "./_components/ProductCombob
 import { BillScanBox } from "./_components/BillScanBox";
 import { withScanned } from "./_components/bill-scan";
 import { useBillScans } from "./_components/use-bill-scans";
-import { useLineScans } from "./_components/use-line-scans";
+import { lineOf, useLineScans } from "./_components/use-line-scans";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
@@ -149,6 +149,9 @@ const STATUS_OPTIONS: Array<{ value: "" | VendorBillStatus; label: string }> = [
 
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
 
+const fillLine = (row: LineItemRow, product: ProductOption) =>
+  patchLine(row, { ...pickLineUpdate(product, row), description: displayProductName(product) });
+
 function CreateBillModal({
   isOpen,
   onClose,
@@ -212,20 +215,14 @@ function CreateBillModal({
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
   const scans = useBillScans(false);
-  const lines = useLineScans<LineItemRow>(scans, lineItems, setLineItems, {
-    add(rows, product, inLine) {
-      // Replace a single empty item if present
-      const [one, more] = rows;
-      const blank = one && !more && !one.productId && !one.description;
-      const typed = inLine && blank && (one.unitCost || one.qty !== "1");
-      return withScanned<LineItemRow>(blank && !typed ? [] : rows, product, (fresh) => fresh);
-    },
-    fill: (row, product) =>
-      patchLine(row, {
-        ...pickLineUpdate(product, row),
-        description: displayProductName(product),
-      }),
-  });
+  const add = (rows: LineItemRow[], product: ProductOption, inLine?: boolean) => {
+    // Replace a single empty item if present; a scan in another line leaves a figure typed on it
+    const [one] = rows;
+    const figure = inLine && (one.unitCost || one.packSize || one.qty !== "1");
+    const blank = rows.length === 1 && !one.productId && !one.description && !figure;
+    return withScanned<LineItemRow>(blank ? [] : rows, product, (fresh) => fresh);
+  };
+  const lines = useLineScans(scans, lineItems, setLineItems, add, fillLine);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
@@ -415,7 +412,7 @@ function CreateBillModal({
         onSuccess: (bill) => {
           kept.clear(bill);
           billSaved(supplierId, purchaseOrderId, items, bill);
-          scans.sayLeftOut(items);
+          scans.sayLeftOut();
           onClose();
         },
         onError: (err: unknown) => {
@@ -754,7 +751,7 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      camera={() => lines.camera(i)}
+                      camera={(product) => lines.count(product, lineOf(row))}
                       taken={lines.taken(row)}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);

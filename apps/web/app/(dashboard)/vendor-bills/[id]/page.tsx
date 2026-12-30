@@ -691,7 +691,6 @@ const costMissing = (row: EditLineItemRow) =>
   parseFloat(row.qty) > 0 &&
   (row.unitCost === "" || Number.isNaN(parseFloat(row.unitCost)));
 
-/** The line with a picked product on it. */
 const pickedRow = (row: EditLineItemRow, product: Parameters<typeof linePrefillFor>[0]) =>
   patchRow(row, { ...linePrefillFor(product, row), filled: !row.touched });
 const patchRow = (row: EditLineItemRow, patch: Partial<EditLineItemRow>): EditLineItemRow => ({
@@ -725,9 +724,8 @@ function EditLineItems({
   // One read for every line: the case hint needs each product's pieces per box.
   const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
-  const update = (i: number, patch: Partial<EditLineItemRow>) => {
+  const update = (i: number, patch: Partial<EditLineItemRow>) =>
     onChange((prev) => prev.map((row, idx) => (idx === i ? patchRow(row, patch) : row)));
-  };
 
   const remove = (i: number) => onChange((prev) => prev.filter((_, idx) => idx !== i));
   const add = () => onChange((prev) => [...prev, emptyRow()]);
@@ -970,8 +968,7 @@ export default function VendorBillDetailPage() {
       packSize: packSize ? String(packSize) : "",
       filled: true,
     }));
-  const put = { add, fill: pickedRow };
-  const lines = useLineScans(scans, editItems, setEditItems, put, updateBill.isPending);
+  const lines = useLineScans(scans, editItems, setEditItems, add, pickedRow, updateBill.isPending);
   const { restart } = scans;
   const setEditing = React.useCallback(
     (on: boolean) => {
@@ -1310,7 +1307,6 @@ export default function VendorBillDetailPage() {
       },
       {
         onSuccess: () => {
-          scans.sayLeftOut(items);
           setEditing(false);
           toast({ title: "Bill updated", variant: "success" });
         },

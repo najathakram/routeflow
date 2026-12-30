@@ -68,10 +68,9 @@ export function ProductCombobox({
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   /** Id of the message under the field while it is wrong. */
   errorId?: string;
-  /** Where the camera's next product goes (`useLineScans`); without it, on this line. */
-  camera?: () => (product: ProductOption) => void;
-  /** Changes when a scan was taken out of the field. */
-  taken?: object;
+  /** Where a scan with the line's button goes (`useLineScans`); without it, on this line. */
+  camera?: (product: ProductOption) => void;
+  taken?: object; // new when a scan was taken out of the field
 }) {
   const { toast } = useToast();
   const [search, setSearch] = React.useState(value.description);
@@ -80,6 +79,7 @@ export function ProductCombobox({
     setSearch(value.description);
   }, [value.productId, value.description, taken]);
   const [open, setOpen] = React.useState(false);
+  const barcodeInputRef = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => void (taken && setOpen(false)), [taken]);
   const containerRef = React.useRef<HTMLDivElement>(null);
 
@@ -141,8 +141,9 @@ export function ProductCombobox({
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  const handleBarcodeScanned = async (code: string) => {
-    const put = camera?.() ?? handleSelect;
+  const handleBarcodeScanned = async (code: string, source?: "field") => {
+    // Typed into a line without a product: the code is its text now, and the product takes its place.
+    const put = camera && !(source && !value.productId) ? camera : handleSelect;
     const { product, matches, miss } = await resolveBillScan(code);
     if (product) return put(product);
     toast({ title: miss, variant: "error" });
@@ -155,15 +156,15 @@ export function ProductCombobox({
   return (
     <div ref={containerRef} className="relative flex gap-1">
       <input
+        ref={barcodeInputRef}
         type="text"
         placeholder="Search product or scan barcode…"
         value={search}
         onChange={(e) => {
-          const description = e.target.value;
-          setSearch(description);
+          setSearch(e.target.value);
           // Emptied, the product is off the line, as on a saved bill: what is typed then is the line's text.
-          if (!description) onChange({ description, productId: "" });
-          else if (!value.productId) onChange({ description });
+          if (!e.target.value) onChange({ description: "", productId: "" });
+          else if (!value.productId) onChange({ description: e.target.value });
           setOpen(true);
         }}
         // The focus a refused Create sets leaves the list shut, so the message under the field can be read.
@@ -188,7 +189,11 @@ export function ProductCombobox({
           errorId ? "border-danger" : "border-surface-border",
         )}
       />
-      <BarcodeScannerButton onScan={handleBarcodeScanned} title="Scan product barcode" />
+      <BarcodeScannerButton
+        inputRef={barcodeInputRef}
+        onScan={handleBarcodeScanned}
+        title="Scan product barcode"
+      />
       {/* W-2971: portalled, so the bill window's scroll body cannot clip it */}
       <AnchoredList anchorRef={containerRef} open={open} maxHeight={280}>
         <div {...leave.listProps}>
