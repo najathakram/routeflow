@@ -207,6 +207,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/KeepAsCreditPayment.tsx`: `KeepAsCreditPayment({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/MirrorDelivery.tsx`: `MirrorDelivery(props)`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/MovedPricesNote.tsx`: `MovedPricesNote(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/NoEmailModal.tsx`: `type SendBlocked`, `NoEmailModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status, saleInvoice)`, `PaymentRowActions({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
@@ -241,6 +242,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/nothing-surprising.ts`: `movedCredit(a)`, `nothingSurprising(preview, shownTotal, exemptButTaxed)`, `interface SoldLine`, `interface Sold`, `soldAs(lines, match)`, `soldQty(pieces, {…})`, `stockCount(rows, lines)`, `stockWords(rows, lines)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/undo-save.ts`: `useCloseUndo()`, `undoOffer({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useMovedPrices.tsx`: `useMovedPrices(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useStartCarry.ts`: `useStartCarry(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
@@ -353,7 +355,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/invoice-out-of-step.ts`: `type OutOfStepInvoice`, `type OutOfStep`, `outOfStepOf(invoices?)`, `OUT_OF_STEP_BADGE_COPY`, `OUT_OF_STEP_NOTICE_COPY`, `LANDED_ON_INVOICE_COPY`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-far-from-list.ts`: `lineFarFromListReference(it)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-status.ts`: `displayLineStatus(li, orderStatus, fulfillPath?)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/order-edit-rebase.ts`: `interface RebaseDeps`, `rebaseEditItems(items, base, fresh, deps)`, `rebasePendingDeletes(ids, fresh)`, `interface ReloadSnapshot`, `rebaseOnReload(s, fresh, base)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/order-edit-rebase.ts`: `interface RebaseDeps`, `rebaseEditItems(items, base, fresh, deps)`, `rebasePendingDeletes(ids, fresh, base)`, `interface ReloadSnapshot`, `rebaseOnReload(s, fresh, base)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original, priceEditAllowed)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/own-replay.ts`: `type SentLine`, `interface ServerOrder`, `interface Baseline`, `serverHoldsWhatWasSent(sentLines, server, base, opts)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/phone-action-items.ts`: `interface PhoneActionContext`, `phoneActionItems(c)`
@@ -630,6 +632,7 @@
 - `apps/web/app/(dashboard)/settings/_components/BusinessCard.tsx`: `useBusinessStatus()`, `BusinessCard(props)`
 - `apps/web/app/(dashboard)/settings/_components/BusinessIdentityFields.tsx`: `NAME_ADMIN_ONLY_COPY`, `NAME_SAVE_FAILED_COPY`, `EMAIL_READ_ONLY_COPY`, `splitProfileIdentity(values)`, `useSaveBusinessName()`, `BusinessIdentityFields(props)`
 - `apps/web/app/(dashboard)/settings/_components/BuyerOversellCard.tsx`: `OVERSELL_COPY`, `BuyerOversellCard({…})`
+- `apps/web/app/(dashboard)/settings/_components/CostDisplayCard.tsx`: `COST_DISPLAY_COPY`, `CostDisplayCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/CreditAutoApplyCard.tsx`: `CREDIT_AUTO_APPLY_HELPER`, `CreditAutoApplyCard()`
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
 - `apps/web/app/(dashboard)/settings/_components/DueDigestCard.tsx`: `DUE_DIGEST_COPY`, `DueDigestCard({…})`
@@ -662,6 +665,3 @@
 - `apps/web/app/(dashboard)/settings/_components/RouteDefaultsCard.tsx`: `RouteDefaultsCard()`
 - `apps/web/app/(dashboard)/settings/_components/SendingDomainCard.tsx`: `SendingDomainCard()`
 - `apps/web/app/(dashboard)/settings/_components/SettingsCardLoadState.tsx`: `SettingsCardLoadState({…})`
-- `apps/web/app/(dashboard)/settings/_components/SettingsFinder.tsx`: `SettingsFinder({…})`
-- `apps/web/app/(dashboard)/settings/_components/SettingsHub.tsx`: `type LooseCard`, `SettingsHub({…})`
-- `apps/web/app/(dashboard)/settings/_components/SettingsRail.tsx`: `SettingsRail({…})`

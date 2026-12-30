@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { CostPage } from "@/test-utils/cost-page";
 import NewInvoicePage from "./page";
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
 
@@ -115,7 +116,11 @@ async function pickCustomer(user: User, name: string) {
 }
 async function openSale(customer = "Beta Co") {
   const user = userEvent.setup();
-  renderWithProviders(<NewInvoicePage />);
+  renderWithProviders(
+    <CostPage>
+      <NewInvoicePage />
+    </CostPage>,
+  );
   await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   await pickCustomer(user, customer);
   // the memory answer is in hand before the pick (the start decides only from an answer already there)
@@ -211,7 +216,11 @@ describe("W-1870 PR-3: the new invoice starts at the customer's last price", () 
         },
       });
     const user = userEvent.setup();
-    renderWithProviders(<NewInvoicePage />);
+    renderWithProviders(
+      <CostPage>
+        <NewInvoicePage />
+      </CostPage>,
+    );
     await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await pickCustomer(user, special ? "Acme Co" : "Beta Co");
     await new Promise((r) => setTimeout(r, 30));
@@ -293,7 +302,11 @@ describe("W-1870 PR-3: the new invoice starts at the customer's last price", () 
       }),
     );
     const user = userEvent.setup();
-    renderWithProviders(<NewInvoicePage />);
+    renderWithProviders(
+      <CostPage>
+        <NewInvoicePage />
+      </CostPage>,
+    );
     await user.click(await screen.findByRole("button", { name: /^restore/i }));
     await screen.findByDisplayValue("Cola Case");
     await new Promise((r) => setTimeout(r, 30));

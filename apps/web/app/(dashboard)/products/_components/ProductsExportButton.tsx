@@ -5,6 +5,7 @@ import { Download } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { csvFilename, downloadCsvBlob } from "@/lib/export";
 import { exportErrorMessage, exportTailWarning, isoDay } from "@/lib/csv-export-request";
 
@@ -51,6 +52,7 @@ export function ProductsExportButton({
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { shown: costShown } = useCostDisplay();
   const [open, setOpen] = React.useState(false);
   const [from, setFrom] = React.useState(() => presetFrom(30));
   const [to, setTo] = React.useState(() => isoDay(0));
@@ -80,6 +82,8 @@ export function ProductsExportButton({
           section: filters.section || undefined,
           from,
           to,
+          // W-3689: costs hidden on this page stay out of its file
+          hideCost: costShown ? undefined : "true",
         },
         responseType: "blob",
       });

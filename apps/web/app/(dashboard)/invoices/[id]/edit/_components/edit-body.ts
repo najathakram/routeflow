@@ -49,6 +49,8 @@ export interface LineItemState extends NewLineUnitFields {
   /** Operator-attested pack (integer >= 2) set by unlocking; sent as `unitsPerBox`. */
   attestedPack?: number;
   productId?: string;
+  /** W-3746: the picked product's regulated category, for the tax in the total. Never sent. */
+  trackedCategoryId?: string | null;
   /** W-2653: added by "Add a charge" on a sent sale: a typed fee line with no product. */
   charge?: boolean;
   description: string;

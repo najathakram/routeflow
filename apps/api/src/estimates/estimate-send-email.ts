@@ -2,8 +2,6 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -25,7 +23,7 @@ import {
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import { resolveRecipientEmail } from "../invoices/invoice-reminder-email";
-import { SEND_THROTTLE_MAX, SEND_THROTTLE_WINDOW_MS } from "../invoices/invoice-send-state";
+import { assertUnderSendCap } from "../invoices/invoice-send-state";
 import { ESTIMATE_EMAIL_FROM } from "./estimate-moves";
 import { EstimatePdfService } from "./estimate-pdf.service";
 import { EstimatesService } from "./estimates.service";
@@ -239,25 +237,13 @@ async function sendLocked(deps: EstimateSendEmailDeps, id: string, body: SendEst
 
   const now = deps.now ?? new Date();
   if (tenantId) {
-    const recent = await deps.prisma.emailDelivery.count({
-      where: {
-        tenantId,
-        kind: "ESTIMATE_SENT",
-        entityType: "Estimate",
-        entityId: est.id,
-        createdAt: { gte: new Date(now.getTime() - SEND_THROTTLE_WINDOW_MS) },
-      },
-    });
-    if (recent >= SEND_THROTTLE_MAX) {
-      throw new HttpException(
-        {
-          code: API_ERROR_CODES.EMAIL_SEND_THROTTLED,
-          message:
-            "This estimate was just emailed several times. Wait a few minutes before emailing it again.",
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    const of = {
+      tenantId,
+      kind: "ESTIMATE_SENT",
+      entityType: "Estimate",
+      entityId: est.id,
+    } as const;
+    await assertUnderSendCap(deps.prisma, of, "estimate", now);
   }
 
   if (!(await deps.emailService.isEmailConfigured())) {

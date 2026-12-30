@@ -648,6 +648,15 @@ const ENTRIES: IndexEntry[] = [
     ["fifo", "average cost", "cogs", "cost"],
   ),
   ...card(
+    "costs-on-screen",
+    "Costs on screen",
+    "Whether pages open with costs hidden or shown",
+    "costing",
+    "selling",
+    "Costing",
+    ["cost", "hide cost", "show cost", "eye", "margin", "profit", "privacy"],
+  ),
+  ...card(
     "margin-floors",
     "Margin floors",
     "Warn when a price falls below your margin floor",

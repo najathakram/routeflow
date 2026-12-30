@@ -1,3 +1,4 @@
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { flushSync } from "react-dom";
 import { DEFAULT_PACK_LABEL, billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
 import { usePurchaseOrder } from "@/lib/api/inventory";
@@ -234,11 +235,12 @@ type HintProps = Parameters<typeof PackLine>[0];
 function BoxCostNote({ row, products, className }: HintProps) {
   const product = products.find((p) => p.id === row.productId);
   const note = product && boxCostQuestion(row, product);
+  const { shown } = useCostDisplay();
   if (!note) return null;
   const pieces = count(note.pieces, "piece");
   return (
     <p role="status" className={`min-w-0 break-words text-xs text-navy/70 ${className ?? ""}`}>
-      {`Check the bill: is ${fmt(+row.unitCost)} for ${pieces} or for a box of ${note.box}? This line needs the cost for ${pieces}.`}
+      {`Check the bill: is ${shown ? fmt(+row.unitCost) : "the cost"} for ${pieces} or for a box of ${note.box}? This line needs the cost for ${pieces}.`}
     </p>
   );
 }

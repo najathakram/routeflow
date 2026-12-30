@@ -1,3 +1,17 @@
+import type { CostDisplay, PolicyKey } from "../policy/policy-registry";
+
+/**
+ * W-3689 (owner, 12-15): a NEW business starts with costs hidden behind the eye. Written as its stored choice at creation;
+ * an existing business has no row and keeps the registry default ("standard"). Same two callers, same pin as below.
+ */
+export const newTenantCostDisplay = (tenantId: string) => ({
+  tenantId,
+  key: "pricing.costDisplay" satisfies PolicyKey,
+  scopeType: "TENANT" as const,
+  value: "hidden" satisfies CostDisplay,
+  reason: "Default for a new business",
+});
+
 /**
  * The TenantConfig row a NEW business is created with (B1660 PR-3d, R-1617).
  *

@@ -33,6 +33,8 @@ jest.mock("@/lib/api/counter-sale", () => ({
   useCounterSaleGate: () => ({ showButton: false }),
 }));
 jest.mock("@/lib/auth-context", () => ({
+  // W-3689: the cost eye reads the role from the optional context to decide whether to ask for permissions; none here.
+  useOptionalAuth: () => null,
   useAuth: () => ({
     isAuthenticated: true,
     isLoading: false,

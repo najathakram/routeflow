@@ -163,13 +163,18 @@ describe("PolicyService.effectiveForClient", () => {
       "invoicing.priceDisclosure": '["discount"]',
       "invoicing.paymentMethods": '["CASH","CHECK","ZELLE","ACH","CREDIT_CARD","OTHER"]',
       "invoicing.defaultPaymentMethod": "none",
-      "pricing.costDisplay": "visible", // W-2207: no row = visible (existing businesses keep cost showing)
+      "pricing.costDisplay": "standard", // W-3689: no row = no choice made, every page as before
     });
   });
 
-  it("an invalid stored pricing.costDisplay reads visible (W-2207)", async () => {
+  it("an invalid stored pricing.costDisplay reads standard (W-2207, W-3689)", async () => {
     const { svc } = build([row({ key: "pricing.costDisplay", value: true })]);
-    expect((await svc.effectiveForClient(T))["pricing.costDisplay"]).toBe("visible");
+    expect((await svc.effectiveForClient(T))["pricing.costDisplay"]).toBe("standard");
+  });
+
+  it("a stored shown is a choice, told apart from no choice (W-3689)", async () => {
+    const { svc } = build([row({ key: "pricing.costDisplay", value: "shown" })]);
+    expect((await svc.effectiveForClient(T))["pricing.costDisplay"]).toBe("shown");
   });
 
   it("with no rows every value is today's default", async () => {
@@ -180,7 +185,7 @@ describe("PolicyService.effectiveForClient", () => {
       // W-1474 R3: the payment-method list and default, client-visible (method names only).
       "invoicing.paymentMethods": '["CASH","CHECK","ZELLE","ACH","CREDIT_CARD","OTHER"]',
       "invoicing.defaultPaymentMethod": "none",
-      "pricing.costDisplay": "visible", // W-2207: no row = visible (existing businesses keep cost showing)
+      "pricing.costDisplay": "standard", // W-3689: no row = no choice made, every page as before
     });
   });
 

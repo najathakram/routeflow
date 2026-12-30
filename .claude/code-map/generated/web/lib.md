@@ -182,6 +182,7 @@
 - `apps/web/lib/local-fulfilment-guard.ts`: `interface LocalFulfilmentTarget`, `assertLocalFulfilmentTarget(t)`, `isLocalOnlyLane(env)`
 - `apps/web/lib/local-url.ts`: `isLocalUrl(url)`
 - `apps/web/lib/marketing-routes.ts`: `MARKETING_PAGE_PATHS`
+- `apps/web/lib/moved-prices.ts`: `priceDiffers(a, b)`, `offerOf(m, now, before)`, `movedWords`
 - `apps/web/lib/mutation-error-toast.ts`: `HANDLED_CODES`, `handleMutationError(error, mutation, toast, router, readOnlyState?)`
 - `apps/web/lib/natural-date.ts`: `type DayOrder`, `interface NaturalDateOptions`, `parseNaturalDate(input, today, opts)`, `dayLabel(day, today)`, `weekdayShort(day)`, `relativeDaysLabel(day, today)`, `longDay(day)`, `monthYearLabel(key)`, `fullDayName(day)`, `looksLikeScanCode(text)`
 - `apps/web/lib/nav-shortcuts.ts`: `isEditableElement(el)`, `interface NavShortcutDeps`, `createNavShortcutHandler(deps)`

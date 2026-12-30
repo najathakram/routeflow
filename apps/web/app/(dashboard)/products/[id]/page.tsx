@@ -33,6 +33,7 @@ import {
   useCreateProduct,
   type ApiProduct,
 } from "@/lib/api/products";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { CostHistoryCard } from "./CostHistoryCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import {
@@ -1375,6 +1376,7 @@ export default function ProductDetailPage() {
                   ) : (
                     <>
                       <EditButton onClick={startEdit} />
+                      <CostEye />
                       <ProductHeaderControls
                         product={product}
                         reactivateFlow={reactivateFlow}
