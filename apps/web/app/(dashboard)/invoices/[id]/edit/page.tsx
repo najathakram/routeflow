@@ -2149,7 +2149,7 @@ export default function EditInvoicePage() {
                       <span className="text-[11px] font-medium text-navy/60">Line total</span>
                       <span className="font-medium text-navy">{fmt.format(lineTotal(item))}</span>
                     </div>
-                    {moved.under(item.key)}
+                    {!fam.was(item.key) && moved.under(item.key)}
                     {fam.under(item.key)}
                   </div>
                 ))}

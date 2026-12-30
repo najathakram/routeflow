@@ -29,6 +29,9 @@ export const movedWords = {
   then: (price: number, who: string) =>
     `It was ${money(price)} when this invoice was last with ${who}.`,
   putBack: (price: number) => `Put back ${money(price)}`,
+  /** A button's full name for a screen reader: many lines have one. */
+  useFor: (action: string, name: string) => `${action} for ${name}`,
+  undoFor: (name: string, before: number) => `Undo ${name}: back to ${money(before)}`,
   was: (before: number) => `Was ${money(before)}.`,
   isBack: "The earlier price is back.",
   areBack: "The earlier prices are back.",

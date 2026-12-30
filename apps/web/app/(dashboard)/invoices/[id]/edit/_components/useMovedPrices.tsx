@@ -128,8 +128,15 @@ export function useMovedPrices(o: {
     return (
       <div data-moved-prices="" className="contents">
         <FamilyPriceOffer
+          quiet
           text={text}
           action={action}
+          label={
+            action &&
+            (r.marked
+              ? words.undoFor(r.it.description, r.before)
+              : words.useFor(action, r.it.description))
+          }
           onAction={press([r], r.marked ? key : undefined)}
         />
       </div>

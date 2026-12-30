@@ -142,9 +142,9 @@ const fields = () => screen.getAllByLabelText("Unit price") as HTMLInputElement[
 const values = () => fields().map((r) => r.value);
 const cell = (row: number) => fields()[row].parentElement!;
 const button = (name: string | RegExp) => screen.queryByRole("button", { name });
-const press = async (user: User, name: string | RegExp, nth = 0) => {
+const press = async (user: User, name: string | RegExp) => {
   clock += 700;
-  await user.click(screen.getAllByRole("button", { name })[nth]);
+  await user.click(screen.getByRole("button", { name }));
   await act(() => new Promise((r) => setTimeout(r, 0)));
 };
 async function type(user: User, row: number, price: string) {
@@ -192,12 +192,12 @@ it("a second press right after the first is not an Undo", async () => {
 it("each: one line, its own Undo, and the rest still offered", async () => {
   const { user } = await open([cola(), gum(), water()], own());
   expect(screen.getByText("acme-b's price is $18.00.")).toBeInTheDocument();
-  await press(user, "Use $18.00");
+  expect(screen.getAllByRole("status")).toHaveLength(1); // the lines' own sentences aren't read out by themselves
+  await press(user, "Use $18.00 for Cola");
   expect(values()).toEqual(["18.00", "24.00", "120.00"]);
   expect(screen.getByText("Was $20.00.")).toHaveFocus();
   expect(button("Update all 2 prices")).toBeInTheDocument();
-  // the first Undo is the sentence's, the second the line's
-  await press(user, "Undo", 1);
+  await press(user, "Undo Cola: back to $20.00");
   expect(values()).toEqual(["20.00", "24.00", "120.00"]);
   expect(screen.getByText("acme-b's price is $18.00.")).toHaveFocus();
 });
@@ -219,7 +219,7 @@ it("a price typed by hand keeps its own Undo, and Undo all leaves it alone", asy
   await press(user, "Update all 2 prices");
   await press(user, "Undo all");
   expect(values()).toEqual(["19.00", "24.00", "120.00"]);
-  await press(user, "Undo");
+  await press(user, "Undo Cola: back to $20.00");
   expect(values()).toEqual(["20.00", "24.00", "120.00"]);
 });
 
@@ -264,7 +264,7 @@ it("back at a former customer: the price it had there", async () => {
     screen.getByText("It was $20.00 when this invoice was last with acme-b."),
   ).toBeInTheDocument();
   expect(button("Update the price")).toBeInTheDocument();
-  await press(user, "Put back $20.00");
+  await press(user, "Put back $20.00 for Cola");
   expect(values()).toEqual(["20.00"]);
 });
 
@@ -294,10 +294,24 @@ it("left out: named once, no button; a line whose price is already right is not 
   expect(button(/^Undo/)).not.toBeInTheDocument();
 });
 
+it("a flavor moved by the family button says what it was once", async () => {
+  const bar = (flavor: string) => line(`Acme Bar 15K 5CT - ${flavor}`, 20, { qty: 1 });
+  const items = [bar("Lime"), bar("Mango")];
+  const { user } = await open(
+    items,
+    items.map((l) => ({ id: l.id, was: 20, price: 18 })),
+  );
+  await type(user, 0, "17");
+  await press(user, "Make it $17.00 too");
+  expect(values()).toEqual(["17.00", "17.00"]);
+  expect(screen.getAllByText("Was $20.00.")).toHaveLength(2); // one for each line
+  expect(screen.getAllByRole("button", { name: /^Undo .*Mango/ })).toHaveLength(1);
+});
+
 it("Undo with nothing to offer after it keeps the cursor on a sentence", async () => {
   const { user } = await open([cola()], [{ id: "li-Cola", was: 20, price: 20 }]);
   await type(user, 0, "19");
-  await press(user, "Undo");
+  await press(user, "Undo Cola: back to $20.00");
   expect(screen.getByText("The earlier price is back.")).toHaveFocus();
 });
 
