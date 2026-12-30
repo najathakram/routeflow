@@ -20,6 +20,7 @@ const source = (over: Partial<CreditMemoPdfSource> = {}): CreditMemoPdfSource =>
   customer: { businessName: "Acme Market" },
   invoice: { invoiceNumber: "INV-7" },
   lines: [{ description: "Cola 12oz", quantity: "24 pcs (2 Cases)", amount: "1200.00" }],
+  linesTax: 34.5,
   uses: [
     { invoiceNumber: "INV-9", amount: 20, status: "LIVE" },
     { invoiceNumber: "INV-10", amount: 10, status: "LIVE" },
@@ -96,23 +97,31 @@ describe("credit memo paper: line amounts never add up to more than the memo (W-
     quantity,
     amount,
   });
-  const build = (amount: string, lines: CreditMemoPdfSource["lines"]) =>
-    buildCreditMemoPdfModel(source({ amount, lines }), "UTC", NOW);
+  const build = (amount: string, lines: CreditMemoPdfSource["lines"], linesTax = 0) =>
+    buildCreditMemoPdfModel(source({ amount, lines, linesTax }), "UTC", NOW);
 
-  it.each([
+  it.each<[string, string, string[], number?]>([
     ["cut down by an invoice void", "40.00", ["100.00"]],
     ["a hold approved for less", "99.99", ["60.00", "40.00"]],
-  ])("%s: names and quantities stay, line amounts and the tax words go", (_n, amount, amounts) => {
-    const m = build(
-      amount,
-      amounts.map((a) => line(a)),
-    );
-    expect(m.rows).toEqual(
-      amounts.map(() => ({ description: "Cola 12oz", quantity: "24 pcs", amount: null })),
-    );
-    expect(m.linesAreBeforeTax).toBe(false);
-    expect(m.amount).toBe(`$${amount}`);
-  });
+    // 100.00 + 8.25 tax approved for 104.00; the approval scales the stored tax to 7.93
+    ["a taxed hold approved for less, still above its lines", "104.00", ["60.00", "40.00"], 7.93],
+    ["a taxed hold approved for exactly its lines", "100.00", ["60.00", "40.00"], 7.62],
+    ["a memo that stored only some of its lines", "100.00", ["60.00"]],
+  ])(
+    "%s: names and quantities stay, line amounts and the tax words go",
+    (_n, amount, amounts, tax = 0) => {
+      const m = build(
+        amount,
+        amounts.map((a) => line(a)),
+        tax,
+      );
+      expect(m.rows).toEqual(
+        amounts.map(() => ({ description: "Cola 12oz", quantity: "24 pcs", amount: null })),
+      );
+      expect(m.linesAreBeforeTax).toBe(false);
+      expect(m.amount).toBe(`$${amount}`);
+    },
+  );
 
   it("lines equal to the memo print their amounts and no tax words, float dust included", () => {
     const m = build("0.30", [line("0.10"), line("0.20")]);
@@ -121,7 +130,7 @@ describe("credit memo paper: line amounts never add up to more than the memo (W-
   });
 
   it("a taxed return says its lines are before tax", () => {
-    const m = build("108.25", [line("100.00")]);
+    const m = build("108.25", [line("100.00")], 8.25);
     expect(m.rows[0].amount).toBe("$100.00");
     expect(m.linesAreBeforeTax).toBe(true);
   });

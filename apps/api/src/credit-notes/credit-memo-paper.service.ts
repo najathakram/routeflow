@@ -18,6 +18,7 @@ import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../com
 import { escapeHtml } from "../common/html-escape";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 import { loadPdfLetterhead } from "../common/pdf-letterhead";
+import { SPLIT_TAX_SUM, splitTax } from "../common/refund-net-terms";
 import { requireTenantContext } from "../common/require-tenant-context";
 import type { StatementTenantInfo } from "../buyer/statement-pdf-shared";
 import { creditUsesOf, toCreditUseLines } from "../customers/credit-uses";
@@ -42,8 +43,6 @@ type SoldLine = Omit<OrderLineForPieces, "product">;
 function quantityText(qty: Num, line?: SoldLine, inPieces = false): string | null {
   const n = Number(qty);
   if (!(n > 0)) return null;
-  const split = line?.boxes != null || line?.pieces != null;
-  if (split && !Number.isInteger(n)) return `${n} pcs`; // boxes and pieces are whole, so part of a piece has no split
   const text = line ? lineLeftText(line, n, 1) : String(n);
   return inPieces && text === String(n) ? `${n} pcs` : text;
 }
@@ -170,15 +169,20 @@ export class CreditMemoPaperService {
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: { invoiceItemId: true, amount: true, qty: true },
     });
+    const ret = await this.returnOf(memo.id);
     const lines = items.length
-      ? await this.creditedLines(memo.id, items)
-      : await this.returnedLines(memo.id);
+      ? await this.creditedLines(items, ret != null)
+      : await this.returnedLines(ret);
     // Every use, not the page's first few.
     const { lines: uses } = toCreditUseLines(
       (await creditUsesOf(db, { creditNoteIds: [memo.id] })).get(memo.id),
       Number.MAX_SAFE_INTEGER,
     );
-    const model = buildCreditMemoPdfModel({ ...memo, lines, uses }, tenant?.timeZone, now);
+    const model = buildCreditMemoPdfModel(
+      { ...memo, lines, linesTax: splitTax(ret), uses },
+      tenant?.timeZone,
+      now,
+    );
     const element = React.createElement(CreditMemoPdfTemplate as any, {
       model,
       tenant,
@@ -203,13 +207,10 @@ export class CreditMemoPaperService {
    * credit of an amount the stored count is worked out from the money (2.4 of 24), nobody typed it, so it isn't printed.
    */
   private async creditedLines(
-    creditNoteId: string,
     items: Array<{ invoiceItemId: string | null; amount: Num; qty: Num }>,
+    fromReturn: boolean,
   ) {
     const ids = items.flatMap((i) => (i.invoiceItemId ? [i.invoiceItemId] : []));
-    const fromReturn = await this.prisma
-      .forTenant()
-      .return.findFirst({ where: { creditNoteId }, select: { id: true } });
     const sold = await this.prisma.forTenant().invoiceItem.findMany({
       where: { id: { in: ids } },
       select: {
@@ -235,12 +236,13 @@ export class CreditMemoPaperService {
     });
   }
 
-  /** A memo made from products, or a return refunded as one sum, has no lines of its own: what came back is on its return. */
-  private async returnedLines(creditNoteId: string) {
-    const ret = await this.prisma.forTenant().return.findFirst({
+  /** The return this memo pays for, if any, with the tax split stored on it. */
+  private returnOf(creditNoteId: string) {
+    return this.prisma.forTenant().return.findFirst({
       where: { creditNoteId },
       select: {
         kind: true,
+        ...SPLIT_TAX_SUM,
         items: {
           orderBy: { id: "asc" },
           select: {
@@ -250,14 +252,22 @@ export class CreditMemoPaperService {
             product: { select: LINE_NAME_PRODUCT_SELECT },
           },
         },
-        order: { select: { lineItems: { select: PACK_LINE_SELECT } } },
       },
     });
+  }
+
+  /** A memo made from products, or a return refunded as one sum, has no lines of its own: what came back is on its return. */
+  private async returnedLines(ret: Awaited<ReturnType<CreditMemoPaperService["returnOf"]>>) {
+    // By their own ids: a product return can bring back lines sold on other orders than the one it hangs on.
+    const ids = (ret?.items ?? []).flatMap((i) => i.sourceOrderItemId ?? []);
+    const sold = await this.prisma
+      .forTenant()
+      .orderItem.findMany({ where: { id: { in: ids } }, select: PACK_LINE_SELECT });
     return (ret?.items ?? []).map((i) => ({
       description: displayLineDescription(i.product.name, i.product),
       quantity: quantityText(
         i.qty,
-        ret?.order.lineItems.find((l) => l.id === i.sourceOrderItemId),
+        sold.find((l) => l.id === i.sourceOrderItemId),
         ret?.kind === "INLINE",
       ),
       amount: i.subtotal,

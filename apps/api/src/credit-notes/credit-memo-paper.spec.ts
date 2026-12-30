@@ -58,6 +58,7 @@ type Over = {
   auditFails?: boolean;
   amount?: string;
   items?: Array<{ invoiceItemId: string | null; amount: string; qty: string }>;
+  soldLines?: Array<{ id: string } & Record<string, unknown>>;
   invoiceLine?: Record<string, unknown>;
   ret?: Record<string, unknown> | null;
 };
@@ -102,6 +103,11 @@ function makeSetup(over: Over = {}, misses: string[] = []) {
       ),
     },
     return: { findFirst: jest.fn(async (_a: any) => over.ret ?? null) },
+    orderItem: {
+      findMany: jest.fn(async ({ where }: any) =>
+        (over.soldLines ?? []).filter((l) => where.id.in.includes(l.id)),
+      ),
+    },
     invoiceItem: {
       findMany: jest.fn(async () => [
         {
@@ -385,7 +391,7 @@ describe("credit memo paper: the lines of each kind of memo (W-3658)", () => {
     product: COLA,
     ...over,
   });
-  const inline = (...items: unknown[]) => ({ kind: "INLINE", items, order: { lineItems: [] } });
+  const inline = (...items: unknown[]) => ({ kind: "INLINE", items });
 
   it("a return refunded on invoice lines: the line's name, its quantity in the line's own unit, its amount", async () => {
     const { model, db } = await paper({ ret: inline() });
@@ -432,10 +438,9 @@ describe("credit memo paper: the lines of each kind of memo (W-3658)", () => {
     const { model } = await paper({
       amount: "25.98",
       items: [],
-      ret: {
-        ...inline(item({ sourceOrderItemId: "ol-1" })),
-        order: { lineItems: [{ id: "ol-1", productId: "p-1", qty: "24.000", ...CASE_OF_12 }] },
-      },
+      // the sold line is found by its own id, whichever order it was on
+      ret: { ...inline(item({ sourceOrderItemId: "ol-1" })), creditTax: "1.98" },
+      soldLines: [{ id: "ol-1", productId: "p-1", qty: "24.000", ...CASE_OF_12 }],
     });
     expect(model.rows).toEqual([
       { description: "Cola 12oz", quantity: "24 pcs (2 Cases)", amount: "$24.00" },
@@ -444,14 +449,12 @@ describe("credit memo paper: the lines of each kind of memo (W-3658)", () => {
   });
 
   it("a legacy line with no split: INLINE counts pieces, a standard return the line's own bare count", async () => {
-    const legacy = {
-      items: [item({ sourceOrderItemId: "ol-1" })],
-      order: { lineItems: [{ id: "ol-1", productId: "p-1", qty: "24.000", unitsPerBox: 12 }] },
-    };
-    const one = await paper({ items: [], ret: { kind: "INLINE", ...legacy } });
+    const legacy = { items: [item({ sourceOrderItemId: "ol-1" })] };
+    const soldLines = [{ id: "ol-1", productId: "p-1", qty: "24.000", unitsPerBox: 12 }];
+    const one = await paper({ items: [], soldLines, ret: { kind: "INLINE", ...legacy } });
     expect(one.model.rows[0].quantity).toBe("24 pcs");
     mockRender.mockClear();
-    const two = await paper({ items: [], ret: { kind: "STANDARD", ...legacy } });
+    const two = await paper({ items: [], soldLines, ret: { kind: "STANDARD", ...legacy } });
     expect(two.model.rows[0].quantity).toBe("24");
   });
 
@@ -478,10 +481,7 @@ describe("credit memo paper: the lines of each kind of memo (W-3658)", () => {
     expect(model.amount).toBe(`$${over.amount}`);
   });
 
-  it("a part of a box prints as pieces only, and a stored quantity of 0 prints none", async () => {
-    const part = [{ invoiceItemId: "ii-1", amount: "10.00", qty: "2.400" }];
-    expect((await paper({ items: part, ret: inline() })).model.rows[0].quantity).toBe("2.4 pcs");
-    mockRender.mockClear();
+  it("a stored quantity of 0 prints none", async () => {
     const none = [{ invoiceItemId: "ii-1", amount: "10.00", qty: "0.000" }];
     expect((await paper({ items: none, ret: inline() })).model.rows[0].quantity).toBeNull();
   });

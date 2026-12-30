@@ -14,6 +14,11 @@ jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn(), post: jest.fn() },
 }));
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
 jest.mock("@/lib/print-pdf-blob", () => ({ printPdfBlob: jest.fn() }));
 jest.mock("@/lib/export", () => ({ downloadCsvBlob: jest.fn() }));
 
@@ -26,6 +31,7 @@ const refused = (status: number, code: string) => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockDenied = [];
   get.mockResolvedValue({ data: {} }); // the providers read preferences on mount
   seedSession("OPERATOR");
 });
@@ -48,6 +54,12 @@ describe("CreditMemoPaperActions (W-3658)", () => {
     expect(screen.queryByRole("button", { name: "Email credit memo" })).toBeNull();
     expect(screen.getByRole("button", { name: "Print" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "PDF" })).toBeInTheDocument();
+  });
+
+  it("staff without Finance print and download, and get no Email button", () => {
+    mockDenied = ["FINANCE"];
+    renderWithProviders(<CreditMemoPaperActions memo={memo} />);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Print", "PDF"]);
   });
 
   it("sends only on a press, and says where it went", async () => {

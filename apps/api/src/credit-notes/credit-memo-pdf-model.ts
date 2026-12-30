@@ -29,6 +29,8 @@ export interface CreditMemoPdfSource {
   customer: { businessName: string } | null;
   invoice: { invoiceNumber: string } | null;
   lines: Array<{ description: string | null; quantity: string | null; amount: Num | null }>;
+  /** The tax stored for those lines; 0 on staff's own credit, whose lines are the whole amount. */
+  linesTax: number;
   /** As the page lists them (`toCreditUseLines`): newest first, an undone use marked. */
   uses: Array<{ invoiceNumber: string | null; amount: number; status: "LIVE" | "UNDONE" }>;
 }
@@ -42,7 +44,7 @@ export interface CreditMemoPdfModel {
   customerName: string | null;
   againstLabel: string | null;
   rows: Array<{ description: string; quantity: string | null; amount: string | null }>;
-  /** True when printed line amounts add up to less than the credit amount: the rest is tax. */
+  /** True when the printed line amounts leave out tax that the credit amount holds. */
   linesAreBeforeTax: boolean;
   amount: string;
   totals: Array<{ label: string; value: string }>;
@@ -61,10 +63,12 @@ export function buildCreditMemoPdfModel(
   const expires = memo.expiresAt ? new Date(memo.expiresAt) : null;
   const credit = roundMoney(Number(memo.amount));
   const linesTotal = sumSignedMoney(memo.lines.map((l) => Number(l.amount ?? 0)));
+  // A void or a smaller approval can cut a memo: lines that don't add up to it, with their tax, print no amounts.
+  const addsUp = roundMoney(linesTotal + memo.linesTax) === credit;
   const lines = memo.lines.map((l) => ({
     description: l.description?.trim() || "Credit",
     quantity: l.quantity,
-    amount: l.amount != null && linesTotal <= credit ? money(l.amount) : null,
+    amount: l.amount != null && addsUp ? money(l.amount) : null,
   }));
   return {
     title: `Credit memo ${memo.creditNoteNumber}`,
@@ -79,7 +83,7 @@ export function buildCreditMemoPdfModel(
     rows: lines.length
       ? lines
       : [{ description: "Credit", quantity: null, amount: money(memo.amount) }],
-    linesAreBeforeTax: linesTotal < credit && lines.some((l) => l.amount),
+    linesAreBeforeTax: memo.linesTax > 0 && lines.some((l) => l.amount),
     amount: money(memo.amount),
     totals: [
       { label: "Applied", value: money(memo.amountApplied) },

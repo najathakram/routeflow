@@ -6,6 +6,7 @@ import { Download, Printer, Send } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { useCreditMemoPdf, useEmailCreditMemo, type CreditNote } from "@/lib/api/credit-notes";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { isAccountAdmin } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { noResponse } from "@/lib/credit-note-error-copy";
@@ -27,6 +28,7 @@ export function CreditMemoPaperActions({
   const router = useRouter();
   const { toast } = useToast();
   const { user } = useAuth();
+  const denied = useDeniedGroups(); // the send door is FINANCE-gated; print and PDF are open to order staff
   const email = useEmailCreditMemo();
   const print = useCreditMemoPdf();
   const download = useCreditMemoPdf();
@@ -104,7 +106,7 @@ export function CreditMemoPaperActions({
 
   return (
     <>
-      {memo.status !== "VOID" && (
+      {memo.status !== "VOID" && !denied.includes("FINANCE") && (
         <Button
           size="sm"
           variant="secondary"
