@@ -75,15 +75,8 @@ export async function renewOnce<T extends TokenPair>(
     if (already) return already;
     const refreshToken = localStorage.getItem(keys.refreshToken);
     if (!refreshToken || !sameUser(used, refreshToken)) throw new Error("No refresh token");
-    let data: T;
-    try {
-      ({ data } = await ask(refreshToken));
-      requireToken(data);
-    } catch (err) {
-      const meanwhile = renewedElsewhere();
-      if (meanwhile) return meanwhile;
-      throw err;
-    }
+    const { data } = await ask(refreshToken);
+    requireToken(data);
     const meanwhile = renewedElsewhere();
     if (meanwhile) return meanwhile;
     // Signed out meanwhile: the answer brings nothing back.
@@ -105,5 +98,12 @@ export async function renewOnce<T extends TokenPair>(
     renewal = oneTabAtATime(`renew ${keys.refreshToken}`, work).finally(() => running.delete(id));
     running.set(id, renewal);
   }
-  return noAnswerAfter(RENEW_TIMEOUT_MS, renewal);
+  try {
+    return await noAnswerAfter(RENEW_TIMEOUT_MS, renewal);
+  } catch (err) {
+    // Refused or no answer, but a token was stored meanwhile: that one is used.
+    const meanwhile = renewedElsewhere();
+    if (meanwhile) return meanwhile;
+    throw err;
+  }
 }

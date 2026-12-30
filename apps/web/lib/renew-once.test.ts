@@ -8,8 +8,8 @@ export {}; // a module, so these helpers do not collide with other test files
 type ErrorHandler = (error: unknown) => Promise<unknown>;
 
 const exp = Math.floor(Date.now() / 1000) + 900;
-const jwt = (sub: string, n = "") =>
-  `h.${btoa(JSON.stringify({ sub, n, username: sub, type: "BUYER", exp }))}.s`;
+const jwt = (sub: string, n = "", end = exp) =>
+  `h.${btoa(JSON.stringify({ sub, n, username: sub, type: "BUYER", exp: end }))}.s`;
 const refusal = (status: number) =>
   Object.assign(new Error(`HTTP ${status}`), { response: { status } });
 
@@ -78,6 +78,7 @@ function openTab(module: string) {
     Promise.resolve(config.headers.Authorization),
   );
   const instance = Object.assign(resend, {
+    post,
     interceptors: { request: { use: jest.fn() }, response: { use: jest.fn() } },
   });
   jest.doMock("axios", () => {
@@ -475,4 +476,366 @@ describe("W-3695: the page's own renewal", () => {
     await expect(asked).resolves.toBeNull();
     expect(localStorage.getItem("rf:buyer:refreshToken")).toBe("r-b2");
   });
+});
+
+/**
+ * Every mix of the server's answer, what is stored meanwhile, the browser's lock and who asks, the same for all clients.
+ * A code is `what the caller gets > the same tab's next call, 140 s later : renewals asked until then`.
+ */
+describe("W-3695: the table of mixes", () => {
+  type Tab = ReturnType<typeof openTab> & { page?: () => Promise<unknown>; until?: Function };
+  const tokens: Record<string, string> = {
+    old: jwt("u1", "old", 1000),
+    newer: jwt("u1", "newer"),
+    fresh: jwt("u1", "fresh"),
+    theirs: jwt("u2", "theirs"),
+  };
+  // The server's answer and its seconds; an outage ends after 60 s. "lost": the token was used, the answer never came.
+  const SERVERS = [
+    ...["token 1", "empty 1", "401 1", "403 1", "429 1", "500 1", "network 1"],
+    ...["token 32", "401 32", "500 32", "silent 0", "lost 0"],
+  ];
+  const tabs: Record<string, Tab> = {};
+  const open = (c: (typeof CLIENTS)[number], n: number): Tab =>
+    (tabs[c.name + n] ??= (() => {
+      const tab: Tab = openTab(c.module);
+      if (c.name === "operator") tab.page = require("./auth").refreshTokens;
+      if (c.name === "buyer") tab.page = require("./buyer-auth").buyerRefreshTokens;
+      tab.until = require("./refresh-until-judged").refreshUntilJudged;
+      return tab;
+    })());
+  let run = 0;
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  async function mix(
+    c: (typeof CLIENTS)[number],
+    caller: string,
+    lock: string,
+    stored: string,
+    server: string,
+    usedAnswersIn?: number,
+  ) {
+    const wait = (s: number) => jest.advanceTimersByTimeAsync(s * 1000);
+    const id = ++run;
+    const start = Date.now();
+    const [answer, seconds] = [server.split(" ")[0]!, Number(server.split(" ")[1])];
+    window.history.pushState({}, "", c.path);
+    const store = (access: string, refresh: string) => {
+      localStorage.setItem(c.access, tokens[access]!);
+      localStorage.setItem(c.refresh, `${refresh} ${id}`);
+    };
+    localStorage.clear();
+    store("old", "r1");
+    if (lock === "none") setLocks(undefined);
+    else {
+      const request = giveLocks();
+      const signal = new AbortController().signal;
+      if (lock === "asleep")
+        void request(`renew ${c.refresh}`, { signal }, () => new Promise(() => {}));
+    }
+    const used = new Set<string>();
+    let asked = 0;
+    post.mockImplementation((_url, { refreshToken }) => {
+      asked += 1;
+      const outage = Date.now() - start < 60_000;
+      const again = used.has(refreshToken);
+      if (outage && answer === "silent") return new Promise(() => {});
+      const judged = answer === "401" || answer === "403";
+      let end = () => Promise.resolve<unknown>({ data: "<html>" });
+      if (again) end = () => Promise.reject(refusal(401));
+      else if (judged || (outage && Number(answer))) end = () => Promise.reject(refusal(+answer));
+      else if (outage && answer === "network")
+        end = () => Promise.reject(new Error("Network Error"));
+      else if (!outage || answer !== "empty") {
+        used.add(refreshToken);
+        if (outage && answer === "lost") return new Promise(() => {});
+        const who = { id: "u1" };
+        const data = { accessToken: tokens.fresh, refreshToken: `r2 ${id}`, user: who, buyer: who };
+        end = () => Promise.resolve({ data });
+      }
+      const after = (again && usedAnswersIn) || (outage && seconds) || 1;
+      return new Promise((r) => setTimeout(r, after * 1000)).then(end);
+    });
+
+    const sent = (header: unknown) =>
+      header === `Bearer ${tokens.theirs}` ? "SENT AS THEM" : "on";
+    const got: string[] = [];
+    const call = (tab: Tab, n: number) => {
+      got[n] = "hangs";
+      void tab.refused(tokens.old!).then(
+        (header) => (got[n] = sent(header)),
+        (e) => {
+          const { serverDidNotJudge } = require("./refresh-no-answer");
+          got[n] = serverDidNotJudge(e) ? "wait" : "no";
+        },
+      );
+    };
+    const who = () =>
+      Object.keys(tokens).find((t) => tokens[t] === localStorage.getItem(c.access)) ?? "gone";
+    let stop = () => {};
+    if (caller === "page") {
+      const tab = open(c, 0);
+      got[0] = "wait";
+      stop = tab.until!(tab.page, () => {
+        got[0] = who() === "theirs" ? "them" : ["gone", "old"].includes(who()) ? "no" : "on";
+      });
+    } else for (let n = 0; n < (caller === "two tabs" ? 2 : 1); n++) call(open(c, n), n);
+    await wait(0.5);
+    if (stored === "newer" || stored === "theirs") store(stored, `r ${stored}`);
+    if (stored === "signed out") localStorage.clear();
+    await wait(139.5);
+    const [first, total] = [got.join("+"), asked];
+    stop();
+    let next = who() === "gone" ? "gone" : who() === "theirs" ? "them" : "on";
+    if (who() === "old") {
+      call(open(c, 0), 5);
+      await wait(31);
+      next = got[5]!;
+    }
+    return `${first}>${next}:${total}`;
+  }
+
+  // One code per server, in the order of SERVERS. Meant to differ from master: "wait" for a token after 32 s or behind a tab
+  // asleep (no answer is said at 30 s, the token is kept), "gone" stays gone, "them" stays them. Known, needs the server:
+  // "lost", the token was used up and its answer never came. "-" has its own test below.
+  const ROWS: [caller: string, lock: string, stored: string, codes: string][] = [
+    [
+      "call",
+      "yes",
+      "nothing",
+      "on>on:1 wait>on:1 no>gone:1 no>gone:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>no:1 wait>on:1 wait>wait:1 wait>wait:1",
+    ],
+    [
+      "call",
+      "yes",
+      "newer",
+      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+    ],
+    [
+      "call",
+      "yes",
+      "theirs",
+      "no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1",
+    ],
+    [
+      "call",
+      "yes",
+      "signed out",
+      "no>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1",
+    ],
+    [
+      "call",
+      "none",
+      "nothing",
+      "on>on:1 wait>on:1 no>gone:1 no>gone:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>no:1 wait>on:1 wait>wait:1 wait>wait:1",
+    ],
+    [
+      "call",
+      "none",
+      "newer",
+      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+    ],
+    [
+      "call",
+      "none",
+      "theirs",
+      "no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1 no>them:1",
+    ],
+    [
+      "call",
+      "none",
+      "signed out",
+      "no>gone:1 wait>gone:1 no>gone:1 no>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1 wait>gone:1",
+    ],
+    [
+      "call",
+      "asleep",
+      "nothing",
+      "wait>on:1 wait>on:1 wait>no:1 wait>no:1 wait>on:1 wait>on:1 wait>on:1 wait>on:1 wait>no:1 wait>on:1 wait>wait:1 wait>wait:1",
+    ],
+    [
+      "call",
+      "asleep",
+      "newer",
+      "on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0",
+    ],
+    [
+      "call",
+      "asleep",
+      "theirs",
+      "no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0 no>them:0",
+    ],
+    [
+      "call",
+      "asleep",
+      "signed out",
+      "wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0 wait>gone:0",
+    ],
+    [
+      "page",
+      "yes",
+      "nothing",
+      "on>on:1 on>on:7 no>no:1 no>no:1 on>on:7 on>on:7 on>on:7 on>on:3 no>no:3 on>on:3 - wait>wait:1",
+    ],
+    [
+      "page",
+      "yes",
+      "newer",
+      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+    ],
+    [
+      "page",
+      "yes",
+      "theirs",
+      "them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1",
+    ],
+    [
+      "page",
+      "yes",
+      "signed out",
+      "no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1",
+    ],
+    [
+      "page",
+      "none",
+      "nothing",
+      "on>on:1 on>on:7 no>no:1 no>no:1 on>on:7 on>on:7 on>on:7 on>on:3 no>no:3 on>on:3 - wait>wait:1",
+    ],
+    [
+      "page",
+      "none",
+      "newer",
+      "on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1 on>on:1",
+    ],
+    [
+      "page",
+      "none",
+      "theirs",
+      "them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1 them>them:1",
+    ],
+    [
+      "page",
+      "none",
+      "signed out",
+      "no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1 no>gone:1",
+    ],
+    [
+      "page",
+      "asleep",
+      "nothing",
+      "on>on:1 on>on:4 no>no:1 no>no:1 on>on:4 on>on:4 on>on:4 on>on:1 no>no:1 on>on:2 - wait>wait:1",
+    ],
+    [
+      "page",
+      "asleep",
+      "newer",
+      "on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0 on>on:0",
+    ],
+    [
+      "page",
+      "asleep",
+      "theirs",
+      "them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0 them>them:0",
+    ],
+    [
+      "page",
+      "asleep",
+      "signed out",
+      "no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0 no>gone:0",
+    ],
+    [
+      "two tabs",
+      "yes",
+      "nothing",
+      "on+on>on:1 wait+wait>on:2 no+no>gone:2 no+no>gone:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:1 wait+wait>no:2 wait+wait>on:2 wait+wait>wait:2 wait+wait>wait:2",
+    ],
+    [
+      "two tabs",
+      "yes",
+      "newer",
+      "on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1 on+on>on:1",
+    ],
+    [
+      "two tabs",
+      "yes",
+      "theirs",
+      "no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1 no+no>them:1",
+    ],
+    [
+      "two tabs",
+      "yes",
+      "signed out",
+      "no+no>gone:1 wait+no>gone:1 no+no>gone:1 no+no>gone:1 wait+no>gone:1 wait+no>gone:1 wait+no>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1 wait+wait>gone:1",
+    ],
+    [
+      "two tabs",
+      "none",
+      "nothing",
+      "on+on>on:2 wait+wait>on:2 no+no>gone:2 no+no>gone:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>no:2 wait+wait>on:2 wait+wait>wait:2 wait+no>gone:2",
+    ],
+    [
+      "two tabs",
+      "none",
+      "newer",
+      "on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2 on+on>on:2",
+    ],
+    [
+      "two tabs",
+      "none",
+      "theirs",
+      "no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2 no+no>them:2",
+    ],
+    [
+      "two tabs",
+      "none",
+      "signed out",
+      "no+no>gone:2 wait+wait>gone:2 no+no>gone:2 no+no>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+wait>gone:2 wait+no>gone:2",
+    ],
+    [
+      "two tabs",
+      "asleep",
+      "nothing",
+      "wait+wait>on:2 wait+wait>on:2 wait+wait>no:2 wait+wait>no:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>on:2 wait+wait>no:2 wait+wait>on:2 wait+wait>wait:2 wait+wait>wait:2",
+    ],
+    [
+      "two tabs",
+      "asleep",
+      "newer",
+      "on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0 on+on>on:0",
+    ],
+    [
+      "two tabs",
+      "asleep",
+      "theirs",
+      "no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0 no+no>them:0",
+    ],
+    [
+      "two tabs",
+      "asleep",
+      "signed out",
+      "wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0 wait+wait>gone:0",
+    ],
+  ];
+  it.each(ROWS)("%s, lock: %s, stored meanwhile: %s", async (caller, lock, stored, codes) => {
+    const expected: Record<string, string> = {};
+    codes.split(" ").forEach((code, i) => (expected[SERVERS[i]!] = code));
+    for (const c of CLIENTS.filter((o) => caller !== "page" || o.name !== "platform admin")) {
+      const seen: Record<string, string> = {};
+      for (const server of SERVERS.filter((s) => expected[s] !== "-"))
+        seen[server] = await mix(c, caller, lock, stored, server);
+      expect({ client: c.name, ...expected, ...seen }).toEqual({ client: c.name, ...expected });
+    }
+  });
+
+  // On master both of these go on.
+  it.each(CLIENTS.slice(0, 2))(
+    "$name: the page's renewal gets no answer, then the server is back: the next call goes on",
+    async (c) => expect(await mix(c, "page", "yes", "nothing", "silent 0")).toMatch(/>on:/),
+  );
+  it.each(CLIENTS)(
+    "$name: two tabs without locks, one refused at once, the other's token after 32 s: still signed in",
+    async (c) => expect(await mix(c, "two tabs", "none", "nothing", "token 32", 1)).toMatch(/>on:/),
+  );
 });
