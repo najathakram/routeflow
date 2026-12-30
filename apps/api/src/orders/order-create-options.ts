@@ -84,6 +84,8 @@ export interface CreateOrderOptions {
   separateOnce?: boolean;
   internalCustomerDraft?: boolean;
   allowArchived?: boolean;
+  /** INTERNAL, only the buyer's cart and staff's Merge whose day's order refused its license: the waiting order it would have joined before days were kept apart (W-3578). It is judged as a change to that order. */
+  besideOrder?: { id: string; lineItems: ReadonlyArray<{ productId: string | null }> };
   sourceLines?: SourceLines;
   fulfillPath?: FulfillPath;
   counterSale?: boolean;
@@ -116,8 +118,8 @@ export interface CreateOrderOptions {
  * F1(ii): a CUSTOMER principal never starts a DRAFT order. A draft skips the selling-restrictions check until it
  * is promoted, so a buyer-started one would be judged only at the promoter's channel. Called FIRST in
  * `OrdersService.create`, the choke point no caller (controller, buyer module, internal caller) can go around.
- * The buyer DTO already forbids `status: DRAFT`; the one internal caller that drafts under the buyer pseudo-user
- * on purpose (the not-on-truck change-request approval) passes `internalCustomerDraft`.
+ * The buyer DTO already forbids `status: DRAFT`; the two internal callers that draft under the buyer pseudo-user
+ * on purpose (the change-request approval; a cart refused beside a draft, W-3578) pass `internalCustomerDraft`.
  */
 export function assertCustomerMayNotDraft(
   status: string | null | undefined,

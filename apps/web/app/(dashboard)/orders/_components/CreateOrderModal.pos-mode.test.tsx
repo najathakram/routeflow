@@ -273,7 +273,7 @@ describe("CreateOrderModal: POS mode switch", () => {
     await waitFor(() =>
       expect(screen.getByRole("switch", { name: /store pickup/i })).toBeChecked(),
     );
-    expect(mockActiveHook).toHaveBeenLastCalledWith("c1", "PICKUP");
+    expect(mockActiveHook).toHaveBeenLastCalledWith("c1", "PICKUP", undefined);
     fireEvent.click(screen.getByRole("button", { name: "Confirm and invoice" }));
     expect(
       await screen.findByText("This customer already has an open counter order"),
