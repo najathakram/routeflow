@@ -1,5 +1,5 @@
 import { InvoiceStatus } from "@prisma/client";
-import { computeCategoryTax, computeLineSubtotal } from "@routeflow/pricing";
+import { computeLineSubtotal, recomputeCategoryTax } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
@@ -48,16 +48,12 @@ export function atEditedPrices<T extends { orderId: string | null; status: strin
     const { boxes, pieces, unitsPerBox, promoFreeUnits: freeUnits } = it;
     const qty = Number(it.qty);
     const subtotal = computeLineSubtotal({ unitPrice, qty, boxes, pieces, unitsPerBox, freeUnits });
-    const levy = {
-      taxType: it.categoryTaxType,
-      rate: Number(it.categoryTaxRate),
-      priceIncludesTax: !!it.categoryPriceIncludesTax,
-      unitBasisQty: 0,
-      lineSubtotal: subtotal,
-    };
+    const levy = { ...it, storedAmount: it.categoryTaxAmount, unitBasisQty: 0 };
     // only a levy on the price moves with it
     const moved = !isTaxExempt && it.categoryTaxType === "PERCENT_OF_SALE";
-    const categoryTaxAmount = moved ? computeCategoryTax(levy) : it.categoryTaxAmount;
+    const categoryTaxAmount = moved
+      ? recomputeCategoryTax({ ...levy, lineSubtotal: subtotal }).amount
+      : it.categoryTaxAmount;
     return { ...it, unitPrice, subtotal, categoryTaxAmount };
   });
   const { subtotal, tax } = sumInvoiceTotalsStrict(items, {

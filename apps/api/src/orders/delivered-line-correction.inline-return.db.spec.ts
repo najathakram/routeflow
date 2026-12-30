@@ -493,6 +493,27 @@ describeDb(
         await save(f, { items: [], inlineReturn: twoBack(f) });
         expect(await figures(f)).toEqual(right);
       }, 120_000);
+      it("already paid: one save leaves the same money as two", async () => {
+        const run = async (steps: "one" | "two") => {
+          const f = await delivered(`w3747-paid-${steps}-${unitPrice}`);
+          const amount = Math.min(550, right.invoiced); // more than the new total is refused, with a return or without
+          const paid = { invoiceId: f.invoiceId, amount, method: "CASH", tenantId };
+          await raw.invoicePayment.create({ data: { ...paid, status: "PAID" } as any });
+          await raw.invoice.update({
+            where: { id: f.invoiceId },
+            data: { status: amount === 550 ? "PAID" : "PARTIAL" },
+          });
+          const items = [{ id: f.lineX, unitPrice }];
+          if (steps === "two") await save(f, { items });
+          await save(f, { items: steps === "one" ? items : [], inlineReturn: twoBack(f) });
+          const kept = await raw.advancePayment.findMany({ where: { customerId: f.customerId } });
+          const { status } = await raw.invoice.findUniqueOrThrow({ where: { id: f.invoiceId } });
+          return { ...(await figures(f)), status, kept: kept.map((a: any) => Number(a.amount)) };
+        };
+        const one = await run("one");
+        expect(one).toEqual(await run("two"));
+        expect(one.credit).toBe(right.credit);
+      }, 120_000);
       it("in one save, Y not billed yet: the draft and the credit are at the new price", async () => {
         const f = await delivered(`w3747-part-${unitPrice}`);
         await raw.invoiceItem.deleteMany({ where: { invoiceId: f.invoiceId, productId: f.y } });

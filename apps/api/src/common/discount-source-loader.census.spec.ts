@@ -42,6 +42,8 @@ const PURE_CALLERS: Record<string, string> = {
   "orders/order-merge-fold.ts": "reads the winning ORDER's own createdAt",
   "orders/order-totals.ts": "reads the ORDER's own createdAt",
   "orders/unit-line-edit.ts": "reads the ORDER's own createdAt",
+  "returns/edited-price-quote.ts":
+    "takes the loaded invoice from inline-returns-quote.service.ts (W-3747)",
   "estimates/estimates.service.ts": "reads the ESTIMATE's own createdAt (no order link)",
 };
 

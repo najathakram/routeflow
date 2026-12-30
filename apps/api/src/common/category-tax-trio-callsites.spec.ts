@@ -141,6 +141,11 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
   },
   { file: "invoices/invoice-unit-line.ts", count: 1, note: "buildInvoiceUnitLine — stamps" },
   {
+    file: "returns/edited-price-quote.ts",
+    count: 1,
+    note: "W-3747: the storedAmount member read of a return's preview at a typed price; writes nothing",
+  },
+  {
     file: "invoices/update-from-order.ts",
     count: 1,
     note: "B1659 C1: a KEPT draft row's own stored amount and trio copied verbatim into the totals input (no derivation); the one column write is an exempt customer's zeroed levy, and a new line comes whole from InvoicesService.buildInvoiceItemData",
@@ -194,8 +199,8 @@ describe("category tax trio callsites — every categoryTaxAmount writer enumera
     expect(offenders).toEqual([]);
   });
 
-  it("total categoryTaxAmount writes across apps/api/src is exactly 32", () => {
+  it("total categoryTaxAmount writes across apps/api/src is exactly 33", () => {
     const total = FILES.reduce((n, f) => n + writeCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(32);
+    expect(total).toBe(33);
   });
 });

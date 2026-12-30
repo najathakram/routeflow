@@ -36,7 +36,13 @@ describe("atEditedPrices", () => {
 
   it("a levy on the price moves with it, a levy per piece stays", () => {
     const levied = (categoryTaxType: string) =>
-      line({ categoryTaxType, categoryTaxRate: 0.05, categoryTaxAmount: 5 });
+      line({
+        trackedCategoryId: "c",
+        categoryTaxType,
+        categoryTaxRate: 0.05,
+        categoryPriceIncludesTax: false,
+        categoryTaxAmount: 5,
+      });
     const of = (type: string) =>
       atEditedPrices(invoice({ taxAmount: 15 }, levied(type)), edited, false).items[0];
     expect(of("PERCENT_OF_SALE").categoryTaxAmount).toBe(4.5);

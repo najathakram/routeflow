@@ -310,7 +310,10 @@ export class InlineReturnsQuoteService {
     const first = priced.chunks.find((c) => c.sourceOrderId)?.sourceOrderId;
     const carrying =
       (first &&
-        (await db.order.findFirst({ where: { ...live, id: first }, select: { id: true } }))) ||
+        (await db.order.findFirst({
+          where: { ...live, id: first },
+          select: { id: true }, // discount-source: exempt (only its id is read)
+        }))) ||
       (await db.order.findFirst({
         where: live,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -1238,6 +1241,7 @@ export class InlineReturnsQuoteService {
             promoFreeUnits: true,
             taxRate: true,
             categoryTaxAmount: true,
+            trackedCategoryId: true,
             categoryTaxType: true,
             categoryTaxRate: true,
             categoryPriceIncludesTax: true,
