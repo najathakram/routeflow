@@ -14,10 +14,8 @@
  * `buyer/portal/[seller]/orders/page.tsx`'s own table→cards pattern) replaces
  * the table below md, so nothing needs horizontal scroll — TOTAL is always
  * in the card's own top row. The desktop table itself is now `hidden
- * md:block`, unchanged in shape. A conditional spacer (`hasDrafts &&
- * "h-40 md:hidden"`) reserves clearance above the list, in document flow,
- * whenever `useDrafts()` reports a parked draft — pushing the cards down
- * far enough that the dock's overlay band never reaches them.
+ * md:block`, unchanged in shape. Since W-1765 the drafts button sits in the
+ * dashboard header, so it never lies over a card and the list needs no spacer.
  *
  * Role: OPERATOR (pre-authed via the "orders-mobile-card-list" Playwright
  * project's operator storage state). Runs against the seeded e2e tenant.
@@ -110,8 +108,8 @@ test.describe("Orders list — mobile card layout + dock clearance (B823)", () =
 
     const firstCard = page.locator("ul.space-y-3.md\\:hidden > li").first();
     await expect(firstCard).toBeVisible({ timeout: 15_000 });
-    // The dock's own draft chip (DraftDock.tsx) — "Draft" pill + Resume button.
-    const dockChip = page.getByRole("button", { name: "Resume" }).first();
+    // DraftDock's button, in the header.
+    const dockChip = page.getByRole("button", { name: "Drafts (1)" });
     await expect(dockChip).toBeVisible({ timeout: 10_000 });
 
     const cardBox = await firstCard.boundingBox();
@@ -131,13 +129,8 @@ test.describe("Orders list — mobile card layout + dock clearance (B823)", () =
     ).toBe(true);
   });
 
-  // Opus (#938 5808147410, at 51ad5848): "the top spacer can't clear the absolute
-  // bottom-24 DraftDock. Later cards, the last card and the pager stay under the chip."
-  // The dock is `position: absolute` OUTSIDE <main>'s scroll container, so it stays
-  // pinned to the same screen band regardless of scroll — a top-only spacer helps the
-  // FIRST paint only. This is the actual regression: scroll to the very bottom of the
-  // list and assert the LAST card and the pager both clear the dock's band, which the
-  // bottom spacer (page.tsx, right after the pager) exists to guarantee.
+  // The button once floated outside <main>'s scroll container, so it stayed over the last card and the pager however far
+  // the list was scrolled. Scroll to the very bottom and assert both are clear of it.
   test("390px: scrolled to the bottom, the LAST card and the pager clear a live dock", async ({
     page,
   }) => {
@@ -146,13 +139,11 @@ test.describe("Orders list — mobile card layout + dock clearance (B823)", () =
 
     const cards = page.locator("ul.space-y-3.md\\:hidden > li");
     await expect(cards.first()).toBeVisible({ timeout: 15_000 });
-    const dockChip = page.getByRole("button", { name: "Resume" }).first();
+    const dockChip = page.getByRole("button", { name: "Drafts (1)" });
     await expect(dockChip).toBeVisible({ timeout: 10_000 });
 
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    // Layout settles a frame after the scroll — the dock's own position is fixed
-    // relative to its non-scrolling ancestor, so no wait-for-scroll-end is needed
-    // beyond letting that frame paint.
+    // Layout settles a frame after the scroll; the header does not scroll.
     await page.waitForTimeout(100);
 
     const lastCard = cards.last();

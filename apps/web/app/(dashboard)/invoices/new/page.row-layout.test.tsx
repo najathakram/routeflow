@@ -380,11 +380,10 @@ describe("W-1870 PR-7: page rows", () => {
     },
   );
 
-  it("PR-9 (Mac): the Drafts button has its place in the action bar, so it never floats over a line", async () => {
+  it("W-1765: the action bar has no place for the Drafts button (it sits in the header)", async () => {
     await lineAfterScan(/^new invoice/i);
-    expect(
-      within(screen.getByTestId("invoice-action-bar")).getByTestId("draft-dock-slot"),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("invoice-action-bar")).toBeInTheDocument();
+    expect(screen.queryByTestId("draft-dock-slot")).toBeNull();
   });
 
   it("PR-9 (Mac): the bar stops where the scroller's content ends, not under its 15px scrollbar", async () => {

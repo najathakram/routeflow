@@ -31,6 +31,7 @@ import {
   usePaymentPlanForm,
 } from "@/components/PaymentPlanSection";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useAuth } from "@/lib/auth-context";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
@@ -129,14 +130,18 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   // open, kept across a Cancel -> reopen while the outcome is unknown.
   const keyScope = customerId ? paymentKeyScope.standalone(customerId) : null;
   const paymentKey = usePaymentSubmitKey(true, keyScope);
-  const uploadPaymentImage = useUploadPaymentImage();
+  const uploadPaymentImage = useUploadPaymentImage({ localErrorToast: true });
   // SA-824: an unknown outcome offers "Check payment status"; found closes like a 2xx, and attaches the
   // selected proof photo to the found payment (the same upload the 2xx path runs).
   const statusCheck = usePaymentStatusCheck(paymentKey, async (payment) => {
+    let photoError: unknown;
     // No scope (no customer chosen) means no key and no remembered proof: skip the lookup.
     const photo = keyScope
       ? await finishFoundPayment<File>(keyScope, payment, (paymentId, f) =>
-          uploadPaymentImage.mutateAsync({ paymentId, file: f }),
+          uploadPaymentImage.mutateAsync({ paymentId, file: f }).catch((err) => {
+            photoError = err;
+            throw err;
+          }),
         )
       : "none";
     toast(
@@ -147,7 +152,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
     if (photo === "failed") {
       toast({
         title: "Payment saved, image upload failed",
-        description: "You can attach it later from the payment detail page.",
+        description: `${genericToastCopy(photoError)} You can attach it later from the payment detail page.`,
         variant: "error",
       });
     }
@@ -270,10 +275,10 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       if (file && createdPaymentId) {
         try {
           await uploadPaymentImage.mutateAsync({ paymentId: createdPaymentId, file });
-        } catch {
+        } catch (err) {
           toast({
             title: "Payment saved, image upload failed",
-            description: "You can attach it later from the payment detail page.",
+            description: `${genericToastCopy(err)} You can attach it later from the payment detail page.`,
             variant: "error",
           });
         }
@@ -599,8 +604,12 @@ export default function FinancePaymentsPage() {
   const handleExport = async () => {
     try {
       await exportPayments.mutateAsync(params);
-    } catch {
-      toast({ title: "Export failed", variant: "error" });
+    } catch (err) {
+      ownedErrorToast(toast, err, () => ({
+        title: "Export failed",
+        description: genericToastCopy(err),
+        variant: "error",
+      }));
     }
   };
 
