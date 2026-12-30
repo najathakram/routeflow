@@ -27,7 +27,12 @@ describe("atEditedPrices", () => {
     items: items as any[],
     ...over,
   });
-  const edited = { orderId: "o1", prices: new Map([["a", 45]]), draftsOnly: false };
+  const edited = {
+    orderId: "o1",
+    prices: new Map([["a", { unitPrice: 45, keepsFree: false }]]),
+    draftsOnly: false,
+    moved: new Map<string, number>(),
+  };
 
   it("a boxed line is priced by the box, and the tax follows", () => {
     const now = atEditedPrices(invoice({}, line({})), edited, false);
@@ -47,6 +52,12 @@ describe("atEditedPrices", () => {
       atEditedPrices(invoice({ taxAmount: 15 }, levied(type)), edited, false).items[0];
     expect(of("PERCENT_OF_SALE").categoryTaxAmount).toBe(4.5);
     expect(of("EXCISE_PER_UNIT").categoryTaxAmount).toBe(5);
+  });
+
+  it("an old invoice with its tax on the total alone keeps that tax, in step with the goods", () => {
+    const old = invoice({}, line({ taxRate: 0 }));
+    expect(atEditedPrices(old, edited, false)).toMatchObject({ subtotal: 90, taxAmount: 9 });
+    expect(atEditedPrices(old, edited, true).taxAmount).toBe(0);
   });
 
   it("leaves alone what the save leaves alone", () => {

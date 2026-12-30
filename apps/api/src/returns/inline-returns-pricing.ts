@@ -77,6 +77,9 @@ export interface CandidateInvoiceLine {
   /** SA-1091 A-1: the same, summed over EVERY line of the invoice and this request so far. ONE object shared by the invoice's lines,
    * so a slice also stops at what is left of each charge across the invoice (returns stored at an older price are not repriced). */
   invoiceTaken?: TakenAmounts;
+  /** W-3747: this line at the price it was invoiced at, when the save carrying the return changes it: a typed credit may go up
+   * to the higher of the two. */
+  before?: CandidateInvoiceLine;
 }
 
 /** Net (after the discount share), regular tax and category tax already taken from an invoice line or an invoice. */

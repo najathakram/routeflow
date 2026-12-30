@@ -94,7 +94,8 @@ import {
 import { assertWalkInCoveredBySale, resolveSourceSale } from "./inline-returns-source-sale";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { readInvoiceLed } from "../orders/delivered-line-facts";
-import { atEditedPrices, editedPricesOf, type EditedPrices } from "./edited-price-quote";
+import { loadOperatorTiers } from "../orders/unit-line-edit";
+import { atEditedPrices, atLeast, typedPricesOf, type EditedPrices } from "./edited-price-quote";
 
 /** PR-1..3 ship fixed defaults (design.md §8) — config reading comes after
  * feature-grants PR-3a's EntitlementsService wiring. */
@@ -386,6 +387,7 @@ export class InlineReturnsQuoteService {
       defaultSourceOrderId?: string | null;
       editingOrderId?: string;
       lockGapOrders?: readonly string[];
+      edited?: EditedPrices; // W-3747: the prices of the save that carries this return; the quote reads them from its dto
     } = {},
   ): Promise<QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> }> {
     // Q5/§7: buyers keep the post-delivery request flow — never captured at order-entry
@@ -516,13 +518,11 @@ export class InlineReturnsQuoteService {
       sourceOrderId,
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
       seenOrderIds,
-      edited: await editedPricesOf(db, dto, () =>
-        readInvoiceLed(
-          { featureConfig: this.featureConfig },
-          this.prisma,
-          this.prisma.getTenantId(),
-        ),
-      ),
+      edited:
+        opts.edited ??
+        (dto.editingOrderId && dto.editedPrices?.length
+          ? await this.typedPrices(db, { ...dto, orderId: dto.editingOrderId })
+          : undefined),
       isTaxExempt: customer.isTaxExempt === true,
     });
     const gapOrderIds = [...new Set([...seenOrderIds, ...(sourceOrderId ? [sourceOrderId] : [])])];
@@ -946,21 +946,23 @@ export class InlineReturnsQuoteService {
         // #2695 (SA-557): lower-only, against THIS chunk's default, at the basis that priced it —
         // a matched chunk's pack and InvoiceItem.taxRate snapshot (m-7: exempt when the invoice
         // charged no tax), an unreferenced chunk's product pack and quote rate.
-        const result = applyCreditOverride(
-          priced,
-          override,
-          chunk.line
-            ? {
-                unitsPerBox: chunk.line.unitsPerBox,
-                taxRate: chunk.line.taxRate,
-                taxExempt: chunk.line.invoiceTaxAmount === 0 || customer.isTaxExempt,
-              }
-            : {
-                unitsPerBox: unreferencedUpb,
-                taxRate: fallbackTaxRate,
-                taxExempt: customer.isTaxExempt,
-              },
-        );
+        const basis = chunk.line
+          ? {
+              unitsPerBox: chunk.line.unitsPerBox,
+              taxRate: chunk.line.taxRate,
+              taxExempt: chunk.line.invoiceTaxAmount === 0 || customer.isTaxExempt,
+            }
+          : {
+              unitsPerBox: unreferencedUpb,
+              taxRate: fallbackTaxRate,
+              taxExempt: customer.isTaxExempt,
+            };
+        let result = applyCreditOverride(priced, override, basis);
+        if (result.overCap && chunk.line?.before) {
+          const was = priceMatchedChunk(chunk.line.before, chunk.pieces, customer.isTaxExempt);
+          const old = applyCreditOverride(was, override, basis);
+          if (!old.overCap || old.defaultUnitPrice > result.defaultUnitPrice) result = old;
+        }
         if (result.overCap) {
           throw new BadRequestException({
             code: RETURN_CREDIT_OVERRIDE_ERROR_CODES.OVER_CAP,
@@ -1184,7 +1186,7 @@ export class InlineReturnsQuoteService {
       withPriorCredits?: boolean;
       // F8: filled with the order id of every invoice read, newest first (no extra read)
       seenOrderIds?: string[];
-      edited?: EditedPrices; // W-3747: the quote only
+      edited?: EditedPrices; // W-3747
       isTaxExempt?: boolean;
     } = {},
   ): Promise<CandidateInvoiceLine[]> {
@@ -1214,6 +1216,7 @@ export class InlineReturnsQuoteService {
       // W-2663: definite, so two sales on one day are never the database's pick
       orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       select: {
+        id: true,
         orderId: true,
         status: true,
         createdAt: true,
@@ -1249,6 +1252,7 @@ export class InlineReturnsQuoteService {
             createdAt: true,
             // B786: the pack the ORDER line was sold at, the last fallback for a line that stored none
             orderItem: { select: { unitsPerBox: true } },
+            product: { select: { unitsPerBox: true } },
           },
         },
       },
@@ -1271,6 +1275,8 @@ export class InlineReturnsQuoteService {
       const view = refundableInvoiceOf(inv);
       const invoiceTaken: TakenAmounts = { net: 0, tax: 0, categoryTax: 0 };
       for (const item of inv.items) takenByItem.set(item.id, invoiceTaken);
+      const was =
+        inv === stored ? null : { items: stored.items, view: refundableInvoiceOf(stored) };
       for (const item of inv.items) {
         if (!item.productId || !productIds.includes(item.productId)) continue;
         const qty = Number(item.qty);
@@ -1333,11 +1339,80 @@ export class InlineReturnsQuoteService {
           invoice: view,
           invoiceTaken,
         });
+        const old = was?.items.find((it) => it.id === item.id);
+        if (was && old && old.unitPrice !== item.unitPrice) {
+          const line = lines[lines.length - 1];
+          line.before = {
+            ...line,
+            unitPrice: Number(old.unitPrice),
+            subtotal: Number(old.subtotal),
+            categoryTax: finiteStoredLevy(old, `Invoice line ${old.id} category tax`) || null,
+            invoiceSubtotal: Number(stored.subtotal),
+            invoiceTaxAmount: Number(stored.taxAmount),
+            invoice: was.view,
+            invoiceTaken: undefined, // its own earlier credits bound it
+          };
+        }
       }
     }
-    if (o.withPriorCredits && lines.length > 0)
+    if (o.withPriorCredits && lines.length > 0) {
       await this.attachPriorCredits(db, lines, takenByItem);
+      for (const stored of invoices) await this.holdToWhatIsLeft(db, stored, lines);
+    }
     return lines;
+  }
+
+  /** W-3747: the prices typed on an order and not saved yet; free units stay only on a line given the customer's own price. */
+  typedPrices(
+    db: any,
+    dto: {
+      customerId: string;
+      orderId: string;
+      editedPrices?: ReadonlyArray<{ orderItemId: string; unitPrice: number }>;
+    },
+  ): Promise<EditedPrices> {
+    return typedPricesOf(db, dto.orderId, dto.editedPrices ?? [], {
+      invoiceLed: () =>
+        readInvoiceLed(
+          { featureConfig: this.featureConfig },
+          this.prisma,
+          this.prisma.getTenantId(),
+        ),
+      ownPrices: async (productIds) => {
+        const svc = { prisma: this.prisma, entitlements: this.entitlements };
+        const t = await loadOperatorTiers(db, dto.customerId, productIds, svc);
+        const products: any[] = await db.product.findMany({ where: { id: { in: productIds } } });
+        return new Map(
+          products.map((p) => [
+            p.id,
+            t.operatorPc.layer(p)?.price ??
+              Number(getTierPrice(p, t.operatorCpMap.get(p.id) ?? t.operatorDefaultTier)),
+          ]),
+        );
+      },
+    });
+  }
+
+  /**
+   * W-3747: a line given a new price has that price's worth to give back, less every credit it already gave, a refund from
+   * before the invoice included. The pricing then stops at what is left instead of the save being refused.
+   */
+  private async holdToWhatIsLeft(
+    db: any,
+    stored: { id: string; items: any[] },
+    all: CandidateInvoiceLine[],
+  ): Promise<void> {
+    const ids = new Set(stored.items.map((it) => it.id));
+    const lines = all.filter((l) => l.before && ids.has(l.sourceInvoiceItemId));
+    if (lines.length === 0) return;
+    const credits = await loadLineCredits(db, stored.id, stored.items.map(toHeadroomLine));
+    for (const line of lines) {
+      const whole = { ...line, priorPieces: 0, priorAmounts: undefined, invoiceTaken: undefined };
+      const full = priceMatchedChunk(whole, line.piecesQty, false);
+      const given = credits.get(line.sourceInvoiceItemId)?.amount ?? 0;
+      const charged = { net: full.subtotal, tax: full.taxAmount, categoryTax: full.categoryTax };
+      line.priorAmounts = atLeast(line.priorAmounts, charged, given / (charged.net || 1));
+    }
   }
 
   /**

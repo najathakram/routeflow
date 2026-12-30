@@ -143,10 +143,7 @@ export interface DeliveredLineEditInput {
     RestatedMoneyDeps & {
       invoicesService?: Pick<
         InvoicesService,
-        | "resyncOrderInvoicesForEdit"
-        | "followPartialPrices"
-        | "voidInvoiceInTx"
-        | "reconcileOrderDraftInvoice"
+        "resyncOrderInvoicesForEdit" | "voidInvoiceInTx" | "reconcileOrderDraftInvoice"
       >;
     };
   /** The pre-tx order read (with `lineItems`). */
@@ -471,22 +468,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         );
         if (kept) keptInvoiceId ??= owedInvoiceId;
       };
-      /** W-3747: a return is credited from the invoice, so the invoice takes this save's prices first, by the after-save writers. */
-      const pricesBeforeReturn = async (db: any, resync: boolean): Promise<void> => {
-        const invoices = i.deps.invoicesService!;
-        const id = i.order.id;
-        const operator = i.user?.role === UserRole.OPERATOR;
-        const admin = i.user?.role === UserRole.TENANT_ADMIN;
-        if (resync) {
-          const actor = i.user?.sub ?? null;
-          const rows = await invoices.resyncOrderInvoicesForEdit(id, unbilled, db, after, actor);
-          restated = rows !== null; // null: the after-save update runs and reports it, as without a return
-          restatedRows = rows ?? [];
-        } else if (POST_DELIVERY_EDIT_STATUSES.has(lockedStatus) && (admin || operator)) {
-          await invoices.followPartialPrices(id, db, undefined, unbilled);
-          unbilled = 0; // handed on by that write
-        }
-      };
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
       restatedRows = [];
@@ -508,7 +489,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if ((!corrected || corrected.size === 0) && !led) {
         // W-2646: this edit rebuilds no invoice in this tx.
         if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
-        if (i.dto.inlineReturn && !restatedByEdit) await pricesBeforeReturn(tx, !!resyncFollows);
         return ended(tx);
       }
       const live: Array<{

@@ -10,6 +10,7 @@ import { uniqueViolationOn } from "../common/prisma-unique";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { InlineReturnLinesDto } from "../returns/dto/capture-inline-return.dto";
 import type { InlineReturnsService } from "../returns/inline-returns.service";
+import { savedPricesOf, type LineBeforeEdit } from "../returns/edited-price-quote";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -48,6 +49,8 @@ export interface PreparedInlineReturn {
   creditNoteNumber?: string;
   /** Edit path: the preflight's dry-run total (null = a replay of this return). */
   preflightTotal?: number | null;
+  /** W-3747, edit path: the order's lines before this save, so the return is credited at the prices the save gives them. */
+  before?: readonly LineBeforeEdit[];
 }
 
 /**
@@ -252,7 +255,11 @@ export async function applyInlineReturnInTx(
     tx,
     { ...p.lines, customerId: ctx.customerId, orderId: ctx.orderId },
     ctx.user as JwtPayload,
-    { creditNoteNumber: p.creditNoteNumber, orderRouteRunId: ctx.orderRouteRunId },
+    {
+      creditNoteNumber: p.creditNoteNumber,
+      orderRouteRunId: ctx.orderRouteRunId,
+      ...(p.before ? { edited: await savedPricesOf(tx, ctx.orderId, p.before) } : {}),
+    },
   );
   return out.minted;
 }
@@ -273,18 +280,31 @@ export function emitInlineReturnCredit(
  */
 export async function preflightInlineReturn(
   p: PreparedInlineReturn | null,
-  order: { id: string; customerId: string; routeRunId: string | null },
+  order: {
+    id: string;
+    customerId: string;
+    routeRunId: string | null;
+    lineItems?: readonly LineBeforeEdit[];
+  },
   user: JwtPayload | undefined,
   // #2178: true when this edit's linked-invoice revert runs next (an undelivered order): the dry run
   // then prices against the post-revert matching set, so it refuses before that revert commits.
   willRevert = false,
+  items: ReadonlyArray<{ id?: string; unitPrice?: number | null }> = [],
 ): Promise<void> {
   if (!p) return;
+  p.before = order.lineItems;
+  const editedPrices = items.flatMap(({ id, unitPrice }) =>
+    id && unitPrice != null ? [{ orderItemId: id, unitPrice }] : [],
+  );
   p.preflightTotal = await p.svc.preflightCapture(
     { ...p.lines, customerId: order.customerId, orderId: order.id },
     user as JwtPayload,
     { routeRunId: order.routeRunId },
-    willRevert ? { revertOrderId: order.id } : {},
+    {
+      ...(willRevert ? { revertOrderId: order.id } : {}),
+      ...(editedPrices.length ? { editedPrices } : {}),
+    },
   );
 }
 
