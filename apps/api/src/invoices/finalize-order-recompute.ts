@@ -396,11 +396,12 @@ export async function finalizeOrderRecompute(params: {
   const base = taxRateBaseOf(subtotal, discountSum, discountBase);
   const prevBase = taxRateBaseOf(prevSubtotal, Number(order.discountAmount ?? 0), discountBase);
   const billed = invoices.reduce((s: number, inv: any) => s + Number(inv.taxAmount ?? 0), 0);
-  // W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: billed whole, its invoices do
+  // W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: its invoices do
+  const taxed = invoices.filter((i: any) => Number(i.taxAmount) > 0).flatMap((i: any) => i.items);
   const told =
     params.discount === undefined
       ? flatRateFromTotals(roundMoney(billed - categoryTaxSum), base)
-      : 0;
+      : Number(taxed.find((it: any) => Number(it.taxRate) > 0)?.taxRate ?? 0);
   const effectiveTaxRate =
     !Number(order.tax) && !roundMoney(Math.max(0, prevBase) * told)
       ? told

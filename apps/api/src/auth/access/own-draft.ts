@@ -14,7 +14,7 @@ const readDraft = (db: ReturnType<PrismaService["forTenant"]>, id: string) =>
       discount: true,
       shippingFee: true,
       items: {
-        select: { id: true, productId: true, qty: true, unitPrice: true, discount: true, taxRate: true, promoFreeUnits: true, unitsPerBox: true }, // prettier-ignore
+        select: { id: true, productId: true, qty: true, unitPrice: true, discount: true, lineDiscount: true, taxRate: true, promoFreeUnits: true, unitsPerBox: true }, // prettier-ignore
       },
     },
   });

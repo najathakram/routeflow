@@ -146,3 +146,52 @@ export function keptDiscounts(
   };
   return roundMoney(lines.reduce((n, l) => n + Number(l.discount ?? 0) * perDollar(l), 0));
 }
+
+/** What an order line's other bills left of it, at the line's own price. With `billedQty` alone they were made in order. */
+export interface LineLeft {
+  /** The whole line's goods, before its discount. */
+  goods: number;
+  billedQty: number;
+  freeGiven?: number;
+  goodsLeft?: number;
+  discountLeft: number;
+  /** What of its discount the line gave way to the order's own discount, and no bill has yet. */
+  gaveWayLeft?: number;
+}
+
+/**
+ * W-3647: one bill of an order line, for the invoice builder and the Split window. Its goods are what it is paid for; it
+ * takes that part of the discount left. The bill that completes the line takes all that is left, so the bills come to the
+ * line's amount. `freeSize`: what one free unit counts in `qty`; `own`: the discount the bill has already.
+ */
+export function lineShare(
+  line: { qty: number; freeUnits: number; freeSize: number },
+  billQty: number,
+  left: LineLeft,
+  own?: number,
+) {
+  const { goods, billedQty, gaveWayLeft = 0 } = left;
+  const paidOf = (qty: number, free: number) => Math.max(0, qty - free * line.freeSize);
+  const basis = paidOf(line.qty, line.freeUnits) || line.qty;
+  const worthOf = (paid: number) => roundMoney((goods * Math.min(paid, basis)) / (basis || 1));
+  const freeThrough = (qty: number) =>
+    Math.min(line.freeUnits, Math.floor((line.freeUnits * qty) / (line.qty || 1) + 1e-9));
+  const given = left.freeGiven ?? freeThrough(billedQty);
+  const before = paidOf(billedQty, given);
+  const goodsLeft = left.goodsLeft ?? roundMoney(goods - worthOf(before));
+  const last = billedQty + billQty >= line.qty - 0.0005;
+  const due = Math.max(0, freeThrough(billedQty + billQty) - given);
+  const freeUnits = last
+    ? Math.max(0, line.freeUnits - given)
+    : Math.min(due, Math.floor(billQty / line.freeSize));
+  const paid = paidOf(billQty, freeUnits);
+  // cents: while the others hold just their share, this one ends where the line's running total does
+  const inStep = Math.abs(goods - goodsLeft - worthOf(before)) < 0.005;
+  const next = inStep ? roundMoney(worthOf(before + paid) - worthOf(before)) : worthOf(paid);
+  const worth = last ? goodsLeft : Math.min(goodsLeft, next);
+  const part = last || worth === goodsLeft ? 1 : worth / goodsLeft;
+  const lineDiscount = own ?? roundMoney(left.discountLeft * part);
+  const taken = Math.min(lineDiscount, worth) - roundMoney(gaveWayLeft * part);
+  const discount = Math.max(0, roundMoney(taken));
+  return { freeUnits, subtotal: roundMoney(worth - discount), discount, lineDiscount };
+}

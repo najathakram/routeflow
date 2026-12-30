@@ -1214,6 +1214,10 @@ const REVISIONS: Record<string, RevisionRow> = {
     RECOMPUTE,
     "W-3234: its one caller; beside a line billed short the revision stays on purpose, so a page opened before still saves",
   ),
+  "invoices/order-backsync-lines.ts::giveWayShort": covered(
+    RECOMPUTE,
+    "W-3647: its one caller; it writes only lines that caller just gave a new price",
+  ),
   "invoices/order-backsync-lines.ts::putBackRaise": covered(
     RECOMPUTE,
     "W-3234: its one caller; a line it wrote counts as touched, so the caller bumps",

@@ -1,4 +1,4 @@
-import { lessDiscount, orderLineDiscount, takenDiscount } from "../orders/line-discounts";
+import { giveWay, lessDiscount, orderLineDiscount, takenDiscount } from "../orders/line-discounts";
 import {
   computeLineSubtotal,
   normalizeBoxesPieces,
@@ -215,6 +215,19 @@ export async function repriceShortLine(
   const exempt = await customerIsTaxExempt(db, customerId);
   await recomputeLineCategoryTaxes(db, [line], undefined, exempt);
   return true;
+}
+
+/** W-3647: beside `off`, what the order's own discount is over its other lines, these give way as on an order save (`refit`). */
+export async function giveWayShort(db: any, customerId: string, lines: any[], off: number) {
+  const at = lines.map((l) => [Number(l.subtotal), takenDiscount(l)]);
+  const goods = at.map(([was, less]) => ({ was, full: 0, own: roundMoney(was + less) }));
+  const to = giveWay(goods, off, false);
+  const moved = lines.filter((l, i) => to[i] !== at[i][0] && Object.assign(l, { subtotal: to[i] }));
+  for (const { id, subtotal } of moved)
+    await db.orderItem.update({ where: { id }, data: { subtotal } });
+  if (!moved.length) return;
+  const exempt = await customerIsTaxExempt(db, customerId);
+  await recomputeLineCategoryTaxes(db, moved, undefined, exempt);
 }
 
 /**

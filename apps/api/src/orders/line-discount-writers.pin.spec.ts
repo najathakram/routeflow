@@ -39,7 +39,7 @@ const AMOUNT_ALONE: Record<string, string> = {
   "apps/api/src/invoices/finalize-order-recompute.ts":
     "1: strikes off a line its bill dropped; back on the bill, the line has its discount again",
   "apps/api/src/invoices/order-backsync-lines.ts":
-    "2: the line's price and count follow its bills; its discount stays, and both amounts are worked out less it",
+    "3: the line's price and count follow its bills, and it gives way to the order's own discount; its discount stays, and the amounts are worked out less it",
   "apps/api/src/invoices/line-discount-share.ts":
     "1: a typed discount; its data is lessDiscount's, which holds both",
   "apps/api/src/invoices/partial-invoice-cas.ts":

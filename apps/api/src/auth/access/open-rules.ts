@@ -145,7 +145,8 @@ const draftEdit: Rule = (body, { draft, mayEdit }) => {
       Object.fromEntries(names.map((name) => [name, kept(was?.[name])]));
     const known = {
       ...DRAFT_LINE,
-      ...same("discount", "taxRate", "promoFreeUnits", "unitsPerBox"),
+      ...same("taxRate", "promoFreeUnits", "unitsPerBox"),
+      discount: kept(was?.lineDiscount ?? was?.discount), // W-3647: the page's box, in full
     };
     if (row.productId) return fits(row, known);
     // a charge without a product: only one the admin put there, unchanged

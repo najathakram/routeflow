@@ -47,9 +47,31 @@ export interface FollowDeps {
   /** W-2667: rows of goods a full list left out: they come off, and nothing is re-priced. */
   drop?: string[];
   unbilled?: number; // W-3086: `unbilledDiscount` before the edit
-  only?: string[]; // W-2938: order lines to re-price; their drafts are reported as changed
+  only?: string[]; // the order lines to rebuild (W-3647: `changedLines`)
+  named?: boolean; // W-2938: the drafts are reported as changed
 }
-export type FollowArgs = [string, any?, string[]?, number?, string[]?];
+export type FollowArgs = [string, any?, string[]?, number?, string[]?, boolean?];
+
+/** W-3647: the order's lines this save changed (`before`: as it found them): a bill of any other line keeps its own figures. */
+export async function changedLines(db: any, orderId: string, before: ReadonlyArray<any>) {
+  const figures = (l: any) => [l.unitPrice, l.originalPrice ?? l.unitPrice, l.qty, l.subtotal];
+  const key = (l: any) =>
+    [
+      l.productId ?? l.name,
+      l.priceType,
+      l.boxes,
+      +l.promoFreeUnits,
+      ...figures(l).map(Number),
+    ].join();
+  const less = (a: any, b: any) =>
+    a.lineDiscount == null || b.lineDiscount == null || +a.lineDiscount === +b.lineDiscount;
+  const now: any[] = await db.orderItem.findMany({ where: { orderId } });
+  const same = (l: any) => {
+    const own = before.filter((w) => w.id === l.id); // a full list makes its lines again, under new ids
+    return (own.length ? own : before).some((w) => key(w) === key(l) && less(w, l));
+  };
+  return now.filter((l) => !same(l)).map((l): string => l.id);
+}
 
 /** B1461: the ONE regulated-ledger funnel's own signature (INVOICE_BILLED -> syncInvoiceEntries). */
 type ResyncInvoiceLedger = InvoicesService["resyncInvoiceLedger"];
@@ -152,7 +174,12 @@ export async function planPartialPriceFollow(
   const orderMode = discountModeOf(order); // SA-1141 R4: a derived draft takes the ORDER's mode
 
   const billedBefore = new Map<string, number>(); // orderItemId -> qty billed by EARLIER live invoices
-  const rowsBefore = new Map<string, any[]>(); // orderItemId -> the rows of those invoices, as this plan leaves them
+  const rowNow = new Map<string, any>(); // W-3647: a rebuilt row as this plan leaves it
+  const billRows = invoices.flatMap((inv) => inv.items);
+  const othersOf = (it: any) =>
+    billRows
+      .filter((r) => r.orderItemId === it.orderItemId && r.id !== it.id)
+      .map((r) => rowNow.get(r.id) ?? r);
   const plan: FollowPlan = { drafts: [], issuedPartialsUnchanged: [], hand: new Map() };
   for (const inv of invoices) {
     const priorOf = (orderItemId: string) => billedBefore.get(orderItemId) ?? 0;
@@ -171,7 +198,7 @@ export async function planPartialPriceFollow(
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
           priorBilledQty: priorOf(it.orderItemId),
           own: it.lineDiscount == null ? undefined : Number(it.lineDiscount),
-          earlier: rowsBefore.get(it.orderItemId) ?? [],
+          others: othersOf(it),
           priorPack: it.unitsPerBox,
         });
       } catch (err) {
@@ -252,8 +279,8 @@ export async function planPartialPriceFollow(
     for (const it of inv.items) {
       if (!it.orderItemId) continue;
       billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
-      const row = (inv.status === InvoiceStatus.DRAFT && fresh.get(it.id)) || it;
-      rowsBefore.set(it.orderItemId, [...(rowsBefore.get(it.orderItemId) ?? []), row]);
+      if (inv.status === InvoiceStatus.DRAFT && fresh.has(it.id))
+        rowNow.set(it.id, fresh.get(it.id));
     }
   }
   // W-3086: each discount follows its goods: cut to fit, or back where a save cut it
@@ -327,7 +354,7 @@ export async function applyPartialPriceFollow(
   const cut = roundMoney(plan.drafts.reduce((t, d) => t + d.cut, own));
   await shiftDiscount(db, orderId, [], { cut, own, hand: plan.hand });
   const rows = await db.invoice.findMany({ where: { id: { in: followed } } }); // discount-source: exempt (reads totals)
-  if (deps.only)
+  if (deps.named)
     for (const r of rows) r.restatedFrom = plan.drafts.find((d) => d.invoiceId === r.id)!.was;
   return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed, rows };
 }

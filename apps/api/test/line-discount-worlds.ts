@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
+import { computeLineSubtotal, heldLineDiscount, roundMoney } from "@routeflow/pricing";
 import { latestEditRevisionNumber } from "../src/orders/order-revisions";
 import { UpdateFromOrderService } from "../src/invoices/update-from-order";
 import { InvoiceSaleEditor } from "../src/invoices/correction/invoice-line-to-order-edit";
@@ -399,7 +399,7 @@ export async function lineDiscountWorlds() {
     /** What a save leaves on the order: each line's discount. */
     const record = async (orderId: string) => {
       for (const l of await p.orderItem.findMany({ where: { orderId } })) {
-        const lineDiscount = roundMoney(Number(l.qty) * Number(l.unitPrice) - Number(l.subtotal));
+        const lineDiscount = heldLineDiscount(l);
         await p.orderItem.update({ where: { id: l.id }, data: { lineDiscount } });
       }
     };

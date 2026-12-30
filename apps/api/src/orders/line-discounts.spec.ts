@@ -1,5 +1,5 @@
-import { roundMoney } from "@routeflow/pricing";
-import { billedShare, type BillOpts } from "../invoices/line-discount-share";
+import { lineShare } from "@routeflow/pricing";
+import { leftForBill, type BillOpts } from "../invoices/line-discount-share";
 import { orderLineDiscount } from "./line-discounts";
 
 /** W-3647: 10 x 20.00 less 10.00, and the bills of it. */
@@ -28,7 +28,7 @@ describe("the discount of an order line", () => {
 
 describe("one bill's part of it", () => {
   const share = (li: ReturnType<typeof line>, opts: BillOpts & { qty: number }) =>
-    billedShare(li, opts, (own) => roundMoney((own * opts.qty) / 10));
+    lineShare({ qty: 10, freeUnits: 0, freeSize: 1 }, opts.qty, leftForBill(li, opts), opts.own);
   it.each([
     ["all of it", line(10), { qty: 10 }, 190, 10],
     ["6 of 10", line(10), { qty: 6 }, 114, 6],
@@ -44,6 +44,6 @@ describe("one bill's part of it", () => {
     ["one that has its own", line(10), { qty: 6, own: 9 }, 111, 9],
     ["a line without one", { ...line(0), subtotal: 200 }, { qty: 6 }, 120, 0],
   ])("%s", (_name, li, opts, subtotal, discount) =>
-    expect(share(li, opts)).toEqual({ subtotal, discount, lineDiscount: discount }),
+    expect(share(li, opts)).toMatchObject({ subtotal, discount, lineDiscount: discount }),
   );
 });

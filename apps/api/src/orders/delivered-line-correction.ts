@@ -395,6 +395,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let otherKeptId: string | undefined; // W-2783: set by the judge, per attempt
   let owedInvoiceId: string | undefined; // W-2846: set at the end of every attempt that rebuilds
   let unbilled = 0; // W-3086: read under the Order lock, before the line writes
+  let linesBefore = i.order.lineItems as any[]; // the same
   let behind: any[] = []; // the same: a draft of these that the edit changes is named
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
@@ -434,7 +435,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       heldCounts,
       keptInvoiceId,
       otherKeptId,
-      linesBefore: i.order.lineItems,
+      linesBefore,
       owedInvoiceId: rebuilds ? owedInvoiceId : undefined, // switch off: as silent as before W-2846
       unbilled,
       behind,
@@ -638,6 +639,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       lockedStatus = locked?.status ?? i.order.status;
       partsBefore = await readPartLines(tx, i.order.id);
       unbilled = await unbilledDiscount(tx, i.order.id);
+      linesBefore = held.map((l) => ({ ...l }));
       behind = (await loadResyncInputs(tx, i.order.id, ""))?.pairs ?? [];
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);

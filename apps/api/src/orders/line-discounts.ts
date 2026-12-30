@@ -48,6 +48,13 @@ export interface HeldOrderLine extends HeldLineMoney {
 export const liveRows = (line: HeldOrderLine): any[] =>
   (line.invoiceItems ?? []).filter((r) => r.invoice?.status !== "VOID"); // scan-ok: draft-payment-not-void (invoices, not payments)
 
+/** What of a line, or of one bill's row, is paid for: its quantity less its free units, a whole box each where it counts boxes. */
+export function paidQty(r: any): number {
+  const pack = Number(r.unitsPerBox ?? r.product?.unitsPerBox ?? 0);
+  const free = Number(r.promoFreeUnits ?? 0) * (r.boxes != null && pack > 0 ? pack : 1);
+  return Math.max(0, Number(r.qty) - free);
+}
+
 /**
  * The discount of an order line, or of one bill's row, in full: what every writer of its amount takes off. An old row has
  * what it took off; an old line what its bills (else its newest void one) recorded, if its amount lacks just that.
@@ -62,8 +69,8 @@ export function orderLineDiscount(line: HeldOrderLine | null | undefined): numbe
     ? live
     : [...(line.invoiceItems ?? [])].sort((a, b) => at(b) - at(a)).slice(0, 1);
   const sum = roundMoney(rows.reduce((n, r) => n + orderLineDiscount(r), 0));
-  const billed = rows.reduce((n, r) => n + Number(r.qty), 0);
-  const all = sum && roundMoney((sum * Number(line.qty)) / billed); // billed in part: its share recorded
+  const billed = rows.reduce((n, r) => n + paidQty(r), 0);
+  const all = sum && roundMoney((sum * paidQty(line)) / (billed || 1)); // billed in part: its share recorded
   return [sum, all].find((d) => d && heldLineDiscount(line, d) === d) ?? 0;
 }
 

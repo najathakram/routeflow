@@ -26,6 +26,7 @@ import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
 import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
+import { changedLines } from "../invoices/partial-price-follow";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import {
@@ -75,6 +76,8 @@ export interface OverpayJudgeScope {
   resync: boolean;
   /** A staff edit whose DRAFT partials the price-follow will re-price. */
   partials: boolean;
+  /** W-3647: the lines this edit changed (`changedLines`): only their drafts follow. */
+  changed?: string[];
   /** W-2635: the pre-delivery reconcile's own plan (the credit floor asks it). */
   draft?: boolean;
   /** W-2846: the lines billed short before the edit, as the writer gets them. */
@@ -636,6 +639,7 @@ async function judgeTail(
     // re-sync bails on an unclean partition). Whether it does is decided by projectEditedInvoiceTotals with
     // the SAME predicate the writer uses (reconcileOrderAfterEdit's `rebuilt`), so the scope is a superset.
     partials: staffEdit && !edit.noPriceFollow && !left,
+    changed: await changedLines(tx, orderId, edit.heldItems),
     held: edit.heldCounts,
     priorOrderTotal: edit.priorOrderTotal,
     // Only set when true, so an ordinary edit hands the judge exactly the scope it always did.

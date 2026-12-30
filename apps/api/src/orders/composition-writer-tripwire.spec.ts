@@ -31,6 +31,10 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-3234: writes only OrderItem.unitPrice and subtotal of a line billed short - no qty, pack or composition column",
   },
+  "invoices/order-backsync-lines.ts::giveWayShort": {
+    kind: "exempt",
+    reason: "W-3647: writes only a line's subtotal - no qty, pack or composition column",
+  },
   "invoices/order-backsync-lines.ts::putBackRaise": {
     kind: "exempt",
     reason:

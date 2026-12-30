@@ -50,6 +50,7 @@ import {
 import {
   computeLineSubtotal,
   keptDiscounts,
+  lineShare,
   roundMoney,
   normalizeBoxesPieces,
   effectiveDepositPercent,
@@ -848,65 +849,26 @@ export class InvoicesService {
 
     const prior = Math.max(0, Number(opts?.priorBilledQty ?? 0));
 
-    // BUY_N_GET_M: the order line's free-unit snapshot travels onto the invoice
-    // line, allocated across partials by a CUMULATIVE floor (so Σ(partials) == the
-    // order line's free units and a full bill copies it verbatim). The snapshot is
-    // what keeps a later DRAFT edit from re-pricing the line to full.
-    const storedFreeUnits = Math.max(0, Math.trunc(Number(li.promoFreeUnits ?? 0) || 0));
-    const hasFreeUnits = storedFreeUnits > 0 && orderQty > 0;
-    // A free unit is a whole SELLING unit: `unitsPerBox` pieces on a box-split line,
-    // one qty unit on a selling-unit line.
-    const freeUnitSize = isBoxSplit && unitsPerBox > 0 ? unitsPerBox : 1;
-    const freeUnitsThrough = (cumQty: number) =>
-      Math.min(storedFreeUnits, Math.floor((storedFreeUnits * Math.max(0, cumQty)) / orderQty));
-    const promoFreeUnits = !hasFreeUnits
-      ? storedFreeUnits
-      : freeUnitsThrough(prior + billQty) - freeUnitsThrough(prior);
-
-    // Free units are WHOLE units while the qty axis is pieces, so a subtotal prorated
-    // over the raw qty disagrees with the floored free-unit allocation by up to one
-    // unit price on a partial — and `update()` re-prices a DRAFT from the stored
-    // `promoFreeUnits`, so a no-op re-save would move the money. Prorate over the PAID
-    // quantity instead (raw minus the free units' worth): the stored subtotal then
-    // equals `computeLineSubtotal(split, promoFreeUnits)` and the round-trip is
-    // money-preserving, while Σ(partials) is still exactly the stored subtotal
-    // (paid(0) = 0, paid(orderQty) = paidQty). Non-BOGO lines are untouched.
-    const paidQty = orderQty - storedFreeUnits * freeUnitSize;
-    const onPaidBasis = hasFreeUnits && paidQty > 0;
-    const basisQty = onPaidBasis ? paidQty : orderQty;
-    const billedThrough = (cumQty: number) =>
-      onPaidBasis ? cumQty - freeUnitsThrough(cumQty) * freeUnitSize : cumQty;
-
-    let [subtotal, discount, lineDiscount]: Array<number | null> = [0, 0, null];
+    // W-3647: the bill's free units, amount and part of the line's discount, by what the line's other bills left of
+    // it (`lineShare`; the Split window works them out the same way). A free unit is a whole SELLING unit:
+    // `unitsPerBox` pieces on a box-split line, one qty unit otherwise. The snapshot of free units is what keeps a
+    // later DRAFT edit from re-pricing the line to full; a full bill copies the stored subtotal verbatim.
+    const line = {
+      qty: orderQty,
+      freeUnits: Math.max(0, Math.trunc(Number(li.promoFreeUnits ?? 0) || 0)),
+      freeSize: isBoxSplit && unitsPerBox > 0 ? unitsPerBox : 1,
+    };
+    const bill = lineShare(line, billQty, share.leftForBill(li, opts), opts?.own);
+    const promoFreeUnits = bill.freeUnits;
+    let { subtotal, discount } = bill;
+    let lineDiscount = share.discountKnown(li) ? bill.lineDiscount : null;
     if (storedSubtotal == null || orderQty <= 0) {
       // Legacy/degenerate line with no stored money: fall back to the shared helper
       // using the STORED split (never a live re-split).
-      subtotal = computeLineSubtotal({
-        unitPrice,
-        qty: split.qty,
-        boxes: split.boxes,
-        pieces: split.pieces,
-        unitsPerBox,
-        freeUnits: promoFreeUnits,
-      });
-    } else {
-      // Telescoping cumulative rounding — exact and drift-free across partials.
-      // F04/REG-B50 oracle-cap check (this lane): CAP each point at basisQty.
-      // With freeUnitSize > 1 the floored free-unit allocation (freeUnitsThrough)
-      // lands only near 100% delivered, so an uncapped billedThrough can exceed
-      // basisQty for a cumQty still short of orderQty — e.g. 2 free boxes of 8
-      // (unitsPerBox 6): at cumQty = 47 of 48, freeUnitsThrough floors to 1 (not
-      // yet 2), so billedThrough = 41 > basisQty 36: MORE than the whole subtotal.
-      // `prorateLineSubtotal` in the web/mobile pricing.ts mirrors
-      // already carry this cap (F04); the reference oracle here did not.
-      // Unreachable at freeUnitSize 1; a full bill still copies the stored subtotal verbatim.
-      const through = (whole: number, qty: number) =>
-        roundMoney((whole * Math.min(billedThrough(qty), basisQty)) / basisQty);
-      ({ subtotal, discount, lineDiscount } = share.billedShare(
-        li,
-        { ...opts, qty: billQty },
-        (whole) => roundMoney(through(whole, prior + billQty) - through(whole, prior)),
-      ));
+      const { qty, boxes, pieces } = split;
+      const freeUnits = promoFreeUnits;
+      subtotal = computeLineSubtotal({ unitPrice, qty, boxes, pieces, unitsPerBox, freeUnits });
+      [discount, lineDiscount] = [0, null];
     }
 
     // RF-4: prorate the line's snapshotted category tax the SAME telescoping way as
@@ -1366,11 +1328,11 @@ export class InvoicesService {
    * returned. R-1 lock order. B1461: the ledger funnel is bound HERE, under the locks, for the apply only.
    */
   async followPartialPrices(...args: FollowArgs) {
-    const [orderId, tx, drop, unbilled, only] = args;
+    const [orderId, tx, drop, unbilled, only, named] = args;
     if (!tx && !(await hasLiveOrderInvoice(this.prisma.forTenant(), orderId))) return noFollow();
     return inOrderBillingTx(this.prisma, tx, orderId, (db) =>
       applyPartialPriceFollow(
-        { ...this.followDeps(), drop, unbilled, only },
+        { ...this.followDeps(), drop, unbilled, only, named },
         db,
         orderId,
         (id, items) => this.resyncInvoiceLedger(id, orderId, items, db),
@@ -1405,7 +1367,8 @@ export class InvoicesService {
       if (planned) return planned; // the invoices are restated: the partial follow does not run (the writer's rule)
     }
     if (!scope.partials) return [];
-    const follow = await planPartialPriceFollow(this.followDeps(), tx, orderId);
+    const deps = { ...this.followDeps(), only: scope.changed };
+    const follow = await planPartialPriceFollow(deps, tx, orderId);
     return follow.drafts.map(followFigures);
   }
 

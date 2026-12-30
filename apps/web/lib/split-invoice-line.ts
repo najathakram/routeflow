@@ -1,4 +1,4 @@
-import { computeLineSubtotal, prorateLineSubtotal } from "@routeflow/pricing";
+import { computeLineSubtotal, lineShare, type LineLeft } from "@routeflow/pricing";
 
 type Numeric = number | string | null | undefined;
 
@@ -24,6 +24,8 @@ export interface SplitInvoiceLine {
   unitsPerBox: number | null;
   /** BUY_N_GET_M snapshot: whole free selling units on the line. */
   promoFreeUnits: number | null;
+  /** W-3647: what the line's bills left of it, from the server. */
+  billLeft?: LineLeft;
   unit?: string;
 }
 
@@ -39,6 +41,7 @@ export interface SplitSourceLine {
   pieces?: Numeric;
   unitsPerBox?: Numeric;
   promoFreeUnits?: Numeric;
+  billLeft?: LineLeft;
   product?: { unit?: string | null; unitsPerBox?: Numeric } | null;
 }
 
@@ -58,14 +61,14 @@ export function toSplitInvoiceLine(li: SplitSourceLine, productName: string): Sp
     pieces: optNum(li.pieces),
     unitsPerBox: optNum(li.unitsPerBox) ?? optNum(li.product?.unitsPerBox),
     promoFreeUnits: optNum(li.promoFreeUnits),
+    billLeft: li.billLeft,
     unit: li.product?.unit ?? undefined,
   };
 }
 
 /**
- * Preview money for billing `billQty` of an order line as the NEXT partial invoice — the server's
- * `buildInvoiceItemData` (telescoping cumulative rounding keyed on `invoicedQty`, on the PAID basis
- * when the line has free units), via `prorateLineSubtotal`. A free unit is a whole selling unit:
+ * Preview money for billing `billQty` of an order line as the NEXT partial invoice: the server's `buildInvoiceItemData`,
+ * by the one rule both use (`lineShare`), from what the line's other bills left of it. A free unit is a whole selling unit:
  * `unitsPerBox` pieces on a box-split line, one qty unit otherwise.
  *
  * With no stored subtotal the agreed money is re-priced boxed-aware with `computeLineSubtotal`
@@ -87,12 +90,10 @@ export function previewSplitLineTotal(line: SplitInvoiceLine, billQty: number): 
           unitsPerBox: line.unitsPerBox,
           freeUnits,
         });
-  return prorateLineSubtotal(
-    stored,
-    billQty,
-    line.qty,
-    freeUnits,
-    freeUnitSize,
-    Math.max(0, line.invoicedQty),
-  );
+  const left = line.billLeft ?? {
+    goods: stored,
+    billedQty: Math.max(0, line.invoicedQty),
+    discountLeft: 0,
+  };
+  return lineShare({ qty: line.qty, freeUnits, freeSize: freeUnitSize }, billQty, left).subtotal;
 }

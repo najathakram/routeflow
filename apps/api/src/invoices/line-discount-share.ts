@@ -1,22 +1,23 @@
-import { heldLineDiscount, roundMoney } from "@routeflow/pricing";
+import { heldLineDiscount, roundMoney, type LineLeft } from "@routeflow/pricing";
 import {
   LINE_DISCOUNT_INCLUDE,
   lessDiscount,
   liveRows,
   orderLineDiscount,
+  paidQty,
   takenDiscount,
 } from "../orders/line-discounts";
 import type { EditedLine } from "./invoice-edit-plan";
 import { customerIsTaxExempt } from "../orders/order-totals";
 import { recomputeLineCategoryTaxes } from "../orders/recompute-line-category-taxes";
 
-/** How one bill of an order line is copied: what earlier bills took of it. */
+/** How one bill of an order line is copied: what its other bills took of it. */
 export interface BillOpts {
   priorBilledQty?: number;
   priorPack?: number | null;
   /** The rows of those bills; left out, the line's live invoice rows. */
-  earlier?: ReadonlyArray<any>;
-  /** The invoice being rebuilt: its own rows are not earlier bills. */
+  others?: ReadonlyArray<any>;
+  /** The invoice being rebuilt: its own rows are not other bills. */
   invoiceId?: string;
   /** The discount the bill has already: it keeps it. */
   own?: number;
@@ -27,36 +28,45 @@ export interface LineDiscounts {
   typed: boolean;
 }
 
-/**
- * One bill of an order line. Its own discount (`lineDiscount`) is its share of what the line's other bills have left;
- * `discount` is what the goods are worth of that, less what the line gave way to the order's own discount.
- */
-export function billedShare(
-  li: any,
-  bill: BillOpts & { qty: number },
-  shareOf: (whole: number) => number,
-): { subtotal: number; discount: number; lineDiscount: number | null } {
+/** What a line's other bills (`rows`) left of it: the goods, the discount and the free units (`lineShare`). */
+export function leftOfLine(li: any, rows: ReadonlyArray<any>, billedQty = 0): LineLeft {
   const full = orderLineDiscount(li);
   const taken = full && takenDiscount(li, full);
-  const own = roundMoney(Number(li.subtotal) + taken);
-  const others =
-    bill.earlier ??
-    (bill.priorBilledQty ? liveRows(li).filter((r) => r.invoiceId !== bill.invoiceId) : []);
-  const left = others.reduce((n, r) => n - orderLineDiscount(r), full);
-  const rest = others.reduce((n, r) => n - Number(r.qty), Number(li.qty));
-  const part = rest > bill.qty ? bill.qty / rest : 1;
-  const lineDiscount = bill.own ?? Math.max(0, roundMoney(left * part));
-  const worth = shareOf(own);
-  const gaveWay = roundMoney(((Math.min(full, own) - taken) * bill.qty) / Number(li.qty));
-  const discount = Math.max(0, roundMoney(Math.min(lineDiscount, worth) - gaveWay));
-  // an old line whose discount nobody recorded: not known on its bills either
-  const known = full > 0 || li.lineDiscount != null;
+  const goods = roundMoney(Number(li.subtotal) + taken);
+  const gaveWay = roundMoney(Math.min(full, goods) - taken);
+  if (!rows.length) return { goods, billedQty, discountLeft: full, gaveWayLeft: gaveWay };
+  const bills = rows.map((r) => {
+    const [amount, off, price] = [r.subtotal, r.discount, r.unitPrice].map((v) => Number(v ?? 0));
+    const at = price ? Number(li.unitPrice) / price : 1;
+    // an old bill whose amount lacks a discount nobody recorded, or one at 0.00: by what it is paid for
+    const unknown = !!full && r.lineDiscount == null && !off;
+    const byPaid = roundMoney((goods * paidQty(r)) / (paidQty(li) || Number(li.qty) || 1));
+    const worth = unknown || !price ? byPaid : (amount + off) * at;
+    const own = unknown ? Math.max(0, worth - amount * at) : orderLineDiscount(r);
+    return { worth, own, gaveWay: unknown ? 0 : Math.min(own, amount + off) - off, r };
+  });
+  const less = (whole: number, of: (b: (typeof bills)[number]) => number) =>
+    Math.max(0, roundMoney(bills.reduce((n, b) => n - of(b), whole)));
   return {
-    subtotal: roundMoney(worth - discount),
-    discount,
-    lineDiscount: known ? lineDiscount : null,
+    goods,
+    billedQty: bills.reduce((n, b) => n + Number(b.r.qty), 0),
+    freeGiven: bills.reduce((n, b) => n + Number(b.r.promoFreeUnits ?? 0), 0),
+    goodsLeft: less(goods, (b) => b.worth),
+    discountLeft: less(full, (b) => b.own),
+    gaveWayLeft: less(gaveWay, (b) => b.gaveWay),
   };
 }
+
+/** The same for the next bill of a line, or for the one being rebuilt. */
+export const leftForBill = (li: any, { priorBilledQty = 0, others, invoiceId }: BillOpts = {}) =>
+  leftOfLine(
+    li,
+    others ?? (priorBilledQty ? liveRows(li).filter((r) => r.invoiceId !== invoiceId) : []),
+    priorBilledQty,
+  );
+
+/** An old line whose discount nobody recorded: not known on its bills either. */
+export const discountKnown = (li: any) => li.lineDiscount != null || orderLineDiscount(li) > 0;
 
 /**
  * A discount typed on a bill moves its order line's by the same difference. Where the invoice leads and this draft is the
@@ -76,11 +86,11 @@ export async function saveTyped(
     const line = await tx.orderItem.findFirst({ where, include: LINE_DISCOUNT_INCLUDE });
     if (!line) continue;
     const [now, was] = [Number(bill.lineDiscount), roundMoney(Number(bill.lineDiscount) - typed)];
-    const [qty, all] = [Number(bill.qty), Number(line.qty)];
-    const full = orderLineDiscount(line) || heldLineDiscount(line, (was * all) / qty);
+    const times = paidQty(line) / (paidQty(bill) || 1); // the whole line, in bills like this one
+    const full = orderLineDiscount(line) || heldLineDiscount(line, was * times);
     let rest = Math.max(0, full - was);
-    if (led && invoice.status === "DRAFT" && liveRows(line).length === 1 && qty < all)
-      rest = was ? (rest * now) / was : (now * (all - qty)) / qty;
+    if (led && invoice.status === "DRAFT" && liveRows(line).length === 1 && times > 1)
+      rest = was ? (rest * now) / was : now * (times - 1);
     const data = lessDiscount(
       Number(line.subtotal) + takenDiscount(line, full),
       roundMoney(rest + now),

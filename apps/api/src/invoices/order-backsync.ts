@@ -25,6 +25,7 @@ import {
   orderLineShape,
   orderLineUnchanged,
   putBackRaise,
+  giveWayShort,
   repriceShortLine,
   SALE_NEUTRAL_COLUMNS,
 } from "./order-backsync-lines";
@@ -124,17 +125,19 @@ export async function recomputeOrderFromInvoices(
   const held = (order.lineItems as any[]).map((li) => ({ ...li })); // what stock holds, before any line is rewritten
   let subtotal = 0;
   let categoryTaxSum = 0;
+  const short: any[] = []; // billed short, and their price just moved
   for (const [key, agg] of follows ? byTarget : []) {
     const existing = agg.line;
     if (partly && existing && (await putBackRaise(db, agg, deliveredBasis))) touched.lines = true;
     if (partly && existing && agg.qty < Number(existing.qty) - QTY_EPSILON) {
       // billed short on purpose: the order keeps its quantity and takes a new price; its money is summed below
-      if (await repriceShortLine(db, order.customerId, agg, invoices)) touched.lines = true;
+      if (await repriceShortLine(db, order.customerId, agg, invoices)) short.push(existing);
       continue;
     }
     const lineSubtotal = roundMoney(agg.subtotal);
     const lineCategoryTax = roundMoney(agg.categoryTax);
-    const lineDiscount = roundMoney(agg.lineDiscount); // W-3647: what its bills give
+    // W-3647: what its bills give; null: not known
+    const lineDiscount = agg.lineDiscount == null ? null : roundMoney(agg.lineDiscount);
     // BUY_N_GET_M: mirror the BILLED free units back too, so the order line's
     // snapshot can never contradict the subtotal it just took from the invoice.
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
@@ -145,7 +148,8 @@ export async function recomputeOrderFromInvoices(
       // An order line that would be rewritten to exactly what it holds is not written at all.
       if (
         !orderLineUnchanged(existing, shape, agg) ||
-        lineDiscount !== orderLineDiscount(existing)
+        lineDiscount !==
+          (lineDiscount == null ? existing.lineDiscount : orderLineDiscount(existing))
       ) {
         // invoicedQty / levy-only normalisation is bookkeeping, not a change to the sale (row 372 MF2)
         if (!orderLineUnchanged(existing, shape, agg, SALE_NEUTRAL_COLUMNS)) touched.lines = true;
@@ -210,9 +214,12 @@ export async function recomputeOrderFromInvoices(
     }
   }
 
+  touched.lines ||= short.length > 0;
   // a line billed short, or not at all, stays on the order at its own money
-  for (const li of partly ? [...existingById.values()] : []) {
-    if (li.status === "CANCELLED") continue;
+  const stay = [...(partly ? existingById.values() : [])].filter((l) => l.status !== "CANCELLED");
+  const others = stay.reduce((n, l) => n + (short.includes(l) ? 0 : Number(l.subtotal)), subtotal);
+  await giveWayShort(db, order.customerId, short, Number(order.discountAmount ?? 0) - others);
+  for (const li of stay) {
     subtotal += Number(li.subtotal);
     categoryTaxSum += Number(li.categoryTaxAmount ?? 0);
   }
