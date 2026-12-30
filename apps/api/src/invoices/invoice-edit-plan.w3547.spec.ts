@@ -201,16 +201,18 @@ describe("W-3547: a line stored without a split keeps its own size unless anothe
     });
   });
 
-  it("a count that names no size keeps the line's own size, and is refused where the line has none", () => {
-    for (const qty of [2, 25]) {
-      expect(edit(sent({ qty }), [at(12)], today24)).toMatchObject({
-        qty,
-        boxes: 2,
-        unitsPerBox: 12,
-      });
-      expect(() => edit(sent({ qty }), [at(null)], today24)).toThrow("set the box and piece");
-    }
-  });
+  it.each([
+    ["2 with 2 boxes", { qty: 2 }, { qty: 24, subtotal: 62, categoryTaxAmount: 12 }],
+    ["25 with 2 boxes", { qty: 25 }, { qty: 24, subtotal: 62, categoryTaxAmount: 12 }],
+    ["24 with 2 boxes + 1", { qty: 24, pieces: 1 }, { qty: 25, categoryTaxAmount: 12.5 }],
+    ["15 with 0 boxes + 5", { qty: 15, boxes: 0, pieces: 5 }, { qty: 5, categoryTaxAmount: 2.5 }],
+  ])(
+    "%s: the boxes and pieces decide the count, and a line with no size refuses it",
+    (_what, over, want) => {
+      expect(edit(sent(over), [at(12)], today24)).toMatchObject({ unitsPerBox: 12, ...want });
+      expect(() => edit(sent(over), [at(null)], today24)).toThrow("set the box and piece");
+    },
+  );
 
   it("a size that contradicts the sent count is refused", () => {
     for (const over of [

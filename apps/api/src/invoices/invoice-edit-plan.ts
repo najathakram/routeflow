@@ -303,7 +303,7 @@ function recoverChangedPack(
   }
   // W-3547: on a line stored without a split, a sent size other than its own wins; a count that names none keeps its own.
   const sentPack = splitPack ?? explicit;
-  const loose = row.boxes == null && row.pieces == null;
+  const loose = row.boxes == null;
   const ownPack = loose && sentPack != null && sentPack !== rowPack ? null : rowPack;
   // SA-196: a NEW split that implies a different pack than the row's own snapshot never wins
   // silently — it is a re-pack, so the operator must attest it (unitsPerBox = the implied pack),
@@ -468,7 +468,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       bareLeave && !pieceLeave
         ? { ...rawItem, boxes: rawItem.qty, pieces: 0, qty: rawItem.qty * Number(livePack) }
         : rawItem;
-    const qty = item.qty;
+    let qty = item.qty;
     let boxes: number | null = null;
     let pieces: number | null = null;
     let unitsPerBox: number | undefined;
@@ -488,6 +488,9 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       pieces = r.pieces;
       if (r.pack != null) unitsPerBox = r.pack;
       ownPack = rowOwnPack(row, productChanged);
+      // W-3547: on a line stored without a split, the sent boxes and pieces decide the count.
+      if (row.boxes == null && boxes != null && r.pack != null)
+        qty = boxes * r.pack + Number(pieces ?? 0);
     } else if (item.productId && isEditOfUnmatchedLegacyRow(ctx, item)) {
       // An id-less line that is NOT the full tuple of any stored row, while a stored legacy box line of
       // the same product with no recoverable pack went unmatched, is that line being edited by an old
