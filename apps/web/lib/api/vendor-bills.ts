@@ -308,10 +308,10 @@ export interface UpdateVendorBillDto {
   id: string;
   supplierId?: string;
   billDate?: string;
+  /** Empty string clears any of these four; a received or paid bill accepts only them. */
   dueDate?: string;
   termsLabel?: string;
   notes?: string;
-  /** Empty string clears it. A received or paid bill accepts only this field. */
   supplierInvoiceNumber?: string;
   /** Operator override after a duplicate 409. */
   allowDuplicate?: boolean;
@@ -323,9 +323,10 @@ export function useUpdateVendorBill() {
   return useMutation<VendorBill, Error, UpdateVendorBillDto>({
     mutationFn: ({ id, ...data }) =>
       apiClient.patch(`/vendor-bills/${id}`, data).then((r) => r.data),
-    onSuccess: (_, { id }) => {
+    onSettled: (_data, _err, { id }) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) });
     },
   });
 }

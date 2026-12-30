@@ -375,7 +375,7 @@ const CODE_COPY: Record<string, string> = {
     "This line was already received, so its unit can't change. Revert the bill to draft first.",
   // Row 648: vendor bill refusals the page used to explain by rendering the server message.
   [API_ERROR_CODES.BILL_NOT_EDITABLE]:
-    "Only draft bills can be edited. Revert the bill to draft first.",
+    "Nothing was saved. A void bill can't be changed. On a received or paid bill, lines, costs, tax, supplier and bill date are locked. Revert it to draft to change them.",
   [API_ERROR_CODES.BILL_PO_SUPPLIER_LOCKED]:
     "This bill is linked to a purchase order, so its supplier can't be changed. Nothing was saved. Choose the original supplier, then save again.",
   [API_ERROR_CODES.BILL_TAX_UNKNOWN]:
