@@ -76,9 +76,9 @@ describe("credit memo paper: words and figures (W-3658)", () => {
       "Expires Jan 31, 2027",
     );
     const past = new Date("2026-12-10T00:00:00.000Z");
-    expect(buildCreditMemoPdfModel(source({ expiresAt: past }), "UTC", NOW).expiryLabel).toBe(
-      "Expired Dec 10, 2026",
-    );
+    const expired = buildCreditMemoPdfModel(source({ expiresAt: past }), "UTC", NOW);
+    expect(expired.expiryLabel).toBe("Expired Dec 10, 2026");
+    expect(expired.remaining).toBe("$1,164.50"); // what the page shows on an expired memo
   });
 
   it("dates the memo on the business's day, as the page does", () => {
