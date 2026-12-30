@@ -44,6 +44,7 @@ export interface PoPdfSource {
       unit: string | null;
       unitsPerBox: number | null;
       variantName: string | null;
+      nameIsWhole: boolean;
       parentProductId: string | null;
       parent: { name: string } | null;
     } | null;

@@ -149,7 +149,6 @@ export function CounterLineRow({
       item={counterRowItem(l, { noteOpen, sellBy })}
       marginFloor={0}
       floorAcked={false}
-      costRevealed={false}
       locked={locked}
       inlinePrice={false}
       noteMaxLength={NOTE_MAX}
@@ -195,7 +194,6 @@ export function CounterLineRow({
       onSetDiscountedPrice={() => {}}
       onSetToFloor={() => {}}
       onAckFloor={() => {}}
-      onToggleCostRevealed={() => {}}
       onUpdateUnlistedName={() => {}}
       onUpdateUnlistedPrice={() => {}}
       onToggleNoteOpen={() => {

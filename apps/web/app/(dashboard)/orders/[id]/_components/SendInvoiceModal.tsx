@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Loader2,
   Mail,
@@ -19,9 +20,10 @@ import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { formatMoney } from "@/lib/format";
 import { markSentErrorText, sendEmailErrorText } from "@/lib/order-error-text";
-import { useSendInvoice, useSendInvoiceEmail } from "@/lib/api/invoices";
+import { useSendInvoice, useSendInvoiceEmail, type Invoice } from "@/lib/api/invoices";
+import { emailedNotRecordedToast, isEmailedNotRecorded } from "@/lib/invoice-send-refusal";
 import { SEND_STOPPED_TOAST, isInvoiceStale, type ShownInvoice } from "@/lib/invoice-stale";
-import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
+import { alreadyEmailedToast, withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { InvoiceCcLine, ccShownFor, useCcRemoval } from "@/components/invoices/InvoiceCcLine";
 
@@ -59,6 +61,7 @@ export function SendInvoiceModal({
 }) {
   const { toast } = useToast();
   const router = useRouter();
+  const qc = useQueryClient();
   const [shown, setShown] = React.useState<ShownInvoice>({ ...data, id: data.invoiceId });
   const printInvoice = usePrintInvoice();
   const sendInvoice = useSendInvoice({ localErrorToast: true });
@@ -66,7 +69,8 @@ export function SendInvoiceModal({
   const [pdfLoading, setPdfLoading] = React.useState(false);
   const [printLoading, setPrintLoading] = React.useState(false);
   const [sent, setSent] = React.useState(false);
-  const [emailSent, setEmailSent] = React.useState(false);
+  const [emailSent, setEmailSent] = React.useState<string>();
+  const [already, setAlready] = React.useState(false); // W-3664: it had gone before this window's press
   // IF-8b: the business CC list on this email; staff may drop an address for this send only
   const invoiceCc = useInvoiceCc();
   const ccShown = ccShownFor(invoiceCc.data?.recipients, data.customerEmail);
@@ -102,18 +106,28 @@ export function SendInvoiceModal({
 
   function handleSendEmail() {
     sendInvoiceEmail.mutate(
-      { shown, email: data.customerEmail!, ccRemove: ccDrop.removed },
+      { shown, ccRemove: ccDrop.removed },
       {
         onSuccess: (res) => {
-          setEmailSent(true);
           setSent(true);
+          if (res.alreadyEmailed) {
+            // Email again names the email they were just told of; the figures stay the ones this window shows
+            const latest = qc.getQueryData<Invoice>(["invoices", shown.id]);
+            setShown({ ...shown, sendState: latest?.sendState });
+            setAlready(true);
+            return toast(alreadyEmailedToast(res.sentTo));
+          }
+          setEmailSent(res.sentTo);
           toast({
             title: "Invoice emailed",
             description: withCcNote(withCopyNote(`Sent to ${res.sentTo}`, res.copiedTo), res.ccTo),
             variant: "success",
           });
         },
-        onError: (e) => failed(e, "Failed to send email", sendEmailErrorText(e)),
+        onError: (e) =>
+          isEmailedNotRecorded(e)
+            ? toast(emailedNotRecordedToast(e, !!data.issuePrompt && !sent))
+            : failed(e, "Failed to send email", sendEmailErrorText(e)),
       },
     );
   }
@@ -181,7 +195,7 @@ export function SendInvoiceModal({
 
         {/* Options */}
         <div className="px-5 py-4 space-y-2">
-          {sent && !emailSent && (
+          {sent && !emailSent && !already && (
             <div className="flex items-center gap-2 rounded-lg bg-success-bg px-4 py-3 text-sm font-medium text-success">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               Invoice issued. No email was sent.
@@ -234,7 +248,7 @@ export function SendInvoiceModal({
                 className="flex items-center gap-2 rounded-lg bg-success-bg px-4 py-3 text-sm font-medium text-success"
               >
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
-                Email sent to {data.customerEmail}
+                Email sent to {emailSent}
               </div>
             ) : (
               <button
@@ -256,7 +270,11 @@ export function SendInvoiceModal({
                 </div>
                 <div>
                   <p className="text-sm font-medium text-navy">
-                    {data.issuePrompt && !sent ? "Issue and email" : "Email invoice"}
+                    {already
+                      ? "Email again"
+                      : data.issuePrompt && !sent
+                        ? "Issue and email"
+                        : "Email invoice"}
                   </p>
                   <p className="text-xs text-navy/70">{data.customerEmail}</p>
                 </div>

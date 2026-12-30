@@ -68,6 +68,7 @@
 // Mock InvoicePdfService before it's imported — prevents Jest from
 // traversing invoice-pdf-template.tsx, which imports @react-pdf/renderer
 // (ESM-only, unparseable by Jest's CJS transform).
+jest.mock("../common/db-locks", () => require("../common/testing/pass-through-locks").locks());
 jest.mock("../invoices/invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
     getOrGenerate: jest.fn().mockResolvedValue("https://files.example.test/invoice.pdf"),

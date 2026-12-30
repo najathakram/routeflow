@@ -5,6 +5,8 @@ import {
   isSendOutOfStep,
   sendFailedCopy,
   sendOutOfStepToast,
+  emailedNotRecordedToast,
+  isEmailedNotRecorded,
   useSendErrorClaim,
 } from "@/lib/invoice-send-refusal";
 import * as React from "react";
@@ -204,7 +206,7 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { LineNote } from "@/components/LineNote";
-import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
+import { alreadyEmailedToast, withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { CONTACT_NOT_RECORDED } from "@/lib/recent-contact";
 
@@ -790,10 +792,11 @@ export default function InvoiceDetailPage() {
     if (sending.current) return;
     sending.current = true;
     sendInvoiceEmail.mutate(
-      { shown: invoice, email: customerEmail, variant: pdfVariant, ccRemove },
+      { shown: invoice, variant: pdfVariant, ccRemove },
       {
         onSettled: () => (sending.current = false),
         onSuccess: (res) => {
+          if (res.alreadyEmailed) return toast(alreadyEmailedToast(res.sentTo));
           // Resend rescued a tenant-SMTP failure — this is still a success (the
           // invoice went out), but the operator needs to know their OWN mail is
           // broken and that the From address silently changed. Distinct from the
@@ -824,6 +827,7 @@ export default function InvoiceDetailPage() {
           if (credit.caught(e)) return;
           if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
           if (isInvoiceStale(e)) return toast(SEND_STOPPED_TOAST);
+          if (isEmailedNotRecorded(e)) return toast(emailedNotRecordedToast(e, status === "DRAFT"));
           // R5: the API refuses to claim "sent" when email isn't set up or the send failed.
           const code = e?.response?.data?.code;
           if (code === "EMAIL_NOT_CONFIGURED") {
@@ -888,7 +892,7 @@ export default function InvoiceDetailPage() {
       return;
     }
     sendInvoiceReminder.mutate(
-      { id: invoice.id, email: customerEmail },
+      { id: invoice.id },
       {
         onSuccess: (res) => {
           // Same disclosure as the send path — a reminder rescued by Resend must

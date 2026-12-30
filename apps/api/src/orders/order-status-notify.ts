@@ -31,6 +31,8 @@ export interface ChangeStatusOpts {
   oversellSource?: OversellSource;
   /** W-2627: a DRAFT promote refuses (409 ORDER_REVISION_STALE) unless the order is still at this revision. */
   expectedRevision?: number;
+  /** W-3761: "Back to delivered": the goods left on this day already, so the DELIVERED write takes it and asks no credit. */
+  deliveredAt?: Date;
 }
 
 /**

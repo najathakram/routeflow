@@ -42,7 +42,7 @@ export function RecordPaymentModal({
   onKeepAsCredit?: (form: PaymentFormState, file: File | null) => void;
   /** W-3140: said before anything is saved: the balance below may be old. */
   notice?: React.ReactNode;
-  /** W-3531: `onKeepAsCredit` saves from here, so the form stays; a balance that moves meanwhile keeps what was typed. */
+  /** W-3531: `onKeepAsCredit` saves from here, so the form stays. */
   staysOpen?: boolean;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
@@ -71,11 +71,14 @@ export function RecordPaymentModal({
   const [file, setFile] = React.useState<File | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
+  const owed = balanceDue > 0 ? roundMoney(balanceDue).toFixed(2) : "";
+  const touched = React.useRef(false); // someone typed or chose something in this form
   React.useEffect(() => {
     if (isOpen) {
+      touched.current = false;
       setForm({
         method: "ACH",
-        amount: balanceDue > 0 ? balanceDue.toFixed(2) : "",
+        amount: owed,
         paidAt: tenantTodayIso(zone),
         settledAt: "",
         reference: "",
@@ -86,7 +89,13 @@ export function RecordPaymentModal({
       setFile(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
-  }, [isOpen, staysOpen || balanceDue, prefill]);
+  }, [isOpen, prefill]);
+  // W-3745: the page can be read again under the open form: only in a form nobody touched the amount follows the balance
+  React.useEffect(() => {
+    if (!isOpen || prefill?.amount || touched.current) return;
+    setForm((f) => ({ ...f, amount: owed }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the balance moves, not on each key
+  }, [owed]);
 
   const overOwed = roundMoney(parseFloat(form.amount) || 0) > roundMoney(balanceDue);
 
@@ -130,7 +139,13 @@ export function RecordPaymentModal({
         </>
       }
     >
-      <form id="invoice-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form
+        id="invoice-payment-form"
+        onSubmit={handleSubmit}
+        onChange={() => (touched.current = true)}
+        noValidate
+        className="space-y-4"
+      >
         {notice}
         <PaymentStatusCheck status={statusCheck} />
         <PaymentMethodPicker

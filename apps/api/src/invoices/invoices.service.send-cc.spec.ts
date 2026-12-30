@@ -6,6 +6,7 @@
 const COMPLETION_ATTACHMENTS = [
   { filename: "INV-2.pdf", content: Buffer.from("two"), contentType: "application/pdf" },
 ];
+jest.mock("../common/db-locks", () => require("../common/testing/pass-through-locks").locks());
 jest.mock("./invoice-completion-email", () => ({
   completionEmailParts: jest.fn().mockResolvedValue({
     completion: { orderNumber: "ORD-1" },

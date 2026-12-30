@@ -80,7 +80,7 @@ const finishes = takes(any("warningHash expectedUpdatedAt expectedOrderRevisionN
 
 /** An invoice is mailed to its own customer only: the customer's address or one of the contacts'. */
 const toItsCustomer: Rule = async (body, { prisma, params }) => {
-  if (!fits(body, any("email ccRemove variant expectedUpdatedAt"))) return false;
+  if (!fits(body, any("email ccRemove variant expectedUpdatedAt shownLastSentAt"))) return false;
   if (empty(body?.email)) return true;
   const row = await prisma.forTenant().invoice.findFirst({
     where: { id: params.id },

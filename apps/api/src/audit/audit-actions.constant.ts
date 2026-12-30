@@ -19,6 +19,8 @@ export const AUDIT_ACTIONS = {
   ORDER_CANCELLED: "order.cancelled",
   /** SA-1136 W-2: a cancelled order reopened, written by claimReopenInTx in its own transaction; meta {toStatus}. Makes the newest cancelled-or-reopened row describe the current cancel episode. */
   ORDER_REOPENED: "order.reopened",
+  /** W-3761: a DELIVERED order stepped down, written in the step's own transaction; meta {deliveredAt, toStatus}. "Back to delivered" reads the old day from it (orders/back-to-delivered.ts). */
+  ORDER_DELIVERY_REOPENED: "order.delivery-reopened",
   /** W-1188: an order whose business date differs from the day it was entered; meta {orderNumber, orderDay, enteredDay, direction, days, surface, registerKey}. One row per dated order, in create()'s own transaction. */
   ORDER_DATED: "order.dated",
   /** IF-1S.7 7b: an order that begins as an invoice-first DRAFT (the draft wrapper's createSale); no meta. One row per draft, in create()'s own transaction; the finalize door reads it as the order's origin. */
@@ -37,7 +39,7 @@ export const AUDIT_ACTIONS = {
   PAYMENT_UNCONFIRMED_OVER_RESERVED: "payment.unconfirmed-over-reserved",
   /** I-120 R8 (SA-913 d): an order taken off a driver's run by Complete at counter; meta {orderId, runId, stopId, driverId, stopSkipped}. */
   COUNTER_COMPLETE_TAKEN_OFF_RUN: "counter-complete.taken-off-run",
-  /** #2088: an invoice emailed to the customer; meta {to, fp, sentAt, variant, bodyAccountRows?}. fp = the versioned content fingerprint. */
+  /** #2088: an invoice emailed to the customer; meta {to, fp, sentAt, customerId, variant, bodyAccountRows?}. fp = the versioned content fingerprint. */
   INVOICE_EMAILED: "invoice.emailed",
   /** SA-763r P-3: a non-DRAFT invoice restated by an order edit; meta {invoiceId, orderId, actor, totalBefore, totalAfter, linesChanged}. */
   INVOICE_REVISED: "invoice.revised",

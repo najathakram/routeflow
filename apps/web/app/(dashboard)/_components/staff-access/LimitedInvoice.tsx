@@ -23,7 +23,12 @@ import { fmtCalendarDate, isInternalEmail } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { isPendingMirrorInvoice, mayIssueAgain } from "@/lib/invoice-pending-mirror";
-import { sendFailedCopy } from "@/lib/invoice-send-refusal";
+import { alreadyEmailedToast } from "@/lib/invoice-email-copy";
+import {
+  emailedNotRecordedToast,
+  isEmailedNotRecorded,
+  sendFailedCopy,
+} from "@/lib/invoice-send-refusal";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
 import { SEND_STOPPED_TOAST, isInvoiceStale } from "@/lib/invoice-stale";
 import { InvoiceStatusText } from "@/lib/invoice-status-display";
@@ -106,6 +111,7 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
     onError: (err: unknown) =>
       ownedErrorToast(toast, err, () => {
         if (isInvoiceStale(err)) return SEND_STOPPED_TOAST;
+        if (isEmailedNotRecorded(err)) return emailedNotRecordedToast(err, isDraft);
         const code = (err as { response?: { data?: { code?: string } } }).response?.data?.code;
         return {
           title,
@@ -135,15 +141,19 @@ function InvoiceBody({ invoice }: { invoice: Invoice }) {
     if (sending.current) return;
     sending.current = true;
     sendEmail.mutate(
-      { shown: invoice, email, variant, ccRemove },
+      { shown: invoice, variant, ccRemove },
       {
         ...settles("Couldn't email this invoice"),
         onSuccess: (res) =>
-          toast({
-            title: "Invoice emailed",
-            description: `Sent to ${res.sentTo}.`,
-            variant: "success",
-          }),
+          toast(
+            res.alreadyEmailed
+              ? alreadyEmailedToast(res.sentTo)
+              : {
+                  title: "Invoice emailed",
+                  description: `Sent to ${res.sentTo}.`,
+                  variant: "success",
+                },
+          ),
       },
     );
   };

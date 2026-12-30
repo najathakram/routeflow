@@ -73,6 +73,8 @@ describe("row 673: fulfillPathLocked, the one fulfil-path predicate", () => {
         return: { count: jest.fn().mockResolvedValue(0) },
         orderRevision: { findFirst: jest.fn().mockResolvedValue(null) },
         invoice: { findMany: async () => [] }, // B1372 K2: no sent invoice an edit would revert
+        auditLog: { findFirst: async () => null }, // W-3761: never delivered and reopened
+        orderItem: { findMany: async () => [] },
       };
       const self: any = {
         prisma: { forTenant: () => db, getTenantId: () => "t1" },

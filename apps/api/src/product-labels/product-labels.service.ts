@@ -82,6 +82,7 @@ export class ProductLabelsService {
       id: string;
       name: string;
       variantName: string | null;
+      nameIsWhole: boolean;
       parentProductId: string | null;
       categoryLabels: LabelAssignment[];
     };
@@ -94,6 +95,7 @@ export class ProductLabelsService {
           id: true,
           name: true,
           variantName: true,
+          nameIsWhole: true,
           parentProductId: true,
           categoryLabels: { select: LABEL_SELECT },
         },
