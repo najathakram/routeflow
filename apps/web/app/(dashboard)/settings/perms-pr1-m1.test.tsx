@@ -48,7 +48,7 @@ const theirs = {
   username: "theirs",
   email: "them@example.com",
   access: "INVOICES_ONLY",
-};
+} as Record<string, unknown>;
 const mockChangeStatus = jest.fn();
 const mockCreate = jest.fn();
 jest.mock("@/lib/api/users", () => ({
@@ -334,6 +334,28 @@ describe("T1.4 admin: the same controls are all there", () => {
       expect(mockCreate).toHaveBeenLastCalledWith({ ...who, access: "INVOICES_ONLY" });
       await add();
       expect(mockCreate).toHaveBeenLastCalledWith(who);
+    });
+
+    it("the switch: only when the team list knows it, sent when on, off for the next person", async () => {
+      const { user, open } = await start();
+      const pick = async () => {
+        const dialog = await open();
+        await user.click(dialog.getByRole("radio", { name: "Invoices only" }));
+        return [dialog, dialog.queryByRole("switch", { name: "Can change any invoice" })!] as const;
+      };
+      const [old, none] = await pick();
+      expect(none).toBeNull();
+      await user.click(old.getByRole("button", { name: "Cancel" }));
+      theirs.mayChangePrices = false;
+      const [dialog, toggle] = await pick();
+      await user.click(toggle);
+      await user.type(dialog.getByLabelText("Full Name"), "Sam Poe");
+      await user.type(dialog.getByLabelText("Email"), "sam@example.com");
+      await user.click(dialog.getByRole("button", { name: "Create user" }));
+      await user.click(await screen.findByRole("button", { name: "Done" }));
+      const sent = { access: "INVOICES_ONLY", mayChangePrices: true };
+      expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining(sent));
+      expect((await pick())[1]).not.toBeChecked();
     });
 
     it("picking Role = Driver clears it", async () => {

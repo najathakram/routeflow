@@ -303,7 +303,7 @@
 - `apps/web/lib/site-raw-path.ts`: `type SitePathClass`, `classifySitePath(rawPath)`
 - `apps/web/lib/socket.ts`: `interface SocketAuthRecovery`, `isJwtExpired(token, nowMs)`, `connectSocket(token, recovery?)`, `disconnectSocket()`
 - `apps/web/lib/split-invoice-line.ts`: `interface SplitInvoiceLine`, `interface SplitSourceLine`, `toSplitInvoiceLine(li, productName)`, `previewSplitLineTotal(line, billQty)`
-- `apps/web/lib/staff-access.tsx`: `STAFF_ACCESS_COPY`, `ACCESS_CHANGED_TOAST`, `staffAccessOf(perms)`, `useStaffAccess()`, `StaffAccessProvider({…})`, `StaffAccessValue`
+- `apps/web/lib/staff-access.tsx`: `STAFF_ACCESS_COPY`, `ACCESS_CHANGED_TOAST`, `staffAccessOf(perms)`, `type GivenAccess`, `useStaffAccess()`, `usePriceFixed()`, `StaffAccessProvider({…})`, `StaffAccessValue`
 - `apps/web/lib/staff-price-override.ts`: `interface OverridableLine`, `applyTypedPrice(li, typed, opts?)`
 - `apps/web/lib/static-site-page.ts`: `{STATIC_SITE_PAGES, STATIC_SITE_PAGE_NAMES, StaticSitePage}`, `ANALYTICS_SRC`, `FIRST_TOUCH_SRC`, `FIRST_TOUCH_TAG`, `BRAND_TOKENS_ID`, `brandTokensTag(palette)`, `renderSitePage(html, brand, palette)`, `visitCountTags(page, websiteId)`, `withVisitCount(html, page, websiteId)`, `withFirstTouch(html)`
 - `apps/web/lib/static-site-pages.ts`: `STATIC_SITE_PAGES`, `type StaticSitePage`, `STATIC_SITE_PAGE_NAMES`

@@ -1,10 +1,13 @@
 import { UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { isAdminInTenant } from "../common/admin-in-tenant";
 import { PolicyService } from "../policy/policy.service";
 import type { IssuedEditBy } from "../policy/policy-registry";
 import type { PrismaService } from "../prisma/prisma.service";
+
+type EditActor = Pick<JwtPayload, "sub" | "role" | "access">;
 
 /**
  * IF-2c: who may edit an issued invoice. The tenant chooses with the `invoicing.issuedEditBy` policy:
@@ -17,6 +20,9 @@ import type { PrismaService } from "../prisma/prisma.service";
  * disagree. `isAdminInTenant` stays the one admin predicate for the overpay allowance and the filed-month mode. Both
  * definitions are pinned to one each.
  *
+ * W-3599: someone with a ready-made access edits by the admin's switch "Can change any invoice" alone (`accessMayEdit`),
+ * whatever the policy says.
+ *
  * Both inputs are read live on every request (the way price edits are, auth/permissions/price-edit.ts): the policy
  * through a fresh `PolicyService` (no cross-request cache) and the operator's denied groups from the user row. The rule
  * is enforced here whatever the global permissions mode is set to; the mode is not an input. A tenant admin passes with
@@ -28,11 +34,12 @@ import type { PrismaService } from "../prisma/prisma.service";
 export async function mayEditIssuedInvoice(
   /** The request's PrismaService (typed by the two members callers already hold). */
   prisma: { forTenant(): unknown; getTenantId(): string | null | undefined },
-  actor: Pick<JwtPayload, "sub" | "role"> | null | undefined,
+  actor: EditActor | null | undefined,
   requestTenantId: string | null | undefined,
 ): Promise<boolean> {
   if (isAdminInTenant(actor, requestTenantId)) return true;
   if (!actor || actor.role !== UserRole.OPERATOR || !requestTenantId) return false;
+  if (actor.access) return accessMayEdit(prisma, actor, requestTenantId);
   const policies = new PolicyService(prisma as unknown as PrismaService);
   const raw: unknown = await policies.resolve(requestTenantId, "invoicing.issuedEditBy");
   // Fail closed: anything but the exact widening value reads as today's rule.
@@ -44,6 +51,18 @@ export async function mayEditIssuedInvoice(
     tenantId: requestTenantId,
   });
   return issuedEditAllowed(actor.role, requestTenantId, setting, denied);
+}
+
+/** W-3599: a ready-made access whose admin turned on "Can change any invoice"; false, with no read, for anyone else. */
+export async function accessMayEdit(
+  prisma: unknown,
+  actor: EditActor,
+  tenantId: string,
+): Promise<boolean> {
+  if (!actor.access) return false;
+  const { sub, role } = actor;
+  const permissions = new OperatorPermissionsService(prisma as PrismaService);
+  return (await permissions.effective({ sub, role, tenantId })).priceEditAllowed === true;
 }
 
 /** The pure rule behind `mayEditIssuedInvoice`, for one role, tenant, setting and set of denied groups. */

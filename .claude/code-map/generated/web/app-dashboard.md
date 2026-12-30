@@ -16,6 +16,7 @@
 - `apps/web/app/(dashboard)/_components/nav-layout.ts`: `PINNED_GROUP_LABEL`, `applyNavLayout(nav, layout, keep?)`
 - `apps/web/app/(dashboard)/_components/nav-parent.ts`: `parentOf(pathname, leaves)`, `pageName(path, leaves)`
 - `apps/web/app/(dashboard)/_components/operator-nav-context.tsx`: `OperatorNavContextProvider({…})`, `useOperatorNavContext()`
+- `apps/web/app/(dashboard)/_components/staff-access/FreeLineNote.tsx`: `FreeLineNote({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/InvoicePayments.tsx`: `useInvoicePaymentForm(invoice)`, `InvoicePayments({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/LimitedInvoice.tsx`: `LimitedInvoice({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/LimitedRecords.tsx`: `RecordState({…})`, `Facts({…})`, `LimitedCustomer({…})`, `LimitedProduct({…})`
@@ -233,7 +234,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/StoredLineUnit.tsx`: `StoredLineUnit({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/UnitLineQty.tsx`: `UnitLineQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`, `servedOnly(input)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`, `servedOnly(input, short)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-totals-lines.ts`: `editTotalsLines(items, stored)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-changes.ts`: `type LineChange`, `lineWords(l, amount)`, `lineChangesOf(stored, typed)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts`: `mirrorLines(i)`, `savedDraftLines(i)`, `mirrorState(i)`, `headerOnlyBody(dto)`, `type MirrorStop`, `OWN_INVOICE_WORDS`, `mirrorStopOfAnswer(p)`, `mirrorStopOfError(err)`, `isBare400(err)`, `mirrorRefusalWords(err, mirror)`, `isEditStale(err)`
@@ -458,6 +459,7 @@
 - `apps/web/app/(dashboard)/orders/_components/use-create-order-submit-key.ts`: `{SubmitOutcome}`, `mintSubmitKey()`, `isUnknownOutcome(err)`, `useCreateOrderSubmitKey(isOpen, onChange?)`, `idempotencyConflictOrderId(err)`, `{CREDITS_PENDING_COPY} from @routeflow/types`, `creditsPendingOrderId(err)`
 - `apps/web/app/(dashboard)/orders/_components/use-customer-change-undo.ts`: `interface CustomerSnapshot`, `useCustomerChangeUndo({…})`
 - `apps/web/app/(dashboard)/orders/_components/use-merge-return-change.ts`: `useMergeReturnChange(targetId, returnsRef, customerId)`
+- `apps/web/app/(dashboard)/orders/_components/use-new-order-family-price.tsx`: `useNewOrderFamilyPrice({…})`
 - `apps/web/app/(dashboard)/orders/_components/use-order-draft-autosave.ts`: `interface OrderDraftIdentity`, `interface UseOrderDraftAutosaveArgs`, `SUBMIT_FLUSH_BUDGET_MS`, `parseDraftChanged(err)`, `draftMetaOf(payload)`, `useOrderDraftAutosave(args)`
 - `apps/web/app/(dashboard)/orders/_components/use-order-inline-return-save.ts`: `isGuardHandledRefusal(err)`, `interface OrderInlineReturnSave`, `RETURN_SAVE_BLOCKED`, `useOrderInlineReturnSave(returnsRef, onBlocked?)`
 - `apps/web/app/(dashboard)/orders/_components/use-order-suggestion-actions.ts`: `type SuggestionAddLine`, `suggestionLadderProduct(p)`, `orderedUnitOption(options, label)`, `useOrderSuggestionActions({…})`
@@ -663,5 +665,3 @@
 - `apps/web/app/(dashboard)/settings/_components/SettingsFinder.tsx`: `SettingsFinder({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsHub.tsx`: `type LooseCard`, `SettingsHub({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsRail.tsx`: `SettingsRail({…})`
-- `apps/web/app/(dashboard)/settings/_components/SettingsShell.tsx`: `SettingsShell({…})`
-- `apps/web/app/(dashboard)/settings/_components/SidebarEditor.tsx`: `SidebarEditor()`

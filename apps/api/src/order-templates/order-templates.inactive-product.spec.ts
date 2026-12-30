@@ -359,6 +359,24 @@ describe("OrderTemplatesService — deactivated product on a standing order (REG
     expect(prisma.order.create).not.toHaveBeenCalled();
   });
 
+  it("W-3672: the first try suspends the lines and stops there: the second try switches it off and tells both sides", async () => {
+    setup([{ id: "p-gone", isActive: false }]);
+    const template = await prisma.orderTemplate.findUnique();
+    const ctx = { ban: null };
+    const go = () =>
+      (service as any).createOrderFromTemplate(template, TARGET_DAY, true, true, ctx);
+    const off = jest
+      .spyOn(service as any, "deactivateForRestriction")
+      .mockRejectedValueOnce(new Error("connection lost"));
+    await expect(go()).rejects.toThrow("connection lost");
+    expect(notifications.sendToUser).not.toHaveBeenCalled();
+    await go();
+    expect(off).toHaveBeenCalledTimes(2);
+    expect(tpl.isActive).toBe(false);
+    expect(notifications.sendToCustomer).toHaveBeenCalledTimes(1);
+    expect(notifications.sendToUser).toHaveBeenCalledTimes(1);
+  });
+
   it("a manual run with every line deactivated is still a 400 and changes nothing", async () => {
     setup([{ id: "p-gone", isActive: false }]);
 

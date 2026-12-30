@@ -5,6 +5,7 @@ import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { isPendingDefaultUnit } from "@/lib/default-unit-line";
 import {
   STAYS,
+  familyPriceWriters,
   familySizeWord,
   useFamilyPriceOffer,
   type FamilyLine,
@@ -15,7 +16,7 @@ import { hasPackSnapshot, toUnitLine, withTypedPrice } from "./invoice-line-unit
 /** W-3138: New sale's lines and writers for the family price. */
 
 type Goods = LineItemState & { product?: any };
-/** Undo puts back exactly these; the quantity stays. */
+/** What Undo puts back. */
 const PRICE_FIELDS = [
   "unitPrice",
   "priceEdited",
@@ -86,7 +87,6 @@ export function useFamilyPrice({
     };
   };
 
-  const patch = (to: (it: LineItemState) => LineItemState) => setItems((prev) => prev.map(to));
   return useFamilyPriceOffer<Goods>({
     lines: goods.map(lineOf),
     // unread customer prices: who is special is unknown, so nothing is offered
@@ -94,18 +94,14 @@ export function useFamilyPrice({
     customerId: customer?.id,
     toScan,
     write: {
-      typed: (key, price) => patch((it) => (it.key === key ? withTypedPrice(it, price) : it)),
-      move: (keys, price) =>
-        patch((it) =>
-          keys.has(it.key) ? { ...withTypedPrice(it, price), overrideReason: undefined } : it,
-        ),
-      restore: (items) =>
-        patch((it) => {
-          const was = items.get(it.key);
-          if (!was) return it;
-          return { ...it, ...Object.fromEntries(PRICE_FIELDS.map((f) => [f, was[f]])) };
-        }),
-      untype: (key) => patch((it) => (it.key === key ? { ...it, priceEdited: false } : it)),
+      ...familyPriceWriters<LineItemState>({
+        setLines: setItems,
+        keyOf: (it) => it.key,
+        withPrice: withTypedPrice,
+        priceFields: PRICE_FIELDS,
+      }),
+      untype: (key) =>
+        setItems((prev) => prev.map((it) => (it.key === key ? { ...it, priceEdited: false } : it))),
     },
   });
 }

@@ -49,6 +49,7 @@
 - `apps/web/components/InvoiceDisplayRows.tsx`: `type InvoiceDisplayComponents`, `displayQtyText(qty, unitLabel)`, `InvoiceDisplayRows({…})`
 - `apps/web/components/InvoiceNote.tsx`: `PrivateNoteField({…})`, `InvoiceNote({…})`, `InvoiceNoteCell({…})`
 - `apps/web/components/InvoiceRevisionMarks.tsx`: `InvoiceRevisionMarks({…})`, `TenantInvoiceRevisionMarks({…})`
+- `apps/web/components/InvoiceSoldCell.tsx`: `InvoiceSoldCell({…})`
 - `apps/web/components/LastMethodSelect.tsx`: `LastMethodSelect({…})`
 - `apps/web/components/LineItemRow.tsx`: `interface LineItemRowItem`, `interface LineItemRowProps`, `caseWord(n, w)`, `unitWord(n, w)`, `{useLooseUnitsToggle} from ./CasesPiecesInput`, `LineItemRow({…})`, `PendingUnitStatus({…})`
 - `apps/web/components/LineItemRowReadOnly.tsx`: `interface LineItemRowReadOnlyProps`, `LineItemRowReadOnly({…})`

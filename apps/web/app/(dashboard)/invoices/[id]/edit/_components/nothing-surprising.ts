@@ -4,7 +4,7 @@ import type { InvoiceEditPreview, SaleEditAnswerPreview } from "@routeflow/types
 
 /** Credit made, used or given back, or a memo spent. One list: no quiet save, and W-2604's Undo withheld. */
 export const movedCredit = (a: SaleEditAnswerPreview): boolean =>
-  !!(a.creditCreated || a.creditReturned || a.creditUsed || a.memoUsed);
+  !!(a.creditCreated || a.creditReturned || a.creditUsed || a.memoUsed || a.creditMoved);
 
 /**
  * W-2602: may this save go without the "What changes" step? Only the server's own answer says so, and anything missing

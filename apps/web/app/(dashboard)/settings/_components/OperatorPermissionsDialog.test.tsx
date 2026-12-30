@@ -476,7 +476,35 @@ describe("W-3531: the ready-made access above the switches", () => {
     await open(withAccess());
     const note = screen.getByRole("status");
     await userEvent.click(choice("Invoices only"));
-    expect(note).toHaveTextContent(STAFF_ACCESS_COPY.limitedNote);
+    expect(note).toHaveTextContent(STAFF_ACCESS_COPY.limitedNote());
+    expect(screen.queryByRole("switch", { name: /any invoice/ })).toBeNull(); // an API without it
+  });
+
+  it("the switch on an invoicing access: saved alone, kept after a conflict; the note follows it", async () => {
+    const stored = withAccess({ access: "INVOICES_ONLY", mayChangePrices: false });
+    mockGet.mockResolvedValue({ data: stored });
+    renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
+    const toggle = await screen.findByRole("switch", { name: "Can change any invoice" });
+    const note = screen.getByRole("status");
+    expect(note).toHaveTextContent("reports, price changes, settings");
+    expect(save()).toBeDisabled();
+    await userEvent.click(toggle);
+    expect(note).toHaveTextContent(
+      "Can change any invoice, also a finished or sent one. Can't correct a payment.",
+    );
+    expect(screen.getByText("Turning on: Can change any invoice")).toBeInTheDocument();
+    mockPut.mockRejectedValueOnce(refusal(409, "PERMISSIONS_VERSION_CONFLICT"));
+    mockGet.mockResolvedValue({ data: { ...stored, version: 4 } });
+    await userEvent.click(save());
+    await screen.findByRole("alert");
+    expect(toggle).toBeChecked();
+    mockPut.mockResolvedValue({ data: stored });
+    await userEvent.click(save());
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(2));
+    expect(mockPut.mock.calls[1][1]).toMatchObject({ expectedVersion: 4, mayChangePrices: true });
+    expect(mockPut.mock.calls[1][1]).not.toHaveProperty("access");
+    await userEvent.click(choice("Everything"));
+    expect(toggle).not.toBeInTheDocument();
   });
 
   it("the team table's badge ignores an access this web does not know", () => {

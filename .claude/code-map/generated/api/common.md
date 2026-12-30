@@ -42,7 +42,7 @@
 - `apps/api/src/common/global-validation-pipe.ts`: `GLOBAL_VALIDATION_PIPE_OPTIONS`, `buildGlobalValidationPipe()`
 - `apps/api/src/common/html-escape.ts`: `escapeHtml(value)`, `refusedEmailLinkCount()`, `safeLinkHref(url, where)`, `LINK_BASE_ENV_VARS`, `schemelessLinkBaseVars(env)`
 - `apps/api/src/common/id-chunks.ts`: `ID_CHUNK`, `chunks(items)`
-- `apps/api/src/common/idempotency.service.ts`: `IdempotencyService{keyHash(key, scope), hashFor(key, tenantId, scopeSuffix), acquireLock(hash, tx), check(key, tenantId, scopeSuffix, tx, cutoff), save(key, tenantId, scopeSuffix, response, tx), saveOrThrow(key, tenantId, scopeSuffix, response, tx)}`
+- `apps/api/src/common/idempotency.service.ts`: `IdempotencyService{keyHash(key, scope), hashFor(key, tenantId, scopeSuffix), acquireLock(hash, tx), check(key, tenantId, scopeSuffix, tx, cutoff), checkOrThrow(key, tenantId, scopeSuffix, tx, cutoff), save(key, tenantId, scopeSuffix, response, tx), saveOrThrow(key, tenantId, scopeSuffix, response, tx)}`
 - `apps/api/src/common/internal-email.ts`: `isInternalEmail(email?)`
 - `apps/api/src/common/invoice-reader-census.declarations.ts`: `READER_DECLARATIONS`
 - `apps/api/src/common/invoice-reader-census.ts`: `type Verdict`, `type Declaration`, `listSourceFiles(root)`, `interface Site`, `interface Reader`, `scanReaders(root)`, `PREDICATE_TEXT`, `siteGuarded(site)`, `censusProblems(scan, declared)`
@@ -90,6 +90,7 @@
 - `apps/api/src/common/staff-only-fields.ts`: `CUSTOMER_ORDER_FIELDS`, `CUSTOMER_ORDER_ITEM_FIELDS`, `CUSTOMER_INVOICE_FIELDS`, `CUSTOMER_INVOICE_ITEM_FIELDS`, `CUSTOMER_PAYMENT_FIELDS`, `type Row`, `isRow(value)`, `pick(row, keys)`, `shape(value, fn)`, `interface CustomerOrderOptions`, `NSF_FEE_VISIBLE_KEY`, `isCustomerVisiblePayment(p)`, `CUSTOMER_VISIBLE_PAYMENT_WHERE`, `pickCustomerInvoiceFields(invoice, opts)`, `customerInvoiceList(rows, isCustomer)`, `toCustomerOrder(order, opts)`, `orderFor(user, order, opts)`, `ordersFor(user, rows, opts)`, `invoiceDetailFor(user, detail)`, `pickCustomerOrderFields(order, opts)`
 - `apps/api/src/common/stock-count-seed-state.ts`: `type StockCountSeedState`, `interface StockCountSeedColumns`, `stockCountSeedState(row)`
 - `apps/api/src/common/stock-tx.ts`: `boundedTenantTx(prisma, fn, opts?)`, `stockTxBounded(prisma, label, fn, opts?)`
+- `apps/api/src/common/suppressed-by-removal.ts`: `countSuppressedByRemoval(table, due, logger, tenantId, what)`
 - `apps/api/src/common/tax-rate.ts`: `taxRateFractionFrom(stored)`, `taxRatePercentFrom(stored)`, `configuredTaxRatePercent(prisma)`, `configuredTaxRateFraction(prisma)`, `currentTaxRate(systemConfig)`, `effectiveTaxRateFromTotals(tax, subtotal, isTaxExempt, base)`
 - `apps/api/src/common/tenant-class.util.ts`: `isApprovedTestTenantSlug(slug)`, `assertApprovedTestTenantSlug(slug, context?)`, `classifyTenantSlug(slug)`
 - `apps/api/src/common/tenant-time-zone.ts`: `FALLBACK_ZONE`, `TENANT_ZONE_SELECT`, `isValidTimeZone(raw)`, `canonicalWritableTimeZone(raw)`, `resolveTenantZone(raw)`, `zoneFromConfig(cfg, ctx?)`, `configuredZone(cfg, ctx?)`, `resetTenantZoneWarnings()`, `resolveZone(prisma, ctx)`, `tenantTimeZone(prisma, ctx?)`

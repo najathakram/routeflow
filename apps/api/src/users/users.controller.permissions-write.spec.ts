@@ -29,6 +29,7 @@ const VIEW_EXTRA = {
   locked: [],
   enforcedNow: ENFORCED_NOW,
   access: "EVERYTHING",
+  mayChangePrices: false,
 };
 const without = (...off: string[]) => ALL.filter((g) => !off.includes(g));
 const row = (denied: string[] = [], version = 0) => ({

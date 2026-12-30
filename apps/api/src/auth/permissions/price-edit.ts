@@ -27,7 +27,8 @@ export async function priceEditAllowedFor(
   site: string,
 ): Promise<boolean> {
   if (!user) return false;
-  const allowed = mayEditPrice(user.role, await operatorDeniedGroups(prisma, user));
+  const denied = await operatorDeniedGroups(prisma, user, "EDIT_LINE_PRICE");
+  const allowed = mayEditPrice(user.role, denied);
   if (!allowed && user.role === "OPERATOR") {
     logger.warn(
       `denied groups=${STAFF_CAPABILITY_RULES.EDIT_LINE_PRICE.group} handler=${site} tenant=${user.tenantId ?? "-"}`,

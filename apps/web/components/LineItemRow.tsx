@@ -139,6 +139,8 @@ export interface LineItemRowProps {
   stock?: LineStockView;
   /** Optional control rendered under the price block (the order modal's "Sell by" unit picker). */
   unitSlot?: React.ReactNode;
+  /** Optional content on a line of its own under the row (the family price question). */
+  below?: React.ReactNode;
   /**
    * #2865 case c (SA-632): set while this line's default selling unit is not yet resolved (a PENDING line). Every
    * quantity control is disabled (aria-busy) and the row shows the tap count with "loading units", or, when the
@@ -263,6 +265,7 @@ export function LineItemRow({
   onUpdateUnlistedPrice,
   onRemove,
   unitSlot,
+  below,
   stock,
   pendingUnit,
   onTapPrice,
@@ -382,6 +385,7 @@ export function LineItemRow({
         "scroll-mb-40",
         // Row 731: from `sm` the row is a flex line; while the qty-0 note shows it wraps so the note takes a line of its own.
         showQtyNote ? (flexFrom === "lg" ? "lg:flex-wrap" : "sm:flex-wrap") : "",
+        below ? "sm:has-[>[data-line-below]:not(:empty)]:flex-wrap" : "",
         mv.rowClass,
         category ? "border-l-2 border-l-amber-300 bg-amber-50/30" : "",
         highlighted ? "ring-2 ring-brand-500" : "",
@@ -859,6 +863,18 @@ export function LineItemRow({
         >
           Quantity must be at least 1. Remove the line to drop it.
         </p>
+      )}
+      {below && (
+        <div
+          data-line-below
+          className="col-span-full empty:hidden sm:basis-full"
+          // The order form's keydown rule cancels Enter, a button's own press too: keep a plain Enter here.
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.stopPropagation();
+          }}
+        >
+          {below}
+        </div>
       )}
     </li>
   );

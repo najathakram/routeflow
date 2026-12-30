@@ -1,5 +1,6 @@
 "use client";
 
+import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@routeflow/ui/web";
@@ -42,6 +43,7 @@ export function RefusalNotice({
   checking?: boolean;
 }) {
   const modes = useCreditMemoModes();
+  const { limited } = useStaffAccess();
   const [open, setOpen] = useState(false);
   const memoOffered =
     refusal.door === "memo" &&
@@ -64,6 +66,11 @@ export function RefusalNotice({
         </p>
       )}
       <p className="text-sm text-danger">{refusal.sentence}</p>
+      {limited && refusal.door !== "back" && (
+        <p className="text-sm text-danger">
+          {refusal.door === "memo" ? STAFF_ACCESS_COPY.memoByAdmin : STAFF_ACCESS_COPY.helpByAdmin}
+        </p>
+      )}
       {backFirst && (
         <Button className="min-h-[44px]" href={`/invoices/${invoiceId}`}>
           Back to the invoice

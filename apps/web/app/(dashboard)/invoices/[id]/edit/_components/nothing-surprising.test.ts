@@ -33,6 +33,7 @@ const moneyMoves: Record<MoneyMove, true> = {
   creditReturned: true,
   creditUsed: true,
   memoUsed: true,
+  creditMoved: true,
 };
 
 describe("W-2602 nothingSurprising", () => {

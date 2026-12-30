@@ -51,7 +51,7 @@ describe("AccessInterceptor (W-3531)", () => {
       await expect(t.call(OPERATOR)).rejects.toMatchObject(REFUSAL);
       expect(t.findFirst).toHaveBeenCalledWith({
         where: { id: "u1", tenantId: "t1" }, // so a removed person's row still limits
-        select: { deniedCapabilities: true },
+        select: { deniedCapabilities: true, grantedCapabilities: true },
       });
       expect(t.handle).not.toHaveBeenCalled();
     },
