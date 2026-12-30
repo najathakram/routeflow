@@ -126,3 +126,11 @@ it('"No cost set" is a button that opens the cost box without opening the row', 
   });
   expect(mockPush).not.toHaveBeenCalled();
 });
+
+it('a product family\'s "No cost set" is not a button', async () => {
+  mockRows = [{ ...BASE, kind: "FAMILY", averageCost: null }];
+  renderWithProviders(<ProductsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Table view" }));
+  expect((await screen.findAllByText("No cost set")).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: "No cost set" })).toBeNull();
+});

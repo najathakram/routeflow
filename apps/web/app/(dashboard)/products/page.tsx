@@ -354,7 +354,9 @@ function ProductCard({
 // ─── Table column defs ────────────────────────────────────────────────────────
 
 /** With `onSet` (a person who may set costs) the chip opens the product page's cost box, not the row. */
-function NoCostChip({ onSet }: { onSet?: () => void }) {
+function NoCostChip({ product, set }: { product: ApiProduct; set?: (p: ApiProduct) => void }) {
+  // A family has no cost of its own (the server refuses one), so its chip stays plain.
+  const onSet = set && product.kind !== "FAMILY" ? () => set(product) : undefined;
   const chip =
     "inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800";
   if (!onSet)
@@ -571,7 +573,7 @@ function makeTableColumns(
                 {seesCost && !show("averageCost") && show("noCost") && p.averageCost == null && (
                   <>
                     {" "}
-                    <NoCostChip onSet={onSetCost && (() => onSetCost(p))} />
+                    <NoCostChip product={p} set={onSetCost} />
                   </>
                 )}
               </p>
@@ -732,7 +734,7 @@ function makeTableColumns(
         const cost = p.averageCost != null ? parseFloat(String(p.averageCost)) : null;
         if (cost == null) {
           if (!show("noCost")) return <span className="text-navy/30">—</span>;
-          return <NoCostChip onSet={onSetCost && (() => onSetCost(p))} />;
+          return <NoCostChip product={p} set={onSetCost} />;
         }
         return (
           <Cost>

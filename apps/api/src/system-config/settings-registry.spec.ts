@@ -33,6 +33,7 @@ import {
 } from "../selling-restrictions/selling-restrictions.service";
 import {
   ACCOUNT_BALANCE_MODE_KEY,
+  ACCOUNT_BALANCE_PLACE_KEY,
   PRODUCT_LINES_KEY,
   PRODUCT_TOTALS_PLACES_KEY,
   INVOICE_LAYOUT_KEYS,
@@ -465,6 +466,7 @@ describe("settings registry — structural source scan of every SystemConfig wri
       LINE_GROUPING_SEED_KEY: [LINE_GROUPING_SEED_KEY],
       // IF-4b: how the account block reads
       ACCOUNT_BALANCE_MODE_KEY: [ACCOUNT_BALANCE_MODE_KEY],
+      ACCOUNT_BALANCE_PLACE_KEY: [ACCOUNT_BALANCE_PLACE_KEY], // W-3739
       // W-2719: where "Total by product" shows
       PRODUCT_TOTALS_PLACES_KEY: [PRODUCT_TOTALS_PLACES_KEY],
       PRODUCT_LINES_KEY: [PRODUCT_LINES_KEY],
