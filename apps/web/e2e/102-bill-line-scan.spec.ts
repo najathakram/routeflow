@@ -55,6 +55,14 @@ test.describe("Bill lines: a scan in a line's field (W-3584)", () => {
       };
       return route.fulfill({ json: product });
     });
+    await page.route("**/api/v1/inventory/suppliers", (route) =>
+      route.fulfill({
+        json: ["Acme Supply", "7 Acme Street"].map((name, n) => ({ id: `s${n}`, name })),
+      }),
+    );
+    await page.route("**/api/v1/inventory/purchase-orders?*", (route) =>
+      route.fulfill({ json: { data: [{ id: "po1", poNumber: "PO-1", status: "SENT" }] } }),
+    );
     await page.goto("/vendor-bills");
     await page.getByRole("button", { name: "New bill" }).click();
     // Cola, 3 at 9.99.
@@ -191,6 +199,40 @@ test.describe("Bill lines: a scan in a line's field (W-3584)", () => {
       await scan(page, MUG);
       await bill(page).toEqual([`${C} 3`, " 1", `${M} 1`]);
     });
+
+    test("a scan in the terms", async ({ page }) => {
+      const terms = page.getByRole("combobox").filter({ hasText: "Net 30" });
+      await terms.selectOption("Net 30");
+      await terms.focus();
+      await scan(page, MUG);
+      await bill(page).toEqual([`${C} 3`, `${M} 1`]);
+      await expect(terms).toHaveValue("Net 30");
+    });
+
+    test("a scan in the bill date; a date typed by hand stays", async ({ page }) => {
+      const date = page.getByLabel("Bill date");
+      await date.focus();
+      await type(page, "12152026");
+      await expect(date).toHaveValue("2026-12-15");
+      await page.waitForTimeout(400);
+      await date.blur();
+      await date.focus();
+      await page.keyboard.type("12162026", { delay: 60 });
+      await expect(date).toHaveValue("2026-12-16");
+      await page.waitForTimeout(400);
+      await scan(page, MUG);
+      await bill(page).toEqual([`${C} 3`, `${M} 1`]);
+      await expect(date).toHaveValue("2026-12-16");
+    });
+
+    test("a scan in the supplier list, where one supplier starts with 7", async ({ page }) => {
+      const supplier = page.locator("#bill-supplier");
+      await supplier.selectOption("Acme Supply");
+      await supplier.focus();
+      await scan(page, MUG);
+      await bill(page).toEqual([`${C} 3`, `${M} 1`]);
+      await expect(supplier).toHaveValue("s0");
+    });
   });
 
   test.describe("a saved draft in Edit", () => {
@@ -228,6 +270,14 @@ test.describe("Bill lines: a scan in a line's field (W-3584)", () => {
       await page.locator("label", { hasText: "Due date" }).click();
       await scan(page, MUG);
       await products(page).toEqual([C, M]);
+    });
+
+    test("a scan in the bill date", async ({ page }) => {
+      const date = page.locator('[type="date"]').first();
+      await date.focus();
+      await scan(page, MUG);
+      await products(page).toEqual([C, M]);
+      await expect(date).toHaveValue("2026-12-01");
     });
   });
 });
