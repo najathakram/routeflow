@@ -19,6 +19,7 @@ it("a merge that moves free units keeps each line's discount", () => {
     unitsPerBox: null,
     unitPrice: 10,
     subtotal: 55,
+    fullDiscount: 5, // read from its record before the merge (merge-lock-recheck.ts)
     promoFreeUnits: null,
     priceType: PriceType.STANDARD,
     originalPrice: null,

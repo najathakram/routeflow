@@ -283,6 +283,7 @@ export async function updatePayment(
       amount,
       status: newPaymentStatus,
       confirming,
+      // scan-ok: draft-payment-not-void - one row: a live payment, waiting or confirmed, saved at its stored amount (W-3647).
       asStored: payment.status !== "VOID" && amount === roundMoney(Number(payment.amount)),
       kept: inv.orderId ? keptDiscounts(inv.items ?? []) : 0,
       checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)

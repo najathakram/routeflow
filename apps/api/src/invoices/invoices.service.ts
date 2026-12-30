@@ -2373,7 +2373,7 @@ export class InvoicesService {
     if (!order) throw new NotFoundException("Order not found");
     await assertInvoicesInStep(this.prisma.forTenant(), orderId, { rule: "billing" }); // SA-687: no 3rd bill
 
-    const itemById = new Map(order.lineItems.map((li: any) => [li.id, li]));
+    const itemById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
 
     // Validate every requested item exists on the order and qty is within remaining.
     assertPartialRequestShape(dto.items); // #2070 / SA-523: no duplicate lines, qty > 0

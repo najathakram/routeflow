@@ -1147,6 +1147,23 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
     T,
   );
 
+  it.each([
+    ["10.00 off its line", ONE],
+    ["no discount", { lines: [{ qty: 10, price: 19, less: 0 }] }],
+  ] as Array<[string, Opt]>)(
+    "a second waiting 190.00 on a 190.00 sale with %s can't be confirmed: 409",
+    async (_n, o) => {
+      const w = await all.world("SENT", o);
+      await w.pay(190, "PAID");
+      await w.pay(190, "DRAFT");
+      await expect(w.editPay(190, { status: "PAID", method: "CASH" }, 1)).rejects.toMatchObject({
+        response: { code: "UNCONFIRMED_PAYMENT_SUPERSEDED" },
+      });
+      expect((await w.inv()).payments.map((x: any) => x.status).sort()).toEqual(["DRAFT", "PAID"]);
+    },
+    T,
+  );
+
   describe("a payment after 19.50 left 185.00: whatever is stored can be saved again", () => {
     const after = async (...paid: Array<[number, string]>) => {
       const w = await all.world("SENT", ONE);

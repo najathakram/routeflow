@@ -66,8 +66,11 @@ export function assertConfirmFits(p: {
   /** A live payment saved at its stored amount: the money is there, so the amount is not judged again (W-3647). */
   asStored?: boolean;
 }): void {
-  const total = p.total + (p.kept ?? 0);
-  if (p.confirming && confirmedRemaining(total, p.others as never) <= CAPACITY_EPSILON) {
+  // `kept` speaks only for a payment that fits with it: the 5.00 after 185.00 on a sale now 185.00, never 190.00 twice.
+  const fits =
+    confirmedRemaining(p.total + (p.kept ?? 0), p.others as never) + CAPACITY_EPSILON >= p.amount;
+  const covered = confirmedRemaining(p.total, p.others as never) <= CAPACITY_EPSILON;
+  if (p.confirming && covered && !(p.kept && fits)) {
     throw new ConflictException({
       code: API_ERROR_CODES.UNCONFIRMED_PAYMENT_SUPERSEDED,
       message:

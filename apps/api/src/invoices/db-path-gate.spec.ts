@@ -58,6 +58,7 @@ const TX_FILES = [
   "apps/api/src/invoices/payment-edit-ref.ts",
   "apps/api/src/invoices/payment-key-status.service.ts",
   "apps/api/src/invoices/payment-void-tx.ts",
+  "apps/api/src/invoices/price-adjustment-ledger.ts", // W-3647: the note of a discount Adjust prices cut, in its own tenantTransaction
   "apps/api/src/invoices/save-with-order.ts", // W-3424: the items save and its order step in one tenantTransaction
   "apps/api/src/invoices/standalone-payment-writer.ts",
   "apps/api/src/invoices/to-collect.ts",
