@@ -671,6 +671,29 @@ describe("ProductsController.exportCsv — route contract", () => {
     expect(exportIdx).toBeLessThan(firstId);
   });
 
+  it.each([
+    [true, undefined, true],
+    [true, true, false],
+    [false, undefined, false],
+    [false, false, false],
+  ])(
+    "W-3689: right to see cost %s, hideCost %s: cost in the file %s (the page can only take it out)",
+    async (maySee, hideCost, costVisible) => {
+      const exporter = {
+        prepare: jest.fn().mockResolvedValue({ filename: "f.csv", csv: (async function* () {})() }),
+      };
+      const ctl = new ProductsController(
+        { costVisibleFor: jest.fn().mockResolvedValue(maySee) } as any,
+        exporter as any,
+        {} as any,
+      );
+      const res: any = { destroyed: false, status: () => res, setHeader: jest.fn() };
+      Object.assign(res, { write: () => true, end: jest.fn(), once: jest.fn(), off: jest.fn() });
+      await ctl.exportCsv({ hideCost } as any, { sub: "u1" } as any, { ip: "::1" } as any, res);
+      expect(exporter.prepare.mock.calls[0][1]).toMatchObject({ costVisible });
+    },
+  );
+
   it("streams with csv headers, no-store, attachment filename, and a BOM first chunk", async () => {
     const exporter = {
       prepare: jest.fn().mockResolvedValue({

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { CostField } from "@/components/cost/CostDisplay";
 import Link from "next/link";
 import { Plus, Trash2 } from "lucide-react";
 import { Button, cn } from "@routeflow/ui/web";
@@ -66,6 +67,16 @@ const CODE_FIELDS = new Set<RowField>(["sku", "barcode", "unitSku"]);
 
 let seq = 0;
 const newKey = () => `new-${Date.now().toString(36)}-${(seq += 1)}`;
+
+/** W-3689: a cost already in the grid hides behind the page's eye; the other cells are left alone. */
+const withCostCover = (field: string, value: string, label: string, input: React.ReactElement) =>
+  field === "standardCost" ? (
+    <CostField value={value} label={label}>
+      {input}
+    </CostField>
+  ) : (
+    input
+  );
 
 /**
  * WS8: the editable variants grid shared by the "New family" dialog and the family detail page.
@@ -189,30 +200,35 @@ export function FamilyVariantsGrid({
                           )}
                         </span>
                       ) : (
-                        <input
-                          aria-label={`Variant ${i + 1} ${c.ariaLabel}`}
-                          aria-invalid={msg ? "true" : undefined}
-                          aria-describedby={msg ? `family-cell-${i}-${c.field}` : undefined}
-                          value={r[c.field]}
-                          placeholder={showCostHint ? c.placeholder : undefined}
-                          inputMode={c.inputMode}
-                          disabled={disabled}
-                          onChange={(e) => setCell(i, c.field, e.target.value)}
-                          onBlur={() => {
-                            if (CODE_FIELDS.has(c.field) && r[c.field].trim()) {
-                              onCodeBlur?.(
-                                i,
-                                c.field as "sku" | "barcode" | "unitSku",
-                                r[c.field].trim(),
-                              );
-                            }
-                          }}
-                          className={cn(
-                            "w-full rounded border bg-white px-2 py-1 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500",
-                            c.align === "right" && "text-right tabular-nums",
-                            msg ? "border-danger" : "border-surface-border",
-                          )}
-                        />
+                        withCostCover(
+                          c.field,
+                          r[c.field],
+                          `Cost, variant ${i + 1}`,
+                          <input
+                            aria-label={`Variant ${i + 1} ${c.ariaLabel}`}
+                            aria-invalid={msg ? "true" : undefined}
+                            aria-describedby={msg ? `family-cell-${i}-${c.field}` : undefined}
+                            value={r[c.field]}
+                            placeholder={showCostHint ? c.placeholder : undefined}
+                            inputMode={c.inputMode}
+                            disabled={disabled}
+                            onChange={(e) => setCell(i, c.field, e.target.value)}
+                            onBlur={() => {
+                              if (CODE_FIELDS.has(c.field) && r[c.field].trim()) {
+                                onCodeBlur?.(
+                                  i,
+                                  c.field as "sku" | "barcode" | "unitSku",
+                                  r[c.field].trim(),
+                                );
+                              }
+                            }}
+                            className={cn(
+                              "w-full rounded border bg-white px-2 py-1 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500",
+                              c.align === "right" && "text-right tabular-nums",
+                              msg ? "border-danger" : "border-surface-border",
+                            )}
+                          />,
+                        )
                       )}
                       {msg && (
                         <p id={`family-cell-${i}-${c.field}`} className="mt-1 text-xs text-danger">

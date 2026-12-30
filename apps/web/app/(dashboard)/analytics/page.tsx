@@ -32,6 +32,7 @@ import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 import { formatMoney } from "@/lib/format";
 import { dayStampZone } from "@/lib/formatting";
 import { AnalyticsCsvButton as Csv } from "./_components/AnalyticsCsvButton";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { FindInsightsLink } from "@/components/insights/FindInsightsLink";
 
 // ─── Formatters ───────────────────────────────────────────────────────────────
@@ -419,11 +420,13 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
               <StatCard
                 label="Gross margin"
                 value={
-                  grossMarginLoading
-                    ? "—"
-                    : grossMargin !== null
-                      ? pct(grossMargin.grossMarginPct)
-                      : "—"
+                  grossMarginLoading ? (
+                    "—"
+                  ) : grossMargin !== null ? (
+                    <Cost>{pct(grossMargin.grossMarginPct)}</Cost>
+                  ) : (
+                    "—"
+                  )
                 }
                 icon={<Percent className="h-5 w-5" />}
               />
@@ -508,28 +511,36 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
                 </div>
                 <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
                   <dt className="text-navy/70">COGS</dt>
-                  <dd className="font-semibold text-danger">{usd(grossMargin.cogs)}</dd>
+                  <dd className="font-semibold text-danger">
+                    <Cost>{usd(grossMargin.cogs)}</Cost>
+                  </dd>
                 </div>
                 {grossMargin.landedCostTrueUp ? (
                   <div className="flex items-center justify-between px-4 text-xs text-navy/60">
                     <dt>Freight, duty and fees on goods already sold</dt>
-                    <dd>of which {usd(grossMargin.landedCostTrueUp)}</dd>
+                    <dd>
+                      of which <Cost>{usd(grossMargin.landedCostTrueUp)}</Cost>
+                    </dd>
                   </div>
                 ) : null}
                 {grossMargin.returnedCost ? (
                   <div className="flex items-center justify-between px-4 text-xs text-navy/60">
                     <dt>Goods back on the shelf, from returns</dt>
-                    <dd>of which {usd(-grossMargin.returnedCost)}</dd>
+                    <dd>
+                      of which <Cost>{usd(-grossMargin.returnedCost)}</Cost>
+                    </dd>
                   </div>
                 ) : null}
                 <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
                   <dt className="text-navy/70">Gross Profit</dt>
-                  <dd className="font-semibold text-success">{usd(grossMargin.grossProfit)}</dd>
+                  <dd className="font-semibold text-success">
+                    <Cost>{usd(grossMargin.grossProfit)}</Cost>
+                  </dd>
                 </div>
                 <div className="flex items-center justify-between rounded-lg bg-brand-50 px-4 py-3">
                   <dt className="font-semibold text-navy">Gross margin %</dt>
                   <dd className="text-lg font-bold text-brand-600">
-                    {pct(grossMargin.grossMarginPct)}
+                    <Cost>{pct(grossMargin.grossMarginPct)}</Cost>
                   </dd>
                 </div>
                 <p className="pt-1 text-[11px] text-navy/50">
@@ -618,6 +629,7 @@ function ProductsInventoryTab({ from, to }: { from: string; to: string }) {
 
   const { denied, pending } = useDeniedGroupsState();
   const noCost = denied.includes("PRICING");
+  const { shown: costShown } = useCostDisplay();
   const [marginAlerts, setMarginAlerts] = React.useState<MarginAlert[]>([]);
   const [marginAlertsLoading, setMarginAlertsLoading] = React.useState(true);
 
@@ -779,7 +791,9 @@ function ProductsInventoryTab({ from, to }: { from: string; to: string }) {
       header: "Cost",
       accessor: (row) => (
         <span className="text-navy/80">
-          {usd(row.cost)} / {row.per}
+          <Cost>
+            {usd(row.cost)} / {row.per}
+          </Cost>
         </span>
       ),
       align: "right",
@@ -790,15 +804,17 @@ function ProductsInventoryTab({ from, to }: { from: string; to: string }) {
         <span
           className={cn(
             "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold",
-            row.marginPct < 10
-              ? "bg-danger/10 text-danger"
-              : row.marginPct < 20
-                ? "bg-warning/10 text-warning"
-                : "bg-success/10 text-success",
+            !costShown
+              ? "text-navy/70"
+              : row.marginPct < 10
+                ? "bg-danger/10 text-danger"
+                : row.marginPct < 20
+                  ? "bg-warning/10 text-warning"
+                  : "bg-success/10 text-success",
           )}
         >
-          {row.marginPct < 10 && <AlertTriangle className="h-3 w-3" />}
-          {pct(row.marginPct)}
+          {costShown && row.marginPct < 10 && <AlertTriangle className="h-3 w-3" />}
+          <Cost>{pct(row.marginPct)}</Cost>
         </span>
       ),
       align: "right",
@@ -1346,6 +1362,7 @@ export default function AnalyticsPage() {
             </TabButton>
           ))}
         </nav>
+        {(activeTab === "revenue" || activeTab === "products") && <CostEye />}
         <FindInsightsLink className="hidden shrink-0 sm:inline-flex" />
       </div>
 

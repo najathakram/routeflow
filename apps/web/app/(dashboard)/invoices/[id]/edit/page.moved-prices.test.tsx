@@ -417,6 +417,23 @@ it("no button: the lines not changed, each with its price or why there is none; 
   expect(button(/^Undo/)).not.toBeInTheDocument();
 });
 
+it.each([
+  ["every line: one sentence", [true, true], "acme-b's prices couldn't be read just now."],
+  [
+    "one of them: named, also where it would get a button",
+    [true, undefined],
+    "Not changed: Cola (acme-b's price couldn't be read just now).",
+  ],
+])("prices that couldn't be read, %s", async (_name, unread, text) => {
+  const rows = own().slice(0, 2);
+  await open(
+    [cola(), gum()],
+    rows.map((m, i) => (unread[i] ? { id: m.id, was: m.was, unread: true as const } : m)),
+  );
+  expect(screen.getByText(text)).toBeInTheDocument();
+  expect(screen.queryByText(/no price/i)).not.toBeInTheDocument();
+});
+
 it("a flavor moved by the family button says what it was once", async () => {
   const bar = (flavor: string) => line(`Acme Bar 15K 5CT - ${flavor}`, 20, { qty: 1 });
   const items = [bar("Lime"), bar("Mango")];

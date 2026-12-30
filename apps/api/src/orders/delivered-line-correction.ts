@@ -312,14 +312,19 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     preHolds,
   };
   let inLockClass = inCorrectionLockClass(classInput); // widened by `assertPre` from the decider's answers
-  // IF-1S PR 2 / W-2574: the switch, read once per request (the facts and the engine share the answer).
+  // IF-1S PR 2 / W-2574: the switch, read once per request (the facts and the engine share the answer). W-3734: a sent
+  // sale's own edit follows the invoice-led rules whatever the switch says; `isSaleEdit` decided who may make one.
   let invoiceLedRead: Promise<boolean> | undefined;
   let ledOn = false; // the read's answer, for the sync `judgeFlags`
   const ledRead = (): Promise<boolean> =>
-    (invoiceLedRead ??= readInvoiceLed(
-      i.deps,
-      i.prisma as typeof i.prisma & Parameters<typeof readInvoiceLed>[1],
-      tenantId,
+    (invoiceLedRead ??= (
+      i.sale && !i.sale.mirror
+        ? Promise.resolve(true)
+        : readInvoiceLed(
+            i.deps,
+            i.prisma as typeof i.prisma & Parameters<typeof readInvoiceLed>[1],
+            tenantId,
+          )
     ).then((on) => (ledOn = on)));
   const ledByFacts = (modes: DeliveredModes) => factsOfModes(modes)?.invoiceLed ?? false;
   const judgedModes = async (db: any, held: DeliveredModeInput["held"], status: string) => {
@@ -448,7 +453,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           ...(await dryRunMoneyOf(db, i.sale.invoiceId)),
           stock: stockLinesOf(saleBefore ?? new Map(), await saleRowsByProduct(db, i.order.id)),
           ...excess.moved.get(i.sale.invoiceId),
-          ...(i.sale.mirror ? await backToPending(db, i.order.id, lockedStatus) : {}),
+          ...(await backToPending(db, i.order.id, lockedStatus)),
         });
       };
       // W-1726 PR1b: a runner's void-and-cut ends every exit the same way (not restated = 409; a dry run rolls back)
