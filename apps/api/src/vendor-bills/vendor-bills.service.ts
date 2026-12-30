@@ -3026,6 +3026,9 @@ export class VendorBillsService {
           sku: true,
           barcode: true,
           unitSku: true,
+          isActive: true,
+          variantName: true,
+          nameIsWhole: true,
           parentProductId: true,
           // tenantId only for the cross-tenant check below (B1211).
           parent: { select: { name: true, tenantId: true } },
@@ -3039,6 +3042,8 @@ export class VendorBillsService {
               name: true,
               sku: true,
               barcode: true,
+              variantName: true,
+              nameIsWhole: true,
               parentProductId: true,
               parent: { select: { name: true, tenantId: true } },
             },

@@ -1,3 +1,5 @@
+import { productDisplayName } from "../products/product-display-name";
+
 /**
  * Pure matching logic for supplier-invoice scan lines. No Nest/Prisma imports —
  * the catalog and token weights are passed in, so specs run with zero mocks.
@@ -15,6 +17,10 @@ export interface CatalogProduct {
   sku: string | null;
   barcode: string | null;
   unitSku?: string | null;
+  variantName?: string | null;
+  nameIsWhole: boolean;
+  /** Archived products are matched too; false keeps one from making an active one unsure. */
+  isActive?: boolean;
   parentProductId?: string | null;
   parent?: { name: string } | null;
 }
@@ -35,15 +41,12 @@ export interface LineMatch {
   candidates?: MatchCandidate[];
 }
 
-/** Mirrors apps/web/lib/product-display.ts PRODUCT_NAME_SEPARATOR. */
-const SEPARATOR = " - ";
-
 export function composedProductName(p: CatalogProduct): string {
   const parentName = p.parent?.name?.trim();
-  if (!p.parentProductId || !parentName) return p.name;
+  if (p.nameIsWhole) return productDisplayName(p, parentName);
   // Legacy variants sometimes already carry the parent prefix — don't double it.
-  if (p.name.toLowerCase().startsWith(parentName.toLowerCase())) return p.name;
-  return `${parentName}${SEPARATOR}${p.name}`;
+  if (!parentName || p.name.toLowerCase().startsWith(parentName.toLowerCase())) return p.name;
+  return productDisplayName({ ...p, variantName: null }, parentName);
 }
 
 export function normalizeForMatch(s: string): string {
@@ -96,12 +99,19 @@ export function matchLine(
     return { matchedProductId: null, matchedProductName: null, confidence: "none" };
   }
 
-  // 1. Exact name — bare OR composed.
-  for (const p of products) {
-    const composed = composedProductName(p);
-    if (p.name.toLowerCase() === rawLower || composed.toLowerCase() === rawLower) {
-      return { matchedProductId: p.id, matchedProductName: composed, confidence: "high" };
-    }
+  // 1. Exact name — bare OR composed. Two active products with it ("Mint" in two families) are no
+  //    sure match (W-3743); an archived one beside an active one changes nothing.
+  const named = products.filter((p) =>
+    [p.name, composedProductName(p)].some((n) => n.toLowerCase() === rawLower),
+  );
+  const active = named.filter((p) => p.isActive !== false);
+  const sure = active.length > 1 ? undefined : (active[0] ?? named[0]);
+  if (sure) {
+    return {
+      matchedProductId: sure.id,
+      matchedProductName: composedProductName(sure),
+      confidence: "high",
+    };
   }
 
   // 2. Exact SKU / barcode — against the raw text (legacy behaviour) AND the
@@ -120,6 +130,23 @@ export function matchLine(
         confidence: "high",
       };
     }
+  }
+
+  if (active.length > 1) {
+    return {
+      matchedProductId: null,
+      matchedProductName: null,
+      confidence: "low",
+      candidates: active
+        .map((p) => ({
+          productId: p.id,
+          name: composedProductName(p),
+          sku: p.sku ?? null,
+          score: 1,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 5),
+    };
   }
 
   // 3. Weighted fuzzy overlap vs composed names.

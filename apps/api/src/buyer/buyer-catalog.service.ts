@@ -477,7 +477,7 @@ export class BuyerCatalogService {
       ...this.deriveStock(product, backorder),
       variants: activeVariants.map((v: any) => ({
         id: v.id,
-        name: v.variantName,
+        name: v.variantName?.trim() || v.name,
         sku: v.sku,
         buyerPrice: buyerShownPrice(pc.layer(v), v, cpMap.get(v.id) ?? defaultTier, priceHist),
         unit: v.unit,
