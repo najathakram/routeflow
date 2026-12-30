@@ -279,12 +279,13 @@ describe("ProductsService: a parent change writes one product.family_assigned ro
       name: string,
       flavor: string,
       siblings: Array<{ id: string; name: string; variantName: string; nameIsWhole: boolean }> = [],
+      page?: { stored: string; name?: string },
     ) => {
       seed(null);
       prisma.product.findUnique.mockResolvedValue({
         ...PRODUCT,
         name,
-        variantName: null,
+        variantName: page?.stored ?? null,
         nameIsWhole: false,
       });
       // a small catalog: the name check's own `where` is evaluated against the siblings
@@ -301,6 +302,12 @@ describe("ProductsService: a parent change writes one product.family_assigned ro
         if (where?.id === "fam") return { ...FAMILY, name: HOUSE };
         return where?.name || where?.OR ? (siblings.find((s) => is(s, where)) ?? null) : null;
       });
+      if (page)
+        return service.update(
+          "prod-1",
+          { name: page.name, variantName: flavor, parentProductId: "fam" } as never,
+          { reparentVia: "editor", packPrecondition: "client" },
+        );
       return service.bulkAssignParent({
         parentProductId: "fam",
         assignments: [{ id: "prod-1", variantName: flavor }],
@@ -335,6 +342,21 @@ describe("ProductsService: a parent change writes one product.family_assigned ro
       const china = { id: "p2", name: `${HOUSE} China - Mint`, variantName: "Mint" };
       const out = await link(`${HOUSE} - Mint`, "Mint", [{ ...china, nameIsWhole: true }]);
       expect(out).toMatchObject({ succeeded: ["prod-1"], failed: [] });
+    });
+
+    it("a name typed in the linking save is stored as typed, also beside the old flavor's product", async () => {
+      const zest = { id: "p2", name: `${HOUSE} - Zest`, variantName: "Zest", nameIsWhole: true };
+      for (const siblings of [[], [zest]]) {
+        prisma.product.update.mockClear();
+        const page = { stored: "Zest", name: `${HOUSE} - Special` };
+        await link(`${HOUSE} - 12 pack`, "", siblings, page);
+        expect(await after()).toMatchObject({ name: `${HOUSE} - Special`, nameIsWhole: true });
+      }
+    });
+
+    it("a name nobody typed still takes its new flavor", async () => {
+      await link(`${HOUSE} - 12 pack`, "Cola", [], { stored: "Zest" });
+      expect(await after()).toMatchObject({ name: `${HOUSE} - Cola`, variantName: "Cola" });
     });
 
     it("two products that would show one name are still refused with the same words", async () => {
