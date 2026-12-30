@@ -205,6 +205,7 @@ describe("W-1726 projected pass: restateInvoices re-checks the written rows and 
               findMany: jest.fn().mockResolvedValue(o.written),
               count: jest.fn().mockResolvedValue(1),
             },
+            invoiceItem: { findMany: jest.fn().mockResolvedValue([]) }, // W-3802: nothing differs
           }
         : {}),
     };
