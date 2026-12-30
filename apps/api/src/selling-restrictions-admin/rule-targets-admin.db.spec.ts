@@ -967,6 +967,31 @@ describeDb("row 509 PR2: rule targets admin API — real Postgres", () => {
       expect(l?.targetSummary?.preview[0]).toMatchObject({ kind: "PRODUCT", id: p.legacy });
     });
 
+    it("the list and the detail name a flavor by the one name rule (W-3743)", async () => {
+      const fam = `Acme Bar ${run}`;
+      const parentProductId = await mkProduct(tenantA, "bar", { kind: "FAMILY", name: fam });
+      const cases: Array<[string, string, boolean, string]> = [
+        ["Mint", "Mint", false, `${fam} - Mint`],
+        [`${fam} - Kiwi`, "Kiwi", false, `${fam} - Kiwi`],
+        ["Acme Bar 15K - Lime", "Lime", true, "Acme Bar 15K - Lime"],
+        ["Acme Bar 15K Plum", "", true, "Acme Bar 15K Plum"],
+        ["cool  grape", "Cool Grape", true, `${fam} - Cool Grape`],
+      ];
+      for (const [name, variantName, nameIsWhole, expected] of cases) {
+        const id = await mkProduct(tenantA, `w3743 ${name}`, {
+          kind: "VARIANT",
+          parentProductId,
+          name,
+          variantName,
+          nameIsWhole,
+        });
+        const rule = await create({ targets: { productIds: [id] } });
+        expect(rule.targetSummary?.preview.map((x) => x.name)).toEqual([expected]);
+        const detail = await asA(() => targets.detail(rule.id));
+        expect(detail.targets.map((t) => t.name)).toEqual([expected]);
+      }
+    });
+
     it("product chips reach a product through a direct target (PRODUCT), an ancestor's (PARENT), a label (CATEGORY) and a legacy column", async () => {
       const direct = await create({ targets: { productIds: [p.v1, p.a] } });
       const parent = await create({ targets: { productIds: [p.fam] } });

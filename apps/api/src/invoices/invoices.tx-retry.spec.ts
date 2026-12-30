@@ -5,6 +5,7 @@
  * that just took a cash payment (the 40001 used to stop both). Real-PG 40001 proof: DB lane (F2).
  * Harness: invoices.send-settle.spec.ts's (real InvoicesService over createMockPrisma).
  */
+jest.mock("../common/db-locks", () => require("../common/testing/pass-through-locks").locks());
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
     getOrGenerate: jest.fn().mockResolvedValue("https://files.example.test/invoice.pdf"),

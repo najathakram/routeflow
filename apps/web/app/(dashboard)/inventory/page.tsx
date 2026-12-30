@@ -1623,6 +1623,8 @@ export default function InventoryPage() {
               // W-1299: Create purchase order reads the family facts off these rows (no catalog read).
               kind: p.kind,
               parentProductId: p.parentProductId ?? null,
+              variantName: p.variantName,
+              nameIsWhole: p.nameIsWhole,
             }))}
           />
         </Tabs.Content>

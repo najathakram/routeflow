@@ -143,6 +143,9 @@ model Product {
   unitsPerBox          Int?
   parentProductId      String?
   variantName          String?
+  // W-3743: true = `name` is the complete name, also inside a family.
+  // false = as before, `name` holds the flavor only.
+  nameIsWhole          Boolean       @default(false)
   // Phase 4: going-forward regulated-category pointer (one max per product);
   // supersedes `isTobacco`, which is kept as a shadow column for one release.
   trackedCategoryId    String?

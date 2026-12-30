@@ -693,6 +693,8 @@ export const API_ERROR_CODES = {
   PO_SENT_STATUS_PENDING: "PO_SENT_STATUS_PENDING",
   /** B1549: the PO is being emailed right now (409); a second send, a cancel that waited out its lock, or an edit is refused. */
   PO_SEND_IN_PROGRESS: "PO_SEND_IN_PROGRESS",
+  /** W-3664: the invoice email was delivered but the invoice did not follow (503); its message says what to do next. */
+  INVOICE_SENT_STATUS_PENDING: "INVOICE_SENT_STATUS_PENDING",
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",

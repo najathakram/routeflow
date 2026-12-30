@@ -15,5 +15,14 @@ export function totalsProduct(p: any): TotalsProduct | undefined {
   if (!p || p.parentProductId === undefined) return undefined;
   const { id, name, parentProductId, parent, unit, unitsPerBox } = p;
   const family = parent && { name: parent.name };
-  return { id, name, parentProductId, parent: family, unit, unitsPerBox } as TotalsProduct;
+  const whole = p.nameIsWhole && { variantName: p.variantName, nameIsWhole: true };
+  return {
+    id,
+    name,
+    parentProductId,
+    parent: family,
+    unit,
+    unitsPerBox,
+    ...whole,
+  } as TotalsProduct;
 }

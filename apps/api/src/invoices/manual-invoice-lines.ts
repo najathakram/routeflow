@@ -213,13 +213,17 @@ export function buildManualInvoiceLines(
       subtotal: lineSub,
       boxes,
       pieces,
-      // Snapshot the box size when this line was priced as a box split, so a later
-      // edit/PDF recompute uses the sale-time size (mirrors order-derived lines). SA-095(b): a
-      // NO-SPLIT line (boxes stays null here) still stores its own QUOTED packSnapshot when one
-      // exists (estimate conversion's no-split/case-1 lines) — toSaleLedgerLines/
-      // applyPriceAdjustment read THIS stored field, never packSnapshot directly, so without it
-      // they'd fall back to the live product for a line whose pack was actually known.
-      unitsPerBox: boxes != null && unitsPerBox ? unitsPerBox : (item.packSnapshot ?? null),
+      // Snapshot the box size the line was sold at, so a later edit, return or PDF uses the sale-time
+      // size (mirrors order-derived lines). A NO-SPLIT line stores it too (W-3547, SA-095(b)): a new
+      // line takes today's pack; a quoted or verbatim-copied line keeps its quote's answer, none included.
+      unitsPerBox:
+        boxes != null && unitsPerBox
+          ? unitsPerBox
+          : item.packSnapshot !== undefined || item.subtotalSnapshot != null
+            ? (item.packSnapshot ?? null)
+            : Number(livePack) > 1
+              ? Number(livePack)
+              : null,
       // BUY_N_GET_M snapshot — stored so the next edit re-prices off it.
       promoFreeUnits: freeUnits > 0 ? freeUnits : null,
       // Snapshot the regulated category/subcategory AT SALE TIME (never re-read the

@@ -3,6 +3,7 @@
  * account read. Same harness as invoices.service.send-cc.spec.ts (real service over a mocked Prisma, EmailService mocked
  * at the module boundary). It lives beside the service spec because that file sits at its size-ratchet headroom.
  */
+jest.mock("../common/db-locks", () => require("../common/testing/pass-through-locks").locks());
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
     getOrGenerate: jest.fn().mockResolvedValue("https://files.example.test/invoice.pdf"),
