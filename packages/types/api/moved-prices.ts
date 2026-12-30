@@ -11,4 +11,6 @@ export interface MovedPrice {
   back?: true;
   /** Its amount could not be put back exactly: named, no button. */
   left?: true;
+  /** This customer's price couldn't be read just now: not the same as having none. */
+  unread?: true;
 }

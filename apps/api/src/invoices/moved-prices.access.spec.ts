@@ -61,11 +61,33 @@ function prismaWith(findMany: jest.Mock) {
 const admin = { sub: "u0", role: "TENANT_ADMIN" as const, tenantId: "t1" };
 const moves = () => jest.fn().mockResolvedValue([{ meta }]);
 
+function serviceWith(read: jest.Mock) {
+  const service = new (InvoicesService as unknown as new (...a: unknown[]) => InvoicesService)(
+    ...Array(14).fill(undefined),
+  );
+  Object.assign(service, {
+    prisma: prismaWith(read),
+    systemConfig: {
+      get: jest.fn().mockResolvedValue(null),
+      getAll: jest.fn().mockResolvedValue({}),
+    },
+  });
+  return service;
+}
+
 describe("W-3621 T9: who gets the moved prices", () => {
   it("prices that can't be read (503) leave the price before, and the invoice opens", async () => {
     expect(await movedPricesOf(prismaWith(moves()), undefined, inv, admin)).toEqual([
-      { id: "l1", was: 20, reason: "deal for a" },
+      { id: "l1", was: 20, reason: "deal for a", unread: true },
     ]);
+  });
+
+  it("past moves that can't be read (503) leave the prices out, and the invoice opens for staff", async () => {
+    const read = jest.fn().mockRejectedValue(new ServiceUnavailableException());
+    const out = await serviceWith(read).findOne("i1", admin as never);
+    expect(read).toHaveBeenCalled();
+    expect(out).toMatchObject({ id: "i1", total: 100 });
+    expect((out as { movedPrices?: unknown }).movedPrices).toBeUndefined();
   });
 
   it.each([
@@ -74,17 +96,7 @@ describe("W-3621 T9: who gets the moved prices", () => {
     ["a driver", { sub: "u2", role: "DRIVER", tenantId: "t1" }],
   ])("%s gets nothing, and nothing is read for it", async (_name, user) => {
     const read = moves();
-    const service = new (InvoicesService as unknown as new (...a: unknown[]) => InvoicesService)(
-      ...Array(14).fill(undefined),
-    );
-    Object.assign(service, {
-      prisma: prismaWith(read),
-      systemConfig: {
-        get: jest.fn().mockResolvedValue(null),
-        getAll: jest.fn().mockResolvedValue({}),
-      },
-    });
-    const out = await service.findOne("i1", user as never);
+    const out = await serviceWith(read).findOne("i1", user as never);
     expect((out as { movedPrices?: unknown }).movedPrices).toBeUndefined();
     expect(read).not.toHaveBeenCalled();
     expect(

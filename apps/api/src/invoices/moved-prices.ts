@@ -104,8 +104,14 @@ function putsBack(l: any, orderId: string | null, price: number): boolean {
   );
 }
 
-/** Staff only. Undefined on an invoice that never moved and on a VOID one. */
-export async function movedPricesOf(
+/** Staff only. Undefined on an invoice that never moved, on a VOID one, and when its moves can't be read: it still opens. */
+export const movedPricesOf = (...args: Parameters<typeof readMovedPrices>) =>
+  readMovedPrices(...args).catch((e) => {
+    log.warn(`invoice ${args[2].id}: moved prices not read: ${(e as Error)?.message}`);
+    return undefined;
+  });
+
+async function readMovedPrices(
   prisma: PrismaService,
   entitlements: Parameters<typeof loadTierBaseline>[2],
   inv: any,
@@ -165,6 +171,7 @@ export async function movedPricesOf(
       ...(was && { was: was.unitPrice, reason: was.reason }),
       ...(price !== undefined ? { price } : left && then && { price: now }),
       ...(back && { back }),
+      ...(!prices && !then && { unread: true as const }),
       ...(left && { left }),
     };
   });
