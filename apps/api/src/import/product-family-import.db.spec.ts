@@ -178,7 +178,12 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       expect(Number(row.currentStock)).toBe(40);
     }
     expect(Number(after.find((r) => r.id === p1.id)!.pricePerUnit)).toBe(5);
-    expect(after.find((r) => r.id === p1.id)!.name).toBe("12oz");
+    // W-3743: the product keeps its complete name; the cell is its flavor
+    expect(after.find((r) => r.id === p1.id)).toMatchObject({
+      name: p1.name,
+      variantName: "12oz",
+      nameIsWhole: true,
+    });
 
     const audits = await prisma.auditLog.findMany({
       where: { tenantId, action: "product.family_assigned" },

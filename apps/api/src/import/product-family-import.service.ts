@@ -12,7 +12,7 @@ import type {
   ImportFamilyRowInfo,
   ImportFamilySummary,
 } from "@routeflow/types";
-import { roundMoney } from "@routeflow/pricing";
+import { flavorInName, roundMoney } from "@routeflow/pricing";
 import { AuditService } from "../audit/audit.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -21,10 +21,16 @@ import { productCategoryViolation, productNameViolation } from "../common/text-c
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
 import { IMPORT_FAMILY_PRICING_ON_MESSAGE, readFamilyPriceMode } from "../products/family-price";
-import { productDisplayName } from "../products/product-display-name";
+import { productDisplayName, sameName } from "../products/product-display-name";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { assertValidParent, HAS_VARIANTS_MESSAGE, type ParentDb } from "../products/product-parent";
-import { bareVariantLabel, stripParentPrefix } from "../products/product-variant-name";
+import {
+  bareVariantLabel,
+  isPrefixOnly,
+  stripParentPrefix,
+  variantNameWrite,
+  type VariantName,
+} from "../products/product-variant-name";
 import type { CatalogTx } from "../products/product-catalog-sync";
 import { ProductsService } from "../products/products.service";
 
@@ -72,7 +78,13 @@ export type FamilyDecision =
       skip?: undefined;
       existing: Product | null;
       target: FamilyTarget;
+      /** The flavor. */
       label: string;
+      /** What the product's name becomes (W-3743: the file's name stays the name), and how people see it. */
+      names: VariantName;
+      shown: string;
+      /** The row moves, renames or creates a variant. */
+      regroups: boolean;
       info: ImportFamilyRowInfo;
     };
 
@@ -146,7 +158,8 @@ export class ProductFamilyImportService {
   /**
    * An old products export carries Family = the product's CURRENT parent. Such a cell is a no-op, not a regroup: it
    * needs no key and never skips, and the row updates as it always did. Returns the row indexes whose Family cell
-   * equals the current family (id, SKU, barcode, then a name that is unique).
+   * equals the current family (id, SKU, barcode, then a name that is unique), each with the name to compare with the
+   * stored one: bare for an old short row, else as the file has it (the flavor alone is no rename).
    */
   async currentFamilyNoops(
     rows: Array<{
@@ -158,9 +171,9 @@ export class ProductFamilyImportService {
       sku?: string;
       barcode?: string;
     }>,
-  ): Promise<Set<number>> {
+  ): Promise<Map<number, string | undefined>> {
     const db = this.prisma.forTenant().product;
-    const out = new Set<number>();
+    const out = new Map<number, string | undefined>();
     // A Variant Name cell states a label (a regroup file, not an export round trip): that row stays a Family row.
     const live = rows.filter((r) => !r.variantCell);
     if (live.length === 0) return out;
@@ -171,14 +184,19 @@ export class ProductFamilyImportService {
       sku: true,
       barcode: true,
       name: true,
+      variantName: true,
+      nameIsWhole: true,
       parentProductId: true,
     } as const;
     const ids = [...new Set(live.flatMap((r) => (r.id ? [r.id] : [])))];
     const skus = [...new Set(live.flatMap((r) => (!r.id && r.sku ? [r.sku] : [])))];
     const barcodes = [...new Set(live.flatMap((r) => (!r.id && r.barcode ? [r.barcode] : [])))];
-    const bareOf = (r: (typeof live)[number]) =>
-      !r.id && r.nameCell ? stripParentPrefix(r.nameCell, r.family) : null;
-    const bares = [...new Set(live.flatMap((r) => bareOf(r) ?? []))];
+    /** An old short row is stored bare, a complete name as the file has it. */
+    const spellings = (r: (typeof live)[number]) =>
+      !r.id && r.nameCell
+        ? [...new Set([stripParentPrefix(r.nameCell, r.family), r.nameCell])]
+        : [];
+    const bares = [...new Set(live.flatMap(spellings))];
     const [byId, bySku, byBarcode, byBare] = await Promise.all([
       ids.length ? db.findMany({ where: { id: { in: ids } }, select }) : [],
       skus.length ? db.findMany({ where: { sku: { in: skus } }, select }) : [],
@@ -215,26 +233,34 @@ export class ProductFamilyImportService {
       let hit: Hit | null = null;
       if (r.sku) hit = skuMap.get(r.sku) ?? null;
       if (!hit && r.barcode) hit = barcodeMap.get(r.barcode) ?? null;
-      const bare = bareOf(r);
-      if (!hit && bare != null) {
+      if (!hit) {
         // a name matches only when it is unique
-        const same = nameMap.get(bare.toLowerCase()) ?? [];
+        const keys = new Set(spellings(r).map((n) => n.toLowerCase()));
+        const same = [...keys].flatMap((k) => nameMap.get(k) ?? []);
         if (same.length === 1) hit = same[0];
       }
       return hit;
     };
 
-    const hits = live.map((r) => ({ r, parentId: hitOf(r)?.parentProductId ?? null }));
+    const hits = live.map((r) => {
+      const hit = hitOf(r);
+      return { r, hit, parentId: hit?.parentProductId ?? null };
+    });
     const parentIds = [...new Set(hits.flatMap((h) => h.parentId ?? []))];
     const parents = parentIds.length
       ? await db.findMany({ where: { id: { in: parentIds } }, select: { id: true, name: true } })
       : [];
     const parentNames = new Map(parents.map((p) => [p.id, p.name]));
-    for (const { r, parentId } of hits) {
-      if (!parentId) continue;
+    for (const { r, hit, parentId } of hits) {
+      if (!hit || !parentId) continue;
       const parentName = parentNames.get(parentId);
       if (parentName && parentName.trim().toLowerCase() === r.family.trim().toLowerCase()) {
-        out.add(r.index);
+        const isFlavor = !!r.nameCell && sameName(r.nameCell, hit.variantName);
+        const asFiled = isFlavor ? hit.name : r.nameCell;
+        out.set(
+          r.index,
+          hit.nameIsWhole ? asFiled : r.nameCell && stripParentPrefix(r.nameCell, r.family),
+        );
       }
     }
     return out;
@@ -285,12 +311,12 @@ export class ProductFamilyImportService {
       plan.decisions.set(r.index, await this.decide(r, tenantId, resolveFamily, parentName));
     }
 
-    // A2: two rows giving one family the same label are BOTH skipped
+    // A2: two rows that would show one name in a family are BOTH skipped
     const byLabel = new Map<string, number[]>();
     for (const r of rows) {
       const d = plan.decisions.get(r.index)!;
       if (d.skip !== undefined) continue;
-      const k = `${d.target.key}\u0000${d.label.toLowerCase()}`;
+      const k = `${d.target.key}\u0000${d.shown.toLowerCase()}`;
       byLabel.set(k, [...(byLabel.get(k) ?? []), r.index]);
     }
     for (const indexes of byLabel.values()) {
@@ -537,6 +563,11 @@ export class ProductFamilyImportService {
     let label: string;
     try {
       label = bareVariantLabel(raw, target.name).trim();
+      if (!r.variantCell) {
+        // no cell of its own: the flavor stored beside a complete name, else what the name itself says
+        const kept = existing?.nameIsWhole && sameName(raw, existing.name) && existing.variantName;
+        label = kept || (label === raw ? (flavorInName(raw) ?? label) : label);
+      }
     } catch (e) {
       return { skip: e instanceof HttpException ? e.message : "That variant name can't be used." };
     }
@@ -554,6 +585,22 @@ export class ProductFamilyImportService {
       );
     if (violation) return { skip: violation };
 
+    // A name cell that can't be stored never cost a row its variant cell; it still doesn't.
+    const usable =
+      !!r.nameCell &&
+      !productNameViolation({ name: r.nameCell }) &&
+      !isPrefixOnly(r.nameCell, target.name);
+    const isShort = !!existing?.parentProductId && !existing.nameIsWhole;
+    const names = variantNameWrite(existing, target.name, {
+      name: usable && !isShort ? r.nameCell : undefined,
+      variantName: label,
+    });
+    const shown = productDisplayName(
+      { ...names, parentProductId: target.id ?? "new" },
+      target.name,
+    );
+    const flavor = names.variantName ?? label;
+
     let movesFrom: string | null = null;
     if (existing?.parentProductId && existing.parentProductId !== target.id) {
       movesFrom = await parentName(existing.parentProductId);
@@ -562,21 +609,21 @@ export class ProductFamilyImportService {
     return {
       existing,
       target,
-      label,
+      label: flavor,
+      names,
+      shown,
+      regroups:
+        !existing ||
+        target.id === null ||
+        existing.parentProductId !== target.id ||
+        existing.name !== names.name ||
+        (names.nameIsWhole && existing.variantName !== flavor),
       info: {
         matchedBy,
         name: target.name,
         state: target.state,
-        variantName: label,
-        displayName: productDisplayName(
-          {
-            name: label,
-            variantName: label,
-            nameIsWhole: false,
-            parentProductId: target.id ?? "new",
-          },
-          target.name,
-        ),
+        variantName: flavor,
+        displayName: shown,
         movesFrom,
         stock,
       },

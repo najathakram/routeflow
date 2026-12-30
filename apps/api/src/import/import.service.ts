@@ -52,7 +52,6 @@ import {
   type ImportRequirementLabels,
 } from "./import-requirement-labels";
 import { DEDUPE_STATUSES, roundMoney, roundUnitCost } from "@routeflow/pricing";
-import { stripParentPrefix } from "../products/product-variant-name";
 import { ProductImportJobService } from "./product-import-job.service";
 import { IMPORT_FAMILY_SYNC_MAX_ROWS, type ProductImportOptions } from "./product-import-job";
 import {
@@ -2650,14 +2649,10 @@ export class ImportService {
       // An old export round trip: a Family cell equal to the product's CURRENT family is a no-op. The row loses the cell
       // and updates exactly as it always did (no key needed, never a skip).
       const noops = await familyImport.currentFamilyNoops(inputs);
-      for (const i of noops) {
-        // a no-op row loses the Family cell and updates as before; a "{Family} - " prefix on its Item Name is stripped
-        // first, so the diff against the stored (bare) name is still empty
-        const familyName = famCells[i].family as string;
-        const itemName = parsedRows[i].values.name;
-        if (typeof itemName === "string") {
-          parsedRows[i].values.name = stripParentPrefix(itemName, familyName);
-        }
+      for (const [i, itemName] of noops) {
+        // a no-op row loses the Family cell and updates as before; its Item Name is spelled as the stored name is, so
+        // the diff against it is still empty
+        if (itemName !== undefined) parsedRows[i].values.name = itemName;
         famCells[i].family = undefined;
       }
       const real = inputs.filter((r) => !noops.has(r.index));
@@ -2666,12 +2661,7 @@ export class ImportService {
         // The cap and the pricing 409 apply only to a file that really regroups or creates (SA-823 section 4/5).
         familyImport.assertRowCap(rawRows.length);
         famPlan = await familyImport.planRows(real, { plainIntoTobaccoReason });
-        const changesFamily = (d: FamilyDecision) =>
-          d.skip === undefined &&
-          (!d.existing ||
-            d.target.id === null ||
-            d.existing.parentProductId !== d.target.id ||
-            d.existing.name !== d.label);
+        const changesFamily = (d: FamilyDecision) => d.skip === undefined && d.regroups;
         famRegroups = [...famPlan.decisions.values()].filter(changesFamily).length;
         if (famRegroups > 0) {
           await familyImport.assertPricingOff();
@@ -2860,7 +2850,7 @@ export class ImportService {
             const key = value ? `${kind}:${String(value).toLowerCase()}` : null;
             if (key && !claimedKeys.has(key)) claimedKeys.set(key, rowNumber);
           }
-          const nameAfter = fam ? fam.label : (!keep.keepName && name) || existing.name;
+          const nameAfter = fam ? fam.names.name : (!keep.keepName && name) || existing.name;
           if (nameAfter) {
             claimedNames.set(normalizeNameKey(nameAfter), {
               row: rowNumber,
@@ -2947,16 +2937,10 @@ export class ImportService {
             delete changes.pricePerUnit; // the price only; the row's other cells still apply
             rowNotes.push(IN.pricePackChangedNote);
           }
-          // SA-823: on a Family row the variant label (not the Item Name cell) is what the name becomes.
+          // SA-823: on a Family row the plan decides what the name becomes (W-3743).
           if (fam || keep.keepName) delete changes.name;
           if (keep.keepSku) delete changes.sku;
-          const regroup =
-            !!fam &&
-            !(
-              fam.target.id !== null &&
-              existing.parentProductId === fam.target.id &&
-              existing.name === fam.label
-            );
+          const regroup = !!fam && fam.regroups;
           // SA-961 R1, S2, B1580 (informational, nothing written): a pack kept as is, tiers moved or left above the Rate
           const notes = await ladder.updateRowNotes(this.prisma, {
             existing,
@@ -3015,8 +2999,8 @@ export class ImportService {
           }
           Object.assign(plannedChanges, notes.moved); // B1580: every tier the Rate write moves
           if (fam && regroup) {
-            if (existing.name !== fam.label) {
-              plannedChanges.name = { from: existing.name ?? null, to: fam.label };
+            if (existing.name !== fam.names.name) {
+              plannedChanges.name = { from: existing.name ?? null, to: fam.names.name };
             }
             plannedChanges.family = { from: fam.info.movesFrom, to: fam.target.name };
           }
@@ -3039,9 +3023,10 @@ export class ImportService {
                   // SA-823: a regroup checks the label under the TARGET family (a new family has no siblings yet)
                   name: fam
                     ? regroup && fam.target.id
-                      ? fam.label
+                      ? fam.shown
                       : undefined
                     : (changes.name as string | undefined),
+                  family: fam?.target.name,
                   parentProductId:
                     fam && regroup ? fam.target.id : (existing.parentProductId ?? null),
                   sku: changes.sku as string | undefined,
@@ -3057,7 +3042,7 @@ export class ImportService {
                 actorId: userId,
                 impersonatedBy,
                 suppressEmit: true,
-                extraChanges: withImportPackReading(changes),
+                extraChanges: { ...withImportPackReading(changes), name: fam.names.name },
               });
               this.familyImport!.markAssigned(famPlan!, fam.target);
               anyWrite = true;
@@ -3093,8 +3078,7 @@ export class ImportService {
           skipRow("Name is required");
           continue;
         }
-        // SA-823: a new variant is stored under its bare label
-        const createName = fam ? fam.label : (name as string);
+        const createName = fam ? fam.names.name : (name as string);
         if (parsed.values.pricePerUnit === undefined) {
           skipRow("Rate is required for a new product");
           continue;
@@ -3154,6 +3138,7 @@ export class ImportService {
             await this.productsService.assertIdentityAvailable({
               // a new variant's label is judged under its family (a new family has no siblings yet)
               name: fam && !fam.target.id ? undefined : createName,
+              family: fam?.target.name,
               parentProductId: fam ? fam.target.id : null,
               sku: sku || undefined,
               barcode: barcode || undefined,

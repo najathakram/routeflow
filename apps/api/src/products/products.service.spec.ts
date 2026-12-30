@@ -748,8 +748,8 @@ describe("ProductsService", () => {
         ],
         keptLabels: [],
       });
-      // Each row goes through the full update() path, variant name doubling as
-      // `name` — suppressEmit:true since this loop can reassign N products in
+      // Each row goes through the full update() path with its flavor only (W-3743: the
+      // product keeps its own name) — suppressEmit:true since this loop can reassign N products in
       // one request; bulkAssignParent fires ONE bulk-completion emit instead.
       expect(update).toHaveBeenNthCalledWith(
         1,
@@ -757,7 +757,6 @@ describe("ProductsService", () => {
         {
           parentProductId: "parent-1",
           variantName: "Strawberry",
-          name: "Strawberry",
         },
         {
           packPrecondition: "internal",

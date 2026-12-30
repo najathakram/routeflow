@@ -16,13 +16,15 @@ export interface DisplayNameProduct {
 
 /** Case and spaces don't make two names different. */
 const squash = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "").toLowerCase();
+export const sameName = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  squash(a) === squash(b);
 
 export function productDisplayName(
   product: DisplayNameProduct,
   parentName?: string | null,
 ): string {
   // W-3743: a complete name is shown as stored. Only a name that is just the flavor still gets the family's name.
-  if (product.nameIsWhole && squash(product.variantName) !== squash(product.name)) {
+  if (product.nameIsWhole && !sameName(product.variantName, product.name)) {
     return product.name;
   }
   if (!product.parentProductId) return product.name;

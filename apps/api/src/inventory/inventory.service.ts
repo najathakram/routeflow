@@ -86,7 +86,8 @@ import {
   resolveReceiptKey,
   writeReceipt,
 } from "./po-receipt-writer";
-import { bareVariantLabel } from "../products/product-variant-name";
+import { bareVariantLabel, variantNameWrite } from "../products/product-variant-name";
+import { sameNameWhere } from "../products/product-name-rules";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
 import { writeStockAdjusted, writeStockCounted } from "./stock-audit";
@@ -969,12 +970,12 @@ export class InventoryService {
             priceTier4: parent.priceTier4,
             priceTier5: parent.priceTier5,
           };
-    // B1: the stock split's new variant stores its BARE label in both columns (display composes the parent).
+    // B1: the label is stripped of the parent's name first.
+    // W-3743: it gets its complete name, with the flavor beside it.
     const bareName = bareVariantLabel(variantName, parent.name);
     const created = await tx.product.create({
       data: {
-        name: bareName,
-        variantName: bareName,
+        ...variantNameWrite(null, parent.name, { variantName: bareName }),
         parentProductId: parent.id,
         sku: this.generateVariantSku(bareName),
         unit: parent.unit,
@@ -1180,8 +1181,7 @@ export class InventoryService {
               // Two rows asking for the same new name would both clear the
               // collision check (nothing is created yet at check time) and land
               // two identically-named siblings.
-              // B1: judged on the BARE label (what is stored); a legacy row of this writer stored the composed
-              // "<parent> - <label>" in `name`, so that spelling still counts as taken.
+              // B1: judged on the BARE label; against the ACTIVE variants, by the name people see (W-3743).
               const bare = bareVariantLabel(input.newVariant.name, parent.name);
               const nameKey = bare.trim().toLowerCase();
               if (seenNewVariantNames.has(nameKey)) {
@@ -1191,14 +1191,7 @@ export class InventoryService {
               }
               seenNewVariantNames.add(nameKey);
               const nameTaken = await tx.product.findFirst({
-                where: {
-                  parentProductId: parent.id,
-                  OR: [
-                    { name: { equals: bare, mode: "insensitive" } },
-                    { name: { equals: `${parent.name} - ${bare}`, mode: "insensitive" } },
-                    { variantName: { equals: bare, mode: "insensitive" } },
-                  ],
-                },
+                where: sameNameWhere(parent.id, `${parent.name} - ${bare}`, parent.name),
                 select: { id: true },
               });
               if (nameTaken) {

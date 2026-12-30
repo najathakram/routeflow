@@ -14,6 +14,7 @@ export interface SourceProduct {
   barcode: string | null;
   parentProductId: string | null;
   variantName: string | null;
+  nameIsWhole: boolean;
   isTobacco: boolean;
   trackedCategoryId: string | null;
   trackedSubcategoryId: string | null;
@@ -253,7 +254,7 @@ export interface CopySource extends SourceProduct {
 
 /**
  * `ProductsService.create`'s input for one product: exactly the columns rule 3 lists; a code the plan dropped is simply
- * not sent. A variant stores its BARE label as its name (the family editor does the same).
+ * not sent. An old short row sends its label; a complete name goes over as it is, with its flavor (W-3743).
  */
 export function buildProductCreateInput(
   src: CopySource,
@@ -264,7 +265,7 @@ export function buildProductCreateInput(
   const dropBarcode = planned.dropBarcode || planned.droppedLevels.length > 0;
   const [p1, p2, p3, p4, p5] = src.prices;
   return {
-    name: parentTargetId ? (src.variantName ?? src.name) : src.name,
+    name: parentTargetId && !src.nameIsWhole ? (src.variantName ?? src.name) : src.name,
     ...(src.sku ? { sku: src.sku } : {}),
     ...(src.barcode && !dropBarcode ? { barcode: src.barcode } : {}),
     ...(src.unitSku && !planned.dropUnitSku ? { unitSku: src.unitSku } : {}),
@@ -279,7 +280,10 @@ export function buildProductCreateInput(
     ...(src.msrp !== null && msrpHeld ? { msrp: src.msrp } : {}),
     ...(src.unitsPerBox ? { unitsPerBox: src.unitsPerBox } : {}),
     ...(parentTargetId
-      ? { parentProductId: parentTargetId, variantName: src.variantName ?? src.name }
+      ? {
+          parentProductId: parentTargetId,
+          variantName: src.variantName ?? (src.nameIsWhole ? undefined : src.name),
+        }
       : {}),
     isActive: true,
   };
