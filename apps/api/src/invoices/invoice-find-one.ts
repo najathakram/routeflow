@@ -162,7 +162,10 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
           ...(await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
           creditedLineIds: await creditedLineIdsOf(db, inv),
           // a buyer's read comes without a user
-          movedPrices: user && (await movedPricesOf(deps.prisma, deps.entitlements, inv)),
+          movedPrices:
+            user && user.role !== UserRole.DRIVER
+              ? await movedPricesOf(deps.prisma, deps.entitlements, inv)
+              : undefined,
         }),
     // W-2592: the order's edit revision, sent back as `expectedOrderRevisionNumber` with a line edit before delivery
     ...(user?.role !== UserRole.CUSTOMER && inv.orderId && inv.status === InvoiceStatus.DRAFT

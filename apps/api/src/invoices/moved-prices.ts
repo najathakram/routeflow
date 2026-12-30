@@ -33,14 +33,16 @@ export const movedLines = (items: readonly any[]) => JSON.stringify(items.map(mo
 
 const packOf = (l: { unitsPerBox?: unknown }) => Math.max(1, Number(l.unitsPerBox ?? 1));
 
-/** A line as the move wrote it down: by its id, else by an order line that is on one line only, then and now. */
+/** A line as the move wrote it down: by its id, else by an order line that is on one line only, then and now. Null: can't tell. */
 function recordOf(move: { meta: any }, items: readonly any[]) {
-  const rows: MovedLine[] = JSON.parse(move.meta.extra?.lines ?? "[]");
+  const text = move.meta.extra?.lines;
+  const rows: MovedLine[] = JSON.parse(text ?? "[]");
   const byId = new Map(rows.map((r) => [r.id, r]));
-  return (l: any): MovedLine | undefined => {
+  return (l: any): MovedLine | null | undefined => {
     const beside = (all: readonly any[]) => all.filter((x) => x.orderItemId === l.orderItemId);
     const alone = () => l.orderItemId && beside(items).length === 1 && beside(rows).length === 1;
     const r = byId.get(l.id) ?? (alone() ? beside(rows)[0] : undefined);
+    if (!text || (!r && l.orderItemId && beside(rows).length)) return null;
     return r?.productId === l.productId &&
       norm(r.unitLabel ?? "") === norm(l.unitLabel ?? "") &&
       packOf(r) === packOf(l)
@@ -119,9 +121,16 @@ export async function movedPricesOf(
   });
   if (!moves.length) return undefined;
   const lines = inv.items.filter((l: any) => l.productId);
-  const moved = recordOf(moves[0], inv.items);
-  const leaving = moves.find((m) => readMoveMeta(m.meta)?.fromId === inv.customerId);
-  const before = leaving && recordOf(leaving, inv.items);
+  const records = moves.map((m) => recordOf(m, inv.items));
+  // a price that left this customer as it came was somebody else's
+  const theirs = (l: any) =>
+    moves
+      .map((m, i) => {
+        const [record, came] = [records[i](l), records[i + 1]?.(l)];
+        const changed = came !== null && came?.unitPrice !== record?.unitPrice;
+        return changed && readMoveMeta(m.meta)?.fromId === inv.customerId ? record : null;
+      })
+      .find(Boolean);
   const credited = new Set(await creditedLineIdsOf(db, inv));
   const prices = await customerPrices(prisma, entitlements, inv.customerId, lines).catch((e) => {
     log.warn(`invoice ${inv.id}: customer prices not read: ${(e as Error)?.message}`);
@@ -129,8 +138,8 @@ export async function movedPricesOf(
   });
   return lines.map((l: any): MovedPrice => {
     const now = Number(l.unitPrice);
-    const was = moved(l);
-    const then = before?.(l);
+    const was = records[0](l);
+    const then = theirs(l);
     const own = prices?.get(l.id);
     const back = !!then && then.unitPrice !== now;
     const price = then ? (back ? then.unitPrice : undefined) : (own ?? undefined);
