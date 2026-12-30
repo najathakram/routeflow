@@ -1,4 +1,9 @@
-import { ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
+import {
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { roundMoney, withinStaffOverrideTolerance } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
@@ -10,8 +15,13 @@ import { uniqueViolationOn } from "../common/prisma-unique";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { InlineReturnLinesDto } from "../returns/dto/capture-inline-return.dto";
 import type { InlineReturnsService } from "../returns/inline-returns.service";
+import type {
+  RETURN_CREDIT_OVERRIDE_ERROR_CODES,
+  SaleAsTyped,
+} from "../returns/inline-returns-quote.service";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import type { PrismaService } from "../prisma/prisma.service";
+import { EditDryRun } from "./edit-dry-run";
 
 /**
  * B1106 / SA-1105 PR B: an OPERATOR / TENANT_ADMIN order create stores the DTO's `routeRunId` / `routeRunStopId` on the order
@@ -46,6 +56,10 @@ export interface PreparedInlineReturn {
   role: string;
   /** Reserved once, before an order create's P2002 retry loop (SA-221 change 1). */
   creditNoteNumber?: string;
+  /** W-3747: the sale as the return was typed against it, read before this attempt rewrites the invoice at its new prices. */
+  sale?: SaleAsTyped;
+  /** W-3747: the edit page asks what this save would credit; nothing is kept. */
+  preview?: boolean;
   /** Edit path: the preflight's dry-run total (null = a replay of this return). */
   preflightTotal?: number | null;
 }
@@ -59,12 +73,20 @@ export async function prepareInlineReturn(
   svc: InlineReturnsService | undefined,
   lines: InlineReturnLinesDto | undefined,
   user: JwtPayload | undefined,
+  edit?: { previewReturn?: boolean },
 ): Promise<PreparedInlineReturn | null> {
+  const preview = edit?.previewReturn === true;
+  // W-3747: refused, never ignored: an ignored preview would save
+  if (preview && !(lines && (user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN")))
+    throw new ForbiddenException({
+      code: API_ERROR_CODES.INLINE_RETURN_PREVIEW_NOT_ALLOWED,
+      message: "Only staff can preview a return, on a change that carries one.",
+    });
   if (!lines) return null;
   if (!user) throw new ForbiddenException("Inline returns need an authenticated staff caller");
   if (!svc) throw new ServiceUnavailableException("Inline returns are not available");
   await svc.assertInlineReturnAllowed(user);
-  return { svc, lines, role: user.role };
+  return { svc, lines, role: user.role, preview };
 }
 
 /**
@@ -248,13 +270,26 @@ export async function applyInlineReturnInTx(
   },
 ): Promise<any> {
   if (!p) return null;
-  const out = await p.svc.captureAndIssueInTx(
-    tx,
-    { ...p.lines, customerId: ctx.customerId, orderId: ctx.orderId },
-    ctx.user as JwtPayload,
-    { creditNoteNumber: p.creditNoteNumber, orderRouteRunId: ctx.orderRouteRunId },
-  );
+  const dto = { ...p.lines, customerId: ctx.customerId, orderId: ctx.orderId };
+  const user = ctx.user as JwtPayload;
+  // W-3747: every write of the save is in; answered like the edit's other dry run, and rolled back
+  if (p.preview) throw new EditDryRun(await p.svc.quoteInTx(tx, dto, user, p.sale));
+  const out = await p.svc.captureAndIssueInTx(tx, dto, user, {
+    creditNoteNumber: p.creditNoteNumber,
+    orderRouteRunId: ctx.orderRouteRunId,
+    sale: p.sale,
+  });
   return out.minted;
+}
+
+/** W-3747: called in the edit's transaction just before it rewrites the invoice. */
+export async function noteSale(
+  tx: any,
+  p: PreparedInlineReturn,
+  order: { orderId: string; customerId: string },
+  user: JwtPayload,
+): Promise<void> {
+  p.sale = await p.svc.saleAsTyped(tx, { ...p.lines, ...order }, user);
 }
 
 /** After the commit only: never from inside a transaction that could still roll back. */
@@ -279,14 +314,27 @@ export async function preflightInlineReturn(
   // then prices against the post-revert matching set, so it refuses before that revert commits.
   willRevert = false,
 ): Promise<void> {
-  if (!p) return;
-  p.preflightTotal = await p.svc.preflightCapture(
-    { ...p.lines, customerId: order.customerId, orderId: order.id },
-    user as JwtPayload,
-    { routeRunId: order.routeRunId },
-    willRevert ? { revertOrderId: order.id } : {},
-  );
+  if (!p || p.preview) return; // W-3747: a preview reads the save's own checks inside, and shows goods already returned
+  try {
+    p.preflightTotal = await p.svc.preflightCapture(
+      { ...p.lines, customerId: order.customerId, orderId: order.id },
+      user as JwtPayload,
+      { routeRunId: order.routeRunId },
+      willRevert ? { revertOrderId: order.id } : {},
+    );
+  } catch (e) {
+    // W-3747: judged at the prices from before the save. A delivered order's save is one transaction, so its own check decides.
+    const code = e instanceof HttpException && (e.getResponse() as { code?: unknown })?.code;
+    if (willRevert || !AT_OLD_PRICES.has(code)) throw e;
+    p.preflightTotal = 0;
+  }
 }
+
+/** W-3747: the refusals of the dry run that a new price in the same save can lift. The second is a type, not an import: credit-notes.service would load in a circle (R-1307). */
+const AT_OLD_PRICES = new Set<unknown>([
+  API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
+  "RETURN_CREDIT_OVER_CAP" satisfies (typeof RETURN_CREDIT_OVERRIDE_ERROR_CODES)["OVER_CAP"],
+]);
 
 /**
  * Edit path: reserve the credit-note number AFTER the preflight and the license guard, so a refused
@@ -298,7 +346,8 @@ export async function preflightInlineReturn(
  * no existing Order row is held.)
  */
 export async function reserveEditReturnNumber(p: PreparedInlineReturn | null): Promise<void> {
-  if (p && p.preflightTotal !== null) p.creditNoteNumber = await p.svc.reserveCreditNoteNumber();
+  if (p && !p.preview && p.preflightTotal !== null)
+    p.creditNoteNumber = await p.svc.reserveCreditNoteNumber();
 }
 
 /**
