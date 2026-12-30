@@ -46,7 +46,7 @@ export function useLineScans<Row extends Line>(
     end: number;
     keyed?: boolean;
     typed?: boolean; // somebody changed the field since it was entered or highlighted
-    broken?: { said?: boolean }; // a part of a scan may stand in the field; false: more of it may come
+    broken?: { said?: boolean; long?: boolean }; // a part of a scan may stand in the field; false: more of it may come
   }>({ pieces: [], last: -Infinity, end: -Infinity }).current;
   const clear = () => {
     live.timer = void clearTimeout(live.timer);
@@ -56,7 +56,9 @@ export function useLineScans<Row extends Line>(
 
   function key(el: HTMLInputElement, text: string, at: number) {
     const gap = at - live.last;
-    if (gap > BROKEN_MS) live.broken = undefined; // a person's key
+    if (gap > BROKEN_MS)
+      live.broken = undefined; // a person's key
+    else if (live.broken?.said && !live.typed) live.broken = { said: false }; // over a named figure
     if (live.el !== el || gap > SCAN_STALL_MAX_MS) clear();
     live.el = el;
     const whole = digits(textOf(live.pieces.slice(-1))) >= 8;
@@ -110,8 +112,9 @@ export function useLineScans<Row extends Line>(
       pieces.splice(-code.length);
     }
     const row = newest.current[rowAt(el)];
-    if (pieces.length && /^\d{8,}$/.test(el.value)) live.broken ??= { said: false };
-    if (!was && pieces.length && live.broken?.said === false) live.broken.said = check(el);
+    if (!was && pieces.length && /\d{8}$/.test(el.value) && !live.broken?.long)
+      live.broken = { said: false, long: true };
+    if (pieces.length && live.broken?.said === false) live.broken.said = check(el);
     if (!was || !row) return false;
     clear();
     live.end = live.last;

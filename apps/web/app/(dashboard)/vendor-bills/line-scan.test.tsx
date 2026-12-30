@@ -1245,6 +1245,43 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)(
         expect(screen.getAllByText(QTY)).toHaveLength(2);
       });
 
+      it("a short code right behind the last digits: those are named", async () => {
+        const qty = await parts("7330000000", 500, "35", 70);
+        await wait(150);
+        await ENDS.Enter(qty, "1042");
+        await wait(1100); // the notice's read-aloud copy is gone
+        expect(screen.getAllByText(QTY)).toHaveLength(1);
+      });
+
+      it("typed behind a figure with a point: named", async () => {
+        await pages[name].open();
+        const { cost } = boxes(0);
+        await typeOver(cost, "0.75");
+        await wait(500);
+        await type(cost, "733000", 70);
+        await wait(1500);
+        await type(cost, "000011", 70);
+        await wait(400);
+        expect(cost.value).toBe("0.75733000000011");
+        expect(screen.getAllByText(CHECK).length).toBeGreaterThan(0);
+      });
+
+      it("a figure typed over a named field doesn't silence the next question", async () => {
+        const qty = await parts("7330000", 1500, "00035", 70);
+        await wait(400);
+        expect(screen.getAllByText(QTY)).toHaveLength(1);
+        await scan(qty, B); // the field is highlighted again
+        await wait(200);
+        await type(qty, "24", 200);
+        await wait(500);
+        await type(qty, "733000", 70);
+        await wait(1500);
+        await type(qty, "000011", 70);
+        await wait(400);
+        expect(qty.value).toBe("24733000000011");
+        expect(screen.getAllByText(QTY).length).toBeGreaterThan(1);
+      });
+
       it("a typed 12, then an unknown code: 12 stays, one question, then Enter goes", async () => {
         const qty = await parts("12", 1200, NONE);
         submits(qty);
