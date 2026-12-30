@@ -301,11 +301,10 @@ function recoverChangedPack(
       `Line "${lineLabel(item)}": unitsPerBox must be a whole number of 2 or more`,
     );
   }
-  // W-3547: a line stored without a split is edited as one with no pack, unless what is sent agrees with its pack.
-  const agrees =
-    (explicit ?? rowPack) === rowPack &&
-    (!hasSplit || splitMatchesQty({ ...item, unitsPerBox: rowPack }));
-  const ownPack = row.boxes == null && row.pieces == null && !agrees ? null : rowPack;
+  // W-3547: on a line stored without a split, a sent size other than its own wins; a count that names none keeps its own.
+  const sentPack = splitPack ?? explicit;
+  const loose = row.boxes == null && row.pieces == null;
+  const ownPack = loose && sentPack != null && sentPack !== rowPack ? null : rowPack;
   // SA-196: a NEW split that implies a different pack than the row's own snapshot never wins
   // silently — it is a re-pack, so the operator must attest it (unitsPerBox = the implied pack),
   // which is then audited.

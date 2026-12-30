@@ -160,7 +160,7 @@ describe("W-3547: what keeps its stored answer", () => {
   });
 });
 
-describe("W-3547: a line stored without a split uses its own size only where the sent count adds up to it", () => {
+describe("W-3547: a line stored without a split keeps its own size unless another one is sent", () => {
   const boxed = (unitsPerBox: number | null) =>
     new Map([["prod-box", { id: "prod-box", unitsPerBox, trackedCategoryId: "cat-lv" }]]) as never;
   const today24 = boxed(24);
@@ -201,10 +201,15 @@ describe("W-3547: a line stored without a split uses its own size only where the
     });
   });
 
-  it("a count that does not add up and names no size is refused, as on a line with no pack", () => {
-    for (const qty of [2, 25])
-      for (const pack of [12, null])
-        expect(() => edit(sent({ qty }), [at(pack)], today24)).toThrow("set the box and piece");
+  it("a count that names no size keeps the line's own size, and is refused where the line has none", () => {
+    for (const qty of [2, 25]) {
+      expect(edit(sent({ qty }), [at(12)], today24)).toMatchObject({
+        qty,
+        boxes: 2,
+        unitsPerBox: 12,
+      });
+      expect(() => edit(sent({ qty }), [at(null)], today24)).toThrow("set the box and piece");
+    }
   });
 
   it("a size that contradicts the sent count is refused", () => {
