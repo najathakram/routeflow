@@ -5,7 +5,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES, type MyPermissions, type StaffAccess } from "@routeflow/types";
 import { useAuth } from "./auth-context";
-import { useMyPermissions, usePermissionDeniedWatcher } from "./api/my-permissions";
+import {
+  useMyPermissions,
+  usePermissionDeniedWatcher,
+  usePriceEditAllowed,
+} from "./api/my-permissions";
 
 /**
  * W-3531: the two ready-made accesses for invoicing staff. The server decides on every request; this only decides what
@@ -35,7 +39,6 @@ export const STAFF_ACCESS_COPY = {
     label: "Can change any invoice",
     detail:
       "Lines, prices, amounts, dates and notes. Sees what was paid on that invoice. Every change is in its history. Costs stay hidden.",
-    onOrders: "Invoices that follow an order are changed on the order.",
   },
   followsOrder: "This invoice follows its order. Ask your admin.",
   memoByAdmin: "Ask your admin to add a credit memo.",
@@ -104,6 +107,12 @@ export function usePriceFixed() {
   const { limited, pricesOpen } = useStaffAccess();
   return (line: { productId?: string | null; priceEdited?: boolean }) =>
     limited && !(line.productId && (pricesOpen || line.priceEdited));
+}
+
+/** W-3621: may he take this customer's prices? The price right, and for a limited person the admin's switch (W-3599). */
+export function usePricesOpen() {
+  const { limited, pricesOpen } = useStaffAccess();
+  return usePriceEditAllowed() && (!limited || !!pricesOpen);
 }
 
 /** The longest a page waits for the first answer. */

@@ -6,6 +6,7 @@ import { isAdminInTenant } from "../common/admin-in-tenant";
 import { PolicyService } from "../policy/policy.service";
 import type { IssuedEditBy } from "../policy/policy-registry";
 import type { PrismaService } from "../prisma/prisma.service";
+import { hasLineDiscount } from "./correction/sale-invoice-links";
 
 type EditActor = Pick<JwtPayload, "sub" | "role" | "access">;
 
@@ -63,6 +64,20 @@ export async function accessMayEdit(
   const { sub, role } = actor;
   const permissions = new OperatorPermissionsService(prisma as PrismaService);
   return (await permissions.effective({ sub, role, tenantId })).priceEditAllowed === true;
+}
+
+/**
+ * W-3734: may this person change an invoice that has an order, on a business without the invoice-first switches? The same
+ * `accessMayEdit`; an invoice with a line discount still follows its order, because the edit would drop the discount.
+ */
+export async function accessMayEditSale(
+  prisma: { forTenant(): unknown },
+  actor: EditActor | null | undefined,
+  tenantId: string | null | undefined,
+  orderId: string,
+): Promise<boolean> {
+  if (!actor || !tenantId || !(await accessMayEdit(prisma, actor, tenantId))) return false;
+  return !(await hasLineDiscount(prisma.forTenant() as never, orderId));
 }
 
 /** The pure rule behind `mayEditIssuedInvoice`, for one role, tenant, setting and set of denied groups. */

@@ -41,6 +41,7 @@ const FILES: Record<string, Role> = {
   "authorizations/authorization-expiry.service.ts": "layout",
   "authorizations/authorizations.service.ts": "layout",
   "buyer/buyer.service.ts": "layout",
+  "credit-notes/credit-memo-paper.service.ts": "layout",
   "customers/customer-statement-email.ts": "layout",
   "customers/portal-invite-email.ts": "layout",
   "documents/render-order-receipt.ts": "layout",

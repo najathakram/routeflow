@@ -53,6 +53,7 @@ import { confirmInvoiceLed } from "../orders/delivered-line-facts";
 import { returnToDraftInTx } from "./invoice-draft-return";
 import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
+import { lastCustomerMove } from "./invoice-moved-from";
 import { movedLines } from "./moved-prices";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 
@@ -755,20 +756,6 @@ async function readOrderFacts(
           }
         : null,
   };
-}
-
-/** The latest `invoice.customer-changed` row of an invoice (the one reader of "the last move": Undo and the response id). */
-async function lastCustomerMove(db: any, tenantId: string, invoiceId: string) {
-  return db.auditLog.findFirst({
-    where: {
-      tenantId,
-      entityType: "invoice",
-      entityId: invoiceId,
-      action: "invoice.customer-changed",
-    },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, createdAt: true, meta: true },
-  });
 }
 
 /**

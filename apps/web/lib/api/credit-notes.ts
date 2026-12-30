@@ -309,3 +309,26 @@ export function openCreditBalance(
   const remaining = Number(cn.amount) - Number(cn.amountUsed ?? 0);
   return Math.max(0, Math.round(remaining * 100) / 100);
 }
+
+// ─── Paper and email (W-3658) ─────────────────────────────────────────────────
+
+/** The memo's PDF bytes, for Print and PDF; the page words a failure itself. */
+export function useCreditMemoPdf() {
+  return useMutation<Blob, Error, string>({
+    mutationFn: (id) =>
+      apiClient.get<Blob>(`/credit-notes/${id}/pdf`, { responseType: "blob" }).then((r) => r.data),
+    meta: { localErrorToast: true } satisfies LocalErrorToastOption,
+  });
+}
+
+/** Email the memo to the address on file. Resolves only when the server says it was sent. */
+export function useEmailCreditMemo() {
+  const qc = useQueryClient();
+  return useMutation<{ success: true; sentTo: string; warning?: string }, Error, string>({
+    mutationFn: (id) => apiClient.post(`/credit-notes/${id}/send-email`).then((r) => r.data),
+    onSuccess: (_res, id) => {
+      qc.invalidateQueries({ queryKey: auditHistoryKey("CreditNote", id) }); // the History line
+    },
+    meta: { localErrorToast: true } satisfies LocalErrorToastOption,
+  });
+}

@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Query,
+  StreamableFile,
   UseGuards,
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
@@ -21,6 +22,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { CreditNotesService } from "./credit-notes.service";
+import { CreditMemoPaperService } from "./credit-memo-paper.service";
 import { SYSTEM_RECORDER, recorderOf } from "../invoices/payment-row-writer";
 import { CreditNoteReissueService } from "./credit-note-reissue.service";
 import { ReissueCreditNoteDto } from "./dto/reissue-credit-note.dto";
@@ -43,6 +45,7 @@ export class CreditNotesController {
   constructor(
     private readonly creditNotesService: CreditNotesService,
     private readonly reissueService: CreditNoteReissueService,
+    private readonly paper: CreditMemoPaperService,
   ) {}
 
   @Post()
@@ -96,6 +99,26 @@ export class CreditNotesController {
   @Get(":id")
   findOne(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
     return this.creditNotesService.findOneForUser(id, user);
+  }
+
+  // W-3658: the memo on paper and by email, under the same rules as GET /invoices/:id/pdf and POST /invoices/:id/send-email.
+  @RequirePermission("FINANCE", "ORDERS")
+  @Get(":id/pdf")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR)
+  async getPdf(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    const { file, filename } = await this.paper.pdf(id, user);
+    return new StreamableFile(file, {
+      type: "application/pdf",
+      disposition: `attachment; filename="${filename}"`,
+    });
+  }
+
+  @Post(":id/send-email")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR)
+  sendEmail(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.paper.sendEmail(id, user);
   }
 
   @Post(":id/apply")
