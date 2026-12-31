@@ -129,7 +129,7 @@ import * as compliance from "./customer-compliance-input";
 // gate applies it synchronously rather than waiting for the cron to run.
 import { GRACE_DAYS } from "../billing/plan-catalog.constants";
 import { portalInviteEmail } from "./portal-invite-email";
-import { revokeUserLinkTokens } from "../auth/link-token-revocation";
+import { revokeUserLinkTokens, revokeUserSessions } from "../auth/link-token-revocation";
 import { buildCustomersCsv } from "./customers-csv";
 import { API_ERROR_CODES, PLAN_GATE_FLAG_KEYS } from "../common/api-error-codes";
 import { prismaFkConstraint } from "../common/prisma-unique";
@@ -756,7 +756,10 @@ export class CustomersService {
         data: { status: dto.status },
         select: { id: true, status: true },
       });
-      if (dto.status !== "ACTIVE") await revokeUserLinkTokens(tx, customer.userId);
+      if (dto.status !== "ACTIVE") {
+        await revokeUserLinkTokens(tx, customer.userId);
+        await revokeUserSessions(tx, customer.userId);
+      }
       return updated;
     });
   }

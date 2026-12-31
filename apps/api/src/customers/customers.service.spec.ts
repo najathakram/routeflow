@@ -337,6 +337,19 @@ describe("CustomersService", () => {
       );
     });
 
+    it.each([
+      ["SUSPENDED", ["user-1"]],
+      ["ACTIVE", []],
+    ])("W-3901: %s ends the saved sessions of %j", async (status, ended) => {
+      prisma.customer.findUnique.mockResolvedValue(MOCK_CUSTOMER);
+      prisma.user.update.mockResolvedValue({ id: "user-1", status });
+      await service.changeStatus("cust-1", { status } as any);
+      const calls = (prisma as any).txExecuteRaw.mock.calls as unknown[][];
+      expect(calls.filter((c) => String(c[0]).includes('"RefreshToken"')).map((c) => c[1])).toEqual(
+        ended,
+      );
+    });
+
     it("REG-B170: refuses to change status for a removed customer (zombie write)", async () => {
       prisma.customer.findUnique.mockResolvedValue({ ...MOCK_CUSTOMER, deletedAt: new Date() });
 
