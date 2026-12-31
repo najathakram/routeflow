@@ -703,15 +703,19 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect((await billOf(s)).invoiceTotal).toBe(40);
   }, 90_000);
 
-  it("guard: switch off, the Case line named: today's 400 on the save and the preview", async () => {
+  it("W-3773: switch off, the admin's Case line 3 cut to 2, came back: the same bill and stock as with it on", async () => {
     const s = await seed({ on: false });
+    const start = await onHand(s);
     const body = await bodyOf(s, { qty: 2 }, { answer: "CAME_BACK" });
-    for (const ask of [preview, save])
-      await expect(ask(s, body)).rejects.toMatchObject({
-        status: 400,
-        message: "Selling by a unit can't be set on an invoice edit yet.",
-      });
-    expect(await billOf(s)).toEqual(billFor(CASES));
+    expect((await preview(s, body)).saleEdit!.byAnswer.CAME_BACK).toMatchObject({
+      wouldRefuse: null,
+      totalAfter: 2 * CASE_PRICE,
+    });
+    await save(s, body);
+    expect(await rowsOf(s)).toEqual([{ type: "SALE", q: PACK }]);
+    expect(await onHand(s)).toBe(start + PACK);
+    expect(await billOf(s)).toEqual(billFor(2));
+    await expectParity(s);
   }, 90_000);
 
   // --- W-2801 / W-2816: a new price alone never changes how much a unit line holds ------------------------------------

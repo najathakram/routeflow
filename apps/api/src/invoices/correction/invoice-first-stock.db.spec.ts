@@ -922,13 +922,12 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(await invoiceOf(s.invoice.id)).toEqual(saved);
   }, 90_000);
 
-  it("IF-1S.4 4a: switch off keeps today's order-linked answer (no saleEdit), the engine never called", async () => {
+  it("W-3773: switch off, the admin's preview is the sale's too, and writes nothing", async () => {
     const s = await seed({ on: false, shipped: false });
-    const update = jest.spyOn(h.orders, "updateOrderItems");
     const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 8 } }) });
-    expect(out).toMatchObject({ route: "through_order", totalAfter: null });
-    expect(out.saleEdit).toBeUndefined();
-    expect(update).toHaveBeenCalledTimes(0);
+    expect(out).toMatchObject({ route: "in_place", totalAfter: 40 });
+    expect(out.saleEdit).toBeDefined();
+    expect(await newRows(s)).toEqual([]);
   }, 90_000);
 
   it("REG-B1590 T13: E6 kept 2 then came back 2, sent as invoice lines: one SALE row of +2, delivered 8, qty 6, on-hand 92", async () => {
@@ -1330,17 +1329,16 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(await newRows(s)).toEqual([]);
   }, 90_000);
 
-  it("switch off: today's 409 ORDER_LINKED, 0 rows, the order engine never called", async () => {
+  it("W-3773: switch off, the admin saves it on the invoice and the order follows, one stock row", async () => {
     const s = await seed({ on: false, shipped: false });
     const update = jest.spyOn(h.orders, "updateOrderItems");
-    await expect(
-      patch(s, {
-        items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
-        expectedUpdatedAt: await tokenOf(s.invoice.id),
-      }),
-    ).rejects.toEqual(refused("ORDER_LINKED"));
-    expect(update).toHaveBeenCalledTimes(0);
-    expect(await newRows(s)).toEqual([]);
+    await patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(8);
+    expect(await newRows(s)).toHaveLength(1);
   }, 90_000);
 
   it("guard: a caller who is not an admin gets NOT_ADMIN, 0 rows", async () => {
@@ -1607,11 +1605,11 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(await termsRows(s)).toHaveLength(2);
   }, 90_000);
 
-  it("guard: the notes alone with the switch off keep 409 ORDER_LINKED; a caller who may not edit gets NOT_ADMIN", async () => {
+  it("the notes alone: saved with the switch off too (W-3773); a caller who may not edit gets NOT_ADMIN", async () => {
     const off = await seed({ on: false, shipped: false });
-    await expect(
-      patch(off, { notes: "no", expectedUpdatedAt: await tokenOf(off.invoice.id) }),
-    ).rejects.toEqual(refused("ORDER_LINKED"));
+    await patch(off, { notes: "yes", expectedUpdatedAt: await tokenOf(off.invoice.id) });
+    expect(await headerOf(off.invoice.id)).toMatchObject({ notes: "yes" });
+    expect(await newRows(off)).toEqual([]);
     const s = await seed({ shipped: false });
     await expect(
       patch(s, { notes: "no", expectedUpdatedAt: await tokenOf(s.invoice.id) }, "OPERATOR"),

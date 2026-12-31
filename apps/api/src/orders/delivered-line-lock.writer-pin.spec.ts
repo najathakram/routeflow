@@ -129,6 +129,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-2783: lowers deliveredQty only, by what went back on the shelf; its one caller, recomputeOrderFromInvoices, holds the order row lock",
   },
+  "invoices/correction/follow-invoice-lines.ts::followInvoiceLines": {
+    kind: "not-a-lock-column",
+    reason:
+      "W-3802: an order line takes the figures its own invoice line stores, never a sent one; first step of the guarded sale edit",
+  },
   "orders/delivered-stamp.ts::stampAddedCharges": {
     kind: "not-a-lock-column",
     reason: "writes deliveredQty on the product-less lines the same sale edit just added",

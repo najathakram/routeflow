@@ -464,6 +464,8 @@ export interface CreateSaleDto extends RestrictionAck {
   /** Customer credit notes to apply to this order's invoice(s) at creation
    *  time — undefined/omitted leaves credits untouched. */
   appliedCreditNotes?: { creditNoteId: string; amount?: number }[];
+  /** W-3736: goods taken back with this sale (needs Orders access, a named customer, and not `asDraft`). */
+  inlineReturn?: InlineReturnLinesRequest;
 }
 
 /**

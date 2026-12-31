@@ -188,6 +188,8 @@ export const API_ERROR_CODES = {
   ORDER_CHANGED_DURING_EDIT: "ORDER_CHANGED_DURING_EDIT",
   /** W-2627: 400 from POST /orders/sell `asDraft` with a tracked-category product; nothing written. */
   REGULATED_SALE_ISSUES_NOW: "REGULATED_SALE_ISSUES_NOW",
+  /** W-3736: 400 from POST /orders/sell `asDraft` with a return on it; nothing written. */
+  SALE_DRAFT_HAS_RETURN: "SALE_DRAFT_HAS_RETURN",
   /** W-2627: 409 from POST /invoices/:id/issue-sale: not a saved invoice-first draft; nothing written or sent. */
   INVOICE_ISSUE_NOT_AVAILABLE: "INVOICE_ISSUE_NOT_AVAILABLE",
   ORDER_EDIT_NEEDS_LINE_IDS: "ORDER_EDIT_NEEDS_LINE_IDS",

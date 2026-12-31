@@ -171,7 +171,7 @@ describe("SETTLED_COVERING_STATUSES and the reader (B577)", () => {
     expect([...SETTLED_COVERING_STATUSES]).toEqual(["PAID"]);
   });
 
-  it("the reader also selects the PAID invoices of OPEN orders only (bounded, never lifetime history), scoped by customer", async () => {
+  it("the reader also selects the PAID invoices of OPEN orders and of orders with a draft only (bounded, never lifetime history), scoped by customer", async () => {
     const db = {
       invoice: { findMany: jest.fn().mockResolvedValue([]) },
       order: { findMany: jest.fn().mockResolvedValue([]) },
@@ -185,10 +185,14 @@ describe("SETTLED_COVERING_STATUSES and the reader (B577)", () => {
     expect(args.where.OR).toHaveLength(2);
     const cover = args.where.OR[1];
     expect(new Set(cover.status.in)).toEqual(new Set(SETTLED_COVERING_STATUSES));
-    expect(new Set(cover.order.status.in)).toEqual(new Set(OPEN_ORDER_STATUSES));
-    // delivered/terminal orders must NOT be read: their paid history would grow with every credit check
-    expect(cover.order.status.in).not.toContain("DELIVERED");
-    expect(cover.order.status.in).not.toContain("PARTIALLY_DELIVERED");
+    const [open, withDraft, ...rest] = cover.order.OR;
+    expect(new Set(open.status.in)).toEqual(new Set(OPEN_ORDER_STATUSES));
+    // R-5497: a delivered sale split over invoices, one of them still a draft
+    expect(withDraft).toEqual({ invoices: { some: { status: "DRAFT" } } });
+    expect(rest).toEqual([]);
+    // delivered/terminal orders without a draft must NOT be read: their paid history would grow with every credit check
+    expect(open.status.in).not.toContain("DELIVERED");
+    expect(open.status.in).not.toContain("PARTIALLY_DELIVERED");
   });
 
   it("end to end through the reader: the open order's PAID invoice comes back and the order counts 0", async () => {
