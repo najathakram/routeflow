@@ -25,6 +25,8 @@ export interface ToastData {
   action?: ToastAction;
   /** Optional second action beside `action` (e.g. "View limits" next to Undo). */
   secondaryAction?: ToastAction;
+  /** Any number of choices of one kind, e.g. a button for each family that fits. */
+  actions?: ToastAction[];
   /** Called once when the toast closes for any reason (expiry, close, swipe, an action, `dismiss`). */
   onDismiss?: () => void;
 }
@@ -146,16 +148,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                     {t.description}
                   </RadixToast.Description>
                 )}
-                {(t.action || t.secondaryAction) && (
+                {(t.action || t.secondaryAction || (t.actions?.length ?? 0) > 0) && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-                    {[t.action, t.secondaryAction].map(
+                    {[t.action, t.secondaryAction, ...(t.actions ?? [])].map(
                       (a) =>
                         a && (
                           <RadixToast.Action key={a.label} altText={a.label} asChild>
                             <button
                               onClick={a.onClick}
                               // W-674: a 44 px tall target (the label keeps its size); it was a 19 px bare link.
-                              className="inline-flex min-h-11 items-center text-[12.5px] font-semibold text-accent-deep hover:underline"
+                              className="inline-flex min-h-11 items-center text-left text-[12.5px] font-semibold text-accent-deep hover:underline"
                             >
                               {a.label}
                             </button>

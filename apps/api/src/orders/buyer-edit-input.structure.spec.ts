@@ -67,8 +67,8 @@ describe("buyer edit allowlist reach (SA-1161 P3)", () => {
   // (invoiceEditDecision refuses anyone else first) and never passes buyerLineIds.
   const TRANSLATOR = "invoices/correction/invoice-line-to-order-edit.ts";
 
-  it("updateOrderItems( is called from exactly 8 sites: 2 buyer-controller, 3 orders-controller, 1 translator, 2 owner-run correction script", () => {
-    expect(count(/\.updateOrderItems\(/g)).toBe(8);
+  it("updateOrderItems( is called from exactly 9 sites: 2 buyer-controller, 3 orders-controller, 1 translator, 2 owner-run correction script, 1 ask", () => {
+    expect(count(/\.updateOrderItems\(/g)).toBe(9);
     // B1659 rename and W-1726 cut ops of the owner-run correction script: admin actor only, never pass buyerLineIds.
     expect(count(/\.updateOrderItems\(/g, ["order-corrections/order-corrections.service.ts"])).toBe(
       2,
@@ -77,5 +77,9 @@ describe("buyer edit allowlist reach (SA-1161 P3)", () => {
     expect(count(/\.updateOrderItems\(/g, ["orders/orders.controller.ts"])).toBe(3);
     expect(count(/\.updateOrderItems\(/g, [TRANSLATOR])).toBe(1);
     expect(count(/buyerLineIds/g, [TRANSLATOR])).toBe(0);
+    // W-3683: the ask of both routes holds a customer to the allowlist as the two PATCH routes do.
+    const ASK = "orders/order-edit-total.ts";
+    expect(count(/\.updateOrderItems\(/g, [ASK])).toBe(1);
+    expect(count(/buyerLineIds: user\.role === UserRole\.CUSTOMER/g, [ASK])).toBe(1);
   });
 });

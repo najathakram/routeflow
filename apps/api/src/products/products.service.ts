@@ -848,7 +848,7 @@ export class ProductsService {
       const { name, family, parentProductId = null } = p;
       const excludeIds = excludeId ? [excludeId] : [];
       // SA-603a: an INACTIVE product never holds a name or a code (released in the write tx).
-      const named = { tenantId, name, family, parentProductId, excludeIds };
+      const named = { tenantId, name, family, parentProductId, excludeIds, isNew: !excludeId };
       if (await nameHolder(this.prisma.forTenant(), named)) {
         throw new ConflictException(
           nameTakenMessage(stripParentPrefix(p.name, p.family), !!p.parentProductId),
@@ -1101,6 +1101,7 @@ export class ProductsService {
         name: shownName,
         family: familyName,
         excludeId: null,
+        isNew: true,
       });
       if (dto.barcode) {
         await lockBarcodeCodes(tx, tenantId, [dto.barcode]);

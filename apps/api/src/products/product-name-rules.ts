@@ -2,6 +2,7 @@ import { uniqueViolationConstraints } from "../common/prisma-unique";
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { CatalogTx } from "./product-catalog-sync";
+import { selfJoined } from "./product-parent";
 import { stripParentPrefix } from "./product-variant-name";
 
 /**
@@ -48,6 +49,8 @@ export interface NameInput {
   parentProductId: string | null;
   name: string; // as people see it
   family?: string | null;
+  /** A product being made: a flavor that joined its family by itself holds its whole name too, as when it stood alone. */
+  isNew?: boolean;
 }
 
 /** Who has this name, or null. `excludeIds`: rows that don't count. */
@@ -57,8 +60,23 @@ export async function nameHolder(
 ): Promise<{ id: string; name: string } | null> {
   const { tenantId, parentProductId, name, family, excludeIds } = input;
   const scope = { tenantId, ...(excludeIds?.length ? { id: { notIn: [...excludeIds] } } : {}) };
-  const where = { ...scope, ...sameNameWhere(parentProductId, name, family) };
-  return tx.product.findFirst({ where, select: { id: true, name: true } });
+  const same = { ...scope, ...sameNameWhere(parentProductId, name, family) };
+  const select = { id: true, name: true, parentProductId: true };
+  if (!input.isNew || parentProductId) return tx.product.findFirst({ where: same, select });
+  const flavor = { parentProductId: { not: null }, nameIsWhole: true };
+  const holder = await tx.product.findFirst({
+    where: { ...same, parentProductId: undefined, OR: [{ parentProductId: null }, flavor] },
+    orderBy: { parentProductId: { sort: "asc", nulls: "first" } },
+    select,
+  });
+  if (!holder?.parentProductId) return holder;
+  const flavors = await tx.product.findMany({ where: { ...same, ...flavor }, select });
+  const joined = await selfJoined(
+    tx,
+    tenantId,
+    flavors.map((p: { id: string }) => p.id),
+  );
+  return flavors.find((p: { id: string }) => joined.has(p.id)) ?? null;
 }
 
 export async function lockProductName(

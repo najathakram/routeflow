@@ -30,6 +30,26 @@ describe("AuditInterceptor: a read-only POST (the invoice edit preview) writes n
     expect(audit.log).not.toHaveBeenCalled();
   });
 
+  it("W-3683: the ask writes no audit row, staff or portal", async () => {
+    const audit = { log: jest.fn().mockResolvedValue(undefined) };
+    const i = new AuditInterceptor(audit as any);
+    for (const base of ["/api/v1/orders", "/api/v1/buyer/orders"]) {
+      i.intercept(
+        makeCtx(mk("POST", `${base}/o-1/items/total`, `${base}/:id/items/total`)),
+        next(),
+      );
+      i.intercept(makeCtx(mk("PATCH", `${base}/o-1/items`, `${base}/:id/items`)), next());
+      i.intercept(makeCtx(mk("POST", `${base}/o-1/items/x`, `${base}/:id/items/x`)), next());
+    }
+    await flush();
+    expect(audit.log.mock.calls.map((c) => c[0].action)).toEqual([
+      "PATCH /orders/:id/items",
+      "POST /orders/:id/items/x",
+      "PATCH /buyer/orders/:id/items",
+      "POST /buyer/orders/:id/items/x",
+    ]);
+  });
+
   it("the save and every look-alike keep their row", async () => {
     const audit = { log: jest.fn().mockResolvedValue(undefined) };
     const i = new AuditInterceptor(audit as any);
