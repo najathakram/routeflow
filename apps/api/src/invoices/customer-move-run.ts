@@ -1,4 +1,5 @@
 import type { OrderStatus } from "@prisma/client";
+import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
 import {
   claimStopStatusChange,
   lockRunStopsForTerminalStatus,
@@ -45,8 +46,8 @@ export async function moveOnRun(
   back: RunPlace | null,
 ): Promise<{ needsStop: boolean; left: RunPlace | null }> {
   const { status, routeRunStopId: stopId, stop } = order;
-  const rides =
-    order.fulfillPath === "ROUTE" && !NON_ROUTABLE_ORDER_STATUSES.includes(status as OrderStatus);
+  const toGo = order.fulfillPath === "ROUTE" && !isTerminalOrderStatus(status);
+  const rides = toGo && !NON_ROUTABLE_ORDER_STATUSES.includes(status as OrderStatus); // a draft waits off the run
   const waiting: Array<{ id: string; status: string }> = rides
     ? await tx.routeRunStop.findMany({
         where: {
@@ -81,7 +82,7 @@ export async function moveOnRun(
       skipReason: EMPTIED_BY_MOVE_SKIP_REASON,
     });
   return {
-    needsStop: rides && !to,
+    needsStop: toGo && !to,
     left: order.routeRunId || stopId ? { runId, stopId, status } : null,
   };
 }

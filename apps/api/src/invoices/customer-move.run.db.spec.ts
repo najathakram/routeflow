@@ -211,7 +211,8 @@ describeDb("W-3620 PR 2: change the customer of an order on a run", () => {
     60_000,
   );
 
-  it("a finished stop with two orders: one goes to b with its invoice and delivery, the stop stays as captured, and Undo", async () => {
+  /** A finished stop with two orders of a on one batch, signed; `s.rows[1]` is the second one. */
+  const signedForTwo = async () => {
     const s = await seed("two", 1, 1);
     const { orderId, stopId, customerId, invoiceId } = s.rows[0];
     const { prisma } = h;
@@ -222,7 +223,8 @@ describeDb("W-3620 PR 2: change the customer of an order on a run", () => {
       quantityDelivered: 6,
     }));
     await s.ctx(() => h.routes.completeStop(s.run.id, stopId, { deliveries } as never, s.operator));
-    const other = items.find((i) => i.orderId !== orderId)!.orderId!;
+    const second = items.find((i) => i.orderId !== orderId)!;
+    const other = second.orderId!;
     const batch = await prisma.deliveryBatch.create({
       data: {
         tenantId: s.tenantId,
@@ -243,6 +245,10 @@ describeDb("W-3620 PR 2: change the customer of an order on a run", () => {
       where: { id: stopId },
       data: { signatureUrl: "sig-key", podPhotoUrls: ["pod-key"] },
     });
+    const { id: otherInvoice } = await prisma.invoice.findFirstOrThrow({
+      where: { orderId: other },
+    });
+    s.rows.push({ ...s.rows[0], orderId: other, itemId: second.id, invoiceId: otherInvoice });
     /** All that must not change, whoever the order belongs to. */
     const kept = async () => ({
       stop: await prisma.routeRunStop.findUniqueOrThrow({ where: { id: stopId } }),
@@ -264,20 +270,110 @@ describeDb("W-3620 PR 2: change the customer of an order on a run", () => {
       const { customerId: whose, notes, routeRunStopId } = i.deliveryBatch!;
       return { whose, notes, routeRunStopId, delivered: d.map((x) => Number(x.quantityDelivered)) };
     };
+    return { s, stopId, kept, mine };
+  };
+  const reopen = (s: World) =>
+    s.ctx(() => h.routes.reopenStop(s.run.id, s.rows[0].stopId, s.driverJwt));
+
+  it("a finished stop with two orders: one goes to b with its invoice and delivery, the stop stays as captured, and Undo", async () => {
+    const { s, stopId, kept, mine } = await signedForTwo();
     const [before, was, facts] = [await kept(), await book(s), await mine()];
 
     const moved: any = await move(s);
     expect(moved.needsStop).toBe(false);
     expect(await book(s)).toEqual({ ...was, customers: [s.target.id] });
     expect(await mine()).toEqual({ ...facts, whose: s.target.id });
+    await expect(reopen(s)).rejects.toMatchObject({ message: STOP_MOVED_MESSAGE });
+    expect(await mine()).toEqual({ ...facts, whose: s.target.id }); // b's delivery and proof outlive the try
     expect(await kept()).toEqual(before);
-    const reopen = () => s.ctx(() => h.routes.reopenStop(s.run.id, stopId, s.admin));
-    await expect(reopen()).rejects.toMatchObject({ message: STOP_MOVED_MESSAGE });
 
     await undo(s, moved);
     expect([await book(s), await mine(), await kept()]).toEqual([was, facts, before]);
-    await reopen(); // nothing of the move is left on the stop
-    expect((await stop(stopId)).status).not.toBe("COMPLETED");
+    await reopen(s); // nothing of the move is left on the stop
+    expect((await stop(stopId)).status).toBe("PENDING");
+  }, 60_000);
+
+  it("both orders of a finished stop go to b: each keeps its delivery, a's stop can't be reopened, and both come back", async () => {
+    const { s, kept } = await signedForTwo();
+    const before = (await kept()).stop;
+    const orders = () =>
+      h.prisma.order.findMany({
+        where: { routeRunStopId: s.rows[0].stopId },
+        select: { customerId: true, status: true },
+      });
+    const [one, two]: any[] = [await move(s), await move(s, 1)];
+    const both = (customerId: string) => [0, 1].map(() => ({ customerId, status: "DELIVERED" }));
+    expect(await orders()).toEqual(both(s.target.id));
+    expect((await kept()).stop).toEqual(before);
+    await expect(reopen(s)).rejects.toMatchObject({ message: STOP_MOVED_MESSAGE });
+    await undo(s, one);
+    await move(s, 1, { customerId: before.customerId!, undoOf: two.customerMoveId, reason: undefined }); // prettier-ignore
+    expect(await orders()).toEqual(both(before.customerId!));
+    await reopen(s);
+    expect((await stop(s.rows[0].stopId)).status).toBe("PENDING");
+  }, 60_000);
+
+  it("the whole finished stop went to b: it stays shut while it is b's; after Undo the driver reopens it and delivers again", async () => {
+    const s = await seed("whole");
+    await deliver(s);
+    const moved = await move(s);
+    await expect(reopen(s)).rejects.toMatchObject({ message: STOP_MOVED_MESSAGE });
+    await undo(s, moved);
+    await reopen(s);
+    expect(await book(s)).toMatchObject({ status: "CONFIRMED", stop: s.rows[0].stopId });
+    await deliver(s);
+    expect(await book(s)).toMatchObject({
+      customers: [s.rows[0].customerId],
+      status: "DELIVERED",
+      invoices: [60],
+    });
+  }, 60_000);
+
+  it.each(["deleteRun", "deleteRoute"] as const)(
+    "a planned run whose only order went to b holds no delivery: %s works",
+    async (del) => {
+      const s = await seed("plan");
+      await h.prisma.routeRun.update({
+        where: { id: s.run.id },
+        data: { status: "SCHEDULED", startedAt: null },
+      });
+      await move(s);
+      await s.ctx(() => h.routes[del](del === "deleteRun" ? s.run.id : s.run.routeId));
+      expect(await h.prisma.routeRun.count({ where: { id: s.run.id } })).toBe(0);
+      expect(await book(s)).toMatchObject({ customers: [s.target.id], status: "CONFIRMED" });
+    },
+    60_000,
+  );
+
+  it("a draft order leaves the run: it needs a new stop, even when b has one here", async () => {
+    const s = await seed("draft");
+    await h.prisma.order.update({ where: { id: s.rows[0].orderId }, data: { status: "DRAFT" } });
+    await stopFor(s, s.target.id);
+    const moved: any = await move(s);
+    expect(moved.needsStop).toBe(true);
+    expect(await book(s)).toMatchObject({ status: "DRAFT", run: null, stop: null });
+    expect((await stop(s.rows[0].stopId)).status).toBe("SKIPPED");
+  }, 60_000);
+
+  it("a cancelled order left on the stop doesn't keep it on the driver's list", async () => {
+    const s = await seed("dead", 1, 1);
+    const { stopId, orderId } = s.rows[0];
+    await h.prisma.order.updateMany({
+      where: { routeRunStopId: stopId, id: { not: orderId } },
+      data: { status: "CANCELLED" },
+    });
+    await move(s);
+    expect((await stop(stopId)).status).toBe("SKIPPED");
+  }, 60_000);
+
+  it("staff can't move an undelivered order that is on a stop: 403, nothing written", async () => {
+    const s = await seed("staff");
+    const before = await book(s);
+    await expect(move(s, 0, {}, s.operator)).rejects.toMatchObject({
+      status: 403,
+      message: "Only an admin can move an order that is on a route.",
+    });
+    expect([await book(s), await history(s)]).toEqual([before, 0]);
   }, 60_000);
 
   it("Undo after the run is over: the order is a's again and needs a new stop", async () => {
@@ -320,20 +416,36 @@ describeDb("W-3620 PR 2: change the customer of an order on a run", () => {
   }
 
   it.each([
-    ["starts", { status: "IN_PROGRESS" }, null, { reason: "ORDER_LINKED", message: AT_STOP }],
-    ["finishes", { status: "COMPLETED" }, "DELIVERED", { code: "INVOICE_CHANGED_CONCURRENTLY" }],
+    ["starts the stop", "OUT_FOR_DELIVERY", { reason: "ORDER_LINKED", message: AT_STOP }],
+    ["finishes the stop", "DELIVERED", { code: "INVOICE_CHANGED_CONCURRENTLY" }],
+    ["finishes the run", "CONFIRMED", { code: "INVOICE_CHANGED_CONCURRENTLY" }],
+    ["run is cancelled", "CONFIRMED", { code: "INVOICE_CHANGED_CONCURRENTLY" }],
   ])(
-    "the driver %s the stop after the first check: they win, nothing is written",
-    async (_l, data, order, response) => {
+    "the driver %s between the first check and the save: that wins, the customer stays",
+    async (what, status, response) => {
       const s = await seed("race");
-      const before = await book(s);
-      const [answer] = await queued(async (tx) => {
-      if (order)
-        await tx.order.update({ where: { id: s.rows[0].orderId }, data: { status: order } });
-      await tx.routeRunStop.update({ where: { id: s.rows[0].stopId }, data });
-    }, () => move(s)); // prettier-ignore
+      const { stopId, orderId } = s.rows[0];
+      if (what === "finishes the run") await setStop(stopId, "SKIPPED"); // a run ends with no stop waiting
+      const run = (to: string) =>
+        h.routes.updateRunStatus(s.run.id, { status: to } as never, s.admin);
+      const first: Record<string, () => Promise<unknown>> = {
+        "starts the stop": () =>
+          h.routes.updateStopStatus(s.run.id, stopId, { status: "IN_PROGRESS" }, s.driverJwt),
+        "finishes the stop": () => deliver(s),
+        "finishes the run": () => run("COMPLETED"),
+        "run is cancelled": () => run("CANCELLED"),
+      };
+      const [done, answer] = await queued(
+        async (tx) => {
+          await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
+          await tx.$executeRaw`SELECT id FROM "RouteRunStop" WHERE id = ${stopId} FOR UPDATE`;
+        },
+        () => s.ctx(first[what]),
+        () => move(s),
+      );
+      expect(done).not.toBeInstanceOf(Error);
       expect(answer).toMatchObject({ response });
-      expect(await book(s)).toEqual({ ...before, status: order ?? before.status });
+      expect(await book(s)).toMatchObject({ customers: [s.rows[0].customerId], status });
       expect(await history(s)).toBe(0);
     },
     60_000,

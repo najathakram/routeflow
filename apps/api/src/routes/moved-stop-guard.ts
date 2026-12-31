@@ -3,26 +3,41 @@ import { UserRole } from "@prisma/client";
 
 /** W-1913 PR-B (S4): what a driver or an admin reads when a stop whose order was moved to another customer is touched. */
 export const STOP_MOVED_MESSAGE =
-  "This order was moved to another customer after it was delivered, so this stop can't be changed.";
+  "An order on this stop was moved to another customer after it was delivered. Move that order back first, then reopen.";
+
+/**
+ * The stop's own moves: the customer it was delivered to (the EARLIEST move's `before`) and the LATEST move. Null when it
+ * never moved, or is back with that customer (Undo): such a stop counts as never moved.
+ */
+async function stopMoves(
+  db: { auditLog: { findFirst(args: unknown): Promise<any> } },
+  stopId: string,
+): Promise<{ customerId: string | null; last: any } | null> {
+  const where = { entityType: "route-stop", entityId: stopId, action: "route-stop.customer-moved" };
+  const select = { createdAt: true, userId: true, meta: true };
+  const last = await db.auditLog.findFirst({ where, orderBy: { createdAt: "desc" }, select });
+  if (!last) return null;
+  const first = await db.auditLog.findFirst({ where, orderBy: { createdAt: "asc" }, select });
+  const customerId: string | null = first?.meta?.before?.customerId ?? null;
+  return customerId && customerId === last.meta?.after?.customerId ? null : { customerId, last };
+}
 
 /**
  * Refuses a stop that carries the `route-stop.customer-moved` audit row (written in the move transaction). Called by
  * the three stop writers (reopenStop, completeStop, completeWithPayment) inside their transaction, after the stop's
  * orders are locked: the move holds the same order locks, so a move and a writer never interleave (L-301, L-406).
  * W-3620: a finished stop that kept its customer while one of its orders was moved has no such row; that order's invoice
- * has its own. Another customer's order alone proves nothing: a re-delivery can ride any stop.
+ * has its own, and a reopen would erase that order's proof too. Another customer's order alone proves nothing: a
+ * re-delivery can ride any stop.
  */
 export async function assertStopNotMoved(
   tx: {
-    auditLog: { findFirst(args: unknown): Promise<unknown> };
+    auditLog: { findFirst(args: unknown): Promise<any> };
     routeRunStop: { findUnique(args: unknown): Promise<any> };
   },
   stopId: string,
 ): Promise<void> {
-  const moved = await tx.auditLog.findFirst({
-    where: { entityType: "route-stop", entityId: stopId, action: "route-stop.customer-moved" },
-    select: { id: true },
-  });
+  const moved = await stopMoves(tx, stopId);
   const stop = await tx.routeRunStop.findUnique({
     where: { id: stopId, status: "COMPLETED", customerId: { not: null } },
     select: {
@@ -68,27 +83,9 @@ export async function readMovedFrom(
 ): Promise<MovedFrom | null> {
   // Office roles only: a driver reads the stop's POD but not who it moved from or why.
   if (!MOVED_FROM_ROLES.includes(role)) return null;
-  // The stop is a delivery record: "from" is the customer it was delivered to (the EARLIEST move's `before`); when,
-  // by whom and why are the LATEST move's. A stop that is back with its original customer reads as never moved.
-  const where = { entityType: "route-stop", entityId: stopId, action: "route-stop.customer-moved" };
-  const row = await db.auditLog.findFirst({
-    where,
-    orderBy: { createdAt: "desc" },
-    select: { createdAt: true, userId: true, meta: true },
-  });
-  if (!row) return null;
-  const first = await db.auditLog.findFirst({
-    where,
-    orderBy: { createdAt: "asc" },
-    select: { meta: true },
-  });
-  type M = {
-    before?: { customerId?: string };
-    after?: { customerId?: string };
-    reason?: string | null;
-  };
-  const customerId = (first?.meta as M | null)?.before?.customerId ?? null;
-  if (customerId && customerId === (row.meta as M | null)?.after?.customerId) return null;
+  const moves = await stopMoves(db, stopId);
+  if (!moves) return null;
+  const { customerId, last: row } = moves;
   const meta = (row.meta ?? {}) as { before?: { customerId?: string }; reason?: string | null };
   const [customer, user] = await Promise.all([
     customerId

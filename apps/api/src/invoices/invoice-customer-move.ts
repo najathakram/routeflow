@@ -722,7 +722,11 @@ async function readOrderFacts(
       ? {
           status: stop.status as string,
           runId: stop.routeRunId as string,
-          orderCount: n(await db.order.count({ where: { routeRunStopId: o.routeRunStopId } })),
+          orderCount: n(
+            await db.order.count({
+              where: { routeRunStopId: o.routeRunStopId, status: { not: "CANCELLED" } },
+            }),
+          ),
         }
       : null,
     otherLiveInvoices: n(
