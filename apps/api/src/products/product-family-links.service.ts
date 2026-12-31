@@ -17,12 +17,14 @@ import type { CatalogTx } from "./product-catalog-sync";
 import { MAX_ROWS, ProductFamiliesService } from "./product-families.service";
 import { lockFamilyRow } from "./family-price";
 import { assertNameFree } from "./product-name-rules";
+import { RENAME_ENTITY } from "./family-rename";
 import {
   assertValidParent,
   isAsLinked,
   LINK_STATE_SELECT,
   linkState,
   writeFamilyAssigned,
+  type HeldState,
   type LinkState,
 } from "./product-parent";
 import { variantNameSave } from "./product-variant-name";
@@ -35,7 +37,7 @@ type Linked = {
   id: string;
   labelIds: string[];
   before: LinkState;
-  after: LinkState;
+  after: HeldState;
   isUndone: boolean;
 };
 
@@ -43,6 +45,7 @@ type Linked = {
  * W-3743: product families in bulk, and the one Undo of a whole press. Every product moves through ProductsService (its
  * bulk loop, and update() for the Undo), each in its own transaction; this service writes only the heading, through its
  * one maker, and one history row a request (entityType ProductLink, entityId = the link id).
+ * A family's rename has the same rows (family-rename.ts), so the same Undo takes it back.
  */
 @Injectable()
 export class ProductFamilyLinksService {
@@ -280,7 +283,7 @@ export class ProductFamilyLinksService {
     const log = this.prisma.forTenant().auditLog;
     const presses = (
       await log.findMany({
-        where: { tenantId, entityType: "ProductLink", entityId: linkId },
+        where: { tenantId, entityType: { in: ["ProductLink", RENAME_ENTITY] }, entityId: linkId },
         select: { meta: true },
       })
     ).map((r) => r.meta as unknown as Press);
@@ -289,18 +292,26 @@ export class ProductFamilyLinksService {
         tenantId,
         entityType: "Product",
         entityId: { in: [...new Set(presses.flatMap((p) => p.productIds))] },
-        action: AUDIT_ACTIONS.PRODUCT_FAMILY_ASSIGNED,
+        action: {
+          in: [AUDIT_ACTIONS.PRODUCT_FAMILY_ASSIGNED, AUDIT_ACTIONS.PRODUCT_FAMILY_RENAMED],
+        },
       },
       orderBy: { createdAt: "asc" },
-      select: { entityId: true, meta: true },
+      select: { entityId: true, action: true, meta: true },
     });
     const linked = new Map<string, Linked>();
-    for (const { entityId, meta } of rows) {
+    for (const { entityId, action, meta } of rows) {
       const id = entityId as string;
       const row = meta as unknown as Linked & { linkId?: string; undoOf?: string };
       const was = linked.get(id);
-      if (row.linkId === linkId) linked.set(id, { ...row, id, isUndone: false });
-      else if (row.undoOf === linkId && was) was.isUndone = true;
+      const isRename = action === AUDIT_ACTIONS.PRODUCT_FAMILY_RENAMED;
+      if (row.linkId === linkId) {
+        if (!isRename && row.after) row.after.names = [row.after.name]; // a rename's own Undo takes back no later rename
+        linked.set(id, { ...row, id, isUndone: false });
+      } else if (row.undoOf === linkId && was) was.isUndone = true;
+      else if (isRename && was?.after.names?.includes(row.before.name)) {
+        was.after.names.push(row.after.name);
+      }
     }
     return { presses, linked: [...linked.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) };
   }

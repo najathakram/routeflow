@@ -49,6 +49,10 @@ const GUARDED: Record<string, { calls: number; why: string }> = {
     calls: 7,
     why: "createFamily (the grid's variants), updateVariants add rows and update (rename) rows; variantNameWrite then gives an added row its complete name and a renamed row its name, flavor and mark (the grid's cell is the flavor); stripParentPrefix only orders the name locks",
   },
+  "products/family-rename.ts": {
+    calls: 5,
+    why: "W-3743: planFamilyRename (the lock pass, and the write pass before and after it reads who has the new names outside the family) asks followFamily, which changes the beginning of a flavor's complete name with its family's; stripParentPrefix only words the name locks",
+  },
   "inventory/inventory.service.ts": {
     calls: 3,
     why: "the stock split's new variant: the collision check and the created row both use the bare label, and variantNameWrite makes the complete name of it",
@@ -213,6 +217,10 @@ const BLOCKS: Record<string, BlockPin> = {
   "src/products/product-family-links.service.ts": {
     blocks: { "joinNew:updateMany+": 1 },
     why: "W-3743 N6, joinNew: new products join a family: name, flavor and mark from variantNameSave, only for rows in no family",
+  },
+  "src/products/family-rename.ts": {
+    blocks: { "renameFlavors:updateMany+": 1 },
+    why: "W-3743: inside the family's own save; each name comes from planFamilyRename, which asks followFamily; flavor and mark stay as they are",
   },
   "src/inventory/inventory.service.ts": {
     blocks: {

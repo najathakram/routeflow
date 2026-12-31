@@ -4,6 +4,7 @@ import { apiClient } from "../api-client";
 import { auditHistoryKey } from "./audit";
 import { useFamilyJoin } from "./family-join";
 import { invalidateProductSet } from "./product-set";
+import { useFamilyRenameNote } from "./family-rename";
 import type { ProductKind, FamilyMovePreviewDto } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 
@@ -148,12 +149,14 @@ export const previewFamilyMove = (
 
 export function useUpdateProduct(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
+  const noteRename = useFamilyRenameNote(() => invalidateProductSet(qc));
   return useMutation({
     meta: { localErrorToast: options?.localErrorToast },
     mutationFn: ({ id, ...data }: { id: string; [k: string]: unknown }) =>
       apiClient.patch(`/products/${id}`, data).then((r) => r.data),
     // Returned, so mutateAsync waits for the refetch (P0 2026-10-14 stale-window MUST). History is never waited for.
-    onSuccess: (_data, { id }) => {
+    onSuccess: (saved, { id }) => {
+      if (saved?.familyRename) noteRename(saved.familyRename);
       void qc.invalidateQueries({ queryKey: auditHistoryKey("Product", id) });
       return invalidateProductSetAndWait(qc);
     },

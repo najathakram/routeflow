@@ -1,6 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import {
   enterFamily,
+  followFamily,
   isPrefixOnly,
   stripParentPrefix,
   variantNameSave,
@@ -13,6 +14,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 /** The rule itself is shared with the web (`packages/pricing/src/product-variant-name.ts`); the api's callers take it from here. */
 export {
   enterFamily,
+  followFamily,
   isPrefixOnly,
   stripParentPrefix,
   variantNameSave,
