@@ -162,6 +162,96 @@ async function takeBack(user: User) {
   await waitFor(() => expect(bar()).toHaveTextContent("Return"));
 }
 
+const notKept = () => mockToast.mock.calls.filter(([t]) => t.title === NOT_KEPT).length;
+const leave = () => {
+  act(() => void window.dispatchEvent(new Event("pagehide")));
+  cleanup();
+};
+const press = async (user: User, name: string | RegExp) =>
+  user.click(await screen.findByRole("button", { name }));
+const restore = async (user: User) => {
+  await press(user, "Restore");
+  await screen.findByText(/Draft restored/);
+};
+const noCustomer = (user: User) => press(user, /remove customer|change customer|clear/i);
+/** Where the return came from. */
+const STAGE = {
+  none: () => ring(),
+  typed: async () => {
+    const user = await ring();
+    await takeBack(user);
+    return user;
+  },
+  // the answer was lost, the page was opened again, and Try again was answered: that sale was voided
+  "put back": async (older: Record<string, string>) => {
+    mockPost.mockRejectedValue(new Error("Network Error"));
+    await issue(await STAGE.typed());
+    await screen.findByTestId("sale-unknown");
+    cleanup();
+    Object.entries(older).forEach(([k, v]) => window.localStorage.setItem(k, v));
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    mockPost.mockRejectedValue(refusal(409, { code: "COUNTER_SALE_VOIDED" }));
+    await press(user, COPY.tryAgain);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Remove return" })).toBeEnabled(),
+    );
+    return user;
+  },
+  "typed again over its draft": async () => {
+    await STAGE.typed();
+    leave();
+    return STAGE.typed();
+  },
+  "typed for another over its draft": async () => {
+    await STAGE.typed();
+    leave();
+    const user = await ring("Acme Two");
+    await takeBack(user);
+    return user;
+  },
+};
+/** What happens to the sale next. */
+const PATH = {
+  change: async (user: User) => {
+    await press(user, "Change");
+    await press(user, /^new invoice/i);
+    await screen.findByDisplayValue("Widget");
+  },
+  "no customer": noCustomer,
+  "same customer again": async (user: User) => {
+    await noCustomer(user);
+    await pick(user, "Acme Co");
+  },
+  "other customer": async (user: User) => {
+    await noCustomer(user);
+    await pick(user, "Acme Two");
+  },
+  reload: async () => {
+    leave();
+    renderWithProviders(<NewInvoicePage />);
+    await restore(userEvent.setup());
+  },
+  restore,
+  "restore same": restore,
+  "restore other": restore,
+  refused: async (user: User) => {
+    mockPost.mockRejectedValue(refusal(400, { message: "No" }));
+    await issue(user);
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Could not create the sale" }),
+      ),
+    );
+  },
+  removed: async (user: User) => {
+    const back = screen.queryByRole("button", { name: "Remove return" });
+    if (back) return user.click(back);
+    await press(user, "Returns");
+    await press(user, "Discard return");
+  },
+};
+
 beforeEach(() => {
   jest.clearAllMocks();
   window.localStorage.clear();
@@ -237,56 +327,44 @@ describe("W-3736: a return typed in New sale", () => {
     expect(body(0)).not.toHaveProperty("inlineReturn");
   });
 
-  it("Change and back: says the return was not kept; without a return it says nothing", async () => {
-    const user = await ring();
-    const thereAndBack = async () => {
-      await user.click(screen.getByRole("button", { name: "Change" }));
-      await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
-      await screen.findByDisplayValue("Widget");
-    };
-    await thereAndBack();
-    expect(mockToast).not.toHaveBeenCalled();
-    await takeBack(user);
-    await thereAndBack();
-    expect(mockToast).toHaveBeenCalledWith({ title: NOT_KEPT, variant: "error" });
-    expect(bar()).toHaveTextContent("Total amount$10.00");
-  });
-
-  it.each([
-    ["with a return typed, even one worth nothing yet", true],
-    ["with the return discarded", false],
-  ])("a reload and Restore %s: says it was not kept = %#", async (_l, kept) => {
-    let user = await ring();
-    await takeBack(user);
-    if (kept) {
-      mockCredit = 0;
-      await user.type(screen.getByLabelText(/^pieces$/i), "0");
-    } else {
-      await user.click(screen.getByRole("button", { name: "Returns" }));
-      await user.click(screen.getByRole("button", { name: "Discard return" }));
+  /** One rule on every path: a return that was there and is gone, without being sent or removed, is said once. */
+  it.each<[keyof typeof STAGE, keyof typeof PATH, number]>([
+    ["none", "change", 0],
+    ["none", "reload", 0],
+    ["typed", "change", 1],
+    ["typed", "no customer", 1],
+    ["typed", "same customer again", 1],
+    ["typed", "other customer", 1],
+    ["typed", "reload", 1],
+    ["typed", "restore same", 0],
+    ["typed", "restore other", 1],
+    ["typed", "refused", 0],
+    ["typed", "removed", 0],
+    ["put back", "change", 1],
+    ["put back", "no customer", 1],
+    ["put back", "same customer again", 1],
+    ["put back", "other customer", 1],
+    ["put back", "reload", 1],
+    ["put back", "restore same", 0],
+    ["put back", "restore other", 1],
+    ["put back", "refused", 0],
+    ["put back", "removed", 0],
+    ["typed again over its draft", "restore", 0],
+    ["typed for another over its draft", "restore", 1],
+  ])("a return %s, then %s: said %d times", async (from, path, said) => {
+    if (path.startsWith("restore ")) {
+      await ring(path === "restore same" ? "Acme Co" : "Acme Two");
+      leave();
     }
-    act(() => void window.dispatchEvent(new Event("pagehide")));
-    cleanup();
-    user = userEvent.setup();
-    renderWithProviders(<NewInvoicePage />);
-    await user.click(await screen.findByRole("button", { name: "Restore" }));
-    await screen.findByText("Draft restored.");
-    expect(!!screen.queryByText(NOT_KEPT)).toBe(kept);
-  });
-
-  it.each([
-    ["another customer's", "Acme Two", true],
-    ["the same customer's", "Acme Co", false],
-  ])("a return typed, then Restore of %s draft: says it was not kept", async (_l, kept, lost) => {
-    await ring(kept);
-    act(() => void window.dispatchEvent(new Event("pagehide")));
-    cleanup();
-    const user = await ring();
-    await takeBack(user);
-    await user.click(screen.getByRole("button", { name: "Restore" }));
-    await screen.findByText("Draft restored.");
-    expect(!!screen.queryByText(NOT_KEPT)).toBe(lost);
-    expect(/Amount due/.test(bar().textContent ?? "")).toBe(!lost);
+    const older = { ...window.localStorage };
+    const user = await STAGE[from](older);
+    mockToast.mockClear();
+    const there = /Amount due/.test(bar().textContent ?? "");
+    expect(there).toBe(from !== "none");
+    await PATH[path](user);
+    expect(notKept()).toBe(said);
+    if (screen.queryByTestId("invoice-action-bar"))
+      expect(/Amount due/.test(bar().textContent ?? "")).toBe(there && !said && path !== "removed");
   });
 
   it.each([

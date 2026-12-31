@@ -1,18 +1,17 @@
 "use client";
 
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { API_ERROR_CODES, type InlineReturnLinesRequest } from "@routeflow/types";
 import type { Customer } from "@/lib/api/customers";
 import { useInvoiceSettings } from "@/lib/api/invoices";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
-import type { InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
 import { useStaffAccess } from "@/lib/staff-access";
 import {
   OrderInlineReturnsSection,
   type OrderInlineReturnsSectionHandle,
 } from "../../../orders/_components/OrderInlineReturnsSection";
-import { RETURN_NOT_KEPT_COPY } from "../InvoiceDraftBanner";
 import { netOfReturn } from "../../../orders/_components/net-of-return";
 import {
   isGuardHandledRefusal,
@@ -20,6 +19,7 @@ import {
 } from "../../../orders/_components/use-order-inline-return-save";
 
 export const DRAFT_WITH_RETURN_COPY = "Save the sale to record the return.";
+const RETURN_NOT_KEPT_COPY = "The return was not kept. Enter it again.";
 
 /** A return already sent with a sale whose answer was lost, put back after a reload (its form fields are gone). */
 interface SentReturn {
@@ -44,37 +44,36 @@ export function useSaleReturn(
   const [quoted, setQuoted] = React.useState(0);
   const [sentReturn, setSentReturn] = React.useState<SentReturn | null>(null);
   const sent = sentReturn?.customerId === customer?.id ? sentReturn : null;
-  const sayNotKept = () => void (ref.current?.getDraft() && onBlocked(RETURN_NOT_KEPT_COPY));
+  const sentRef = React.useRef<HTMLDivElement>(null);
+  /** Read from the page itself: the sale holds a return, typed or put back. */
+  const typed = () => !!(sentRef.current ?? ref.current?.getDraft());
+  React.useEffect(() => onTyped(typed())); // a reload has no "before" but this
   return {
     ref,
+    sentRef,
     customerId,
     sent,
     setSentReturn,
     openCreditMayApply,
     onQuoteTotalChange(total: number) {
       setQuoted(total);
-      onTyped(!!ref.current?.getDraft());
+      onTyped(typed());
     },
-    /** The form is left for the basis chooser: what is typed in the section goes with it. */
-    leaving(go: () => void) {
-      sayNotKept();
-      go();
-    },
-    /** The draft's own return was not kept, or what is typed here goes: the draft is another customer's or no sale. */
-    lostOnRestore(draft: InvoiceDraftSnapshot) {
-      const stays = draft.basis === "newSale" && draft.customer?.id === customer?.id;
-      return draft.returnTyped || (!stays && !!ref.current?.getDraft());
-    },
-    /** The return belongs to the customer it was typed for. */
-    customerChanged() {
-      if (sent) onBlocked(RETURN_NOT_KEPT_COPY);
-      else sayNotKept();
+    /**
+     * The one rule for a return nobody sent or removed: there before `go` (on the page, or in the draft being restored)
+     * and gone after it is said, on every path that swaps the form.
+     */
+    keep(go: () => void, inDraft = false) {
+      const before = inDraft || typed();
+      flushSync(go);
+      if (!before || typed()) return;
       setSentReturn(null);
+      onBlocked(RETURN_NOT_KEPT_COPY);
     },
     credit: sent ? sent.credit : quoted,
     refusalMessage: save.refusalMessage,
     refusalReturn: save.refusalReturn,
-    typed: () => !!(sent ?? ref.current?.getDraft()),
+    typed,
     /** The return to send: `undefined` = none, `null` = blocked (the reason went to `onBlocked`). */
     prepare: () => sent?.lines ?? (customerId ? save.prepare(customerId, "") : undefined),
     saved() {
@@ -95,7 +94,10 @@ type SaleReturn = ReturnType<typeof useSaleReturn>;
 export function SaleReturnSection({ ret }: { ret: SaleReturn }) {
   if (ret.sent)
     return (
-      <div className="space-y-1 rounded-lg border border-surface-border p-3 text-sm text-navy">
+      <div
+        ref={ret.sentRef}
+        className="space-y-1 rounded-lg border border-surface-border p-3 text-sm text-navy"
+      >
         <p>{`This sale includes a return worth ${fmt(ret.credit)}.`}</p>
         {ret.refusalMessage && <p className="text-danger">{ret.refusalMessage}</p>}
         <button

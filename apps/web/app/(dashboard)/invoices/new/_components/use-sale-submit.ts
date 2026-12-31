@@ -103,7 +103,7 @@ interface SaleSubmitDeps {
   deliveredOn: string;
   setErrors: (errors: Record<string, string>) => void;
   setSaleUnknown: (unknown: UnknownSale | null) => void;
-  /** W-3736: the kept draft says that a return was typed. */
+  /** W-3736: the kept draft says that the sale held a return. */
   setReturnTyped: (typed: boolean) => void;
   /** Where this person's unknown sale is kept, the form as it stands, and the way to fill it again. */
   heldKey: string | null;

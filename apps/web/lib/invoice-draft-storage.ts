@@ -119,7 +119,7 @@ export interface InvoiceDraftSnapshot {
   depositPercent: number | null;
   depositDueDate: string;
   adjustment: number;
-  /** W-3736: goods taken back were typed too. They are not kept: a restore says so. */
+  /** W-3736: the sale held a return too. Its lines are not kept: a restore says so. */
   returnTyped?: boolean;
   lines: InvoiceDraftLine[];
   /** W-2762: the create's Idempotency-Key, so a reload + Restore resends it. */

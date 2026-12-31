@@ -15,7 +15,6 @@ export const DRAFT_KIND_LABEL = {
   standalone: "Fee or correction",
 } as const;
 export const DRAFT_CANCELLED_COPY = "The form changed, so the restore was cancelled.";
-export const RETURN_NOT_KEPT_COPY = "The return was not kept. Enter it again.";
 export const DRAFT_RESTORED_COPY = "Draft restored.";
 export const DRAFT_BANNER_WARNING = "Starting a new invoice discards the saved draft.";
 
@@ -25,7 +24,6 @@ export function draftNoticeCopy(
   pricesUpdated = 0,
   unitsDropped = 0,
   pricesUnchecked = 0,
-  returnTyped = false,
 ): string | null {
   const parts: string[] = [];
   if (droppedLines === 1) parts.push("1 item is no longer in your catalog and was left out.");
@@ -42,7 +40,6 @@ export function draftNoticeCopy(
   else if (pricesUpdated > 1) parts.push(`${pricesUpdated} prices updated.`);
   if (pricesUnchecked === 1) parts.push("1 price could not be checked.");
   else if (pricesUnchecked > 1) parts.push(`${pricesUnchecked} prices could not be checked.`);
-  if (returnTyped) parts.push(RETURN_NOT_KEPT_COPY);
   return parts.length ? parts.join(" ") : null;
 }
 

@@ -787,8 +787,8 @@ export default function NewInvoicePage() {
         return;
       }
       setDraftNotice(null);
-      fillForm(r.snapshot);
       seenProducts.current = r.products;
+      saleReturn.keep(() => fillForm(r.snapshot), r.snapshot.returnTyped);
       setDraftNotice(
         draftNoticeCopy(
           r.droppedLines,
@@ -796,7 +796,6 @@ export default function NewInvoicePage() {
           r.pricesUpdated,
           r.unitsDropped,
           r.pricesUnchecked,
-          saleReturn.lostOnRestore(r.snapshot),
         ),
       );
       setDraftRestored(true);
@@ -974,8 +973,7 @@ export default function NewInvoicePage() {
   });
 
   function pickCustomer(c: Customer | null) {
-    if (c?.id !== customer?.id) saleReturn.customerChanged();
-    setCustomer(c);
+    saleReturn.keep(() => setCustomer(c));
     if (c && items[0]) focusRowInputNextFrame(rowRefs, items[0].key);
     else if (!c) focusSkipTargetNextFrame(); // Remove customer: focus the search
   }
@@ -1727,7 +1725,7 @@ export default function NewInvoicePage() {
         {sellAgain}
         {!limited && (
           <ChangeBasisButton
-            onClick={() => saleReturn.leaving(() => setBasis(null))}
+            onClick={() => saleReturn.keep(() => setBasis(null))}
             startsOnSale={saleStart && isSale}
             invoiceFirst={invoiceFirst}
           />
