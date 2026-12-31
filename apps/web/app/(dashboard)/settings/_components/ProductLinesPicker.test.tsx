@@ -1157,12 +1157,15 @@ describe("ProductLinesPicker makes families (W-3743)", () => {
   });
 
   it("a family the server refuses is listed, and the next ones are made", async () => {
-    mockPost.mockRejectedValueOnce(answer(400));
+    mockPost.mockRejectedValueOnce(answer(409, { code: "NAME_TAKEN" }));
     await find();
+    expect(await screen.findAllByRole("button", { name: "Make families" })).toHaveLength(2);
     await tickAll();
     await press("Make 2 families");
     expect(await screen.findByText("1 family is ready.")).toBeVisible();
-    expect(screen.getByRole("listitem")).toHaveTextContent(new RegExp(`^${KIT}: `));
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      `${KIT}: There is already a product called "${KIT}". Give the family another name.`,
+    );
     expect(box(`${KIT} 3 products`)).toBeChecked();
   });
 
@@ -1372,9 +1375,11 @@ describe("ProductLinesPicker makes families (W-3743)", () => {
     const { unmount } = await find();
     await tickAll();
     await press("Make 2 families");
-    expect(await screen.findAllByRole("button", { name: "0 of 2 families" })).toHaveLength(2);
+    expect(await screen.findAllByRole("button", { name: "Making families: 0 of 2" })).toHaveLength(
+      2,
+    );
     expect(screen.getByRole("status")).toHaveTextContent(/^Keep this page open/);
-    await press("0 of 2 families");
+    await press("Making families: 0 of 2");
     unmount();
     await act(async () => go());
     expect(sent()).toHaveLength(1);

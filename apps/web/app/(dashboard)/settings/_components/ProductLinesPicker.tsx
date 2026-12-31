@@ -37,7 +37,7 @@ const reasonOf = ({ why, odd }: ProductLineDoubt, families: boolean): string =>
   (why !== "turn"
     ? ""
     : families
-      ? ". Tick the line to change its name"
+      ? ". Tick it to change its name"
       : ". You can rename a line after you add it");
 
 /** What a line holds, always in view: an unknown word may be a size, and only the reader can tell (W-2719). */
@@ -153,7 +153,7 @@ export function ProductLinesPicker({
 
   const say = (what: string, of: string[]) => (of.length ? `${what}: ${of.join("; ")}.` : "");
   const notice = chosen.length
-    ? say(`These lines have the same name and become one ${families ? "family" : "total"}`, joined)
+    ? say(`These ${what} have the same name and become one${families ? "" : " total"}`, joined)
     : `${say("Already saved in another line, so they stay there", stayed)} ${say("Already saved before you pressed Add, so Undo leaves them", old)}`.trim();
 
   const change = (names: InvoiceSettingsUpdate, row = -1, done?: Done, undo?: Undo) => {
@@ -206,12 +206,13 @@ export function ProductLinesPicker({
   const keysOf = (of: typeof lines) => new Set(of.map((l) => lineNameKey(l.final))).size;
   const made = keysOf(chosen.filter((l) => !l.known));
   const grown = keysOf(chosen.filter((l) => l.known));
-  const makeLabel = [
-    (made || !grown) && `Make ${familyCount(made)}`,
-    grown && (made ? `add to ${grown}` : `Add to ${familyCount(grown)}`),
-  ]
-    .filter(Boolean)
-    .join(" and ");
+  const makeLabel =
+    [
+      made && `Make ${familyCount(made)}`,
+      grown && (made ? `add to ${grown}` : `Add to ${familyCount(grown)}`),
+    ]
+      .filter(Boolean)
+      .join(" and ") || "Make families";
 
   const offer = (line: (typeof lines)[number]) => {
     const { id, name, known, twin, products: inLine, take, why, on } = line;

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { flavorInName } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "@routeflow/types";
 import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
@@ -108,7 +109,7 @@ export function useFamilyLinks(isOn: boolean) {
     setOutcome(undefined);
     for (const [i, order] of orders.entries()) {
       if (!isHere.current) break;
-      setRunning({ what: "make", text: `${i} of ${familyCount(orders.length)}` });
+      setRunning({ what: "make", text: `Making families: ${i} of ${orders.length}` });
       const nameOf = new Map(order.products.map((p) => [p.id, p.name]));
       let familyId = order.familyId;
       try {
@@ -139,7 +140,11 @@ export function useFamilyLinks(isOn: boolean) {
           fail(err, "Couldn't make every family", "Press the button again for the rest.");
           break;
         }
-        const reason = groupAssignErrorCopy(err, order.products) ?? genericToastCopy(err);
+        const { code } = (err as { response: { data?: { code?: string } } }).response.data ?? {};
+        const reason =
+          code === API_ERROR_CODES.NAME_TAKEN
+            ? `There is already a product called "${order.name}". Give the family another name.`
+            : (groupAssignErrorCopy(err, order.products) ?? genericToastCopy(err));
         left.push({ name: order.name, reason });
       }
     }

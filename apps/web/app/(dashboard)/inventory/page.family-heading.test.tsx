@@ -15,6 +15,10 @@ jest.mock("@/lib/hooks/useUrlFilters", () => ({
 jest.mock("@/lib/hooks/useUrlSearch", () => ({
   useUrlSearch: () => ["", jest.fn(), ""],
 }));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
 jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
 
 const row = (id: string, name: string, kind: string) => ({
