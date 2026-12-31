@@ -13,6 +13,7 @@ import {
   useToast,
 } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
+import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
 import {
   costHidden,
@@ -212,6 +213,8 @@ export function PurchaseOrdersTab({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-base font-semibold text-navy">All purchase orders</h3>
         <div className="flex flex-wrap items-center gap-2">
+          {/* No figure sent, no eye that does nothing */}
+          {orders.some((po) => !costHidden(po)) && <CostEye />}
           {headerExtra}
           <Button
             size="sm"
@@ -371,7 +374,11 @@ export function PurchaseOrdersTab({
                     <td className="px-4 py-3">{poStatusBadge(po.status)}</td>
                     <td className="px-4 py-3 text-navy/70">{po.items?.length ?? 0}</td>
                     <td className="px-4 py-3 font-medium text-navy">
-                      {costHidden(po) ? <HiddenCost /> : formatMoney(poDisplayTotal(po))}
+                      {costHidden(po) ? (
+                        <HiddenCost />
+                      ) : (
+                        <Cost>{formatMoney(poDisplayTotal(po))}</Cost>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-navy/70">
                       {po.expectedDate ? fmtCalendarDate(po.expectedDate) : "—"}

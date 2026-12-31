@@ -6,6 +6,7 @@ import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useAddPoCharge, useVoidPoCharge } from "@/lib/api/inventory";
 import { formatMoney } from "@/lib/format";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MoneyInput } from "@/components/MoneyInput";
 import { newKey } from "./receive-logic";
@@ -36,6 +37,7 @@ export function ExpectedCharges({
   // The PO read also carries bill-backed (ACTUAL) charges; this list is the expected ones only.
   const charges = allCharges.filter((c) => c.kind === "ESTIMATE");
   const { toast } = useToast();
+  const { shown: costShown } = useCostDisplay();
   const add = useAddPoCharge();
   const voidCharge = useVoidPoCharge();
   const [open, setOpen] = React.useState(false);
@@ -126,7 +128,9 @@ export function ExpectedCharges({
               <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium">
                 Expected
               </span>
-              <span className="font-medium">{formatMoney(c.amount)}</span>
+              <span className="font-medium">
+                <Cost>{formatMoney(c.amount)}</Cost>
+              </span>
               {canVoid && !locked && (
                 <Button
                   type="button"
@@ -146,7 +150,7 @@ export function ExpectedCharges({
       )}
       {charges.length > 0 && (
         <p data-testid="expected-total" className="text-right text-xs font-medium text-navy">
-          Expected total {formatMoney(total)}
+          Expected total <Cost>{formatMoney(total)}</Cost>
         </p>
       )}
       {!locked && !open && (
@@ -203,11 +207,13 @@ export function ExpectedCharges({
         open={voiding !== null}
         variant="danger"
         title="Void this cost?"
-        description={`${voiding?.label || "This extra cost"} (${formatMoney(voiding?.amount ?? 0)}) will no longer count toward the expected total.`}
+        description={`${voiding?.label || "This extra cost"}${costShown ? ` (${formatMoney(voiding?.amount ?? 0)})` : ""} will no longer count toward the expected total.`}
         confirmLabel="Void cost"
         onClose={() => setVoiding(null)}
         onConfirm={() => void confirmVoid()}
-      />
+      >
+        <CostEye />
+      </ConfirmDialog>
     </section>
   );
 }
