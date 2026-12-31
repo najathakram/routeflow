@@ -424,7 +424,7 @@ describe("statementLedger (T8, R4): a restated opening, so every period foots by
       charges: 200,
       payments: 150,
       credits: 25,
-      adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 0 },
+      adjustments: { returnedPayments: 0, writtenOff: 0, writeOffsTakenBack: 0, overpaid: 0 },
       closing: 325,
       lines: [
         {
@@ -588,11 +588,11 @@ describe("statementLedger (T8, R4): a restated opening, so every period foots by
     expect(caught).toMatchObject({ reason: "negative_opening", computed: -12.5 });
   });
 
-  it("named adjustments: a returned payment and an overpayment add, a write-off subtracts; sums run in cents", () => {
+  it("named adjustments: a returned payment, a write-off taken back and an overpayment add, a write-off subtracts; sums run in cents", () => {
     const d = "2026-03-02";
     const l = statementLedger({
       ...period,
-      closing: 0.3,
+      closing: 80.3,
       events: [
         { kind: "invoice", amount: 0.1, day: "2026-02-01" },
         { kind: "invoice", amount: 0.2, day: d },
@@ -603,15 +603,21 @@ describe("statementLedger (T8, R4): a restated opening, so every period foots by
         { kind: "returned_payment", amount: 70, day: d },
         { kind: "invoice", amount: 80, day: d },
         { kind: "written_off", amount: 80, day: d },
+        { kind: "write_off_taken_back", amount: 80, day: d },
       ],
     });
     expect(l.opening).toBe(0.1);
     expect(l.charges).toBe(110.2);
     expect(l.payments).toBe(115);
-    expect(l.adjustments).toEqual({ returnedPayments: 70, writtenOff: 80, overpaid: 15 });
+    expect(l.adjustments).toEqual({
+      returnedPayments: 70,
+      writtenOff: 80,
+      writeOffsTakenBack: 80,
+      overpaid: 15,
+    });
     // one day: the charges (invoice, overpaid, returned payment) print first, then the credits (R-613)
     expect(l.lines.map((x) => x.balance)).toEqual([
-      0.3, 30.3, 45.3, 115.3, 195.3, 150.3, 80.3, 0.3,
+      0.3, 30.3, 45.3, 115.3, 195.3, 275.3, 230.3, 160.3, 80.3,
     ]);
   });
 

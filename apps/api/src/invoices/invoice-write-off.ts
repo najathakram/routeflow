@@ -2,10 +2,13 @@ import { BadRequestException, ConflictException, NotFoundException } from "@nest
 import { InvoiceStatus } from "@prisma/client";
 import { badDebtPreTax, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { WriteOffDto } from "./dto/create-invoice.dto";
 import { confirmedBalance } from "./invoice-balance-classify";
-import { auditInvoiceWrittenOff } from "./invoice-audit";
+import { auditInvoiceWriteOff } from "./invoice-audit";
 import { lockInvoiceRow, writeOffRefusal } from "./invoice-send-guard";
+import { statusFromPayments } from "./invoice-status";
+import { sumConfirmed } from "./payment-predicates";
 
 /** The collaborators the write-off needs, bound by the caller (InvoicesService passes its own). */
 export interface WriteOffDeps {
@@ -31,6 +34,19 @@ function refuseStatus(status: InvoiceStatus): void {
   if (refused) throw new BadRequestException(refused);
 }
 
+function requiredReason(dto: WriteOffDto): string {
+  const reason = dto.reason?.trim() ?? "";
+  if (reason.length === 0) throw new BadRequestException("A reason is required");
+  return reason;
+}
+
+/** What a write-off and its take-back answer with. */
+const ANSWER = {
+  customer: { select: { id: true, businessName: true } },
+  items: true,
+  payments: { orderBy: { createdAt: "desc" } },
+} as const;
+
 /**
  * The write-off inside the caller's transaction. #2472 (3): (Order →) Invoice locked FIRST and re-checked there — a
  * void since the caller's pre-read wins. SA-1050 PR-1: the actor is threaded in, and the write-off is the first WRITER
@@ -49,8 +65,7 @@ export async function writeOffInTx(
   dto: WriteOffDto,
   actorId: string | null,
 ) {
-  const reason = dto.reason?.trim() ?? "";
-  if (reason.length === 0) throw new BadRequestException("A reason is required");
+  const reason = requiredReason(dto);
   const locked = await lockInvoiceRow(tx, id, orderId);
   if (!locked) throw new NotFoundException("Invoice not found");
   refuseStatus(locked.status);
@@ -69,11 +84,7 @@ export async function writeOffInTx(
       writtenOffAt: at,
       writtenOffById: actorId,
     },
-    include: {
-      customer: { select: { id: true, businessName: true } },
-      items: true,
-      payments: { orderBy: { createdAt: "desc" } },
-    },
+    include: ANSWER,
   });
   const preTax = badDebtPreTax(due, locked.total, locked.taxAmount);
   await appendWriteOffEvent(
@@ -82,10 +93,10 @@ export async function writeOffInTx(
     { id, tenantId: locked.tenantId },
     { kind: "WRITE_OFF", amount: due, preTax, at, byId: actorId, reason },
   );
-  await auditInvoiceWrittenOff(tx, {
+  await auditInvoiceWriteOff(tx, {
     invoiceId: id,
     tenantId: locked.tenantId,
-    fromStatus: locked.status,
+    openStatus: locked.status,
     actor: actorId,
     amount: due,
     preTax,
@@ -105,6 +116,82 @@ export async function writeOffInvoice(
   refuseStatus(inv.status);
   return deps.prisma.tenantTransaction((tx) =>
     writeOffInTx(deps, tx, inv.id, inv.orderId, dto, actorId),
+  );
+}
+
+/**
+ * W-3625 (SA-1050 rule 6): takes a write-off back, inside the caller's transaction. The REINSTATE is dated now, so a
+ * closed month's expense stays; the status then follows the money, so a late payment is recorded as on any open invoice.
+ * An invoice that is not written off (a second press) comes back as it is, with nothing written. A write-off that never
+ * owed anything has no event to take back (`ensureWriteOffEvent` writes none).
+ */
+export async function reinstateInTx(
+  deps: WriteOffDeps,
+  tx: any,
+  id: string,
+  orderId: string | null,
+  dto: WriteOffDto,
+  actorId: string | null,
+  timeZone: string | null,
+) {
+  const reason = requiredReason(dto);
+  const locked = await lockInvoiceRow(tx, id, orderId);
+  if (!locked) throw new NotFoundException("Invoice not found");
+  if (locked.status !== InvoiceStatus.WRITTEN_OFF)
+    return tx.invoice.findUnique({ where: { id }, include: ANSWER });
+  await ensureWriteOffEvent(deps, tx, id);
+  const open = await openSums(tx, id);
+  if (open.amount > 0)
+    await appendWriteOffEvent(
+      deps,
+      tx,
+      { id, tenantId: locked.tenantId },
+      { kind: "REINSTATE", at: new Date(), byId: actorId, reason },
+    );
+  // SENT stands in for the current status: `statusFromPayments` hands WRITTEN_OFF straight back
+  const status = statusFromPayments(
+    sumConfirmed(locked.payments),
+    Number(locked.total),
+    locked.dueDate,
+    InvoiceStatus.SENT,
+    timeZone,
+    "NOT_PAID",
+  );
+  const reopened = await tx.invoice.update({
+    where: { id },
+    data: {
+      status,
+      writeOffReason: null,
+      writtenOffAt: null,
+      writtenOffById: null,
+      ...(status === InvoiceStatus.PAID ? {} : { paidAt: null }),
+    },
+    include: ANSWER,
+  });
+  await auditInvoiceWriteOff(tx, {
+    invoiceId: id,
+    tenantId: locked.tenantId,
+    openStatus: status,
+    takenBack: true,
+    actor: actorId,
+    amount: open.amount,
+    preTax: open.preTax,
+    reason,
+  });
+  await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);
+  return reopened;
+}
+
+/** The whole take-back. `inv` is the caller's unlocked read; the status is judged under the lock only. */
+export async function reinstateInvoice(
+  deps: WriteOffDeps & { prisma: Parameters<typeof tenantTimeZone>[0] },
+  inv: { id: string; orderId: string | null },
+  dto: WriteOffDto,
+  actorId: string | null,
+) {
+  const zone = await tenantTimeZone(deps.prisma);
+  return deps.prisma.tenantTransaction((tx) =>
+    reinstateInTx(deps, tx, inv.id, inv.orderId, dto, actorId, zone),
   );
 }
 
@@ -235,13 +322,25 @@ export async function appendWriteOffEvent(
   return event;
 }
 
+/**
+ * W-3625: was this invoice's write-off taken back? A file that still says "Written off" then leaves the invoice alone:
+ * staff opened it again on purpose. Call under the invoice lock.
+ */
+export async function writeOffTakenBack(tx: any, invoiceId: string): Promise<boolean> {
+  return !!(await tx.invoiceWriteOffEvent.findFirst({
+    where: { invoiceId, kind: "REINSTATE" },
+    select: { id: true },
+  }));
+}
+
 /** Why `ensureWriteOffEvent` wrote nothing (it is idempotent and never guesses). */
 export type EnsureWriteOffResult =
   | { written: true; eventId: string }
   | { written: false; skipped: "NOT_WRITTEN_OFF" | "HAS_EVENT" | "NOTHING_DUE" };
 
 /**
- * SA-1050 rule 3: for a WRITTEN_OFF invoice with NO event, write the WRITE_OFF from today's live figure:
+ * SA-1050 rule 3: for a WRITTEN_OFF invoice whose events do not add up to more than zero (none, or all taken back,
+ * W-3625), write the WRITE_OFF from today's live figure:
  * `confirmedBalance` and its `badDebtPreTax`, `at = writtenOffAt` (possibly null: an undated legacy or imported
  * write-off sits in no window, exactly like today), a null `byId`, and `reason = writeOffReason ?? "Imported as written
  * off"`. Callers: the importer after it creates (or flips) a WRITTEN_OFF invoice, PR-2's reinstate, and the backfill
@@ -259,11 +358,7 @@ export async function ensureWriteOffEvent(
   const inv = await lockInvoiceRow(tx, invoiceId, peek.orderId);
   if (!inv || inv.status !== InvoiceStatus.WRITTEN_OFF)
     return { written: false, skipped: "NOT_WRITTEN_OFF" };
-  const existing = await tx.invoiceWriteOffEvent.findFirst({
-    where: { invoiceId },
-    select: { id: true },
-  });
-  if (existing) return { written: false, skipped: "HAS_EVENT" };
+  if ((await openSums(tx, invoiceId)).amount > 0) return { written: false, skipped: "HAS_EVENT" };
   const amount = confirmedBalance(inv.total, inv.payments);
   if (amount <= 0) return { written: false, skipped: "NOTHING_DUE" };
   const event = await appendWriteOffEvent(
