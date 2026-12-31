@@ -186,7 +186,7 @@ export function useLineScans<Row extends Line>(
     if (doubt && zeros && key) say();
     const all = doubt && !zeros && resolveBillScan(whole, scans);
     const had = line.more;
-    let note: Row | undefined; // what the line was, to say once the scan has counted
+    let note: (() => Row) | undefined; // what the line was, asked once the scan has counted
     const first = resolveBillScan(codes[0], scans).then(async (own) => {
       const found = all && (await all);
       if (!found || (!found.product && (own.product || !goes))) return own;
@@ -196,7 +196,7 @@ export function useLineScans<Row extends Line>(
       const now = go && line.by === by && newest.current.find((r) => r[LINE] === line);
       const same = now && Object.entries(now).every(([k, v]) => v === plus(back)[k as keyof Row]);
       if (same) put({ ...plus(other!), [LINE]: line }); // nobody has changed the line since
-      note = same ? back : plus(other!);
+      note = () => (same ? back : plus(other!));
       return go ? found : own;
     });
     for (const [i, code] of codes.entries()) {
@@ -205,7 +205,7 @@ export function useLineScans<Row extends Line>(
       const found = (product: ProductOption) => count(product, line, scan);
       void scans
         .place(code, i ? resolveBillScan(code, scans) : first, found, undefined, action)
-        .then(() => (line.waits?.delete(scan), !i && note && say(note))); // answered, found or not
+        .then(() => (line.waits?.delete(scan), !i && note && say(note()))); // answered, found or not
     }
     return true;
   }

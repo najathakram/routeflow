@@ -1093,6 +1093,28 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(said()).toEqual([]);
     });
 
+    // R-5630: the notice counts this scan too, else 5 and 5 look like no change.
+    it.each([
+      ["5", "6"],
+      ["3", "4"],
+    ])(
+      "Qty %s, its own code cut after a 4, a cost typed meanwhile: it was %s",
+      async (start, was) => {
+        await page.open();
+        const { qty, cost } = boxes(0);
+        set(qty, start);
+        await cutScan(qty, ["", "4", 150, "006381333900", 2], 0);
+        await wait(700);
+        await typeOver(cost, "8");
+        await wait(400);
+        await reply();
+        await reply();
+        expect(shown()).toEqual(["Acme Cola | 5 |  | 8"]);
+        expect(said()).toEqual(["Check line 1: 4006381333900 may be one code."]);
+        screen.getByText(`Qty is 5, it was ${was}.`);
+      },
+    );
+
     it("its own code cut after a 4 twice, both lookups out: both count, no digit stays", async () => {
       await page.open();
       const { qty } = boxes(0);
