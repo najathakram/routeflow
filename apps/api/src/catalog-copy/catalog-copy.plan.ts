@@ -33,6 +33,8 @@ export interface TargetProduct {
   unitSku: string | null;
   barcode: string | null;
   parentProductId: string | null;
+  /** W-3743: a flavor that joined its family by itself: `create` still refuses its name. */
+  isSelfJoined?: boolean;
 }
 
 export interface TargetCatalog {
@@ -117,7 +119,7 @@ function targetIndex(t: TargetCatalog) {
       barcodeBlockers.add(p.barcode);
       unitSkuBlockers.add(p.barcode);
     }
-    if (p.parentProductId === null) rootNames.add(p.name);
+    if (p.parentProductId === null || p.isSelfJoined) rootNames.add(p.name);
   }
   const levels = new Set(t.levelBarcodes.map((l) => `${l.code}|${l.level}`));
   return { skuHolders, barcodeBlockers, unitSkuBlockers, rootNames, levels };

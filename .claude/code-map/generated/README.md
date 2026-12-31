@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4657 files in 140 modules.
+4661 files in 140 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -31,7 +31,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 48 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 75 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 241 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 243 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
@@ -141,8 +141,8 @@
 - mobile `apps/mobile/lib/web-shell/`: 5 files, [lib-web-shell](mobile/lib-web-shell.md)
 - packages `packages/config/`: 3 files, [config](packages/config.md)
 - packages `packages/eslint-config/`: 3 files, [eslint-config](packages/eslint-config.md)
-- packages `packages/pricing/`: 113 files, [pricing](packages/pricing.md)
+- packages `packages/pricing/`: 114 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 168 files, [types](packages/types.md)
+- packages `packages/types/`: 169 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)
