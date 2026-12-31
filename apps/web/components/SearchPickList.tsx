@@ -49,9 +49,6 @@ export function SearchPickList<T extends { id: string }>({
     idPrefix: React.useId(),
   });
   const leave = useDismissOnLeave(setOpen);
-  React.useEffect(() => {
-    document.getElementById(nav.optionId(nav.highlight))?.scrollIntoView?.({ block: "nearest" });
-  }, [nav.highlight]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div ref={anchorRef} className="relative">
