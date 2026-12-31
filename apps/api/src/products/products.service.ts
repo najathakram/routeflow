@@ -70,6 +70,7 @@ import { buildProductListWhere, needsLowStockIds } from "./product-list-where";
 import { lowStockProductIds } from "./low-stock-ids";
 import type {
   FamilyMovePreviewDto as FamilyMovePreviewResponse,
+  FamilyRenameDto,
   ProductIdsForFilterResponse,
 } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
@@ -143,6 +144,7 @@ import {
 import { boundedTenantTx, stockTxBounded } from "../common/stock-tx";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { lockAndAssertRecipeGuards } from "./recipe-update-guard";
+import { lockFlavorNames, renameFlavors, wholeNamed } from "./family-rename";
 import {
   applyFamilyPriceBeforeUpdate,
   familyPricesForNewVariant,
@@ -1279,12 +1281,12 @@ export class ProductsService {
       const nameMoves = moves || shownName !== judged(stored, existing.parent?.name);
       return { names, shownName, nameMoves, keptShortName };
     }
+    if (planned) {
+      return { names: planned, shownName: planned.name, nameMoves: true, keptShortName: false };
+    }
     if (!existing.parentProductId) {
       const shownName = sent.name ?? existing.name;
       return { shownName, nameMoves: shownName !== existing.name, keptShortName: false };
-    }
-    if (planned) {
-      return { names: planned, shownName: planned.name, nameMoves: true, keptShortName: false };
     }
     // Unlinked. The page sends the stored name or the flavor back with the unlink: that is no rename.
     const variantName = sent.variantName === undefined ? stored.variantName : sent.variantName;
@@ -1381,6 +1383,8 @@ export class ProductsService {
       sentNames,
       options.names,
     );
+    // W-3743: a renamed family takes its flavors' names along; an Undo puts back each name by itself.
+    const flavors = nameMoves && !options.link?.back ? wholeNamed(existing.variants) : [];
     if (names) {
       if (names.name !== existing.name) dto.name = names.name;
       else delete dto.name; // a name another save wrote meanwhile stays
@@ -1643,6 +1647,8 @@ export class ProductsService {
       throw new Error("ProductsService.update changed standardCost without options.costVia");
     }
     let countPrices: (() => void) | undefined;
+    let familyRename: FamilyRenameDto | undefined;
+    const txOptions = flavors.length > 0 ? { timeout: 60_000 } : undefined; // each flavor is a write of its own
     const txDone = this.prisma.tenantTransaction(async (tx: any) => {
       // units_v1: a pack edit (unit word, size or regulated section) must not invalidate the levels on
       // this product. FIRST in the tx, before any other lock: the tenant units lock (a rename holds it
@@ -1826,6 +1832,8 @@ export class ProductsService {
           reactivating,
         });
       }
+      const renaming = { tenantId, familyId: id, from: existing.name, to: shownName };
+      if (flavors.length > 0) await lockFlavorNames(tx, renaming, flavors);
       if (effectiveBarcode) {
         await assertBarcodeAvailable(tx, { tenantId, productId: id, code: effectiveBarcode });
       }
@@ -1856,7 +1864,7 @@ export class ProductsService {
       }
       // Promoting a variant to standalone (parentProductId: null) must not leave a VARIANT with no parent.
       if (dto.parentProductId === null && existing.kind === "VARIANT") data.kind = "STANDARD";
-      if (options.link?.back) data.kind = options.link.back.before.kind;
+      if (reparenting && options.link?.back) data.kind = options.link.back.before.kind;
       // SA-1082 A-1: the family's values before this write, under its lock: what a named variant is re-checked against.
       const familyBefore =
         moveVariantIds.length > 0 ? await loadLockedFamilyLadder(tx, tenantId, id) : null;
@@ -1920,8 +1928,10 @@ export class ProductsService {
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
       // replaces is read under the lock.
       const costWrite = data.standardCost !== undefined;
-      // W-2963: a price write reads the prices it replaces under the same lock.
-      if (costWrite || hasPriceColumns(data)) await lockProductRow(tx, tenantId, id);
+      // W-2963: a price write reads the prices it replaces under the same lock; so do a family's rename and an Undo (W-3743).
+      if (costWrite || hasPriceColumns(data) || flavors.length > 0 || options.link?.back) {
+        await lockProductRow(tx, tenantId, id);
+      }
       // W-2207: a cost typed per a unit is read at the pack this save leaves, under the row lock (so a pack
       // change in the same save counts), or at `expectedFactor`, the pieces the person saw, when it is sent.
       // Only a cost this request typed is read per unit: a pack introduction can fill data.standardCost itself, and a
@@ -2067,6 +2077,15 @@ export class ProductsService {
                 }),
         });
       }
+      if (before && flavors.length > 0) {
+        familyRename = await renameFlavors(tx, {
+          ...renaming,
+          from: before.name,
+          userId: options.actorId ?? null,
+          family: { before: linkState(before), after: linkState(row) },
+        });
+        propagatedRows += familyRename.changed;
+      }
       // Only a price write compares: an unlocked `before` must not give a rename a price line.
       const priceChanges: PriceChange[] =
         before && hasPriceColumns(data) ? [{ productId: id, before, after: row }] : [];
@@ -2096,7 +2115,7 @@ export class ProductsService {
         ),
       });
       return row;
-    });
+    }, txOptions);
     // H2: a reparent's deadlock / write conflict (40P01, 40001, P2034 in any shape: the shared L-221 predicate) is the
     // retryable coded 409, never a raw 500. Nothing was saved (the transaction rolled back). A label-lock conflict has
     // already surfaced as LabelLockTimeoutError (an HttpException, so not matched here); what reaches this branch lost a
@@ -2116,7 +2135,7 @@ export class ProductsService {
     if (!options?.suppressEmit && wroteRow) this.emitProductChanged(id, "updated");
     // The one-tx door deactivated blocking products too: buyer/driver caches must not keep them visible (SA-603j LOW, N4).
     if (doorDeactivated.length > 0 || cascaded.length > 0) this.emitProductChanged(null, "bulk");
-    // The family edit moved its children's prices: ONE coalesced event, after the commit (L-237).
+    // The family edit moved its children's prices or names: ONE coalesced event, after the commit (L-237).
     if (propagatedRows > 0) this.emitProductChanged(null, "bulk");
     // A reparent reports the labels it kept (names; [] = nothing was lost); any other write returns the row as before.
     return {
@@ -2124,6 +2143,7 @@ export class ProductsService {
       ...(keptLabels ? { keptLabels } : {}),
       ...(keptShortName ? { keptShortName } : {}),
       ...(movedVariants == null ? {} : { movedVariants }),
+      ...(familyRename ? { familyRename } : {}),
     };
   }
 
