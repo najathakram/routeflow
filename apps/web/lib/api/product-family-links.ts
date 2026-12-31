@@ -10,6 +10,7 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { groupAssignErrorCopy } from "@/lib/group-assign-error-copy";
 import { newClientId } from "@/lib/new-client-id";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { post, undoFamilyPress } from "./family-rename";
 import { chunkIds, invalidateProductSet, type BulkAssignParentResult } from "./products";
 
 /** One ticked line: a family to make (or, with `familyId`, to add to) and the products that join it. */
@@ -46,22 +47,6 @@ const isRefusal = (err: unknown): boolean =>
   [400, 404, 409, 422].includes(
     (err as { response?: { status?: number } } | null)?.response?.status ?? 0,
   );
-
-/** Set to 0 by the spec. */
-export const rateLimit = { waitMs: 10_000 };
-/** 90 small families in a minute can meet the server's rate limit, which writes nothing: wait and send it again. */
-async function post<T>(url: string, body: unknown): Promise<T> {
-  for (let left = 7; ; left--) {
-    try {
-      // the same request again
-      return (await apiClient.post<T>(url, body)).data;
-    } catch (err) {
-      const status = (err as { response?: { status?: number } } | null)?.response?.status;
-      if (status !== 429 || !left) throw err;
-      await new Promise((go) => setTimeout(go, rateLimit.waitMs));
-    }
-  }
-}
 
 /**
  * W-3743: makes product families one request at a time, all under one link id, and takes the last press back. Leaving
@@ -157,21 +142,18 @@ export function useFamilyLinks(isOn: boolean) {
     const left: FamilyOutcome["left"] = [];
     let back = 0;
     let none = "Nothing was left to undo.";
-    let after: string | null = null;
     setOutcome(undefined);
     pressed.current = linkId;
+    const say = () =>
+      setRunning({ what: "undo", text: `${Math.min(back, products)} of ${products} taken back` });
     try {
-      do {
-        setRunning({ what: "undo", text: `${Math.min(back, products)} of ${products} taken back` });
-        // each call goes on where the one before stopped
-        const answer: { done: string[]; kept: typeof left; next: string | null } = await post(
-          "/products/family-links/undo",
-          { linkId, ...(after && { after }) },
-        );
-        back += answer.done.length;
-        left.push(...answer.kept.map(({ name, reason }) => ({ name, reason })));
-        after = answer.next;
-      } while (after && isHere.current);
+      say();
+      for await (const { done, kept } of undoFamilyPress(linkId)) {
+        back += done.length;
+        left.push(...kept.map(({ name, reason }) => ({ name, reason })));
+        if (!isHere.current) break;
+        say();
+      }
     } catch (err) {
       fail(err, "Couldn't undo everything", "Press Undo again for the rest.");
       none = "";

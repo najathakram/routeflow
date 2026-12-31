@@ -353,7 +353,7 @@ export async function reserveEditReturnNumber(p: PreparedInlineReturn | null): P
     p.creditNoteNumber = await p.svc.reserveCreditNoteNumber();
 }
 
-type EditSettings = Pick<OrdersService, "entitlements" | "featureConfig">;
+type EditSettings = Pick<OrdersService, "entitlements" | "featureConfig" | "invoicesService">;
 /**
  * W-3683: the cached settings an edit reads on its way, read before it opens its transaction. Ten edits after a restart
  * each held a connection and waited for a second one. A failed read isn't kept: its own reader asks again and decides.
@@ -366,6 +366,7 @@ async function readSettingsFirst(prisma: any, s: EditSettings): Promise<void> {
     isInvoiceLed(s.featureConfig, id),
     readFamilyPriceMode(s.featureConfig, id),
     plan,
+    s.invoicesService?.authority?.can(id, "flag.msrp"), // asked again as the invoice is rebuilt
   ]);
 }
 

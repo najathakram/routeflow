@@ -18,15 +18,14 @@ type Row = {
   /** what the server says to the unit the page leaves out */
   refuses?: { sends: Fields; says: string };
 };
-const table: { lines: Record<string, Fields>; rows: Row[] } = JSON.parse(
-  readFileSync(join(__dirname, "note-only-line.table.json"), "utf8"),
-);
+type Table = { products: Record<string, Fields>; lines: Record<string, Fields>; rows: Row[] };
+const table: Table = JSON.parse(readFileSync(join(__dirname, "note-only-line.table.json"), "utf8"));
 
 const PRODUCT = {
   ...{ id: "p-1", name: "Widget", unit: "ea", unitsPerBox: null, pricePerUnit: 2 },
   ...{ category: null, trackedCategoryId: null, trackedSubcategoryId: null },
 };
-const OTHER = { ...PRODUCT, id: "p-2", name: "Gadget", pricePerUnit: 3 };
+const OTHERS = Object.entries(table.products).map(([id, own]) => ({ ...PRODUCT, id, ...own }));
 const level = (label: string, factorToBase: number, price: string) => ({
   ...{ id: `u-${label}`, productId: "p-1", label, factorToBase, price, sortOrder: 0 },
   ...{ priceTier2: null, priceTier3: null, priceTier4: null, priceTier5: null },
@@ -58,8 +57,9 @@ async function store(r: Row, sends: Fields) {
   prisma.customerPrice.findMany.mockResolvedValue([]);
   prisma.product.findFirst.mockResolvedValue(PRODUCT);
   prisma.product.findUnique.mockResolvedValue(PRODUCT);
-  prisma.product.findMany.mockResolvedValue([PRODUCT, OTHER]);
-  prisma.product.findUniqueOrThrow.mockResolvedValue(OTHER); // read for a swap only
+  prisma.product.findMany.mockResolvedValue([PRODUCT, ...OTHERS]);
+  const other = OTHERS.find((p) => p.id === sends.substituteProductId);
+  prisma.product.findUniqueOrThrow.mockResolvedValue(other); // read for a swap only
   prisma.productUnit.findMany.mockResolvedValue([
     level("Case", 12, "24.00"),
     level("Pack", 6, "12.00"),

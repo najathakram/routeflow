@@ -3,6 +3,7 @@ import { AlertCircle, ExternalLink } from "lucide-react";
 import type { SameLinesBill } from "@routeflow/types";
 import type { ScannedItem } from "@/lib/api/invoice-scan";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { useCostDisplay } from "./cost/CostDisplay";
 import type { PieceSnapshot } from "@/lib/scan-line-units";
 import type { InvoiceGroup, ReviewItem } from "./ScanInvoiceModal";
 
@@ -134,6 +135,10 @@ export function SameLinesBanner({
   disabled?: boolean;
   onSkip: () => void;
 }) {
+  const { shown } = useCostDisplay();
+  const detail = [bill.date && fmtCalendarDate(bill.date), shown && fmt(bill.total)].filter(
+    Boolean,
+  );
   return (
     <div
       className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5"
@@ -143,9 +148,8 @@ export function SameLinesBanner({
       <div className="min-w-0 flex-1">
         <p className="text-xs text-amber-800">
           <span className="font-semibold">
-            Same quantities, prices and total as {bill.number} (
-            {bill.date ? `${fmtCalendarDate(bill.date)}, ` : ""}
-            {fmt(bill.total)}).
+            Same quantities, prices and total as {bill.number}
+            {detail.length > 0 && ` (${detail.join(", ")})`}.
           </span>{" "}
           It may be the same bill, or a repeat delivery.
         </p>

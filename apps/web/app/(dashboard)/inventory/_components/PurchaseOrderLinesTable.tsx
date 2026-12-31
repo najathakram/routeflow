@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Plus, X } from "lucide-react";
 import { formatMoney } from "@/lib/format";
+import { Cost, CostField } from "@/components/cost/CostDisplay";
 import { unitsLabel } from "@/lib/stock-label";
 import { linePack, resolvePOLine, resolvePOLineAmounts } from "./purchase-orders-shared";
 import {
@@ -324,17 +325,22 @@ export function PurchaseOrderLinesTable({
                   <span aria-hidden="true" className={CELL_LABEL}>
                     Cost per {isBoxed ? UW.pack.lower : UW.base.lower}
                   </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={0.0001}
-                    title={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
-                    aria-label={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
-                    value={line.unitCost}
-                    onChange={(e) => updateLine(i, { unitCost: e.target.value })}
-                    {...gridCell(i, 2)}
-                    className={`${inputCls} ${NUM_MIN}`}
-                  />
+                  <CostField
+                    value={Number(line.unitCost) ? line.unitCost : ""}
+                    label={`Cost, line ${i + 1}`}
+                  >
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.0001}
+                      title={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
+                      aria-label={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
+                      value={line.unitCost}
+                      onChange={(e) => updateLine(i, { unitCost: e.target.value })}
+                      {...gridCell(i, 2)}
+                      className={`${inputCls} ${NUM_MIN}`}
+                    />
+                  </CostField>
                   <p className="mt-0.5 text-[10px] text-navy/50">
                     per {isBoxed ? UW.pack.lower : UW.base.lower}
                   </p>
@@ -345,7 +351,7 @@ export function PurchaseOrderLinesTable({
                       Subtotal
                     </span>
                     <span className="text-sm text-navy/70">
-                      {subtotal > 0 ? formatMoney(subtotal) : "—"}
+                      {subtotal > 0 ? <Cost>{formatMoney(subtotal)}</Cost> : "—"}
                     </span>
                   </div>
                   <div role="cell" className="md:text-right">
@@ -409,7 +415,9 @@ export function PurchaseOrderLinesTable({
         </div>
         <div className="flex items-center justify-between border-t border-surface-border bg-surface-raised/50 px-3 py-2">
           <span className="text-xs font-medium text-navy/70">Total</span>
-          <span className="text-sm font-semibold text-navy">{formatMoney(total)}</span>
+          <span className="text-sm font-semibold text-navy">
+            <Cost>{formatMoney(total)}</Cost>
+          </span>
         </div>
       </div>
     </fieldset>

@@ -971,12 +971,14 @@ export default function OrderDetailPage() {
       })
     : [];
 
-  // RF-4: regulated (category) tax the server folded into order.total — the Σ of the
-  // non-cancelled lines' snapshotted per-line amounts. Surface it so the displayed
-  // Subtotal + Tax + Regulated tax reconciles to the server total.
+  // RF-4: regulated (category) tax the server folded into order.total: the sum of the lines' stored
+  // amounts, so the rows add up to the total. A cancel marks every line CANCELLED and keeps the total,
+  // so there a line counts unless it was taken off before (qty 0).
   const orderCategoryTax = roundMoney(
     order.lineItems
-      .filter((li) => li.status !== "CANCELLED")
+      .filter(
+        (l) => l.status !== "CANCELLED" || (order.status === "CANCELLED" && Number(l.qty) > 0),
+      )
       .reduce((s, li) => s + Number(li.categoryTaxAmount ?? 0), 0),
   );
   // W-3683: the server's figures; the stored ones while there is nothing to save, none for what Save refuses

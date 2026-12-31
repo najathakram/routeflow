@@ -1,5 +1,11 @@
 {
-  "_": "W-3832, W-3683: one table of what the order edit page sends. note-only-line.test.tsx in apps/web/app/(dashboard)/orders/[id] proves that its question and its Save carry `sends` (null = nothing); order-edit-total.db.spec.ts asks with it, saves it and reads the money back; note-only-line.spec.ts proves what is written. `does` is what the person does, `shows` the row's amount, `total` the order's where a tax or a fee is on it (`order`: what the order stores, `taxRate`: the sales tax). `refuses` and `counted`: what the server says to the line with its unit and count on it, which the page must not send.",
+  "_": "W-3832, W-3683: one table of what the order edit page sends. note-only-line.test.tsx in apps/web/app/(dashboard)/orders/[id] proves that its question and its Save carry `sends` (null = nothing); order-edit-total.db.spec.ts asks with it, saves it and reads the money back; note-only-line.spec.ts proves what is written. `products`: what a line can be swapped for. `does` is what the person does, `shows` the row's amount, `total` the order's where a tax or a fee is on it (`order`: what the order stores, `taxRate`: the sales tax). `refuses` and `counted`: what the server says to the line with its unit and count on it, which the page must not send.",
+  "products": {
+    "p-2": { "name": "Gadget", "pricePerUnit": 3 },
+    "p-3": { "name": "Tray", "pricePerUnit": 5 },
+    "p-4": { "name": "Crate", "unit": "Box", "unitsPerBox": 6, "pricePerUnit": 24 },
+    "p-5": { "name": "Carton", "unit": "Box", "unitsPerBox": 12, "pricePerUnit": 30 }
+  },
   "lines": {
     "split": {
       "qty": 40,
@@ -633,6 +639,69 @@
       "shows": "$132.00",
       "sends": { "substituteProductId": "p-2", "unitLabel": null, "qty": 44 },
       "stores": { "qty": 44, "unitPrice": 3, "subtotal": 132 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: another product with a pack of 12",
+      "line": "loose",
+      "does": [["swap", "Carton"]],
+      "shows": "$110.00",
+      "sends": {
+        "substituteProductId": "p-5",
+        "unitLabel": null,
+        "qty": 44,
+        "boxes": 3,
+        "pieces": 8
+      },
+      "stores": { "qty": 44, "boxes": 3, "pieces": 8, "unitPrice": 30, "subtotal": 110 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: 4 typed, then another product",
+      "line": "loose",
+      "does": [
+        ["count", "4"],
+        ["swap", "Tray"]
+      ],
+      "shows": "$240.00",
+      "sends": { "substituteProductId": "p-3", "unitLabel": null, "qty": 48 },
+      "stores": { "qty": 48, "unitPrice": 5, "subtotal": 240 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: 4 typed, then another product with a pack of 6",
+      "line": "loose",
+      "does": [
+        ["count", "4"],
+        ["swap", "Crate"]
+      ],
+      "shows": "$192.00",
+      "sends": {
+        "substituteProductId": "p-4",
+        "unitLabel": null,
+        "qty": 48,
+        "boxes": 8,
+        "pieces": 0
+      },
+      "stores": { "qty": 48, "boxes": 8, "pieces": 0, "unitPrice": 24, "subtotal": 192 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: to a Pack, then another product",
+      "line": "loose",
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["swap", "Tray"]
+      ],
+      "shows": "$30.00",
+      "sends": { "substituteProductId": "p-3", "unitLabel": null, "qty": 6 },
+      "stores": { "qty": 6, "unitPrice": 5, "subtotal": 30 }
+    },
+    {
+      "name": "a split that isn't its quantity: another product takes the 36 of its Cases",
+      "line": "loose",
+      "over": { "qty": 40 },
+      "does": [["swap", "Tray"]],
+      "shows": "$180.00",
+      "sends": { "substituteProductId": "p-3", "unitLabel": null, "qty": 36 },
+      "stores": { "qty": 36, "unitPrice": 5, "subtotal": 180 }
     }
   ]
 }

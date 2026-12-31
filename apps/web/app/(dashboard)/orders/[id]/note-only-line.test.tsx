@@ -61,10 +61,11 @@ type Row = {
   sends: { substituteProductId?: string } | null;
 };
 const PRODUCT = { id: "p-1", name: "Widget", unit: "ea", unitsPerBox: null, pricePerUnit: 2 };
-const table: { lines: Record<string, { subtotal: number }>; rows: Row[] } = JSON.parse(
+type Table = { products: object; lines: Record<string, { subtotal: number }>; rows: Row[] };
+const table: Table = JSON.parse(
   readFileSync(join(__dirname, "../../../../../api/src/orders/note-only-line.table.json"), "utf8"),
 );
-const OTHER = { ...PRODUCT, id: "p-2", name: "Gadget", pricePerUnit: 3 };
+const OTHERS = Object.entries(table.products).map(([id, own]) => ({ ...PRODUCT, id, ...own }));
 
 const dollars = (shown: string) => Number(shown.slice(1));
 const asked = () =>
@@ -85,7 +86,7 @@ async function open(r: Row) {
   };
   get.mockImplementation((url: string) =>
     Promise.resolve({
-      data: url === "/orders/o1" ? order : url === "/products" ? { data: [OTHER] } : [],
+      data: url === "/orders/o1" ? order : url === "/products" ? { data: OTHERS } : [],
     }),
   );
   patch.mockResolvedValue({ data: order });

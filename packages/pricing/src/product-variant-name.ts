@@ -56,6 +56,25 @@ export function isPrefixOnly(value: string, parentName: string | null | undefine
   return new RegExp(`^\\s*(?:${name}\\s*-\\s*)+$`, "iu").test(value.normalize("NFC"));
 }
 
+/** What follows the family's name at the beginning of `name`, whole words only ("15" isn't the beginning of "15.5"). */
+function afterFamily(name: string, family: string): string | null {
+  const words = parentPattern(family);
+  const text = name.normalize("NFC");
+  const start = new RegExp(`^\\s*${words}(?![\\p{L}\\p{M}\\p{N}]|[.,/]\\p{N})`, "iu");
+  return words && start.test(text) ? text.replace(start, "") : null;
+}
+
+/**
+ * W-3743: a flavor's complete name after its family is renamed: only its beginning changes. Null when it begins with
+ * something else. A name that fits the longer new name already ("Acme Bar" becomes "Acme Bar 20K") stays as it is.
+ */
+export function followFamily(name: string, from: string, to: string): string | null {
+  const isLonger = afterFamily(to, from) !== null && afterFamily(from, to) === null;
+  if (isLonger && afterFamily(name, to) !== null) return name;
+  const rest = afterFamily(name, from);
+  return rest === null ? null : `${to.trim()}${rest}`;
+}
+
 export type NameDto = { name?: string; variantName?: string | null };
 
 /** What a product stores about its name. `nameIsWhole` is decided here, never read from a request. */
