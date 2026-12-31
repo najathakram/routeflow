@@ -24,6 +24,7 @@ import { OPEN_INVOICE_STATUS_LIST } from "@/lib/open-invoice-status";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { MovedFromLabel } from "@/components/invoices/MovedFromLabel";
 import { FollowUpView } from "./follow-up-view";
+import { OldDraftsLine } from "./old-drafts-line";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -582,6 +583,17 @@ export default function InvoicesPage() {
     );
   };
 
+  // W-3665: the newest invoice date older than a week, on the business's calendar.
+  const oldDraftsTo = tenantDay && !limited ? addDaysIso(tenantDay, -8) : "";
+  const showOldDrafts = () => {
+    setSearch("");
+    writeParams((params) => {
+      for (const key of [...Object.keys(urlFilters), "search"]) params.delete(key);
+      params.set("status", "DRAFT");
+      params.set("dateTo", oldDraftsTo);
+    });
+  };
+
   // The filters, search and sort: the list and its CSV ask for the same.
   const listParams = {
     ...invoiceListStatusParams(statusFilter),
@@ -971,6 +983,10 @@ export default function InvoicesPage() {
         )}
         {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
+
+      {!isCustomer && oldDraftsTo && !(statusFilter === "DRAFT" && dateTo === oldDraftsTo) && (
+        <OldDraftsLine dateTo={oldDraftsTo} onShow={showOldDrafts} />
+      )}
 
       {/* Phone cards — below md; the table below takes over from md up. Same balance helper and
           the same row actions as the table. While loading, on error or when empty, the table's own
