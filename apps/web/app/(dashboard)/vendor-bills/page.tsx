@@ -1596,6 +1596,7 @@ function PurchaseOrdersTab() {
             {f.label}
           </button>
         ))}
+        <CostEye className="ml-auto" />
       </div>
 
       {/* Table */}
@@ -1658,7 +1659,7 @@ function PurchaseOrdersTab() {
                     </td>
                     <td className="px-4 py-3">{poStatusBadge(po.status as POStatus)}</td>
                     <td className="px-4 py-3 text-right font-medium text-navy">
-                      {total == null ? <HiddenCost /> : fmt(total)}
+                      {total == null ? <HiddenCost /> : <Cost>{fmt(total)}</Cost>}
                     </td>
                   </tr>
                 );

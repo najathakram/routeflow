@@ -1,6 +1,7 @@
 // Purchase orders tab of Supplier bills: purchase order screens follow the shared cost rule.
 import * as React from "react";
-import { screen, within, renderWithProviders } from "@/test-utils/render";
+import { fireEvent, screen, within, renderWithProviders } from "@/test-utils/render";
+import { CostPage } from "@/test-utils/cost-page";
 import ExpensesPage from "./page";
 
 const mockReplace = jest.fn();
@@ -78,5 +79,26 @@ describe("Purchase orders tab follows the shared cost rule", () => {
     expect(cellOf("PO-7")).toHaveTextContent("$240.00");
     expect(cellOf("PO-8")).toHaveTextContent("$240.00");
     expect(cellOf("PO-9")).toHaveTextContent("$0.00");
+  });
+
+  // W-3786: the totals follow the page's one eye
+  it.each([
+    ["starts hidden", {}, false, "Show cost"],
+    ["starts shown", { start: "shown" as const }, true, "Hide cost"],
+    ["no right to see costs", { mayShow: false }, false, null],
+  ])("cost eye: %s", (_, page, seen, eye) => {
+    mockPoList = [row({}), row({ id: "po3", poNumber: "PO-9", totalAmount: "0.00", items: [] })];
+    renderWithProviders(
+      <CostPage {...page}>
+        <ExpensesPage />
+      </CostPage>,
+    );
+    const totals = () => document.body.innerHTML.match(/\$(240|0)\.00/g) ?? [];
+    expect(totals()).toHaveLength(seen ? 2 : 0);
+    const eyes = screen.queryAllByRole("button", { name: /^(show|hide) cost$/i });
+    expect(eyes.map((e) => e.textContent)).toEqual(eye ? [eye] : []);
+    if (!eye) return;
+    fireEvent.click(eyes[0]!);
+    expect(totals()).toHaveLength(seen ? 0 : 2);
   });
 });
