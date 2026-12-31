@@ -283,6 +283,8 @@ export interface ApiProduct {
   regUomUnit?: string | null;
   parentProductId?: string | null;
   variantName?: string | null;
+  /** W-3743: `name` is complete, so the family's name isn't put before it. */
+  nameIsWhole?: boolean;
   variants?: ApiProduct[];
   parent?: ApiProduct | null;
   /** Buyer merchandising flags (P5-01). */
@@ -381,6 +383,8 @@ export interface BulkAssignParentResult {
   failed: Array<{ id: string; reason: string }>;
   /** H2: per product that kept labels it carried through its old parent (absent from older servers). */
   keptLabels?: Array<{ id: string; labels: string[] }>;
+  /** W-3743: the products whose name became the family's name and their flavor. */
+  keptShortNames?: string[];
 }
 
 export function useBulkAssignParent(options?: LocalErrorToastOption) {

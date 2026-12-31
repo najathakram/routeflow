@@ -63,7 +63,14 @@ describe("POST /products/families (createFamily)", () => {
     );
     expect(kids).toHaveLength(2);
     expect(kids.every((k) => (k as Record<string, unknown>).kind === "VARIANT")).toBe(true);
-    expect(kids[0]).toMatchObject({ name: "Cola", sku: "S-COLA", barcode: "B1", unitsPerBox: 12 });
+    expect(kids[0]).toMatchObject({
+      name: "Soda - Cola",
+      variantName: "Cola",
+      nameIsWhole: true,
+      sku: "S-COLA",
+      barcode: "B1",
+      unitsPerBox: 12,
+    });
     expect(tx.barcodes.length).toBeGreaterThan(0); // M1 level rows were synced for the barcode
     expect(audit.log).toHaveBeenCalledTimes(1);
     expect(audit.log).toHaveBeenCalledWith(
@@ -76,7 +83,7 @@ describe("POST /products/families (createFamily)", () => {
     expect(gateway.emitProductUpdated).toHaveBeenCalledTimes(1);
   });
 
-  it("B1: a variant typed as '<family> - <label>' (any case, repeated) is stored as the bare label", async () => {
+  it("B1: a variant typed as '<family> - <label>' (any case, repeated) gets one family prefix and a bare flavor", async () => {
     const { service, tx } = build();
     const out = await service.createFamily(
       dto([variant("SODA - Cola"), variant("soda  -  Soda - Lime"), variant("Sodaberry - Plum")]),
@@ -89,9 +96,9 @@ describe("POST /products/families (createFamily)", () => {
         (p as Record<string, unknown>).variantName,
       ]);
     expect(names).toEqual([
-      ["Cola", "Cola"],
-      ["Lime", "Lime"],
-      ["Sodaberry - Plum", "Sodaberry - Plum"],
+      ["Soda - Cola", "Cola"],
+      ["Soda - Lime", "Lime"],
+      ["Soda - Sodaberry - Plum", "Sodaberry - Plum"],
     ]);
   });
 
@@ -259,7 +266,7 @@ describe("PATCH /products/:id/variants (updateVariants)", () => {
     expect(other.tx.products.find((p) => p.id === "k1")!.isActive).toBe(true);
   });
 
-  it("B1: an added or renamed variant is stored as the bare label (family name stripped, any case)", async () => {
+  it("B1: the grid's cell is the flavor (family name stripped, any case); an old short row stays short", async () => {
     const { service, tx } = build({ products: [fam(), kid("k1")] });
     const out = await service.updateVariants(
       "fam",
@@ -271,7 +278,11 @@ describe("PATCH /products/:id/variants (updateVariants)", () => {
     );
     const row = (id: string) => tx.products.find((p) => p.id === id) as Record<string, unknown>;
     expect(row("k1")).toMatchObject({ name: "Berry", variantName: "Berry" });
-    expect(row(out.added[0])).toMatchObject({ name: "Mint", variantName: "Mint" });
+    expect(row(out.added[0])).toMatchObject({
+      name: "Soda - Mint",
+      variantName: "Mint",
+      nameIsWhole: true,
+    });
   });
 
   it("B1 R3: an added or renamed variant that is only the family prefix is a coded 400, nothing changes", async () => {
@@ -323,9 +334,9 @@ describe("PATCH /products/:id/variants (updateVariants)", () => {
       { row: 0, field: "sku", value: "TAKEN", reason: "CODE_TAKEN", conflictProductId: "x" },
     ]);
     expect(tx.products.find((p) => p.id === "k1")!.isActive).toBe(true);
-    expect(tx.products.filter((p) => (p as Record<string, unknown>).name === "New")).toHaveLength(
-      0,
-    );
+    expect(
+      tx.products.filter((p) => (p as Record<string, unknown>).variantName === "New"),
+    ).toHaveLength(0);
     expect(audit.log).not.toHaveBeenCalled();
   });
 
@@ -342,7 +353,7 @@ describe("PATCH /products/:id/variants (updateVariants)", () => {
       retiredSku: "K1",
     });
     const added = tx.products.find(
-      (p) => (p as Record<string, unknown>).name === "Replacement",
+      (p) => (p as Record<string, unknown>).variantName === "Replacement",
     ) as Record<string, unknown>;
     expect(added).toMatchObject({ sku: "K1", kind: "VARIANT", parentProductId: "fam" });
     const k1Updates = tx.calls.filter((c) => c === "product.update:k1");
@@ -396,8 +407,8 @@ describe("PATCH /products/:id/variants (updateVariants)", () => {
     const kids = a.tx.products.filter(
       (p) => (p as Record<string, unknown>).kind === "VARIANT",
     ) as Array<Record<string, unknown>>;
-    expect(kids.find((p) => p.name === "A")).toMatchObject({ standardCost: "2.0001" });
-    expect(kids.find((p) => p.name === "B")).toMatchObject({ standardCost: "3.5000" });
+    expect(kids.find((p) => p.variantName === "A")).toMatchObject({ standardCost: "2.0001" });
+    expect(kids.find((p) => p.variantName === "B")).toMatchObject({ standardCost: "3.5000" });
     expect(kids.every((p) => p.averageCost === undefined)).toBe(true);
 
     const c = build();
@@ -407,7 +418,9 @@ describe("PATCH /products/:id/variants (updateVariants)", () => {
       }),
       ACTOR,
     );
-    expect(c.tx.products.find((p) => (p as Record<string, unknown>).name === "E")).toMatchObject({
+    expect(
+      c.tx.products.find((p) => (p as Record<string, unknown>).variantName === "E"),
+    ).toMatchObject({
       standardCost: "4.0000",
     });
   });
@@ -430,7 +443,7 @@ describe("PATCH /products/:id/variants (updateVariants)", () => {
       ACTOR,
     );
     const added = on.tx.products.find(
-      (p) => (p as Record<string, unknown>).name === "NewOne",
+      (p) => (p as Record<string, unknown>).variantName === "NewOne",
     ) as Record<string, unknown>;
     expect(
       ["pricePerUnit", "priceTier2", "priceTier3", "priceTier4", "priceTier5"].map((k) =>
@@ -542,6 +555,10 @@ describe("Tier 1 money: an explicit null is never a silent $0 (#2881 r3)", () =>
   });
   it("omitting the field stays valid; a real value stays valid", async () => {
     expect(await messages(UpdateFamilyVariantsDto, { update: [{ id: "k1", name: "X" }] })).toEqual(
+      [],
+    );
+    // W-3743: a product linked without a flavor has a blank cell; blank = unchanged
+    expect(await messages(UpdateFamilyVariantsDto, { update: [{ id: "k1", name: " " }] })).toEqual(
       [],
     );
     expect(

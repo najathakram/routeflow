@@ -72,6 +72,7 @@ export function buildMatchIndex(candidates: readonly MatchCandidate[]): MatchInd
     add(byCode, norm(p.barcode), p);
     add(byName, norm(p.name), p);
     add(byName, norm(composedProductName(p)), p);
+    if (p.nameIsWhole && p.parentProductId) add(byName, norm(p.variantName), p); // its bare label, as before W-3743
   }
   return { byId, byCode, byName };
 }

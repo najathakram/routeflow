@@ -110,6 +110,7 @@ describe("ProductsService — importer seam (B858)", () => {
       service.assertIdentityAvailable({ name: "Widget", parentProductId: null }),
     ).rejects.toThrow(new ConflictException('A product named "Widget" already exists'));
     expect(prisma.product.findFirst.mock.calls[0][0].where).toEqual({
+      tenantId: "test-tenant",
       name: { equals: "Widget", mode: "insensitive" },
       isActive: true,
       parentProductId: null,

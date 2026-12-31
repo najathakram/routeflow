@@ -55,6 +55,18 @@ export function composedProductName(p: CatalogProduct): string {
   return productDisplayName({ ...p, variantName: null }, parentName);
 }
 
+/** W-3743: a marked product keeps its own name; a bill may still call it by its family and flavor ("Acme Bar 20K - Mint"). */
+function familyAndFlavor(p: CatalogProduct): string | null {
+  const parentName = p.parent?.name?.trim();
+  return p.nameIsWhole && parentName && p.variantName
+    ? productDisplayName({ ...p, name: p.variantName, nameIsWhole: false }, parentName)
+    : null;
+}
+
+/** Every name a line can match, the product's own first. */
+const matchNames = (p: CatalogProduct): string[] =>
+  [composedProductName(p), familyAndFlavor(p)].filter((n): n is string => !!n);
+
 export function normalizeForMatch(s: string): string {
   return s
     .toLowerCase()
@@ -73,7 +85,7 @@ function tokensOf(s: string): string[] {
 export function buildTokenWeights(products: CatalogProduct[]): Map<string, number> {
   const df = new Map<string, number>();
   for (const p of products) {
-    for (const t of new Set(tokensOf(composedProductName(p)))) {
+    for (const t of new Set(tokensOf(matchNames(p).join(" ")))) {
       df.set(t, (df.get(t) ?? 0) + 1);
     }
   }
@@ -170,34 +182,42 @@ export function matchLine(
     score: number;
     hits: number;
     prefix: boolean;
+    /** By its own name, not only by its family and flavor. */
+    own: boolean;
   }> = [];
   for (const p of products) {
     const composed = composedProductName(p);
-    const pToks = new Set(tokensOf(composed));
-    if (pToks.size === 0) continue;
-    let matched = 0;
-    let hits = 0;
-    let pWeight = 0;
-    for (const t of pToks) {
-      const w = weightOf(t, weights);
-      pWeight += w;
-      if (rawSet.has(t)) {
-        matched += w;
-        hits++;
+    let best: (typeof scored)[number] | null = null;
+    for (const name of matchNames(p)) {
+      let matched = 0;
+      let hits = 0;
+      let pWeight = 0;
+      for (const t of new Set(tokensOf(name))) {
+        const w = weightOf(t, weights);
+        pWeight += w;
+        if (rawSet.has(t)) {
+          matched += w;
+          hits++;
+        }
       }
+      if (hits === 0) continue;
+      const score = matched / Math.max(rawWeight, pWeight);
+      const nc = normalizeForMatch(name);
+      const nr = normalizeForMatch(rawTrim);
+      const prefix = nc.startsWith(nr) || nr.startsWith(nc);
+      if (!best || score > best.score)
+        best = { p, composed, score, hits, prefix, own: name === composed };
     }
-    if (hits === 0) continue;
-    const score = matched / Math.max(rawWeight, pWeight);
-    const nc = normalizeForMatch(composed);
-    const nr = normalizeForMatch(rawTrim);
-    scored.push({ p, composed, score, hits, prefix: nc.startsWith(nr) || nr.startsWith(nc) });
+    if (best) scored.push(best);
   }
-  // Deterministic ordering: score → raw hit count → exact-prefix → name asc.
+  // Deterministic ordering: score → own name → raw hit count → exact-prefix → active → name asc.
   scored.sort(
     (a, b) =>
       b.score - a.score ||
+      Number(b.own) - Number(a.own) ||
       b.hits - a.hits ||
       Number(b.prefix) - Number(a.prefix) ||
+      Number(b.p.isActive) - Number(a.p.isActive) ||
       a.composed.localeCompare(b.composed),
   );
   const candidates: MatchCandidate[] = scored
@@ -210,8 +230,11 @@ export function matchLine(
       score: Math.round(s.score * 100) / 100,
     }));
   const best = scored[0];
+  // Two active products alike only by their family and flavor are no sure match (W-3743).
+  const next = scored[1];
+  const unsure = !!next && !best.own && next.p.isActive && next.score === best.score;
   // A line closest to a heading names no flavor: its flavors are offered, none is picked.
-  if (best && best.score >= 0.6 && best.p.kind !== "FAMILY") {
+  if (best && best.score >= 0.6 && best.p.kind !== "FAMILY" && !unsure) {
     return {
       matchedProductId: best.p.id,
       matchedProductName: best.composed,

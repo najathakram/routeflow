@@ -98,30 +98,33 @@ const headerSave = () =>
 
 const payloads = () => mutate.mock.calls.map((c) => c[0] as Record<string, unknown>);
 
-describe("B1: product detail variant save sends the bare name", () => {
-  it("saving an edited variant sends a name that carries no parent prefix", () => {
+describe("B1, W-3743: the product page never sends the flavor as the name", () => {
+  it("saving an edited variant sends its flavor and no name", () => {
     current = VARIANT;
     mount();
     fireEvent.click(screen.getAllByTitle("Edit product")[0]);
     fireEvent.click(headerSave());
     expect(mutate).toHaveBeenCalledTimes(1);
-    const payload = mutate.mock.calls[0][0] as { id: string; name: string };
+    const payload = mutate.mock.calls[0][0] as { id: string; name?: string; variantName: string };
     expect(payload.id).toBe("v1");
-    expect(payload.name).toBe("Classic");
-    expect(payload.name).not.toMatch(/^Acme - /);
+    expect(payload.name).toBeUndefined();
+    expect(payload.variantName).toBe("Classic");
   });
 
-  it("saving a variant twice in a row sends the same bare name both times", () => {
+  it("saving a variant twice in a row sends the same bare flavor both times", () => {
     current = VARIANT;
     mount();
     for (let i = 0; i < 2; i += 1) {
       fireEvent.click(screen.getAllByTitle("Edit product")[0]);
       fireEvent.click(headerSave());
     }
-    expect(payloads().map((p) => p.name)).toEqual(["Classic", "Classic"]);
+    expect(payloads().map((p) => [p.name, p.variantName])).toEqual([
+      [undefined, "Classic"],
+      [undefined, "Classic"],
+    ]);
   });
 
-  it("Make variant sends the bare flavor as name and variantName", () => {
+  it("Make variant sends the bare flavor and no name", () => {
     current = STANDALONE;
     mount();
     fireEvent.click(screen.getByRole("button", { name: /make variant of/i }));
@@ -131,9 +134,7 @@ describe("B1: product detail variant save sends the bare name", () => {
     fireEvent.change(select, { target: { value: "p1" } });
     fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: "Berry" } });
     fireEvent.click(screen.getByRole("button", { name: /link as variant/i }));
-    expect(payloads()).toEqual([
-      { id: "s1", parentProductId: "p1", variantName: "Berry", name: "Berry" },
-    ]);
+    expect(payloads()).toEqual([{ id: "s1", parentProductId: "p1", variantName: "Berry" }]);
   });
 
   it("Make variant with a name for the parent never composes either name", () => {
@@ -151,7 +152,7 @@ describe("B1: product detail variant save sends the bare name", () => {
     fireEvent.click(screen.getByRole("button", { name: /link as variant/i }));
     expect(payloads()).toEqual([
       { id: "p1", variantName: "Original" },
-      { id: "s1", parentProductId: "p1", variantName: "Berry", name: "Berry" },
+      { id: "s1", parentProductId: "p1", variantName: "Berry" },
     ]);
   });
 
@@ -168,9 +169,7 @@ describe("B1: product detail variant save sends the bare name", () => {
     fireEvent.click(screen.getByText("Old Standalone"));
     fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: "Mint" } });
     fireEvent.click(screen.getByRole("button", { name: /link as variant/i }));
-    expect(payloads()).toEqual([
-      { id: "s1", parentProductId: "p1", variantName: "Mint", name: "Mint" },
-    ]);
+    expect(payloads()).toEqual([{ id: "s1", parentProductId: "p1", variantName: "Mint" }]);
   });
 });
 
