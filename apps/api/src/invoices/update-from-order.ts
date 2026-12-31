@@ -230,7 +230,7 @@ export class UpdateFromOrderService {
     const basis =
       order && DELIVERED_BASIS.has(order.status) ? await deliveredBasisByLine(tx, order.id) : null;
     const useDelivered = !!basis && basis.byLineId.size > 0; // order basis until delivery evidence exists (R5 d)
-    const priorPack = priorUnitsPerBoxMap(invoice.items);
+    const priorPack = priorUnitsPerBoxMap(invoice.items, lines);
     const built = new Map<string, any>();
     const planOrder = lines.map((li) => {
       const target = useDelivered ? deliveredQtyFromBasis(li, basis!) : num(li.qty);

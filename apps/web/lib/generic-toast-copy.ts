@@ -552,10 +552,8 @@ const CODE_COPY: Record<string, string> = {
   // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
   [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
     "A contact was just logged for this customer. Refresh the page and merge again.",
-  // W-2627: a sale with regulated items can't be saved as a draft, and the issue door's refusal.
-  [API_ERROR_CODES.REGULATED_SALE_ISSUES_NOW]:
-    "A regulated sale is issued now. Create the invoice instead of saving a draft.",
   [API_ERROR_CODES.SALE_DRAFT_HAS_RETURN]: "Save the sale to record the return.",
+  // W-2627: the issue door's refusal.
   [API_ERROR_CODES.INVOICE_ISSUE_NOT_AVAILABLE]:
     "This invoice can't be issued from here. Refresh the page and check it.",
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.

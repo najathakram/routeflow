@@ -320,6 +320,7 @@ import {
   lockInvoicesForOrderDelete,
   teardownOrderInvoicesInTx,
 } from "./order-delete-invoices";
+import { bookPromotedSale } from "./promoted-sale-ledger";
 import { sumInlineReturnCredit } from "../returns/inline-return-credit.util";
 
 @Injectable()
@@ -1700,6 +1701,7 @@ export class OrdersService implements OnApplicationBootstrap {
             });
             await stamped?.stamp(tx, id);
             await flags.resolveGateFlagsAtPromotion(tx, order, user.sub); // SA-1124: passed at promotion
+            await bookPromotedSale(tx, this.ledger, order); // W-3776
             return tx.order.findUniqueOrThrow({ where: { id } });
           },
           { isolationLevel: "Serializable", timeout: 15_000 },
@@ -3042,6 +3044,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   pieces: split?.pieces ?? null,
                   // Re-snapshot the substitute's box size on box-split lines.
                   unitsPerBox: split ? upb : null,
+                  unitLabel: null, // W-3829: the replaced product's Case is not this product's
                   // The product changed — a BOGO discount computed for the REPLACED
                   // product doesn't carry to a different one (this branch never
                   // re-runs applyBestPromotion; B13 non-staff-price posture above).

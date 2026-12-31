@@ -245,6 +245,7 @@ import {
   type PlannedInvoice,
 } from "./order-discount-share";
 import {
+  RESYNC_ITEM_SELECT,
   deliveryKeptRows,
   handFeeIds,
   loadResyncInputs,
@@ -734,6 +735,7 @@ export class InvoicesService {
       db,
       tenantId,
       extraInvoiceData,
+      savesDraft: order.status === "DRAFT" && overrides?.keepDraft, // no route sends keepDraft
       include: {
         customer: {
           select: { id: true, businessName: true, email: true, phone: true, mobile: true },
@@ -982,6 +984,7 @@ export class InvoicesService {
     extraInvoiceData: Record<string, any>;
     include: any;
     planOnly?: boolean; // W-2667: the invoices it would create, nothing judged or written
+    savesDraft?: boolean; // W-3776: the draft of a New sale, no sale until its promote
     planned?: ReadonlyArray<PlannedInvoice>; // W-3086: the order's drafts as that plan leaves them
   }): Promise<any[]> {
     const { order, remainingItems, isTaxExempt, db, tenantId, extraInvoiceData, include } = params;
@@ -993,17 +996,14 @@ export class InvoicesService {
       ? undefined!
       : await judgeDraftOrderSale(this, tenantId, order, productIds);
 
-    // W6b backstop: re-run the license guard at invoice time. Catches a regulated
-    // line added to the order after its create-time guard (buyer merge) or a license
-    // that EXPIRED between order creation and invoicing. Runs before any invoice row
-    // is written (inside the tx), so a block never half-creates. Category resolves
-    // from the line snapshot or, for this GUARD only, the live product (a license check reads the current state).
-    // orderId is passed so ORDER-scoped §8 overrides apply.
+    // W6b backstop: re-run the license guard at invoice time, before any invoice row. Catches a regulated line added
+    // after the create-time guard (buyer merge) or a license EXPIRED since. Category: the line snapshot or, for this
+    // GUARD only, the live product. orderId: ORDER-scoped §8 overrides. A saved draft sale is asked at its promote.
     const lines = remainingItems.map(({ li }) => ({
       trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
     }));
     const { id: orderId, customerId } = order;
-    if (!params.planOnly)
+    if (!params.planOnly && !params.savesDraft)
       await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
 
     const groups = await this.groupOrderLinesForInvoicing(remainingItems, db);
@@ -1404,9 +1404,8 @@ export class InvoicesService {
       where: { invoiceId: draft.id },
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
       select: {
-        ...REVISION_SELECT.line, // IF-2b: the mirror's revision row `before` (with qty, subtotal)
+        ...REVISION_SELECT.line, // IF-2b: the mirror's revision row `before` (with productId, qty, subtotal)
         orderItemId: true,
-        productId: true, // W-1485: the carry matches on the product too
         productCategoryLabel: true, // W-1485: carried onto the rebuilt lines
         unitsPerBox: true,
         trackedCategoryId: true,
@@ -1415,9 +1414,9 @@ export class InvoicesService {
         categoryTaxAmount: true,
       },
     });
-    const priorPackByLine = priorUnitsPerBoxMap(priorItems);
     const order = await orderToBill(db, { id: orderId });
     if (!order) return null;
+    const priorPackByLine = priorUnitsPerBoxMap(priorItems, order.lineItems);
     const tenantId = this.prisma.getTenantId();
     let { held } = opts;
     if (opts.shortDraftIsPartial && draftBillsLessThanOrder(priorItems, order.lineItems)) {
@@ -1615,7 +1614,7 @@ export class InvoicesService {
         deliveryBatchId: true,
         discount: true,
         shippingFee: true,
-        items: { select: { orderItemId: true, unitsPerBox: true, trackedCategoryId: true } },
+        items: { select: { ...RESYNC_ITEM_SELECT, productId: true, trackedCategoryId: true } },
       },
     });
     const drafts = invoices.filter(
@@ -1827,7 +1826,7 @@ export class InvoicesService {
 
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     const perDraft = pairs.map(({ draft, lines, feeIds }) => {
-      const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
+      const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? [], lines);
       const billable = lines
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
         .filter((x: any) => x.billQty > 0.001);

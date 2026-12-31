@@ -242,6 +242,8 @@ function substituteDtoUpdate(it: EditItemState, priceEditAllowed: boolean): Item
     substituteProductId: it.substituteProductId,
     qty: it.qty,
     ...boxedDtoFields(it),
+    // W-3829: a line sold by the Case must name its unit (409 otherwise); null is the new product's own pack.
+    ...(it.originalUnitLabel ? { unitLabel: null } : {}),
     ...(sendsPrice(it, priceEditAllowed)
       ? { unitPrice: it.unitPrice, overrideReason: it.overrideReason }
       : {}),
@@ -1576,8 +1578,11 @@ export function EditableLineItems({
                 const upb = p.unitsPerBox == null ? null : Number(p.unitsPerBox);
                 const lineUpb = Number(item.unitsPerBox ?? 0);
                 // A box-split line's qty is already in pieces; a boxed line
-                // without a split counts SELLING UNITS (boxes).
-                const pieces = item.boxSplit || lineUpb <= 1 ? item.qty : item.qty * lineUpb;
+                // without a split counts SELLING UNITS (boxes), and W-3829:
+                // "3 Cases + 8 pcs" takes its loose pieces along (44, not 36).
+                const pieces =
+                  storedUnitSplit(item, item.storedLine)?.qty ??
+                  (item.boxSplit || lineUpb <= 1 ? item.qty : item.qty * lineUpb);
                 const split = normalizeBoxesPieces({ qty: pieces, unitsPerBox: upb });
                 update(item.id, {
                   substituteProductId: p.id,
