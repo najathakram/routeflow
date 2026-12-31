@@ -176,7 +176,9 @@ export function receivablesAtCut(at: Date, zone: string | null): ReceivablesAtCu
 /**
  * W-1475 S1 (SA-B B1, spec §5): the historical body, what was owed at the end of the statement's day. Same columns and
  * order as `receivablesSql`, so the one mapper reads both. Issued on or before the day; a VOID invoice is out at every
- * date (A2); WRITTEN_OFF is open until `writtenOffAt`, out at every date when it has none (A3); a DRAFT only on a
+ * date (A2); WRITTEN_OFF is open until `writtenOffAt`, out at every date when it has none (A3);
+ * W-3625: whatever its status today, an invoice whose write-off events up to then net above zero is out (an undated event
+ * counts at every date; `writtenOffAtEndOf` is the same rule for the statement's lines); a DRAFT only on a
  * post-delivery order or with no order and `sentAt` set (the `RECEIVABLE_DRAFT_WHERE` set; another draft never was a
  * receivable); paid at `at` is `confirmedPaidAtSql`; today's total (A4). Tenant-bound on the invoice and the order join, every value bound, no `NOW()`.
  */
@@ -205,6 +207,8 @@ export function receivablesAtSql(
         OR ("i"."status" = ${InvoiceStatus.WRITTEN_OFF}::"InvoiceStatus" AND "i"."writtenOffAt" >= ${t})
         OR ("i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus" AND ("o"."status"::text IN (${Prisma.join([...POST_DELIVERY])})
           OR ("i"."orderId" IS NULL AND "i"."sentAt" IS NOT NULL))))
+      AND NOT COALESCE((SELECT SUM("w"."amount") FROM "InvoiceWriteOffEvent" "w" WHERE "w"."invoiceId" = "i"."id"
+        AND "w"."tenantId" = ${tenantId} AND ("w"."at" IS NULL OR "w"."at" < ${t})), 0) > 0
       ${customerIds ? Prisma.sql`AND "i"."customerId" = ANY(${[...customerIds]}::text[])` : Prisma.empty}
       AND "i"."total" - ${paid} > 0.005
     ORDER BY "i"."customerId", "i"."dueDate" ASC NULLS FIRST, "i"."id"`;

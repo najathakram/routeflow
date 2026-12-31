@@ -8,6 +8,7 @@ export function customerUpdateData(dto: UpdateCustomerDto) {
   return {
     ...(dto.businessName && { businessName: dto.businessName }),
     ...(dto.contactName && { contactName: dto.contactName }),
+    ...(dto.customerNumber !== undefined && { customerNumber: dto.customerNumber }),
     ...(dto.phone !== undefined && { phone: dto.phone }),
     ...(dto.notes !== undefined && { notes: dto.notes }),
     ...(dto.fulfillPath && { fulfillPath: dto.fulfillPath }),

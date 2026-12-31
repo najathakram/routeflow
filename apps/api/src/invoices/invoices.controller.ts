@@ -440,6 +440,12 @@ export class InvoicesController {
     return this.invoicesService.writeOff(id, dto, user.sub);
   }
 
+  /** W-3625: takes a write-off back; the late payment is then recorded as usual. */
+  @Post(":id/reinstate")
+  reinstate(@Param("id") id: string, @Body() dto: WriteOffDto, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.reinstate(id, dto, user.sub);
+  }
+
   @Post(":id/payments")
   recordPayment(
     @Param("id") id: string,

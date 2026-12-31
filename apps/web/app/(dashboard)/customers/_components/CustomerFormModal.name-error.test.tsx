@@ -107,7 +107,7 @@ describe("CustomerFormModal — refused name (B956)", () => {
     expect(screen.getByLabelText(/^Contact Name/)).toHaveFocus();
   });
 
-  it("an ordinary error does NOT steal focus or scroll", async () => {
+  it("an ordinary error scrolls into view (W-3827) but does NOT steal focus", async () => {
     const scrollIntoView = jest.fn();
     window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
     const ui = <CustomerFormModal isOpen onClose={jest.fn()} mode="add" />;
@@ -116,7 +116,7 @@ describe("CustomerFormModal — refused name (B956)", () => {
     createError = new Error("Email or username already taken");
     rerender(React.cloneElement(ui));
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText(/^Business Name/)).not.toHaveFocus();
     expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
   });

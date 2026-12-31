@@ -135,6 +135,7 @@ export interface RouteRunStop {
   customerAddress?: { line1: string; city: string; state: string; lat?: number; lng?: number };
   status: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "SKIPPED";
   completedAt?: string;
+  skipReason?: string | null;
   driverNote?: string;
   orders?: RunStopOrder[];
 }
@@ -409,7 +410,7 @@ export function useUpdateStopStatus() {
       apiClient
         .patch(`/route-runs/${runId}/stops/${stopId}`, { status, driverNote })
         .then((r) => r.data),
-    onSuccess: (_, { runId }) => {
+    onSettled: (_d, _e, { runId }) => {
       qc.invalidateQueries({ queryKey: ["route-runs", "my-runs"] });
       qc.invalidateQueries({ queryKey: ["route-runs", runId] });
       qc.invalidateQueries({ queryKey: ["route-runs"] });
