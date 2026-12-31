@@ -11,6 +11,12 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("./customer-number", () => ({
+  ...jest.requireActual("./customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 // A unit test has no live Postgres: run the advisory-lock critical section directly.
 jest.mock("../common/db-locks", () => ({
   withAdvisoryLock: jest.fn((_opts: unknown, fn: () => Promise<unknown>) =>

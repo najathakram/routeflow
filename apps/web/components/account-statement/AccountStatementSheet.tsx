@@ -92,7 +92,9 @@ export function AccountStatementBody({
     <div className="space-y-5" data-testid="account-statement-body">
       <div>
         <p className="text-sm text-navy/70" data-testid="account-statement-subtitle">
-          {statement.customer.businessName} · As of {asOf}
+          {statement.customer.businessName}
+          {statement.customer.customerNumber && ` · #${statement.customer.customerNumber}`} · As of{" "}
+          {asOf}
         </p>
         <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-navy/70">
           {STATEMENT_COPY.openBalance}
@@ -474,7 +476,10 @@ export function StatementSheetFrame({
           {controls}
           {q.data?.statement ? (
             <StatementViewBody
-              customer={q.data.customer.businessName}
+              customer={
+                q.data.customer.businessName +
+                (q.data.customer.customerNumber ? ` · #${q.data.customer.customerNumber}` : "")
+              }
               view={q.data.statement}
               creditAvailable={q.data.creditAvailable}
               today={q.data.asOf}

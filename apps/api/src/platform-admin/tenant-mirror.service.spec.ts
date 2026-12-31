@@ -21,6 +21,12 @@ import { PrismaService } from "../prisma/prisma.service";
 import { PlatformConfigService } from "./platform-config.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("../customers/customer-number", () => ({
+  ...jest.requireActual("../customers/customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 /**
  * House rule for tests of a NOT-YET-BUILT module (see cron-lock.spec.ts / db-spec.spec.ts):
  * guarded `require` at module scope plus a no-op fallback, so every case below fails on its OWN
@@ -205,6 +211,7 @@ describe("TenantMirrorService (TP-B)", () => {
           businessName: "Acme Wholesale",
           contactName: "acme_owner",
           representsTenantId: "t-1",
+          customerNumber: "1001",
         },
       });
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);

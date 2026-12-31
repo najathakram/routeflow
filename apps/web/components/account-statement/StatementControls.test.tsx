@@ -98,6 +98,16 @@ describe("statement controls", () => {
     expect(screen.queryByTestId("statement-reset")).toBeNull();
   });
 
+  it("W-3827: a period's statement names the customer with the number", async () => {
+    const customer = { ...activity.customer, customerNumber: "1001" };
+    shownActivity = { ...activity, customer };
+    const user = await openSheet();
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    expect(await screen.findByTestId("account-statement-view")).toHaveTextContent(
+      `${customer.businessName} · #1001 · `,
+    );
+  });
+
   it("Activity reads with its kind, shows the server's totals, and Email and Print send the same options", async () => {
     const user = await openSheet();
     await user.click(screen.getByRole("button", { name: "Activity" }));
