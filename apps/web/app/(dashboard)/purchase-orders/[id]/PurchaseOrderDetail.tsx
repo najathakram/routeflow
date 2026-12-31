@@ -9,6 +9,7 @@ import { poDisplayTotal } from "@routeflow/pricing";
 import { costHidden, PO_SEND_WORDS, poSendTo } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePageTitle } from "@/lib/page-title-context";
 import { usePlanFlag } from "@/lib/api/plan-flags";
@@ -292,13 +293,13 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                         variant: "success",
                       }),
                     onError: (e: unknown) =>
-                      toast({
+                      ownedErrorToast(toast, e, () => ({
                         title: genericToastCopy(
                           e,
                           "Couldn't reopen the purchase order. Refresh and try again.",
                         ),
                         variant: "error",
-                      }),
+                      })),
                   })
                 }
               >
