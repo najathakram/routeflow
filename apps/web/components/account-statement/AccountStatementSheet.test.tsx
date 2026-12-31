@@ -382,6 +382,15 @@ describe("AccountStatementSheet", () => {
     expect(screen.getByText("Open invoices")).toBeInTheDocument();
   });
 
+  it("W-3827: a customer number stands between the name and the date", async () => {
+    statement.customer.customerNumber = "1001";
+    renderWithProviders(<OpenBalanceButton customerId="c1">$120.00</OpenBalanceButton>);
+    await open();
+    expect(await screen.findByTestId("account-statement-subtitle")).toHaveTextContent(
+      "Acme Wholesale · #1001 · As of Oct 31, 2026",
+    );
+  });
+
   it("U8: the sheet's figure is the read's openBalance to the cent", async () => {
     statement.openBalance = 1234.56;
     renderWithProviders(<OpenBalanceButton customerId="c1">$1,234.56</OpenBalanceButton>);

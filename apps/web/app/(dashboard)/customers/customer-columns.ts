@@ -9,6 +9,7 @@ import type { ListKitColumn } from "@/components/list-kit/useListKit";
 export const CUSTOMER_COLUMNS: readonly ListKitColumn[] = [
   { id: "contactName", label: "Name", hideable: false },
   { id: "businessName", label: "Business name", hideable: false },
+  { id: "customerNumber", label: "Customer number", hideable: true },
   { id: "email", label: "Email", hideable: true },
   { id: "phone", label: "Phone", hideable: true },
   { id: "receivables", label: "Open balance", hideable: true },

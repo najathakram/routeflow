@@ -150,6 +150,8 @@ export const LOCK_FAMILIES = [
   "estimate-send",
   // W-3658: `<tenantId>:<creditNoteId>` serialises one credit memo email send (cap -> PDF -> email), try mode: a second send is refused.
   "credit-memo-send",
+  // W-3827: `<tenantId>` serialises the next customer number with the insert, and a typed one with its check (xact lock, customers/customer-number.ts).
+  "customer-number",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**

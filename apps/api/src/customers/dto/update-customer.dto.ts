@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   ValidateIf,
 } from "class-validator";
@@ -14,6 +15,7 @@ import { Transform } from "class-transformer";
 import { FulfillPath, InvoiceUnitDefault } from "@prisma/client";
 import { StripHtml } from "../../common/transforms/strip-html.transform";
 import { WRITABLE_FULFILL_PATHS } from "../../orders/writable-fulfill-paths";
+import { CUSTOMER_NUMBER_MAX, toCustomerNumber } from "../customer-number";
 import { emptyToNull } from "../../common/dto-transforms";
 import { MAX_DECIMAL_10_2 } from "../../common/decimal-bounds.constant";
 import { IsPaymentTerm } from "../../invoices/payment-terms";
@@ -22,6 +24,12 @@ export class UpdateCustomerDto {
   // RF-110: strip HTML to prevent stored XSS via businessName
   @IsOptional() @StripHtml() @IsString() businessName?: string;
   @IsOptional() @IsString() contactName?: string;
+  /** W-3827: the short number ("1001", "A-104"). Empty clears it; absent leaves it alone. */
+  @IsOptional()
+  @Transform(toCustomerNumber)
+  @IsString()
+  @MaxLength(CUSTOMER_NUMBER_MAX)
+  customerNumber?: string | null;
   @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsIn(WRITABLE_FULFILL_PATHS) fulfillPath?: FulfillPath;
