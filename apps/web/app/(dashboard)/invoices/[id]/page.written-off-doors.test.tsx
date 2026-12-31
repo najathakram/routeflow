@@ -201,7 +201,7 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     const banner = await screen.findByTestId("written-off-banner");
     expect(banner.textContent).toBe(
-      "Written off on 9 Dec 2026. Its payments and credits are locked until you take the write-off back. Reason: Customer closed",
+      'Written off on 9 Dec 2026. Its payments and credits are locked until you choose "Take write-off back" under More actions (···). Reason: Customer closed',
     );
   });
 
@@ -210,7 +210,7 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     const banner = await screen.findByTestId("written-off-banner");
     expect(banner.textContent).toBe(
-      "Written off on 9 Dec 2026. Its payments and credits are locked until you take the write-off back.",
+      'Written off on 9 Dec 2026. Its payments and credits are locked until you choose "Take write-off back" under More actions (···).',
     );
   });
 
@@ -219,7 +219,7 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     const banner = await screen.findByTestId("written-off-banner");
     expect(banner.textContent).toBe(
-      "Written off. Its payments and credits are locked until you take the write-off back.",
+      'Written off. Its payments and credits are locked until you choose "Take write-off back" under More actions (···).',
     );
   });
 

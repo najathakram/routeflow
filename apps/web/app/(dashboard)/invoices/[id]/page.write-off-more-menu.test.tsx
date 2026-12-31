@@ -260,7 +260,12 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
     ],
     [
       "paid with credit whose own check was returned",
-      { payments: [payment("40.00", "ADVANCE")], paidAmount: "40.00", goneCredit: 40 },
+      {
+        payments: [payment("40.00", "ADVANCE")],
+        paidAmount: "0.00",
+        advanceApplied: "40.00",
+        goneCredit: 40,
+      },
       "The customer owes $107.00 again.",
     ],
   ])("says what happens to the invoice: %s", async (_case, invoice, sentence) => {
@@ -270,14 +275,17 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
   });
 
   it.each([
-    ["no date", null, true],
-    ["a date", "2026-11-30T00:00:00.000Z", false],
-  ])("a write-off with %s: the profit sentence shows only without one", async (_c, at, shown) => {
-    mockInvoice = { ...mockInvoice, writtenOffAt: at };
+    ["no date", { bookedLoss: 0 }, ["This write-off has no date"]],
+    ["no date, grown by a returned check", { bookedLoss: 50 }, ["$50.00 of this write-off was"]],
+    ["a date", { writtenOffAt: "2026-11-30T00:00:00.000Z", bookedLoss: 100 }, []],
+  ])("a write-off with %s: what the dialog says about profit", async (_c, facts, starts) => {
+    mockInvoice = { ...mockInvoice, ...facts };
     const { dialog } = await open();
-    const text =
-      "This write-off has no date, so no profit report here counted it as a loss. Taking it back won't change your profit. If your earlier books counted the loss, tell your accountant.";
-    expect(within(dialog).queryAllByText(text)).toHaveLength(shown ? 1 : 0);
+    const said = within(dialog)
+      .queryAllByText(/profit/)
+      .map((p) => p.textContent!);
+    expect(said).toHaveLength(starts.length);
+    starts.forEach((s, n) => expect(said[n]!.startsWith(s)).toBe(true));
   });
 
   it("asks for a reason, sends it once, then offers Record payment", async () => {
@@ -297,6 +305,7 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
     const done = screen.getByRole("dialog");
     expect(done).toHaveTextContent("Write-off taken back");
     fireEvent.click(within(done).getByRole("button", { name: "Record payment" }));
-    expect(await screen.findByRole("dialog", { name: /record payment/i })).toBeInTheDocument();
+    const pay = await screen.findByRole("dialog", { name: /record payment/i });
+    expect(within(pay).getByDisplayValue("107.00")).toBeInTheDocument();
   });
 });

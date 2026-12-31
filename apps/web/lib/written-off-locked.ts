@@ -42,7 +42,7 @@ export function writtenOffBannerCopy(
   reason: string | null | undefined,
 ): string {
   const when = dayMonthYear(writtenOffAt);
-  const base = `${when ? `Written off on ${when}` : "Written off"}. Its payments and credits are locked until you take the write-off back.`;
+  const base = `${when ? `Written off on ${when}` : "Written off"}. Its payments and credits are locked until you choose "Take write-off back" under More actions (···).`;
   const why = reason?.trim();
   return why ? `${base} Reason: ${why}` : base;
 }

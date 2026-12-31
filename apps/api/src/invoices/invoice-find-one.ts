@@ -29,6 +29,7 @@ import { revisionFieldsOf } from "./invoice-revisions";
 import { listRowFlags } from "./invoice-row-flags";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { seesStaffNote } from "./invoice-staff-note";
+import { bookedLossOf } from "./invoice-write-off";
 import { movedPricesOf } from "./moved-prices";
 import { sumConfirmed } from "./payment-predicates";
 import { goneCreditUses } from "./payment-void-tx";
@@ -178,7 +179,10 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
         }),
     // W-3625: what "Take write-off back" will show as owed again, beyond the live payments
     ...(user?.role !== UserRole.CUSTOMER && inv.status === InvoiceStatus.WRITTEN_OFF
-      ? { goneCredit: sumConfirmed(await goneCreditUses(db, id)) }
+      ? {
+          goneCredit: sumConfirmed(await goneCreditUses(db, id)),
+          bookedLoss: await bookedLossOf(db, id),
+        }
       : {}),
     // W-2592: the order's edit revision, sent back as `expectedOrderRevisionNumber` with a line edit before delivery
     ...(user?.role !== UserRole.CUSTOMER && inv.orderId && inv.status === InvoiceStatus.DRAFT

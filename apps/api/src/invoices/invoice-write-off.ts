@@ -157,8 +157,9 @@ export async function reinstateInTx(
     auditActorOf({ sub: actorId }),
   );
   // SENT stands in for the current status: `statusFromPayments` hands WRITTEN_OFF straight back
+  const payments = locked.payments.filter((p: any) => !gone.includes(p.id));
   const status = statusFromPayments(
-    sumConfirmed(locked.payments.filter((p: any) => !gone.includes(p.id))),
+    sumConfirmed(payments),
     Number(locked.total),
     locked.dueDate,
     InvoiceStatus.SENT,
@@ -184,6 +185,7 @@ export async function reinstateInTx(
     actor: actorId,
     amount: open.amount,
     preTax: open.preTax,
+    openBalance: confirmedBalance(locked.total, payments),
     reason,
   });
   await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);
@@ -328,6 +330,18 @@ export async function appendWriteOffEvent(
       );
   }
   return event;
+}
+
+/**
+ * W-3625: the part of a write-off that a profit report here counted as a loss, before tax. An undated write-off is in no
+ * report (0.00), but what a returned payment added to it is dated, so that part is.
+ */
+export async function bookedLossOf(db: any, invoiceId: string): Promise<number> {
+  const dated = await db.invoiceWriteOffEvent.aggregate({
+    where: { invoiceId, kind: "WRITE_OFF", at: { not: null } },
+    _sum: { preTax: true },
+  });
+  return roundMoney(Number(dated._sum.preTax ?? 0));
 }
 
 /**

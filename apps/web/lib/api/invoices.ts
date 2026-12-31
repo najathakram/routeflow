@@ -258,6 +258,8 @@ export interface Invoice extends Pick<
   routed?: boolean;
   /** W-3625, on a written-off invoice: credit that still counts as paid but whose own payment was returned or voided. */
   goneCredit?: number;
+  /** W-3625, on a written-off invoice: the part of its write-off that a profit report here counted as a loss, before tax. */
+  bookedLoss?: number;
   /** W-1485: "category" = print headings over the stored line order; frozen at create, null on every older invoice. */
   lineGrouping?: string | null;
   /** SA-1026: STAFF reads only: "To collect" (a check not received yet), derived by the server. Never computed here. */

@@ -703,6 +703,12 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
       where: { tenantId: s.tenantId, action: "payment.voided", entityId: use!.id },
     });
     expect(voided).toBe(1);
+    // History: 20.00 comes off the write-off, 60.00 is what the invoice asks for now
+    const story: any = await prisma.auditLog.findFirst({
+      where: { tenantId: s.tenantId, action: "invoice.reinstated", entityId: s.invC.id },
+    });
+    expect(JSON.stringify(story)).toContain('"writtenOff":20');
+    expect(JSON.stringify(story)).toContain('"balanceDue":60');
   }, 60_000);
 
   it("T18 W-3625: credit that is still good stays on the invoice when the write-off is taken back", async () => {

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES } from "@routeflow/types";
+import { TAKE_BACK_WRITE_OFF_FIRST } from "@routeflow/types/payment-refusal-copy";
 import { roundMoney } from "@routeflow/pricing";
 import { calendarDaysUntil, fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useOptionalAuth } from "@/lib/auth-context";
@@ -299,8 +300,8 @@ export function UndoReturnSheet({
           <p>Checking what this changes…</p>
         ) : previewRefusal || blocked || shown === "gone" ? null : writtenOff ? (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
-            This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact
-            support to undo this return.
+            This credit was used on a written-off invoice ({writtenOff.invoiceNumber}), so the
+            return can&apos;t be undone. {TAKE_BACK_WRITE_OFF_FIRST}
           </p>
         ) : (
           <>

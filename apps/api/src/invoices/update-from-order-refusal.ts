@@ -37,7 +37,7 @@ const WORDS: Record<UpdateFromOrderRefusal, string> = {
   CREDITED_TOTAL:
     "This update would lower an invoice that already has a credit memo. Void the credit memo first, or leave the invoice as it is.",
   WRITTEN_OFF:
-    "Another invoice of this order is written off, so this one can't be updated from the order. Open the order to review it.",
+    "Another invoice of this order is written off, so this one can't be updated from the order. Take the write-off back on that invoice first.",
   UNLINKED_ELSEWHERE:
     "Another invoice for this order has a line that can't be matched to a single order line. Open that invoice and fix the line, then update this invoice again.",
 };
