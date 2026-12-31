@@ -33,7 +33,10 @@ export function FamilyJoinNote({ result }: { result: FamilyJoinDto }) {
       (outcome
         ? `${outcome.text} ${stayed ? `${products(stayed, "stayed in its family", "stayed in their families")}.` : ""}`.trim()
         : `${products(joined.length, "joined its family", "joined their families")}.`),
-    waiting > 0 && `${products(waiting, "is on its own", "are on their own")}: choose a family.`,
+    waiting > 0 &&
+      (outcome
+        ? `${waiting} more ${waiting === 1 ? "product needs" : "products need"} a family: choose one below.`
+        : `${products(waiting, "is on its own", "are on their own")}: choose a family.`),
   ];
   return (
     <div className="rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy">

@@ -127,7 +127,9 @@ describe("after an import", () => {
       { linkId: LINK },
       { linkId: LINK, after: "p20" },
     ]);
-    expect(note).toHaveTextContent("37 products are on their own again.");
+    expect(note).toHaveTextContent(
+      "37 products are on their own again. 1 more product needs a family: choose one below.",
+    );
     expect(note).toHaveFocus();
   });
 

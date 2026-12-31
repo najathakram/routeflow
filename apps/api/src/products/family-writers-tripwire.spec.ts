@@ -231,7 +231,7 @@ describe("SA-823: one family creator, one reparent path, units v2 untouched", ()
     expect(holders).toEqual([
       ["audit/audit-actions.constant.ts", 1],
       ["products/product-family-links.service.ts", 1], // W-3743: the Undo reads the rows back
-      ["products/product-parent.ts", 1],
+      ["products/product-parent.ts", 2], // the writer, and W-3743 N6: selfJoined reads the rows back
     ]);
     // global regexes so a SECOND call in any body is caught
     const CALL = /writeFamilyAssigned\(/g;
