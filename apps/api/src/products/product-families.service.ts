@@ -269,7 +269,7 @@ export class ProductFamiliesService {
 
   /**
    * W-3743: the product with this name, or a new heading at the price most of `ids` have. Under the name's lock:
-   * whoever comes second finds the first one's heading. A sold product can be it too.
+   * whoever comes second finds the first one's heading. The caller refuses a product that is sold itself.
    */
   async findOrMakeFamily(tx: CatalogTx, name: string, ids: string[], actorId: string | null) {
     assertSafeProductNames({ name });
