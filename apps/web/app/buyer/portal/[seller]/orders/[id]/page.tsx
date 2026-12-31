@@ -139,6 +139,16 @@ function pricePer(i: Pick<BuyerEditLine, "unitsPerBox" | "unitLine"> & { unit: s
   }).per;
 }
 
+/** A dash over the unseen old figure, whose room it keeps: no row moves when an answer fails. */
+function Unknown({ was, side }: { was: number; side: "left-0" | "right-0" }) {
+  return (
+    <span className="relative">
+      <span className={`absolute ${side}`}>—</span>
+      <span className="invisible">{fmt(was)}</span>
+    </span>
+  );
+}
+
 /** A row's identity: its stored line, else (a row added in this session) its product. */
 function editRowKey(i: { orderItemId?: string; productId: string }): string {
   return i.orderItemId ?? i.productId;
@@ -882,7 +892,10 @@ export default function BuyerOrderDetailPage() {
     const line = figuresLine(figures, rows, row);
     // no answer for this row: a dash, never the old price beside a new count
     const price = line?.unitPrice ?? (figures && asked.pending ? row.unitPrice : 0);
-    return { ...row, line, unitPrice: row.unitPrice && price };
+    // what stood here: it keeps its room, unseen, when there is no answer
+    const old = stored.lines.find((l) => l.id === row.id);
+    const free = line?.freeUnits ?? old?.freeUnits;
+    return { ...row, line, old, free, was: row.unitPrice, unitPrice: row.unitPrice && price };
   });
 
   return (
@@ -1092,15 +1105,6 @@ export default function BuyerOrderDetailPage() {
           )}
         </div>
 
-        {editMode && !figures && !stale && (
-          <p
-            role="status"
-            className="border-b border-surface-border bg-surface-raised px-4 py-2 text-xs text-navy/70"
-          >
-            The new total can&apos;t be shown right now. You can still save your changes.
-          </p>
-        )}
-
         {editMode && hasCustomLine && (
           <p
             className="border-b border-surface-border bg-surface-raised px-4 py-2 text-xs text-navy/70"
@@ -1166,17 +1170,24 @@ export default function BuyerOrderDetailPage() {
                             <div className="max-sm:[overflow-wrap:anywhere]">
                               <span className="text-sm font-medium text-navy">{item.name}</span>
                               {/* BUY_N_GET_M: the subtotal already nets these off. */}
-                              {!!item.line?.freeUnits && (
-                                <span className="ml-2 inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
-                                  {item.line.freeUnits} free
+                              {!!item.free && (
+                                <span
+                                  className={`ml-2 inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700 ${item.line ? "" : "invisible"}`}
+                                >
+                                  {item.free} free
                                 </span>
                               )}
-                              {!!item.unitPrice && (
+                              {!!item.was && (
                                 <p
                                   aria-busy={asked.pending}
                                   className="text-xs text-navy/70 aria-busy:opacity-50 sm:hidden"
                                 >
-                                  {fmt(item.unitPrice)} {pricePer(item)}
+                                  {item.unitPrice ? (
+                                    fmt(item.unitPrice)
+                                  ) : (
+                                    <Unknown was={item.was} side="left-0" />
+                                  )}{" "}
+                                  {pricePer(item)}
                                 </p>
                               )}
                             </div>
@@ -1233,6 +1244,8 @@ export default function BuyerOrderDetailPage() {
                         <td className="px-4 py-3 text-right text-sm font-medium text-navy">
                           {item.unitPrice ? (
                             <Figure value={item.line?.subtotal} pending={asked.pending} />
+                          ) : item.was && item.old ? (
+                            <Unknown was={item.old.subtotal} side="right-0" />
                           ) : (
                             "—"
                           )}
@@ -1397,6 +1410,16 @@ export default function BuyerOrderDetailPage() {
               <p className="mt-2 text-xs text-navy/70 text-center py-2">No products found</p>
             )}
           </div>
+        )}
+
+        {/* Last in the card: above the rows it would push them away from under a finger. */}
+        {editMode && !figures && !stale && (
+          <p
+            role="status"
+            className="border-t border-surface-border bg-surface-raised px-4 py-2 text-xs text-navy/70"
+          >
+            The new total can&apos;t be shown right now. You can still try to save your changes.
+          </p>
         )}
       </div>
 

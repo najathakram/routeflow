@@ -97,15 +97,21 @@ const total = () => tile("Total");
 const tiles = () => ["Subtotal", "Tax", "Discount", "Total"].map((t) => tile(t).textContent);
 const cells = (n: number) =>
   within(screen.getAllByRole("spinbutton")[n].closest("tr")!).getAllByRole("cell");
+/** What a customer can see of it: text that only keeps its place is left out. */
+const seen = (el: Element | null) => {
+  const copy = el?.cloneNode(true) as Element | undefined;
+  copy?.querySelectorAll(".invisible").forEach((e) => e.remove());
+  return copy?.textContent;
+};
 /** The total, then each row's amount with its free units. */
 const shown = () => [
   total().textContent,
   ...screen.queryAllByRole("spinbutton").map((_, n) => {
-    const free = /\d+ free/.exec(cells(n)[0].textContent!)?.[0];
-    return cells(n).at(-1)!.textContent + (free ? ` ${free}` : "");
+    const free = /\d+ free/.exec(seen(cells(n)[0])!)?.[0];
+    return seen(cells(n).at(-1)!) + (free ? ` ${free}` : "");
   }),
 ];
-const WHY = "The new total can't be shown right now. You can still save your changes.";
+const WHY = "The new total can't be shown right now. You can still try to save your changes.";
 
 const open = (...lines: ReturnType<typeof line>[]) => {
   mockOrder = order(lines);
@@ -222,6 +228,27 @@ it.each([400, 403, 409, 429, 503, undefined])(
     expect(screen.getAllByText(WHY)).toHaveLength(1);
   },
 );
+
+it("a failure moves no row: a price's line keeps its place with a dash, the message is last", async () => {
+  open(line("A", "p-1", 3, 60, 1), line("B", "p-2", 2, 5), line("C", "p-3", 1, 0));
+  const prices = () => [0, 1, 2].map((n) => seen(cells(n)[0].querySelector("p")));
+  expect(prices()).toEqual(["$60.00 each", "$5.00 each", undefined]);
+  qty(0, "4");
+  await asked(1);
+  await act(async () => waiting[0].reject(new Error("off")));
+  // the third row's price is hidden from this customer: no line, before or after
+  expect(prices()).toEqual(["— each", "— each", undefined]);
+  // unseen, the old words still take their place, so a row is as high as before
+  expect(within(cells(0)[0]).getByText("$60.00")).toHaveClass("invisible");
+  expect(within(cells(0)[0]).getByText("1 free")).toHaveClass("invisible");
+  expect(within(cells(0).at(-1)!).getByText("$120.00")).toHaveClass("invisible");
+  expect(cells(2).at(-1)!.querySelector(".invisible")).toBeNull();
+  const search = screen.getByPlaceholderText(/search products to add/i);
+  for (const above of [...screen.getAllByRole("row"), search])
+    expect(
+      above.compareDocumentPosition(screen.getByText(WHY)) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+});
 
 it("no answer in 10 s: a dash and the line, not a dimmed old total", async () => {
   // as axios does: a request with a time limit fails when it is over; one without never ends
