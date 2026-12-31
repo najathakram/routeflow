@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Button, Input, Modal, useToast } from "@routeflow/ui/web";
-import { addressLines, addressText } from "@routeflow/types";
+import { addressLines, addressText } from "@routeflow/pricing";
 import { useSaveInvoiceAddress, type Invoice } from "@/lib/api/invoices";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useReadOnlyGate } from "@/lib/read-only-gate";

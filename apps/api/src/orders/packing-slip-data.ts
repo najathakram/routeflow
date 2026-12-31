@@ -4,9 +4,14 @@
  * (a packing slip travels in the parcel; prices stay on the invoice). The PDF template only lays this
  * out, so the decisions are unit-testable (the template is mocked under Jest, like the invoice one).
  */
-import { invoiceLineQtyText, type FamilyRow, type ProductLine } from "@routeflow/pricing";
+import {
+  addressLines,
+  addressText,
+  invoiceLineQtyText,
+  type FamilyRow,
+  type ProductLine,
+} from "@routeflow/pricing";
 import { FulfillPath, OrderStatus } from "@prisma/client";
-import { addressLines, addressText } from "@routeflow/types";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";

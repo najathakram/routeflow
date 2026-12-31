@@ -4,6 +4,7 @@ import { carrierLabel, getTrackingUrl } from "../common/shipping";
 import { fmtPdfMoney } from "../common/pdf-money";
 import { collectedDayOf } from "../common/calendar-date";
 import {
+  addressText,
   asOfText,
   baseUnitSuffix,
   formatInvoiceLineCounts,
@@ -31,7 +32,7 @@ import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
 import { PdfProductTotals } from "./pdf-product-totals";
 import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
-import { addressText, type InvoiceAccountRow } from "@routeflow/types";
+import type { InvoiceAccountRow } from "@routeflow/types";
 import { invoiceAddresses } from "./invoice-bill-to";
 import { methodWords } from "../customers/account-statement-pdf-model";
 

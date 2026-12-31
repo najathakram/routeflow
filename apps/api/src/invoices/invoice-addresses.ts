@@ -1,6 +1,6 @@
 import { NotFoundException } from "@nestjs/common";
 import { InvoiceStatus, Prisma } from "@prisma/client";
-import { addressText } from "@routeflow/types";
+import { addressText } from "@routeflow/pricing";
 import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
