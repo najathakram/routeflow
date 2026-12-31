@@ -554,7 +554,7 @@ describe("OrdersService", () => {
     it("selects what a reader needs to compose a variant's name and show its SKU (order-ui T1/T5)", async () => {
       prisma.order.findUnique.mockResolvedValue(MOCK_ORDER);
       await service.findOne("ord-1", operatorPayload);
-      const args = prisma.order.findUnique.mock.calls.at(-1)![0];
+      const args = prisma.order.findUnique.mock.calls.find(([a]: any) => a.include?.lineItems)![0];
       expect(args.include.lineItems.include.product.select).toEqual(
         expect.objectContaining({
           sku: true,
@@ -8455,7 +8455,7 @@ describe("OrdersService", () => {
       // 24 * (1 box + 6/12) = 36.00 — NOT 18 * 24 = 432.
       expect(prisma.orderItem.update).toHaveBeenCalledWith({
         where: { id: "li-1" },
-        data: { qty: 18, boxes: 1, pieces: 6, unitsPerBox: 12, subtotal: 36 },
+        data: { qty: 18, boxes: 1, pieces: 6, unitsPerBox: 12, subtotal: 36, lineDiscount: 0 },
       });
     });
 
@@ -8520,7 +8520,15 @@ describe("OrdersService", () => {
 
       expect(prisma.orderItem.update).toHaveBeenCalledWith({
         where: { id: "li-1" },
-        data: { qty: 15, boxes: null, pieces: null, unitsPerBox: null, subtotal: 127.5, ...BUYER },
+        data: {
+          qty: 15,
+          boxes: null,
+          pieces: null,
+          unitsPerBox: null,
+          subtotal: 127.5,
+          lineDiscount: 0,
+          ...BUYER,
+        },
       });
       expect(prisma.orderItem.create).not.toHaveBeenCalled();
     });
@@ -8613,6 +8621,7 @@ describe("OrdersService", () => {
           status: "CANCELLED",
           qty: 0,
           subtotal: 0,
+          lineDiscount: 0,
           boxes: null,
           pieces: null,
           // A zeroed line has no free units left to show against it.
@@ -9268,6 +9277,7 @@ describe("OrdersService", () => {
         prisma.orderItem.findUnique.mockResolvedValue({
           ...plainLine,
           unitPrice: 30, // re-priced under the lock, same qty
+          subtotal: 720,
           promoFreeUnits: null,
         });
 

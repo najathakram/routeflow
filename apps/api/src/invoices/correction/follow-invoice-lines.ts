@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { computeLineSubtotal, splitMatchesQty, sumSignedMoney } from "@routeflow/pricing";
+import { orderLineDiscount } from "../../orders/line-discounts";
 
 const PRICE = ["unitPrice", "originalPrice", "priceType", "overrideReason", "overriddenBy"];
 const COUNT = ["qty", "unitLabel", "promoFreeUnits"];
@@ -33,12 +34,13 @@ export async function followInvoiceLines(tx: any, orderId: string, held: readonl
     // the same pieces with no split on the invoice: the order's split stays
     const sized = line && alike(COUNT) && (SPLIT.every((k) => row[k] == null) || alike(SPLIT));
     if (!line || (sized && same(row.unitPrice, line.unitPrice))) continue;
-    const subtotal = sumSignedMoney([row.subtotal, row.discount]); // an order line has no discount of its own
-    if (!sized && unreadable(row, line, subtotal)) continue;
+    if (!sized && unreadable(row, line, sumSignedMoney([row.subtotal, row.discount]))) continue;
+    // W-3647: the line's amount is less its discount, as on the invoice
+    const money = { subtotal: row.subtotal, lineDiscount: orderLineDiscount(row) };
     const price = pick(row, PRICE);
     const pack = row.boxes != null || row.unitLabel ? ["unitsPerBox"] : [];
     const size = sized ? {} : pick(row, [...COUNT, ...SPLIT, ...pack, "categoryTaxAmount"]);
-    await tx.orderItem.update({ where: { id: line.id }, data: { ...price, ...size, subtotal } });
-    Object.assign(line, price, sized ? {} : { billed: size });
+    await tx.orderItem.update({ where: { id: line.id }, data: { ...price, ...size, ...money } });
+    Object.assign(line, price, money, sized ? {} : { billed: size });
   }
 }

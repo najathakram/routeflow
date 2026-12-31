@@ -86,7 +86,7 @@ describe("judgeEditTail: the scope the edit hands the judge", () => {
       await run({ heldItems: held(10, 6), postDeliveryEdit: false, role: "OPERATOR" }),
     ).toEqual({
       skip: false,
-      scope: { resync: false, partials: true },
+      scope: { resync: false, partials: true, changed: [] },
     });
   });
   it("post-delivery, wholly invoiced: the re-sync restates (the partial scope is a superset the projection drops)", async () => {
@@ -94,14 +94,14 @@ describe("judgeEditTail: the scope the edit hands the judge", () => {
       await run({ heldItems: held(10, 10), postDeliveryEdit: true, role: "TENANT_ADMIN" }),
     ).toEqual({
       skip: false,
-      scope: { resync: true, partials: true },
+      scope: { resync: true, partials: true, changed: [] },
     });
   });
   it("post-delivery, partially invoiced (held lines): the re-sync is skipped, the DRAFT partials still follow", async () => {
     expect(await run({ heldItems: held(10, 6), postDeliveryEdit: true, role: "OPERATOR" })).toEqual(
       {
         skip: true,
-        scope: { resync: false, partials: true },
+        scope: { resync: false, partials: true, changed: [] },
       },
     );
   });
