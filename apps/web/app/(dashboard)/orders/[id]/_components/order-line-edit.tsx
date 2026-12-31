@@ -587,9 +587,10 @@ export function buildItemUpdates(
  * invoice edit form). Capped at units − 1 — the buyer always pays the N in every
  * (N + M). A pending SUBSTITUTION earns nothing: the snapshot belongs to the
  * product being replaced, and undoing the substitution restores it.
- * A typed price earns nothing either, as in the save.
+ * A typed price earns nothing either, unless it is the customer's price today, as in the save; null while that is unread.
  */
 export function editLineFreeUnits(it: {
+  priceToday?: number | null;
   unitPrice?: number;
   originalUnitPrice?: number | null;
   qty: number;
@@ -598,12 +599,15 @@ export function editLineFreeUnits(it: {
   substituteProductId?: string;
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
-}): number {
+}): number | null {
   if (it.substituteProductId) return 0;
-  const { unitPrice = 0, originalUnitPrice: was } = it;
-  if (was != null && !withinStaffOverrideTolerance(unitPrice, was)) return 0;
   const stored = Math.max(0, Math.trunc(Number(it.promoFreeUnits ?? 0) || 0));
   if (stored <= 0) return 0;
+  const { unitPrice = 0, originalUnitPrice: was, priceToday: now } = it;
+  if (was != null && !withinStaffOverrideTolerance(unitPrice, was)) {
+    if (now === null) return null;
+    if (now === undefined || !withinStaffOverrideTolerance(unitPrice, now)) return 0;
+  }
   const { boxes } = editBoxedSplit(it);
   const units = Math.trunc(Number(boxes != null ? boxes : it.qty) || 0);
   if (units <= 0) return 0;
@@ -614,6 +618,7 @@ export function editLineFreeUnits(it: {
 
 /** Boxed-aware line subtotal for the edit preview (matches server pricing). */
 export function editLineSubtotal(it: {
+  priceToday?: number | null;
   unitPrice: number;
   qty: number;
   unitsPerBox?: number | null;
@@ -644,7 +649,7 @@ export function editLineSubtotal(it: {
     unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
     // BUY_N_GET_M: free whole units come off before pricing, exactly like the
     // server — a plain qty*unitPrice previews a BOGO line at full price.
-    freeUnits: editLineFreeUnits(it),
+    freeUnits: editLineFreeUnits(it) ?? 0,
   });
 }
 
@@ -839,6 +844,7 @@ export function EditableLineItems({
   canEditPrice,
   priceHistory,
   tierPriceFor,
+  priceToday,
   isSpecialTierFor,
   tierForProductId,
   layerOf,
@@ -871,6 +877,8 @@ export function EditableLineItems({
   /** This customer's contracted price for a product (per-product tier override,
    *  else the customer's tier). Mirrors mobile's `tierPriceFor`. */
   tierPriceFor: (product: SubstituteOption) => number;
+  /** That price for a line on the form, as the total reads it; null while unread. */
+  priceToday?: (it: EditItemState) => number | null;
   /** True when this customer's effective tier for the product is not tier 1 — a
    *  contracted price a stale remembered price must never outrank. */
   isSpecialTierFor: (product: SubstituteOption, line?: SpecialLine) => boolean;
@@ -892,6 +900,7 @@ export function EditableLineItems({
   /** SA-1086: a DRAFT holds no stock, so the live stock note counts its saved lines whole. */
   orderStatus?: string;
 }) {
+  const live = (it: EditItemState) => ({ ...it, priceToday: priceToday?.(it) });
   const isLocked = (id: string) => lockedLineIds?.has(id) === true;
   // SA-1415: a delivered line is taken off only after "Take off" is confirmed (its stock and invoice move).
   const [takeOffId, setTakeOffId] = React.useState<string | null>(null);
@@ -1352,16 +1361,18 @@ export function EditableLineItems({
               )}
 
             {/* BUY_N_GET_M: name the units the live total below nets off. */}
-            {!item.cancelled && editLineFreeUnits(item) > 0 && (
+            {!item.cancelled && !!editLineFreeUnits(live(item)) && (
               <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">
-                {editLineFreeUnits(item)} free
+                {editLineFreeUnits(live(item))} free
               </span>
             )}
 
             {/* Live line total */}
             {!item.cancelled && (
               <span className="money w-20 shrink-0 text-right text-sm font-semibold text-navy">
-                {formatMoney(editLineSubtotal(item))}
+                {editLineFreeUnits(live(item)) === null
+                  ? "—"
+                  : formatMoney(editLineSubtotal(live(item)))}
               </span>
             )}
 

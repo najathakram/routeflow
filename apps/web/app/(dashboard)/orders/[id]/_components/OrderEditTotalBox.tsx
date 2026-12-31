@@ -2,6 +2,7 @@ import { needsLiveCategory } from "@routeflow/pricing";
 import { useQuery } from "@tanstack/react-query";
 import { MoneyInput } from "@/components/MoneyInput";
 import { apiClient } from "@/lib/api-client";
+import { useSubscription } from "@/lib/api/billing";
 import type { Order } from "@/lib/api/orders";
 import { useLineProducts } from "@/lib/api/products";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
@@ -27,8 +28,10 @@ export function useOrderEditTotals(
     stored?: Order["lineItems"] | null;
     shipping: number;
     isTaxExempt?: boolean;
+    /** The customer's price for a product; null while their prices are unread. */
+    priceFor: (product: { id: string }) => number | null;
   },
-): Totals {
+) {
   const stored = o.stored ?? order?.lineItems ?? [];
   const { data: settings } = useQuery<{ taxRate?: number | null }>({
     queryKey: ["settings"],
@@ -37,17 +40,30 @@ export function useOrderEditTotals(
     enabled: o.items.length > 0,
   });
   const { data: products } = useLineProducts(
-    o.items.filter((it) => !storedOf(it, stored)).map((it) => it.productId),
+    o.items
+      .filter(
+        (it) =>
+          !storedOf(it, stored) || (it.promoFreeUnits && it.unitPrice !== it.originalUnitPrice),
+      )
+      .map((it) => it.productId),
   );
   const { data: categories } = useTrackedCategories(undefined, {
     enabled: o.items.some((it) => needsLiveCategory(rateSource(it, stored, products) ?? {})),
   });
-  return orderEditTotals(o.items, stored, {
+  // the plan says whether a customer can have a price of their own
+  const { data: plan } = useSubscription({ staleTime: 60_000 });
+  const priceToday = (it: EditItemState) => {
+    const product = products.find((p) => p.id === it.productId);
+    return product && plan ? o.priceFor(product) : null;
+  };
+  const items = o.items.map((it) => ({ ...it, priceToday: priceToday(it) }));
+  const totals: Totals = orderEditTotals(items, stored, {
     ...{ products, categories, shipping: o.shipping, isTaxExempt: o.isTaxExempt },
     taxPercent: settings ? Number(settings.taxRate) || 0 : order?.taxRatePercent,
     discount: Number(order?.discountAmount ?? 0),
     discountBase: wireDiscountBase(order?.discountTaxBase),
   });
+  return { ...totals, priceToday };
 }
 
 const row = "flex justify-between text-sm text-navy/70 mt-1";
@@ -69,7 +85,7 @@ export function OrderEditTotalBox({
     <div className="ml-auto w-full max-w-xs rounded-lg border border-surface-border bg-surface-raised px-4 py-3">
       <div className="flex justify-between text-sm text-navy/70">
         <span>Subtotal</span>
-        <span className="money text-navy/70">{formatMoney(totals.subtotal)}</span>
+        <span className="money text-navy/70">{moneyOrDash(totals.subtotal)}</span>
       </div>
       {discount > 0 && (
         <div className="flex justify-between text-sm text-success mt-1">

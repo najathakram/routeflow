@@ -38,14 +38,14 @@ const swap = { substituteProductId: "p2", productId: "p2" };
 interface Case {
   row?: object;
   /** What the person changed on the stored line. */
-  edit?: Partial<EditItemState>;
+  edit?: Partial<EditItemState> & { priceToday?: number | null };
   add?: EditItemState;
   /** Order discount, shipping, today's reads. */
   o?: object;
   /** The order's stored figures, read by nothing but the old sum. */
   order?: object;
   /** Subtotal, sales tax, category tax, total. */
-  is: [number, number | null, number, number | null];
+  is: [number | null, number | null, number, number | null];
 }
 const ten = { discount: 10 };
 const cat12 = { ...perPiece, qty: 10, unitPrice: 6, subtotal: 60, categoryTaxAmount: 12 };
@@ -91,6 +91,41 @@ const cases: Record<string, Case> = {
     row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
     edit: { qty: 7 },
     is: [60, 4.95, 0, 64.95],
+  },
+  // the save compares a typed price with the stored one, then with the customer's price today
+  "typed 9.00, the customer's price today: the free unit stays": {
+    row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
+    edit: { unitPrice: 9, priceToday: 9 },
+    is: [45, 3.71, 0, 48.71],
+  },
+  "typed 8.00 while the customer's price is 9.00: none free": {
+    row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
+    edit: { unitPrice: 8, priceToday: 9 },
+    is: [48, 3.96, 0, 51.96],
+  },
+  "typed back to the old 10.00: as stored": {
+    row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
+    edit: { unitPrice: 10, priceToday: 9 },
+    is: [50, 4.13, 0, 54.13],
+  },
+  "12 made 6 at today's 9.00: 2 free made 1": {
+    row: { qty: 12, subtotal: 100, promoFreeUnits: 2 },
+    edit: { qty: 6, unitPrice: 9, priceToday: 9 },
+    is: [45, 3.71, 0, 48.71],
+  },
+  "today's price unread: no figure at all": {
+    row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
+    edit: { unitPrice: 9, priceToday: null },
+    is: [null, null, 0, null],
+  },
+  "today's price unread, the price as stored": {
+    row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
+    edit: { qty: 7, priceToday: null },
+    is: [60, 4.95, 0, 64.95],
+  },
+  "today's price unread, no free units": {
+    edit: { unitPrice: 9, priceToday: null },
+    is: [90, 7.43, 0, 97.43],
   },
   // what Save sends no quantity or price for stays as stored
   "one line billed 5 at 10.00 and 5 at 8.00, another line added": {

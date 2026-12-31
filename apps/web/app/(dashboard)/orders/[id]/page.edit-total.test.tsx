@@ -161,3 +161,90 @@ it("says why the new total is a dash, and only then", async () => {
   expect(await screen.findByText(why)).toBeInTheDocument();
   expect(total()).toBe("New total—");
 });
+
+/** 6 at 10.00 with 1 free. The customer is on tier 2 (9.50), and on tier 3 (9.00) for this product. */
+const freeLine = {
+  ...{ subtotal: 50, tax: 4.13, total: 54.13 },
+  lineItems: [{ ...order.lineItems[0], qty: 6, subtotal: 50, promoFreeUnits: 1 }],
+};
+const reply = (data: unknown) => () => Promise.resolve({ data });
+const prices = {
+  "/settings": reply({ taxRate: 8.25 }),
+  "/customers/c1": reply({ id: "c1", pricingTier: 2 }),
+  "/customers/c1/prices": reply([{ productId: "p1", pricingTier: 3 }]),
+  "/products": reply({
+    data: [{ id: "p1", name: "Widget", pricePerUnit: "10", priceTier2: "9.5", priceTier3: "9" }],
+  }),
+};
+const down = () => Promise.reject(new Error("down"));
+const typePrice = (value: string) => {
+  const input = screen.getByRole("textbox", { name: /^Price/ });
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value } });
+};
+const subtotal = () => beside(within(box()).getByText("Subtotal"));
+const rowAmount = () => document.querySelector("span.money.w-20")!.textContent;
+
+it("a free unit stays at the customer's own price for the product, in the row and the total", async () => {
+  await openPlain(prices, freeLine);
+  typePrice("9");
+  await waitFor(() => expect(total()).toBe("New total$48.71"));
+  expect(screen.getByText("1 free")).toBeInTheDocument();
+  expect(rowAmount()).toBe("$45.00");
+
+  // the tier price beside it is not this customer's price here
+  typePrice("9.5");
+  await waitFor(() => expect(total()).toBe("New total$61.70"));
+  expect(screen.queryByText("1 free")).toBeNull();
+  expect(rowAmount()).toBe("$57.00");
+
+  typePrice("10");
+  await waitFor(() => expect(total()).toBe("New total$54.13"));
+});
+
+it("a price typed for this customer goes before both tiers", async () => {
+  const pack = { ref: "pack", label: null, price: 8.75, listPrice: 10, source: "customer" };
+  await openPlain(
+    {
+      ...prices,
+      "/billing/subscription": reply({ flags: ["flag.units_prices_v2"] }),
+      "/customers/c1/price-layer": reply({ complete: true, products: { p1: [pack] } }),
+    },
+    freeLine,
+  );
+  typePrice("8.75");
+  await waitFor(() => expect(total()).toBe("New total$47.36"));
+  typePrice("9");
+  await waitFor(() => expect(total()).toBe("New total$58.46"));
+});
+
+it.each(["/products", "/customers/c1/prices", "/billing/subscription"])(
+  "%s cannot be read: a dash in the row and the total, and Save stays free",
+  async (url) => {
+    await openPlain({ ...prices, [url]: down }, freeLine);
+    typePrice("9");
+    await waitFor(() => expect(total()).toBe("New total—"));
+    expect(rowAmount()).toBe("—");
+    expect(subtotal()).toBe("Subtotal—");
+    expect(screen.queryByText("1 free")).toBeNull();
+    expect(screen.getByRole("button", { name: /^save changes$/i })).toBeEnabled();
+  },
+);
+
+it("a customer changing the count of that line asks for no product and sees the figure", async () => {
+  get.mockClear();
+  seedSession("CUSTOMER");
+  const refused = () => Promise.reject({ response: { status: 403 } });
+  await openPlain(
+    { "/settings": refused, "/products": refused, "/customers/c1/prices": refused },
+    { ...freeLine, taxRatePercent: 8.25 },
+  );
+  fireEvent.change(screen.getByRole("spinbutton", { name: /^Qty/ }), { target: { value: "7" } });
+  await waitFor(() => expect(total()).toBe("New total$64.95"));
+  expect(rowAmount()).toBe("$60.00");
+  expect(get.mock.calls.filter(([, o]) => o?.params?.ids)).toEqual([]);
+
+  // a price typed there can't be compared: nothing is guessed
+  typePrice("9");
+  await waitFor(() => expect(total()).toBe("New total—"));
+});

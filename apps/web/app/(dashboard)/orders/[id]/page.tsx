@@ -414,6 +414,7 @@ export default function OrderDetailPage() {
     stored: stale.baseLines(),
     shipping: editShippingFee,
     isTaxExempt: customerDetail && !!customerDetail.isTaxExempt,
+    priceFor: (p) => (pricingReady && priceLayer.lineReady(p.id) ? tierPriceFor(p) : null),
   });
   const leaveGuard = useOrderEditLeaveGuard(editDirty, cancelEditMode, router);
   // #2406: an inline return started in edit mode, folded into the SAME updateOrderItems write.
@@ -1485,6 +1486,7 @@ export default function OrderDetailPage() {
                   canEditPrice={canEdit}
                   priceHistory={priceHistory}
                   tierPriceFor={tierPriceFor}
+                  priceToday={newTotals.priceToday}
                   isSpecialTierFor={isSpecialTierFor}
                   tierForProductId={tierForProductId}
                   layerOf={priceLayer.layerOf}

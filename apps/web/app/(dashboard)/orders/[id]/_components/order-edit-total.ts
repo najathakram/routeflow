@@ -10,7 +10,12 @@ import {
 import type { OrderItem } from "@/lib/api/orders";
 import type { TrackedCategory } from "@/lib/api/tracked-categories";
 import { lineOwnPack } from "@/lib/line-own-pack";
-import { buildItemUpdates, editLineSubtotal, type EditItemState } from "./order-line-edit";
+import {
+  buildItemUpdates,
+  editLineFreeUnits,
+  editLineSubtotal,
+  type EditItemState,
+} from "./order-line-edit";
 
 /** `GET /orders/:id` sends each line's stored category rate too. */
 type StoredLine = OrderItem &
@@ -72,10 +77,10 @@ export interface OrderEditTotalsInput {
 
 /**
  * W-3683: the edited order's figures as the save works them out (`editedOrderTotals`, `recomputeLineCategoryTaxes`). Tax and
- * total are null while a read they need is missing.
+ * total are null while a read they need is missing, and the subtotal too when a line's free units hang on one.
  */
 export function orderEditTotals(
-  items: readonly EditItemState[],
+  items: readonly (EditItemState & { priceToday?: number | null })[],
   stored: readonly StoredLine[],
   o: OrderEditTotalsInput,
 ) {
@@ -99,5 +104,7 @@ export function orderEditTotals(
       return { subtotal, taxRate: (o.taxPercent ?? 0) / 100, categoryTaxAmount: levy.amount };
     });
   const totals = sumInvoiceTotals(lines, { ...o, discountBase: o.discountBase });
+  if (items.some((it) => !it.cancelled && editLineFreeUnits(it) === null))
+    return { subtotal: null, categoryTax: 0, regularTax: null, total: null };
   return known ? totals : { ...totals, regularTax: null, total: null };
 }
