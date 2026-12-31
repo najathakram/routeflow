@@ -425,9 +425,12 @@ export default function ProductDetailPage() {
     msrpNumber != null && wholesalePerPiece > 0 && msrpNumber < wholesalePerPiece;
 
   // W-3743: the family chosen in the form, and the name only when someone typed another one.
-  const draftFamily: string | null = editDraft.parentProductId
-    ? (allProducts.find((p: any) => p.id === editDraft.parentProductId)?.name ??
-      (editDraft.parentProductId === product.parentProductId ? product.parent?.name : null) ??
+  // The draft holds a family only once a person chose one: an untouched form follows a move made meanwhile (W-3607).
+  const formParentId: string =
+    (editDraft.parentProductId as string | undefined) ?? product.parentProductId ?? "";
+  const draftFamily: string | null = formParentId
+    ? (allProducts.find((p: any) => p.id === formParentId)?.name ??
+      (formParentId === product.parentProductId ? product.parent?.name : null) ??
       null)
     : null;
   // An emptied field counts as not typed: the stored name stays.
@@ -436,7 +439,7 @@ export default function ProductDetailPage() {
       ? undefined
       : (editDraft.name as string);
   // One body: the lines above and below the fields show what Save sends.
-  const draftParentId = (editDraft.parentProductId as string) || undefined;
+  const draftParentId = formParentId || undefined;
   const draftFlavor = (editDraft.variantName as string) ?? "";
   const draftNames = nameBody(product, draftParentId, draftFlavor, typedName);
   const draftMoves = draftParentId !== product.parentProductId;
@@ -475,7 +478,6 @@ export default function ProductDetailPage() {
       msrp: product.msrp != null ? String(parseFloat(String(product.msrp))) : "",
       category: product.category ?? "",
       description: product.description ?? "",
-      parentProductId: product.parentProductId ?? "",
       variantName: product.variantName ?? "",
       trackedCategoryId: product.trackedCategory?.id ?? "",
       trackedSubcategoryId: product.trackedSubcategory?.id ?? "",
@@ -538,7 +540,7 @@ export default function ProductDetailPage() {
     packSave.mutate(
       {
         id: id,
-        name: draft.parentProductId ? draftNames.name : typedName,
+        name: formParentId ? draftNames.name : typedName,
         unit: unitToSend,
         // SA-797a: every save carries unitsPerBox, so every save sends the pack the form opened with.
         ...expectedPackFor(
@@ -575,7 +577,7 @@ export default function ProductDetailPage() {
         ...(hasMsrpAddon
           ? { msrp: draft.msrp?.trim() ? String(parseFloat(draft.msrp)) : null }
           : {}),
-        ...(draft.parentProductId
+        ...(formParentId
           ? {
               parentProductId: draft.parentProductId,
               variantName: draftNames.variantName,
@@ -1398,7 +1400,7 @@ export default function ProductDetailPage() {
                   <div className="mb-4">
                     <ProductNameField
                       product={product}
-                      parentId={editDraft.parentProductId as string}
+                      parentId={formParentId}
                       builtName={draftShownName}
                       value={(editDraft.name as string) ?? ""}
                       onChange={(name) => setEditDraft((d) => ({ ...d, name }))}
@@ -1588,7 +1590,7 @@ export default function ProductDetailPage() {
                       label="Variant of"
                       value={
                         <select
-                          value={(editDraft.parentProductId as string) ?? ""}
+                          value={formParentId}
                           onChange={(e) =>
                             setEditDraft((d) => ({
                               ...d,
@@ -1611,7 +1613,7 @@ export default function ProductDetailPage() {
                   )}
                   {/* Flavor / variety: a variant's own name, or the label of a product that has variants */}
                   {isEditing &&
-                    ((editDraft.parentProductId as string) ||
+                    (formParentId ||
                       (!product.parentProductId && (product.variants?.length ?? 0) > 0)) && (
                       <InfoRow
                         label="Flavor / variety"

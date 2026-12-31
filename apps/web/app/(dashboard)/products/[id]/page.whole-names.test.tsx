@@ -353,7 +353,9 @@ describe("W-3607: take it out of its family", () => {
   const api = jest.requireMock("@/lib/api-client").apiClient as Record<string, jest.Mock>;
   const family = (parentProductId: string | null) =>
     api.get.mockImplementation((url: string) =>
-      Promise.resolve({ data: /^\/products\/v\d$/.test(url) ? { parentProductId } : [] }),
+      Promise.resolve({
+        data: /^\/products\/v\d$/.test(url) ? { ...SHORT, parentProductId } : [],
+      }),
     );
   const takeOut = () =>
     act(
@@ -374,7 +376,7 @@ describe("W-3607: take it out of its family", () => {
     expect(api.patch.mock.calls).toEqual([["/products/v2", { parentProductId: null }]]);
     const note = toast.mock.calls[0][0];
     expect(note).toMatchObject({
-      title: "Taken out of the family Acme Bar 20K",
+      title: "Acme Bar 20K - Lime was taken out of the family Acme Bar 20K",
       description: 'This product is now called "Lime".',
       action: { label: "Undo" },
     });
@@ -382,6 +384,43 @@ describe("W-3607: take it out of its family", () => {
     cleanup(); // the page is left before Undo
     await act(async () => note.action.onClick());
     expect(api.patch.mock.calls[1]).toEqual(["/products/v2", { parentProductId: "p1" }]);
+  });
+
+  /** The page of `product` with its edit form open, while the product becomes `next` behind it. */
+  const editWhile = (product: Record<string, unknown>, next: Record<string, unknown>) => {
+    current = product;
+    const { rerender } = mount();
+    fireEvent.click(screen.getAllByTitle("Edit product")[0]);
+    current = next;
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProductDetailPage />
+      </QueryClientProvider>,
+    );
+  };
+  const OUT = { ...MARKED, parentProductId: null, parent: null };
+
+  it("Undo beside an open edit: its Save leaves the product in the family", () => {
+    editWhile(OUT, MARKED);
+    expect(field("Variant of")).toHaveValue("p1");
+    expect(saved().parentProductId).toBeUndefined();
+  });
+
+  it("the other way round: a product taken out meanwhile stays out", () => {
+    editWhile(MARKED, OUT);
+    expect(field("Variant of")).toHaveValue("");
+    expect(saved().parentProductId).toBeUndefined();
+  });
+
+  it("'Variant of' chosen in the form is sent: None, and another family", () => {
+    edit(MARKED);
+    type("Variant of", "");
+    expect(saved().parentProductId).toBeNull();
+    cleanup();
+    mutate.mockReset();
+    edit(ALONE);
+    type("Variant of", "p1");
+    expect(saved().parentProductId).toBe("p1");
   });
 
   it("not beside an open edit, whose Save would put it back: 'Variant of' is there", () => {

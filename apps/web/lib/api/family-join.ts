@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useOptionalToast, type ToastData } from "@routeflow/ui/web";
-import type { FamilyJoinDto, FamilyRef } from "@routeflow/types";
+import { displayProductName, type FamilyJoinDto, type FamilyRef } from "@routeflow/types";
 import { apiClient } from "@/lib/api-client";
 import { genericToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { moveNote } from "@/lib/kept-labels-copy";
@@ -105,8 +105,9 @@ export function useFamilyJoin() {
       : "Couldn't take it out of the family";
     await send(failed, async () => {
       const { data: now } = await apiClient.get(`/products/${id}`);
+      const name = displayProductName(now);
       if ((now.parentProductId ?? null) !== (back ? null : family.id)) {
-        const description = "This product was moved already. Its own page shows where it is now.";
+        const description = `${name} was moved already. Its own page shows where it is now.`;
         return void toast({ variant: "warning", title: "Nothing was changed", description });
       }
       const parentProductId = back ? family.id : null;
@@ -114,7 +115,7 @@ export function useFamilyJoin() {
       void qc.invalidateQueries({ queryKey: auditHistoryKey("Product", id) });
       toast({
         variant: "success",
-        title: `${back ? "Added to" : "Taken out of"} the family ${family.name}`,
+        title: `${name} was ${back ? "added to" : "taken out of"} the family ${family.name}`,
         description: moveNote(data, back ? family.name : null) ?? undefined,
         ...(!back && { action: { label: "Undo", onClick: () => void move(id, family, true) } }),
       });

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { useFamilyJoin } from "@/lib/api/family-join";
 import { CreateFamilyModal } from "./CreateFamilyModal";
@@ -38,12 +38,21 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (name: string | RegExp) => act(async () => void fireEvent.click(button(name)));
 const OUT = /^Take out of family/;
 const mint = `Take out of family: ${MINT.name}`;
+const TAKEN = `${MINT.name} was taken out of the family ${BAR}`;
+/** The server's products: each GET answers the one asked for, in this family now. */
+const inFamily = (parentProductId: string | null) =>
+  get.mockImplementation((url: string) => {
+    const product = url.endsWith("/v2") ? LIME : MINT;
+    const parent = parentProductId ? { id: parentProductId, name: BAR } : null;
+    return Promise.resolve({ data: { ...product, parentProductId, parent } });
+  });
 const fail = (status: number, data: object) =>
   patch.mockRejectedValueOnce(Object.assign(new Error("RAW"), { response: { status, data } }));
 
 beforeEach(() => {
   patch.mockReset().mockResolvedValue({ data: MINT });
-  get.mockReset().mockResolvedValue({ data: { parentProductId: "fam1" } });
+  get.mockReset();
+  inFamily("fam1");
   role = "OPERATOR";
 });
 
@@ -54,22 +63,35 @@ it("takes out that product only, switches nothing off and doesn't open it", asyn
   expect(button(mint)).toHaveClass("relative", "z-10", "min-h-11"); // above the row's link, 44 px
   await press(mint);
   expect(patch.mock.calls).toEqual([["/products/v1", { parentProductId: null }]]);
-  expect(screen.getByText(`Taken out of the family ${BAR}`)).toBeInTheDocument();
+  expect(screen.getByText(TAKEN)).toBeInTheDocument();
 });
 
 it("Undo puts it back into the same family", async () => {
   renderWithProviders(<Page />);
   await press(mint);
-  get.mockResolvedValue({ data: { parentProductId: null } });
+  inFamily(null);
   await press("Undo");
   expect(patch.mock.calls[1]).toEqual(["/products/v1", { parentProductId: "fam1" }]);
-  expect(screen.getByText(`Added to the family ${BAR}`)).toBeInTheDocument();
+  expect(screen.getByText(`${MINT.name} was added to the family ${BAR}`)).toBeInTheDocument();
+});
+
+it("two taken out: each note names its product, and its Undo puts back that one only", async () => {
+  renderWithProviders(<Page />);
+  await press(mint);
+  patch.mockResolvedValue({ data: LIME });
+  await press("Take out of family: Lime");
+  expect(screen.getByText(TAKEN)).toBeInTheDocument();
+  const second = screen.getByText(`${BAR} - Lime was taken out of the family ${BAR}`);
+  inFamily(null);
+  const undo = within(second.closest("li")!).getByRole("button", { name: "Undo" });
+  await act(async () => void fireEvent.click(undo));
+  expect(patch.mock.calls.slice(2)).toEqual([["/products/v2", { parentProductId: "fam1" }]]);
 });
 
 it("Undo leaves a product alone that somebody else moved meanwhile", async () => {
   renderWithProviders(<Page />);
   await press(mint);
-  get.mockResolvedValue({ data: { parentProductId: "other" } });
+  inFamily("other");
   await press("Undo");
   expect(patch).toHaveBeenCalledTimes(1);
   expect(screen.getByText("Nothing was changed")).toBeInTheDocument();
@@ -99,7 +121,7 @@ it.each([
     expect(document.body.textContent).not.toMatch(/RAW/);
     expect(button(mint)).toBeInTheDocument();
     await press("Try again");
-    expect(screen.getByText(`Taken out of the family ${BAR}`)).toBeInTheDocument();
+    expect(screen.getByText(TAKEN)).toBeInTheDocument();
   },
 );
 
