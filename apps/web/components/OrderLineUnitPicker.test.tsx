@@ -412,6 +412,19 @@ describe("OrderLineUnitPicker held snapshot (SA-1044 A-2/A-3)", () => {
     );
   });
 
+  it("W-3832: a stored line at its own price keeps it, at first sight and when the tier moves", () => {
+    mockUnits = [CASE];
+    const onChange = jest.fn();
+    const stored = { ...caseLine, unitsPerBox: 24, unitPrice: 470 };
+    const held = { unitLabel: "Case", unitsPerBox: 288, unitPrice: 470, listPrice: 480 };
+    const at = (tier: number) => (
+      <OrderLineUnitPicker line={stored} held={held} tier={tier} onChange={onChange} />
+    );
+    const view = render(at(1));
+    view.rerender(at(2));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("A-2 resized: the ladder's Case is 24 (the pack size); the held Case of 100 keeps its snapshot", () => {
     mockUnits = [{ ...CASE, factorToBase: 24, price: "30.00" }];
     const onChange = jest.fn();

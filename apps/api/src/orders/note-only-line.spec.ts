@@ -1,0 +1,76 @@
+/**
+ * W-3832, the server half: each body the order edit page sends (the page's own table, proved there by
+ * note-only-line.test.tsx) goes through the real `updateOrderItems`, and the line must hold the money the table says. A row
+ * without `stores` changes no money: the server may write the note and nothing else.
+ */
+import { buildOrdersService, operatorPayload } from "./testing/orders-service-harness";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { operatorWithRights } from "../common/testing/operator-with-rights";
+
+type Fields = Record<string, unknown>;
+type Row = { name: string; line: string; over?: Fields; sends: Fields | null; stores?: Fields };
+const table: { lines: Record<string, Fields>; rows: Row[] } = JSON.parse(
+  readFileSync(
+    join(__dirname, "../../../web/app/(dashboard)/orders/[id]/note-only-line.table.json"),
+    "utf8",
+  ),
+);
+
+const PRODUCT = {
+  ...{ id: "p-1", name: "Widget", unit: "ea", unitsPerBox: null, pricePerUnit: 2 },
+  ...{ category: null, trackedCategoryId: null, trackedSubcategoryId: null },
+};
+const level = (label: string, factorToBase: number, price: string) => ({
+  ...{ id: `u-${label}`, productId: "p-1", label, factorToBase, price, sortOrder: 0 },
+  ...{ priceTier2: null, priceTier3: null, priceTier4: null, priceTier5: null },
+});
+
+async function store(r: Row, sends: Fields) {
+  const { service, prisma } = await buildOrdersService();
+  operatorWithRights(prisma, operatorPayload as never);
+  const line: Fields = {
+    ...{ id: "li-1", orderId: "ord-1", productId: "p-1", name: null, status: "PENDING" },
+    ...{ deliveredQty: 0, invoicedQty: 0, priceType: "STANDARD", originalPrice: null },
+    ...{ overrideReason: null, overriddenBy: null, promoFreeUnits: null, trackedCategoryId: null },
+    ...{ position: 0, createdAt: new Date("2026-01-01"), ...table.lines[r.line], ...r.over },
+  };
+  prisma.order.findUnique.mockResolvedValue({
+    ...{ id: "ord-1", customerId: "cust-1", orderNumber: "ORD-1", status: line.status },
+    ...{ source: "APP", urgent: false, subtotal: line.subtotal, tax: 0, total: line.subtotal },
+    ...{ customer: { businessName: "Acme Retail" }, routeRun: null, lineItems: [line] },
+  });
+  prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", pricingTier: 1 });
+  prisma.customerPrice.findMany.mockResolvedValue([]);
+  prisma.product.findFirst.mockResolvedValue(PRODUCT);
+  prisma.product.findUnique.mockResolvedValue(PRODUCT);
+  prisma.product.findMany.mockResolvedValue([PRODUCT]);
+  prisma.productUnit.findMany.mockResolvedValue([
+    level("Case", 12, "24.00"),
+    level("Pack", 6, "12.00"),
+  ]);
+  prisma.orderItem.findMany.mockResolvedValue([line]);
+  await service.updateOrderItems(
+    "ord-1",
+    { items: [{ id: "li-1", ...sends }], replaceAll: false } as never,
+    operatorPayload as never,
+  );
+  const written = prisma.orderItem.update.mock.calls
+    .map((c) => c[0])
+    .filter((c) => c.where.id === "li-1")
+    .reduce((all, c) => ({ ...all, ...c.data }), {} as Fields);
+  return { line, written };
+}
+
+describe("what the server stores for each body the order edit page sends (W-3832)", () => {
+  it.each(table.rows.flatMap((r) => (r.sends ? [[r.name, r, r.sends] as const] : [])))(
+    "%s",
+    async (_name, r, sends) => {
+      const { line, written } = await store(r, sends);
+      if (!r.stores) return expect(written).toEqual({ notes: sends.notes });
+      const after = { ...line, ...written };
+      const { qty, unitPrice, subtotal } = after;
+      expect({ qty, unitPrice, subtotal }).toEqual(r.stores);
+    },
+  );
+});

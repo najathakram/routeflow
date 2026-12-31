@@ -1,0 +1,219 @@
+{
+  "_": "W-3832: one table, read by note-only-line.test.tsx here (what the page sends) and by apps/api/src/orders/note-only-line.spec.ts (what the server then stores). `does` is what the person does; `sends` null = nothing.",
+  "lines": {
+    "split": {
+      "qty": 40,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "subtotal": 80
+    },
+    "loose": {
+      "qty": 44,
+      "boxes": 3,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "subtotal": 88
+    },
+    "eight": {
+      "qty": 8,
+      "boxes": 0,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "subtotal": 16
+    },
+    "adjusted": {
+      "qty": 44,
+      "boxes": 3,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 23,
+      "subtotal": 84.33
+    },
+    "adjustedWhole": {
+      "qty": 36,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 23,
+      "subtotal": 69
+    },
+    "plain": {
+      "qty": 5,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitLabel": null,
+      "unitPrice": 5,
+      "subtotal": 25
+    },
+    "unlisted": {
+      "productId": null,
+      "name": "Pallet fee",
+      "qty": 5,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitLabel": null,
+      "unitPrice": 5,
+      "subtotal": 20
+    }
+  },
+  "rows": [
+    {
+      "name": "a split that disagrees with its count",
+      "line": "split",
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a split that agrees",
+      "line": "loose",
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a plain line",
+      "line": "plain",
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "loose pieces only",
+      "line": "eight",
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a discount of its own (5.00 off)",
+      "line": "plain",
+      "over": { "subtotal": 20 },
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a free unit",
+      "line": "plain",
+      "over": { "promoFreeUnits": 1, "subtotal": 20 },
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a category tax",
+      "line": "split",
+      "over": { "categoryTaxAmount": 4.4 },
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a delivered line",
+      "line": "split",
+      "over": { "status": "DELIVERED", "deliveredQty": 40, "lineEditMode": "CORRECT" },
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "one of two lines of a product",
+      "line": "split",
+      "twice": true,
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a charge typed by name",
+      "line": "unlisted",
+      "does": [["note", "Top shelf"]],
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a price typed and typed back",
+      "line": "split",
+      "does": [
+        ["price", "30"],
+        ["price", "24"]
+      ],
+      "sends": null
+    },
+    {
+      "name": "a quantity changed and put back",
+      "line": "split",
+      "does": [
+        ["count", "4"],
+        ["count", "3"]
+      ],
+      "sends": null
+    },
+    {
+      "name": "a note and a quantity",
+      "line": "split",
+      "does": [
+        ["note", "Top shelf"],
+        ["count", "4"]
+      ],
+      "sends": { "qty": 4, "unitLabel": "Case", "productId": "p-1", "notes": "Top shelf" },
+      "stores": { "qty": 48, "unitPrice": 24, "subtotal": 96 }
+    },
+    {
+      "name": "price adjusted to 23.00, list 24.00: opened and saved",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [],
+      "shows": "$84.33",
+      "sends": null
+    },
+    {
+      "name": "price adjusted, no loose pieces: opened and saved",
+      "line": "adjustedWhole",
+      "ladder": true,
+      "does": [],
+      "shows": "$69.00",
+      "sends": null
+    },
+    {
+      "name": "price adjusted: a note",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [["note", "Top shelf"]],
+      "shows": "$84.33",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "price adjusted: a quantity is at the line's own price",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [["count", "4"]],
+      "shows": "$92.00",
+      "sends": { "qty": 4, "unitLabel": "Case", "productId": "p-1" },
+      "stores": { "qty": 48, "unitPrice": 23, "subtotal": 92 }
+    },
+    {
+      "name": "price adjusted: another unit and back, same count",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["unit", "Case"],
+        ["count", "3"]
+      ],
+      "shows": "$84.33",
+      "sends": null
+    },
+    {
+      "name": "price adjusted: another unit takes that unit's price",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "unitPrice": 12 },
+      "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    }
+  ]
+}

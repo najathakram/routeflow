@@ -629,6 +629,38 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     120_000,
   );
 
+  it.each<[string, Change, number, number, number]>([
+    ["a note on it", { a: { notes: "Top shelf" } }, 80, 100, 0],
+    ["another line changed", { b: { qty: 4 } }, 80, 96, 0],
+    ["4 Cases", { a: { qty: 4 } }, 96, 116, -16],
+  ])(
+    "W-3832: 80 pieces stored as 3 Cases of 24, %s: the line $%i, the sale $%i",
+    async (_name, change, amount, total, shelf) => {
+      const s = await seed({ unit: true });
+      const p: any = h.prisma;
+      const mine = { where: { tenantId: s.tenantId, productId: s.pA.id } };
+      const eighty = { qty: 80, subtotal: 80 };
+      await p.orderItem.updateMany({ ...mine, data: { ...eighty, invoicedQty: 80 } });
+      await p.invoiceItem.updateMany({ ...mine, data: eighty });
+      await p.stockMovement.updateMany({ ...mine, data: { quantity: -80 } });
+      for (const model of ["order", "invoice"])
+        await p[model].updateMany({
+          where: { tenantId: s.tenantId },
+          data: { subtotal: 100, total: 100 },
+        });
+      const onShelf = async () =>
+        Number((await p.product.findUnique({ where: { id: s.pA.id } })).currentStock);
+      const before = await onShelf();
+      await byInvoice(s, change);
+      const { invoices, order } = await book(s);
+      const line = invoices[0].items.find((r: any) => r.p === "A");
+      expect([line.qty, line.price, line.subtotal]).toEqual([amount, 24, amount]);
+      expect([invoices[0].total, order.total]).toEqual([total, total]);
+      expect((await onShelf()) - before).toBe(shelf);
+    },
+    90_000,
+  );
+
   it.each<["order" | "invoice"]>([["order"], ["invoice"]])(
     "a hand-added fee on one draft of a split stays, saved from the %s: $50, the fee row still there",
     async (door) => {

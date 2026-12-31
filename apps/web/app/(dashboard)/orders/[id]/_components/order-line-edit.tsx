@@ -530,10 +530,10 @@ export function buildItemUpdates(
     } else if (edited.substituteProductId) {
       updates.push(substituteDtoUpdate(edited, priceEditAllowed));
     } else if (edited.isUnlisted && (qtyChanged || priceChanged || nameChanged || noteChanged)) {
-      // Rename / reprice an existing unlisted line: { id, name?, qty, unitPrice? }.
+      // Rename / reprice an existing unlisted line: { id, name?, qty?, unitPrice? }.
       updates.push({
         id: edited.id,
-        qty: edited.qty,
+        ...(qtyChanged || priceChanged ? { qty: edited.qty } : {}),
         ...correctedQtyFields(orig, qtyChanged),
         ...(nameChanged ? { name: edited.productName.trim() } : {}),
         ...(priceChanged ? { unitPrice: edited.unitPrice } : {}),
@@ -547,8 +547,11 @@ export function buildItemUpdates(
         overrideReason: (edited.overrideReason ?? "").trim(),
         ...notePatch,
       });
-    } else if (edited.packLocked) {
-      // SA-1097 A-2: a pack-locked line takes a note only - no qty or split, so the server's note-only path writes it.
+    } else if (
+      edited.packLocked ||
+      (!qtyChanged && !priceChanged && edited.unitLabel === edited.originalUnitLabel)
+    ) {
+      // SA-1097 A-2, W-3832: a note alone names no qty, split or unit: the server prices any line it gets a count for.
       if (noteChanged) updates.push({ id: edited.id, action: "UPDATE", ...notePatch });
     } else if (qtyChanged || priceChanged || noteChanged) {
       // SA-1546 M2: a correctable line's price-only edit names no quantity (a price is never a delivered statement); a changed
@@ -1133,6 +1136,8 @@ export function EditableLineItems({
       overrideReason: undefined,
       reasonBaselinePrice: option.price,
       priceEdited: false, // #2381: a unit change prices from the ladder
+      // W-3832: back on the line's own unit, it is at the line's own price
+      ...(!refresh && option.value === current.originalUnitLabel ? restoredPrice(current) : {}),
     });
   }
 
