@@ -1,4 +1,5 @@
 import * as React from "react";
+import { flushSync } from "react-dom";
 
 /**
  * Keyboard navigation for a combobox-style search + results list (ArrowUp/ArrowDown move the
@@ -48,6 +49,13 @@ export function useListboxNav<T>({
   const optionId = (i: number) => `${idPrefix}-opt-${i}`;
   const listId = `${idPrefix}-list`;
 
+  /** An arrow key's move: the row it marks is scrolled into view. A hover or new results never scroll. */
+  const move = (to: (h: number) => number) => {
+    flushSync(() => setHighlight(to));
+    const marked = document.getElementById(listId)?.querySelector('[aria-selected="true"]');
+    marked?.scrollIntoView?.({ block: "nearest" });
+  };
+
   /** Returns true when the key was consumed (the caller then skips its own handling). */
   const onKeyDown = (e: React.KeyboardEvent): boolean => {
     // Escape is let through a prevented event: a window around the list marks Escape handled so an enclosing dialog does not
@@ -55,12 +63,14 @@ export function useListboxNav<T>({
     if ((e.defaultPrevented && e.key !== "Escape") || !open) return false;
     // IME composition (isComposing / legacy keyCode 229): the keys belong to the IME, not the list.
     if (e.nativeEvent?.isComposing || e.keyCode === 229) return false;
-    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-    if (step && items.length > 0) {
+    if (e.key === "ArrowDown" && items.length > 0) {
       e.preventDefault();
-      const next = Math.min(Math.max(highlight + step, 0, initial), items.length - 1);
-      setHighlight(next);
-      document.getElementById(optionId(next))?.scrollIntoView?.({ block: "nearest" });
+      move((h) => Math.min(h + 1, items.length - 1));
+      return true;
+    }
+    if (e.key === "ArrowUp" && items.length > 0) {
+      e.preventDefault();
+      move((h) => Math.max(h - 1, initial < 0 ? 0 : initial));
       return true;
     }
     if (e.key === "Enter" && highlight >= 0 && items[highlight] !== undefined) {
