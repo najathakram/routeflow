@@ -86,6 +86,8 @@ const ALLOWED: Record<string, string> = {
     "W-2424: a product select for the requested line; the label is only read",
   "product-labels/product-labels.service.ts": "a select of variantName (read)",
   "products/dto/bulk-assign-parent.dto.ts": "the request DTO (validated, then handed to update())",
+  "products/product-family-links.service.ts":
+    "W-3743: links through bulkAssignParent and undoes through ProductsService.update(), with the names update() stored; its own writes are the heading (createFamilyContainer) and an audit row",
   "products/product-parent.ts":
     "writeFamilyAssigned: variantName is AUDIT META on product.family_assigned (SA-823b); writes no product row",
   "import/product-family-import.service.ts":

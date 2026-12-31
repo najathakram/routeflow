@@ -782,3 +782,49 @@ describe("flavorGroups (W-3657)", () => {
     expect(flavorGroups([mint, lime, child]).size).toBe(0);
   });
 });
+
+describe("findProductLines with families (W-3743)", () => {
+  const FAMILY = "Acme Bar 15K 5CT";
+  const inFamily = (name: string, id = "fam", family = FAMILY) => ({
+    ...product(name, { parentProductId: id, pricePerUnit: 10, unitsPerBox: 5 }),
+    parent: { name: family },
+    nameIsWhole: true,
+  });
+  const three = ["Mint", "Lime", "Kiwi"].map((f) => inFamily(`${FAMILY} - ${f}`));
+  const grape = priced([`${FAMILY} - Grape`]);
+  const find = (catalog: Parameters<typeof findProductLines>[0]) =>
+    findProductLines(catalog, [], { families: true });
+
+  it("offers a new flavor to the family its line is in, by id", () => {
+    const [found, ...more] = find([...three, ...grape]);
+    expect(more).toEqual([]);
+    expect(found).toEqual({
+      name: FAMILY,
+      known: true,
+      families: [{ id: "fam", name: FAMILY }],
+      products: [{ id: `${FAMILY} - Grape`, name: `${FAMILY} - Grape`, text: "Grape" }],
+      doubts: [],
+    });
+    // a page that didn't ask gets no offer it can't save: as before
+    expect(findProductLines([...three, ...grape], [])).toEqual([]);
+  });
+
+  it("knows an old short row by its family, and never offers a heading or a full family", () => {
+    const short = { ...inFamily("Mint"), nameIsWhole: false };
+    expect(find([short, ...grape])[0].families).toEqual([{ id: "fam", name: FAMILY }]);
+    expect(find(three)).toEqual([]);
+    const heading = { ...product(FAMILY), kind: "FAMILY" };
+    expect(find([heading, ...grape])).toEqual([]);
+  });
+
+  it("measures by the family, and doubts when two fit", () => {
+    const dear = priced([`${FAMILY} - Grape`, `${FAMILY} - Plum`, `${FAMILY} - Rose`], 12);
+    expect(find([three[0], ...dear])[0].doubts).toEqual([
+      { why: "price", odd: ["Grape", "Plum", "Rose"] },
+    ]);
+    const other = inFamily(`${FAMILY} China - Mint`, "cn", `${FAMILY} China`);
+    const [found] = find([other, ...three, ...grape]);
+    expect(found.families.map((f) => f.id)).toEqual(["fam", "cn"]);
+    expect(found.doubts).toEqual([{ why: "families", odd: [FAMILY, `${FAMILY} China`] }]);
+  });
+});

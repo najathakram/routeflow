@@ -37,7 +37,6 @@ import { UpdateProductDto } from "./dto/update-product.dto";
 import { FamilyMovePreviewDto } from "./dto/family-move-preview.dto";
 import { ListProductsDto } from "./dto/list-products.dto";
 import { ImportProductsDto } from "./dto/import-products.dto";
-import { BulkAssignParentDto } from "./dto/bulk-assign-parent.dto";
 import { BulkDeleteProductsDto } from "./dto/bulk-delete-products.dto";
 import { BulkSetMsrpDto } from "./dto/bulk-set-msrp.dto";
 import { redactProductCost } from "../common/cost-fields";
@@ -144,16 +143,6 @@ export class ProductsController {
   @Roles(UserRole.TENANT_ADMIN)
   importFromZoho(@Body() dto: ImportProductsDto) {
     return this.productsService.importFromZoho(dto);
-  }
-
-  // Must be declared before :id to avoid route collision
-  @Post("bulk-assign-parent")
-  @Roles(UserRole.OPERATOR)
-  bulkAssignParent(@Body() dto: BulkAssignParentDto, @CurrentUser() user: JwtPayload) {
-    return this.productsService.bulkAssignParent(dto, {
-      actorId: user.sub ?? null,
-      actorName: user.username ?? null,
-    });
   }
 
   // Must be declared before :id to avoid route collision. The primary MSRP

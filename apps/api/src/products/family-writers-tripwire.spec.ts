@@ -230,6 +230,7 @@ describe("SA-823: one family creator, one reparent path, units v2 untouched", ()
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
     expect(holders).toEqual([
       ["audit/audit-actions.constant.ts", 1],
+      ["products/product-family-links.service.ts", 1], // W-3743: the Undo reads the rows back
       ["products/product-parent.ts", 1],
     ]);
     // global regexes so a SECOND call in any body is caught
@@ -262,7 +263,7 @@ describe("SA-823: one family creator, one reparent path, units v2 untouched", ()
     expect(methodBody(ps, "unlinkFromParent")).toMatch(/this\.update\(/);
   });
 
-  it("T13 (PR-2): createFamilyContainer is called only by createFamily, the import's ensureFamily and the SA-1027 catalog copy; the import family branch writes no productUnit and no Product row itself", () => {
+  it("T13 (PR-2): createFamilyContainer is called only by createFamily, the import's ensureFamily, the SA-1027 catalog copy and the W-3743 bulk link; the import family branch writes no productUnit and no Product row itself", () => {
     const CALL = /createFamilyContainer\(/g;
     const callers = files
       .filter((f) => count(CALL, f.src) > 0)
@@ -273,6 +274,8 @@ describe("SA-823: one family creator, one reparent path, units v2 untouched", ()
       ["catalog-copy/catalog-copy.service.ts", 1],
       ["import/product-family-import.service.ts", 1],
       ["products/product-families.service.ts", 2], // its definition and the createFamily call
+      // W-3743: a bulk link makes the heading it was given a name for, after reserveFamilyName
+      ["products/product-family-links.service.ts", 1],
     ]);
     const imp = srcOf("import/product-family-import.service.ts");
     expect(imp).not.toMatch(/\bproductUnit\b/);

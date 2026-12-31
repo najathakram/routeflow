@@ -11,6 +11,9 @@ export interface FamilyProduct {
   parent?: { name: string } | null;
   /** The name a line of it reads ("Family - Flavor"), where `name` holds the flavor only. */
   fullName?: string;
+  /** What `findProductLines` reads for families: `name` is complete, and FAMILY is a heading. */
+  nameIsWhole?: boolean;
+  kind?: string;
 }
 
 /**

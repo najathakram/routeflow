@@ -73,7 +73,7 @@ import { blankToUndefined } from "./dto/family.dto";
  * is a 409 FAMILY_ROWS_CONFLICT listing EVERY conflicting row. The cap is 200 rows per call.
  */
 const CODE_FIELDS: readonly CodeField[] = ["sku", "barcode", "unitSku"];
-const MAX_ROWS = 200;
+export const MAX_ROWS = 200;
 
 /**
  * B998: a formula-led VARIANT name is refused with the same TEXT_CELL_FORMULA_LEAD body as ever, plus WHICH row: the 0-based
