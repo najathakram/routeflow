@@ -96,6 +96,8 @@ import {
   readPartLines,
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
+import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
+import { notesAlone } from "./note-alone";
 import { editReplacesLines } from "./order-edit-payload";
 import {
   bookedPieces,
@@ -255,6 +257,7 @@ export interface DeliveredLineEdit {
     restatedInTx: boolean;
     restatedRows: any[];
     skipInvoiceSync: boolean;
+    notesAlone: boolean;
     fullyBilledBefore: boolean;
     heldCounts?: HeldCounts;
     keptInvoiceId?: string;
@@ -303,6 +306,7 @@ export function inCorrectionLockClass(
 
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
+  const noted = notesAlone(i.dto as UpdateOrderItemsDto); // read before the save, which rewrites its entries
   const mayEditIssued = issuedEditAsker(i.prisma, i.user, tenantId); // IF-2c: asked once, pre-tx, reused under the lock
   // W-1726: the projected cut (null = judge on the pre-edit lines). `assertPre` and `assertLocked` read the same rule.
   let projectedNow: DeliveredModeInput["held"] | null = null;
@@ -461,6 +465,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restatedInTx: restated || !!restatedByEdit,
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
+      notesAlone: noted,
       fullyBilledBefore,
       heldCounts,
       keptInvoiceId,
