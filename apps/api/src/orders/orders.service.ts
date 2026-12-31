@@ -128,6 +128,7 @@ import {
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
+import { answerTotal, ASK_TX } from "./order-edit-total"; // W-3683
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
 import { unbilledDiscount } from "../invoices/order-discount-share";
@@ -2093,7 +2094,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // order's lines onto that sent mirror. Re-judged under the row lock (order-edit-restrictions.ts).
     let restrictionPlan: rGate.EditPlan | null = null;
     const judgeEdit = await rGate.editIsJudged(this.prisma, order, orderId);
-    if (judgeEdit && !inlineRet?.preview) {
+    if (judgeEdit && !inlineRet?.preview && !opts?.totalOnly) {
       const tenant = rGate.tenantId(this.prisma, user, order.tenantId);
       restrictionPlan = await rGate.editPlan(
         { restrictions: this.sellingRestrictions, prisma: this.prisma },
@@ -2133,7 +2134,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // mutation so a block can't leave a half-edited order. Categories resolve from
     // the incoming products — the same snapshot the created/substituted lines now
     // persist below. orderId is passed so ORDER-scoped §8 overrides apply.
-    if (order.status !== "DRAFT" && !inlineRet?.preview) {
+    if (order.status !== "DRAFT" && !inlineRet?.preview && !opts?.totalOnly) {
       const pids = (dto.items ?? []).map((i) => i.productId).filter(Boolean) as string[];
       const products = pids.length
         ? await this.prisma.forTenant().product.findMany({
@@ -2212,8 +2213,8 @@ export class OrdersService implements OnApplicationBootstrap {
         // inventory error, not just a lost update. The row lock makes the
         // second writer wait; heldItems is then read post-lock and BEFORE any
         // orderItem write below, so it is the true pre-edit state.
-        await dl.lockFirst(tx, inlineRet, order.customerId, () =>
-          lockCreditInTx(tx, "order.edit", creditMode, order),
+        await dl.lockFirst(tx, inlineRet, order.customerId, async () =>
+          opts?.totalOnly ? false : lockCreditInTx(tx, "order.edit", creditMode, order),
         ); // advisory FIRST (SA-1506 M5: + the returns lock for the lock class; W-1963 C3: then customer-credit)
         const priorOrderTotal = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
         await assertStatusUnchanged(tx, orderId, order.status); // W-2627: promoted or cancelled meanwhile
@@ -3332,7 +3333,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // create()'s decrement at order time.
         const corrected = await dl.applyCorrections(tx, modes, heldItems, lineIdentity); // SA-1506: after the line writes, before the settle
         let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
-        if (order.status !== "DRAFT") {
+        if (order.status !== "DRAFT" && !opts?.totalOnly) {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
           await this.settleStockForEdit(tx, order, settleHeld, activeItems, user, undefined, {
             allowOversell,
@@ -3415,6 +3416,7 @@ export class OrdersService implements OnApplicationBootstrap {
             priorOrderTotal,
             invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b
             ...dl.judgeFlags(heldItems, order.status, carrier),
+            ...(opts?.totalOnly ? { preview: true } : {}), // W-3683: goes on where the save stops to ask
           },
         );
         await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, inlineRet); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
@@ -3423,6 +3425,8 @@ export class OrdersService implements OnApplicationBootstrap {
         if (opts?.idempotency) {
           await this.recordMergeIdempotencyKey(tx, orderId, opts.idempotency);
         }
+        const routing = { postDeliveryEdit, skipInPlaceResync, ...dl.restatement() }; // W-3683: as after the commit below; the ask always throws
+        if (opts?.totalOnly) await answerTotal(tx, this.invoicesService, orderId, routing, user);
         // #2094: the return lands in THIS tx after the new total; the gate re-reads (SA-221 c3).
         inlineMinted = await applyReturn(tx, inlineRet, {
           customerId: order.customerId,
@@ -3444,7 +3448,7 @@ export class OrdersService implements OnApplicationBootstrap {
       },
       // Headroom over Prisma's 5s default: the merge branch issues per-line
       // queries inside the transaction (same shape as create()'s in-tx per-line work).
-      dl.txOptions(), // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
+      opts?.totalOnly ? ASK_TX : dl.txOptions(), // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
     );
     dl.flushAfterCommit(); // SA-1536 (ab): the in-tx invoice rebuild's emits
     inlineReturn.emitInlineReturnCredit(inlineRet, this.prisma.getTenantId(), inlineMinted);

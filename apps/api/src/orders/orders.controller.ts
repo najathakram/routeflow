@@ -21,6 +21,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
 import { notesOnly } from "./note-alone";
 import { OrdersService } from "./orders.service";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
@@ -29,6 +30,7 @@ import { assertInvoiceFirstSaleDoor, plainSaleOptions } from "./invoice-first-sa
 import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-dry-run"; // B1659 C1b
+import { ASK_THROTTLE, askEditTotal } from "./order-edit-total";
 import { fulfilCaller } from "./fulfil-path-resolver";
 import { posModeDeniedGroups } from "./counter-sale/till-permission.guard";
 import { ChangeRequestsService } from "./change-requests.service";
@@ -862,6 +864,20 @@ export class OrdersController {
     }
     if (user.role === UserRole.CUSTOMER) void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
     return this.forCaller(user, edited);
+  }
+
+  /** W-3683: the total the Save above would store for this body. Nothing is saved or sent. */
+  @Post(":id/items/total")
+  @HttpCode(200)
+  @Throttle(ASK_THROTTLE)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR, UserRole.CUSTOMER, UserRole.DRIVER)
+  updateOrderItemsTotal(
+    @Param("id") id: string,
+    @Body() dto: UpdateOrderItemsDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return askEditTotal(this.ordersService, id, dto, user);
   }
 
   /**

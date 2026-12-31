@@ -94,3 +94,24 @@ it("Family variants: a cost in the grid is hidden, an empty one can be typed", (
   expect(screen.getByRole("button", { name: /^Cost, variant 1: hidden/ })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Cost, variant 2/ })).toBeNull();
 });
+
+it("Family variants: two scans in a cost stay in the field, and it keeps the focus", () => {
+  const Grid = () => {
+    const [rows, setRows] = React.useState([{ name: "Red", pricePerUnit: "20", standardCost: "" }]);
+    return (
+      <FamilyVariantsGrid
+        rows={rows as never}
+        cellMessages={{}}
+        onChange={(next) => setRows(next as never)}
+      />
+    );
+  };
+  open(<Grid />);
+  const cost = screen.getByRole("textbox", { name: /cost/i });
+  cost.focus();
+  for (const text of ["12.5", "12.5733000000035", "12.5733000000035733000000035"]) {
+    fireEvent.change(cost, { target: { value: text } });
+    expect(document.activeElement).toBe(cost);
+    expect(cost).toHaveValue(text);
+  }
+});
