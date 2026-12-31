@@ -4,6 +4,7 @@ import { carrierLabel, getTrackingUrl } from "../common/shipping";
 import { fmtPdfMoney } from "../common/pdf-money";
 import { collectedDayOf } from "../common/calendar-date";
 import {
+  addressText,
   asOfText,
   baseUnitSuffix,
   formatInvoiceLineCounts,
@@ -32,6 +33,7 @@ import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
 import { PdfProductTotals } from "./pdf-product-totals";
 import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
+import { invoiceAddresses } from "./invoice-bill-to";
 import { methodWords } from "../customers/account-statement-pdf-model";
 
 type DecimalLike = { toNumber(): number } | number | string;
@@ -133,12 +135,16 @@ export interface InvoicePdfData {
     phone?: string | null;
     addresses?: Array<{
       line1: string;
+      line2?: string | null;
       city: string;
       state: string;
       zip: string;
       isDefault: boolean;
     }>;
   };
+  /** W-3703: the addresses stored on the invoice (Json; null = the customer's own). */
+  billTo?: unknown;
+  shipTo?: unknown;
   items: Array<{
     id: string;
     description: string;
@@ -500,6 +506,12 @@ function StatusBadge({
   );
 }
 
+/** A word too long for its column breaks, with no hyphen added; any other word as always. */
+const wrapLong = (word: string, usual: (word: string) => string[]) =>
+  word.length > 24
+    ? word.match(/[^]{1,16}/g)!.map((string) => ({ string, hyphen: null }))
+    : usual(word);
+
 export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   // Row 401: a counter sale paid at the till prints no due date / terms (the invoice page's CQ-26 rule).
   const terms = pdfTermsView(invoice);
@@ -603,8 +615,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
     terms.showDueAndTerms && invoice.depositPercent != null && invoice.depositAmount != null;
   const depositAmount = invoice.depositAmount ?? 0;
   const remainderAmount = total - depositAmount;
-  const addr =
-    invoice.customer.addresses?.find((a) => a.isDefault) ?? invoice.customer.addresses?.[0];
+  const where = invoiceAddresses(invoice);
+  const billTo = addressText(where.billTo);
+  const shipTo = addressText(where.shipTo);
 
   const tenant = invoice.tenant ?? null;
   const hasTenant = !!tenant?.businessName;
@@ -619,6 +632,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
       : DEFAULT_BRAND;
   const navy = primary === DEFAULT_BRAND ? DEFAULT_NAVY : darken(primary);
   const styles = buildStyles(primary, navy, pageBottomSpace(invoice.footerText));
+  const address = { style: styles.billSub, hyphenationCallback: wrapLong };
   // W-2875: a terms box that fits on a page moves to the next one whole; only a longer text may split.
   // 80 characters is under one printed line and 40 lines under one page, both with room to spare.
   const termsLines = (terms.termsAndConditions ?? "")
@@ -725,12 +739,15 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               {invoice.customer.phone ? (
                 <Text style={styles.billSub}>{invoice.customer.phone}</Text>
               ) : null}
-              {addr ? (
-                <Text style={styles.billSub}>
-                  {addr.line1}, {addr.city}, {addr.state} {addr.zip}
-                </Text>
-              ) : null}
+              {billTo ? <Text {...address}>{billTo}</Text> : null}
             </View>
+            {shipTo && shipTo !== billTo ? (
+              <View style={styles.billSection}>
+                <Text style={styles.billLabel}>Ship To</Text>
+                <Text style={styles.billValue}>{invoice.customer.businessName}</Text>
+                <Text {...address}>{shipTo}</Text>
+              </View>
+            ) : null}
             <View style={{ flex: 1, alignItems: "flex-end" }}>
               <Text style={styles.billLabel}>Invoice Details</Text>
               <Text style={styles.billSub}>Invoice Date: {fmtDate(invoice.issueDate)}</Text>

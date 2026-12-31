@@ -87,9 +87,28 @@ export const redactPurchaseOrderPage = <T extends { data: object[] }>(
   costVisible: boolean,
 ) => redactPage(page, costVisible, (po) => redactPurchaseOrder(po, costVisible));
 
-/** One stock movement row: the server-computed cost columns out when the caller may not see cost. */
-export const redactMovement = <T extends object>(m: T, costVisible: boolean): T =>
-  costVisible ? m : (nullKeys(m as Row, ["unitCost", "avgCostAfter", "costValue"]) as T);
+/**
+ * W-3821: does a movement's note spell out a cost? A literal copy of `noteNamesCost` in `@routeflow/types` (the API
+ * never value-imports that package); `cost-withheld.spec.ts` pins the two equal.
+ */
+const COUNT_NOTE = /^Stock count STOCK_COUNT-[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
+export const noteNamesCost = (type: string, notes: string | null | undefined): boolean =>
+  type === "COST_BASIS" && /\d/.test(notes ?? "") && !COUNT_NOTE.test(notes ?? "");
+
+/** A movement's note for this caller: "Cost hidden" in place of a note that spells out a cost they may not see. */
+export const movementNote = (
+  m: { type: string; notes?: string | null },
+  costVisible: boolean,
+): string | null =>
+  !costVisible && noteNamesCost(m.type, m.notes) ? "Cost hidden" : (m.notes ?? null);
+
+/** One stock movement row: the server-computed cost columns and a note that names a cost out for a caller without cost. */
+export const redactMovement = <T extends object>(m: T, costVisible: boolean): T => {
+  if (costVisible) return m;
+  const row = nullKeys(m as Row, ["unitCost", "avgCostAfter", "costValue"]);
+  if ("notes" in row) row.notes = movementNote(m as { type: string; notes?: string | null }, false);
+  return row as T;
+};
 
 /** The movements list page: cost columns out of every row. */
 export const redactMovementsPage = <T extends { data: object[] }>(page: T, costVisible: boolean) =>
@@ -97,12 +116,15 @@ export const redactMovementsPage = <T extends { data: object[] }>(page: T, costV
 
 /**
  * W-2207: product reads (list, detail, barcode) follow the shared cost rule. A caller `maySeeCost` refuses gets `null`
- * `averageCost` and `standardCost` on the row, its parent and its variants; prices and pack size stay.
+ * `averageCost` and `standardCost` on the row, its parent and its variants; prices and pack size stay. The row also
+ * says `hasStandardCost` (stored and above 0), so the costing method picker offers Standard without the figure.
  */
 export function redactProductCost<T extends object>(product: T, costVisible: boolean): T {
   if (costVisible) return product;
   const keys = ["averageCost", "standardCost"] as const;
   const row = nullKeys(product as Row, keys);
+  const { standardCost } = product as Row;
+  if (standardCost !== undefined) row.hasStandardCost = Number(standardCost) > 0;
   if (row.parent && typeof row.parent === "object") row.parent = nullKeys(row.parent as Row, keys);
   if ("variants" in row) row.variants = mapRows(row.variants, keys);
   return row as T;
@@ -140,6 +162,39 @@ export const redactOrderSuggestions = (body: Row): unknown =>
         ),
       }
     : body;
+
+/** W-3821: a product row, or a list of them, answered by a handler that changes or lists products. */
+export const redactProductRow = (product: object): unknown => redactProductCost(product, false);
+export const redactProductRows = (rows: object[]): unknown => rows.map(redactProductRow);
+
+/** W-3821: the counter's quick keys: every key's product. */
+export const redactQuickKeys = (grid: { keys: object[] }): unknown => ({
+  ...grid,
+  keys: grid.keys.map(hideProduct),
+});
+
+/** W-3821: a split into variants: the cost each variant took. */
+export const redactVariantAssign = (result: Row): unknown => ({
+  ...result,
+  assignments: mapRows(result.assignments, ["unitCost"]),
+});
+
+/** W-3821: one stock count line. `unitCostSet` says a cost is stored on it, without the figure. */
+export const redactCountLine = (line: Row): unknown => ({
+  ...(hideProduct(nullKeys(line, ["unitCostOverride"])) as Row),
+  unitCostSet: line.unitCostOverride != null,
+});
+
+/** W-3821: a stock count with its lines. */
+export const redactCount = (count: { lines: Row[] }): unknown => ({
+  ...count,
+  lines: count.lines.map(redactCountLine),
+  costVisible: false,
+});
+
+/** W-3821: the list of stock counts: each count's net variance is pieces times cost. */
+export const redactCountsPage = (page: { data: object[] }): unknown =>
+  redactPage(page, false, (c) => nullKeys(c as Row, ["netVarianceMoney"]));
 
 const costNeeded = (message: string): ForbiddenException =>
   new ForbiddenException({

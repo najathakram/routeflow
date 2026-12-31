@@ -13,6 +13,12 @@ jest.mock("@/lib/api/inventory", () => ({
   }),
 }));
 
+let mockMaySee = true;
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => mockMaySee,
+}));
+
 let mockLevels: { id: string; label: string; factorToBase: number }[] = [];
 jest.mock("@/lib/api/product-units", () => ({
   useUnitsEnabled: () => mockLevels.length > 0,
@@ -267,5 +273,25 @@ describe("W-3298 Set cost names the size its figure is for", () => {
     mutate.mockImplementationOnce((_v, o) => o.onError({ response: { status: 400 } }));
     await setCost();
     expect(await screen.findByText("Failed to set cost")).toBeInTheDocument();
+  });
+});
+
+describe("W-3821 Current: says a withheld cost is hidden, never none", () => {
+  afterEach(() => {
+    mockMaySee = true;
+  });
+  const current = (averageCost: number | null) =>
+    renderWithProviders(<SetCostModal item={{ ...unboxed, averageCost }} onClose={() => {}} />)
+      .baseElement.textContent;
+
+  it("without the right: Cost hidden", () => {
+    mockMaySee = false;
+    const text = current(null);
+    expect(text).toContain("Cost hidden");
+    expect(text).not.toContain("Current: none");
+  });
+
+  it("with the right and no stored cost: none, as before", () => {
+    expect(current(null)).toContain("Current: none");
   });
 });

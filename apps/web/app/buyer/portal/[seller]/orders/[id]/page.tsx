@@ -179,11 +179,17 @@ function getStatusVariant(s: string): "success" | "warning" | "danger" | "neutra
   return "neutral";
 }
 
-/** The regulated levy this order bills: its live lines' own stored amounts (never re-derived). 0 for none. */
+/**
+ * The regulated levy this order bills: its live lines' own stored amounts (never re-derived). 0 for none. Cancelling
+ * the order marks every line CANCELLED but keeps its total, so there a line counts unless it was taken off (qty 0).
+ */
 function orderLevyOf(order: {
-  lineItems: ReadonlyArray<{ status?: string; categoryTaxAmount?: unknown }>;
+  status: string;
+  lineItems: ReadonlyArray<{ status?: string; qty: unknown; categoryTaxAmount?: unknown }>;
 }): number {
-  const live = order.lineItems.filter((l) => l.status !== "CANCELLED");
+  const live = order.lineItems.filter(
+    (l) => l.status !== "CANCELLED" || (order.status === "CANCELLED" && Number(l.qty) > 0),
+  );
   return roundMoney(billedChargeLines(live).reduce((n, c) => n + c.amount, 0));
 }
 

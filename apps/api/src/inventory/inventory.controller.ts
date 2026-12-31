@@ -30,11 +30,16 @@ import { InventoryService } from "./inventory.service";
 import {
   CostRead,
   costNeededForDocument,
+  redactCount,
+  redactCountLine,
+  redactCountsPage,
   redactMovement,
   redactMovementsPage,
   redactPoCharge,
+  redactProductRow,
   redactPurchaseOrder,
   redactPurchaseOrderPage,
+  redactVariantAssign,
 } from "../common/cost-fields";
 import { InventoryMovementsExportService } from "./inventory-movements-export.service";
 import { streamCsv } from "../products/products-export.stream";
@@ -168,6 +173,7 @@ export class InventoryController {
   }
 
   // ── Variant assignment (PR-D): generic → variants, one transaction ──
+  @CostRead(redactVariantAssign)
   @Post("variant-assign")
   @Roles(UserRole.OPERATOR)
   assignToVariants(@Body() dto: VariantAssignDto, @CurrentUser() user: { id: string }) {
@@ -183,11 +189,13 @@ export class InventoryController {
     return this.inventoryService.startStockCountSession(dto, user);
   }
 
+  @CostRead(redactCountsPage)
   @Get("stock-counts")
   listStockCountSessions(@Query() query: ListStockCountSessionsDto) {
     return this.inventoryService.listStockCountSessions(query);
   }
 
+  @CostRead(redactCount)
   @Get("stock-counts/:id")
   getStockCountSession(@Param("id") id: string) {
     return this.inventoryService.getStockCountSession(id);
@@ -200,11 +208,12 @@ export class InventoryController {
   }
 
   /** Autosave one counted line. Idempotent per (session, product). */
+  @CostRead(redactCountLine)
   @Put("stock-counts/:id/lines")
   upsertStockCountLine(
     @Param("id") id: string,
     @Body() dto: UpsertStockCountLineDto,
-    @CurrentUser() user: { sub: string },
+    @CurrentUser() user: JwtPayload,
   ) {
     return this.inventoryService.upsertStockCountLine(id, dto, user);
   }
@@ -430,6 +439,7 @@ export class InventoryController {
     return this.inventoryService.getForecasting();
   }
 
+  @CostRead(redactProductRow)
   @Patch("products/:productId/reorder-settings")
   @UseGuards(PlanFlagGuard)
   @RequirePlanFlag("flag.forecasting")
