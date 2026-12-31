@@ -13,6 +13,7 @@ import OrderDetailPage from "./page";
  */
 const get = jest.fn();
 const patch = jest.fn();
+const post = jest.fn();
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "o1" }),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -28,14 +29,14 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (...a: unknown[]) => get(...a),
     patch: (...a: unknown[]) => patch(...a),
-    post: jest.fn(),
+    post: (...a: unknown[]) => post(...a),
   },
 }));
 const level = (label: string, factorToBase: number, price: string) => ({
   ...{ id: `u-${label}`, label, factorToBase, price, isDefaultSelling: false, sortOrder: 0 },
   ...{ priceTier2: null, priceTier3: null, priceTier4: null, priceTier5: null },
 });
-const LADDER = [level("Case", 12, "24.00"), level("Pack", 6, "12.00")];
+const LADDER = [level("Case", 12, "24.00"), level("Pack", 6, "12.00"), level("Crate", 24, "12.00")];
 let units: unknown[] = [];
 jest.mock("@/lib/api/product-units", () => ({
   ...jest.requireActual("@/lib/api/product-units"),
@@ -52,6 +53,8 @@ type Row = {
   does: string[][];
   shows: string;
   showsYet?: string;
+  /** the line beside it, when a picked unit stays off */
+  stays?: string;
   sends: { substituteProductId?: string } | null;
 };
 const PRODUCT = { id: "p-1", name: "Widget", unit: "ea", unitsPerBox: null, pricePerUnit: 2 };
@@ -78,6 +81,11 @@ async function open(r: Row) {
     }),
   );
   patch.mockResolvedValue({ data: order });
+  // the server's answer to a page that asks for the new figures (#6246): the right amount
+  const said = { ...line, productId: r.sends?.substituteProductId ?? own.productId ?? "p-1" };
+  const right = { ...said, freeUnits: 0, subtotal: Number(r.shows.slice(1)) };
+  const lines = r.twice ? [right, { ...line, id: "li-2", freeUnits: 0 }] : [right];
+  post.mockResolvedValue({ data: { subtotal: 0, tax: 0, total: 0, discount: 0, lines } });
   render(
     <Providers>
       <OrderDetailPage />
@@ -117,10 +125,16 @@ describe("order edit sends only what the person changed (W-3832)", () => {
     if (r.ladder)
       await waitFor(() => expect(row().getByRole("combobox", { name: /Sell/ })).toBeEnabled());
     for (const [what, value] of r.does) await doing[what](value);
-    const money = document.querySelector('[data-line-id="li-1"] .money.w-20')!;
-    const amount = money.textContent;
+    expect(row().queryByText(/It stays/)?.textContent).toBe(r.stays);
+    const money = () => document.querySelector('[data-line-id="li-1"] .money.w-20')!;
+    const amount = money().textContent;
     // while the server is asked for the new figures the row keeps its stored amount, dimmed
-    const asking = !!money.querySelector('[aria-busy="true"]');
+    const busy = () => money().querySelector('[aria-busy="true"]');
+    const asking = !!busy();
+    if (asking) {
+      await waitFor(() => expect(busy()).toBeNull());
+      expect(money().textContent).toBe(r.shows);
+    }
     fireEvent.click(screen.getByRole("button", { name: /^Save changes$/i }));
     await act(async () => {});
     if (r.sends) await waitFor(() => expect(patch).toHaveBeenCalled());

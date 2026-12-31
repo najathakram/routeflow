@@ -39,7 +39,7 @@ export interface LineItemState extends NewLineUnitFields {
   /** W-2583: set on a sent sale's unit line; `qty` then counts this unit, never pieces. */
   unitLabel?: string;
   /** W-2801: that line as stored: its loose pieces count while the count stays (`storedUnitSplit`). Never sent. */
-  storedLine?: HeldSplitLine & { unitPrice?: unknown };
+  storedLine?: HeldSplitLine & { unitPrice?: unknown; subtotal?: unknown; discount?: unknown };
   /** SA-184/189: a stored box line whose pack cannot be recovered (no snapshot,
    *  split not derivable). Shown read-only until the operator sets the pack. */
   locked?: boolean;

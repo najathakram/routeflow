@@ -265,16 +265,108 @@
       "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
     },
     {
-      "name": "a delivered Case at 12.00 to a Pack, also 12.00, and a note: the note alone",
+      "name": "a delivered Case to a larger Crate at the same price",
       "line": "oneCase",
-      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "CORRECT" },
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "LOCKED" },
+      "ladder": true,
+      "does": [["unit", "Crate"]],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Crate", "productId": "p-1" },
+      "stores": { "unitLabel": "Crate", "qty": 24, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "a delivered Case to a larger Crate, and a note: both are stored",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "LOCKED" },
+      "ladder": true,
+      "does": [
+        ["unit", "Crate"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Crate", "productId": "p-1", "notes": "Top shelf" },
+      "stores": { "unitLabel": "Crate", "qty": 24, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "a delivered Case to a smaller Pack: the unit stays",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "LOCKED" },
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": null,
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case."
+    },
+    {
+      "name": "a delivered Case to a smaller Pack, and a note: the note alone",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "LOCKED" },
       "ladder": true,
       "does": [
         ["unit", "Pack"],
         ["note", "Top shelf"]
       ],
       "shows": "$12.00",
-      "sends": { "notes": "Top shelf" }
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case.",
+      "refuses": {
+        "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+        "says": "less than what was delivered"
+      }
+    },
+    {
+      "name": "a line an admin may correct, to a larger Crate, and a note: the note alone",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "CORRECT" },
+      "ladder": true,
+      "does": [
+        ["unit", "Crate"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Crate. It stays in Case.",
+      "refuses": {
+        "sends": { "unitLabel": "Crate", "productId": "p-1", "notes": "Top shelf" },
+        "says": "To swap this item, take it off and add the right one."
+      }
+    },
+    {
+      "name": "a delivered Case with a price reason, to a Pack: the reason stays",
+      "line": "oneCase",
+      "over": {
+        "status": "DELIVERED",
+        "deliveredQty": 12,
+        "lineEditMode": "LOCKED",
+        "overrideReason": "Deal"
+      },
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": null,
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case."
+    },
+    {
+      "name": "a delivered Case with a price reason, to a Pack, and a note: the reason stays",
+      "line": "oneCase",
+      "over": {
+        "status": "DELIVERED",
+        "deliveredQty": 12,
+        "lineEditMode": "LOCKED",
+        "overrideReason": "Deal"
+      },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case.",
+      "refuses": {
+        "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+        "says": "less than what was delivered"
+      }
     },
     {
       "name": "a product swapped for another, and a note",

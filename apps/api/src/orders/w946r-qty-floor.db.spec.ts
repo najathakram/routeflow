@@ -453,6 +453,45 @@ describeDb("W-946r quantity floor (SA-1149 D2), real Postgres", () => {
     expect(Number((await rows(o.id))[0].qty)).toBe(24);
   }, 120_000);
 
+  it("W-3832: a delivered Case moved to a larger Crate at the same price is stored, with its note; to a smaller Pack it is 409, nothing written", async () => {
+    const p = await product("d214");
+    for (const [label, factorToBase] of [
+      ["Case", 12],
+      ["Pack", 6],
+      ["Crate", 24],
+    ] as const)
+      await raw.productUnit.create({
+        data: { tenantId, productId: p, label, factorToBase, price: "12.00" },
+      });
+    const line = { productId: p, qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12, unitLabel: "Case" };
+    const o = await order(
+      { ...line, deliveredQty: 12, unitPrice: "12.00", subtotal: "12.00" },
+      "DELIVERED",
+    );
+    // the body the order edit page sends (note-only-line.table.json)
+    const body = {
+      id: o.lineItems[0].id,
+      action: "UPDATE",
+      qty: 1,
+      productId: p,
+      notes: "Top shelf",
+    };
+    const before = await snapshot(o.id);
+    await expect(edit(o.id, { items: [{ ...body, unitLabel: "Pack" }] })).rejects.toMatchObject(
+      LOWER,
+    );
+    expect(await snapshot(o.id)).toEqual(before);
+    await edit(o.id, { items: [{ ...body, unitLabel: "Crate" }] });
+    const [after] = await rows(o.id);
+    expect(after).toMatchObject({
+      unitLabel: "Crate",
+      boxes: 1,
+      unitsPerBox: 24,
+      notes: "Top shelf",
+    });
+    expect([after.qty, after.unitPrice, after.subtotal].map(Number)).toEqual([24, 12, 12]);
+  }, 120_000);
+
   // ---- SA-1149 amended 17:23Z: a replace-all off the carry that would delete a delivered line (reopened order, route order) ----
   const DELIVERED_LINES = {
     status: 409,

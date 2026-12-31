@@ -668,6 +668,45 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     90_000,
   );
 
+  it.each<[string, object, number]>([
+    ["no size stored", { unitsPerBox: null }, 80],
+    ["stored at 72.00", { subtotal: 72 }, 72],
+  ])(
+    "W-3832: a note on 80 pieces stored as 3 Cases of 24, %s: its amount stays",
+    async (_name, stored, amount) => {
+      const s = await seedEighty();
+      const p: any = h.prisma;
+      const mine = { where: { tenantId: s.tenantId, productId: s.pA.id }, data: stored };
+      await p.invoiceItem.updateMany(mine);
+      await p.orderItem.updateMany(mine);
+      await byInvoice(s, { a: { notes: "Top shelf" } });
+      const { invoices, order } = await book(s);
+      const line = invoices[0].items.find((r: any) => r.p === "A");
+      expect([line.qty, line.subtotal]).toEqual([80, amount]);
+      expect([invoices[0].total, order.total]).toEqual([amount + 20, amount + 20]);
+    },
+    90_000,
+  );
+
+  it("W-3832: 80 pieces billed 40 and 40 on two drafts, a note on one: the order and the other draft stay as they are", async () => {
+    const s = await seedEighty();
+    const p: any = h.prisma;
+    const mine = { where: { tenantId: s.tenantId, productId: s.pA.id } };
+    const forty = { qty: 40, boxes: 1, pieces: 16, subtotal: 40 };
+    await p.invoiceItem.updateMany({ ...mine, data: forty });
+    await p.invoice.update({ where: { id: s.invoice.id }, data: { subtotal: 60, total: 60 } });
+    const [row] = await p.invoiceItem.findMany(mine);
+    const { id: _row, invoiceId: _on, ...line } = row;
+    const { id: _id, items: _items, ...inv } = s.invoice as any;
+    const other = { ...inv, invoiceNumber: `${inv.invoiceNumber}-2`, subtotal: 40, total: 40 };
+    const second = await p.invoice.create({ data: other });
+    await p.invoiceItem.create({ data: { ...line, invoiceId: second.id } });
+    const start = await book(s);
+    expect(start.invoices.map((i: any) => i.total)).toEqual([60, 40]);
+    await outcome(byInvoice(s, { a: { notes: "Top shelf" } }));
+    expect(await book(s)).toEqual(start);
+  }, 90_000);
+
   it.each<[string, Change, string, number | "refused"]>([
     [
       "5 B to 6, over the limit of 100.00: the true total is 104.00",

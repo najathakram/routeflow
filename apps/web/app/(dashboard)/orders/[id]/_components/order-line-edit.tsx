@@ -452,6 +452,15 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
   };
 }
 
+/** W-3832: at the same count and price, a unit the server refuses on this delivered line: the rest is saved, and the row says so. */
+function staysInItsUnit(it: EditItemState, orig?: OrderItem): boolean {
+  if (!orig || !it.unitLabel || it.unitLabel === orig.unitLabel || it.priceEdited) return false;
+  if (it.substituteProductId || it.cancelled || it.qty !== it.originalQty) return false;
+  const delivered = Math.min(Number(orig.deliveredQty ?? 0), Number(orig.qty));
+  const refused = isLineCorrectable(orig) || it.qty * Number(it.unitsPerBox) < delivered;
+  return refused && it.unitPrice === Number(orig.unitPrice);
+}
+
 /**
  * The line-item diff for the edit builder — the ONE payload builder both save paths use ("Save
  * Draft"/"Save Changes" and "Save & Publish"), so publishing can never bill differently from
@@ -518,13 +527,13 @@ export function buildItemUpdates(
       Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
       // the stored price was for another unit, so the same figure typed here is a new price
       (priceEditAllowed && !!edited.priceEdited && !sameUnit);
-    // W-3832: with no other change a delivered line keeps its unit, so the note beside it still saves
-    const keepsUnit = sameUnit || Number(orig.deliveredQty ?? 0) > 0;
+    const keepsUnit = sameUnit || staysInItsUnit(edited, orig);
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
     // W-2854: a reason alone is an edit too ("" empties it)
     const reasonChanged =
+      (sameUnit || !keepsUnit || edited.overrideReason !== undefined) && // a pick that stays off empties no reason
       (edited.overrideReason ?? "").trim() !== (orig.overrideReason ?? "").trim();
     const notePatch = noteChanged ? { notes: (edited.notes ?? "").trim() } : {};
 
@@ -920,6 +929,7 @@ export function EditableLineItems({
   const [customPrice, setCustomPrice] = React.useState("");
   const [customQty, setCustomQty] = React.useState("1");
   const [customError, setCustomError] = React.useState("");
+  const savedLine = (id: string) => savedLines?.find((l) => l.id === id);
   const addRef = React.useRef<HTMLDivElement>(null);
   const addInputRef = React.useRef<HTMLInputElement>(null);
   const linesRef = React.useRef<HTMLDivElement>(null);
@@ -1519,6 +1529,11 @@ export function EditableLineItems({
           {isLocked(item.id) && !item.cancelled && <DeliveredLockedHint text={item.lockedHint} />}
           {item.correctable && !item.cancelled && (
             <CorrectableLineNote qty={item.deliveredNote ?? 0} unit={item.unit} />
+          )}
+          {staysInItsUnit(item, savedLine(item.id)) && (
+            <DeliveredLockedHint
+              text={`This line was delivered, so it can't change to ${item.unitLabel}. It stays in ${item.originalUnitLabel ?? "its own unit"}.`}
+            />
           )}
           {takeOffId === item.id && (
             <TakeOffConfirm

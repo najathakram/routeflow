@@ -104,8 +104,18 @@ describe("invoice edit: a unit line nobody changed shows its stored amount (W-38
     expect(shown()).toEqual(["$80.00", "$108.00"]);
   });
 
-  it("a unit line with no size stored is as today", () => {
-    open({ unitsPerBox: null });
-    expect(shown()).toEqual(["$72.00", "$92.00"]);
+  it.each([
+    ["no size stored", { unitsPerBox: null }, "$80.00", "$100.00"],
+    [
+      "no size and no split stored",
+      { unitsPerBox: null, boxes: null, pieces: null },
+      "$80.00",
+      "$100.00",
+    ],
+    ["80 pieces stored at 72.00", { subtotal: 72 }, "$72.00", "$92.00"],
+    ["3 Cases + 8 pcs stored at 75.00", { pieces: 8, subtotal: 75 }, "$75.00", "$95.00"],
+  ])("%s: its stored amount, and the total with it", (_name, line, amount, total) => {
+    open(line);
+    expect(shown()).toEqual([amount, total]);
   });
 });

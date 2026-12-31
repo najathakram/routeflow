@@ -9,7 +9,15 @@ import { join } from "node:path";
 import { operatorWithRights } from "../common/testing/operator-with-rights";
 
 type Fields = Record<string, unknown>;
-type Row = { name: string; line: string; over?: Fields; sends: Fields | null; stores?: Fields };
+type Row = {
+  name: string;
+  line: string;
+  over?: Fields;
+  sends: Fields | null;
+  stores?: Fields;
+  /** what the server says to the unit the page leaves out */
+  refuses?: { sends: Fields; says: string };
+};
 const table: { lines: Record<string, Fields>; rows: Row[] } = JSON.parse(
   readFileSync(join(__dirname, "note-only-line.table.json"), "utf8"),
 );
@@ -25,8 +33,13 @@ const level = (label: string, factorToBase: number, price: string) => ({
 });
 
 async function store(r: Row, sends: Fields) {
+  // a delivered unit line may be corrected by an admin, where the invoice moves stock
+  const correct = r.over?.lineEditMode === "CORRECT";
+  const role = correct ? "TENANT_ADMIN" : operatorPayload.role;
+  const user = { ...operatorPayload, role };
   const { service, prisma } = await buildOrdersService();
-  operatorWithRights(prisma, operatorPayload as never);
+  if (correct) Object.assign(service, { featureConfig: { getEffectiveMode: async () => "on" } });
+  operatorWithRights(prisma, user as never);
   const line: Fields = {
     ...{ id: "li-1", orderId: "ord-1", productId: "p-1", name: null, status: "PENDING" },
     ...{ deliveredQty: 0, invoicedQty: 0, priceType: "STANDARD", originalPrice: null },
@@ -47,12 +60,13 @@ async function store(r: Row, sends: Fields) {
   prisma.productUnit.findMany.mockResolvedValue([
     level("Case", 12, "24.00"),
     level("Pack", 6, "12.00"),
+    level("Crate", 24, "12.00"),
   ]);
   prisma.orderItem.findMany.mockResolvedValue([line]);
   await service.updateOrderItems(
     "ord-1",
     { items: [{ id: "li-1", ...sends }], replaceAll: false } as never,
-    operatorPayload as never,
+    user as never,
   );
   const written = prisma.orderItem.update.mock.calls
     .map((c) => c[0])
@@ -65,11 +79,11 @@ describe("what the server stores for each body the order edit page sends (W-3832
   it.each(table.rows.flatMap((r) => (r.sends ? [[r.name, r, r.sends] as const] : [])))(
     "%s",
     async (_name, r, sends) => {
+      if (r.refuses) await expect(store(r, r.refuses.sends)).rejects.toThrow(r.refuses.says);
       const { line, written } = await store(r, sends);
       if (!r.stores) return expect(written).toEqual({ notes: sends.notes });
       const after = { ...line, ...written };
-      const { qty, unitPrice, subtotal, notes } = after;
-      expect({ qty, unitPrice, subtotal, notes }).toEqual({ ...r.stores, notes: sends.notes });
+      expect(after).toMatchObject({ ...r.stores, ...(sends.notes ? { notes: sends.notes } : {}) });
     },
   );
 });
