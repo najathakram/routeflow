@@ -38,9 +38,13 @@ const line = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** The writer reads the order's status (W-3776): a delivered one books. */
+const order = { findUnique: async () => ({ status: "DELIVERED" }) };
+
 function setup(rows: any[]) {
   const createMany = jest.fn().mockResolvedValue({ count: 0 });
   const db = {
+    order,
     regulatedSalesLedger: { findMany: jest.fn().mockResolvedValue(rows), createMany },
   };
   const svc = new RegulatedLedgerService({} as any);
@@ -277,6 +281,7 @@ describe("RegulatedLedgerService.syncInvoiceEntries (B297 PR4)", () => {
   it("writes nothing without a tenant", async () => {
     const createMany = jest.fn();
     const db = {
+      order,
       regulatedSalesLedger: { findMany: jest.fn().mockResolvedValue([sale()]), createMany },
     };
     await new RegulatedLedgerService({} as any).syncInvoiceEntries({
@@ -308,6 +313,7 @@ describe("RegulatedLedgerService.reverseInvoiceEntries nets per category (B297 P
       sale({ id: "y", trackedCategoryId: "cat-2" }),
     ];
     const db = {
+      order,
       regulatedSalesLedger: { findMany: jest.fn().mockResolvedValue(rows), createMany },
     };
     await new RegulatedLedgerService({} as any)["reverseInvoiceEntries"]({
@@ -349,6 +355,7 @@ describe("void metadata after a re-file (B297 PR4 review MED-1)", () => {
     ];
     // an unordered read must not matter: the dead SALE is returned FIRST, before the live one
     const db = {
+      order,
       regulatedSalesLedger: {
         findMany: jest.fn().mockResolvedValue([rows[0], rows[1], rows[2]]),
         createMany,
@@ -381,6 +388,7 @@ describe("void metadata after a re-file (B297 PR4 review MED-1)", () => {
       sale({ id: "s2", orderItemId: "oi-9", createdAt: new Date("2026-10-02T00:00:01Z") }),
     ];
     const db = {
+      order,
       regulatedSalesLedger: {
         findMany: jest.fn().mockResolvedValue([rows[0], rows[1], rows[2]]),
         createMany,

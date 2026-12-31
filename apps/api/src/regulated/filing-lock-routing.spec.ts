@@ -119,6 +119,7 @@ describe("writeSaleEntries lockedPeriod mode (W-965, unit)", () => {
       ),
       regulatedSalesLedger: { createMany: jest.fn(async ({ data }: any) => created.push(...data)) },
       auditLog: { create: jest.fn(async (a: any) => audits.push(a.data)) },
+      order: { findUnique: jest.fn().mockResolvedValue({ status: "DELIVERED" }) },
     };
     return { db, created, audits };
   }
@@ -200,17 +201,20 @@ describe("W-965 is unreachable while FILING_LOCK_READY is false (pin)", () => {
     ]);
   });
 
-  it("every non-spec writeSaleEntries caller names its lockedPeriod, and only the order bill and the estimate convert book current", () => {
+  it("every non-spec writeSaleEntries caller names its lockedPeriod, and only the order bill, the estimate convert and a sync given the sale's day (W-3776) book current", () => {
     const callers: Array<{ file: string; mode: string }> = [];
     for (const f of walk(SRC)) {
       const src = fs.readFileSync(f, "utf8");
       const re = /\.writeSaleEntries\(\{([\s\S]*?)\n\s*\}\)/g;
       let m: RegExpExecArray | null;
       while ((m = re.exec(src))) {
-        const mode = /lockedPeriod:\s*"(REFUSE|BOOK_CURRENT)"/.exec(m[1]);
+        const mode =
+          /lockedPeriod:\s*(?:"(REFUSE|BOOK_CURRENT)"|(soldAt \? "BOOK_CURRENT" : "REFUSE"))/.exec(
+            m[1],
+          );
         callers.push({
           file: path.relative(SRC, f).split(path.sep).join("/"),
-          mode: mode ? mode[1] : "MISSING",
+          mode: mode?.[1] ?? mode?.[2] ?? "MISSING",
         });
       }
     }
@@ -218,7 +222,7 @@ describe("W-965 is unreachable while FILING_LOCK_READY is false (pin)", () => {
       { file: "estimates/estimates.service.ts", mode: "BOOK_CURRENT" },
       { file: "invoices/invoices.service.ts", mode: "BOOK_CURRENT" },
       { file: "invoices/invoices.service.ts", mode: "REFUSE" },
-      { file: "regulated/regulated-ledger.service.ts", mode: "REFUSE" },
+      { file: "regulated/regulated-ledger.service.ts", mode: 'soldAt ? "BOOK_CURRENT" : "REFUSE"' },
     ]);
   });
 
