@@ -118,6 +118,13 @@ export function TakeBackWriteOffModal({
           That credit comes off this invoice.
         </p>
       )}
+      {!done && !invoice.writtenOffAt && (
+        <p className="mb-3 text-sm text-navy">
+          This write-off has no date, so no profit report here counted it as a loss. Taking it back
+          won&apos;t change your profit. If your earlier books counted the loss, tell your
+          accountant.
+        </p>
+      )}
       {!done && (
         <ReasonField
           question="Why are you taking it back?"

@@ -269,6 +269,17 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
     expect(within(dialog).getByTestId("take-back-result")).toHaveTextContent(sentence);
   });
 
+  it.each([
+    ["no date", null, true],
+    ["a date", "2026-11-30T00:00:00.000Z", false],
+  ])("a write-off with %s: the profit sentence shows only without one", async (_c, at, shown) => {
+    mockInvoice = { ...mockInvoice, writtenOffAt: at };
+    const { dialog } = await open();
+    const text =
+      "This write-off has no date, so no profit report here counted it as a loss. Taking it back won't change your profit. If your earlier books counted the loss, tell your accountant.";
+    expect(within(dialog).queryAllByText(text)).toHaveLength(shown ? 1 : 0);
+  });
+
   it("asks for a reason, sends it once, then offers Record payment", async () => {
     const { view, dialog } = await open();
     const save = within(dialog).getByRole("button", { name: LABEL });
