@@ -20,6 +20,13 @@ describe("customer search by Customer ID", () => {
     );
   });
 
+  it("the same words also search the customer number (W-3827)", () => {
+    for (const typed of ["1001", "#1001"])
+      expect(JSON.stringify(where(typed))).toContain(
+        JSON.stringify({ customerNumber: { contains: "1001", mode: "insensitive" } }),
+      );
+  });
+
   it('"#" alone never matches every customer that has an ID', () => {
     expect(JSON.stringify(where("#"))).not.toContain("zohoContactId");
   });

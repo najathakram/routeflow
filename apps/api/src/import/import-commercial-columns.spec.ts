@@ -44,6 +44,12 @@ import { categoryFromSubcategoryNote, noteLine, planNotes } from "./import-notes
 import { ImportRequirementLabelService, requirementLabels } from "./import-requirement-labels";
 import { V11_ADDON_SEEDS } from "../../prisma/plan-catalog-v11.definitions";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("../customers/customer-number", () => ({
+  ...jest.requireActual("../customers/customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 describe("ImportService — commercial columns (B858/B859)", () => {
   let service: ImportService;
   // SA-1193 A1-2: the label source, over the real v11 catalog (the fixture catalog)

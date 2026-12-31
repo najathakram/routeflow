@@ -138,6 +138,7 @@ describe("the walk-in customer is protected (WALK_IN_PROTECTED)", () => {
     it("findAll's where (page and count) excludes isWalkIn=true but keeps NULL rows, alongside a search", async () => {
       prisma.scoped.customer.findMany.mockResolvedValue([]);
       prisma.scoped.customer.count = jest.fn(async () => 0);
+      prisma.scoped.customer.findFirst = jest.fn(async () => null);
       prisma.scoped.invoice.findMany = jest.fn(async () => []);
       prisma.scoped.advancePayment = { findMany: jest.fn(async () => []) };
       await service.findAll({ page: 1, limit: 20, search: "walk" } as never);
