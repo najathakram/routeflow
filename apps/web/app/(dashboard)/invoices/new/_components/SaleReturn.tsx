@@ -6,6 +6,7 @@ import type { Customer } from "@/lib/api/customers";
 import { useInvoiceSettings } from "@/lib/api/invoices";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
+import type { InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
 import { useStaffAccess } from "@/lib/staff-access";
 import {
   OrderInlineReturnsSection,
@@ -58,6 +59,11 @@ export function useSaleReturn(
     leaving(go: () => void) {
       sayNotKept();
       go();
+    },
+    /** The draft's own return was not kept, or what is typed here goes: the draft is another customer's or no sale. */
+    lostOnRestore(draft: InvoiceDraftSnapshot) {
+      const stays = draft.basis === "newSale" && draft.customer?.id === customer?.id;
+      return draft.returnTyped || (!stays && !!ref.current?.getDraft());
     },
     /** The return belongs to the customer it was typed for. */
     customerChanged() {

@@ -275,6 +275,21 @@ describe("W-3736: a return typed in New sale", () => {
   });
 
   it.each([
+    ["another customer's", "Acme Two", true],
+    ["the same customer's", "Acme Co", false],
+  ])("a return typed, then Restore of %s draft: says it was not kept", async (_l, kept, lost) => {
+    await ring(kept);
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    cleanup();
+    const user = await ring();
+    await takeBack(user);
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await screen.findByText("Draft restored.");
+    expect(!!screen.queryByText(NOT_KEPT)).toBe(lost);
+    expect(/Amount due/.test(bar().textContent ?? "")).toBe(!lost);
+  });
+
+  it.each([
     ["on", true, 4, true],
     ["off", false, 4, false],
     ["on, nothing due", true, 12, false],

@@ -796,7 +796,7 @@ export default function NewInvoicePage() {
           r.pricesUpdated,
           r.unitsDropped,
           r.pricesUnchecked,
-          r.snapshot.returnTyped,
+          saleReturn.lostOnRestore(r.snapshot),
         ),
       );
       setDraftRestored(true);
