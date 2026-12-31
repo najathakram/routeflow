@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { BadRequestException, HttpException, HttpStatus, Logger } from "@nestjs/common";
-import { EmailDeliveryStatus, InvoiceStatus, Prisma } from "@prisma/client";
+import {
+  EmailDeliveryStatus,
+  InvoiceStatus,
+  PaymentMethod,
+  PaymentStatus,
+  Prisma,
+} from "@prisma/client";
 import { CONFIRMED_PAYMENT, round4, roundMoney, splitConfirmed } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
@@ -521,25 +527,115 @@ export async function changedSinceSentNumbers(
   prisma: PrismaLike,
   ids: string[],
 ): Promise<string[]> {
+  return (await changedSinceEmailed(prisma, ids)).flatMap((c) => c.invoiceNumber || []);
+}
+
+type PaymentRow = {
+  id: string;
+  createdAt: Date;
+  status: string;
+  paidAt: Date;
+  method: string;
+  amount: Num;
+  reference: string | null;
+};
+
+/**
+ * The payments with the status they had at `at`: one confirmed since was pending on the copy, one opened again was not on
+ * it. A payment that was PAID then keeps its status of now, so taking it back still counts as a change.
+ */
+async function paymentsAsShown(
+  db: any,
+  tenantId: string | null | undefined,
+  now: PaymentRow[],
+  at: Date,
+): Promise<PaymentRow[]> {
+  const edits: Array<{ entityId: string; meta: any }> = await db.auditLog.findMany({
+    where: {
+      tenantId: tenantId ?? undefined,
+      entityType: "payment",
+      entityId: { in: now.map((p) => p.id) },
+      action: { in: ["payment.edited", "payment.voided"] },
+      createdAt: { gt: at },
+    },
+    orderBy: { createdAt: "asc" },
+    select: { entityId: true, meta: true },
+  });
+  const was = (p: PaymentRow): string | undefined =>
+    edits.find((e) => e.entityId === p.id && e.meta?.before?.status)?.meta.before.status;
+  const shown = now.flatMap((p) => {
+    const status = was(p) ?? p.status;
+    return status === "VOID" ? [] : [status === "PAID" ? p : { ...p, status }];
+  });
+  if (shown.every((p) => now.includes(p))) return shown;
+  // A changed status moves a row, so they are put in FINGERPRINT_PAYMENT_ORDER again (enums as declared, null last).
+  const rank = (p: PaymentRow) => [
+    +p.paidAt,
+    Object.keys(PaymentMethod).indexOf(p.method),
+    Object.keys(PaymentStatus).indexOf(p.status),
+    Number(p.amount),
+  ];
+  const ref = (p: PaymentRow) => p.reference ?? "\uffff";
+  return shown.sort((a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    const i = x.findIndex((v, k) => v !== y[k]);
+    return i < 0 ? ref(a).localeCompare(ref(b)) : x[i] - y[i];
+  });
+}
+
+/**
+ * The same answer with each invoice's id and the date of the email that counts (W-3704: the order page says it).
+ * `paymentsOnly` (asked only where it matters): the copy is found again by leaving out the newest payments, never one from
+ * before the email. The send writes the email's row before the credits it applies, so the email's time alone is no cut.
+ */
+export async function changedSinceEmailed(
+  prisma: PrismaLike,
+  ids: string[],
+): Promise<
+  Array<{
+    id: string;
+    invoiceNumber: string | null;
+    emailedAt: Date;
+    paymentsOnly: () => Promise<boolean>;
+  }>
+> {
   const db = prisma.forTenant();
   const tenantId = prisma.getTenantId();
-  const changed: string[] = [];
+  const changed: Awaited<ReturnType<typeof changedSinceEmailed>> = [];
   try {
     const emails = await emailsOf(db, tenantId, ids);
     for (const id of ids) {
       const last = await lastEmailRow(db, tenantId, id, emails.get(id));
       const sent = last ? metaOf(last).fp : null;
-      if (!sent?.startsWith(`${FINGERPRINT_VERSION}:`)) continue;
+      if (!last || !sent?.startsWith(`${FINGERPRINT_VERSION}:`)) continue;
       const inv = await db.invoice.findUnique({ where: { id }, include: FINGERPRINT_INCLUDE });
       if (!inv) continue;
-      const same = ["draft", "final"].some(
-        (variant) => invoiceFingerprint({ ...inv, variant }) === sent,
-      );
-      if (!same && inv.invoiceNumber) changed.push(inv.invoiceNumber);
+      const same = (payments: PaymentRow[]) =>
+        ["draft", "final"].some(
+          (variant) => invoiceFingerprint({ ...inv, payments, variant }) === sent,
+        );
+      if (same(inv.payments)) continue;
+      changed.push({
+        id,
+        invoiceNumber: inv.invoiceNumber,
+        emailedAt: last.createdAt,
+        paymentsOnly: async () => {
+          let shown = await paymentsAsShown(db, tenantId, inv.payments, last.createdAt);
+          const newest = shown
+            .filter((p) => p.createdAt > last.createdAt)
+            .sort((a, b) => +b.createdAt - +a.createdAt);
+          while (!same(shown)) {
+            const out = newest.shift();
+            if (!out) return false;
+            shown = shown.filter((p) => p !== out);
+          }
+          return true;
+        },
+      });
     }
   } catch (err) {
     logger.warn(
-      `invoice ${ids[0]}: the changed-since-sent check failed, the email goes without it: ${
+      `invoice ${ids[0]}: the changed-since-sent check failed, the line is left out: ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
@@ -582,7 +678,7 @@ export interface SendEmailOpts {
   shownLastSentAt?: string | null;
 }
 
-type PrismaLike = { forTenant(): any; getTenantId(): string | null | undefined };
+export type PrismaLike = { forTenant(): any; getTenantId(): string | null | undefined };
 
 /** Best-effort audit write AFTER the email was delivered: a failed write is logged, never thrown. */
 export async function recordInvoiceEmailed(

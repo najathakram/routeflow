@@ -3,7 +3,12 @@
 import { useCostDisplay } from "./cost/CostDisplay";
 import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { Button, Modal } from "@routeflow/ui/web";
+import { packPiecesSplit } from "@routeflow/pricing";
+import { Button, Modal, useToast } from "@routeflow/ui/web";
+import {
+  CountAdjustModal,
+  type CountTarget,
+} from "@/app/(dashboard)/products/[id]/CountAdjustModal";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
@@ -16,7 +21,8 @@ const pieces = (n: number) => `${count(n)} ${n === 1 ? "piece" : "pieces"}`;
 const dollars = (v: number) => `$${v.toFixed(2)}`;
 
 /** What a product holds that the pack question is about: stock (pieces) and the cost it is valued at (null: none, or hidden from this user). */
-export type PackHeld = { stock: number; cost: number | null };
+export type PackHeld = { stock: number; cost: number | null; product?: CountProduct };
+type CountProduct = Omit<CountTarget, "currentStock"> & { kind?: string | null };
 
 /** W-3356: what the bills say, when the server could tell: they already counted each case as pieces. */
 type PackBills = { cameIn: number; wentOut: number };
@@ -35,14 +41,16 @@ function billsCopy({ cameIn, wentOut }: PackBills, n: number) {
 }
 
 /** The held figures of a product row: its method's cost (STANDARD: standardCost, else averageCost), which the usePackReadingSave hook nulls for a user without PRICING. */
-export const packHeld = (p: {
-  currentStock?: unknown;
-  averageCost?: unknown;
-  standardCost?: unknown;
-  costingMethod?: string | null;
-}): PackHeld => {
+export const packHeld = (
+  p: CountProduct & {
+    currentStock?: unknown;
+    averageCost?: unknown;
+    standardCost?: unknown;
+    costingMethod?: string | null;
+  },
+): PackHeld => {
   const c = Number(p.costingMethod === "STANDARD" ? p.standardCost : p.averageCost);
-  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null };
+  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null, product: p };
 };
 
 /** W-2159: the cost question names the figures (a box of n, one piece), and neither answer is pre-selected. */
@@ -104,6 +112,36 @@ export function packReadingCopy(
   };
 }
 
+/** W-3740: one box size to another (5 to 10). Under one box both readings are the same; a FAMILY holds no stock. */
+const changesBoxSize = ({ stock, product }: PackHeld, n: number) => {
+  const old = product?.kind === "FAMILY" ? 0 : Number(product?.unitsPerBox);
+  return old > 1 && Number.isInteger(n) && n > 1 && n !== old && Math.abs(stock) >= old;
+};
+
+/** Its words: "piece" keeps the stock, "box" saves the size and then counts. `cost` null: none, or not to be shown. */
+export function boxSizeCopy(stock: number, old: number, n: number, cost: number | null) {
+  const held = Math.abs(stock);
+  const below = stock < 0 ? " below zero" : "";
+  const inBoxes = (pack: number, of: string) => {
+    const split = packPiecesSplit(pack, held);
+    const loose = split.pieces + (held % 1); // the shared split counts whole pieces
+    const parts = [split.boxes && boxes(split.boxes) + of, loose && pieces(loose)];
+    return { text: parts.filter(Boolean).join(" and "), total: pieces(split.boxes * n + loose) };
+  };
+  const was = inBoxes(old, ` of ${n}`);
+  const costLine = cost
+    ? ` Cost stays ${dollars(cost)} a piece, ${dollars(cost * n)} a box. If it was for a box, change it in Set cost.`
+    : "";
+  return {
+    question: `Your stock is ${pieces(stock)}. Is that still right?`,
+    piece: { label: `Yes, ${pieces(stock)}`, preview: `${inBoxes(n, ` of ${n}`).text}${below}.` },
+    box: {
+      label: `No, it's ${inBoxes(old, "").text}${below}`,
+      preview: `${was.text} is ${was.total}${below}. Save the size, then count the stock.${costLine}`,
+    },
+  };
+}
+
 const isPackReadingRequired = (e: unknown) =>
   (e as { response?: { data?: { code?: string } } })?.response?.data?.code ===
   API_ERROR_CODES.PACK_READING_REQUIRED;
@@ -117,7 +155,12 @@ const billsIn = (e: unknown): PackBills | undefined => {
 
 /** What the person answered: the stock reading, and (both held) what the cost was entered for. */
 export type PackAnswer = { packReading: PackReading; costAnswer?: PackReading };
-type Asked = PackHeld & { bills?: PackBills; n: number; answer: (a: PackAnswer | null) => void };
+type Asked = PackHeld & {
+  bills?: PackBills;
+  size?: boolean;
+  n: number;
+  answer: (a: PackAnswer | null) => void;
+};
 
 /** The question's own state lives here: a re-render of the products list remounts its table, and an open cell with it. */
 function PackReadingQuestion({
@@ -142,8 +185,12 @@ function PackReadingQuestion({
     };
   }, [opener]);
   if (!asked) return null;
-  const full = packReadingCopy(asked.stock, asked.n, asked.cost, !costShown);
-  const copy = step === 2 && "cost" in full ? full.cost : full;
+  const { stock: held, n, cost, size, product } = asked;
+  const full = packReadingCopy(held, n, size ? null : cost, !costShown);
+  const stockCopy = step === 2 && "cost" in full ? full.cost : full;
+  const copy = size
+    ? boxSizeCopy(held, Number(product?.unitsPerBox), n, costShown ? cost : null)
+    : stockCopy;
   const bills = step === 1 && asked.bills ? billsCopy(asked.bills, asked.n) : null;
   const finish = (a: PackAnswer | null) => {
     asked.answer(a);
@@ -184,7 +231,7 @@ function PackReadingQuestion({
         <>
           <Button
             variant="secondary"
-            className={DIALOG_FOOTER_BUTTON}
+            className={`${DIALOG_FOOTER_BUTTON} whitespace-normal`}
             data-testid="pack-reading-box"
             disabled={hold}
             onClick={(e) => pick("box", e)}
@@ -193,7 +240,7 @@ function PackReadingQuestion({
           </Button>
           <Button
             variant="secondary"
-            className={DIALOG_FOOTER_BUTTON}
+            className={`${DIALOG_FOOTER_BUTTON} whitespace-normal`}
             data-testid="pack-reading-piece"
             disabled={hold}
             onClick={(e) => pick("piece", e)}
@@ -237,7 +284,10 @@ export function usePackReadingSave(mutation: Mutation) {
   const opener = React.useRef<((asked: Asked) => void) | null>(null);
   // The cost step is never offered to a user the server would refuse it (PRICING off; the server still checks).
   const mayCost = usePriceGridEditAllowed();
-  const ask = (held: PackHeld, vars: Vars, refusal: unknown) =>
+  const { toast } = useToast();
+  const [counting, setCounting] = React.useState<CountTarget | null>(null);
+  const counted = React.useRef(false);
+  const ask = (held: PackHeld, vars: Vars, refusal: unknown, size?: boolean) =>
     new Promise<PackAnswer | null>((answer) => {
       const open = opener.current;
       if (open)
@@ -245,6 +295,7 @@ export function usePackReadingSave(mutation: Mutation) {
           ...held,
           cost: mayCost ? held.cost : null,
           bills: billsIn(refusal),
+          size,
           n: Number(vars.unitsPerBox),
           answer,
         });
@@ -252,7 +303,7 @@ export function usePackReadingSave(mutation: Mutation) {
     });
 
   /** The mutation's own `mutate`, with the product's held stock and cost for the question. */
-  const mutate = (vars: Vars, options: Record<string, any>, held: PackHeld) =>
+  const send = (vars: Vars, options: Record<string, any>, held: PackHeld) =>
     mutation.mutate(vars, {
       ...options,
       onError: (e: unknown, ...rest: unknown[]) => {
@@ -264,7 +315,7 @@ export function usePackReadingSave(mutation: Mutation) {
     });
 
   /** Resolves with the answer given (null when none was needed), or null in place of a result when it was closed. */
-  const mutateAsync = async (
+  const sendAsync = async (
     vars: Vars,
     held: PackHeld,
   ): Promise<{ answered: PackReading | null } | null> => {
@@ -282,5 +333,53 @@ export function usePackReadingSave(mutation: Mutation) {
     return { answered: answer.packReading };
   };
 
-  return { mutate, mutateAsync, dialog: <PackReadingQuestion opener={opener} /> };
+  /**
+   * W-3740: asked BEFORE the save. Null = closed, nothing is saved; else what to do once the size is saved. The answer is
+   * never sent as `packReading`: Undo reads that as "multiply by the pack".
+   */
+  const askSize = async (held: PackHeld, vars: Vars) => {
+    const answer = await ask(held, vars, null, true);
+    if (!answer) return null;
+    return () => {
+      if (answer.packReading !== "box" || !held.product) return;
+      counted.current = false;
+      const unitsPerBox = Number(vars.unitsPerBox);
+      setCounting({ ...held.product, unitsPerBox, currentStock: held.stock });
+    };
+  };
+
+  const mutate: typeof send = (vars, options, held) => {
+    if (!changesBoxSize(held, Number(vars.unitsPerBox))) return send(vars, options, held);
+    void askSize(held, vars).then((after) => {
+      const onSuccess = (...r: unknown[]) => (options.onSuccess?.(...r), after?.());
+      if (after) send(vars, { ...options, onSuccess }, held);
+    });
+  };
+
+  const mutateAsync: typeof sendAsync = async (vars, held) => {
+    if (!changesBoxSize(held, Number(vars.unitsPerBox))) return sendAsync(vars, held);
+    const after = await askSize(held, vars);
+    const saved = after && (await sendAsync(vars, held));
+    if (saved) after();
+    return saved;
+  };
+
+  const closeCount = () => {
+    if (!counted.current)
+      toast({ title: `Not counted. Stock stays ${pieces(counting?.currentStock ?? 0)}.` });
+    setCounting(null);
+  };
+  const dialog = (
+    <>
+      <PackReadingQuestion opener={opener} />
+      {counting && (
+        <CountAdjustModal
+          product={counting}
+          onSent={() => (counted.current = true)}
+          onClose={closeCount}
+        />
+      )}
+    </>
+  );
+  return { mutate, mutateAsync, dialog };
 }

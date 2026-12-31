@@ -159,12 +159,16 @@ import {
   PRICE_SELECT,
 } from "./family-price";
 import {
+  assertAsLinked,
   assertValidParent,
+  LINK_STATE_SELECT,
+  linkState,
   parentInvalid,
   PRODUCT_PARENT_REASONS,
   tenantSafeParent,
   tenantSafeParentView,
   type FamilyAssignVia,
+  type FamilyLinkStep,
   writeFamilyAssigned,
   type ReparentOptions,
 } from "./product-parent";
@@ -1279,6 +1283,9 @@ export class ProductsService {
       const shownName = sent.name ?? existing.name;
       return { shownName, nameMoves: shownName !== existing.name, keptShortName: false };
     }
+    if (planned) {
+      return { names: planned, shownName: planned.name, nameMoves: true, keptShortName: false };
+    }
     // Unlinked. The page sends the stored name or the flavor back with the unlink: that is no rename.
     const variantName = sent.variantName === undefined ? stored.variantName : sent.variantName;
     const typed =
@@ -1314,6 +1321,8 @@ export class ProductsService {
       reparentVia?: FamilyAssignVia;
       /** The import's planned names (ReparentOptions.names). */
       names?: VariantName;
+      /** W-3743: the bulk link, or its Undo, this move belongs to (ReparentOptions.link). */
+      link?: FamilyLinkStep;
       /**
        * W-1504 R9: REQUIRED (a plain Error otherwise) when this write changes `standardCost` at 4 dp, so the
        * `product.cost-changed` row names its door: STAFF (the PATCH controller, the family doors) or IMPORT.
@@ -1847,6 +1856,7 @@ export class ProductsService {
       }
       // Promoting a variant to standalone (parentProductId: null) must not leave a VARIANT with no parent.
       if (dto.parentProductId === null && existing.kind === "VARIANT") data.kind = "STANDARD";
+      if (options.link?.back) data.kind = options.link.back.before.kind;
       // SA-1082 A-1: the family's values before this write, under its lock: what a named variant is re-checked against.
       const familyBefore =
         moveVariantIds.length > 0 ? await loadLockedFamilyLadder(tx, tenantId, id) : null;
@@ -1940,11 +1950,12 @@ export class ProductsService {
         where: { id },
         select: {
           category: true,
-          parentProductId: true,
+          ...LINK_STATE_SELECT,
           standardCost: true,
           ...PRICE_SELECT,
         },
       });
+      assertAsLinked(before, options.link);
       let row;
       try {
         row = await tx.product.update({ where: { id }, data });
@@ -2014,6 +2025,7 @@ export class ProductsService {
             // An echo of a parent that moved concurrently took no locks up front: an empty set, so anything to keep is the
             // retryable 409 rather than a label lock after the row lock.
             lockedCategoryIds: reparentLocks ?? new Set<string>(),
+            dropCategoryIds: options.link?.back && options.link.labelIds,
           })
         ).keptLabels;
         // SA-823 R11: the assignment is audited in THIS transaction (rolls back with the reparent); an echo never gets here.
@@ -2043,6 +2055,16 @@ export class ProductsService {
           toParentId: dto.parentProductId ?? null,
           variantName: row.variantName ?? null,
           via,
+          link:
+            options.link &&
+            (options.link.back
+              ? { undoOf: options.link.linkId }
+              : {
+                  linkId: options.link.linkId,
+                  labelIds: options.link.labelIds,
+                  before: linkState(before),
+                  after: linkState(row),
+                }),
         });
       }
       // Only a price write compares: an unlocked `before` must not give a rename a price line.
@@ -2292,6 +2314,7 @@ export class ProductsService {
         packPrecondition: "internal", // the move itself writes no pack field; extraChanges (the import) may carry unitsPerBox, a trusted internal write
         reparentVia: opts.via,
         names: opts.names,
+        link: opts.link,
         // W-1504 R9: extraChanges (the import's cost cell) is audited under the door's via.
         costVia: opts.via === "import" ? "IMPORT" : "STAFF",
         suppressEmit: opts.suppressEmit,
@@ -2314,6 +2337,66 @@ export class ProductsService {
   }
 
   /**
+   * B964-2: validate EVERY assignment before the first write: one formula-led variant name rejects the WHOLE request with a
+   * coded 400 that names the row (index + product id), never a half-applied batch.
+   */
+  assertFlavorNames(assignments: BulkAssignParentDto["assignments"]): void {
+    assignments.forEach((assignment, index) => {
+      const violation = productNameViolation({ variantName: assignment.variantName });
+      if (violation) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: API_ERROR_CODES.TEXT_CELL_FORMULA_LEAD,
+          field: "variantName",
+          index,
+          productId: assignment.id,
+          message: violation,
+          error: "Bad Request",
+        });
+      }
+    });
+  }
+
+  /**
+   * W-3743, a bulk link: true when the product is in the family already (the same press sent twice), or is its parent.
+   * One that somebody else moved since the page read it (`seenParentId`) is refused with its family's name.
+   */
+  private async isInFamily(
+    { id, seenParentId }: BulkAssignParentDto["assignments"][number],
+    parentId: string,
+  ): Promise<boolean> {
+    const now = await this.prisma.forTenant().product.findFirst({
+      where: { id },
+      select: { parentProductId: true, parent: { select: { name: true } } },
+    });
+    if (id === parentId || now?.parentProductId === parentId) return true;
+    if (
+      now?.parentProductId &&
+      seenParentId !== undefined &&
+      now.parentProductId !== seenParentId
+    ) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.PRODUCT_CHANGED_CONCURRENTLY,
+        message: `It is already in the family "${now.parent?.name}".`,
+      });
+    }
+    return false;
+  }
+
+  /**
+   * F8-003: the app's OWN validation messages (HttpException: intentional and user-facing, e.g. "A variant named X already
+   * exists") as they are, any raw / unknown error (e.g. a Prisma constraint) generic, so internal schema text isn't
+   * disclosed. The real error is always logged server-side.
+   */
+  failureReason(what: string, id: string, err: unknown): string {
+    if (err instanceof HttpException) return err.message;
+    this.logger.warn(
+      `${what} failed for ${id}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return "Update failed";
+  }
+
+  /**
    * Promote existing standalone products to variants of one parent in a single
    * request (the web's "Group as variants of…" bulk action). Runs SEQUENTIALLY
    * through update() so each row gets the full validation (per-parent name
@@ -2322,8 +2405,9 @@ export class ProductsService {
    */
   @onePriceLine
   async bulkAssignParent(
-    dto: BulkAssignParentDto,
+    dto: Pick<BulkAssignParentDto, "assignments"> & { parentProductId: string },
     actor?: { actorId?: string | null; actorName?: string | null },
+    link?: FamilyLinkStep,
   ): Promise<{
     succeeded: string[];
     failed: { id: string; reason: string }[];
@@ -2339,22 +2423,7 @@ export class ProductsService {
       id: null,
       parentId: dto.parentProductId,
     });
-    // B964-2: validate EVERY assignment before the first write: one formula-led variant name rejects the WHOLE request with a coded 400
-    // that names the row (index + product id), never a half-applied batch.
-    dto.assignments.forEach((assignment, index) => {
-      const violation = productNameViolation({ variantName: assignment.variantName });
-      if (violation) {
-        throw new BadRequestException({
-          statusCode: 400,
-          code: API_ERROR_CODES.TEXT_CELL_FORMULA_LEAD,
-          field: "variantName",
-          index,
-          productId: assignment.id,
-          message: violation,
-          error: "Bad Request",
-        });
-      }
-    });
+    this.assertFlavorNames(dto.assignments);
     const succeeded: string[] = [];
     const failed: { id: string; reason: string }[] = [];
     const keptLabels: { id: string; labels: string[] }[] = [];
@@ -2364,17 +2433,23 @@ export class ProductsService {
         // suppressEmit: this loop can reassign N products in one request — emit
         // ONE coalesced event after the loop below, never one per row (the same
         // rule bulkSetMsrp/bulkDelete/importFromZoho already follow).
-        const moved = await this.assignToParent(
-          assignment.id,
-          dto.parentProductId,
-          assignment.variantName,
-          {
-            via: "bulk_assign",
-            suppressEmit: true,
-            actorId: actor?.actorId ?? null,
-            actorName: actor?.actorName ?? null,
-          },
-        );
+        const move = async () =>
+          link && (await this.isInFamily(assignment, dto.parentProductId))
+            ? null
+            : this.assignToParent(assignment.id, dto.parentProductId, assignment.variantName, {
+                via: "bulk_assign",
+                suppressEmit: true,
+                actorId: actor?.actorId ?? null,
+                actorName: actor?.actorName ?? null,
+                link: link && { ...link, seenParentId: assignment.seenParentId },
+              });
+        // W-3743: moved by somebody else at this very moment: look again, once.
+        const moved = await move().catch((err: unknown) => {
+          const code =
+            err instanceof HttpException && (err.getResponse() as { code?: string }).code;
+          if (link && code === API_ERROR_CODES.PRODUCT_CHANGED_CONCURRENTLY) return move();
+          throw err;
+        });
         succeeded.push(assignment.id);
         const labels = (moved as { keptLabels?: string[] } | null)?.keptLabels ?? [];
         if (labels.length > 0) keptLabels.push({ id: assignment.id, labels });
@@ -2382,18 +2457,8 @@ export class ProductsService {
           keptShortNames.push(assignment.id);
         }
       } catch (err) {
-        // F8-003: surface the app's OWN validation messages (HttpException — intentional
-        // and user-facing, e.g. "A variant named X already exists"), but genericize any
-        // raw/unknown error (e.g. a Prisma constraint) so internal schema text isn't
-        // disclosed. Always log the real error server-side.
-        if (err instanceof HttpException) {
-          failed.push({ id: assignment.id, reason: err.message });
-        } else {
-          this.logger.warn(
-            `bulkAssignParent failed for ${assignment.id}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-          failed.push({ id: assignment.id, reason: "Update failed" });
-        }
+        const reason = this.failureReason("bulkAssignParent", assignment.id, err);
+        failed.push({ id: assignment.id, reason });
       }
     }
     // ONE coalesced event for the whole request, never one per reassigned row —
