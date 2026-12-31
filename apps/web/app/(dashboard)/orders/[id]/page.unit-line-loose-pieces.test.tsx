@@ -1,9 +1,10 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import * as React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Providers } from "@/app/providers";
 import { seedSession } from "@/test-utils/session";
 import OrderDetailPage from "./page";
-import SWAPS from "./unit-line-swap.bodies.json";
 
 /**
  * W-2801 / W-2816: a delivery that came up short leaves a line of 3 Cases + 8 pcs (44 pieces at 24.00 a Case, 88.00). The
@@ -264,7 +265,14 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
     });
 
     // The database test sends these same bodies (invoice-led-unit-line.db.spec.ts), so page and server can't drift apart.
-    describe.each(SWAPS)("$what", (swap) => {
+    // Read, never imported: the web image has no apps/api, and its build type checks this file.
+    type Swap = { what: string; line: string; to: string; price?: string; body: object } & {
+      stored: { subtotal: number };
+      again: object;
+    };
+    const bodies = join(__dirname, "../../../../../api/src/orders/unit-line-swap.bodies.json");
+    const swaps: Swap[] = JSON.parse(readFileSync(bodies, "utf8"));
+    describe.each(swaps)("$what", (swap) => {
       const lines: Record<string, object> = { WHOLE, PART, EACH, BOXED, SINGLE };
       const product = swap.to === "Crate" ? CRATE : OTHER;
       const amount = `$${swap.stored.subtotal}.00`;

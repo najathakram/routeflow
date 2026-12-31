@@ -1254,12 +1254,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     body: object;
     stored: any;
     again: object;
-  }[] = JSON.parse(
-    readFileSync(
-      join(__dirname, "../../../web/app/(dashboard)/orders/[id]/unit-line-swap.bodies.json"),
-      "utf8",
-    ),
-  );
+  }[] = JSON.parse(readFileSync(join(__dirname, "unit-line-swap.bodies.json"), "utf8"));
   const SWAP_LINES: Record<string, SeedOptions["shape"]> = {
     ...{ WHOLE, PART, EACH, SINGLE },
     BOXED: { ...PART, unitLabel: null },
