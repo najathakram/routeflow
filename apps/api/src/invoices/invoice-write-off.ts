@@ -322,13 +322,25 @@ export async function appendWriteOffEvent(
   return event;
 }
 
+/**
+ * W-3625: was this invoice's write-off taken back? A file that still says "Written off" then leaves the invoice alone:
+ * staff opened it again on purpose. Call under the invoice lock.
+ */
+export async function writeOffTakenBack(tx: any, invoiceId: string): Promise<boolean> {
+  return !!(await tx.invoiceWriteOffEvent.findFirst({
+    where: { invoiceId, kind: "REINSTATE" },
+    select: { id: true },
+  }));
+}
+
 /** Why `ensureWriteOffEvent` wrote nothing (it is idempotent and never guesses). */
 export type EnsureWriteOffResult =
   | { written: true; eventId: string }
   | { written: false; skipped: "NOT_WRITTEN_OFF" | "HAS_EVENT" | "NOTHING_DUE" };
 
 /**
- * SA-1050 rule 3: for a WRITTEN_OFF invoice with NO event, write the WRITE_OFF from today's live figure:
+ * SA-1050 rule 3: for a WRITTEN_OFF invoice whose events do not add up to more than zero (none, or all taken back,
+ * W-3625), write the WRITE_OFF from today's live figure:
  * `confirmedBalance` and its `badDebtPreTax`, `at = writtenOffAt` (possibly null: an undated legacy or imported
  * write-off sits in no window, exactly like today), a null `byId`, and `reason = writeOffReason ?? "Imported as written
  * off"`. Callers: the importer after it creates (or flips) a WRITTEN_OFF invoice, PR-2's reinstate, and the backfill
@@ -346,11 +358,7 @@ export async function ensureWriteOffEvent(
   const inv = await lockInvoiceRow(tx, invoiceId, peek.orderId);
   if (!inv || inv.status !== InvoiceStatus.WRITTEN_OFF)
     return { written: false, skipped: "NOT_WRITTEN_OFF" };
-  const existing = await tx.invoiceWriteOffEvent.findFirst({
-    where: { invoiceId },
-    select: { id: true },
-  });
-  if (existing) return { written: false, skipped: "HAS_EVENT" };
+  if ((await openSums(tx, invoiceId)).amount > 0) return { written: false, skipped: "HAS_EVENT" };
   const amount = confirmedBalance(inv.total, inv.payments);
   if (amount <= 0) return { written: false, skipped: "NOTHING_DUE" };
   const event = await appendWriteOffEvent(

@@ -15,6 +15,7 @@ import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { loadActivityInvoices } from "../customers/customer-statement";
 import { buildStatementView } from "../customers/statement-view";
 import { StatementService } from "../buyer/statement.service";
+import { ensureWriteOffEvent } from "./invoice-write-off";
 import { buildWrittenOffWorld } from "../../test/written-off-db-harness";
 
 const NOT_DATE = [
@@ -114,7 +115,21 @@ describeDb("W-3625: a write-off taken back", () => {
           lte: new Date(`${to}T23:59:59.999Z`),
         }),
       );
-    return { s, id, writeOff, takeBack, pay, row, ledger, history, lines, portal, expense };
+    const orderId = inv.orderId!;
+    return {
+      s,
+      id,
+      orderId,
+      writeOff,
+      takeBack,
+      pay,
+      row,
+      ledger,
+      history,
+      lines,
+      portal,
+      expense,
+    };
   }
   type Inv = Awaited<ReturnType<typeof invoice>>;
 
@@ -278,6 +293,39 @@ describeDb("W-3625: a write-off taken back", () => {
     expect((await i.lines("2026-01-01", "2026-01-31")).to).toBe(0);
     expect((await i.portal("2026-01")).closing).toBe(0);
     expect((await i.lines("2026-03-01", "2026-03-31")).to).toBe(107);
+    // no month ever carried its expense, so the take-back carries none either
+    const none = { writtenOff: 0, reinstated: 0, net: 0, preTax: 0, salesTax: 0 };
+    expect(await i.expense("2026-03-01", "2026-03-31")).toEqual(none);
+    expect(await i.expense("2020-01-01", "2030-12-31")).toEqual(none);
+    // written off here in April and taken back in May: a write-off like any other
+    on("2026-04-10");
+    await i.writeOff();
+    on("2026-05-10");
+    await i.takeBack();
+    jest.useRealTimers();
+    expect((await i.expense("2026-03-01", "2026-03-31")).preTax).toBe(0);
+    expect((await i.expense("2026-04-01", "2026-04-30")).preTax).toBe(100);
+    expect((await i.expense("2026-05-01", "2026-05-31")).preTax).toBe(-100);
+    expect(await i.expense("2020-01-01", "2030-12-31")).toMatchObject({ net: 0, preTax: 0 });
+  }, 60_000);
+
+  it("an undated write-off grown by a returned check gives back only the grown part's expense", async () => {
+    const i = await invoice("undatedgrown", { paid: 53.5 });
+    const [check] = await w.prisma.invoicePayment.findMany({ where: { invoiceId: i.id } });
+    await w.prisma.invoice.update({ where: { id: i.id }, data: { status: "WRITTEN_OFF" } });
+    on("2026-01-20");
+    await i.s.run(() =>
+      w.prisma.tenantTransaction((tx) => ensureWriteOffEvent({ prisma: w.prisma }, tx, i.id)),
+    );
+    on("2026-02-10");
+    await i.s.run(() => w.invoices.voidPayment(i.id, check.id, i.s.jwt, { ackWriteOffGrow: true }));
+    on("2026-03-10");
+    await i.takeBack();
+    jest.useRealTimers();
+    expect((await i.ledger()).map((e) => e[1])).toEqual([53.5, 53.5, -107]);
+    expect((await i.expense("2026-02-01", "2026-02-28")).preTax).toBe(50);
+    expect((await i.expense("2026-03-01", "2026-03-31")).preTax).toBe(-50);
+    expect((await i.expense("2020-01-01", "2030-12-31")).preTax).toBe(0);
   }, 60_000);
 
   it("nothing left to pay: it comes back PAID with its paid date, and no ledger row", async () => {
@@ -365,4 +413,66 @@ describeDb("W-3625: a write-off taken back", () => {
     await i.takeBack();
     expect(sync).toHaveBeenCalledWith(i.id, expect.anything());
   }, 60_000);
+
+  describe("the next step after a take-back works as on any open invoice, and the ledger stays", () => {
+    async function takenBack(label: string) {
+      const i = await invoice(label);
+      on("2026-01-20");
+      await i.writeOff();
+      on("2026-03-10");
+      await i.takeBack();
+      return i;
+    }
+    async function settled(i: Inv, owed: number) {
+      jest.useRealTimers();
+      expect((await i.ledger()).map((e) => e[1])).toEqual([107, -107]);
+      expect((await i.expense("2026-01-01", "2026-01-31")).preTax).toBe(100);
+      expect((await i.expense("2026-03-01", "2026-03-31")).preTax).toBe(-100);
+      expect((await i.lines("2026-01-01", "2026-01-31")).to).toBe(0);
+      expect((await i.lines("2026-03-01", "2026-03-31")).to).toBe(owed);
+    }
+
+    it("edit: a new due day is saved", async () => {
+      const i = await takenBack("edit");
+      const admin = { ...i.s.jwt, role: "TENANT_ADMIN" } as any;
+      await i.s.run(() => w.invoices.updateTerms(i.id, { dueDate: "2026-06-30" } as any, admin));
+      expect((await i.row()).dueDate).toEqual(midnight("2026-06-30"));
+      await settled(i, 107);
+    }, 60_000);
+
+    it("credit memo: 53.50 of it is credited, 53.50 is owed", async () => {
+      const i = await takenBack("memo");
+      (w.creditNotes as any).numbering = (w.invoices as any).numbering; // the harness mocks it
+      const memo: any = await i.s.run(() =>
+        w.creditNotes.create({
+          customerId: i.s.customer.id,
+          invoiceId: i.id,
+          amount: 53.5,
+          reason: "goodwill",
+        }),
+      );
+      await i.s.run(() => w.creditNotes.applyToInvoice(memo.id, i.id, TEST_RECORDER, 53.5));
+      expect((await i.row()).status).toBe("PARTIAL");
+      await settled(i, 53.5);
+    }, 60_000);
+
+    it("delete: refused in words, as for any invoice with a bad-debt history; nothing is lost", async () => {
+      const i = await takenBack("del");
+      const r = await i.s.refusal(i.s.run(() => w.invoices.deleteInvoice(i.id, i.s.jwt as any)));
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe("INVOICE_HAS_WRITE_OFF_HISTORY");
+      await settled(i, 107);
+    }, 60_000);
+
+    it("order cancel: the order is cancelled and its invoice voided, where the write-off refused it", async () => {
+      const i = await takenBack("cancel");
+      await i.s.run(() =>
+        w.orders.changeStatus(i.orderId, { status: "CANCELLED" } as any, i.s.jwt as any),
+      );
+      const order = await w.prisma.order.findUniqueOrThrow({ where: { id: i.orderId } });
+      expect([order.status, (await i.row()).status]).toEqual(["CANCELLED", "VOID"]);
+      jest.useRealTimers();
+      expect((await i.ledger()).map((e) => e[1])).toEqual([107, -107]);
+    }, 60_000);
+  });
 });
