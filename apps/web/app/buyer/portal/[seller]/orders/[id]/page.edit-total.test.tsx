@@ -5,7 +5,10 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithProviders } from "@/test-utils/render";
 import BuyerOrderDetailPage from "./page";
 
-/** W-3129: the order edit shows what the server says Save stores. The answers here are mocks; the route proves the money. */
+/**
+ * W-3129: the order edit shows what the server says Save stores. The money is proven by the rows of the shared table at
+ * the end, whose bodies and answers portal-edit-total.db.spec.ts runs on the real routes. The other answers are made up.
+ */
 const post = jest.fn();
 const patch = jest.fn();
 let mockOrder: unknown;
@@ -63,9 +66,11 @@ const answer = (...lines: Answered[]) => {
   const subtotal = lines.reduce((n, l) => n + l[2], 0);
   return {
     ...{ subtotal, tax: 5, categoryTax: 0, shippingFee: 0, discount: 0, total: subtotal + 5 },
-    lines: lines.map(([productId, qty, amount, freeUnits = 0, unitPrice], i) => ({
-      ...{ id: `new-${i}`, productId, qty, subtotal: amount, freeUnits, unitPrice },
-    })),
+    lines: lines.map(
+      ([productId, qty, amount, freeUnits = 0, unitPrice = amount / (qty - freeUnits)], i) => ({
+        ...{ id: `new-${i}`, productId, qty, subtotal: amount, freeUnits, unitPrice },
+      }),
+    ),
   };
 };
 
@@ -128,56 +133,11 @@ type Case = {
 const TWO = [line("A", "p-1", 3, 60, 2), line("B", "p-1", 3, 60)];
 it.each<Case>([
   {
-    what: "3 to 6 at 60.00, the deal running: 2 free",
-    lines: [line("A", "p-1", 3, 60, 1)],
-    change: () => qty(0, "6"),
-    answers: answer(["p-1", 6, 240, 2]),
-    want: ["$245.00", "$240.00 2 free"],
-  },
-  {
-    what: "R-5516: an added product, remembered price above the list",
-    lines: [line("A", "p-1", 1, 10)],
-    change: async () => {
-      await addSoda();
-      qty(1, "3");
-    },
-    answers: answer(["p-1", 1, 10], ["p-9", 3, 210]),
-    want: ["$225.00", "$10.00", "$210.00"],
-  },
-  {
-    what: "R-5516: an agreed price that earned 1 free, the deal ended",
-    lines: [line("A", "p-1", 3, 55, 1)],
-    change: () => qty(0, "6"),
-    answers: answer(["p-1", 6, 275, 1]),
-    want: ["$280.00", "$275.00 1 free"],
-  },
-  {
-    what: "R-5515: two lines of one product, 300.00 together",
-    lines: TWO,
-    change: () => qty(1, "4"),
-    answers: answer(["p-1", 3, 60, 2], ["p-1", 4, 240]),
-    want: ["$305.00", "$60.00 2 free", "$240.00"],
-  },
-  {
-    what: "the first of two lines taken off: the other shows its own",
-    lines: TWO,
-    change: () => press("Remove Acme A"),
-    answers: answer(["p-1", 3, 120, 1]),
-    want: ["$125.00", "$120.00 1 free"],
-  },
-  {
     what: "the server put two lines together: no row shows another's money",
     lines: TWO,
     change: () => qty(1, "4"),
     answers: answer(["p-1", 7, 300, 2]),
     want: ["$305.00", "—", "—"],
-  },
-  {
-    what: "an unlisted line in the answer moves no row",
-    lines: [line("A", "p-1", 1, 10), line("B", "p-2", 1, 20)],
-    change: () => qty(1, "2"),
-    answers: answer([null, 1, 7], ["p-1", 1, 10], ["p-2", 2, 40]),
-    want: ["$62.00", "$10.00", "$40.00"],
   },
   {
     what: "a row whose price isn't shown keeps its dash, whatever the answer",
@@ -376,47 +336,88 @@ it("an added product: a dash until its amount is answered, asked and saved as 1"
   expect(post.mock.calls[0][1]).toEqual(patch.mock.calls[0][1]);
 });
 
-// portal-edit-total.db.spec.ts sends these same entries to the real route and then saves them, so page and server can't
-// drift apart. Read, never imported: the web image has no apps/api, and its build type checks this file.
+// One table for page and server. Here the real question and the real Save must both be the row's `sends`, whole;
+// portal-edit-total.db.spec.ts sends that very body to the routes and stores the answer shown here.
+// Read, never imported: the web image has no apps/api, and its build type checks this file.
+type Heads = Record<
+  "subtotal" | "tax" | "categoryTax" | "shippingFee" | "discount" | "total",
+  number
+>;
 type Row = {
   what: string;
-  by: string[];
-  product: { unitsPerBox: number | null; casePrice: number | null };
-  line: { qty: number; unitPrice: number; promoFreeUnits: number };
-  qty: number;
-  answer: Record<"subtotal" | "tax" | "total", number> & {
-    line: { qty: number; freeUnits: number; subtotal: number };
+  /** Ways to make the change. A step is `row:count`, `row:+`, `row:-`, `row:remove` or `add`. */
+  by: string[][];
+  products: Record<string, { unitsPerBox: number | null }>;
+  order: Heads;
+  lines: { id: string; productId: string | null }[];
+  sends: object;
+  untouched?: object;
+  answer: Heads & {
+    lines: ({ productId: string | null } & Record<
+      "qty" | "freeUnits" | "unitPrice" | "subtotal",
+      number
+    >)[];
   };
 };
 const FILE = "../../../../../../../api/src/orders/portal-edit-total.bodies.json";
-const rows: Row[] = JSON.parse(readFileSync(join(__dirname, FILE), "utf8"));
-it.each(rows.flatMap((r) => r.by.map((by) => ({ ...r, by }))))(
-  "$what, by $by: asks what the server is tested with, shows its answer",
-  async ({ by, product, line: held, qty: pieces, answer: { line: got, ...head } }) => {
-    const { qty: n, unitPrice, promoFreeUnits, ...over } = held;
-    open(
-      line("A", "p-1", n, unitPrice, promoFreeUnits, {
-        ...{ ...over, changedUnitPrice: product.casePrice ?? undefined },
-        product: { id: "p-1", name: "Acme A", unit: "each", unitsPerBox: product.unitsPerBox },
-      }),
-    );
-    const [minus, plus] = within(cells(0)[1]).getAllByRole("button");
-    if (by === "+") fireEvent.click(plus!);
-    else if (by === "-") fireEvent.click(minus!);
-    else qty(0, by);
-    await asked(1);
-    expect(post.mock.calls[0]).toEqual([
-      QUESTION,
-      {
-        items: [{ productId: "p-1", qty: pieces, orderItemId: "A" }],
-        namesLines: true,
-        expectedRevisionNumber: 3,
+const ROWS: Row[] = JSON.parse(readFileSync(join(__dirname, FILE), "utf8"));
+
+const openRow = ({ order: { discount, categoryTax: _levy, ...head }, lines, products }: Row) => {
+  mockOrder = {
+    ...{ ...order([]), ...head, discountAmount: discount, revisionNumber: 0 },
+    lineItems: lines.map((l) => ({
+      ...line(l.id, "", 0, 0),
+      ...l,
+      product: l.productId && {
+        ...{ id: l.productId, name: `Acme ${l.id} cola`, unit: "each" },
+        unitsPerBox: products[l.productId]!.unitsPerBox,
       },
+    })),
+  };
+  renderWithProviders(<BuyerOrderDetailPage />);
+  expect(sum()).toBeCloseTo(head.total, 2);
+  edit();
+};
+const take = async (step: string) => {
+  if (step === "add") return addSoda();
+  const [row, how] = [Number(step.split(":")[0]) - 1, step.split(":")[1]!];
+  const [minus, plus] = within(cells(row)[1]).getAllByRole("button");
+  if (how === "+") fireEvent.click(plus!);
+  else if (how === "-") fireEvent.click(minus!);
+  else if (how === "remove") press(`Remove Acme line-${row + 1} cola`);
+  else qty(row, how);
+};
+const saved = async () => {
+  fireEvent.click(save());
+  await waitFor(() => expect(patch).toHaveBeenCalled());
+  return patch.mock.calls;
+};
+
+it.each(ROWS.flatMap((row) => row.by.map((steps) => ({ what: row.what, steps, row }))))(
+  "$what, by $steps: the question and Save send the row's body; its answer is shown",
+  async ({ steps, row }) => {
+    openRow(row);
+    for (const step of steps) await take(step);
+    await quiet();
+    expect(post.mock.calls).toEqual([[QUESTION, row.sends]]);
+    const { lines, ...head } = row.answer;
+    await reply(0, { ...head, lines: lines.map((l, i) => ({ ...l, id: `new-${i}` })) });
+    const mine = lines.filter((l) => l.productId); // an unlisted line has no row to edit
+    expect(shown()).toEqual([
+      `$${head.total.toFixed(2)}`,
+      ...mine.map((l) => `$${l.subtotal.toFixed(2)}${l.freeUnits ? ` ${l.freeUnits} free` : ""}`),
     ]);
-    const rest = { categoryTax: 0, shippingFee: 0, discount: 0 };
-    await reply(0, { ...head, ...rest, lines: [{ id: "new", productId: "p-1", ...got }] });
-    const free = got.freeUnits ? ` ${got.freeUnits} free` : "";
-    expect(shown()).toEqual([`$${head.total.toFixed(2)}`, `$${got.subtotal.toFixed(2)}${free}`]);
-    expect(tile("Tax")).toHaveTextContent(`$${head.tax.toFixed(2)}`);
+    mine.forEach((l, n) => expect(cells(n)[2]).toHaveTextContent(`$${l.unitPrice.toFixed(2)}`));
+    expect(sum()).toBeCloseTo(head.total, 2);
+    expect(await saved()).toEqual([["/buyer/orders/ord-1/items", row.sends]]);
+  },
+);
+
+it.each(ROWS.filter((r) => r.untouched))(
+  "$what: with nothing changed the page asks nothing, and Save sends every line's own count",
+  async (row) => {
+    openRow(row);
+    expect(await saved()).toEqual([["/buyer/orders/ord-1/items", row.untouched]]);
+    expect(post).not.toHaveBeenCalled();
   },
 );

@@ -103,14 +103,8 @@ interface BuyerEditLine {
   unitsPerBox?: number | null;
   /** B1395: the unit the row counts in (boxes, pieces or packs), decided once at seed and kept for the edit session. */
   editUnit?: EditRowUnit;
-  /** W-2968: a stored Case line: its own pack, the loose pieces the count carries, and the two saved prices. */
-  unitLine?: {
-    label: string;
-    loose: number;
-    qty: number;
-    price: number;
-    changedPrice?: number;
-  };
+  /** W-2968: a stored Case line: its own pack and the loose pieces the count carries. */
+  unitLine?: { label: string; loose: number; qty: number };
 }
 
 /** B1395: the row as the one pricing helper reads it (step, typed count and limit all go through it). */
@@ -132,13 +126,7 @@ function unitLineRow(
   return {
     unitsPerBox: pack,
     editUnit: "CASE",
-    unitLine: {
-      label: li.unitLabel!,
-      loose,
-      qty: Number(li.qty),
-      price: Number(li.unitPrice),
-      changedPrice: li.changedUnitPrice,
-    },
+    unitLine: { label: li.unitLabel!, loose, qty: Number(li.qty) },
   };
 }
 
@@ -759,11 +747,8 @@ export default function BuyerOrderDetailPage() {
     const n = Math.max(floor, Math.trunc(Number(count)) || floor);
     setLimitKey(n > editRowMax(editRowOf(item)) ? editRowKey(item) : null);
     const qty = setEditRowCount(editRowOf(item), n) + (item.unitLine?.loose ?? 0);
-    const u = item.unitLine;
-    // W-2968: a Case line shows the price the save will use: the stored one until the count changes.
-    const price = u && { unitPrice: qty === u.qty ? u.price : (u.changedPrice ?? u.price) };
     setEditItems((prev) =>
-      prev.map((i) => (editRowKey(i) === editRowKey(item) ? { ...i, qty, ...price } : i)),
+      prev.map((i) => (editRowKey(i) === editRowKey(item) ? { ...i, qty } : i)),
     );
   };
 
@@ -876,22 +861,18 @@ export default function BuyerOrderDetailPage() {
       .filter((li) => li.status !== "CANCELLED")
       .map((li) => ({
         ...{ id: li.id, productId: li.productId, qty: Number(li.qty) },
-        ...{ freeUnits: Number(li.promoFreeUnits ?? 0), subtotal: Number(li.subtotal) },
+        ...{ freeUnits: Number(li.promoFreeUnits ?? 0), unitPrice: Number(li.unitPrice) },
+        subtotal: Number(li.subtotal),
       })),
   };
   const figures = asked.figures === undefined ? stored : asked.figures;
   const rows = editItems.map((i) => ({ ...i, id: editRowKey(i) }));
   // For the eye only: an answered price never goes back into the edit.
   const shownRows = rows.map((row) => {
-    const line: { unitPrice?: number; subtotal: number; freeUnits: number } | undefined =
-      figuresLine(figures, rows, row);
+    const line = figuresLine(figures, rows, row);
     // no answer for this row: a dash, never the old price beside a new count
-    const known = line || (figures && asked.pending);
-    return {
-      ...row,
-      line,
-      unitPrice: known ? row.unitPrice && (line?.unitPrice ?? row.unitPrice) : 0,
-    };
+    const price = line?.unitPrice ?? (figures && asked.pending ? row.unitPrice : 0);
+    return { ...row, line, unitPrice: row.unitPrice && price };
   });
 
   return (

@@ -38,8 +38,8 @@ jest.mock("@/lib/api/buyer-capabilities", () => ({
 /** The page shows the server's answer (W-3129); this one gives the amount the case expects. */
 let mockAmount = 0;
 let mockFree = 0;
-let mockPrice: number | undefined;
-const answered = async (row: HTMLElement, amount: number, freeUnits = 0, unitPrice?: number) => {
+let mockPrice = 18;
+const answered = async (row: HTMLElement, amount: number, freeUnits = 0, unitPrice = 18) => {
   [mockAmount, mockFree, mockPrice] = [amount, freeUnits, unitPrice];
   await waitFor(() => expect(subtotal(row)).toBe(`$${amount.toFixed(2)}`));
 };

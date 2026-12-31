@@ -1,14 +1,15 @@
 /**
  * W-3129 (money), real Postgres, over HTTP: what the customer's order page asks the real route is what its Save stores.
- * portal-edit-total.bodies.json holds each row's entry and figures; the page's own test (page.edit-total.test.tsx) reads
- * the same file and shows that the page asks with that entry, so page and server can't drift apart. Two more cases of
- * the page are in order-edit-total.db.spec.ts: "deal ended, raised to 6: 275.00" and "two lines of one product, B to 4".
+ * portal-edit-total.bodies.json is one table for two tests. The page's own (page.edit-total.test.tsx) opens each row's
+ * `lines`, captures the question and the Save, and both must be `sends`, whole. This one stores the same lines, checks
+ * that the page's own read gives them, and sends that very body; only the ids are put in. No body is written here.
  * SAFETY: one throwaway `qa-w3129-*` tenant (`assertTestTenant` in `buildOrderStockWorld`), wiped in `afterAll`.
  */
 import { readFileSync } from "fs";
 import { join } from "path";
 import { INestApplication, Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import { sumSignedMoney } from "@routeflow/pricing";
 import request from "supertest";
 import { BuyerController } from "../buyer/buyer.controller";
 import { BuyerJwtAuthGuard } from "../buyer/guards/buyer-jwt-auth.guard";
@@ -20,14 +21,20 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { OrdersService } from "./orders.service";
 
+type Product = Record<"price" | "perPiece", number> &
+  Record<"unitsPerBox" | "casePrice", number | null>;
+type Body = { items: { productId: string; qty: number; orderItemId?: string }[] };
 type Row = {
   what: string;
-  product: { unitsPerBox: number | null; price: number; casePrice: number | null };
-  buyNGet1: number | null;
+  products: Record<string, Product>;
+  deal: { type: string; value: number; minQty: number } | null;
   taxRate: string | null;
-  line: Record<string, any>;
-  qty: number;
-  answer: { subtotal: number; tax: number; total: number; line: object };
+  order: Record<"subtotal" | "tax" | "shippingFee" | "discount" | "total", number>;
+  lines: Record<string, any>[];
+  sends: Body;
+  /** The Save when nothing was changed; the page asks nothing then. */
+  untouched?: Body;
+  answer: { lines: { productId: string | null }[] };
 };
 const ROWS: Row[] = JSON.parse(
   readFileSync(join(__dirname, "portal-edit-total.bodies.json"), "utf8"),
@@ -48,13 +55,12 @@ describeDb("W-3129: the customer's edit, asked and saved through the portal's ro
       get: async (key: string) => (/tax/i.test(key) ? now.taxRate : null),
       getAll: async () => ({}),
     };
-    const deal = () => ({
-      ...{ id: "d", type: "BUY_N_GET_M", value: 1, minQty: now.buyNGet1 },
-      ...{ scope: "ALL", category: null, productIds: [] },
-    });
+    const all = { id: "d", scope: "ALL", category: null, productIds: [] };
     Object.assign(w.orders, {
       systemConfig: config,
-      promotionsService: { activeForCatalog: async () => (now.buyNGet1 ? [deal()] : []) },
+      promotionsService: {
+        activeForCatalog: async () => (now.deal ? [{ ...all, ...now.deal }] : []),
+      },
       oversellReader: { read: async () => ({ allowOversell: true }) },
     });
     const email = `buyer-${w.slug}@example.invalid`;
@@ -101,79 +107,139 @@ describeDb("W-3129: the customer's edit, asked and saved through the portal's ro
     await app?.close();
   }, 120_000);
 
-  const seed = async (row: Row) => {
-    const { product, line } = row;
-    const productId = await w.product(`p${ROWS.indexOf(row)}`, 100_000); // the name is unique in a business
-    await w.prisma.product.update({
-      where: { id: productId },
-      data: { pricePerUnit: product.price, unitsPerBox: product.unitsPerBox },
-    });
-    if (product.casePrice != null)
+  let made = 0;
+  const makeProduct = async ({ price, unitsPerBox, casePrice, perPiece }: Product) => {
+    const id = await w.product(`p${++made}`, 100_000); // the name is unique in a business
+    const rate = { taxType: "EXCISE_PER_UNIT", rate: perPiece };
+    const cat =
+      perPiece &&
+      (await w.prisma.trackedCategory.create({ data: { ...T, name: `c${made}`, ...rate } as any }));
+    const trackedCategoryId = cat ? cat.id : null;
+    const data = { pricePerUnit: price, unitsPerBox, trackedCategoryId };
+    await w.prisma.product.update({ where: { id }, data });
+    if (casePrice != null)
       await w.prisma.productUnit.create({
-        data: { ...T, productId, label: "Case", factorToBase: 12, price: product.casePrice },
+        data: { ...T, productId: id, label: "Case", factorToBase: 12, price: casePrice },
       });
+    const trio = { categoryTaxType: rate.taxType, categoryTaxRate: rate.rate };
+    return {
+      id,
+      sold: cat ? { trackedCategoryId, ...trio, categoryPriceIncludesTax: false } : {},
+    };
+  };
+  const call = (method: "get" | "post" | "patch", url: string) =>
+    request(app.getHttpServer())[method](url).set("X-Tenant-Slug", w.slug);
+  const num = (v: unknown) => (v == null ? null : Number(v));
+
+  /** Stores the row's order, and reads it as the page does. */
+  const open = async (row: Row) => {
+    now = row;
+    const products: Record<string, Awaited<ReturnType<typeof makeProduct>>> = {};
+    for (const [key, p] of Object.entries(row.products)) products[key] = await makeProduct(p);
+    const { discount, subtotal, tax, shippingFee, total } = row.order;
     const order = await w.prisma.order.create({
       data: {
-        ...{ ...T, customerId: w.customerId, orderNumber: `ORD-${productId.slice(0, 8)}` },
-        ...{ status: "PENDING", subtotal: line.subtotal, total: line.subtotal },
+        ...{ ...T, customerId: w.customerId, orderNumber: `ORD-${++made}`, status: "PENDING" },
+        ...{ subtotal, tax, shippingFee, total, discountAmount: discount },
       } as any,
     });
-    const priceType = line.promoFreeUnits ? "PROMO" : "STANDARD";
-    const [{ id }] = await w.prisma.orderItem.createManyAndReturn({
-      data: [{ ...T, orderId: order.id, productId, position: 0, priceType, ...line } as any],
+    await w.prisma.orderItem.createMany({
+      data: row.lines.map(({ id: _id, productId, ...line }, position) => ({
+        ...{ ...T, orderId: order.id, position, ...line },
+        ...{
+          productId: productId && products[productId].id,
+          ...(productId && products[productId].sold),
+        },
+      })) as any,
     });
-    return { productId, orderId: order.id, orderItemId: id };
+    const url = `/buyer/orders/${order.id}`;
+    const { status, body: read } = await call("get", url);
+    expect(status).toBe(200);
+    // the page's test opens the row's lines: they are what this read gives
+    const shape = (l: any, pack: unknown) => ({
+      ...{ qty: num(l.qty), boxes: num(l.boxes), pieces: num(l.pieces) },
+      ...{ unitsPerBox: num(l.unitsPerBox), unitLabel: l.unitLabel ?? null, pack: num(pack) },
+      ...{ unitPrice: num(l.unitPrice), subtotal: num(l.subtotal), priceType: l.priceType },
+      ...{ free: num(l.promoFreeUnits ?? 0), levy: num(l.categoryTaxAmount) },
+    });
+    expect(read.lineItems.map((l: any) => shape(l, l.product?.unitsPerBox))).toEqual(
+      row.lines.map((l) => shape(l, row.products[l.productId]?.unitsPerBox)),
+    );
+    expect(
+      [read.subtotal, read.tax, read.shippingFee, read.discountAmount, read.total].map(num),
+    ).toEqual([subtotal, tax, shippingFee, discount, total]);
+    const lineId = (key: string) => read.lineItems[row.lines.findIndex((l) => l.id === key)].id;
+    /** The page's body, with this order's ids and revision for the table's. */
+    const real = (body: Body) => ({
+      ...body,
+      items: body.items.map((i) => ({
+        ...{ ...i, productId: products[i.productId].id },
+        ...(i.orderItemId ? { orderItemId: lineId(i.orderItemId) } : {}),
+      })),
+      expectedRevisionNumber: read.revisionNumber,
+    });
+    const answered = {
+      ...row.answer,
+      lines: row.answer.lines.map((l) => ({
+        ...{ ...l, id: expect.any(String), productId: l.productId && products[l.productId].id },
+      })),
+    };
+    return { url, orderId: order.id, real, answered };
   };
+  /** The stored order, in the answer's own shape. */
   const stored = async (orderId: string) => {
     const o = await w.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
     const lines = await w.prisma.orderItem.findMany({
       where: { orderId, status: { not: "CANCELLED" } },
+      orderBy: { position: "asc" },
     });
     return {
       ...{ subtotal: Number(o.subtotal), tax: Number(o.tax), total: Number(o.total) },
+      ...{ shippingFee: Number(o.shippingFee ?? 0), discount: Number(o.discountAmount ?? 0) },
+      categoryTax: sumSignedMoney(lines.map((l) => Number(l.categoryTaxAmount ?? 0))),
       lines: lines.map((l) => ({
-        ...{ productId: l.productId, qty: Number(l.qty) },
+        ...{ id: l.id, productId: l.productId, qty: Number(l.qty), unitPrice: Number(l.unitPrice) },
         ...{ freeUnits: l.promoFreeUnits ?? 0, subtotal: Number(l.subtotal) },
       })),
     };
   };
 
-  it.each(ROWS)("$what: the answer, then the same stored", async (row) => {
-    now = row;
-    const { productId, orderId, orderItemId } = await seed(row);
+  it.each(ROWS)("$what: the page's question, then its Save, are both the answer", async (row) => {
+    const { url, orderId, real, answered } = await open(row);
     const before = await stored(orderId);
-    const body = { items: [{ productId, qty: row.qty, orderItemId }], namesLines: true };
-    const url = `/buyer/orders/${orderId}/items`;
-    const http = request(app.getHttpServer());
-
-    const asked = await http.post(`${url}/total`).set("X-Tenant-Slug", w.slug).send(body);
-    expect([asked.status, asked.body.code]).toEqual([200, undefined]);
-    const { line, ...head } = row.answer;
-    const want = { ...head, lines: [{ productId, ...line }] };
-    expect(asked.body).toMatchObject(want);
+    const asked = await call("post", `${url}/items/total`).send(real(row.sends));
+    expect([asked.status, asked.body]).toEqual([200, answered]);
     expect(await stored(orderId)).toEqual(before);
-
-    const saved = await http.patch(url).set("X-Tenant-Slug", w.slug).send(body);
+    const saved = await call("patch", `${url}/items`).send(real(row.sends));
     expect([saved.status, saved.body.code]).toEqual([200, undefined]);
-    expect(await stored(orderId)).toEqual(want);
+    expect(await stored(orderId)).toEqual(answered);
   });
 
-  it("a stored fee of 7.50 is in the customer's order and in the answer, and in the saved total", async () => {
-    now = { ...ROWS[0] };
-    const { productId, orderId, orderItemId } = await seed(now);
-    const fee = { shippingFee: 7.5, total: 61.5 }; // on 54.00 of goods
-    await w.prisma.order.update({ where: { id: orderId }, data: fee });
-    const http = request(app.getHttpServer());
-    const url = `/buyer/orders/${orderId}`;
-    const read = await http.get(url).set("X-Tenant-Slug", w.slug);
-    expect(read.status).toBe(200);
-    expect([Number(read.body.shippingFee), Number(read.body.total)]).toEqual([7.5, 61.5]);
+  it.each(ROWS.filter((r) => r.untouched))(
+    "$what: a Save with nothing changed moves no money",
+    async (row) => {
+      const { url, orderId, real } = await open(row);
+      const { lines, ...head } = await stored(orderId);
+      const saved = await call("patch", `${url}/items`).send(real(row.untouched!));
+      expect([saved.status, saved.body.code]).toEqual([200, undefined]);
+      const kept = lines.map((l) => ({ ...l, id: expect.any(String) }));
+      expect(await stored(orderId)).toEqual({ ...head, lines: kept });
+    },
+  );
 
-    const body = { items: [{ productId, qty: 48, orderItemId }], namesLines: true };
-    const asked = await http.post(`${url}/items/total`).set("X-Tenant-Slug", w.slug).send(body);
-    expect(asked.body).toMatchObject({ subtotal: 72, tax: 0, shippingFee: 7.5, total: 79.5 });
-    const saved = await http.patch(`${url}/items`).set("X-Tenant-Slug", w.slug).send(body);
-    expect(saved.status).toBe(200);
-    expect(await stored(orderId)).toMatchObject({ subtotal: 72, total: 79.5 });
-  });
+  // the page has no field for either; its body, with one put in
+  it.each([{ unitPrice: 5 }, { notes: "ring twice" }])(
+    "%j is not the customer's to send: refused by both, nothing stored",
+    async (extra) => {
+      const { url, orderId, real } = await open(ROWS[0]);
+      const before = await stored(orderId);
+      const body = real(ROWS[0].sends);
+      Object.assign(body.items[0], extra);
+      for (const sent of [call("post", `${url}/items/total`), call("patch", `${url}/items`)]) {
+        const { status, body: refusal } = await sent.send(body);
+        expect([status, refusal.code]).toEqual([400, "BUYER_EDIT_INPUT_NOT_ALLOWED"]);
+      }
+      expect(await stored(orderId)).toEqual(before);
+    },
+  );
 });
