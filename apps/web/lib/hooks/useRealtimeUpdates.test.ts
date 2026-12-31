@@ -99,6 +99,8 @@ describe("useRealtimeUpdates — creditNote.created / creditNote.voided (B343)",
     );
     expect(spy).toHaveBeenCalledWith({ queryKey: ["credit-notes"] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["credit-notes", "cn-1"] });
+    // W-3754: the void puts the amount back on an invoice that is open in this tab
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["invoices"] });
   });
 });
 
