@@ -861,7 +861,7 @@ export default function BuyerOrderDetailPage() {
     categoryTax: orderLevyOf(order),
     discount: Number(order.discountAmount) || 0,
     total: Number(order.total),
-    shippingFee: 0, // not shown on this page
+    shippingFee: Number(order.shippingFee) || 0,
     lines: order.lineItems
       .filter((li) => li.status !== "CANCELLED")
       .map((li) => ({
@@ -985,6 +985,9 @@ export default function BuyerOrderDetailPage() {
             ? [{ label: "Other taxes and fees", value: figures?.categoryTax }]
             : []),
           { label: "Discount", value: figures?.discount && -figures.discount },
+          ...((figures ?? stored).shippingFee > 0
+            ? [{ label: "Shipping", value: figures?.shippingFee }]
+            : []),
           { label: "Total", value: figures?.total, bold: true },
         ].map((c) => (
           <div key={c.label}>

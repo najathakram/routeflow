@@ -40,6 +40,7 @@ export const CUSTOMER_ORDER_FIELDS = [
   "tax",
   "total",
   "discountAmount",
+  "shippingFee", // W-3129: part of the total, and on the customer's invoice too
   "editWindow",
   // How the order reaches the buyer and, once shipped, its carrier details (the shipment card).
   "fulfillPath",

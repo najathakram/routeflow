@@ -405,6 +405,8 @@ export interface BuyerOrderListItem {
   tax: DecimalWire;
   total: DecimalWire;
   discountAmount: DecimalWire;
+  /** W-3129: part of the total. Absent from an API that is older than the page. */
+  shippingFee?: DecimalWire;
   customer: { id: string; businessName: string };
   lineItems: BuyerOrderLine[];
 }

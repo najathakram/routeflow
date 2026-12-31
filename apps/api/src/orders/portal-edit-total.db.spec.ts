@@ -157,4 +157,23 @@ describeDb("W-3129: the customer's edit, asked and saved through the portal's ro
     expect([saved.status, saved.body.code]).toEqual([200, undefined]);
     expect(await stored(orderId)).toEqual(want);
   });
+
+  it("a stored fee of 7.50 is in the customer's order and in the answer, and in the saved total", async () => {
+    now = { ...ROWS[0] };
+    const { productId, orderId, orderItemId } = await seed(now);
+    const fee = { shippingFee: 7.5, total: 61.5 }; // on 54.00 of goods
+    await w.prisma.order.update({ where: { id: orderId }, data: fee });
+    const http = request(app.getHttpServer());
+    const url = `/buyer/orders/${orderId}`;
+    const read = await http.get(url).set("X-Tenant-Slug", w.slug);
+    expect(read.status).toBe(200);
+    expect([Number(read.body.shippingFee), Number(read.body.total)]).toEqual([7.5, 61.5]);
+
+    const body = { items: [{ productId, qty: 48, orderItemId }], namesLines: true };
+    const asked = await http.post(`${url}/items/total`).set("X-Tenant-Slug", w.slug).send(body);
+    expect(asked.body).toMatchObject({ subtotal: 72, tax: 0, shippingFee: 7.5, total: 79.5 });
+    const saved = await http.patch(`${url}/items`).set("X-Tenant-Slug", w.slug).send(body);
+    expect(saved.status).toBe(200);
+    expect(await stored(orderId)).toMatchObject({ subtotal: 72, total: 79.5 });
+  });
 });

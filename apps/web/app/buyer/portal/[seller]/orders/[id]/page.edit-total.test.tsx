@@ -291,6 +291,65 @@ it("the tiles show the answer; a discount of 0 reads $0.00", async () => {
   expect(tiles()).toEqual(["$300.00", "$5.00", "-$10.00", "$305.00"]);
 });
 
+const summary = () => screen.getByTestId("order-summary");
+/** Every tile before Total, added up. */
+const sum = () =>
+  [...summary().querySelectorAll("dt")]
+    .filter((dt) => dt.textContent !== "Total")
+    .reduce((n, dt) => n + Number(dt.nextElementSibling!.textContent!.replace("$", "")), 0);
+
+it("Shipping has a tile; the tiles add up to the total before and during an edit", async () => {
+  mockOrder = {
+    ...order([line("A", "p-1", 3, 60, 0, { categoryTaxAmount: 2 })]),
+    ...{ tax: 4, discountAmount: "10.00", shippingFee: "7.50", total: 183.5 },
+  };
+  renderWithProviders(<BuyerOrderDetailPage />);
+  const labels = () => [...summary().querySelectorAll("dt")].map((dt) => dt.textContent);
+  const all = ["Subtotal", "Tax", "Other taxes and fees", "Discount", "Shipping", "Total"];
+  expect(labels()).toEqual(all);
+  expect(tile("Shipping")).toHaveTextContent("$7.50");
+  expect([sum(), total().textContent]).toEqual([183.5, "$183.50"]);
+  edit();
+  qty(0, "4");
+  await asked(1);
+  const more = { categoryTax: 3, discount: 10, shippingFee: 7.5, total: 245.5 };
+  await reply(0, { ...answer(["p-1", 4, 240]), ...more });
+  expect(labels()).toEqual(all);
+  expect([sum(), total().textContent]).toEqual([245.5, "$245.50"]);
+});
+
+it.each([
+  ["0", { shippingFee: "0" }],
+  ["missing, from an API older than the page", {}],
+])("a fee that is %s: no Shipping tile, before or during an edit", async (_what, fee) => {
+  mockOrder = { ...order([line("A", "p-1", 3, 60)]), ...fee };
+  renderWithProviders(<BuyerOrderDetailPage />);
+  const plain = () => {
+    expect(summary()).not.toHaveTextContent(/Shipping|undefined|NaN/);
+    return [sum(), total().textContent];
+  };
+  expect(plain()).toEqual([180, "$180.00"]);
+  edit();
+  qty(0, "4");
+  await asked(1);
+  await reply(0, answer(["p-1", 4, 240]));
+  expect(plain()).toEqual([245, "$245.00"]);
+});
+
+it("an answer after a failure brings the figures back", async () => {
+  open(line("A", "p-1", 3, 60));
+  qty(0, "4");
+  await asked(1);
+  await act(async () => waiting[0]!.reject(new Error("off")));
+  expect(shown()).toEqual(["—", "—"]);
+  qty(0, "5");
+  await asked(2);
+  await reply(1, answer(["p-1", 5, 300]));
+  expect(shown()).toEqual(["$305.00", "$300.00"]);
+  expect(cells(0)[2]).toHaveTextContent("$60.00");
+  expect(screen.queryByText(WHY)).toBeNull();
+});
+
 it.each(["", "0"])("a count typed as '%s' is 1, asked and saved as 1", async (typed) => {
   open(line("A", "p-1", 3, 60));
   qty(0, typed);
