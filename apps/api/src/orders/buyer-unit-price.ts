@@ -18,7 +18,6 @@ export async function addDealFacts<T extends object>(svc: OrdersService, order: 
       where: { id: { in: lines.map((l) => l.id) } },
       select: {
         id: true,
-        unitLabel: true,
         priceType: true,
         overrideReason: true,
         product: { select: { category: true } },
@@ -27,7 +26,7 @@ export async function addDealFacts<T extends object>(svc: OrdersService, order: 
     for (const line of lines) {
       const held = stored.find((s) => s.id === line.id);
       if (!held) continue;
-      line.earnsDeals = !held.unitLabel && !isStoredOverride(held);
+      line.earnsDeals = !line.unitLabel && !isStoredOverride(held);
       line.category = held.product?.category ?? null;
     }
   } catch (e) {
