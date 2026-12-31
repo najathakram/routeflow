@@ -1134,6 +1134,7 @@ describeDb(
         // what is right: order, invoices, credit memos, X on the shelf; or the refusal, and then nothing is written
         right: [number, number, number, number] | string;
         kept?: number; // paid past the new total, kept as the customer's credit
+        billedAt?: number; // the price the invoice keeps, when it doesn't follow
         aloneIsDropped?: true; // the price saved alone is dropped here, as on master: two saves can't be compared
       };
       const ROWS_3803: Array<[string, Row3803]> = [
@@ -1241,6 +1242,29 @@ describeDb(
         [
           "switch off, partly delivered, up",
           { led: false, status: "PARTIALLY_DELIVERED", typed: 55, right: [600, 600, 110, 1002] },
+        ],
+        [
+          "switch off, part, paid, down: the sent invoice keeps its price",
+          {
+            led: false,
+            bill: "part",
+            paid: 500,
+            typed: 45,
+            right: [500, 500, 100, 1002],
+            billedAt: 50,
+          },
+        ],
+        [
+          "switch off, part, reopened, down: the same",
+          {
+            led: false,
+            bill: "part",
+            status: "CONFIRMED",
+            typed: 45,
+            right: [500, 500, 100, 1002],
+            billedAt: 50,
+            aloneIsDropped: true,
+          },
         ],
         [
           "switch off, paid, down: refused as the price alone",
@@ -1354,7 +1378,7 @@ describeDb(
               const items = () => [{ id: f.lineX, unitPrice: r.typed }];
               const inlineReturn = { items: back, returnKey: `w3803-${f.orderId}` };
               const before = await state3803(f);
-              const said = [];
+              const said: string[] = [];
               if (steps === "two") {
                 said.push(await codeOf(save(f, { items: items() })));
                 said.push(await codeOf(save(f, { items: [], inlineReturn })));
@@ -1381,7 +1405,7 @@ describeDb(
                   said: ["saved"],
                   money: r.right,
                   price: r.typed,
-                  billedAt: [r.typed],
+                  billedAt: [r.billedAt ?? r.typed],
                   kept: r.kept ?? 0,
                 });
                 if (!r.aloneIsDropped) expect(after).toEqual((await go("two")).after);
