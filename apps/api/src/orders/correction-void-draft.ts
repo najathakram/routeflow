@@ -40,6 +40,8 @@ export interface CorrectionEditOpts {
   correction?: CorrectionInput;
   /** W-3578: ONLY the staff Merge. The typed day, saved together with the goods. */
   requestedDeliveryDate?: Date;
+  /** W-3683: ONLY `askEditTotal`, never a body field: answer, then roll back. */
+  totalOnly?: boolean;
 }
 
 export interface CorrectionDryRunFigures {

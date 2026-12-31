@@ -62,6 +62,7 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { ListOrdersDto } from "../orders/dto/list-orders.dto";
 import { ListInvoicesDto } from "../invoices/dto/list-invoices.dto";
 import { UpdateOrderItemsDto } from "../orders/dto/update-order-items.dto";
+import { ASK_THROTTLE, askEditTotal } from "../orders/order-edit-total";
 import { ReorderLinesDto } from "../orders/dto/reorder-lines.dto";
 import { SubmitAuthorizationDto } from "../authorizations/dto/submit-authorization.dto";
 import { normalizeScanCode } from "@routeflow/scanning";
@@ -1104,6 +1105,29 @@ export class BuyerController {
     });
     void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
     return toCustomerOrder(edited);
+  }
+
+  /** W-3683: the total the Save above would store for this body. Nothing is saved or sent. */
+  @Post("orders/:id/items/total")
+  @HttpCode(HttpStatus.OK)
+  @Throttle(ASK_THROTTLE)
+  @UseGuards(BuyerSellerContextGuard)
+  @UseInterceptors(BuyerTenantInterceptor)
+  @ApiHeader({ name: "X-Tenant-Slug", required: true })
+  @ApiOperation({ summary: "The total an edit of your order would save (saves nothing)" })
+  async updateOrderItemsTotal(
+    @Param("id") id: string,
+    @Body() dto: UpdateOrderItemsDto,
+    @CurrentBuyerCustomer() ctx: any,
+  ) {
+    await assertBuyerQtySplit(
+      this.prisma.forTenant(),
+      dto.items,
+      "buyer.updateOrderItems",
+      ctx.tenantId,
+      { orderId: id, customerId: ctx.customerId },
+    );
+    return askEditTotal(this.ordersService, id, dto, makePseudoUser(ctx));
   }
 
   @Put("orders/:id/line-order")

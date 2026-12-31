@@ -1,0 +1,118 @@
+import type { OrderEditTotal } from "@routeflow/types";
+import { UserRole } from "@prisma/client";
+import { sumSignedMoney } from "@routeflow/pricing";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { AfterCommit } from "../common/after-commit";
+import type { InvoicesService } from "../invoices/invoices.service";
+import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
+import { EditDryRun } from "./edit-dry-run";
+import { sortOrderLines, type RankableLine } from "./line-position";
+import { syncInvoicesAfterEdit } from "./order-edit-invoice-sync";
+import type { OrdersService } from "./orders.service";
+
+/**
+ * W-3683: "what would this edit cost?" is answered by the Save itself. The edit runs with `totalOnly` up to where it would
+ * commit, the invoice step that follows a commit runs on the same transaction (it can settle a cent onto the order), the
+ * stored figures are read, and the answer is thrown so that everything rolls back.
+ */
+
+/** The ask's transaction: one attempt that gives up after 5 s (`runEditTx` knows it by identity). */
+export const ASK_TX = { timeout: 5_000 };
+
+/** The two routes' own limit: a page asks after every pause in typing. */
+export const ASK_THROTTLE = { default: { ttl: 60_000, limit: 600 } };
+
+type StoredLine = RankableLine & {
+  status: string;
+  productId: string | null;
+  qty: unknown;
+  promoFreeUnits: number | null;
+  subtotal: unknown;
+  categoryTaxAmount: unknown;
+};
+type StoredOrder = Record<"subtotal" | "tax" | "shippingFee" | "total", unknown> & {
+  discountAmount: unknown;
+  lineItems: StoredLine[];
+};
+
+/** Field by field: a cost, a price or a name never reaches the answer. */
+export function totalOf(order: StoredOrder): OrderEditTotal {
+  const live = sortOrderLines(order.lineItems.filter((l) => l.status !== "CANCELLED"));
+  return {
+    subtotal: Number(order.subtotal),
+    tax: Number(order.tax),
+    categoryTax: sumSignedMoney(live.map((l) => Number(l.categoryTaxAmount ?? 0))),
+    shippingFee: Number(order.shippingFee ?? 0),
+    discount: Number(order.discountAmount ?? 0),
+    total: Number(order.total),
+    lines: live.map((l) => ({
+      id: l.id,
+      productId: l.productId,
+      qty: Number(l.qty),
+      freeUnits: l.promoFreeUnits ?? 0,
+      subtotal: Number(l.subtotal),
+    })),
+  };
+}
+
+/** The stop, in the edit's transaction. Always throws. `after` is never flushed: nothing is sent. */
+export async function answerTotal(
+  tx: any, // eslint-disable-line @typescript-eslint/no-explicit-any -- the edit's transaction client
+  invoices: InvoicesService,
+  orderId: string,
+  routing: Parameters<typeof syncInvoicesAfterEdit>[2],
+  user?: JwtPayload,
+): Promise<never> {
+  const after = new AfterCommit();
+  const onTx: Pick<
+    InvoicesService,
+    "resyncOrderInvoicesForEdit" | "reconcileOrderDraftInvoice" | "followPartialPrices"
+  > = {
+    resyncOrderInvoicesForEdit: (id, unbilled, _tx, _after, actor) =>
+      invoices.resyncOrderInvoicesForEdit(id, unbilled, tx, after, actor),
+    reconcileOrderDraftInvoice: (id, opts) =>
+      invoices.reconcileOrderDraftInvoice(id, { ...opts, tx, after }),
+    followPartialPrices: (id, _tx, drop, unbilled, only) =>
+      invoices.followPartialPrices(id, tx, drop, unbilled, only),
+  };
+  const staff = user?.role === UserRole.OPERATOR || user?.role === UserRole.TENANT_ADMIN;
+  await syncInvoicesAfterEdit(
+    onTx as InvoicesService,
+    orderId,
+    routing,
+    user?.sub ?? null,
+    staff,
+    { db: tx, logger: { error: () => undefined }, tenantId: user?.tenantId }, // nothing was saved: no "was saved but" log
+  );
+  const order = await tx.order.findUniqueOrThrow({
+    where: { id: orderId },
+    include: { lineItems: true },
+  });
+  throw new EditDryRun(totalOf(order));
+}
+
+/** Both routes. A return and another dry run have no place in a total; `saveNotesAlone` is never reached from here. */
+export async function askEditTotal(
+  orders: Pick<OrdersService, "updateOrderItems">,
+  orderId: string,
+  dto: UpdateOrderItemsDto,
+  user: JwtPayload,
+): Promise<OrderEditTotal> {
+  delete dto.inlineReturn;
+  delete dto.previewReturn;
+  if (dto.invoiceUpdate?.dryRun) delete dto.invoiceUpdate;
+  // the sent-invoice question is the save's to ask; a customer is never asked it, and their edit takes no such field
+  if (user.role === UserRole.CUSTOMER) delete dto.ackSentRevert;
+  else dto.ackSentRevert = true;
+  try {
+    // resolves only when the edit has nothing to do: the order as it stands is the answer
+    const same = await orders.updateOrderItems(orderId, dto, user, {
+      buyerLineIds: user.role === UserRole.CUSTOMER,
+      totalOnly: true,
+    });
+    return totalOf(same as unknown as StoredOrder);
+  } catch (e) {
+    if (e instanceof EditDryRun) return e.result as OrderEditTotal;
+    throw e;
+  }
+}
