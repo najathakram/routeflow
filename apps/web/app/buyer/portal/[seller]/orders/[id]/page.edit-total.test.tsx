@@ -1,4 +1,6 @@
 import * as React from "react";
+import { readFileSync } from "fs";
+import { join } from "path";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import BuyerOrderDetailPage from "./page";
@@ -208,6 +210,9 @@ it("waiting: the old figures, dimmed; an answer for older lines is dropped", asy
   qty(0, "4");
   expect(shown()).toEqual(["$180.00", "$180.00"]);
   expect(total().firstElementChild).toHaveAttribute("aria-busy", "true");
+  // the price can change with the answer too
+  expect(cells(0)[2]).toHaveTextContent("$60.00");
+  expect(cells(0)[2]).toHaveAttribute("aria-busy", "true");
   await asked(1);
   qty(0, "5");
   await reply(0, answer(["p-1", 4, 999]));
@@ -228,6 +233,7 @@ it.each([400, 403, 409, 429, 503, undefined])(
     );
     await quiet();
     expect(shown()).toEqual(["—", "—"]);
+    expect(cells(0)[2]).toHaveTextContent("—");
     expect(tiles()).toEqual(["—", "—", "—", "—"]);
     expect(screen.getAllByText(WHY)).toHaveLength(1);
     expect(save()).toBeEnabled();
@@ -310,3 +316,48 @@ it("an added product: a dash until its amount is answered, asked and saved as 1"
   expect(patch.mock.calls[0][1].items[1]).toEqual({ productId: "p-9", qty: 1 });
   expect(post.mock.calls[0][1]).toEqual(patch.mock.calls[0][1]);
 });
+
+// portal-edit-total.db.spec.ts sends these same entries to the real route and then saves them, so page and server can't
+// drift apart. Read, never imported: the web image has no apps/api, and its build type checks this file.
+type Row = {
+  what: string;
+  by: string[];
+  product: { unitsPerBox: number | null; casePrice: number | null };
+  line: { qty: number; unitPrice: number; promoFreeUnits: number };
+  qty: number;
+  answer: Record<"subtotal" | "tax" | "total", number> & {
+    line: { qty: number; freeUnits: number; subtotal: number };
+  };
+};
+const FILE = "../../../../../../../api/src/orders/portal-edit-total.bodies.json";
+const rows: Row[] = JSON.parse(readFileSync(join(__dirname, FILE), "utf8"));
+it.each(rows.flatMap((r) => r.by.map((by) => ({ ...r, by }))))(
+  "$what, by $by: asks what the server is tested with, shows its answer",
+  async ({ by, product, line: held, qty: pieces, answer: { line: got, ...head } }) => {
+    const { qty: n, unitPrice, promoFreeUnits, ...over } = held;
+    open(
+      line("A", "p-1", n, unitPrice, promoFreeUnits, {
+        ...{ ...over, changedUnitPrice: product.casePrice ?? undefined },
+        product: { id: "p-1", name: "Acme A", unit: "each", unitsPerBox: product.unitsPerBox },
+      }),
+    );
+    const [minus, plus] = within(cells(0)[1]).getAllByRole("button");
+    if (by === "+") fireEvent.click(plus!);
+    else if (by === "-") fireEvent.click(minus!);
+    else qty(0, by);
+    await asked(1);
+    expect(post.mock.calls[0]).toEqual([
+      QUESTION,
+      {
+        items: [{ productId: "p-1", qty: pieces, orderItemId: "A" }],
+        namesLines: true,
+        expectedRevisionNumber: 3,
+      },
+    ]);
+    const rest = { categoryTax: 0, shippingFee: 0, discount: 0 };
+    await reply(0, { ...head, ...rest, lines: [{ id: "new", productId: "p-1", ...got }] });
+    const free = got.freeUnits ? ` ${got.freeUnits} free` : "";
+    expect(shown()).toEqual([`$${head.total.toFixed(2)}`, `$${got.subtotal.toFixed(2)}${free}`]);
+    expect(tile("Tax")).toHaveTextContent(`$${head.tax.toFixed(2)}`);
+  },
+);

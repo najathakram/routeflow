@@ -875,7 +875,13 @@ export default function BuyerOrderDetailPage() {
   const shownRows = rows.map((row) => {
     const line: { unitPrice?: number; subtotal: number; freeUnits: number } | undefined =
       figuresLine(figures, rows, row);
-    return { ...row, line, unitPrice: row.unitPrice && (line?.unitPrice ?? row.unitPrice) };
+    // no answer for this row: a dash, never the old price beside a new count
+    const known = line || (figures && asked.pending);
+    return {
+      ...row,
+      line,
+      unitPrice: known ? row.unitPrice && (line?.unitPrice ?? row.unitPrice) : 0,
+    };
   });
 
   return (
@@ -1201,7 +1207,10 @@ export default function BuyerOrderDetailPage() {
                             </p>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right text-sm text-navy/70 max-sm:hidden">
+                        <td
+                          aria-busy={asked.pending}
+                          className="px-4 py-3 text-right text-sm text-navy/70 aria-busy:opacity-50 max-sm:hidden"
+                        >
                           {item.unitPrice ? fmt(item.unitPrice) : "—"}
                         </td>
                         <td className="px-4 py-3 text-right text-sm font-medium text-navy">

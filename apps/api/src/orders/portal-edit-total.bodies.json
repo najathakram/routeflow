@@ -1,0 +1,290 @@
+[
+  {
+    "what": "3 boxes to 4",
+    "by": ["+", "4"],
+    "product": {
+      "unitsPerBox": 12,
+      "price": 18,
+      "casePrice": null
+    },
+    "buyNGet1": null,
+    "taxRate": null,
+    "line": {
+      "qty": 36,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": null,
+      "unitPrice": 18,
+      "promoFreeUnits": 0,
+      "subtotal": 54
+    },
+    "qty": 48,
+    "answer": {
+      "subtotal": 72,
+      "tax": 0,
+      "total": 72,
+      "line": {
+        "qty": 48,
+        "freeUnits": 0,
+        "subtotal": 72
+      }
+    }
+  },
+  {
+    "what": "3 boxes to 2",
+    "by": ["-", "2"],
+    "product": {
+      "unitsPerBox": 12,
+      "price": 18,
+      "casePrice": null
+    },
+    "buyNGet1": null,
+    "taxRate": null,
+    "line": {
+      "qty": 36,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": null,
+      "unitPrice": 18,
+      "promoFreeUnits": 0,
+      "subtotal": 54
+    },
+    "qty": 24,
+    "answer": {
+      "subtotal": 36,
+      "tax": 0,
+      "total": 36,
+      "line": {
+        "qty": 24,
+        "freeUnits": 0,
+        "subtotal": 36
+      }
+    }
+  },
+  {
+    "what": "12 boxes with 2 free to 11, the deal running",
+    "by": ["-"],
+    "product": {
+      "unitsPerBox": 12,
+      "price": 18,
+      "casePrice": null
+    },
+    "buyNGet1": 5,
+    "taxRate": null,
+    "line": {
+      "qty": 144,
+      "boxes": 12,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": null,
+      "unitPrice": 18,
+      "promoFreeUnits": 2,
+      "subtotal": 180
+    },
+    "qty": 132,
+    "answer": {
+      "subtotal": 180,
+      "tax": 0,
+      "total": 180,
+      "line": {
+        "qty": 132,
+        "freeUnits": 1,
+        "subtotal": 180
+      }
+    }
+  },
+  {
+    "what": "3 boxes to 4, the product has no pack now",
+    "by": ["+"],
+    "product": {
+      "unitsPerBox": null,
+      "price": 18,
+      "casePrice": null
+    },
+    "buyNGet1": null,
+    "taxRate": null,
+    "line": {
+      "qty": 36,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": null,
+      "unitPrice": 18,
+      "promoFreeUnits": 0,
+      "subtotal": 54
+    },
+    "qty": 48,
+    "answer": {
+      "subtotal": 72,
+      "tax": 0,
+      "total": 72,
+      "line": {
+        "qty": 48,
+        "freeUnits": 0,
+        "subtotal": 72
+      }
+    }
+  },
+  {
+    "what": "3 boxes to 4, the product's pack is 6 now",
+    "by": ["+"],
+    "product": {
+      "unitsPerBox": 6,
+      "price": 18,
+      "casePrice": null
+    },
+    "buyNGet1": null,
+    "taxRate": null,
+    "line": {
+      "qty": 36,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": null,
+      "unitPrice": 18,
+      "promoFreeUnits": 0,
+      "subtotal": 54
+    },
+    "qty": 48,
+    "answer": {
+      "subtotal": 72,
+      "tax": 0,
+      "total": 72,
+      "line": {
+        "qty": 48,
+        "freeUnits": 0,
+        "subtotal": 72
+      }
+    }
+  },
+  {
+    "what": "3 boxes to 4, the product's pack is 24 now",
+    "by": ["+"],
+    "product": {
+      "unitsPerBox": 24,
+      "price": 18,
+      "casePrice": null
+    },
+    "buyNGet1": null,
+    "taxRate": null,
+    "line": {
+      "qty": 36,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": null,
+      "unitPrice": 18,
+      "promoFreeUnits": 0,
+      "subtotal": 54
+    },
+    "qty": 48,
+    "answer": {
+      "subtotal": 72,
+      "tax": 0,
+      "total": 72,
+      "line": {
+        "qty": 48,
+        "freeUnits": 0,
+        "subtotal": 72
+      }
+    }
+  },
+  {
+    "what": "3 Cases + 8 pcs to 4, a Case is 30.00 now",
+    "by": ["+"],
+    "product": {
+      "unitsPerBox": 6,
+      "price": 2,
+      "casePrice": 30
+    },
+    "buyNGet1": null,
+    "taxRate": null,
+    "line": {
+      "qty": 44,
+      "boxes": 3,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "promoFreeUnits": 0,
+      "subtotal": 88
+    },
+    "qty": 56,
+    "answer": {
+      "subtotal": 140,
+      "tax": 0,
+      "total": 140,
+      "line": {
+        "qty": 56,
+        "freeUnits": 0,
+        "subtotal": 140
+      }
+    }
+  },
+  {
+    "what": "0 Cases + 8 pcs to 1, a Case is 30.00 now",
+    "by": ["+"],
+    "product": {
+      "unitsPerBox": 6,
+      "price": 2,
+      "casePrice": 30
+    },
+    "buyNGet1": null,
+    "taxRate": null,
+    "line": {
+      "qty": 8,
+      "boxes": 0,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "promoFreeUnits": 0,
+      "subtotal": 16
+    },
+    "qty": 20,
+    "answer": {
+      "subtotal": 50,
+      "tax": 0,
+      "total": 50,
+      "line": {
+        "qty": 20,
+        "freeUnits": 0,
+        "subtotal": 50
+      }
+    }
+  },
+  {
+    "what": "3 at 60.00 with 1 free to 6, the deal running, tax 8.25 %",
+    "by": ["6"],
+    "product": {
+      "unitsPerBox": null,
+      "price": 60,
+      "casePrice": null
+    },
+    "buyNGet1": 2,
+    "taxRate": "8.25",
+    "line": {
+      "qty": 3,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitLabel": null,
+      "unitPrice": 60,
+      "promoFreeUnits": 1,
+      "subtotal": 120
+    },
+    "qty": 6,
+    "answer": {
+      "subtotal": 240,
+      "tax": 19.8,
+      "total": 259.8,
+      "line": {
+        "qty": 6,
+        "freeUnits": 2,
+        "subtotal": 240
+      }
+    }
+  }
+]
