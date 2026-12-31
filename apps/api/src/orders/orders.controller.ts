@@ -895,7 +895,7 @@ export class OrdersController {
     @Body() dto: UpdateOrderItemsDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return askEditTotal(this.ordersService, id, dto, user);
+    return askEditTotal(this.ordersService, id, dto, user, notesOnly(dto));
   }
 
   /**

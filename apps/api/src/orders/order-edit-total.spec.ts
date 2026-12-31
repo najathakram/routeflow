@@ -38,7 +38,7 @@ const order = {
   notes: "x",
   lineItems: [line({ id: "l2", position: 1 }), line(), line({ id: "l3", status: "CANCELLED" })],
 };
-const LINE = { productId: "p1", qty: 3, freeUnits: 1, subtotal: 20 };
+const LINE = { productId: "p1", qty: 3, freeUnits: 1, unitPrice: 10, subtotal: 20 };
 const ANSWER = {
   subtotal: 20,
   tax: 1.65,
@@ -57,7 +57,7 @@ describe("W-3683: the total of an order edit", () => {
     expect(totalOf(order)).toStrictEqual(ANSWER);
   });
 
-  it("the routes ask with totalOnly, take no return and no other dry run, and never save a note alone", async () => {
+  it("the routes ask with askOnly, take no return and no other dry run", async () => {
     const orders = {
       updateOrderItems: jest.fn().mockRejectedValue(new EditDryRun(ANSWER)),
       saveNotesAlone: jest.fn(),
@@ -76,13 +76,24 @@ describe("W-3683: the total of an order edit", () => {
       user,
       {
         buyerLineIds: false,
-        totalOnly: true,
+        askOnly: { timeout: 5_000, stop: expect.any(Function) },
       },
     );
     const refusal = new Error("INVOICE_HAS_PAYMENTS");
     orders.updateOrderItems.mockRejectedValue(refusal);
     await expect(askEditTotal(orders as any, "o1", body, user)).rejects.toBe(refusal);
     expect(orders.saveNotesAlone).not.toHaveBeenCalled();
+    // the office route names a notes-only edit: the save's own fallback answers, never without the stop
+    orders.saveNotesAlone.mockRejectedValue(new EditDryRun(ANSWER));
+    const sent: any = { items: body.items };
+    expect(await askEditTotal(orders as any, "o1", body, user, sent)).toBe(ANSWER);
+    expect(orders.saveNotesAlone).toHaveBeenCalledWith({
+      orderId: "o1",
+      sent,
+      user,
+      refusal,
+      stop: expect.any(Function),
+    });
   });
 
   it("both routes carry the asks' own limit", () => {
