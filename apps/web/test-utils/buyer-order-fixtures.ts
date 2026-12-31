@@ -40,6 +40,7 @@ export function orderListItem(over: Partial<BuyerOrderListItem> = {}): BuyerOrde
     tax: 0,
     total: 10,
     discountAmount: 0,
+    shippingFee: 0,
     customer: { id: "c-1", businessName: "Sample Buyer Co" },
     lineItems: [orderLine()],
     ...over,

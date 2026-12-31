@@ -19,7 +19,7 @@
 - `apps/web/app/(dashboard)/_components/staff-access/FreeLineNote.tsx`: `FreeLineNote({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/InvoicePayments.tsx`: `useInvoicePaymentForm(invoice)`, `InvoicePayments({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/LimitedInvoice.tsx`: `LimitedInvoice({…})`
-- `apps/web/app/(dashboard)/_components/staff-access/LimitedRecords.tsx`: `RecordState({…})`, `Facts({…})`, `LimitedCustomer({…})`, `LimitedProduct({…})`
+- `apps/web/app/(dashboard)/_components/staff-access/LimitedRecords.tsx`: `RecordState({…})`, `type FactRow`, `Facts({…})`, `LimitedCustomer({…})`, `LimitedProduct({…})`
 - `apps/web/app/(dashboard)/_components/staff-access/StaffAccessPages.tsx`: `isOpenPage(path)`, `StaffAccessPages({…})`
 - `apps/web/app/(dashboard)/_components/use-open-nav-groups.ts`: `type NavGroupMode`, `useOpenNavGroups({…})`
 - `apps/web/app/(dashboard)/analytics/_components/AnalyticsCsvButton.tsx`: `AnalyticsCsvButton({…})`
@@ -177,7 +177,6 @@
 - `apps/web/app/(dashboard)/inventory/_components/use-inventory-tab.ts`: `useInventoryTab()`
 - `apps/web/app/(dashboard)/inventory/_components/use-po-scan.ts`: `usePurchaseOrderScan({…})`
 - `apps/web/app/(dashboard)/inventory/movements/_components/MovementsExportButton.tsx`: `interface MovementsExportFilters`, `MovementsExportButton({…})`
-- `apps/web/app/(dashboard)/inventory/movements/note-names-cost.ts`: `noteNamesCost(type, notes)`
 - `apps/web/app/(dashboard)/inventory/movements/page.tsx`: `MovementsPage()`
 - `apps/web/app/(dashboard)/inventory/page.tsx`: `InventoryPage()`
 - `apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx`: `StockCountDetailPage()`
@@ -208,6 +207,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EarlierInvoiceVersion.tsx`: `interface InvoiceVersion`, `EarlierInvoiceVersion({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditOnOrder.tsx`: `editOnOrder(invoice)`, `useEditOnOrder(invoice, enabled)`, `useTakenOnOrder(invoice)`, `EditOnOrderLink({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceAddress.tsx`: `InvoiceAddress({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceNotes.tsx`: `InvoiceNotes({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/KeepAsCreditPayment.tsx`: `KeepAsCreditPayment({…})`
