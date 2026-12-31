@@ -88,7 +88,7 @@ function RunRow({ run, driveMode }: { run: RouteRun; driveMode: boolean }) {
           {routeName}
         </p>
         <p className="mt-0.5 text-xs text-navy/70">
-          {dateLabel} · {total} stop{total === 1 ? "" : "s"}
+          {dateLabel} · {total ? `${total} stop${total === 1 ? "" : "s"}` : NO_STOPS}
         </p>
       </div>
       {statusBadge(run.status)}

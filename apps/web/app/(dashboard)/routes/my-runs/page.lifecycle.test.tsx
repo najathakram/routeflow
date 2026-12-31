@@ -1,7 +1,10 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
-import { RECURRING_ROUTES_ADDON } from "@routeflow/types";
+import {
+  INVOICE_CUSTOMER_MOVE_EMPTIED_SKIP_REASON,
+  RECURRING_ROUTES_ADDON,
+} from "@routeflow/types";
 import { STOP_GENERIC_COPY } from "@/lib/driver-stop-copy";
 import MyRunsPage from "./page";
 import { finishRouteBlocker, finishedRunView } from "./run-lifecycle";
@@ -636,4 +639,15 @@ describe("MyRunsPage: A-3 live run on top, earlier open runs, no Undo on a relea
     await user.click(await screen.findByRole("button", { name: /Shop a/ }));
     expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
   });
+});
+
+it("W-3620: a listed run whose only stop the office emptied says No stops", async () => {
+  const emptied = {
+    ...stop("t1", "SKIPPED"),
+    skipReason: INVOICE_CUSTOMER_MOVE_EMPTIED_SKIP_REASON,
+  };
+  serveList(() => [run({ status: "IN_PROGRESS" }), run({ id: "run-2", stops: [emptied] })]);
+  renderWithProviders(<MyRunsPage />);
+  expect(await screen.findByText(/· No stops$/)).toBeInTheDocument();
+  expect(screen.queryByText(/0 stops/)).not.toBeInTheDocument();
 });

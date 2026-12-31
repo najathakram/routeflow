@@ -350,6 +350,41 @@ describeDb("W-3620 PR 2: change the customer of an order on a run", () => {
     expect((await stop(stopId)).status).toBe("IN_PROGRESS");
   }, 60_000);
 
+  it.each(["Completed at counter", EMPTIED_BY_MOVE_SKIP_REASON])(
+    "an emptied stop (%s) an old page had already started can still be skipped",
+    async (skipReason) => {
+      const s = await seed("skip");
+      const { stopId, orderId } = s.rows[0];
+      await h.prisma.order.update({
+        where: { id: orderId },
+        data: { routeRunId: null, routeRunStopId: null },
+      });
+      await h.prisma.routeRunStop.update({
+        where: { id: stopId },
+        data: { status: "IN_PROGRESS", skipReason },
+      });
+      await s.ctx(() =>
+        h.routes.updateStopStatus(s.run.id, stopId, { status: "SKIPPED" }, s.driverJwt),
+      );
+      expect((await stop(stopId)).status).toBe("SKIPPED");
+    },
+    60_000,
+  );
+
+  it("an emptied stop that has a live order again can be started", async () => {
+    const s = await seed("again", 1, 1);
+    const { stopId, orderId } = s.rows[0];
+    const other = { routeRunStopId: stopId, id: { not: orderId } };
+    await h.prisma.order.updateMany({ where: other, data: { status: "CANCELLED" } });
+    await move(s);
+    expect(await stop(stopId)).toMatchObject({ skipReason: EMPTIED_BY_MOVE_SKIP_REASON });
+    await h.prisma.order.updateMany({ where: other, data: { status: "CONFIRMED" } });
+    await s.ctx(() =>
+      h.routes.updateStopStatus(s.run.id, stopId, { status: "IN_PROGRESS" }, s.driverJwt),
+    );
+    expect((await stop(stopId)).status).toBe("IN_PROGRESS");
+  }, 60_000);
+
   it("a stop the office emptied and then opened again no longer says so", async () => {
     const s = await seed("open");
     await move(s);
