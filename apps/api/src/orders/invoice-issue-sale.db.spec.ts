@@ -42,6 +42,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     await h.prisma.invoicePayment.deleteMany(w);
     await h.prisma.creditNoteItem.deleteMany(w);
     await h.prisma.creditNote.deleteMany(w);
+    await h.prisma.regulatedFiling.deleteMany(w);
     await h.prisma.regulatedSalesLedger.deleteMany(w);
     await h.prisma.auditLog.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
@@ -60,12 +61,12 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
 
   beforeAll(async () => {
     h = await buildInvoiceLedHarness();
-    // the harness has no ledger or commission engine; deleteOrder reaches both
+    // the harness has no commission engine; deleteOrder reaches it. The tax ledger there is the real one (W-3776)
     const noop = new Proxy(
       {},
       { get: (_t, p) => (p === "then" ? undefined : async () => undefined) },
     );
-    Object.assign(h.orders, { ledger: noop, commissionEngine: noop });
+    Object.assign(h.orders, { commissionEngine: noop });
   }, 120_000);
 
   afterEach(() => jest.restoreAllMocks());
@@ -401,33 +402,6 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect(await t.onHand()).toBe(95);
   }, 60_000);
 
-  it("a regulated draft writes nothing: 400, no order, invoice, ledger row or number", async () => {
-    const t = await seed();
-    const controller = new OrdersController(
-      h.orders,
-      undefined as never,
-      undefined as never,
-      undefined as never,
-      undefined as never,
-    );
-    const counts = async () => [
-      await h.prisma.order.count({ where: { tenantId: t.tenantId } }),
-      await h.prisma.invoice.count({ where: { tenantId: t.tenantId } }),
-      await h.prisma.regulatedSalesLedger.count({ where: { tenantId: t.tenantId } }),
-    ];
-
-    await expect(
-      t.inTenant(async () =>
-        controller.sell(t.dto("unused", t.pR.id), t.user, `w2627-${randomUUID()}`),
-      ),
-    ).rejects.toMatchObject({ status: 400, response: { code: "REGULATED_SALE_ISSUES_NOW" } });
-
-    expect(await counts()).toEqual([0, 0, 0]);
-    // the number sequence was not used: the next draft takes the first number
-    const next = await t.draft();
-    expect(next.invoice.invoiceNumber).toMatch(/0*1$/);
-  }, 60_000);
-
   it.each([
     ["untouched", undefined, ["2026-11-30", "2026-12-30"]],
     [
@@ -662,28 +636,326 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect(await t.onHand()).toBe(92);
   }, 60_000);
 
-  it.each(["added now", "already on a kept draft"])(
-    "W-2672: a regulated product %s is 400, no ledger row, nothing written",
-    async (how) => {
+  it.each(["admin", "employee"])(
+    "W-3776 1: %s adds a category-taxed product to a saved draft: it saves",
+    async (who) => {
       const t = await seedStored();
-      // the recurring run's own door keeps a regulated draft: it books its ledger rows on the save
-      const d = await t.draftOf(how === "added now" ? undefined : [{ productId: t.pR.id, qty: 2 }]);
-      const before = await t.book(d);
-      const change =
-        how === "added now"
-          ? (rows: any[]) => [
-              ...rows,
-              { productId: t.pR.id, description: "R", qty: 1, unitPrice: 5 },
-            ]
-          : (rows: any[]) => rows.map((r) => ({ ...r, qty: 3 }));
-      await expect(t.save(d, change)).rejects.toMatchObject({
-        status: 400,
-        response: { code: "REGULATED_SALE_ISSUES_NOW" },
-      });
-      expect(await t.book(d)).toEqual(before);
+      const d = await t.draftOf([{ productId: t.pA.id, qty: 4 }]);
+      const actor = who === "admin" ? t.user : await t.member("OPERATOR", ["ORDERS"]);
+      const row = { productId: t.pR.id, description: "R", qty: 40, unitPrice: 5 };
+      const got = await t
+        .save(d, (rows) => [...rows, row], actor)
+        .then(
+          () => "saved",
+          (e) => e.getResponse(),
+        );
+      const { total, ledger } = await t.book(d);
+      expect([got, total, ledger]).toEqual(["saved", 220, 0]);
     },
     60_000,
   );
+
+  // ---- W-3776: a draft order writes no tax record; the promote writes it once, on the sale day ---------------------
+
+  /** The clock of the server for one step (a draft saved in another month). Only `Date` is faked. */
+  const on = async <T>(when: Date, fn: () => Promise<T>): Promise<T> => {
+    jest.useFakeTimers({
+      now: when,
+      doNotFake: [
+        "nextTick",
+        "setImmediate",
+        "clearImmediate",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "queueMicrotask",
+        "performance",
+        "hrtime",
+      ],
+    });
+    try {
+      return await fn();
+    } finally {
+      jest.useRealTimers();
+    }
+  };
+  const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
+  const dayOf = (d: Date | null | undefined) => d?.toISOString().slice(0, 10);
+
+  async function seedTaxed() {
+    const t = await seedStored();
+    const { tenantId } = t;
+    const section = async (tag: string, more: object) => {
+      const category = await h.prisma.trackedCategory.create({
+        data: { name: `${tag} ${tenantId}`, tenantId, ...more } as never,
+      });
+      return h.prisma.product.create({
+        data: {
+          name: `${tag} ${tenantId}`,
+          unit: "ea",
+          pricePerUnit: 5,
+          currentStock: 100,
+          trackedCategoryId: category.id,
+          tenantId,
+        },
+      });
+    };
+    // 10% on the line, on the one invoice
+    const pT = await section("T", {
+      taxType: "PERCENT_OF_SALE",
+      rate: 0.1,
+      invoiceTreatment: "LINE_TAX",
+    });
+    const taxRows = () =>
+      h.prisma.regulatedSalesLedger.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: "asc" },
+      });
+    const kinds = async () => (await taxRows()).map((r) => `${r.entryType} ${Number(r.qty)}`);
+    const taxed = (qty = 5, more = {}) => t.draftOf([{ productId: pT.id, qty }], more);
+    const promote = (d: { orderId: string }) =>
+      t.inTenant(() => h.orders.changeStatus(d.orderId, { status: "PENDING" } as never, t.user));
+    const issueNow = async (d: { invoice: any }) => t.issue(await t.invoiceNow(d.invoice.id));
+    /** Each tax row's day against its invoice's own date. */
+    const days = async (d: { invoice: any }) => ({
+      invoice: dayOf((await t.invoiceNow(d.invoice.id)).issueDate),
+      rows: (await taxRows()).map((r) => dayOf(r.soldAt)),
+    });
+    const shelfT = async () =>
+      Number((await h.prisma.product.findUniqueOrThrow({ where: { id: pT.id } })).currentStock);
+    return { ...t, pT, section, taxRows, kinds, taxed, promote, issueNow, days, shelfT };
+  }
+
+  it("W-3776 2: a taxed sale is saved as a draft through the controller: no tax row, stock unmoved", async () => {
+    const t = await seedTaxed();
+    const none = undefined as never;
+    const controller = new OrdersController(h.orders, none, none, none, none);
+    const got: any = await t
+      .inTenant(async () =>
+        controller.sell(t.dto("unused", t.pT.id), t.user, `w3776-${randomUUID()}`),
+      )
+      .catch((e) => e.getResponse());
+    expect(got).toMatchObject({ status: "DRAFT" });
+    expect([Number(got.total), await t.kinds(), await t.shelfT()]).toEqual([27.5, [], 100]);
+  }, 60_000);
+
+  it("W-3776 3: the draft door itself writes no tax row", async () => {
+    const t = await seedTaxed();
+    await t.taxed();
+    expect(await t.kinds()).toEqual([]);
+  }, 60_000);
+
+  it("W-3776 4, 5: saved in month A, issued in month B: one row in B, on the invoice's date", async () => {
+    const t = await seedTaxed();
+    const d = await on(daysAgo(40), () => t.taxed());
+    await t.issueNow(d);
+    const rows = await t.taxRows();
+    const today = dayOf(new Date())!;
+    expect(rows.map((r) => [r.entryType, r.periodBucket])).toEqual([["SALE", today.slice(0, 7)]]);
+    expect([rows[0].qty, rows[0].netSales, rows[0].categoryTax].map(Number)).toEqual([5, 25, 2.5]);
+    expect(await t.days(d)).toEqual({ invoice: today, rows: [today] });
+  }, 60_000);
+
+  it("W-3776 6: saved, 2 changed to 3, issued: one SALE of 3 and no REVERSAL", async () => {
+    const t = await seedTaxed();
+    const d = await t.taxed(2);
+    const got = await t
+      .save(d, (rows) => rows.map((r) => ({ ...r, qty: 3 })))
+      .then(
+        () => "saved",
+        (e) => e.getResponse(),
+      );
+    expect(got).toBe("saved");
+    await t.issueNow(d);
+    expect(await t.kinds()).toEqual(["SALE 3"]);
+    expect(await t.shelfT()).toBe(97);
+  }, 60_000);
+
+  it("W-3776 7: saved, then discarded: no rows", async () => {
+    const t = await seedTaxed();
+    const d = await t.taxed();
+    await t.inTenant(() => h.orders.deleteOrder(d.orderId, t.user));
+    expect(await t.kinds()).toEqual([]);
+  }, 60_000);
+
+  it("W-3776 8: a backdated draft whose month is locked books in the current month, with its own date kept", async () => {
+    const t = await seedTaxed();
+    const orderDate = dayOf(daysAgo(65))!;
+    const d = await t.taxed(5, { orderDate });
+    const month = new Date(`${orderDate.slice(0, 7)}-01T00:00:00.000Z`);
+    await h.prisma.regulatedFiling.create({
+      data: {
+        tenantId: t.tenantId,
+        trackedCategoryId: t.pT.trackedCategoryId!,
+        reportTemplate: "GENERIC",
+        cadence: "MONTHLY",
+        periodKey: orderDate.slice(0, 7),
+        periodStart: month,
+        periodEnd: new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 1)),
+        status: "LOCKED",
+        rows: [],
+        lockedAt: new Date(),
+        lockedById: t.user.sub,
+        lockReason: "filed with the state",
+      } as never,
+    });
+    await t.issueNow(d);
+    const rows = await t.taxRows();
+    expect(rows.map((r) => [r.entryType, r.periodBucket, dayOf(r.originalSoldAt)])).toEqual([
+      ["SALE", dayOf(new Date())!.slice(0, 7), orderDate],
+    ]);
+    expect((await t.days(d)).invoice).toBe(orderDate);
+  }, 60_000);
+
+  it("W-3776 9: promoted on the order page two days later, then issued: row and invoice on the promote day", async () => {
+    const t = await seedTaxed();
+    const d = await on(daysAgo(5), () => t.taxed());
+    await on(daysAgo(3), () => t.promote(d));
+    const promoted = dayOf(daysAgo(3));
+    expect(await t.days(d)).toEqual({ invoice: promoted, rows: [promoted] });
+    await t.issueNow(d);
+    expect(await t.days(d)).toEqual({ invoice: promoted, rows: [promoted] });
+  }, 60_000);
+
+  it("W-3776 10: categories on invoices of their own: none at the save, one row per such invoice at the issue", async () => {
+    const t = await seedTaxed();
+    const second = await t.section("S", {});
+    const d = await t.draftOf(
+      [t.pA.id, t.pR.id, second.id].map((productId) => ({ productId, qty: 2 })),
+    );
+    const invoices = await h.prisma.invoice.count({ where: { orderId: d.orderId } });
+    expect([invoices, await t.kinds()]).toEqual([3, []]);
+    await t.issueNow(d);
+    const rows = await t.taxRows();
+    expect(await t.kinds()).toEqual(["SALE 2", "SALE 2"]);
+    expect(new Set(rows.map((r) => r.invoiceId)).size).toBe(2);
+  }, 60_000);
+
+  describe("W-3776 guards: green before and after", () => {
+    const sell = (t: any, more: object) =>
+      t.inTenant(() =>
+        h.orders.createSale(
+          {
+            customerId: t.dto("k").customerId,
+            items: [{ productId: t.pT.id, qty: 5 }],
+            idempotencyKey: `w3776-${randomUUID()}`,
+            ...more,
+          } as never,
+          t.user,
+        ),
+      );
+
+    it("G1, G4: a deliver-later sale books at the save, an issue-now sale once", async () => {
+      const t = await seedTaxed();
+      const later: any = await sell(t, { deliveredNow: false });
+      expect((await t.orderNow(later.orderId))!.status).toBe("PENDING");
+      expect(await t.kinds()).toEqual(["SALE 5"]);
+      await sell(t, { deliveredNow: true });
+      expect(await t.kinds()).toEqual(["SALE 5", "SALE 5"]);
+    }, 60_000);
+
+    it("G2: a standalone invoice books at the create", async () => {
+      const t = await seedTaxed();
+      await t.setMode("off");
+      h.switchOn.delete(t.tenantId);
+      const body = {
+        customerId: (t.dto("k") as any).customerId,
+        items: [{ productId: t.pT.id, description: "T", qty: 5, unitPrice: 5 }],
+      };
+      await t.inTenant(() => h.invoicesService.create(body as never, t.user));
+      expect(await t.kinds()).toEqual(["SALE 5"]);
+    }, 60_000);
+
+    it("G3: an issued invoice set back to draft keeps its row, and an edit re-syncs", async () => {
+      const t = await seedTaxed();
+      await t.setMode("off"); // a stored "on" refuses Return to draft
+      const d = await t.taxed();
+      await t.issueNow(d);
+      await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+      expect(await t.kinds()).toEqual(["SALE 5"]);
+      await t.save(d, (rows) => rows.map((r) => ({ ...r, qty: 4 })));
+      expect((await t.kinds()).sort()).toEqual(["REVERSAL -5", "SALE 4", "SALE 5"]);
+    }, 60_000);
+
+    it("G5: issue pressed twice, and a retry after a crash past the promote: one row each", async () => {
+      const t = await seedTaxed();
+      const d = await t.taxed();
+      await Promise.allSettled([t.issue(d.invoice), t.issue(d.invoice)]);
+      expect(await t.kinds()).toEqual(["SALE 5"]);
+      const crashed = await t.taxed(3);
+      await t.promote(crashed);
+      await t.issueNow(crashed);
+      expect(await t.kinds()).toEqual(["SALE 5", "SALE 3"]);
+    }, 60_000);
+
+    it.each(["stock", "licence"])(
+      "G6: an issue refused for %s writes no row and moves no date",
+      async (why) => {
+        const t = await seedTaxed();
+        const d = await on(daysAgo(5), () => t.taxed());
+        const before = [await t.kinds(), (await t.days(d)).invoice];
+        // staff may oversell, so both refusals are made to happen at the step that raises them
+        const [owner, step] =
+          why === "stock"
+            ? [h.orders, "decrementStockForSale"]
+            : [h.orders.authGuard, "assertAuthorizedOrThrow"];
+        const refusal = jest.spyOn(owner, step).mockRejectedValueOnce(new Error(`no ${why}`));
+        await expect(t.issueNow(d)).rejects.toThrow(`no ${why}`);
+        refusal.mockRestore();
+        expect([await t.kinds(), (await t.days(d)).invoice]).toEqual(before);
+        expect((await t.orderNow(d.orderId))!.status).toBe("DRAFT");
+      },
+      60_000,
+    );
+
+    it("G7: a plain draft keeps its date at the promote and takes today's at the issue", async () => {
+      const t = await seedTaxed();
+      const d = await on(daysAgo(5), () => t.draftOf());
+      await t.promote(d);
+      expect((await t.days(d)).invoice).toBe(dayOf(daysAgo(5)));
+      await t.issueNow(d);
+      expect(await t.days(d)).toEqual({ invoice: dayOf(new Date()), rows: [] });
+    }, 60_000);
+
+    it.each(["unchanged", "changed"])(
+      "G8: a draft order that already holds a row, line %s: never booked twice, the date stays",
+      async (how) => {
+        const t = await seedTaxed();
+        const d = await on(daysAgo(5), () => t.taxed());
+        const saved = daysAgo(5);
+        const [line] = await h.prisma.invoiceItem.findMany({ where: { invoiceId: d.invoice.id } });
+        if ((await t.taxRows()).length === 0)
+          await h.prisma.regulatedSalesLedger.create({
+            data: {
+              tenantId: t.tenantId,
+              trackedCategoryId: line.trackedCategoryId!,
+              entryType: "SALE",
+              orderId: d.orderId,
+              orderItemId: line.orderItemId,
+              invoiceId: d.invoice.id,
+              invoiceItemId: line.id,
+              qty: 5,
+              unitBasisQty: 5,
+              netSales: 25,
+              categoryTax: 2.5,
+              soldAt: saved,
+              periodBucket: dayOf(saved)!.slice(0, 7),
+            },
+          });
+        if (how === "changed") {
+          const items = [{ id: line.orderItemId, productId: t.pT.id, qty: 8 }];
+          await t.inTenant(() => h.orders.updateOrderItems(d.orderId, { items } as never, t.user));
+        }
+        await t.issueNow(d);
+        expect((await t.kinds()).sort()).toEqual(
+          how === "changed" ? ["REVERSAL -5", "SALE 5", "SALE 8"] : ["SALE 5"],
+        );
+        expect((await t.days(d)).invoice).toBe(dayOf(saved));
+      },
+      60_000,
+    );
+  });
 
   it("W-2672: issued while the page is open: 409, lines and shelf as issued", async () => {
     const t = await seedStored();

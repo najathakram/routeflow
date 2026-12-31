@@ -319,6 +319,7 @@ import {
   lockInvoicesForOrderDelete,
   teardownOrderInvoicesInTx,
 } from "./order-delete-invoices";
+import { bookPromotedSale } from "./promoted-sale-ledger";
 import { sumInlineReturnCredit } from "../returns/inline-return-credit.util";
 
 @Injectable()
@@ -1699,6 +1700,7 @@ export class OrdersService implements OnApplicationBootstrap {
             });
             await stamped?.stamp(tx, id);
             await flags.resolveGateFlagsAtPromotion(tx, order, user.sub); // SA-1124: passed at promotion
+            await bookPromotedSale(tx, this.ledger, order); // W-3776
             return tx.order.findUniqueOrThrow({ where: { id } });
           },
           { isolationLevel: "Serializable", timeout: 15_000 },

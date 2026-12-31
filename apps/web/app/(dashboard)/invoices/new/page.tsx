@@ -1659,9 +1659,7 @@ export default function NewInvoicePage() {
   const saleBusy = createSale.isPending || saleLocked || saleBlocked || settingsLoading;
   // W-2627: an invoice-first business can save today's sale as a draft invoice and issue it later.
   const offersSaleDraft = isSale && invoiceFirst && deliveredNow;
-  const draftBlocked = offersSaleDraft
-    ? saleDraftBlocked(items, categoryOfPicked, deliveredOn, saleToday)
-    : null;
+  const draftBlocked = offersSaleDraft ? saleDraftBlocked(deliveredOn, saleToday) : null;
   const saveSaleDraft = () => withResolvedItems((l) => handleSubmitSale(false, l, true));
   const barActions = newSaleBarActions(isSale, {
     preview: {
