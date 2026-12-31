@@ -208,7 +208,11 @@ describe("PurchaseOrderDetail", () => {
     it.each([
       ["CLOSED", "SENT", "PO reopened."],
       ["CLOSED", "PARTIAL", "PO reopened."],
-      ["CANCELLED", "DRAFT", "PO reopened."],
+      [
+        "CANCELLED",
+        "DRAFT",
+        "PO-0007 is a draft again. If the supplier already has it, press Mark as sent.",
+      ],
       [
         "CANCELLED",
         "SENT",

@@ -3403,7 +3403,7 @@ export class InventoryService {
       let status: PurchaseOrderStatus | null = null;
       // Asked first: "every line in full" is also true of an order with no lines.
       if (po.items.some((i) => Number(i.qtyReceived) > 0)) status = statusFromReceived(po.items);
-      // A draft can't be closed, so a closed order was sent.
+      // A closed order was sent: a draft can't be closed (since #4649; one closed before that can't be told apart).
       else if (wasClosed || po.sentAt || (await this.poEmailDelivered(tx, tenantId, id)))
         status = PurchaseOrderStatus.SENT;
       return tx.purchaseOrder.update({

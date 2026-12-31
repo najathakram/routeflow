@@ -286,7 +286,9 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                         title:
                           po.status === "CANCELLED" && reopened.status === "SENT"
                             ? `${po.poNumber} reopened. The supplier may think it's cancelled, so let them know it's on again.`
-                            : "PO reopened.",
+                            : reopened.status === "DRAFT"
+                              ? `${po.poNumber} is a draft again. If the supplier already has it, press Mark as sent.`
+                              : "PO reopened.",
                         variant: "success",
                       }),
                     onError: (e: unknown) =>

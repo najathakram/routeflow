@@ -199,6 +199,14 @@ describeDb("W-3632: reopen a purchase order (real Postgres)", () => {
     expect(await row(po.id)).toMatchObject({ status, closedAt: null, cancelledAt: null });
   });
 
+  it("cancelled after a send that kept no sent date and has no e-mail: a draft, and Mark as sent puts it right", async () => {
+    const po = await sent();
+    await prisma.purchaseOrder.update({ where: { id: po.id }, data: { sentAt: null } });
+    await run(() => inventory.cancelPurchaseOrder(po.id));
+    expect((await reopen(po.id)).status).toBe("DRAFT");
+    expect((await run(() => inventory.sendPurchaseOrder(po.id))).status).toBe("SENT");
+  });
+
   it("two people at once, then a third press: every answer is the open order", async () => {
     const po = await sent();
     await run(() => inventory.closePurchaseOrder(po.id));
