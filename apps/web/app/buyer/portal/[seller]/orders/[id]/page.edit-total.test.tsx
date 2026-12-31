@@ -189,9 +189,11 @@ it.each([400, 403, 409, 429, 503, undefined])(
     open(line("A", "p-1", 3, 60, 1));
     qty(0, "4");
     await quiet();
+    // the server's own answer when a question waited 4 s for a place
+    const data = status === 503 ? { code: "LOCK_UNAVAILABLE" } : {};
     const fail = (n: number) =>
       act(async () =>
-        waiting[n]?.reject(status ? { response: { status, data: {} } } : new Error("off")),
+        waiting[n]?.reject(status ? { response: { status, data } } : new Error("off")),
       );
     await fail(0);
     if (status === 429 || status === 503) {

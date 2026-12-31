@@ -951,6 +951,68 @@
     }
   },
   {
+    "what": "a line with 0.10 a piece taken off, a line without it stays",
+    "by": [["1:remove"]],
+    "products": {
+      "p-1": { "unitsPerBox": 12, "price": 18, "casePrice": null, "perPiece": 0.1 },
+      "p-2": { "unitsPerBox": null, "price": 10, "casePrice": null, "perPiece": 0 }
+    },
+    "deal": null,
+    "taxRate": null,
+    "order": {
+      "subtotal": 64.0,
+      "tax": 0.0,
+      "categoryTax": 3.6,
+      "shippingFee": 0,
+      "discount": 0,
+      "total": 67.6
+    },
+    "lines": [
+      {
+        "id": "line-1",
+        "productId": "p-1",
+        "boxes": 3,
+        "pieces": 0,
+        "unitsPerBox": 12,
+        "unitLabel": null,
+        "promoFreeUnits": 0,
+        "categoryTaxAmount": 3.6,
+        "priceType": "STANDARD",
+        "qty": 36,
+        "unitPrice": 18,
+        "subtotal": 54
+      },
+      {
+        "id": "line-2",
+        "productId": "p-2",
+        "boxes": null,
+        "pieces": null,
+        "unitsPerBox": null,
+        "unitLabel": null,
+        "promoFreeUnits": 0,
+        "categoryTaxAmount": 0,
+        "priceType": "STANDARD",
+        "qty": 1,
+        "unitPrice": 10,
+        "subtotal": 10.0
+      }
+    ],
+    "sends": {
+      "items": [{ "productId": "p-2", "qty": 1, "orderItemId": "line-2" }],
+      "namesLines": true,
+      "expectedRevisionNumber": 0
+    },
+    "answer": {
+      "subtotal": 10.0,
+      "tax": 0.0,
+      "categoryTax": 0.0,
+      "shippingFee": 0,
+      "discount": 0,
+      "total": 10.0,
+      "lines": [{ "productId": "p-2", "qty": 1, "freeUnits": 0, "unitPrice": 10, "subtotal": 10 }]
+    }
+  },
+  {
     "what": "3 boxes, left alone",
     "by": [["2:2"]],
     "products": {
