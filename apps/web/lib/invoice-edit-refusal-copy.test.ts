@@ -1,4 +1,4 @@
-import { INVOICE_EDIT_BLOCK_REASONS } from "@routeflow/types";
+import { INVOICE_EDIT_BLOCK_REASONS, LINE_LOCKED_COPY, LINE_STATUS_COPY } from "@routeflow/types";
 import {
   INVOICE_EDIT_REFUSAL_COPY,
   INVOICE_LOCKED_BY_CREDIT,
@@ -72,5 +72,33 @@ describe("W-3151 fewer single pieces while the customer keeps the goods", () => 
     expect(said([{ orderItemId: "oi-1" }])).toBe(
       `${counts} Choose "Back on the shelf", bill all 24, or keep the unit.`,
     );
+  });
+});
+
+describe("W-3624: a refusal says the true reason and a step that exists", () => {
+  it("no refusal sentence promises a later update", () => {
+    const all = [LINE_LOCKED_COPY, LINE_STATUS_COPY, INVOICE_EDIT_REFUSAL_COPY];
+    expect(all.flatMap((t) => Object.values(t)).join("\n")).not.toMatch(
+      /next update|landing with|for now/i,
+    );
+  });
+
+  it("a cancelled order opens with Reopen, as its button does", () => {
+    expect(LINE_STATUS_COPY.CANCELLED).toBe(
+      "This order is cancelled. Reopen this order to change its items.",
+    );
+  });
+
+  it.each([
+    ["no order", undefined, "This invoice is void. Unvoid it first, then edit it."],
+    ["a live order", "CONFIRMED", "This invoice is void. Unvoid it first, then edit it."],
+    [
+      "a cancelled order",
+      "CANCELLED",
+      "This invoice is void and its order is cancelled. Make a new invoice instead.",
+    ],
+  ])("a void invoice with %s", (_name, orderStatus, copy) => {
+    expect(invoiceLockedCopy("VOID", orderStatus)).toBe(copy);
+    expect(invoiceEditHint("VOID", "VOID", orderStatus)).toBe(copy);
   });
 });

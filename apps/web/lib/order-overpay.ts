@@ -54,6 +54,26 @@ export const creditedTotalCopy = (total: number) =>
 
 /** B1595: `409 ORDER_EDIT_BELOW_CREDIT` (a cut below what a credit memo or return took): fixed copy and where to go. */
 type BelowCredit = { copy: string; href: string | null };
+/** W-3624: the edit would empty an invoice. The way on is that invoice; null when it can't be told which one it is. */
+export function parseOrderEditEmptiesInvoice(
+  err: unknown,
+  invoices: ReadonlyArray<{ id: string; status: string; invoiceNumber?: string }> = [],
+): BelowCredit | null {
+  const d = body409(err, API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE);
+  if (!d) return null;
+  const live = invoices.filter((i) => i.status !== "VOID");
+  const inv = d.invoiceNumber
+    ? live.find((i) => i.invoiceNumber === d.invoiceNumber)
+    : live.length === 1
+      ? live[0]
+      : undefined;
+  if (!inv) return null;
+  return {
+    href: `/invoices/${inv.id}`,
+    copy: "This would leave the invoice with nothing on it. To bill nothing for this order, open the invoice and void it.",
+  };
+}
+
 export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
   const d = body409(err, API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT);
   if (!d) return null;

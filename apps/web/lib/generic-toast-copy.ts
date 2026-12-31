@@ -612,6 +612,15 @@ const KNOWN_REFUSAL_SENTENCES: Record<string, string> = {
     "None of these items are available to you right now.",
   "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.":
     "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit memo instead.",
+  // W-3624: refusals of an invoice edit whose way on is not "check the lines and the dates"
+  "This invoice has a line that isn't linked to your business, so it can't be edited safely. Contact support.":
+    "This invoice has a line that isn't linked to your business, so it can't be edited safely. Contact support.",
+  "This customer's pricing tier is invalid (must be 1-5) — fix it on the customer first.":
+    "This customer's pricing tier isn't valid. Set it to 1 to 5 on the customer, then save again.",
+  "A mixed-pack line can only change by whole boxes.":
+    "A mixed-pack line can only change by whole boxes.",
+  "The invoice changed while your edit was being applied — review it and try again.":
+    "This invoice changed while your edit was being saved. Review it, then save again.",
 };
 
 /** W-2410: CODE_COPY as the coverage test reads it (read-only; the sentences stay here, one per code). */

@@ -5,6 +5,9 @@ import { Button } from "@routeflow/ui/web";
 import { Lock, RotateCcw } from "lucide-react";
 import { API_ERROR_CODES, type LineLockedReason } from "@routeflow/types";
 import { lockedLineHint } from "@/lib/order-line-lock";
+import { useHasAddon } from "@/lib/api/tobacco";
+import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
+import { RecordReturnAction } from "../../../returns/_components/RecordReturnAction";
 
 /** The refused delivered line, as the page keeps it until the edit ends or the order reopens. */
 export interface DeliveredRefusal {
@@ -56,16 +59,22 @@ export function deliveredRefusalOf(
 /**
  * W-1762: the save of an edit that touched a DELIVERED line was refused. A toast fades, so the refusal also stays here, above
  * the lines, naming the line and saying the server's reason. "Reopen order" (the page's existing reopen flow) is offered only
- * when the server's reason for that line is REOPEN_FIRST; any other reason shows its own sentence and no button.
+ * when the server's reason for that line is REOPEN_FIRST; ROUTE (a driver delivered it) offers "Record a return" where the
+ * returns add-on is on; any other reason shows its own sentence and no button.
  */
 export function DeliveredLineRefusal({
   refusal,
   onReopen,
+  order,
 }: {
   refusal: DeliveredRefusal;
   onReopen: () => void;
+  /** The order a return is recorded on; left out for a person who can't record one. */
+  order?: { id: string; customerId: string; customer?: { businessName?: string } };
 }) {
   const reopen = refusal.reason === "REOPEN_FIRST";
+  const hasReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
+  const returnOn = refusal.reason === "ROUTE" && hasReturns ? order : undefined;
   return (
     <div
       role="alert"
@@ -77,6 +86,7 @@ export function DeliveredLineRefusal({
         <span>
           {refusal.name}: {refusal.message} Nothing was saved.
           {reopen && " Then save again. Undelivered lines can still be edited."}
+          {returnOn && " If items came back, record a return."}
         </span>
       </p>
       {reopen && (
@@ -88,6 +98,15 @@ export function DeliveredLineRefusal({
         >
           Reopen order
         </Button>
+      )}
+      {returnOn && (
+        <RecordReturnAction
+          customerId={returnOn.customerId}
+          customerName={returnOn.customer?.businessName}
+          orderId={returnOn.id}
+          allowRefund
+          label="Record a return"
+        />
       )}
     </div>
   );

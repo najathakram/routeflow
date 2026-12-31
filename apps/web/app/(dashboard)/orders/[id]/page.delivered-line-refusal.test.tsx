@@ -10,6 +10,7 @@ import OrderDetailPage from "./page";
  * action: the reason prompt it opens says "Reopen order" too, not "Return to Confirmed".
  */
 const get = jest.fn();
+let addons: string[] = [];
 const patch = jest.fn();
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "o1" }),
@@ -78,7 +79,7 @@ const lowerAndSave = async (
           ? { ...order, lineItems: [{ ...order.lineItems[0], lockedReason: reason }] }
           : order,
       });
-    if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons: [] } });
+    if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons } });
     return Promise.resolve({ data: [] });
   });
   render(
@@ -95,6 +96,7 @@ const lowerAndSave = async (
 };
 
 beforeEach(() => {
+  addons = [];
   jest.clearAllMocks();
   seedSession("OPERATOR");
 });
@@ -142,7 +144,7 @@ describe("W-1762: a refused edit of a delivered line", () => {
     ["ROLE", "Delivered. This line can't be changed or removed. Add a note if needed."],
     [
       "ROUTE",
-      "A driver delivered this item. Admins can correct it in the next update, landing with this one.",
+      "A driver delivered this item, so this line can't be changed yet. For less, give a credit memo. For more, add a new order.",
     ],
   ])("%s refusal shows the server's reason and no Reopen order button", async (reason, message) => {
     patch.mockRejectedValueOnce(refusal("raw server text that must not show"));
@@ -152,6 +154,27 @@ describe("W-1762: a refused edit of a delivered line", () => {
     expect(note).not.toHaveTextContent(/raw server text/);
     expect(within(note).queryByRole("button", { name: "Reopen order" })).toBeNull();
     expect(screen.queryByText(/To change it, reopen the order/)).toBeNull();
+  });
+
+  it.each([
+    ["ROUTE", ["orders_inline_returns"], true],
+    ["ROUTE", [], false],
+    ["RETURN", ["orders_inline_returns"], false],
+    ["REOPEN_FIRST", ["orders_inline_returns"], false],
+  ])("W-3624: %s with add-ons %j: Record a return %s", async (reason, on, offered) => {
+    addons = on as string[];
+    patch.mockRejectedValueOnce(refusal());
+    await lowerAndSave(reason as string);
+    const note = await screen.findByTestId("delivered-line-refusal");
+    const button = within(note).queryByRole("button", { name: "Record a return" });
+    if (!offered) {
+      expect(button).toBeNull();
+      expect(note).not.toHaveTextContent(/record a return/i);
+      return;
+    }
+    expect(note).toHaveTextContent(/If items came back, record a return\./);
+    fireEvent.click(button!);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
   it("names the refused line and shows one Reopen order button while the note is up", async () => {

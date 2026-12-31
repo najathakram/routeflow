@@ -168,7 +168,7 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
     await waitFor(() => expect(screen.queryByText("Unvoid invoice?")).toBeNull());
   });
 
-  it("a refusal with no reason keeps the server's message on the page's one toast", async () => {
+  it("W-3624: a refusal with no reason gets the page's sentence, never the server's message", async () => {
     mockPost.mockRejectedValue(
       refusal(409, { code: API_ERROR_CODES.ORDER_BILLING_CHANGED, message: "SERVER_MSG" }),
     );
@@ -183,7 +183,7 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
     fireEvent.click(buttons[buttons.length - 1]);
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
       title: "Failed to unvoid the invoice",
-      description: "SERVER_MSG",
+      description: "This invoice changed while you were working. Reload it, then unvoid it again.",
     });
   });
 });

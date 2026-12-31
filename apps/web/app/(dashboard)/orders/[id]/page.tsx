@@ -1472,6 +1472,7 @@ export default function OrderDetailPage() {
                 {deliveredRefused && localStatus === "DELIVERED" && (
                   <DeliveredLineRefusal
                     refusal={deliveredRefused}
+                    order={access.staff ? order : undefined}
                     onReopen={() => setDemoteTarget("CONFIRMED")}
                   />
                 )}

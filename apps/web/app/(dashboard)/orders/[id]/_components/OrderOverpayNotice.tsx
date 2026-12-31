@@ -8,6 +8,7 @@ import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import {
   orderOverpayCopy,
   parseOrderEditBelowCredit,
+  parseOrderEditEmptiesInvoice,
   parseOrderEditWouldOverpay,
   type OrderOverpayInfo,
 } from "@/lib/order-overpay";
@@ -26,7 +27,7 @@ export function useOrderOverpayGuard(
         id: string;
         customerId: string;
         customer?: { businessName?: string };
-        invoices?: Array<{ id: string; status: string }>;
+        invoices?: Array<{ id: string; status: string; invoiceNumber?: string }>;
       }
     | undefined,
   editing = true,
@@ -57,11 +58,13 @@ export function useOrderOverpayGuard(
     setReturnOpen(false);
   }, [editing]);
 
+  const linked = (err: unknown) =>
+    parseOrderEditBelowCredit(err) ?? parseOrderEditEmptiesInvoice(err, order?.invoices);
   // The notice renders only in edit mode, so only an edit-mode 409 is ours; anywhere else it falls through
   // to the global toast (mutation-error-toast.ts no longer swallows the code).
   const capture = (err: unknown): boolean => {
     const parsed = editing ? parseOrderEditWouldOverpay(err) : null;
-    const below = editing && !parsed ? parseOrderEditBelowCredit(err) : null;
+    const below = editing && !parsed ? linked(err) : null;
     if (parsed || below) {
       setInfo(parsed); // one notice at a time: the newest refusal
       setCredit(below);
@@ -71,8 +74,7 @@ export function useOrderOverpayGuard(
   };
   /** `meta.localErrorToast` predicate for the edit-save mutation: skip the global toast when the notice shows. */
   const ownsToast = (err: unknown): boolean =>
-    (editing &&
-      (parseOrderEditWouldOverpay(err) !== null || parseOrderEditBelowCredit(err) !== null)) ||
+    (editing && (parseOrderEditWouldOverpay(err) !== null || linked(err) !== null)) ||
     sync.ownsToast(err);
 
   const overpayNode =

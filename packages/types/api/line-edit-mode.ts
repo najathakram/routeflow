@@ -65,9 +65,9 @@ export const LINE_LOCKED_COPY: Record<Exclude<LineLockedReason, "ROLE" | "STATUS
   ON_RUN:
     "This order is on a delivery run. Complete its stop on the route, or take it off the run first.",
   ROUTE:
-    "A driver delivered this item. Admins can correct it in the next update, landing with this one.",
+    "A driver delivered this item, so this line can't be changed yet. For less, give a credit memo. For more, add a new order.",
   RETURN:
-    "An item on this order had a return. Admins can correct it in the next update, landing with this one.",
+    "This order has a return, so this line can't be changed yet. For a lower price, give a credit memo. For more items, add a new order.",
   RETURN_BASIS:
     "{item} has no Units per box set, so its return can't be counted. Set Units per box on the item, then try again.",
   RETURN_REMAINDER:
@@ -89,7 +89,7 @@ export const LINE_STATUS_COPY: Record<string, string> = {
   DRAFT: "Submit and confirm the order to correct delivered items.",
   OUT_FOR_DELIVERY: "Move the order back to Confirmed to correct delivered items.",
   REFUSED: "Use Deliver again, then correct delivered items.",
-  CANCELLED: "This order is cancelled. Add anything missed on a new order.",
+  CANCELLED: "This order is cancelled. Reopen this order to change its items.",
 };
 
 /** The sentence an OPERATOR is told when an admin could correct the line (SA-1408 item 3, shown to operators only). */

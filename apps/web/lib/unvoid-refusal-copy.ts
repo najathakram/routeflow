@@ -33,13 +33,11 @@ export function unvoidToastFields(
   orderId: string | null | undefined,
   open: (href: string) => void,
 ) {
-  // null = no owned sentence: the page keeps its own fallback (the raw-message ratchet counts that read in page.tsx).
-  const description = isUnvoidOrderMoved(err) ? unvoidFailureCopy(err) : unvoidRefusalCopy(err);
   const action =
     isUnvoidOrderMoved(err) && orderId
       ? { label: "Open the order", onClick: () => open(`/orders/${orderId}`) }
       : undefined;
-  return { ...(description ? { description } : {}), ...(action ? { action } : {}) };
+  return { description: unvoidFailureCopy(err), ...(action ? { action } : {}) };
 }
 
 /**

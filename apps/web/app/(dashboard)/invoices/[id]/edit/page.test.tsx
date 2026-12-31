@@ -147,32 +147,82 @@ describe("invoice edit page — FLAG-OFF characterization: a pack-only draft edi
  * separator, instead of one readable message.
  */
 describe("invoice edit page — save-error toast (B788)", () => {
-  it("joins an array validation message into one readable sentence", async () => {
+  const NOT_SAVED = "This wasn't saved. Check the lines and the dates, then save again.";
+
+  it("W-3624: an array validation message is never shown; the page's own sentence is", async () => {
     mockInvoice = draft([packLine]);
     updateMutate.mockImplementation(
       (_dto: unknown, handlers: { onError: (e: unknown) => void }) => {
         handlers.onError({
-          response: { data: { message: ["Description is required", "Qty must be positive"] } },
+          response: {
+            status: 400,
+            data: { message: ["Description is required", "Qty must be positive"] },
+          },
         });
       },
     );
     renderWithProviders(<EditInvoicePage />);
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    expect(screen.getByText("Description is required; Qty must be positive")).toBeInTheDocument();
+    expect(screen.getByText(NOT_SAVED)).toBeInTheDocument();
+    expect(screen.queryByText(/Description is required/)).toBeNull();
   });
 
-  it("shows a plain string message unchanged", async () => {
+  it("W-3624: a plain server message is never shown", async () => {
     mockInvoice = draft([packLine]);
     updateMutate.mockImplementation(
       (_dto: unknown, handlers: { onError: (e: unknown) => void }) => {
-        handlers.onError({ response: { data: { message: "Invoice number already in use." } } });
+        handlers.onError({ response: { status: 409, data: { message: "raw server text" } } });
       },
     );
     renderWithProviders(<EditInvoicePage />);
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    expect(screen.getByText("Invoice number already in use.")).toBeInTheDocument();
+    expect(screen.getByText(NOT_SAVED)).toBeInTheDocument();
+    expect(screen.queryByText("raw server text")).toBeNull();
+  });
+
+  it.each([
+    [
+      "This invoice has a line that isn't linked to your business, so it can't be edited safely. Contact support.",
+      /Contact support\./,
+    ],
+    [
+      "This customer's pricing tier is invalid (must be 1-5) — fix it on the customer first.",
+      /Set it to 1 to 5 on the customer/,
+    ],
+    ["A mixed-pack line can only change by whole boxes.", /by whole boxes\./],
+    [
+      "The invoice changed while your edit was being applied — review it and try again.",
+      /Review it, then save again\./,
+    ],
+  ])("W-3624: a refusal with its own way on keeps it: %s", async (message, shown) => {
+    mockInvoice = draft([packLine]);
+    updateMutate.mockImplementation(
+      (_dto: unknown, handlers: { onError: (e: unknown) => void }) => {
+        handlers.onError({ response: { status: 409, data: { message } } });
+      },
+    );
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    expect(screen.getByText(shown)).toBeInTheDocument();
+  });
+
+  it.each([
+    [403, "Your account can't do this. Ask whoever manages your account for access."],
+    [404, "That item no longer exists. Refresh and try again."],
+  ])("W-3624: a %s says so, not the server's text", async (status, copy) => {
+    mockInvoice = draft([packLine]);
+    updateMutate.mockImplementation(
+      (_dto: unknown, handlers: { onError: (e: unknown) => void }) => {
+        handlers.onError({ response: { status, data: { message: "raw server text" } } });
+      },
+    );
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    expect(screen.getByText(copy)).toBeInTheDocument();
   });
 
   it("F3: a coded DUPLICATE_LINE_ID shows the fixed sentence, never the server text", async () => {
@@ -200,13 +250,13 @@ describe("invoice edit page — save-error toast (B788)", () => {
     mockInvoice = draft([packLine]);
     updateMutate.mockImplementation(
       (_dto: unknown, handlers: { onError: (e: unknown) => void }) => {
-        handlers.onError({ response: { data: {} } });
+        handlers.onError({ response: { status: 400, data: {} } });
       },
     );
     renderWithProviders(<EditInvoicePage />);
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    expect(screen.getByText("Please try again.")).toBeInTheDocument();
+    expect(screen.getByText(NOT_SAVED)).toBeInTheDocument();
   });
 });
 

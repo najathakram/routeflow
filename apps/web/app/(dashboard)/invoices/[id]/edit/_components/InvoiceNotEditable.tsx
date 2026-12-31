@@ -1,6 +1,6 @@
 import { Button } from "@routeflow/ui/web";
 import type { InvoiceEditBlockReason } from "@routeflow/types";
-import { invoiceLockedCopy } from "@/lib/invoice-edit-refusal-copy";
+import { VOID_ORDER_CANCELLED_COPY, invoiceLockedCopy } from "@/lib/invoice-edit-refusal-copy";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
@@ -14,16 +14,20 @@ export function InvoiceNotEditable({
   invoiceId,
   reason,
   orderId,
+  orderStatus,
 }: {
   invoiceId: string;
   reason?: InvoiceEditBlockReason | null;
   orderId?: string | null;
+  orderStatus?: string | null;
 }) {
   // The invoice page's own rule for its order link, plus the person's ORDERS permission.
   const invoiceFirst = useInvoiceFirstBusiness();
   const { limited } = useStaffAccess(); // W-3599: orders are not in a ready-made access
   const mayOpen = !useDeniedGroups().includes("ORDERS") && !invoiceFirst && !limited;
-  const copy = reason ? invoiceLockedCopy(reason) : "Only draft invoices can be edited.";
+  const copy = reason
+    ? invoiceLockedCopy(reason, orderStatus)
+    : "Only draft invoices can be edited.";
   return (
     <div className="flex flex-col items-center gap-4 p-12 text-center">
       <p className="text-base font-medium text-navy">
@@ -35,6 +39,11 @@ export function InvoiceNotEditable({
       {reason === "ORDER_LINKED" && orderId && mayOpen && (
         <Button variant="secondary" href={`/orders/${orderId}`}>
           Open order
+        </Button>
+      )}
+      {copy === VOID_ORDER_CANCELLED_COPY && (
+        <Button variant="secondary" href="/invoices/new">
+          New invoice
         </Button>
       )}
     </div>
