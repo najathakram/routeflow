@@ -91,7 +91,7 @@ import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
-import { Cost, CostEye, CostField } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, CostField, OwnCosts } from "@/components/cost/CostDisplay";
 import { useProducts, useLineProducts } from "@/lib/api/products";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { displayProductName } from "@/lib/product-display";
@@ -2359,7 +2359,9 @@ function ExpensesContent() {
       {activeTab === "inventory" ? (
         <InventoryPurchasesTab />
       ) : activeTab === "pos" ? (
-        <PurchaseOrdersTab />
+        <OwnCosts>
+          <PurchaseOrdersTab />
+        </OwnCosts>
       ) : (
         <OtherExpensesTab />
       )}

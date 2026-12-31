@@ -140,7 +140,7 @@ it("Add as new product: the cost it carries is hidden until the eye", async () =
   fireEvent.click(screen.getAllByTitle("Add as new product")[0]!);
   const form = screen.getByRole("dialog");
   fireEvent.change(within(form).getByDisplayValue(/average/i), { target: { value: "STANDARD" } });
-  expect(form.innerHTML).not.toContain("17.38");
+  expect(form.innerHTML).not.toMatch(/17\.38|30%/);
   expect(within(form).getByText(/Suggested from the invoice/)).toBeInTheDocument();
   fireEvent.click(within(form).getByRole("button", { name: /^Standard cost: hidden/ }));
   expect(form.innerHTML).toContain("$17.38");

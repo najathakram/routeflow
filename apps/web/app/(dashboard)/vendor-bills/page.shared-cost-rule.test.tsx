@@ -91,7 +91,7 @@ describe("Purchase orders tab follows the shared cost rule", () => {
   it.each([
     ["starts hidden", {}, false, "Show cost"],
     ["starts shown", { start: "shown" as const }, true, "Hide cost"],
-    ["no eye on the page", { mayShow: false }, false, null],
+    ["no eye on the page: the tab has its own", { mayShow: false }, false, "Show cost"],
   ])("cost eye: %s", (_, page, seen, eye) => {
     mockPoList = [row({}), row({ id: "po3", poNumber: "PO-9", totalAmount: "0.00", items: [] })];
     renderWithProviders(
@@ -102,8 +102,7 @@ describe("Purchase orders tab follows the shared cost rule", () => {
     const totals = () => document.body.innerHTML.match(/\$(240|0)\.00/g) ?? [];
     expect(totals()).toHaveLength(seen ? 2 : 0);
     const eyes = screen.queryAllByRole("button", { name: /^(show|hide) cost$/i });
-    expect(eyes.map((e) => e.textContent)).toEqual(eye ? [eye] : []);
-    if (!eye) return;
+    expect(eyes.map((e) => e.textContent)).toEqual([eye]);
     fireEvent.click(eyes[0]!);
     expect(totals()).toHaveLength(seen ? 0 : 2);
   });
