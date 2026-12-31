@@ -568,7 +568,7 @@ describeDb(
         await prisma.order.update({ where: { id: s.orderId! }, data: { deliveredAt: new Date() } });
         expect((await detail(s)).editBlocked?.reason).not.toBe("PART_OF_ORDER");
       });
-      it("W-1761: a paid invoice that covers its whole order, order reopened after delivery: the detail says ORDER_REOPENED_AFTER_PAYMENT", async () => {
+      it("W-1761: a paid invoice that covers its whole order, order reopened after delivery: Edit opens (W-3773)", async () => {
         const s = await paidInvoice("g-reopen", { withOrder: true });
         const line = await prisma.orderItem.create({
           data: {
@@ -590,10 +590,7 @@ describeDb(
           where: { id: s.orderId! },
           data: { status: "PENDING", deliveredAt: null },
         });
-        expect((await detail(s)).editBlocked).toMatchObject({
-          reason: "ORDER_REOPENED_AFTER_PAYMENT",
-          orderId: s.orderId,
-        });
+        expect(await detail(s)).toMatchObject({ editAction: "EDIT", editBlocked: null });
       });
       it("W-1761: prepaid, part delivered, never reopened: still PART_OF_ORDER", async () => {
         const s = await paidInvoice("g-prepaid-part", { withOrder: true });

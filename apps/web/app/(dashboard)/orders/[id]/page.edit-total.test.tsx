@@ -3,6 +3,7 @@ import { Providers } from "@/app/providers";
 import { figuresLine } from "@/lib/api/order-edit-total";
 import { seedSession } from "@/test-utils/session";
 import OrderDetailPage from "./page";
+import priceAlone from "./price-alone.table.json";
 
 /** W-3683: the box under the lines, the credits, the bar beside Save and the rows show what the server says Save stores. */
 const get = jest.fn();
@@ -25,6 +26,12 @@ jest.mock("@/lib/api-client", () => ({
     patch: (...a: unknown[]) => patch(...a),
     post: (...a: unknown[]) => post(...a),
   },
+}));
+let units: unknown[] = [];
+jest.mock("@/lib/api/product-units", () => ({
+  ...jest.requireActual("@/lib/api/product-units"),
+  useUnitsEnabled: () => units.length > 0,
+  useProductUnits: () => ({ data: units }),
 }));
 
 const credit = {
@@ -80,6 +87,7 @@ const edit = async () =>
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  units = [];
   waiting = [];
   seedSession("OPERATOR");
   get.mockImplementation((url: string) => {
@@ -105,6 +113,21 @@ beforeEach(async () => {
   await edit();
   await screen.findByText("Estimated balance due");
 });
+
+/** The page again, open for editing, on another order. */
+const reopen = async (data: object) => {
+  const before = get.getMockImplementation()!;
+  get.mockImplementation((url: string) =>
+    url === "/orders/o1" ? Promise.resolve({ data }) : before(url),
+  );
+  cleanup();
+  render(
+    <Providers>
+      <OrderDetailPage />
+    </Providers>,
+  );
+  await edit();
+};
 
 const refuse = (status?: number) => () =>
   act(async () =>
@@ -228,17 +251,7 @@ it("a stored amount its count doesn't give: kept on opening, then the answer's, 
     product: { id: "p2", name: "Gadget", unit: "each", unitsPerBox: null },
   };
   const two = { ...order, subtotal: 100, tax: 0, total: 100, lineItems: [kept, other] };
-  const before = get.getMockImplementation()!;
-  get.mockImplementation((url: string) =>
-    url === "/orders/o1" ? Promise.resolve({ data: two }) : before(url),
-  );
-  cleanup();
-  render(
-    <Providers>
-      <OrderDetailPage />
-    </Providers>,
-  );
-  await edit();
+  await reopen(two);
   const amounts = () =>
     [...document.querySelectorAll("span.money.w-20")].map((el) => el.textContent);
   const says = (a: number, b: number) => ({
@@ -264,6 +277,74 @@ it("a stored amount its count doesn't give: kept on opening, then the answer's, 
   await reply(1, says(80.02, 30));
   expect(amounts()).toEqual(["$80.02", "$30.00"]);
 });
+
+it("a delivered Case, a Pack picked and a note: asked with the save's own entry, 13.20 and not 12.60", async () => {
+  // 1 Case of 12 at 12.00 and 0.10 a piece: 13.20 stored. A Pack of 6 is 12.00 too, and 12.60 is the page's own sum for it
+  const level = (label: string, factorToBase: number) => ({
+    ...{ id: `u-${label}`, label, factorToBase, price: "12.00", sortOrder: 0 },
+    ...{ priceTier2: null, priceTier3: null, priceTier4: null, priceTier5: null },
+  });
+  units = [level("Case", 12), level("Pack", 6)];
+  const line = {
+    ...{ id: "li-1", productId: "p1", qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12 },
+    ...{ unitLabel: "Case", unitPrice: 12, subtotal: 12, status: "DELIVERED", deliveredQty: 12 },
+    ...{ lineEditMode: "LOCKED", trackedCategoryId: "t1", categoryTaxAmount: 1.2 },
+    ...{
+      categoryTaxType: "EXCISE_PER_UNIT",
+      categoryTaxRate: 0.1,
+      categoryPriceIncludesTax: false,
+    },
+    product: { id: "p1", name: "Widget", unit: "each", unitsPerBox: null },
+  };
+  const sums = {
+    subtotal: 12,
+    tax: 0,
+    total: 13.2,
+    status: "DELIVERED",
+    editWindow: { editable: true },
+  };
+  await reopen({ ...order, ...sums, lineItems: [line] });
+  const sell = screen.getByRole("combobox", { name: /Sell Widget by/ });
+  await waitFor(() => expect(sell).toBeEnabled());
+  fireEvent.change(sell, { target: { value: "Pack" } });
+  expect(sell).toHaveValue("Pack");
+  const [note] = screen.getAllByPlaceholderText(/^note for this line/i);
+  fireEvent.change(note, { target: { value: "top shelf" } });
+  expect(total()).toHaveTextContent("$13.20");
+  await asked(1);
+  await reply(0, { ...answer(12, 12, 0), categoryTax: 1.2, total: 13.2 });
+  expect(total()).toHaveTextContent("$13.20");
+  fireEvent.click(save());
+  await waitFor(() => expect(patch).toHaveBeenCalled());
+  // the same call builds both, so this holds whatever the save sends for such a line
+  expect(questions()[0][1].items).toEqual(patch.mock.calls[0][1].items);
+  expect(questions()[0][1].items).toEqual([expect.objectContaining({ notes: "top shelf" })]);
+});
+
+/** The server half, on a real database: "only a price typed" in apps/api/src/orders/order-edit-total.db.spec.ts. */
+it.each(priceAlone.rows.map((r) => [r.name, r] as const))(
+  "only a price typed, %s: the question and the save carry the same entry",
+  async (_name, r) => {
+    const own = priceAlone.lines[r.line as keyof typeof priceAlone.lines];
+    const item = "productId" in own ? {} : { productId: "p1", product: order.lineItems[0].product };
+    const done = { status: "DELIVERED", deliveredQty: own.qty, lineEditMode: r.mode };
+    const line = { id: "li-1", status: "PENDING", ...item, ...own, ...(r.mode ? done : {}) };
+    const sums = { subtotal: own.subtotal, tax: 0, total: own.subtotal };
+    await reopen({ ...order, ...sums, status: r.on[0], lineItems: [line] });
+    const price = screen.getByRole("textbox", { name: /^price/i });
+    fireEvent.focus(price);
+    fireEvent.change(price, { target: { value: String(r.price) } });
+    fireEvent.blur(price);
+    await asked(1);
+    fireEvent.click(save());
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    const label = "unitLabel" in own ? { productId: "p1" } : {};
+    const action = "productId" in own ? {} : { action: "UPDATE" };
+    const entry = { id: "li-1", ...action, ...label, ...r.sends, unitPrice: r.price };
+    expect(questions()[0][1].items).toEqual([entry]);
+    expect(patch.mock.calls[0][1].items).toEqual([entry]);
+  },
+);
 
 it("Save goes at once while a question is out, and its late answer is not written", async () => {
   qty("11");
@@ -315,7 +396,7 @@ it("a return typed alone asks too, for no lines; thrown away, the stored total i
 
 describe("figuresLine: which of the answer's lines a row shows", () => {
   const line = (id: string, productId: string | null, subtotal: number) => ({
-    ...{ id, productId, subtotal, qty: 1, freeUnits: 0 },
+    ...{ id, productId, subtotal, qty: 1, freeUnits: 0, unitPrice: subtotal },
   });
   const rows = [
     { id: "li-1", productId: "p1" },

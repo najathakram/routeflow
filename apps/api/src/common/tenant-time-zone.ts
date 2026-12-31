@@ -135,12 +135,12 @@ export async function resolveZone(prisma: ZonePrisma, ctx: ZoneContext): Promise
  * Resolved once per report, never per row.
  */
 export async function tenantTimeZone(
-  prisma: ZonePrisma & { getTenantId(): string | null | undefined },
+  prisma: ZonePrisma & { getTenantId?(): string | null | undefined }, // a transaction has none: pass `ctx`
   // #2556 B3: a caller that KNOWS its tenant (a fire-and-forget path with no ambient tenant
   // context) passes it in the context object; the ambient tenant is only the fallback.
   ctx?: { tenantId?: string | null; locationId?: string },
 ): Promise<string | null> {
-  const tenantId = ctx?.tenantId || prisma.getTenantId();
+  const tenantId = ctx?.tenantId || prisma.getTenantId?.();
   if (!tenantId) return null;
   return (await resolveZone(prisma, { tenantId, locationId: ctx?.locationId })).zone;
 }

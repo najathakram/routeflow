@@ -27,6 +27,8 @@ export interface NotesEdit {
   sent: NonNullable<ReturnType<typeof notesOnly>>;
   user: JwtPayload;
   refusal: any;
+  /** W-3683: ONLY `askEditTotal`: called with the written order in the transaction, throws the answer. */
+  stop?: (tx: any) => Promise<never>;
 }
 
 /**
@@ -35,7 +37,7 @@ export interface NotesEdit {
  */
 export async function saveNotesAlone(
   prisma: PrismaService,
-  { orderId, sent, user, refusal }: NotesEdit,
+  { orderId, sent, user, refusal, stop }: NotesEdit,
 ) {
   const paid = refusal?.response?.code === API_ERROR_CODES.ORDER_EDIT_INVOICE_HAS_PAYMENTS;
   if (!paid && !isMoneyRefusal(refusal)) throw refusal;
@@ -56,6 +58,7 @@ export async function saveNotesAlone(
         data: { notes: `${notes ?? ""}\n${sent.orderNotes}` },
       });
     }
+    await stop?.(tx);
     await appendStoredRevisionInTx(tx, tenantId, orderId, "EDIT", user, sent.orderNotes);
   });
   return readEditedOrder(prisma, orderId);

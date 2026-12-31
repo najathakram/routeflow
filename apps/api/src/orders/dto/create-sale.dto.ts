@@ -19,7 +19,7 @@ import { AppliedCreditNoteDto, OrderItemDto } from "./create-order.dto";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { IsPaymentTerm } from "../../invoices/payment-terms";
-import type { InlineReturnLinesDto } from "../../returns/dto/capture-inline-return.dto";
+import { InlineReturnLinesDto } from "../../returns/dto/capture-inline-return.dto";
 
 /**
  * "Sale" = an order plus its invoice created in one step (the operator "bill now" flow).
@@ -123,9 +123,9 @@ export class CreateSaleDto extends RestrictionAckDto {
    */
   declare idempotencyKey?: string;
 
-  /**
-   * INTERNAL (W-863): the counter sale sets this in code (its own validated `inlineReturn`), never from this route's body.
-   * `declare` for the reason above: no emitted field, no validator, so a body-sent value is refused by the whitelist.
-   */
-  declare inlineReturn?: InlineReturnLinesDto;
+  /** W-3736: goods taken back with this sale (Create Order's shape); the door is `OrdersController.assertMayTakeBack`. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => InlineReturnLinesDto)
+  inlineReturn?: InlineReturnLinesDto;
 }

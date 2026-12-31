@@ -40,7 +40,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { INVENTORY_TABS } from "./_components/inventory-tabs";
 import { useInventoryTab } from "./_components/use-inventory-tab";
 import { CreatePOModal } from "./_components/PurchaseOrdersCreateModal";
-import { isFamilyProduct } from "@/lib/product-search-groups";
+import { isFamilyProduct, sellableOnly } from "@/lib/product-search-groups";
 import { forecastRowToPOPrefill } from "./_components/forecast-po-prefill";
 import type { POProductRow } from "./_components/po-scan-lines";
 import type { Supplier } from "./_components/purchase-orders-shared";
@@ -945,6 +945,8 @@ export default function InventoryPage() {
     () => (stockItems as StockItem[]).filter((i) => i.isActive),
     [stockItems],
   );
+  // B1216: a family heading holds no stock, so Adjust Stock and Quick Restock don't offer it.
+  const stocked = React.useMemo(() => sellableOnly(products), [products]);
   // Parent/variant lookup for the Stock tab's "Assign to variants" row action (PR-D): which rows are
   // splittable generics. W-1299: read off the stock overview rows (`parentProductId`, and `hasVariants`,
   // which the server counts from ACTIVE variants of this tenant, the same rule the catalog list used).
@@ -1633,7 +1635,7 @@ export default function InventoryPage() {
       {showRestockModal && (
         <QuickRestockModal
           suppliers={suppliers as Supplier[]}
-          products={products.map((p: any) => ({
+          products={stocked.map((p: any) => ({
             id: p.id,
             name: p.name,
             sku: p.sku,
@@ -1646,7 +1648,7 @@ export default function InventoryPage() {
       )}
       {showAdjustModal && (
         <AdjustStockModal
-          products={products.map((p: any) => ({
+          products={stocked.map((p: any) => ({
             id: p.id,
             name: p.name,
             sku: p.sku,
@@ -1654,7 +1656,12 @@ export default function InventoryPage() {
             currentStock: Number(p.currentStock ?? 0),
             unitsPerBox: p.unitsPerBox ?? null,
           }))}
-          defaultProductId={adjustPreselectId}
+          // on a heading's own row the window opens empty, to pick one of its products
+          defaultProductId={
+            products.some((p) => p.id === adjustPreselectId && isFamilyProduct(p))
+              ? undefined
+              : adjustPreselectId
+          }
           onClose={() => {
             setShowAdjustModal(false);
             setAdjustPreselectId(undefined);
