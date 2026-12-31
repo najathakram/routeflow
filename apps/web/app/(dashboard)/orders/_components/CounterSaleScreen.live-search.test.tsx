@@ -172,6 +172,25 @@ describe("counter live search (W-852)", () => {
     expect(lines()[0]).not.toHaveTextContent("Chocolate bar");
   });
 
+  // W-2975: the mouse events are sent by hand, as Chromium and WebKit send them when a list scrolls under a still mouse.
+  it("arrow keys keep their row while the mouse rests on the list; a real move takes over", async () => {
+    renderWithProviders(<CounterSaleScreen />);
+    fireEvent.mouseMove(field(), { clientX: 100, clientY: 150 });
+    type("choc");
+    await screen.findByRole("option", { name: /Chocolate milk/ });
+    const options = screen.getAllByRole("option");
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    fireEvent.mouseEnter(options[2], { clientX: 100, clientY: 150 });
+    fireEvent.mouseMove(options[2], { clientX: 100, clientY: 150 });
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.mouseMove(options[2], { clientX: 101, clientY: 150 });
+    expect(options[2]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    expect(lines()[0]).toHaveTextContent("Chocolate chip cookies");
+  });
+
   it("Enter with nothing highlighted is still the scan: it never takes a row from the list", async () => {
     renderWithProviders(<CounterSaleScreen />);
     type("choc");
