@@ -24,10 +24,18 @@ describe("assertStopNotMoved (W-1913 PR-B S4)", () => {
   });
 
   it("W-3620: refuses a finished stop that kept its customer while one of its orders was moved", async () => {
-    const stop = (...ids: string[]) =>
-      tx(null, { customerId: "a", orders: ids.map((customerId) => ({ customerId })) });
-    await expect(assertStopNotMoved(stop("a", "b"), "s1")).rejects.toThrow(STOP_MOVED_MESSAGE);
-    await expect(assertStopNotMoved(stop("a", "a"), "s1")).resolves.toBeUndefined();
+    const stop = (theirs: string, invoiceMoved: boolean) => {
+      const orders = ["a", theirs].map((customerId) => ({ customerId, invoices: [{ id: "i1" }] }));
+      const t = tx(null, { customerId: "a", orders });
+      t.auditLog.findFirst.mockImplementation(async ({ where }: any) =>
+        invoiceMoved && where.entityType === "invoice" ? { id: "m1" } : null,
+      );
+      return t;
+    };
+    await expect(assertStopNotMoved(stop("b", true), "s1")).rejects.toThrow(STOP_MOVED_MESSAGE);
+    // a re-delivery riding another customer's stop was never moved; an order moved back is its customer's again
+    await expect(assertStopNotMoved(stop("b", false), "s1")).resolves.toBeUndefined();
+    await expect(assertStopNotMoved(stop("a", true), "s1")).resolves.toBeUndefined();
   });
 
   it("every stop writer calls it: reopenStop, completeStop and completeWithPayment", () => {
