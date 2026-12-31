@@ -99,7 +99,7 @@ import { StorageService } from "../storage/storage.service";
 import { compressDocument } from "../storage/compress.util";
 import { CreateCustomerDto } from "./dto/create-customer.dto";
 import { UpdateCustomerDto } from "./dto/update-customer.dto";
-import { nextCustomerNumber, withFreeCustomerNumber } from "./customer-number";
+import { nextCustomerNumber, toCustomerNumber, withFreeCustomerNumber } from "./customer-number";
 import { UpdateBuyerProfileDto } from "../buyer/dto/update-buyer-profile.dto";
 import { omitStaffOnlyCustomerFields } from "./self-service-fields";
 import { withTaxIdLast4 } from "./customer-identity";
@@ -344,24 +344,34 @@ export class CustomersService {
       ? [{ [orderField]: dir }, { id: dir }]
       : [{ createdAt: "desc" }, { id: "desc" }];
 
-    const [data, total] = await Promise.all([
+    const include = {
+      user: { select: { id: true, email: true, username: true, status: true } },
+      addresses: true,
+      tagAssignments: { include: { tag: true } },
+      // Per-row count of regulated authorizations (badge on the "Regulated" filter).
+      _count: {
+        select: { authorizations: { where: { trackedCategory: { requiresLicense: true } } } },
+      },
+    };
+    // W-3827: the customer whose number is exactly what was typed comes first; the rest follow in order, one place later.
+    const customerNumber = toCustomerNumber({ value: query.search }) as string | null | undefined;
+    const exact = customerNumber
+      ? await this.prisma
+          .forTenant()
+          .customer.findFirst({ where: { AND: [where, { customerNumber }] }, include })
+      : null;
+    const onThisPage = exact && page === 1 ? [exact] : [];
+    const [rest, total] = await Promise.all([
       this.prisma.forTenant().customer.findMany({
-        where,
-        include: {
-          user: { select: { id: true, email: true, username: true, status: true } },
-          addresses: true,
-          tagAssignments: { include: { tag: true } },
-          // Per-row count of regulated authorizations (badge on the "Regulated" filter).
-          _count: {
-            select: { authorizations: { where: { trackedCategory: { requiresLicense: true } } } },
-          },
-        },
-        skip,
-        take: limit,
+        where: exact ? { AND: [where, { id: { not: exact.id } }] } : where,
+        include,
+        skip: exact ? Math.max(0, skip - 1) : skip,
+        take: limit - onThisPage.length,
         orderBy,
       }),
       this.prisma.forTenant().customer.count({ where }),
     ]);
+    const data = [...onThisPage, ...rest];
 
     // Open balance (SA-1078 PR-5: the statement's own figure) and unusedCredits for each customer
     const customerIds = data.map((c) => c.id);
@@ -738,8 +748,8 @@ export class CustomersService {
         data: compliance.withCompliance(options, customerUpdateData(dto)),
       });
     const updated =
-      dto.customerNumber && dto.customerNumber !== existing.customerNumber
-        ? await withFreeCustomerNumber(this.prisma, id, dto.customerNumber, write)
+      dto.customerNumber && existing.tenantId && dto.customerNumber !== existing.customerNumber
+        ? await withFreeCustomerNumber(this.prisma, existing, dto.customerNumber, write)
         : await write(this.prisma.forTenant() as unknown as Prisma.TransactionClient);
     await writeCustomerPriceTierLine(
       this.prisma.forTenant(),

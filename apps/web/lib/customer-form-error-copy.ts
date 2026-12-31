@@ -52,7 +52,13 @@ export function customerFormErrorCopy(err: unknown): string {
   const response = (err as { response?: { status?: number; data?: unknown } }).response;
   if (!response) return NETWORK_COPY;
   const data = response.data as
-    | { code?: unknown; message?: unknown; customerNumber?: unknown; businessName?: unknown }
+    | {
+        code?: unknown;
+        message?: unknown;
+        customerNumber?: unknown;
+        businessName?: unknown;
+        removed?: unknown;
+      }
     | undefined;
   // The shared gate parser (a plan gate only; PLAN_GATE_UNAVAILABLE means the gate service is down,
   // so it falls through to the status copy).
@@ -67,7 +73,7 @@ export function customerFormErrorCopy(err: unknown): string {
     data.customerNumber &&
     data.businessName
   )
-    return `Customer number ${data.customerNumber} belongs to ${data.businessName}.`;
+    return `Customer number ${data.customerNumber} belongs to ${data.businessName}${data.removed ? " (removed)" : ""}.`;
   if (
     typeof data?.code === "string" &&
     Object.prototype.hasOwnProperty.call(CUSTOMER_CODE_COPY, data.code)

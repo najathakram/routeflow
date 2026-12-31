@@ -159,7 +159,8 @@
 //                    create answers (B981): the email or username is already a user of this business, or
 //                    the chosen sales agent no longer exists. Clients map each to FIXED copy.
 //   CUSTOMER_NUMBER_TAKEN — `body.code` of the 409 a typed customer number answers when another customer of the
-//                    business has it (W-3827). `customerNumber` and `businessName` in the body name the two.
+//                    business has it (W-3827). `customerNumber` and `businessName` in the body name the two,
+//                    `removed` is true when that other customer is a removed one.
 //   CUSTOMER_NOT_LINKED — `body.code` of the 403 a CUSTOMER login gets from /orders when no live
 //                    Customer record is linked to that user (B917, REG-B131 refusal, status unchanged).
 //   TEXT_CELL_FORMULA_LEAD — `body.code` of the 400 a customer / tenant NAME write answers when the name

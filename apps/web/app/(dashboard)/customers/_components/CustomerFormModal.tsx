@@ -334,15 +334,16 @@ export function CustomerFormModal({
 
   const apiError = (createCustomer.error || updateCustomer.error) as Error | null;
   // B956: the form scrolls inside the modal, so a banner at the top is out of view after the address
-  // is filled. A refused name scrolls the banner into view and focuses the refused field.
+  // is filled. Every refusal scrolls the banner into view; a refused name also focuses its field.
   // State (not a ref): the modal body mounts after this component, so the effect must wait for it.
   const [bannerEl, setBannerEl] = React.useState<HTMLDivElement | null>(null);
   const refusal = apiError ? safeTextErrorCopy(apiError) : null;
   const refusedField = (apiError as { response?: { data?: { field?: string } } } | null)?.response
     ?.data?.field;
   React.useEffect(() => {
-    if (!refusal || !bannerEl) return;
+    if (!apiError || !bannerEl) return;
     bannerEl.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    if (!refusal) return;
     // An INDIVIDUAL customer has no business-name field: its names come from first/last name.
     const target: "firstName" | "contactName" | "businessName" = !isBusiness
       ? "firstName"

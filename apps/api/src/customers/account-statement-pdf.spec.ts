@@ -354,6 +354,15 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
     expect(mockBuild.mock.calls[0][2]).toEqual({ staff: false, now: expect.any(Date) });
   });
 
+  it("W-3827: the printed statement reads the customer number", async () => {
+    mockBuild.mockResolvedValue(statement());
+    const { service, prisma } = setup();
+    await service.generateCurrent("c1");
+    expect(prisma.customer.findFirst.mock.calls[0][0].select).toMatchObject({
+      customerNumber: true,
+    });
+  });
+
   it("PB4: generateCurrent hands the view to the page, which is drawn from it", async () => {
     mockBuild.mockResolvedValue(statement());
     const { service } = setup();

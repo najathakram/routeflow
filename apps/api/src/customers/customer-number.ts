@@ -54,26 +54,28 @@ export async function nextCustomerNumber(
 
 /**
  * Runs `write`, a customer save that sets `customerNumber`, when no other customer of the business has that number. It
- * holds the same lock as a new customer's insert, so neither can take the other's.
+ * holds the same lock as a new customer's insert, so neither can take the other's. The business is the customer's own: a
+ * super admin may have none chosen.
  */
 export async function withFreeCustomerNumber<T>(
-  prisma: Pick<PrismaService, "tenantTransaction" | "getTenantId">,
-  id: string,
+  prisma: Pick<PrismaService, "tenantTransaction">,
+  { id, tenantId }: { id: string; tenantId: string | null },
   customerNumber: string,
   write: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
   return prisma.tenantTransaction(async (tx: Prisma.TransactionClient) => {
-    await advisoryXactLock(tx, "customer-number", prisma.getTenantId()!);
+    await advisoryXactLock(tx, "customer-number", tenantId!);
     const owner = await tx.customer.findFirst({
-      where: { customerNumber, id: { not: id } },
-      select: { businessName: true },
+      where: { tenantId, customerNumber, id: { not: id } },
+      select: { businessName: true, deletedAt: true },
     });
     if (owner)
       throw new ConflictException({
         code: API_ERROR_CODES.CUSTOMER_NUMBER_TAKEN,
-        message: `Customer number ${customerNumber} belongs to ${owner.businessName}.`,
+        message: `Customer number ${customerNumber} belongs to ${owner.businessName}${owner.deletedAt ? " (removed)" : ""}.`,
         customerNumber,
         businessName: owner.businessName,
+        removed: owner.deletedAt !== null,
       });
     return write(tx);
   });

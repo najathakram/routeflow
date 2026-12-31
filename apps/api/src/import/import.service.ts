@@ -2469,7 +2469,7 @@ export class ImportService {
     const ids = toMark.map((c) => c.id);
     await this.prisma.forTenant().customer.updateMany({
       where: { id: { in: ids } },
-      data: { supplierOnly: true },
+      data: { supplierOnly: true, customerNumber: null }, // W-3827: a contact in no list holds no number
     });
 
     return { marked: toMark.length, alreadyMarked: 0 };

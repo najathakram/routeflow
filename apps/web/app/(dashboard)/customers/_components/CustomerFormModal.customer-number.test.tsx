@@ -53,7 +53,9 @@ describe("CustomerFormModal: customer number", () => {
     expect((await save()).customerNumber).toBe(sent);
   });
 
-  it("a taken number says whose it is and keeps what was typed", () => {
+  it("a taken number says whose it is, in view, and keeps what was typed", () => {
+    const scrolled = jest.fn();
+    Element.prototype.scrollIntoView = scrolled;
     const stored = { ...deli, customerNumber: "1002" }; // the page keeps the same row through a refusal
     const { rerender } = renderWithProviders(form(stored));
     fireEvent.change(box(), { target: { value: "1001" } });
@@ -64,14 +66,17 @@ describe("CustomerFormModal: customer number", () => {
           code: "CUSTOMER_NUMBER_TAKEN",
           customerNumber: "1001",
           businessName: "Acme Market",
+          removed: true,
         },
       },
     });
     rerender(form(stored));
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Customer number 1001 belongs to Acme Market.",
+      "Customer number 1001 belongs to Acme Market (removed).",
     );
     expect(box()).toHaveValue("1001");
+    expect(scrolled.mock.contexts).toEqual([screen.getByRole("alert")]);
+    expect(screen.getByRole("dialog").querySelector('[name="businessName"]')).not.toHaveFocus();
   });
 
   it("is not on the walk-in customer's form, nor on a new customer's", () => {

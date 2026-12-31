@@ -476,7 +476,10 @@ export function StatementSheetFrame({
           {controls}
           {q.data?.statement ? (
             <StatementViewBody
-              customer={q.data.customer.businessName}
+              customer={
+                q.data.customer.businessName +
+                (q.data.customer.customerNumber ? ` · #${q.data.customer.customerNumber}` : "")
+              }
               view={q.data.statement}
               creditAvailable={q.data.creditAvailable}
               today={q.data.asOf}
