@@ -62,6 +62,7 @@
 - `apps/web/app/(dashboard)/customers/[id]/invoice-status-badge.tsx`: `renderInvoiceStatus(status, dueDate?, ctx)`
 - `apps/web/app/(dashboard)/customers/[id]/ledger-truncation-note.tsx`: `LedgerTruncationNote({…})`
 - `apps/web/app/(dashboard)/customers/[id]/page.tsx`: `CustomerDetailPage()`
+- `apps/web/app/(dashboard)/customers/[id]/tier-margin.tsx`: `TierMargin({…})`
 - `apps/web/app/(dashboard)/customers/[id]/units-v2/CustomerUnitPricesTab.tsx`: `UnitPricesTabTrigger()`, `UnitPricesTabContent({…})`
 - `apps/web/app/(dashboard)/customers/_components/AuthorizationsTab.tsx`: `AuthorizationsTab({…})`
 - `apps/web/app/(dashboard)/customers/_components/CustomerFormModal.tsx`: `interface CustomerFormModalProps`, `CustomerFormModal({…})`
@@ -176,6 +177,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/use-inventory-tab.ts`: `useInventoryTab()`
 - `apps/web/app/(dashboard)/inventory/_components/use-po-scan.ts`: `usePurchaseOrderScan({…})`
 - `apps/web/app/(dashboard)/inventory/movements/_components/MovementsExportButton.tsx`: `interface MovementsExportFilters`, `MovementsExportButton({…})`
+- `apps/web/app/(dashboard)/inventory/movements/note-names-cost.ts`: `noteNamesCost(type, notes)`
 - `apps/web/app/(dashboard)/inventory/movements/page.tsx`: `MovementsPage()`
 - `apps/web/app/(dashboard)/inventory/page.tsx`: `InventoryPage()`
 - `apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx`: `StockCountDetailPage()`
@@ -660,5 +662,3 @@
 - `apps/web/app/(dashboard)/settings/_components/LowStockDigestToggle.tsx`: `LowStockDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/MailboxCard.tsx`: `EMAIL_CONNECTED_MAILBOX_ADDON`, `CONNECT_SECRET_STORAGE_KEY`, `MailboxCard()`
 - `apps/web/app/(dashboard)/settings/_components/MiniSwitch.tsx`: `MiniSwitch({…})`
-- `apps/web/app/(dashboard)/settings/_components/NeedsAttention.tsx`: `NeedsAttention({…})`
-- `apps/web/app/(dashboard)/settings/_components/NotificationRulesCard.tsx`: `NotificationRulesCard({…})`
