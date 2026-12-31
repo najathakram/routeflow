@@ -12,6 +12,8 @@ const at = (day: string) => new Date(`${day}T00:00:00.000Z`);
 const SHIPPED = new Date("2026-12-02T04:30:00.000Z"); // 1 December in Chicago
 const CREATED = new Date("2026-11-20T15:00:00.000Z");
 
+const CORRECTED = new Date("2026-12-10T15:00:00.000Z"); // the day the delivered line was taken off
+
 type Row = Record<string, unknown>;
 const parcel = (more: Row = {}): Row => ({
   ...{ id: "ord-1", customerId: "cust-1", orderNumber: "ORD-1", tenantId: "t-1", total: 100 },
@@ -38,7 +40,9 @@ async function setUp(
     lines.filter((l) => !where?.status?.not || l.status !== where.status.not),
   );
   p.deliveryMutation.findMany.mockResolvedValue(evidence);
-  p.auditLog.findMany.mockResolvedValue(corrections.map((meta) => ({ meta })));
+  p.auditLog.findMany.mockResolvedValue(
+    corrections.map((meta) => ({ meta, createdAt: CORRECTED })),
+  );
   const s = h.service as any;
   jest.spyOn(s, "creditGate").mockResolvedValue(undefined);
   const door = Object.assign(Object.create(OrdersController.prototype), { ordersService: s });
@@ -212,6 +216,18 @@ describe("W-3828: a reopened order with no record, its lines replaced", () => {
     expect(t.state()).toEqual(
       offered ? quiet("2026-12-05") : { ...untouched, status: "CONFIRMED" },
     );
+  });
+
+  it.each([
+    ["the day before the line was taken off", "2026-12-09T15:00:00.000Z", true],
+    ["the day after: the goods came back", "2026-12-11T15:00:00.000Z", false],
+  ])("refused at the door %s", async (_name, at, offered) => {
+    const order = parcel({ status: "CONFIRMED", fulfillPath: "ROUTE" });
+    const t = await setUp(order, undefined, [struck, fresh], [], [fixed(10, 0)]);
+    t.p.deliveryMutation.count.mockImplementation(async ({ where }: any) =>
+      where.type === "REFUSED" && new Date(at) >= where.createdAt.gte ? 1 : 0,
+    );
+    expect(!!(await t.offer())).toBe(offered);
   });
 
   it("a cancel after the history was written: starts afresh, the history is not read", async () => {

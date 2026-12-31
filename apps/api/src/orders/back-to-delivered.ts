@@ -30,12 +30,14 @@ type ReopenedOrder = Pick<
   | "shippedAt"
 >;
 
+type Db = ReturnType<PrismaService["forTenant"]>;
+
 /**
  * An order reopened before the reopen wrote its day down: only a DELIVERED write stamps a line that has no delivery
  * record of its own, and an order whose every line is fully delivered was delivered too. A partly delivered one is neither.
  * W-3828: when no line that is left was delivered, the order's history may still say one was (`correctedAway`).
  */
-async function leftInFull(db: ReturnType<PrismaService["forTenant"]>, orderId: string) {
+async function leftInFull(db: Db, orderId: string) {
   const lines = await db.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     select: { id: true, qty: true, deliveredQty: true },
@@ -50,18 +52,20 @@ async function leftInFull(db: ReturnType<PrismaService["forTenant"]>, orderId: s
 /**
  * W-3828: a delivered line that was taken off holds a count of 0; the count it had is in the audit row of that correction.
  * A row that lowered counted deliveries (`evidenceRows`) means a part delivery: then the whole order stays as it is.
- * "Never left us" (`stampedAnswer`) says the goods were not delivered.
+ * "Never left us" (`stampedAnswer`) says the goods were not delivered; refused at the door since, they came back.
  */
-async function correctedAway(db: ReturnType<PrismaService["forTenant"]>, orderId: string) {
+async function correctedAway(db: Db, orderId: string) {
   const rows = await db.auditLog.findMany({
     where: { entityType: "Order", entityId: orderId, action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED },
-    select: { meta: true },
+    orderBy: { createdAt: "desc" },
+    select: { meta: true, createdAt: true },
   });
-  const fixes = rows.map((r) => r.meta as unknown as LineCorrection);
-  return (
-    fixes.every((f) => f.evidenceRows.length === 0) &&
-    fixes.some((f) => !f.stampedAnswer && f.deliveredQty.before > 0 && f.deliveredQty.after === 0)
+  const fixes = rows.map((r) => ({ ...(r.meta as unknown as LineCorrection), at: r.createdAt }));
+  if (fixes.some((f) => f.evidenceRows.length > 0)) return false;
+  const proof = fixes.find(
+    (f) => !f.stampedAnswer && f.deliveredQty.before > 0 && f.deliveredQty.after === 0,
   );
+  return !!proof && !(await refusedSince(db, orderId, proof.at));
 }
 /** What `writeCorrectionAudit` (delivered-line-correction.ts) wrote of one line. */
 type LineCorrection = {
@@ -69,6 +73,12 @@ type LineCorrection = {
   evidenceRows: unknown[];
   stampedAnswer?: string;
 };
+
+/** Refused at the door since, then "Deliver again": the goods came back, so the old day is over. */
+async function refusedSince(db: Db, orderId: string, since: Date) {
+  const where = { orderId, type: "REFUSED", createdAt: { gte: since } } as const;
+  return (await db.deliveryMutation.count({ where })) > 0;
+}
 
 /** W-3828: the days a shipped parcel can have arrived on, or null when it left today or did not go by carrier. */
 async function parcelDays(prisma: PrismaService, order: ReopenedOrder) {
@@ -105,13 +115,7 @@ export async function wayBack(
   const record = last?.meta as { deliveredAt: string; toStatus: string } | undefined;
   if (record ? record.toStatus !== OrderStatus.CONFIRMED : !(await leftInFull(db, order.id)))
     return null;
-  // Refused at the door since, then "Deliver again": the goods came back, so the old day is over.
-  const refused = {
-    orderId: order.id,
-    type: "REFUSED",
-    createdAt: { gte: last?.createdAt },
-  } as const;
-  if (last && (await db.deliveryMutation.count({ where: refused }))) return null;
+  if (last && (await refusedSince(db, order.id, last.createdAt))) return null;
 
   const zone = await tenantTimeZone(prisma, { tenantId: order.tenantId });
   const max = tenantTodayDay(zone);

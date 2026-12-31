@@ -23,6 +23,7 @@ import {
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { InvoiceCustomerMove } from "../invoices/invoice-customer-move";
 import { PickupCompleteService } from "./counter-sale/pickup-complete.service";
+import { RoutesService } from "../routes/routes.service";
 import { OrdersController } from "./orders.controller";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -530,9 +531,9 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
     90_000,
   );
 
-  /** W-3828: a pickup sale of 10 and 4 made on 2026-12-01 with no order date; nothing handed over yet. */
-  const pickup = async () => {
-    const s = await sell({ delivered: false, orderDate: null, pickup: true });
+  /** W-3828: a pickup (or route) sale of 10 and 4 made on 2026-12-01 with no order date; nothing handed over yet. */
+  const pickup = async (byRoute = false) => {
+    const s = await sell({ delivered: false, orderDate: null, pickup: !byRoute });
     const make = (name: string) =>
       prisma.product.create({
         data: {
@@ -610,7 +611,7 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
     expect(invoices.map((i: any) => i.total)).toEqual([300]);
   }, 120_000);
 
-  it("W-3828: the same, but only part was handed over: not offered, not taken", async () => {
+  it("W-3828: a counted part delivery, marked Delivered, reopened and replaced: not offered, not taken", async () => {
     const s = await pickup();
     const [a, b] = await s.lines();
     const deliveries = [
@@ -626,6 +627,83 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
     await expect(s.back({ deliveredOn: "2026-12-05" })).rejects.toMatchObject({
       response: { code: "ORDER_CHANGED_DURING_EDIT" },
     });
+  }, 90_000);
+
+  /** Planned on a run, started, and every line refused at the door; then "Deliver again". */
+  const refuseAtTheDoor = async (s: Awaited<ReturnType<typeof pickup>>) => {
+    const { tenantId } = s;
+    const none = new Proxy({}, { get: () => async () => undefined }) as never;
+    const mode = { getEffectiveMode: async () => "unset" } as never;
+    const routes = new RoutesService(
+      ...([prisma, orders.gateway, none, none, h.invoicesService, none, none, mode] as const),
+    );
+    const { customerId } = await order(s);
+    const route = await prisma.route.create({
+      data: {
+        name: "Acme route",
+        tenantId,
+        stops: { create: { customerId, stopNumber: 1, tenantId } },
+      },
+    });
+    const scheduledDate = new Date().toISOString();
+    const trip: any = await s.inRun(() =>
+      routes.createRun({ routeId: route.id, scheduledDate } as never, s.admin as never),
+    );
+    const { routeRunStopId } = await order(s);
+    expect(routeRunStopId).not.toBeNull();
+    // The van leaves and arrives.
+    const status = "IN_PROGRESS";
+    await prisma.routeRun.update({
+      where: { id: trip.id },
+      data: { status, startedAt: new Date() },
+    });
+    await prisma.routeRunStop.update({ where: { id: routeRunStopId }, data: { status } });
+    await prisma.order.update({ where: { id: s.orderId }, data: { status: "OUT_FOR_DELIVERY" } });
+    const left = (await s.lines()).filter((l) => l.status !== "CANCELLED");
+    const deliveries = left.map((l) => ({
+      ...{ orderItemId: l.id, type: "REFUSED", quantityDelivered: 0 },
+    }));
+    await s.inRun(() =>
+      routes.completeStop(trip.id, routeRunStopId, { deliveries } as never, s.admin as never),
+    );
+    expect((await order(s)).status).toBe("REFUSED");
+    await s.press({ status: "CONFIRMED" });
+    expect(await order(s)).toMatchObject({ status: "CONFIRMED", routeRunStopId: null });
+  };
+
+  it("W-3828: replaced, then refused at the door and Deliver again: the goods came back, not offered, not taken", async () => {
+    const s = await pickup(true);
+    await s.markDelivered();
+    await s.reopenOld();
+    await s.edit(...(await s.takeOff()), { productId: s.c.id, qty: 6 });
+    expect(await s.offer()).toMatchObject(offered); // no refusal yet
+    await refuseAtTheDoor(s);
+    expect(counts(await s.lines())).toEqual([
+      [true, 0, 0],
+      [true, 0, 0],
+      [false, 6, 0],
+    ]);
+    expect(await s.offer()).toBeNull();
+    await expect(s.back({ deliveredOn: "2026-12-05" })).rejects.toMatchObject({
+      response: { code: "ORDER_CHANGED_DURING_EDIT" },
+    });
+    expect((await order(s)).status).toBe("CONFIRMED");
+  }, 90_000);
+
+  it("W-3828: a refusal from before the lines were replaced takes nothing away: offered", async () => {
+    const s = await pickup(true);
+    await s.markDelivered();
+    await s.reopenOld();
+    await s.edit(...(await s.takeOff()), { productId: s.c.id, qty: 6 });
+    // Written by hand: an order that was on a run takes no correction, so the doors can't make this order of events.
+    const [{ id: orderItemId }] = await s.lines();
+    await prisma.deliveryMutation.create({
+      data: {
+        ...{ tenantId: s.tenantId, orderId: s.orderId, orderItemId, type: "REFUSED" },
+        ...{ quantityDelivered: 0, createdAt: new Date("2026-12-02T15:00:00.000Z") },
+      },
+    });
+    expect(await s.offer()).toMatchObject(offered);
   }, 90_000);
 
   it("W-3828: the lines swapped on the invoice while still Delivered: the new line carries the count, so it is offered", async () => {
