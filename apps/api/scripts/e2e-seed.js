@@ -1753,6 +1753,31 @@ async function ensureFlavorOrderFixture(tenantId) {
   });
 }
 
+// W-3828: a parcel shipped three weeks ago and still with the carrier (seed key order.parcel). Every run puts it back there.
+const PARCEL_ORDER = { number: "E2E-FIX-ORD-PARCEL", qty: 2, unitCents: WIDGET_A_CENTS };
+
+async function ensureParcelFixture(tenantId) {
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[1].businessName, deletedAt: null },
+  });
+  const product = await prisma.product.findFirstOrThrow({
+    where: { tenantId, sku: "E2E-FIX-001" },
+  });
+  await ensureDeliveredOrder(tenantId, customer.id, product, PARCEL_ORDER, "E2E-FIX-INV-PARCEL");
+  await prisma.order.update({
+    where: {
+      tenantId_idempotencyKey: { tenantId, idempotencyKey: `e2e-fixture-${PARCEL_ORDER.number}` },
+    },
+    data: {
+      status: "OUT_FOR_DELIVERY",
+      fulfillPath: "SHIP",
+      shippedAt: utcDaysAgo(21),
+      deliveredAt: null,
+      lineItems: { updateMany: { where: {}, data: { status: "PENDING", deliveredQty: 0 } } },
+    },
+  });
+}
+
 // W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
 // rows are needed only by betas, which run on the local stack. Both gates print the same plan as `--print-target`.
 async function ensureBetaStateFixtures2IfLocal(tenantId) {
@@ -1763,6 +1788,7 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
   await ensureBetaStateFixtures2(tenantId);
   await ensurePendingMirrorFixture(tenantId);
   await ensureFlavorOrderFixture(tenantId);
+  await ensureParcelFixture(tenantId);
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );
