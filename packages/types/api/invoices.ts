@@ -140,6 +140,8 @@ export interface InvoiceEditFields {
   restampRate: number | null;
   /** IF-2.13: the tenant's issued-edit switch (staff only; absent for a customer). The issued editor opens only when true. */
   issuedEditOn?: boolean;
+  /** W-3703: the save's own test: this person may change this invoice's addresses, on any status (staff only). */
+  addressesEditable?: boolean;
   /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
   creditedLineIds?: string[];
   /** W-3621: after a customer change, each line's price before and this customer's own (staff only). */
@@ -453,21 +455,6 @@ export interface InvoiceRevisionEntry {
   /** Null on a row written before IF-2b by the order-edit writer (totals only). */
   before: InvoiceRevisionFigures | null;
   after: InvoiceRevisionFigures | null;
-}
-
-/**
- * W-1723 IF-2h: one address frozen on an invoice (`Invoice.billTo` / `Invoice.shipTo`, nullable Json). Mirrors the fields
- * of CustomerAddress at the moment it was stamped; null on the invoice means "no address was stamped". No writer or
- * reader until W-1723 PR 3, which adds the one helper that builds and reads it.
- */
-export interface InvoiceAddressSnapshot {
-  /** Display name on the address block (the customer's name unless edited on this invoice). */
-  name?: string | null;
-  line1: string;
-  line2?: string | null;
-  city: string;
-  state: string;
-  zip: string;
 }
 
 /** W-2590: `GET /invoices/lowered-after-payment`, the admin's line for today. */

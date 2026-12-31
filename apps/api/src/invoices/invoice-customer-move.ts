@@ -1147,6 +1147,11 @@ export class InvoiceCustomerMove {
         });
       }
       await this.moveStop(tx, tenantId, now, dto, user, fromCustomerId);
+      // W-3703: the old customer's address block is not the new one's (W-1909 G); an exact Undo brings back what the
+      // undone move, the last one, wrote down.
+      const undoOf = now.facts.undoOf ?? now.facts.undoExempt;
+      const back = undoOf && (await lastCustomerMove(tx, tenantId, id))?.meta?.extra?.addresses;
+      const { billTo, shipTo } = back ? JSON.parse(back) : { billTo: null, shipTo: null };
       const moved = await tx.invoice.update({
         where: {
           id,
@@ -1156,8 +1161,8 @@ export class InvoiceCustomerMove {
           customerId: now.targetId,
           pdfUrl: null,
           viewedAt: null,
-          billTo: Prisma.DbNull, // the old customer's address block is not the new one's (W-1909 G)
-          shipTo: Prisma.DbNull,
+          billTo: billTo ?? Prisma.DbNull,
+          shipTo: shipTo ?? Prisma.DbNull,
         },
         include: { customer: { select: { id: true, businessName: true } } },
       });
@@ -1232,6 +1237,9 @@ export class InvoiceCustomerMove {
         reason: moveReason(now.facts, dto.reason),
         extra: {
           lines: movedLines(now.inv.items),
+          ...((now.inv.billTo || now.inv.shipTo) && {
+            addresses: JSON.stringify({ billTo: now.inv.billTo, shipTo: now.inv.shipTo }),
+          }),
           ...(paidMove
             ? now.facts.undoOf
               ? { undoOf: now.facts.undoOf }

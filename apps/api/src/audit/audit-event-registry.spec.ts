@@ -141,14 +141,14 @@ describe("audit registry rules (T4)", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("pins the row set: 57 live (W-1503 K3's payment.released; W-1913 PR-B's route-stop.customer-moved; stock.adjusted, W-1504 PR2; 32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed + W-1504 PR-3b's capped row + IF-3c's import.opening-posted + W-1850's invoice.customer-changed + W-1497 PR-A's 2 dashboard-layout rows) + SA-1552 PR1's refund.requested, refund.decided and refund.paid + PR3a's refund.cancelled and customer-credit.refunded + W-1483 P4b-3's po-charge.posted and po-charge.reversed) and 5 reserved for refund.voided and W-1496", () => {
+  it("pins the row set: 58 live (W-3703's invoice.addresses-changed; W-1503 K3's payment.released; W-1913 PR-B's route-stop.customer-moved; stock.adjusted, W-1504 PR2; 32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed + W-1504 PR-3b's capped row + IF-3c's import.opening-posted + W-1850's invoice.customer-changed + W-1497 PR-A's 2 dashboard-layout rows) + SA-1552 PR1's refund.requested, refund.decided and refund.paid + PR3a's refund.cancelled and customer-credit.refunded + W-1483 P4b-3's po-charge.posted and po-charge.reversed) and 5 reserved for refund.voided and W-1496", () => {
     const by = (s: string) =>
       rows
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    // 89 with W-3628's supplier-bill.details-edited; 88 with W-3658's credit-note.emailed; 87 with W-3530's invoice.note-changed; 86 with W-3361's refund.moved; 85 with W-3428's stock.counted; 84 with W-3037's sales-agent.customer-moved and sales-agent.rate-changed; 82 with W-3030's customer.price-tier-changed; 81 with W-2963 PR 2's five price rows; 76 with W-2963's payment.recorded, -part, -by-support-part and invoice.marked-sent; 72 with W-1491 P2's six payment-review rows; 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
-    expect(by("live")).toHaveLength(89);
+    // 90 with W-3703's invoice.addresses-changed; 89 with W-3628's supplier-bill.details-edited; 88 with W-3658's credit-note.emailed; 87 with W-3530's invoice.note-changed; 86 with W-3361's refund.moved; 85 with W-3428's stock.counted; 84 with W-3037's sales-agent.customer-moved and sales-agent.rate-changed; 82 with W-3030's customer.price-tier-changed; 81 with W-2963 PR 2's five price rows; 76 with W-2963's payment.recorded, -part, -by-support-part and invoice.marked-sent; 72 with W-1491 P2's six payment-review rows; 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
+    expect(by("live")).toHaveLength(90);
     expect(by("live")).toContain("customer.price-tier-changed");
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("live")).toContain("invoice.customer-changed");
@@ -164,7 +164,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(94);
+    expect(rows).toHaveLength(95);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {
