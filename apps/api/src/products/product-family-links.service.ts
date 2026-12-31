@@ -1,8 +1,6 @@
 import { randomUUID } from "crypto";
 import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
-import { mostUsed } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
-import { assertSafeProductNames } from "../common/text-cell-guards";
 import { PrismaService } from "../prisma/prisma.service";
 import { effectiveCategoryIdsUnder } from "../product-labels/keep-labels-on-reparent";
 import type { BulkAssignParentDto, UndoFamilyLinkDto } from "./dto/bulk-assign-parent.dto";
@@ -75,27 +73,9 @@ export class ProductFamilyLinksService {
   ) {
     const tenantId = this.tenant();
     const productIds = dto.assignments.map((a) => a.id);
-    let familyId = dto.parentProductId ?? "";
-    let made = false;
-    if (!familyId) {
-      const name = dto.familyName as string;
-      assertSafeProductNames({ name });
-      // Under the name's lock: whoever comes second finds the first one's heading. A sold product can be it too.
-      const [taken] = await this.families.reserveFamilyName(tx, tenantId, name);
-      familyId = taken?.conflictProductId ?? "";
-      if (!familyId) {
-        const prices = await tx.product.findMany({
-          where: { tenantId, id: { in: productIds } },
-          orderBy: { name: "asc" },
-          select: { pricePerUnit: true },
-        });
-        if (prices.length === 0) throw new NotFoundException("Products not found");
-        const pricePerUnit = mostUsed<string>(prices.map((p) => String(p.pricePerUnit)));
-        const heading = { name, pricePerUnit, actorId };
-        familyId = (await this.families.createFamilyContainer(tx, heading)).id;
-        made = true;
-      }
-    }
+    const { id: familyId, made } = dto.parentProductId
+      ? { id: dto.parentProductId, made: false }
+      : await this.families.findOrMakeFamily(tx, dto.familyName as string, productIds, actorId);
     await assertValidParent(tx, { tenantId, id: null, parentId: familyId });
     const family = await tx.product.findFirstOrThrow({
       where: { id: familyId, tenantId },
@@ -145,7 +125,9 @@ export class ProductFamilyLinksService {
       } catch (err) {
         const now = await this.prisma.forTenant().product.findFirst({ where: { id } });
         const reason = this.products.failureReason("family link undo", id, err);
-        kept.push({ id, name: now?.name ?? after.name, reason });
+        // another Undo of the same press was first: it is back
+        if (now && isAsLinked(now, before)) done.push(id);
+        else kept.push({ id, name: now?.name ?? after.name, reason });
       }
     }
     if (done.length > 0) this.products.emitCatalogBulkChanged();

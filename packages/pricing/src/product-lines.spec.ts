@@ -780,6 +780,14 @@ describe("flavorGroups (W-3657)", () => {
     expect(flavorGroups([mint, { ...lime, parentProductId: "fam" }]).size).toBe(0);
     const child = product("Acme Cola", { parentProductId: mint.id });
     expect(flavorGroups([mint, lime, child]).size).toBe(0);
+    // the price question sends an unlinked product with its own name as the parent's: still one group
+    const alone = [mint, lime].map((p) => ({
+      ...p,
+      parentProductId: null,
+      parent: { name: p.name },
+    }));
+    expect(flavorGroups(alone)).toEqual(flavorGroups([mint, lime]));
+    expect(flavorGroups(alone).size).toBe(2);
   });
 });
 

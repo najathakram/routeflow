@@ -13,7 +13,7 @@ export interface FamilyProduct {
   fullName?: string;
   /** What `findProductLines` reads for families: `name` is complete, and FAMILY is a heading. */
   nameIsWhole?: boolean;
-  kind?: string;
+  kind?: string | null;
 }
 
 /**

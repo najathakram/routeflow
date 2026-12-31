@@ -273,9 +273,8 @@ describe("SA-823: one family creator, one reparent path, units v2 untouched", ()
       // SA-1027: the catalog-copy script creates a FAMILY container through the app's own writer, after reserveFamilyName
       ["catalog-copy/catalog-copy.service.ts", 1],
       ["import/product-family-import.service.ts", 1],
-      ["products/product-families.service.ts", 2], // its definition and the createFamily call
-      // W-3743: a bulk link makes the heading it was given a name for, after reserveFamilyName
-      ["products/product-family-links.service.ts", 1],
+      // its definition, the createFamily call, and W-3743's findOrMakeFamily (after reserveFamilyName)
+      ["products/product-families.service.ts", 3],
     ]);
     const imp = srcOf("import/product-family-import.service.ts");
     expect(imp).not.toMatch(/\bproductUnit\b/);

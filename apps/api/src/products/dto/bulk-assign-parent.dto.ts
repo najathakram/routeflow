@@ -27,15 +27,13 @@ class BulkAssignParentItemDto {
  * press, however many requests) is what the Undo takes back. With either of them a request has at most 200 products.
  */
 export class BulkAssignParentDto {
-  @ValidateIf(
-    (o: BulkAssignParentDto) => o.familyName === undefined || o.parentProductId !== undefined,
-  )
+  @ValidateIf((o: BulkAssignParentDto) => o.familyName == null || o.parentProductId !== undefined)
   @IsUUID()
   parentProductId?: string;
 
   /** Read only without a parentProductId. */
   @IsOptional()
-  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @Transform(({ value }) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") : value))
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)

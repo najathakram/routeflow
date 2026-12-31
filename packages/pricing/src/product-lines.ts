@@ -267,7 +267,7 @@ function groupByStart<P extends FamilyProduct>(
   for (const p of all) {
     const isOut = parents.has(p.id) || (withFamilies ? p.kind === "FAMILY" : p.parentProductId);
     // an old short row says only its flavor: with its family's name in front it says its line too
-    const family = p.nameIsWhole ? undefined : p.parent?.name;
+    const family = p.nameIsWhole || !p.parentProductId ? undefined : p.parent?.name;
     const name = family
       ? family + PRODUCT_NAME_SEPARATOR + stripParentPrefix(p.name, family)
       : p.name;

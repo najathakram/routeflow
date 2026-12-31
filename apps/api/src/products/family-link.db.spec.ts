@@ -321,6 +321,55 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
     expect((await now([none.family]))[0].isActive).toBe(false);
   });
 
+  it("Undo pressed twice at once: both say all 4 are back, and each is written once", async () => {
+    const t = await seedTenant("both");
+    const rows = await flavors(t, "Mint", "Lime", "Kiwi", "Plum");
+    const linkId = randomUUID();
+    await link(t, rows, linkId);
+    const both = await Promise.all([undo(t, linkId), undo(t, linkId)]);
+    expect(both.map((o) => [o.done.length, o.kept])).toEqual([
+      [4, []],
+      [4, []],
+    ]);
+    expect(await history(t)).toBe(8); // 4 links, 4 undone
+  });
+
+  it("Undo of more than 200 goes on from next until none is left", async () => {
+    const t = await seedTenant("parts");
+    const linkId = randomUUID();
+    const productIds = Array.from({ length: 201 }, () => randomUUID());
+    const press = { familyId: randomUUID(), made: false, productIds };
+    const undone = (meta: object) =>
+      productIds.map((entityId) => ({
+        tenantId: t,
+        action: "product.family_assigned",
+        entityType: "Product",
+        entityId,
+        meta,
+      }));
+    await prisma.auditLog.create({
+      data: { tenantId: t, action: "x", entityType: "ProductLink", entityId: linkId, meta: press },
+    });
+    await prisma.auditLog.createMany({ data: undone({ linkId }) });
+    await prisma.auditLog.createMany({ data: undone({ undoOf: linkId }) });
+    const first = await undo(t, linkId);
+    expect([first.done.length, first.left]).toEqual([200, 1]);
+    const second = await undo(t, linkId, first.next as string);
+    expect([second.done.length, second.left, second.next]).toEqual([1, 0, null]);
+    expect(new Set([...first.done, ...second.done]).size).toBe(201);
+  });
+
+  it("two spaces in the name are one, and no name at all is refused before anything runs", async () => {
+    const t = await seedTenant("name");
+    const [mint, lime] = await flavors(t, "Mint", "Lime");
+    const { family } = await link(t, [mint], randomUUID());
+    const more = { familyName: " Acme  Bar\u00a015K 5CT " };
+    expect((await link(t, [lime], randomUUID(), more)).family).toEqual(family);
+    const body = { familyName: null, linkId: randomUUID(), assignments: [row(mint)] };
+    const refused = validateSync(plainToInstance(BulkAssignParentDto, body) as object);
+    expect(refused.map((e) => e.property)).toEqual(["parentProductId"]);
+  });
+
   it("a recipe is a recipe again after Undo", async () => {
     const t = await seedTenant("recipe");
     const mix = await mk(t, `${FAMILY} - Mix`, { kind: "RECIPE" });
