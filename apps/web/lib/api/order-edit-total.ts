@@ -56,9 +56,18 @@ export function useOrderEditTotal<B>(
     : { figures: undefined, pending: false };
 }
 
-type Row = { id: string; productId: string | null };
+type Row = {
+  id: string;
+  productId: string | null;
+  qty?: number;
+  isNew?: boolean;
+  cancelled?: boolean;
+};
 
-/** The answer's line for a row: by id, else (a line the save adds) by product and place; none when they can't be paired. */
+/**
+ * The answer's line for a row: by id, else (an added line; on the portal every line) by product and place. A row the save
+ * leaves out, taken off or added with 0, takes no place. None when the numbers differ.
+ */
 export function figuresLine(figures: OrderEditFigures | null, rows: Row[], row: Row) {
   const own = figures?.lines.find((l) => l.id === row.id);
   if (own || !figures) return own;
@@ -66,7 +75,7 @@ export function figuresLine(figures: OrderEditFigures | null, rows: Row[], row: 
     of.filter(
       (a) => (a.productId || null) === (row.productId || null) && !other.some((b) => b.id === a.id),
     );
-  const added = rest(rows, figures.lines);
+  const added = rest(rows, figures.lines).filter((r) => !r.cancelled && !(r.isNew && !r.qty));
   const lines = rest(figures.lines, rows);
   return lines.length === added.length ? lines[added.indexOf(row)] : undefined;
 }

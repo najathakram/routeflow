@@ -252,6 +252,23 @@ describe("figuresLine: which of the answer's lines a row shows", () => {
   it("by id, then added lines by product and place", () => {
     expect(amounts(lines)).toEqual([1, 2, 3, 4]);
   });
+  it("a row the save leaves out (taken off, or added with 0) takes no place", () => {
+    const [off, zero, kept] = [
+      { id: "li-1", productId: "p1", qty: 10, cancelled: true },
+      { id: "new-0", productId: "p1", qty: 0, isNew: true, cancelled: false },
+      { id: "new-a", productId: "p1", qty: 2, isNew: true, cancelled: false },
+    ];
+    const got = { ...ELEVEN, lines: [line("x", "p1", 7)] };
+    expect([off, zero, kept].map((r) => figuresLine(got, [off, zero, kept], r)?.subtotal)).toEqual([
+      undefined,
+      undefined,
+      7,
+    ]);
+  });
+  it("a portal save names every line anew: all by product and place", () => {
+    const anew = lines.map((l, i) => ({ ...l, id: `gone-${i}` }));
+    expect(amounts(anew)).toEqual([1, 2, 3, 4]);
+  });
   it("none when their number differs, so no row shows another's money", () => {
     expect(amounts(lines.filter((l) => l.id !== "x"))).toEqual([1, undefined, undefined, 4]);
   });
