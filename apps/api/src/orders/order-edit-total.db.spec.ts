@@ -55,13 +55,11 @@ const boxes = (n: number, unitPrice: number, over: Row = {}): Row => ({
   ...over,
 });
 
-/** The order page's own entries, proved there by page.edit-total.test.tsx. */
-const PRICE_ALONE: { lines: Record<string, Row>; rows: Row[] } = JSON.parse(
-  readFileSync(
-    join(__dirname, "../../../web/app/(dashboard)/orders/[id]/price-alone.table.json"),
-    "utf8",
-  ),
-);
+/** The order page's own entries; its tests (page.edit-total, note-only-line) prove that its question and its Save send them. */
+const table = (path: string): { lines: Record<string, Row>; rows: Row[] } =>
+  JSON.parse(readFileSync(join(__dirname, path), "utf8"));
+const PRICE_ALONE = table("../../../web/app/(dashboard)/orders/[id]/price-alone.table.json");
+const PAGE = table("note-only-line.table.json");
 
 describeDb("W-3683: the answer is what the Save stores", () => {
   let w: Awaited<ReturnType<typeof buildOrderStockWorld>>;
@@ -714,22 +712,6 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       ],
       ["0 Cases + 8 pcs, a note", EIGHT, { notes: "top shelf" }, 16],
       ["a split that isn't its quantity, a note", { qty: 40, subtotal: 80 }, { notes: "x" }, 80],
-      [
-        "a delivered Case at 12.00, 0.10 a piece, a note",
-        {
-          ...DELIVERED,
-          qty: 12,
-          boxes: 1,
-          pieces: 0,
-          deliveredQty: 12,
-          unitPrice: 12,
-          subtotal: 12,
-        },
-        { notes: "x" },
-        13.2,
-        undefined,
-        0.1,
-      ],
       // sent with its count, the save itself makes it 3 whole Cases
       ["a split that isn't its quantity, 3 Cases", { qty: 40, subtotal: 80 }, cases(3), 72],
     ])("%s", async (_name, line, entry, total, taxRate = "0", perPiece = 0) => {
@@ -783,47 +765,141 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     });
   });
 
-  it.each(
-    PRICE_ALONE.rows.flatMap((r) => r.on.map((status: string) => [r.name, status, r] as const)),
-  )("only a price typed, %s (%s): the new price is answered and stored", async (_n, status, r) => {
-    const own = PRICE_ALONE.lines[r.line];
-    const productId = "productId" in own ? null : await product({ pricePerUnit: 2 });
-    if (own.unitLabel)
-      await w.prisma.productUnit.create({
-        data: { ...T, productId: productId!, label: "Case", factorToBase: 12, price: 24 },
-      });
-    const user = { ...w.jwt, role: r.operator ? "OPERATOR" : "TENANT_ADMIN" };
-    const key = { ...T, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY };
-    if (r.led)
-      await w.prisma.tenantFeatureConfig.create({ data: { ...key, mode: "on", reason: "test" } });
-    w.orders.featureConfig = { getEffectiveMode: async () => (r.led ? "on" : "off") };
-    try {
-      const done = r.mode ? { status: "DELIVERED", deliveredQty: own.qty } : {};
-      const o = await sell([{ ...own, productId, ...done }], { status });
-      // the goods left the shelf, as the sale books them
-      if (r.mode && productId)
-        await w.prisma.stockMovement.create({
-          data: {
-            ...{ ...T, productId, type: "SALE", quantity: -own.qty },
-            ...{ reference: orderStockReference(o), notes: "CREATE" },
-          } as any,
+  describe("each entry the order page sends", () => {
+    const key = () => ({ ...T, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY });
+    afterEach(async () => {
+      w.orders.featureConfig = undefined;
+      await w.prisma.tenantFeatureConfig.deleteMany({ where: key() });
+    });
+    /** The order as the page has it open; the server itself must read the line's `mode` as the page's test has it. */
+    const opened = async (
+      lines: Row[],
+      order: Row,
+      { mode = "EDIT", led, operator }: { mode?: string; led?: boolean; operator?: boolean },
+    ) => {
+      const user = { ...w.jwt, role: operator ? "OPERATOR" : "TENANT_ADMIN" };
+      if (led)
+        await w.prisma.tenantFeatureConfig.create({
+          data: { ...key(), mode: "on", reason: "test" },
         });
+      w.orders.featureConfig = { getEffectiveMode: async () => (led ? "on" : "off") };
+      const o = await sell(lines, order);
+      // the goods left the shelf, as the sale books them
+      for (const { productId, deliveredQty } of lines)
+        if (productId && deliveredQty)
+          await w.prisma.stockMovement.create({
+            data: {
+              ...{ ...T, productId, type: "SALE", quantity: -deliveredQty },
+              ...{ reference: orderStockReference(o), notes: "CREATE" },
+            } as any,
+          });
       const read: any = await w.prisma.order.findUniqueOrThrow({
         where: { id: o },
         include: { lineItems: true },
       });
       await w.inTenant(() => attachLineEditModes(w.orders, read, user));
-      const [{ id, lineEditMode }] = read.lineItems;
-      expect(lineEditMode).toBe(r.mode ?? "EDIT");
-      const label = own.unitLabel ? { productId } : {};
-      const entry = { id, ...label, ...r.sends, unitPrice: r.price };
-      const answer = await askThenSave(o, { items: [entry] }, user);
-      const line = { qty: own.qty, unitPrice: r.price, subtotal: r.total };
-      expect(answer).toMatchObject({ total: r.total, lines: [line] });
-    } finally {
-      w.orders.featureConfig = undefined;
-      await w.prisma.tenantFeatureConfig.deleteMany({ where: key });
-    }
+      expect(read.lineItems.map((l: Row) => l.lineEditMode)).toEqual(lines.map(() => mode));
+      return { o, id: (await linesOf(o))[0].id, user };
+    };
+    const levels = (productId: string, ladder: Record<string, [number, number]>) =>
+      w.prisma.productUnit.createMany({
+        data: Object.entries(ladder).map(([label, [factorToBase, price]]) => ({
+          ...{ ...T, productId, label, factorToBase, price },
+        })),
+      });
+
+    it.each(
+      PRICE_ALONE.rows.flatMap((r) => r.on.map((status: string) => [r.name, status, r] as const)),
+    )(
+      "only a price typed, %s (%s): the new price is answered and stored",
+      async (_n, status, r) => {
+        const own = PRICE_ALONE.lines[r.line];
+        const productId = "productId" in own ? null : await product({ pricePerUnit: 2 });
+        if (own.unitLabel) await levels(productId!, { Case: [12, 24] });
+        const done = r.mode ? { status: "DELIVERED", deliveredQty: own.qty } : {};
+        const { o, id, user } = await opened([{ ...own, productId, ...done }], { status }, r);
+        const label = own.unitLabel ? { productId } : {};
+        const action = productId ? { action: "UPDATE" } : {};
+        const entry = { id, ...action, ...label, ...r.sends, unitPrice: r.price };
+        const answer = await askThenSave(o, { items: [entry] }, user);
+        const line = { qty: own.qty, unitPrice: r.price, subtotal: r.total };
+        expect(answer).toMatchObject({ total: r.total, lines: [line] });
+      },
+    );
+
+    /** Puts the order on a stop of a finished route. */
+    const onRoute = async (o: string) => {
+      const { route, routeStop, routeRun, routeRunStop, order } = w.prisma as any;
+      const at = { ...T, stopNumber: 1, customerId: w.customerId };
+      const { id: routeId } = await route.create({ data: { ...T, name: `${w.slug} ${++seq}` } });
+      const { id: routeStopId } = await routeStop.create({ data: { ...at, routeId } });
+      const run = { ...T, routeId, scheduledDate: new Date(), status: "COMPLETED" };
+      const { id: routeRunId } = await routeRun.create({ data: run });
+      const stop = await routeRunStop.create({ data: { ...at, routeRunId, routeStopId } });
+      await order.update({ where: { id: o }, data: { routeRunId, routeRunStopId: stop.id } });
+    };
+    const dollars = (shown: string) => Number(shown.slice(1));
+
+    it.each(PAGE.rows.filter((r) => r.sends).map((r) => [r.name, r] as const))(
+      "%s: answered, stored, and the table's amount",
+      async (_name, r) => {
+        state.taxRate = r.taxRate ?? null;
+        const { lineEditMode: mode, routeRunStopId, status, ...over } = r.over ?? {};
+        const own = { ...PAGE.lines[r.line], ...over };
+        const { categoryTaxType, categoryTaxRate, categoryPriceIncludesTax: _p, ...line } = own;
+        const category =
+          own.categoryTaxAmount &&
+          (await w.prisma.trackedCategory.create({
+            data: {
+              ...{ ...T, name: `Fee ${++seq}`, taxType: categoryTaxType ?? "EXCISE_PER_UNIT" },
+              rate: categoryTaxRate ?? own.categoryTaxAmount / own.qty,
+            } as any,
+          }));
+        const trackedCategoryId = category ? category.id : null;
+        const listed = line.productId !== null;
+        const p1 = listed ? await product({ pricePerUnit: 2, trackedCategoryId }) : null;
+        const p2 = await product({ pricePerUnit: 3 });
+        if (p1) await levels(p1, { Case: [12, 24], Pack: [6, 12], Crate: [24, 12] });
+        const row = { ...line, productId: p1, trackedCategoryId };
+        if (own.deliveredQty) row.status = "DELIVERED";
+        const { o, id, user } = await opened(
+          r.twice ? [row, row] : [row],
+          { status: status ?? "PENDING", total: own.subtotal * (r.twice ? 2 : 1), ...r.order },
+          { mode, led: mode === "CORRECT" },
+        );
+        if (routeRunStopId) await onRoute(o);
+        const real: Row = { "p-1": p1, "p-2": p2 };
+        const body = (sends: Row) => {
+          const { productId, substituteProductId: swap } = sends;
+          return {
+            items: [
+              {
+                ...{ id, ...(listed && !swap ? { action: "UPDATE" } : {}), ...sends },
+                ...(productId ? { productId: real[productId] } : {}),
+                ...(swap ? { substituteProductId: real[swap] } : {}),
+              },
+            ],
+          };
+        };
+        // the unit the page leaves out: refused on both, so its question would end in a dash
+        if (r.refuses)
+          for (const send of [ask, save])
+            await expect(send(o, body(r.refuses.sends), user)).rejects.toThrow(r.refuses.says);
+        if (r.counted) {
+          const { lines } = await quietAsk(o, body(r.counted.sends), user);
+          expect(lines[0].subtotal).toBe(dollars(r.counted.shows));
+        }
+        const answer = await askThenSave(o, body(r.sends), user);
+        expect(answer.lines[0].subtotal).toBe(dollars(r.shows));
+        if (r.total) expect(answer.total).toBe(dollars(r.total));
+        const [after] = await linesOf(o);
+        const { subtotal: _s, unitLabel = after.unitLabel, ...stores } = r.stores ?? {};
+        expect(after.unitLabel).toBe(unitLabel);
+        expect(after.notes ?? undefined).toBe(r.sends.notes);
+        for (const [field, value] of Object.entries(stores))
+          expect([field, Number((after as Row)[field])]).toEqual([field, value]);
+      },
+    );
   });
 
   it("a driver: refused as the save refuses off the run, answered on it, also when nothing is left to do", async () => {

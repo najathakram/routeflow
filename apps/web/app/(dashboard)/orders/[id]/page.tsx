@@ -411,6 +411,7 @@ export default function OrderDetailPage() {
   // #2406: an inline return started in edit mode, folded into the SAME updateOrderItems write.
   const returnsRef = React.useRef<OrderInlineReturnsSectionHandle>(null);
   const [returnTyped, setReturnTyped] = React.useState(false);
+  const allLeft = order?.status === "DELIVERED" && !order.routeRunStopId;
   // what Save refuses is not built here: a locked line's edit would throw while the page draws
   const edit =
     isEditing &&
@@ -639,7 +640,7 @@ export default function OrderDetailPage() {
   function lineUpdates(mayPrice: boolean): ItemUpdate[] {
     return [
       ...deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes),
-      ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice),
+      ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice, allLeft),
     ];
   }
 
@@ -1500,6 +1501,7 @@ export default function OrderDetailPage() {
                   customer={{ id: order.customerId, name: order.customer?.businessName }}
                   orderId={order.id}
                   orderStatus={order.status}
+                  allLeft={allLeft}
                   lockedLineIds={deliveredLockedLineIds(order.status, order.lineItems)}
                   savedLines={stale.baseLines() ?? order.lineItems}
                   creditedLineIds={order.creditedLineIds}

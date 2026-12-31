@@ -453,6 +453,109 @@ describeDb("W-946r quantity floor (SA-1149 D2), real Postgres", () => {
     expect(Number((await rows(o.id))[0].qty)).toBe(24);
   }, 120_000);
 
+  it("W-3832: a delivered Case moved to a larger Crate at the same price is stored, with its note; to a smaller Pack it is 409, nothing written", async () => {
+    const p = await product("d214");
+    for (const [label, factorToBase] of [
+      ["Case", 12],
+      ["Pack", 6],
+      ["Crate", 24],
+    ] as const)
+      await raw.productUnit.create({
+        data: { tenantId, productId: p, label, factorToBase, price: "12.00" },
+      });
+    const line = { productId: p, qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12, unitLabel: "Case" };
+    const o = await order(
+      { ...line, deliveredQty: 12, unitPrice: "12.00", subtotal: "12.00" },
+      "DELIVERED",
+    );
+    // the body the order edit page sends (note-only-line.table.json)
+    const body = {
+      id: o.lineItems[0].id,
+      action: "UPDATE",
+      qty: 1,
+      productId: p,
+      notes: "Top shelf",
+    };
+    const before = await snapshot(o.id);
+    await expect(edit(o.id, { items: [{ ...body, unitLabel: "Pack" }] })).rejects.toMatchObject(
+      LOWER,
+    );
+    expect(await snapshot(o.id)).toEqual(before);
+    await edit(o.id, { items: [{ ...body, unitLabel: "Crate" }] });
+    const [after] = await rows(o.id);
+    expect(after).toMatchObject({
+      unitLabel: "Crate",
+      boxes: 1,
+      unitsPerBox: 24,
+      notes: "Top shelf",
+    });
+    expect([after.qty, after.unitPrice, after.subtotal].map(Number)).toEqual([24, 12, 12]);
+  }, 120_000);
+
+  /** Puts an order on a stop of a finished route, as a route delivery leaves it. */
+  async function putOnRoute(orderId: string) {
+    const route = await raw.route.create({ data: { name: `w3832 ${run}`, tenantId } as any });
+    routeIds.push(route.id);
+    const at = { tenantId, stopNumber: 1 };
+    const { id: routeStopId } = await raw.routeStop.create({
+      data: { ...at, routeId: route.id, customerId } as any,
+    });
+    const scheduledDate = new Date("2026-11-15T00:00:00.000Z");
+    const { id: routeRunId } = await raw.routeRun.create({
+      data: { tenantId, routeId: route.id, scheduledDate, status: "COMPLETED", driverId } as any,
+    });
+    runIds.push(routeRunId);
+    const { id: routeRunStopId } = await raw.routeRunStop.create({
+      data: { ...at, routeRunId, routeStopId, status: "COMPLETED" } as any,
+    });
+    await raw.order.update({ where: { id: orderId }, data: { routeRunId, routeRunStopId } });
+  }
+
+  it.each([
+    ["an old delivered order with no count", "DELIVERED", 0, false, "Pack", null],
+    ["a delivered order that counts 6 of 12", "DELIVERED", 6, false, "Pack", null],
+    ["an old delivered order with no count", "DELIVERED", 0, false, "Crate", 24],
+    ["an undelivered line of a delivered route order", "DELIVERED", 0, true, "Pack", 6],
+    ["an undelivered line of a part delivered order", "PARTIALLY_DELIVERED", 0, false, "Pack", 6],
+    ["an order not yet delivered", "CONFIRMED", 0, false, "Pack", 6],
+  ] as const)(
+    "W-3832: %s (%s, %s counted, on a route %s), a Case to a %s at the same price: %s pieces stored (null: 409)",
+    async (_name, status, deliveredQty, onRoute, unitLabel, pieces) => {
+      const p = await product(`w3832-${status}-${deliveredQty}-${onRoute}-${unitLabel}`);
+      for (const [label, factorToBase] of [
+        ["Case", 12],
+        ["Pack", 6],
+        ["Crate", 24],
+      ] as const)
+        await raw.productUnit.create({
+          data: { tenantId, productId: p, label, factorToBase, price: "12.00" },
+        });
+      const o = await order(
+        {
+          ...{ productId: p, qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12, unitLabel: "Case" },
+          ...{ deliveredQty, unitPrice: "12.00", subtotal: "12.00" },
+        },
+        status,
+      );
+      if (onRoute) await putOnRoute(o.id);
+      const { id } = o.lineItems[0];
+      const before = await snapshot(o.id);
+      const save = edit(o.id, {
+        items: [{ id, action: "UPDATE", qty: 1, productId: p, notes: "Top shelf", unitLabel }],
+      });
+      if (pieces === null) {
+        await expect(save).rejects.toMatchObject(LOWER);
+        expect(await snapshot(o.id)).toEqual(before);
+      } else {
+        await save;
+        const [after] = await rows(o.id);
+        expect(after).toMatchObject({ unitLabel, notes: "Top shelf" });
+        expect([after.qty, after.subtotal].map(Number)).toEqual([pieces, 12]);
+      }
+    },
+    120_000,
+  );
+
   // ---- SA-1149 amended 17:23Z: a replace-all off the carry that would delete a delivered line (reopened order, route order) ----
   const DELIVERED_LINES = {
     status: 409,

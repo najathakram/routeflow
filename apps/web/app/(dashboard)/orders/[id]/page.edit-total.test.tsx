@@ -27,12 +27,6 @@ jest.mock("@/lib/api-client", () => ({
     post: (...a: unknown[]) => post(...a),
   },
 }));
-let units: unknown[] = [];
-jest.mock("@/lib/api/product-units", () => ({
-  ...jest.requireActual("@/lib/api/product-units"),
-  useUnitsEnabled: () => units.length > 0,
-  useProductUnits: () => ({ data: units }),
-}));
 
 const credit = {
   ...{ id: "cn1", creditNoteNumber: "CN-1", customerId: "c1", status: "ISSUED" },
@@ -87,7 +81,6 @@ const edit = async () =>
 
 beforeEach(async () => {
   jest.clearAllMocks();
-  units = [];
   waiting = [];
   seedSession("OPERATOR");
   get.mockImplementation((url: string) => {
@@ -242,10 +235,11 @@ it("the price box shows the answered price, which is never sent; a typed one sta
 });
 
 it("a stored amount its count doesn't give: kept on opening, then the answer's, never the page's own sum", async () => {
-  // 3 Cases at 24.00 give 72.00 and 5 at 5.00 give 25.00; the order stores 80.00 and 20.00
+  // 3 Cases at 24.00 give 72.00 and 5 at 5.00 give 25.00; the order stores 80.00 and 20.00. Which box shows which figure
+  // is what this proves; that the server gives 80.00 for this entry is proved from note-only-line.table.json
   const kept = {
     ...{ id: "li-1", productId: "p1", qty: 40, unitPrice: 24, subtotal: 80, status: "PENDING" },
-    ...{ boxes: 3, pieces: 8, unitsPerBox: 12, unitLabel: "Case" },
+    ...{ boxes: 3, pieces: 0, unitsPerBox: 12, unitLabel: "Case" },
     product: { id: "p1", name: "Widget", unit: "each", unitsPerBox: null },
   };
   const other = {
@@ -268,6 +262,7 @@ it("a stored amount its count doesn't give: kept on opening, then the answer's, 
   fireEvent.change(note, { target: { value: "top shelf" } });
   expect(amounts()).toEqual(["$80.00", "$20.00"]);
   await asked(1);
+  expect(questions()[0][1].items).toEqual([{ id: "li-1", action: "UPDATE", notes: "top shelf" }]);
   await reply(0, says(80.01, 20.01)); // figures only the answer can give
   expect(amounts()).toEqual(["$80.01", "$20.01"]);
   fireEvent.change(note, { target: { value: "" } });
@@ -278,49 +273,6 @@ it("a stored amount its count doesn't give: kept on opening, then the answer's, 
   await asked(2);
   await reply(1, says(80.02, 30));
   expect(amounts()).toEqual(["$80.02", "$30.00"]);
-});
-
-it("a delivered Case, a Pack picked and a note: asked with the save's own entry, 13.20 and not 12.60", async () => {
-  // 1 Case of 12 at 12.00 and 0.10 a piece: 13.20 stored. A Pack of 6 is 12.00 too, and 12.60 is the page's own sum for it
-  const level = (label: string, factorToBase: number) => ({
-    ...{ id: `u-${label}`, label, factorToBase, price: "12.00", sortOrder: 0 },
-    ...{ priceTier2: null, priceTier3: null, priceTier4: null, priceTier5: null },
-  });
-  units = [level("Case", 12), level("Pack", 6)];
-  const line = {
-    ...{ id: "li-1", productId: "p1", qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12 },
-    ...{ unitLabel: "Case", unitPrice: 12, subtotal: 12, status: "DELIVERED", deliveredQty: 12 },
-    ...{ lineEditMode: "LOCKED", trackedCategoryId: "t1", categoryTaxAmount: 1.2 },
-    ...{
-      categoryTaxType: "EXCISE_PER_UNIT",
-      categoryTaxRate: 0.1,
-      categoryPriceIncludesTax: false,
-    },
-    product: { id: "p1", name: "Widget", unit: "each", unitsPerBox: null },
-  };
-  const sums = {
-    subtotal: 12,
-    tax: 0,
-    total: 13.2,
-    status: "DELIVERED",
-    editWindow: { editable: true },
-  };
-  await reopen({ ...order, ...sums, lineItems: [line] });
-  const sell = screen.getByRole("combobox", { name: /Sell Widget by/ });
-  await waitFor(() => expect(sell).toBeEnabled());
-  fireEvent.change(sell, { target: { value: "Pack" } });
-  expect(sell).toHaveValue("Pack");
-  const [note] = screen.getAllByPlaceholderText(/^note for this line/i);
-  fireEvent.change(note, { target: { value: "top shelf" } });
-  expect(total()).toHaveTextContent("$13.20");
-  await asked(1);
-  await reply(0, { ...answer(12, 12, 0), categoryTax: 1.2, total: 13.2 });
-  expect(total()).toHaveTextContent("$13.20");
-  fireEvent.click(save());
-  await waitFor(() => expect(patch).toHaveBeenCalled());
-  // the same call builds both, so this holds whatever the save sends for such a line
-  expect(questions()[0][1].items).toEqual(patch.mock.calls[0][1].items);
-  expect(questions()[0][1].items).toEqual([expect.objectContaining({ notes: "top shelf" })]);
 });
 
 /** The server half, on a real database: "only a price typed" in apps/api/src/orders/order-edit-total.db.spec.ts. */

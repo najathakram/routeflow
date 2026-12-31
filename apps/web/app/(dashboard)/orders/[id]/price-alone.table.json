@@ -23,6 +23,15 @@
       "unitPrice": 24,
       "subtotal": 88
     },
+    "eight": {
+      "qty": 8,
+      "boxes": 0,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "subtotal": 16
+    },
     "charge": {
       "productId": null,
       "name": "Setup",
@@ -115,6 +124,18 @@
         "unitLabel": "Case"
       },
       "total": 110
+    },
+    {
+      "name": "delivered, 0 Cases + 8 pcs, sales corrected on the invoice",
+      "line": "eight",
+      "price": 30,
+      "mode": "CORRECT",
+      "led": true,
+      "on": ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"],
+      "sends": {
+        "unitLabel": "Case"
+      },
+      "total": 20
     },
     {
       "name": "delivered, 3 Cases + 8 pcs",
