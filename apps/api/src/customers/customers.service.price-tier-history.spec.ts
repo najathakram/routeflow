@@ -22,6 +22,12 @@ import {
   scanSource,
 } from "../testing/source-scan";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("./customer-number", () => ({
+  ...jest.requireActual("./customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 /** W-3030: a change of a customer's general price tier leaves one History line. */
 describe("CustomersService.update: the price tier line (W-3030)", () => {
   let service: CustomersService;

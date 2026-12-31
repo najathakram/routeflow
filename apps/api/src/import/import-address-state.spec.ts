@@ -10,6 +10,12 @@ import { ProductsService } from "../products/products.service";
 import { AuditService } from "../audit/audit.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("../customers/customer-number", () => ({
+  ...jest.requireActual("../customers/customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 /**
  * F4 — a contacts CSV writes CustomerAddress rows through `ImportService.importContacts`; the
  * restrictions engine reads ONLY `stateCode`, so each row must carry the derived columns (a batch

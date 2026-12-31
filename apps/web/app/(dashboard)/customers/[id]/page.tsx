@@ -41,7 +41,6 @@ import {
   UserCheck,
 } from "lucide-react";
 import {
-  Avatar,
   Badge,
   Button,
   Card,
@@ -169,7 +168,7 @@ import { CustomerInvoiceHistory } from "./_components/CustomerInvoiceHistory";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import { CustomerMoneyOverview } from "./_components/CustomerMoneyOverview";
 import { STATEMENT_COPY } from "@/lib/account-statement-display";
-import { CustomerToCollectChip } from "./_components/CustomerToCollectChip";
+import { CustomerHeading } from "./_components/CustomerHeading";
 import { CreditLimitPanel } from "./credit-limit-panel";
 import { GenerateOrderNowButton } from "./generate-order-button";
 import { useGenerateTemplateOrderAction } from "@/lib/use-generate-template-order-action";
@@ -2278,37 +2277,14 @@ function CustomerDetailPageInner({ id }: { id: string }) {
       )}
 
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <Avatar name={customer.businessName} size="lg" className="h-[42px] w-[42px] text-sm" />
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold text-navy">{customer.businessName}</h1>
-              {isRemoved ? (
-                <Badge variant="danger" label="Removed" />
-              ) : (
-                <Badge status={currentStatus} />
-              )}
-              <Badge
-                variant="neutral"
-                label={`${tierLabel(tierLabels, customer.pricingTier ?? 1)} pricing`}
-              />
-              <Badge
-                variant="neutral"
-                label={customer.customerType === "individual" ? "Individual" : "Business"}
-              />
-              <CustomerToCollectChip customerId={id} summary={statement?.toCollect} />
-            </div>
-            <p className="mt-1 text-sm text-navy/70">
-              {[
-                customer.contactName,
-                `Customer since ${fmtDate(customer.createdAt)}`,
-                (customerRoutes ?? [])[0]?.name,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          </div>
-        </div>
+        <CustomerHeading
+          customer={customer}
+          isRemoved={isRemoved}
+          status={currentStatus}
+          tierLabel={tierLabel(tierLabels, customer.pricingTier ?? 1)}
+          routeName={customerRoutes?.[0]?.name}
+          toCollect={statement?.toCollect}
+        />
         <CustomerHeaderActions
           customerId={id}
           customerName={customer.businessName}

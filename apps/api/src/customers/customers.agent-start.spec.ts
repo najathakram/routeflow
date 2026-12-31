@@ -5,6 +5,12 @@ import { PrismaService } from "../prisma/prisma.service";
 import { MeterService } from "../billing/meter.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 
+// W-3827: the number itself is proved on a real database (customers/customer-number.db.spec.ts)
+jest.mock("./customer-number", () => ({
+  ...jest.requireActual("./customer-number"),
+  nextCustomerNumber: async () => "1001",
+}));
+
 afterEach(() => jest.useRealTimers());
 
 it("8 PM in Chicago: the assignment starts on Dec 25, not at the moment", async () => {
