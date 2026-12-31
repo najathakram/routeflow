@@ -84,6 +84,7 @@ export function useOrderFamilyPrice({
   const fam = useFamilyPriceOffer<EditItemState>({
     lines: items.map((it) => {
       const stored = it.productId === it.originalProductId;
+      const row = stored ? savedLines?.find((l) => l.id === it.id) : undefined;
       return storedFamilyLine({
         key: it.id,
         productId: it.productId || undefined,
@@ -97,7 +98,8 @@ export function useOrderFamilyPrice({
         saved: !it.isNew && stored && it.unitLabel === it.originalUnitLabel,
         moved: !!it.priceEdited,
         stays: staysOf(it),
-        amount: stored ? savedLines?.find((l) => l.id === it.id) : undefined,
+        amount: row,
+        kept: row?.lineDiscount, // the server's answer: 0 where a save here drops it
         layerOf: (id) => id && layerOf?.(id),
         customerPrices,
         item: it,

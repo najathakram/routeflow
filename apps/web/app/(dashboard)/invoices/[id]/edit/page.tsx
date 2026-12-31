@@ -1056,8 +1056,9 @@ export default function EditInvoicePage() {
   const typePrice = (key: string, unitPrice: number) =>
     updateItem(key, { unitPrice, startedFrom: undefined, priceEdited: true });
   const fam = useFamilyPriceOffer({
-    lines: items.map((it) =>
-      storedFamilyLine({
+    lines: items.map((it) => {
+      const row = invoice?.items?.find((x) => x.id === it.id);
+      return storedFamilyLine({
         key: it.key,
         productId: it.productId,
         product:
@@ -1079,15 +1080,15 @@ export default function EditInvoicePage() {
           : orderLines && it.startOnDefaultUnit
             ? STAYS.waiting
             : undefined,
-        amount: invoice?.items
-          ?.filter((x) => x.id === it.id)
-          .map((x) => ({ ...x, kept: orderLines ? 0 : x.discount }))[0],
+        amount: row,
+        // a sale's line with free units is written without its discount
+        kept: orderLines && row?.promoFreeUnits ? 0 : (row?.lineDiscount ?? row?.discount),
         credited: !!invoice?.creditedLineIds?.includes(it.id!),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,
         item: it,
-      }),
-    ),
+      });
+    }),
     hold: priceBlocked || tierPricingPending || !mayPrice || (mirror && !mirrorEdit),
     customerId: invoice?.customerId,
     write: {

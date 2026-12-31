@@ -272,14 +272,18 @@ it("asks for flavors that are single products, with an Undo on each line", async
   expect(screen.getByText("The earlier price is back.")).toHaveFocus();
 });
 
-it("a discount the row doesn't record stays and is named; a recorded one is kept, so it moves", async () => {
+it("a recorded discount is kept, so it moves (W-3670); one the row doesn't record stays and is named", async () => {
   const user = open([
     line("Lime"),
     line("Mango", 13, { subtotal: 16, discount: 10 }),
-    line("Peach", 13, { subtotal: 16, discount: 0 }),
+    line("Kiwi", 13, { subtotal: 0, discount: 26, lineDiscount: 30 }),
+    line("Plum", 13, { subtotal: 3, discount: 10, promoFreeUnits: 1 }),
+    line("Peach", 13, { subtotal: 16, discount: 0, lineDiscount: null }),
   ]);
   await type(user, 0, "12");
-  expect(screen.getByText(/Peach has a discount, so it stays at \$13\.00\./)).toBeInTheDocument();
-  await tap(user, "Make it $12.00 too");
-  expect(values().map(Number)).toEqual([12, 12, 13]);
+  expect(
+    screen.getByText(/Peach would lose its discount, so it stays at \$13\.00\./),
+  ).toBeInTheDocument();
+  await tap(user, "Make the other 3 $12.00");
+  expect(values().map(Number)).toEqual([12, 12, 12, 12, 13]);
 });

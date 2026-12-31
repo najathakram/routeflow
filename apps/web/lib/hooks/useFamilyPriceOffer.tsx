@@ -1,14 +1,15 @@
 import * as React from "react";
 import {
-  computeLineSubtotal,
   familyPriceOffer,
   familySizeKey,
   flavorGroups,
+  heldLineDiscount,
+  lineAmbiguityDetail,
   pluralize,
   productFamily,
-  roundMoney,
   unitWords,
   type FamilyPriceLine,
+  type HeldLineMoney,
   type HeldSplitLine,
 } from "@routeflow/pricing";
 import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
@@ -27,7 +28,7 @@ export type StayReason = { one: string; many: string; then?: { one: string; many
 export const STAYS = {
   unreadable: { one: "can't be changed here", many: "can't be changed here" },
   credited: { one: "was credited or returned", many: "were credited or returned" },
-  discount: { one: "has a discount", many: "have discounts" },
+  discount: { one: "would lose its discount", many: "would lose their discounts" },
   waiting: {
     one: "is waiting for its unit",
     many: "are waiting for their units",
@@ -70,16 +71,15 @@ export function familySizeWord(
   return pack > 1 ? `${w.pack.lowerOther} of ${pack}` : w.base.lowerOther;
 }
 
-/** W-3657: the stored amount holds a discount beyond `kept`: a new price drops it. An old row may count pieces: read both. */
-function dropsDiscount(row: any): boolean {
-  if (row?.subtotal == null) return false;
-  const [qty, pack] = [Number(row.qty), Number(row.unitsPerBox ?? row.product?.unitsPerBox ?? 0)];
-  const own = { ...row, qty, unitPrice: +row.unitPrice, freeUnits: +(row.promoFreeUnits ?? 0) };
-  const split = { ...own, boxes: Math.floor(qty / pack), pieces: qty % pack, unitsPerBox: pack };
-  const gaps = (pack > 1 ? [own, split] : [own])
-    .map((l) => roundMoney(computeLineSubtotal(l) - Number(row.kept ?? 0) - Number(row.subtotal)))
-    .filter((gap) => gap >= 0);
-  return gaps.length > 0 && Math.min(...gaps) > 0.01;
+/** W-3670: would a new price lose this line's discount? A split that contradicts its count is read by the count alone. */
+function losesDiscount(row: HeldLineMoney, kept: unknown, pack?: number): boolean {
+  const own = { ...row, unitsPerBox: row.unitsPerBox ?? pack };
+  const unclear = lineAmbiguityDetail(own as Parameters<typeof lineAmbiguityDetail>[0]);
+  const held = heldLineDiscount(
+    unclear ? { ...own, boxes: null, pieces: null } : own,
+    +(kept ?? 0),
+  );
+  return held > Number(kept ?? 0) + 0.01;
 }
 
 /** A stored invoice line (Edit invoice, Adjust prices) as a family line. */
@@ -105,8 +105,10 @@ export function storedFamilyLine<T>(l: {
   locked?: boolean;
   credited?: boolean;
   stays?: StayReason;
-  /** The row its amount is stored on; `kept` = the discount a save here keeps. */
-  amount?: object;
+  /** The row its amount is stored on. */
+  amount?: HeldLineMoney;
+  /** The discount a save here keeps, as far as it is known. */
+  kept?: unknown;
   list?: number | null;
   unsized?: boolean;
   layerOf?: (productId: string | undefined) => unknown;
@@ -121,7 +123,8 @@ export function storedFamilyLine<T>(l: {
     : pack
       ? { unit: l.product?.unit, unitsPerBox: pack }
       : undefined;
-  const held = dropsDiscount(l.amount) ? STAYS.discount : size ? undefined : STAYS.noSize;
+  const loses = l.amount && losesDiscount(l.amount, l.kept, l.pack);
+  const held = loses ? STAYS.discount : size ? undefined : STAYS.noSize;
   const stays = l.stays ?? (l.credited ? STAYS.credited : held);
   return {
     key: l.key,

@@ -623,13 +623,28 @@ describe("flavors that are single products (W-3657)", () => {
 });
 
 describe("a line with a discount", () => {
-  it.each([0, 10])("a sale's line stays and is named, recorded as %s", async (discount) => {
-    const lines = [line("Lime"), line("Mango"), line("Peach", 13, { subtotal: 16, discount })];
-    const user = await open(lines, mirrored);
+  it.each([
+    ["in the amount only", { subtotal: 16, discount: 0 }],
+    ["on a line with free units", { subtotal: 3, discount: 10, promoFreeUnits: 1 }],
+    ["on a count its boxes contradict", { subtotal: 16, discount: 0, qty: 20, boxes: 3 }],
+  ])("a sale's line that would lose it stays and is named: %s", async (_name, held) => {
+    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, held)], mirrored);
     await type(user, 0, "12");
-    expect(said().join()).toContain("Peach has a discount, so it stays at $13.00.");
+    expect(said().join()).toContain("Peach would lose its discount, so it stays at $13.00.");
     await tap(user, "Make it $12.00 too");
     expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+  });
+
+  it.each([
+    ["the invoice row", { discount: 10 }],
+    ["both figures", { discount: 10, lineDiscount: "10" }],
+  ])("a sale's line with it recorded on %s takes the price (W-3670)", async (_name, recorded) => {
+    const lines = [line("Lime"), line("Peach", 13, { subtotal: 16, ...recorded })];
+    const user = await open(lines, mirrored);
+    await type(user, 0, "12");
+    expect(said().join()).not.toContain("discount");
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00"]);
   });
 
   it("the invoice's own line sends its discount, so it takes the price", async () => {
