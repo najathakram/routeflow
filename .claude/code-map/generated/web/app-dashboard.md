@@ -38,7 +38,7 @@
 - `apps/web/app/(dashboard)/credit-notes/[id]/page.tsx`: `CreditNoteDetailPage()`
 - `apps/web/app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx`: `CreditAmountPane({…})`
 - `apps/web/app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx`: `useCreditMemoModes()`, `interface MemoInvoice`, `CreditMemoForm({…})`
-- `apps/web/app/(dashboard)/credit-notes/_components/CreditNotesKitList.tsx`: `interface StatTileProps`, `interface CreateCreditNoteModalProps`, `interface CreditNotesKitListProps`, `CREDIT_NOTE_KIT_COLUMNS`, `CreditNotesKitList({…})`
+- `apps/web/app/(dashboard)/credit-notes/_components/CreditNotesKitList.tsx`: `interface StatTileProps`, `interface CreateCreditNoteModalProps`, `interface CreditNotesKitListProps`, `CREDIT_NOTE_KIT_COLUMNS`, `VOID_MARK`, `CreditNotesKitList({…})`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-auto-apply-copy.ts`: `beforeSaveLine(customerName, hasUnpaid)`, `interface Origin`, `interface AfterSaveCopy`, `amountAfterSave(args)`, `productsAfterSave(args)`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-invoice-status.ts`: `invoiceTakesCredit(status)`, `offersUseOn(status?)`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-plan-gate.ts`: `MEMO_PLAN_REFUSED`, `MEMO_PLAN_UNCHECKED`, `memoPlanGateLine(err)`
@@ -203,6 +203,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/VoidedPaymentLine.tsx`: `VoidedPaymentLine({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/BarEditLink.tsx`: `BarEditLink({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/CreditBackButton.tsx`: `AdvanceIds({…})`, `CreditBackButton({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/EarlierInvoiceVersion.tsx`: `interface InvoiceVersion`, `EarlierInvoiceVersion({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceNotes.tsx`: `InvoiceNotes({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
@@ -329,7 +330,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/EditScanBar.tsx`: `EditScanBar({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/EditTaxLabel.tsx`: `EditTaxLabel({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/FulfillPathMoveConfirm.tsx`: `FulfillPathMoveConfirm({…})`
-- `apps/web/app/(dashboard)/orders/[id]/_components/HeaderInvoiceButton.tsx`: `HeaderInvoiceButton({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/HeaderInvoiceButton.tsx`: `canGenerateInvoice(order)`, `HeaderInvoiceButton({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicedEditNotice.tsx`: `interface InvoicedEditNoticeInvoice`, `liveInvoices(invoices?)`, `InvoicedEditNotice({…})`, `EditItemsLockedNote({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicesNeedReviewBadge.tsx`: `newestDraftId(invoices?)`, `flaggedAtStopLine(review?)`, `InvoicesNeedReviewBadge({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderDateLine.tsx`: `OrderDateHeader(props)`, `OrderDateRow(props)`
@@ -513,6 +514,7 @@
 - `apps/web/app/(dashboard)/products/[id]/ProductLabelsCard.tsx`: `ProductLabelsCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductLowerColumns.tsx`: `ProductLowerColumns({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductMerchandising.tsx`: `type MerchFlag`, `ProductMerchandising({…})`
+- `apps/web/app/(dashboard)/products/[id]/ProductNameField.tsx`: `ProductNameField({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductPortalVisibilityCard.tsx`: `PORTAL_ADMIN_ONLY_HINT`, `ProductPortalVisibilityCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductPricesGrid.tsx`: `type GridLayout`, `type GridDensity`, `FIELD_BORDER`, `FRAME_BORDER`, `ROW_RULE`, `CONTAINS_MIN_WIDTH`, `useContainsColumn()`, `PricesTitle({…})`, `ProductPricesGrid({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductPricingV2.tsx`: `ProductPricingV2({…})`, `CustomerViewSlot({…})`, `PriceSaveStatus({…})`
@@ -661,6 +663,3 @@
 - `apps/web/app/(dashboard)/settings/_components/OperatorPermissionsDialog.tsx`: `OperatorPermissionsDialog({…})`
 - `apps/web/app/(dashboard)/settings/_components/PackingSlipCard.tsx`: `PACKING_SLIP_COPY`, `PackingSlipCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/PaymentMethodsCard.tsx`: `PAYMENT_METHODS_COPY`, `PaymentMethodsCard({…})`
-- `apps/web/app/(dashboard)/settings/_components/ProductLinesPicker.tsx`: `ProductLinesPicker({…}, note?)`
-- `apps/web/app/(dashboard)/settings/_components/ProductTotalsCard.tsx`: `ProductTotalsCard()`
-- `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`

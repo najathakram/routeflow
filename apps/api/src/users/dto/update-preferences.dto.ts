@@ -47,6 +47,7 @@ const whenPresent = () => ValidateIf((_o, v) => v !== undefined);
  *  - list.customers.pageSize / list.invoices.pageSize / list.customerInvoices.pageSize: web list pager (IF-9b) ->
  *    the same list (rows per page; unset = the business default, else 20). Values are LIST_PAGE_SIZES.
  *  - list.invoices.sort: the Invoices list's last sort ("<column>:<asc|desc>") -> the same list when the URL has none (W-2143)
+ *  - list.customerInvoices.sort: the sort on a customer's Invoices tab ("<column>:<asc|desc>") -> the same tab (W-3824)
  *  - list.products.view ("grid" | "table") / list.suppliers.view ("list" | "grid"): the last view picked on the
  *    Products and Suppliers pages -> the same page (unset = Products grid, Suppliers list) (W-2344)
  *  - list.<screenId> (creditNotes, invoices, customers): the list kit's column store (W-1374 P-61c) -> the same list
@@ -135,6 +136,12 @@ export class UpdatePreferencesDto {
   "list.customerInvoices.pageSize"?: string;
 
   @whenPresent()
+  @Matches(/^(issueDate|invoiceNumber|dueDate|total):(asc|desc)$/, {
+    message: "list.customerInvoices.sort must be a sortable column and :asc or :desc",
+  })
+  "list.customerInvoices.sort"?: string;
+
+  @whenPresent()
   @Validate(ListPrefValue, ["creditNotes"])
   "list.creditNotes"?: string;
 
@@ -170,6 +177,7 @@ export const PREFERENCE_KEYS = [
   "list.suppliers.view",
   "list.products.pageSize",
   "list.customerInvoices.pageSize",
+  "list.customerInvoices.sort",
   ...listPrefKeys(),
 ] as const;
 

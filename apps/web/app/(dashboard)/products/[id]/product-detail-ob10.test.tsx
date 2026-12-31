@@ -6,6 +6,11 @@ import { ProductMerchandising } from "./ProductMerchandising";
 import { ProductStockCostCard } from "./ProductStockCostCard";
 import { SalesPeriodRow } from "./SalesPeriodRow";
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
+
 /** OB-10: Edit leads, Delete lives in the menu, the cards say plainly what they are. */
 let role = "OPERATOR";
 jest.mock("@/lib/auth-context", () => ({

@@ -27,6 +27,9 @@ import { AddressAutocomplete } from "@/components/AddressAutocomplete";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CopyButton } from "@/components/CopyButton";
 import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import type { ListKitColumn } from "@/components/list-kit/useListKit";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { useSavedView } from "@/components/list-kit/useSavedView";
 import { PREF } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
@@ -123,6 +126,16 @@ const TERMS_OPTIONS = [
   { value: "Net 30", label: "Net 30" },
   { value: "Net 45", label: "Net 45" },
   { value: "Net 60", label: "Net 60" },
+];
+
+// W-2863: what a business may hide on this list. The cards follow the same choice.
+const SUPPLIER_COLUMNS: readonly ListKitColumn[] = [
+  { id: "supplier", label: "Supplier", hideable: false },
+  { id: "contact", label: "Contact", hideable: true },
+  { id: "location", label: "Location", hideable: true },
+  { id: "leadTime", label: "Lead time", hideable: true },
+  { id: "outstandingBalance", label: "Outstanding balance", hideable: true },
+  { id: "status", label: "Status", hideable: true },
 ];
 
 // ─── Supplier form modal ───────────────────────────────────────────────────────
@@ -392,8 +405,10 @@ function SupplierCard({
   selectMode,
   selected,
   onSelect,
+  show,
 }: {
   supplier: Supplier;
+  show: (column: string) => boolean;
   onEdit: () => void;
   onView: () => void;
   onDeactivate: () => void;
@@ -444,7 +459,7 @@ function SupplierCard({
       <div className={cn("flex items-start justify-between gap-2", selectMode && "pl-6")}>
         <SupplierNameCell name={supplier.name} contactName={supplier.contactName} layout="card" />
         <div className="flex shrink-0 items-center gap-1">
-          {!supplier.isActive && <InactiveBadge />}
+          {show("status") && !supplier.isActive && <InactiveBadge />}
           <button
             onClick={onEdit}
             className="rounded p-1 text-navy/30 hover:bg-surface-raised hover:text-navy transition-colors"
@@ -456,7 +471,7 @@ function SupplierCard({
       </div>
 
       {/* Outstanding balance */}
-      {outstanding > 0 && (
+      {show("outstandingBalance") && outstanding > 0 && (
         <div className="flex items-center gap-1.5 rounded-lg bg-warning/10 px-3 py-2">
           <DollarSign className="h-3.5 w-3.5 shrink-0 text-warning" />
           <div className="min-w-0">
@@ -474,17 +489,19 @@ function SupplierCard({
 
       {/* Contact details */}
       <div className="space-y-1">
-        {(supplier.phone || supplier.mobile) && (
+        {show("contact") && (supplier.phone || supplier.mobile) && (
           <ContactLink kind="tel" value={(supplier.phone || supplier.mobile)!} icon={Phone} />
         )}
-        {supplier.email && <ContactLink kind="mailto" value={supplier.email} icon={Mail} />}
-        {supplier.website && (
+        {show("contact") && supplier.email && (
+          <ContactLink kind="mailto" value={supplier.email} icon={Mail} />
+        )}
+        {show("contact") && supplier.website && (
           <div className="flex items-center gap-1.5 text-xs text-navy">
             <Globe className="h-3.5 w-3.5 shrink-0 text-navy/30" />
             <span className="truncate">{supplier.website.replace(/^https?:\/\//, "")}</span>
           </div>
         )}
-        {supplier.addressLine1 && (
+        {show("location") && supplier.addressLine1 && (
           <div className="flex items-start gap-1.5 text-xs text-navy/70">
             <MapPin className="h-3.5 w-3.5 shrink-0 text-navy/30 mt-0.5" />
             <span className="line-clamp-2">
@@ -494,7 +511,7 @@ function SupplierCard({
             </span>
           </div>
         )}
-        {supplier.leadTimeDays != null && (
+        {show("leadTime") && supplier.leadTimeDays != null && (
           <div className="flex items-center gap-1.5 text-xs text-navy">
             <Clock className="h-3.5 w-3.5 shrink-0 text-navy/30" />
             {supplier.leadTimeDays} day lead time
@@ -593,8 +610,10 @@ function SupplierRow({
   selectMode,
   selected,
   onSelect,
+  show,
 }: {
   supplier: Supplier;
+  show: (column: string) => boolean;
   onEdit: () => void;
   onView: () => void;
   onDeactivate: () => void;
@@ -643,54 +662,62 @@ function SupplierRow({
       </td>
 
       {/* Phone / email */}
-      <td className="px-4 py-3">
-        <div className="space-y-0.5">
-          {(supplier.phone || supplier.mobile) && (
-            <ContactLink kind="tel" value={(supplier.phone || supplier.mobile)!} icon={Phone} />
-          )}
-          {supplier.email && <ContactLink kind="mailto" value={supplier.email} icon={Mail} />}
-          {!supplier.phone && !supplier.mobile && !supplier.email && (
-            <span className="text-xs text-navy/60">—</span>
-          )}
-        </div>
-      </td>
-
-      {/* City / state */}
-      <td className="px-4 py-3 text-xs text-navy/70">
-        {supplier.city || supplier.state ? (
-          [supplier.city, supplier.state].filter(Boolean).join(", ")
-        ) : (
-          <span className="text-navy/60">—</span>
-        )}
-      </td>
-
-      {/* Lead time */}
-      <td className="px-4 py-3 text-center text-xs text-navy/70">
-        {supplier.leadTimeDays != null ? (
-          `${supplier.leadTimeDays}d`
-        ) : (
-          <span className="text-navy/60">—</span>
-        )}
-      </td>
-
-      {/* Outstanding balance */}
-      <td className="px-4 py-3 text-right">
-        {outstanding > 0 ? (
-          <div>
-            <span className="text-sm font-semibold text-warning">{fmt(outstanding)}</span>
-            {(supplier.billCount ?? 0) > 0 && (
-              <p className="text-[10px] text-navy/70 leading-tight">
-                {supplier.billCount} bill{supplier.billCount !== 1 ? "s" : ""}
-              </p>
+      {show("contact") && (
+        <td className="px-4 py-3">
+          <div className="space-y-0.5">
+            {(supplier.phone || supplier.mobile) && (
+              <ContactLink kind="tel" value={(supplier.phone || supplier.mobile)!} icon={Phone} />
+            )}
+            {supplier.email && <ContactLink kind="mailto" value={supplier.email} icon={Mail} />}
+            {!supplier.phone && !supplier.mobile && !supplier.email && (
+              <span className="text-xs text-navy/60">—</span>
             )}
           </div>
-        ) : (
-          <span className="text-xs text-navy/60">{formatMoney(0)}</span>
-        )}
-      </td>
+        </td>
+      )}
+
+      {/* City / state */}
+      {show("location") && (
+        <td className="px-4 py-3 text-xs text-navy/70">
+          {supplier.city || supplier.state ? (
+            [supplier.city, supplier.state].filter(Boolean).join(", ")
+          ) : (
+            <span className="text-navy/60">—</span>
+          )}
+        </td>
+      )}
+
+      {/* Lead time */}
+      {show("leadTime") && (
+        <td className="px-4 py-3 text-center text-xs text-navy/70">
+          {supplier.leadTimeDays != null ? (
+            `${supplier.leadTimeDays}d`
+          ) : (
+            <span className="text-navy/60">—</span>
+          )}
+        </td>
+      )}
+
+      {/* Outstanding balance */}
+      {show("outstandingBalance") && (
+        <td className="px-4 py-3 text-right">
+          {outstanding > 0 ? (
+            <div>
+              <span className="text-sm font-semibold text-warning">{fmt(outstanding)}</span>
+              {(supplier.billCount ?? 0) > 0 && (
+                <p className="text-[10px] text-navy/70 leading-tight">
+                  {supplier.billCount} bill{supplier.billCount !== 1 ? "s" : ""}
+                </p>
+              )}
+            </div>
+          ) : (
+            <span className="text-xs text-navy/60">{formatMoney(0)}</span>
+          )}
+        </td>
+      )}
 
       {/* Status */}
-      <td className="px-4 py-3">{!supplier.isActive && <InactiveBadge />}</td>
+      {show("status") && <td className="px-4 py-3">{!supplier.isActive && <InactiveBadge />}</td>}
 
       {/* Actions */}
       <td className="px-4 py-3">
@@ -838,6 +865,7 @@ export default function SuppliersPage() {
     limit: 0,
   });
 
+  const columns = useBusinessColumns("suppliers", SUPPLIER_COLUMNS);
   const suppliers: Supplier[] = result?.data ?? [];
   const total = result?.meta?.total ?? 0;
   const totalOutstanding = suppliers.reduce((sum, s) => sum + (s.outstandingBalance ?? 0), 0);
@@ -890,6 +918,7 @@ export default function SuppliersPage() {
 
   const sharedRowProps = (s: Supplier) => ({
     supplier: s,
+    show: columns.show,
     onEdit: () => {
       if (!selectMode) {
         setEditTarget(s);
@@ -922,7 +951,7 @@ export default function SuppliersPage() {
     <div className="space-y-5 p-6">
       <PageHeader
         title="Suppliers"
-        subtitle={`${total} supplier${total !== 1 ? "s" : ""}${totalOutstanding > 0 ? ` · ${fmt(totalOutstanding)} outstanding` : ""}`}
+        subtitle={`${total} supplier${total !== 1 ? "s" : ""}${columns.show("outstandingBalance") && totalOutstanding > 0 ? ` · ${fmt(totalOutstanding)} outstanding` : ""}`}
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Button
@@ -1055,8 +1084,15 @@ export default function SuppliersPage() {
           }}
         />
 
-        {/* View toggle */}
-        <div className="ml-auto flex h-10 items-center rounded-lg border border-surface-border bg-white p-1">
+        {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
+
+        {/* View toggle (the picker carries the push to the right from md up) */}
+        <div
+          className={cn(
+            columns.picker ? "max-md:ml-auto" : "ml-auto",
+            "flex h-10 items-center rounded-lg border border-surface-border bg-white p-1",
+          )}
+        >
           <button
             onClick={() => setViewMode("list")}
             className={cn(
@@ -1085,7 +1121,7 @@ export default function SuppliersPage() {
       </div>
 
       {/* Loading skeleton */}
-      {isLoading || !viewReady ? (
+      {isLoading || !viewReady || columns.loading ? (
         viewMode === "list" ? (
           <div className="overflow-hidden rounded-xl border border-surface-border bg-white">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -1145,21 +1181,31 @@ export default function SuppliersPage() {
                   <th className="px-4 py-2.5 text-left text-xs font-semibold text-navy/70 uppercase tracking-wide">
                     Supplier
                   </th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-navy/70 uppercase tracking-wide">
-                    Contact
-                  </th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-navy/70 uppercase tracking-wide">
-                    Location
-                  </th>
-                  <th className="px-4 py-2.5 text-center text-xs font-semibold text-navy/70 uppercase tracking-wide">
-                    Lead time
-                  </th>
-                  <th className="px-4 py-2.5 text-right text-xs font-semibold text-navy/70 uppercase tracking-wide">
-                    Outstanding balance
-                  </th>
-                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-navy/70 uppercase tracking-wide">
-                    Status
-                  </th>
+                  {columns.show("contact") && (
+                    <th className="px-4 py-2.5 text-left text-xs font-semibold text-navy/70 uppercase tracking-wide">
+                      Contact
+                    </th>
+                  )}
+                  {columns.show("location") && (
+                    <th className="px-4 py-2.5 text-left text-xs font-semibold text-navy/70 uppercase tracking-wide">
+                      Location
+                    </th>
+                  )}
+                  {columns.show("leadTime") && (
+                    <th className="px-4 py-2.5 text-center text-xs font-semibold text-navy/70 uppercase tracking-wide">
+                      Lead time
+                    </th>
+                  )}
+                  {columns.show("outstandingBalance") && (
+                    <th className="px-4 py-2.5 text-right text-xs font-semibold text-navy/70 uppercase tracking-wide">
+                      Outstanding balance
+                    </th>
+                  )}
+                  {columns.show("status") && (
+                    <th className="px-4 py-2.5 text-left text-xs font-semibold text-navy/70 uppercase tracking-wide">
+                      Status
+                    </th>
+                  )}
                   <th className="w-20 px-4 py-2.5" />
                 </tr>
               </thead>
@@ -1172,7 +1218,7 @@ export default function SuppliersPage() {
           </div>
 
           {/* Total outstanding footer */}
-          {totalOutstanding > 0 && (
+          {columns.show("outstandingBalance") && totalOutstanding > 0 && (
             <div className="flex items-center justify-between border-t border-surface-border bg-surface-raised/40 px-4 py-2.5">
               <span className="text-xs text-navy/70">Total outstanding across all suppliers</span>
               <span className="text-sm font-semibold text-warning">{fmt(totalOutstanding)}</span>

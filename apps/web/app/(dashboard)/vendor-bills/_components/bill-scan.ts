@@ -39,7 +39,7 @@ export function withScanned<Row extends Parameters<typeof scanTarget>[1][number]
   const { existing, fresh } = scanTarget(product, rows);
   if (existing >= 0)
     return rows.map((row, i) =>
-      i === existing ? { ...row, qty: String(parseFloat(row.qty || "1") + 1) } : row,
+      i === existing ? { ...row, qty: String((parseFloat(row.qty) || 0) + 1) } : row,
     );
   return [
     ...rows,

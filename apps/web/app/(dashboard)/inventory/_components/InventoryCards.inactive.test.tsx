@@ -2,6 +2,11 @@ import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import { InventoryCards } from "./InventoryCards";
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
+
 const base = {
   id: "p1",
   name: "Acme Alpha",

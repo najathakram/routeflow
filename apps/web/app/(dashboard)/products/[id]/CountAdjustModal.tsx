@@ -94,9 +94,12 @@ function Segmented<T extends string>({
 export function CountAdjustModal({
   product,
   onClose,
+  onSent,
 }: {
   product: CountTarget;
   onClose: () => void;
+  /** W-3740: a count was sent, so from here on this window says what happened to the stock. */
+  onSent?: () => void;
 }) {
   const unitsEnabled = useUnitsEnabled();
   const ladder = useProductUnits(product.id, unitsEnabled);
@@ -153,6 +156,7 @@ export function CountAdjustModal({
     save();
   };
   const save = (againKey?: string) => {
+    onSent?.();
     if (againKey) count.again(body, againKey);
     setServerError(null);
     const text = JSON.stringify(body);

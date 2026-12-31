@@ -8,6 +8,11 @@ import { render, within } from "@testing-library/react";
 import { setViewportWidth } from "@/test-utils/viewport";
 import InventoryPage from "./page";
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
+
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
   useSearchParams: () => new URLSearchParams(""),

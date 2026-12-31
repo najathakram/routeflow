@@ -33,7 +33,7 @@ export function DeliveredLockedHint({ text }: { text?: string }) {
 }
 
 /** SA-1408 item 1: the note on a line an admin may correct. */
-export function CorrectableLineNote({ qty, unit }: { qty: number; unit?: string | null }) {
+export function CorrectableLineNote({ qty, unit }: { qty: number | string; unit?: string | null }) {
   return (
     <p className="ml-11 mt-1 text-xs text-navy/70" data-testid="correctable-note">
       {correctableLineNote(qty, unit)}

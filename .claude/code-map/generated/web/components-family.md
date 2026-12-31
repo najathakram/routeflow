@@ -4,6 +4,7 @@
 
 - `apps/web/components/family/CreateFamilyModal.tsx`: `CreateFamilyModal({…})`
 - `apps/web/components/family/FamilyMoveAsk.tsx`: `type FamilyMoveAnswer`, `familyMoveQuestion(p)`, `familyMoveResult(asked, moved)`, `familyMoveToast(sent, saved)`, `useFamilyMoveAsk()`
-- `apps/web/components/family/FamilyVariantsEditor.tsx`: `interface FamilyVariantSource`, `variantToRow(v)`, `FamilyVariantsEditor({…})`
+- `apps/web/components/family/FamilyVariantsEditor.tsx`: `interface FamilyVariantSource`, `variantToRow(v, familyId)`, `FamilyVariantsEditor({…})`
 - `apps/web/components/family/FamilyVariantsGrid.tsx`: `interface CellMessage`, `FamilyVariantsGrid({…})`
+- `apps/web/components/family/NameAfterSave.tsx`: `NameAfterSave({…})`
 - `apps/web/components/family/NewFamilyButton.tsx`: `NewFamilyButton()`

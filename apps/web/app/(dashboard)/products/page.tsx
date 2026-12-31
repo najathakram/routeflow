@@ -79,6 +79,7 @@ import { quickPackEdit } from "@/lib/quick-edit-pack";
 import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
 import { CostPerBox } from "@/components/CostPerBox";
 import { Cost, CostEye } from "@/components/cost/CostDisplay";
+import { HiddenCost } from "@/components/HiddenCost";
 import { SectionEditCell } from "./_components/SectionEditCell";
 import {
   PortalBulkButtons,
@@ -102,7 +103,7 @@ import { ProductsExportButton } from "./_components/ProductsExportButton";
 import { ProductNameLink } from "./_components/ProductNameLink";
 import { PRODUCT_COLUMNS } from "./_components/product-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
-import { useDeniedGroupsState, usePermissionsReadFailed } from "@/lib/api/my-permissions";
+import { useMaySeeCost } from "@/lib/api/my-permissions";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { useStaffAccess } from "@/lib/staff-access";
 import { RestrictMenu } from "@/components/restrictions/RestrictMenu";
@@ -733,6 +734,7 @@ function makeTableColumns(
         const p = row.original;
         const cost = p.averageCost != null ? parseFloat(String(p.averageCost)) : null;
         if (cost == null) {
+          if (!seesCost) return <HiddenCost />;
           if (!show("noCost")) return <span className="text-navy/30">—</span>;
           return <NoCostChip product={p} set={onSetCost} />;
         }
@@ -1279,10 +1281,8 @@ export default function ProductsPage() {
   // W-2863: the columns the business shows (display only). Quick Edit shows them all, so no cell goes missing.
   const businessColumns = useBusinessColumns("products", PRODUCT_COLUMNS);
   const show = quickEditMode ? () => true : businessColumns.show;
-  // A withheld cost reads as null, so "No cost set" beside a name is only true for someone who may see cost.
-  const deniedState = useDeniedGroupsState();
-  const permsFailed = usePermissionsReadFailed();
-  const seesCost = !deniedState.pending && !permsFailed && !deniedState.denied.includes("PRICING");
+  // A withheld cost reads as null, so "No cost set" is only true for someone who may see cost.
+  const seesCost = useMaySeeCost();
   const columnVisibility = Object.fromEntries(PRODUCT_COLUMNS.map((c) => [c.id, show(c.id)]));
   // Held until the page size is known; a held read is still loading, not an empty list.
   const isLoading = productsQuery.isLoading || (!sizeChoice.ready && !result);

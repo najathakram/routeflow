@@ -10,6 +10,7 @@ jest.mock("@/lib/api/my-permissions", () => ({
   useDeniedGroups: () => mockDenied,
   useDeniedGroupsState: () => ({ denied: mockDenied, pending: false }),
   usePermissionsReadFailed: () => false,
+  useMaySeeCost: () => !mockDenied.includes("PRICING"),
 }));
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "bill-1" }),
