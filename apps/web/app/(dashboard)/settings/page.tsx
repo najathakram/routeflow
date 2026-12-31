@@ -359,7 +359,12 @@ function BusinessProfileTab() {
   const onInvalid = useInvalidFocus();
 
   return (
-    <form onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate className="space-y-6">
+    <form
+      method="post"
+      onSubmit={handleSubmit(onSubmit, onInvalid)}
+      noValidate
+      className="space-y-6"
+    >
       <Card title="Business information">
         <div className="grid grid-cols-2 gap-4">
           <BusinessIdentityFields
@@ -719,7 +724,13 @@ function AddUserModal({
           </div>
         </div>
       ) : (
-        <form id="add-user-form" onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+        <form
+          method="post"
+          id="add-user-form"
+          onSubmit={handleSubmit(onSubmit)}
+          noValidate
+          className="space-y-4"
+        >
           {createOperator.error && (
             <p className="text-sm text-danger">{describeSaveError(createOperator.error)}</p>
           )}
@@ -883,7 +894,13 @@ function EditUserModal({
         </>
       }
     >
-      <form id="edit-user-form" onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+      <form
+        method="post"
+        id="edit-user-form"
+        onSubmit={handleSubmit(onSubmit)}
+        noValidate
+        className="space-y-4"
+      >
         {updateUser.error && (
           <p className="text-sm text-danger">{describeSaveError(updateUser.error)}</p>
         )}
@@ -2170,6 +2187,7 @@ function PasswordCard() {
 
         {open && (
           <form
+            method="post"
             onSubmit={handleSubmit(onSubmit)}
             className="flex max-w-sm flex-col gap-4"
             noValidate
