@@ -509,6 +509,7 @@ describe("W-3740: one box size to another asks what the stock means", () => {
     ["blank to 5 (the server asks)", null, 5, 100, false],
     ["1 to 5 (the server asks)", 1, 5, 100, false],
     ["5 to 10, nothing in stock", 5, 10, 0, false],
+    ["5 to 10, exactly one box", 5, 10, 5, true],
     ["5 to 10, less than one box: both answers are 3 pieces", 5, 10, 3, false],
   ])("%s", async (_n, from, to, stock, asks) => {
     const { sent } = await press({ from, to, stock });
@@ -565,7 +566,7 @@ describe("W-3740: one box size to another asks what the stock means", () => {
       "20 boxes of 10 is 200 pieces below zero.",
     ],
   ])("%d pieces, %d to %d: the real numbers", (stock, from, to, yes, yesSays, no, noSays) => {
-    expect(boxSizeCopy(stock, from, to, true, null)).toEqual({
+    expect(boxSizeCopy(stock, from, to, null)).toEqual({
       question: `Your stock is ${yes.slice(5)}. Is that still right?`,
       piece: { label: yes, preview: yesSays },
       box: { label: no, preview: `${noSays} Save the size, then count the stock.` },
@@ -625,13 +626,12 @@ describe("W-3740: one box size to another asks what the stock means", () => {
     expect(screen.queryByText(/Not counted/)).toBeNull();
   });
 
-  it("a person who may not count is told whom to ask; the size still saves and no count opens", async () => {
+  it("the products right switched off: the server still lets them count, so the window opens", async () => {
     mockDenied = ["CATALOG"];
-    const { user, sent } = await press();
-    expect(words()).toContain("Ask someone who may count stock to enter 200 pieces.");
+    const { user } = await press();
+    expect(words()).not.toContain("Ask someone");
     await user.click(screen.getByRole("button", { name: NO }));
-    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
-    expect(countWindow()).toBeNull();
+    await waitFor(() => expect(countWindow()).not.toBeNull());
   });
 
   const COST =

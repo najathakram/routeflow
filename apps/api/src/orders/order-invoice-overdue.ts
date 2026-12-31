@@ -87,10 +87,11 @@ export async function attachOrderInvoiceOverdue(
           : { balanceDue: 0, isOverdue: false },
       );
     }
-    const ids = order.invoices.filter((i) => i.emailed && i.status !== "VOID").map((i) => i.id);
+    const asked = order.invoices.filter((inv) => inv.emailed && inv.status !== "VOID");
+    const ids = asked.map((inv) => inv.id);
     for (const c of await changedSinceEmailed(db, ids)) {
-      const inv = order.invoices.find((i) => i.id === c.id);
-      if (inv && !c.paymentsOnly) inv.changedSinceEmailedAt = c.emailedAt.toISOString();
+      const inv = asked.find((i) => i.id === c.id);
+      if (inv && !(await c.paymentsOnly())) inv.changedSinceEmailedAt = c.emailedAt.toISOString();
     }
   } catch (err) {
     logger.warn(`invoice overdue for order ${order.id} skipped: ${(err as Error)?.message ?? err}`);

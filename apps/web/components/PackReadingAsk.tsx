@@ -9,7 +9,7 @@ import {
   CountAdjustModal,
   type CountTarget,
 } from "@/app/(dashboard)/products/[id]/CountAdjustModal";
-import { useDeniedGroups, usePriceGridEditAllowed } from "@/lib/api/my-permissions";
+import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
 export type PackReading = "box" | "piece";
@@ -119,13 +119,7 @@ const changesBoxSize = ({ stock, product }: PackHeld, n: number) => {
 };
 
 /** Its words: "piece" keeps the stock, "box" saves the size and then counts. `cost` null: none, or not to be shown. */
-export function boxSizeCopy(
-  stock: number,
-  old: number,
-  n: number,
-  mayCount: boolean,
-  cost: number | null,
-) {
+export function boxSizeCopy(stock: number, old: number, n: number, cost: number | null) {
   const held = Math.abs(stock);
   const below = stock < 0 ? " below zero" : "";
   const inBoxes = (pack: number, of: string) => {
@@ -135,9 +129,6 @@ export function boxSizeCopy(
     return { text: parts.filter(Boolean).join(" and "), total: pieces(split.boxes * n + loose) };
   };
   const was = inBoxes(old, ` of ${n}`);
-  const then = mayCount
-    ? "Save the size, then count the stock."
-    : `Ask someone who may count stock to enter ${was.total}${below}.`;
   const costLine = cost
     ? ` Cost stays ${dollars(cost)} a piece, ${dollars(cost * n)} a box. If it was for a box, change it in Set cost.`
     : "";
@@ -146,7 +137,7 @@ export function boxSizeCopy(
     piece: { label: `Yes, ${pieces(stock)}`, preview: `${inBoxes(n, ` of ${n}`).text}${below}.` },
     box: {
       label: `No, it's ${inBoxes(old, "").text}${below}`,
-      preview: `${was.text} is ${was.total}${below}. ${then}${costLine}`,
+      preview: `${was.text} is ${was.total}${below}. Save the size, then count the stock.${costLine}`,
     },
   };
 }
@@ -166,7 +157,7 @@ const billsIn = (e: unknown): PackBills | undefined => {
 export type PackAnswer = { packReading: PackReading; costAnswer?: PackReading };
 type Asked = PackHeld & {
   bills?: PackBills;
-  size?: { mayCount: boolean };
+  size?: boolean;
   n: number;
   answer: (a: PackAnswer | null) => void;
 };
@@ -198,7 +189,7 @@ function PackReadingQuestion({
   const full = packReadingCopy(held, n, size ? null : cost, !costShown);
   const stockCopy = step === 2 && "cost" in full ? full.cost : full;
   const copy = size
-    ? boxSizeCopy(held, Number(product?.unitsPerBox), n, size.mayCount, costShown ? cost : null)
+    ? boxSizeCopy(held, Number(product?.unitsPerBox), n, costShown ? cost : null)
     : stockCopy;
   const bills = step === 1 && asked.bills ? billsCopy(asked.bills, asked.n) : null;
   const finish = (a: PackAnswer | null) => {
@@ -293,11 +284,10 @@ export function usePackReadingSave(mutation: Mutation) {
   const opener = React.useRef<((asked: Asked) => void) | null>(null);
   // The cost step is never offered to a user the server would refuse it (PRICING off; the server still checks).
   const mayCost = usePriceGridEditAllowed();
-  const mayCount = !useDeniedGroups().includes("CATALOG");
   const { toast } = useToast();
   const [counting, setCounting] = React.useState<CountTarget | null>(null);
   const counted = React.useRef(false);
-  const ask = (held: PackHeld, vars: Vars, refusal: unknown, size?: Asked["size"]) =>
+  const ask = (held: PackHeld, vars: Vars, refusal: unknown, size?: boolean) =>
     new Promise<PackAnswer | null>((answer) => {
       const open = opener.current;
       if (open)
@@ -348,10 +338,10 @@ export function usePackReadingSave(mutation: Mutation) {
    * never sent as `packReading`: Undo reads that as "multiply by the pack".
    */
   const askSize = async (held: PackHeld, vars: Vars) => {
-    const answer = await ask(held, vars, null, { mayCount });
+    const answer = await ask(held, vars, null, true);
     if (!answer) return null;
     return () => {
-      if (answer.packReading !== "box" || !mayCount || !held.product) return;
+      if (answer.packReading !== "box" || !held.product) return;
       counted.current = false;
       const unitsPerBox = Number(vars.unitsPerBox);
       setCounting({ ...held.product, unitsPerBox, currentStock: held.stock });

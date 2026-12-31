@@ -131,12 +131,13 @@ describe("attachOrderInvoiceOverdue", () => {
 describe("changedSinceEmailedAt", () => {
   const AT = new Date("2026-12-10T15:00:00Z");
   const pay = (amount: number, createdAt: string, method = "CASH", status = "PAID") => ({
+    id: `${amount}-${method}`,
     amount,
     method,
     status,
     paidAt: new Date(createdAt),
     createdAt: new Date(createdAt),
-    reference: null,
+    reference: null as string | null,
   });
   const inv = (id: string, total = 50, payments: ReturnType<typeof pay>[] = []) => ({
     id,
@@ -148,12 +149,20 @@ describe("changedSinceEmailedAt", () => {
   const fp = (id: string, variant = "final", total = 50) =>
     invoiceFingerprint({ ...inv(id, total), variant });
   type Email = { fp: string | null; at?: Date };
+  /** The History row a payment edit leaves: `was` = its status before. */
+  const edit = (entityId: string, was: string, createdAt: string, action = "payment.edited") => ({
+    entityId,
+    action,
+    createdAt: new Date(createdAt),
+    meta: { before: { status: was } },
+  });
 
   /** `emails[id]` = the tracked email that counts; "delivery" = a reminder only; absent = never emailed. */
   const world = (
     now: ReturnType<typeof inv>[],
     emails: Record<string, Email | "delivery">,
     status = "SENT",
+    edits: ReturnType<typeof edit>[] = [],
   ) => {
     const findFirst = jest.fn(async ({ where }: any) => {
       const e = emails[where.entityId] as Email;
@@ -171,7 +180,19 @@ describe("changedSinceEmailedAt", () => {
           }))
         : [],
     );
-    const tenant = { $queryRaw, auditLog: { findFirst }, invoice: { findUnique } };
+    const findMany = jest.fn(async ({ where: w }: any) =>
+      edits
+        .filter(
+          (e) =>
+            w.tenantId === "t1" &&
+            w.entityType === "payment" &&
+            w.entityId.in.includes(e.entityId) &&
+            w.action.in.includes(e.action) &&
+            e.createdAt > w.createdAt.gt,
+        )
+        .sort((a, b) => +a.createdAt - +b.createdAt),
+    );
+    const tenant = { $queryRaw, auditLog: { findFirst, findMany }, invoice: { findUnique } };
     const o = {
       id: "o1",
       customerId: "c1",
@@ -182,7 +203,7 @@ describe("changedSinceEmailedAt", () => {
       }>,
     };
     const d = { $queryRaw, $executeRaw: jest.fn(), getTenantId: () => "t1" };
-    return { d: { ...d, forTenant: () => tenant }, o, findFirst, findUnique, $queryRaw };
+    return { d: { ...d, forTenant: () => tenant }, o, findFirst, findMany, findUnique, $queryRaw };
   };
   const stamps = async (w: ReturnType<typeof world>, user?: unknown) => {
     await run(w.d, w.o, user);
@@ -226,6 +247,99 @@ describe("changedSinceEmailedAt", () => {
     ],
   ])("emailed, %s", async (_n, now, sent, want) => {
     expect(await stamps(world([now], { i1: { fp: sent } }))).toEqual([want]);
+  });
+
+  // The send writes the email's row first, then the credit the copy already showed.
+  const CREDIT = pay(5, "2026-12-10T15:00:01Z", "CREDIT_NOTE");
+  const withCredit = invoiceFingerprint({ ...inv("i1", 50, [CREDIT]), variant: "draft" });
+  it.each<[string, ReturnType<typeof inv>, string | undefined]>([
+    ["nothing else", inv("i1", 50, [CREDIT]), undefined],
+    ["then part paid", inv("i1", 50, [CREDIT, pay(20, AFTER)]), undefined],
+    [
+      "then paid in full in two payments",
+      inv("i1", 50, [CREDIT, pay(20, AFTER), pay(25, "2026-12-12T09:00:00Z")]),
+      undefined,
+    ],
+    ["then the credit taken off", inv("i1"), AT.toISOString()],
+    ["then the credit taken off, paid", inv("i1", 50, [pay(50, AFTER)]), AT.toISOString()],
+    ["then a line changed", inv("i1", 70, [CREDIT]), AT.toISOString()],
+    ["then a line changed and paid", inv("i1", 70, [CREDIT, pay(20, AFTER)]), AT.toISOString()],
+  ])("a credit used by the send itself, %s", async (_n, now, want) => {
+    expect(await stamps(world([now], { i1: { fp: withCredit } }))).toEqual([want]);
+  });
+
+  const check = (status: string, amount = 10) => pay(amount, BEFORE, "CHECK", status);
+  const copyOf = (...payments: ReturnType<typeof pay>[]) =>
+    invoiceFingerprint({ ...inv("i1", 50, payments), variant: "final" });
+  const PENDING = copyOf(check("DRAFT"));
+  const confirmed = edit("10-CHECK", "DRAFT", AFTER);
+  const reopened = edit("10-CHECK", "VOID", AFTER);
+  it.each<[string, string, ReturnType<typeof pay>[], ReturnType<typeof edit>[], boolean]>([
+    ["pending on the copy, confirmed", PENDING, [check("PAID")], [confirmed], false],
+    [
+      "pending, confirmed, then the rest paid",
+      PENDING,
+      [check("PAID"), pay(40, AFTER)],
+      [confirmed],
+      false,
+    ],
+    [
+      // the copy lists a pending one before a paid one of the same day
+      "two of one day, the larger pending, confirmed",
+      copyOf(check("DRAFT", 30), check("PAID")),
+      [check("PAID"), check("PAID", 30)],
+      [edit("30-CHECK", "DRAFT", AFTER)],
+      false,
+    ],
+    [
+      "two alike of one day but for their numbers, the second pending, confirmed",
+      copyOf({ ...check("DRAFT"), reference: "102" }, { ...check("PAID"), reference: "101" }),
+      [
+        { ...check("PAID"), id: "a", reference: "101" },
+        { ...check("PAID"), reference: "102" },
+      ],
+      [confirmed],
+      false,
+    ],
+    ["void before the email, opened again", copyOf(), [check("PAID")], [reopened], false],
+    [
+      "shown as paid, voided, opened again, then more paid",
+      copyOf(check("PAID")),
+      [check("PAID"), pay(40, AFTER)],
+      [reopened, edit("10-CHECK", "PAID", "2026-12-10T16:00:00Z", "payment.voided")],
+      false,
+    ],
+    [
+      "shown as paid, now pending",
+      copyOf(check("PAID")),
+      [check("DRAFT")],
+      [edit("10-CHECK", "PAID", AFTER)],
+      true,
+    ],
+    [
+      "shown as pending, removed",
+      PENDING,
+      [],
+      [edit("10-CHECK", "DRAFT", AFTER, "payment.voided")],
+      true,
+    ],
+    [
+      "pending, confirmed with another amount",
+      PENDING,
+      [{ ...check("PAID", 12), id: "10-CHECK" }],
+      [confirmed],
+      true,
+    ],
+    [
+      "confirmed before the email",
+      PENDING,
+      [check("PAID")],
+      [edit("10-CHECK", "DRAFT", BEFORE)],
+      true,
+    ],
+  ])("a payment %s", async (_n, sent, payments, edits, shows) => {
+    const w = world([inv("i1", 50, payments)], { i1: { fp: sent } }, "SENT", edits);
+    expect(await stamps(w)).toEqual([shows ? AT.toISOString() : undefined]);
   });
 
   it("two invoices, one changed: only that one says so", async () => {
