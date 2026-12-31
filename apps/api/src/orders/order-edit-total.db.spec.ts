@@ -1242,8 +1242,10 @@ describeDb("W-3683: the answer is what the Save stores", () => {
           ],
         ];
         const ids: string[] = [];
-        for (const items of parts)
-          ids.push((await w.inTenant(() => invoices.createPartialFromOrder(o, { items }))).id);
+        for (const items of parts) {
+          const made: Row = await w.inTenant(() => invoices.createPartialFromOrder(o, { items }));
+          ids.push(made.id);
+        }
         for (const [n, price] of [37.5, 50].entries()) {
           const inv = await w.prisma.invoice.findUniqueOrThrow({
             where: { id: ids[n] },
