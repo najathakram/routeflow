@@ -3,6 +3,7 @@
 import * as React from "react";
 import { ChevronDown, ChevronRight, RefreshCw, Trash2, X } from "lucide-react";
 import { Button, cn } from "@routeflow/ui/web";
+import { Cost, CostEye, CostField, useCostDisplay } from "@/components/cost/CostDisplay";
 import { DecimalInput } from "@/components/MoneyInput";
 import { fmt } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
@@ -74,6 +75,7 @@ export function StockCountReviewModal({
   commitStatus,
 }: StockCountReviewModalProps) {
   const [showMatches, setShowMatches] = React.useState(false);
+  const { shown: costShown } = useCostDisplay();
 
   if (!isOpen) return null;
 
@@ -97,9 +99,9 @@ export function StockCountReviewModal({
   );
 
   const commitSummary =
-    `Adjust ${changed.length.toLocaleString("en-US")} product${changed.length === 1 ? "" : "s"} ` +
-    `(+${fmt(posSum)} / −${fmt(Math.abs(negSum))} at avg cost); ` +
-    `${uncountedCount.toLocaleString("en-US")} uncounted product${uncountedCount === 1 ? "" : "s"} unchanged.`;
+    `Adjust ${changed.length.toLocaleString("en-US")} product${changed.length === 1 ? "" : "s"}` +
+    (costShown ? ` (+${fmt(posSum)} / −${fmt(Math.abs(negSum))} at avg cost)` : "") +
+    `; ${uncountedCount.toLocaleString("en-US")} uncounted product${uncountedCount === 1 ? "" : "s"} unchanged.`;
 
   const canCommit =
     changed.length > 0 && unsavedCount === 0 && !isSubmitting && !commitStatus?.preparingCopy;
@@ -153,20 +155,26 @@ export function StockCountReviewModal({
           dollarVariance > 0 ? "text-success" : dollarVariance < 0 ? "text-danger" : "text-navy/70",
         )}
       >
-        {dollarVariance > 0 ? "+" : dollarVariance < 0 ? "−" : ""}
-        {fmt(Math.abs(dollarVariance))}
+        <Cost>
+          {dollarVariance > 0 ? "+" : dollarVariance < 0 ? "−" : ""}
+          {fmt(Math.abs(dollarVariance))}
+        </Cost>
       </td>
       <td className="py-2 pr-2">
         <div>
-          <DecimalInput
-            value={row.unitCostOverride ?? null}
-            onChange={(v) => onChangeUnitCost(row.productId, v)}
-            decimals={4}
-            min={0}
-            max={1_000_000}
-            placeholder={row.averageCost != null ? row.averageCost.toFixed(4) : "0.0000"}
-            className="w-24 px-2 py-1 text-right"
-          />
+          <CostField value={row.unitCostOverride} label={`Unit cost, ${row.name}`}>
+            <DecimalInput
+              value={row.unitCostOverride ?? null}
+              onChange={(v) => onChangeUnitCost(row.productId, v)}
+              decimals={4}
+              min={0}
+              max={1_000_000}
+              placeholder={
+                costShown && row.averageCost != null ? row.averageCost.toFixed(4) : "0.0000"
+              }
+              className="w-24 px-2 py-1 text-right"
+            />
+          </CostField>
           <p className="mt-0.5 text-[10px] leading-tight text-navy/60">
             Sets cost basis, not just count
           </p>
@@ -199,6 +207,7 @@ export function StockCountReviewModal({
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <CostEye />
             {unsavedCount > 0 && (
               <span className="flex items-center gap-1.5 text-xs font-medium text-warning">
                 <RefreshCw size={12} className="animate-spin" />
