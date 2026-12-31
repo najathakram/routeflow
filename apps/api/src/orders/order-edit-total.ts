@@ -1,8 +1,10 @@
+import { ServiceUnavailableException } from "@nestjs/common";
 import type { OrderEditTotal } from "@routeflow/types";
 import { UserRole } from "@prisma/client";
 import { sumSignedMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { AfterCommit } from "../common/after-commit";
+import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 import type { InvoicesService } from "../invoices/invoices.service";
 import type { EditAsk } from "./correction-void-draft";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
@@ -93,6 +95,32 @@ async function followInvoices(
 }
 
 /**
+ * At most three asks at a time per process, first come first served. A limit on load, not a lock on data: an ask holds a
+ * connection and may need a second, and ten at once held the whole pool, Saves included. A Save never takes a place.
+ */
+let freePlaces = 3;
+const waiting: (() => void)[] = [];
+async function inPlace<T>(work: () => Promise<T>): Promise<T> {
+  if (freePlaces > 0) freePlaces--;
+  else
+    await new Promise<void>((resolve, reject) => {
+      const start = () => (clearTimeout(timer), resolve());
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(start), 1);
+        reject(new ServiceUnavailableException(LOCK_UNAVAILABLE_BODY));
+      }, 4_000);
+      waiting.push(start);
+    });
+  try {
+    return await work();
+  } finally {
+    const next = waiting.shift(); // the place goes straight on: a newcomer can't slip in between
+    if (next) next();
+    else freePlaces++;
+  }
+}
+
+/**
  * Both routes. A return and another dry run have no place in a total. `notes`: the office route's save falls back to
  * saving notes alone when money on the invoice refuses the edit, so its ask does too.
  */
@@ -130,7 +158,7 @@ export async function askEditTotal(
   };
   try {
     // resolves only when the edit has nothing to do: the order as it stands is the answer
-    return totalOf((await run()) as unknown as StoredOrder);
+    return totalOf((await inPlace(run)) as unknown as StoredOrder);
   } catch (e) {
     if (e instanceof EditDryRun) return e.result as OrderEditTotal;
     throw e;

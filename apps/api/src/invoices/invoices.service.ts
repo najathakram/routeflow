@@ -399,7 +399,7 @@ export class InvoicesService {
     private readonly numbering: NumberingService,
     private readonly sellingRestrictions: SellingRestrictionsService,
     // #2198/SA-397: flag.msrp asks the same evaluation point as the route guard.
-    private readonly authority: EntitlementAuthority,
+    readonly authority: EntitlementAuthority,
     @Optional() private readonly featureConfig?: FeatureConfigService,
     @Optional() private readonly idempotency?: IdempotencyService, // IF-1a: POST /invoices replay
     @Optional() private readonly policies?: PolicyService, // W-1963: credit.limitMode (absent in a spec = unset)
