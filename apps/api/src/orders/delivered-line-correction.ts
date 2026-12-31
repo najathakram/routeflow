@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AfterCommit } from "../common/after-commit";
@@ -35,6 +35,7 @@ import {
 } from "./delivered-line-facts";
 import { CORRECTABLE_STATUSES, isAdminForCorrection } from "./delivered-line-edit-mode";
 import {
+  asBilled,
   assertBillOnlyShape,
   assertDeliveredFiguresKnown,
   assertDeliveredLinesUntouched,
@@ -56,6 +57,7 @@ import {
 import { markRaised, sameLines, stampAddedCharges } from "./delivered-stamp";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
+import { followInvoiceLines } from "../invoices/correction/follow-invoice-lines";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
 import {
   assertEachSiblingKeepsALine,
@@ -191,6 +193,8 @@ export interface DeliveredLineEdit {
     creditLock?: () => Promise<unknown>,
   ): Promise<void>;
   assertLocked(tx: any, held: DeliveredModeInput["held"]): Promise<DeliveredModes>;
+  /** What the credit limit compares `newTotal` with; on a sale edit the difference is what its written invoices rose. */
+  totalBefore(tx: any, orderTotal: number, newTotal: number): Promise<number>;
   /** Call after `assertLocked` (it reads the locked status that decides the strip). */
   reduce<T extends DeliveredLockEntry>(
     modes: DeliveredModes,
@@ -202,6 +206,8 @@ export interface DeliveredLineEdit {
     held: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>,
     status: string,
     carrier: CarrierEditGuard,
+    /** W-3683: an ask for the total goes on where the save stops to ask. */
+    ask?: boolean,
   ): {
     routedByHeldLines: boolean;
     hasCorrectEntry: boolean;
@@ -237,6 +243,8 @@ export interface DeliveredLineEdit {
     resyncFollows?: boolean,
     /** W-3747: the return this save carries; a new price reaches the invoice before the return is credited from it. */
     ret?: PreparedInlineReturn | null,
+    /** W-3802: a sale edit's credit check, run once its invoices are written and before a dry run stops. */
+    credit?: (() => Promise<unknown>) | null,
   ): Promise<void>;
   /** SA-1544 (ar): this attempt restated the invoices inside the edit tx, so the post-commit tail neither resyncs nor follows prices. */
   restatedInTx(): boolean;
@@ -254,7 +262,10 @@ export interface DeliveredLineEdit {
     unbilled: number;
     behind: any[];
   };
-  /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
+  /**
+   * SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. Headroom over Prisma's 5 s default: the merge
+   * branch issues per-line queries inside the transaction (same shape as create()'s in-tx per-line work).
+   */
   txOptions(): { timeout: number };
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
   flushAfterCommit(): void;
@@ -325,6 +336,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   // IF-1S PR 2 / W-2574: the switch, read once per request (the facts and the engine share the answer). W-3734: a sent
   // sale's own edit follows the invoice-led rules whatever the switch says; `isSaleEdit` decided who may make one.
   let invoiceLedRead: Promise<boolean> | undefined;
+  let billed = 0; // what the sale's invoices billed before this attempt
+  const billedNow = async (tx: any): Promise<number> => {
+    const where = { orderId: i.order.id, status: { not: InvoiceStatus.VOID } };
+    const live: any[] = await tx.invoice.findMany({ where, select: { total: true } });
+    return sumSignedMoney(live.map((inv) => Number(inv.total)));
+  };
   let ledOn = false; // the read's answer, for the sync `judgeFlags`
   const ledRead = (): Promise<boolean> =>
     (invoiceLedRead ??= (
@@ -456,7 +473,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
-    async restateInvoices(tx, corrected, resyncFollows, ret) {
+    async restateInvoices(tx, corrected, resyncFollows, ret, credit) {
       /** W-3747: what the after-save step would write, written now; that step then finds it done. */
       const invoicesFirst = async (): Promise<void> => {
         const staff = i.user?.role === UserRole.OPERATOR || i.user?.role === UserRole.TENANT_ADMIN;
@@ -501,6 +518,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (excess.pending.length > 0) throw new ConflictException(excess.pending[0].body);
         if (i.correction)
           await endCorrection(db, i.correction, i.order.id, cutLine, restated || kept, saleBefore);
+        await credit?.(); // W-3802
         await dryRunStop(db);
         if (!(rebuilds || laterHeld || kept) || isStampedAnswerOnly(i.dto)) return;
         owedInvoiceId = await noteOwed(
@@ -686,6 +704,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       behind = (await loadResyncInputs(tx, i.order.id, ""))?.pairs ?? [];
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
+      if (i.sale) {
+        billed = await billedNow(tx);
+        await followInvoiceLines(tx, i.order.id, held); // W-3802
+      }
       const counted = await countsOf(tx, held, lockedStatus);
       held.forEach((l, n) => Object.assign(l, counted[n])); // the caller's rows: every later reader agrees
       untouchedOld = counted.filter(
@@ -702,15 +724,19 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         projectedNow != null &&
         !ledByFacts(modes) &&
         [...modes.values()].some((d) => d.mode === "CORRECT");
-      await assertFigures(held, lockedStatus, modes);
+      const seen = held.map(asBilled); // W-3802
+      await assertFigures(seen, lockedStatus, modes);
       if (!returnsLockTaken && [...modes.values()].some((d) => d.mode === "CORRECT"))
         throw changedDuringEdit(); // CORRECT under the lock, but the returns lock was not the first statement: nothing is written
-      assertWith(held, lockedStatus, modes);
-      hasCorrectEntry = correctEntryOf(i.dto.items, held, modes);
+      assertWith(seen, lockedStatus, modes);
+      hasCorrectEntry = correctEntryOf(i.dto.items, seen, modes);
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
       return modes;
     },
-    reduce: (modes, held, items) => {
+    totalBefore: async (tx, orderTotal, newTotal) =>
+      i.sale ? sumSignedMoney([newTotal, billed, -(await billedNow(tx))]) : orderTotal,
+    reduce: (modes, booked, items) => {
+      const held = booked.map(asBilled);
       // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own
       // quantity goes along, whatever the line is by now (a return, another box size), or the change would be dropped
       const kept = !factsOfModes(modes)?.inPlaceLineIds
@@ -727,7 +753,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         ledByFacts(modes),
       );
     },
-    judgeFlags: (held, status, carrier) => {
+    judgeFlags: (held, status, carrier, ask) => {
       restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
       fullyBilledBefore = false;
@@ -737,7 +763,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return {
         excessToCredit: excess,
         unbilled,
-        preview: i.dto.previewReturn,
+        preview: ask || i.dto.previewReturn,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the

@@ -116,3 +116,42 @@ describe("buyer invoice detail: the levy is its own named charge (row 398)", () 
     expect(screen.queryByTestId(/^invoice-tile-charge-/)).toBeNull();
   });
 });
+
+describe("buyer invoice detail: the tiles add up to the total (W-3199)", () => {
+  // [what, the invoice, the Discount tile, the Shipping tile]
+  it.each<[string, Partial<BuyerInvoiceDetail>, string | null, string | null]>([
+    ["a discount", { discount: 5.2, total: 22.52 }, "-$5.20", null],
+    ["shipping", { shippingFee: 4, total: 31.72 }, null, "$4.00"],
+    ["both", { discount: 5.2, shippingFee: 4, total: 26.52 }, "-$5.20", "$4.00"],
+    ["neither", { total: 27.72 }, null, null],
+    [
+      "an older server without the fields",
+      { discount: undefined, shippingFee: undefined, total: 27.72 },
+      null,
+      null,
+    ],
+    [
+      "a charge named like a tile",
+      {
+        discount: 5.2,
+        shippingFee: 4,
+        total: 27.52,
+        chargeLines: [{ key: "cat-1", label: "Shipping", amount: 1 }],
+      },
+      "-$5.20",
+      "$4.00",
+    ],
+  ])("%s", (_name, over, discount, shipping) => {
+    const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    mockUseBuyerInvoice.mockReturnValue({
+      data: makeInvoice({ subtotal: 26, taxAmount: 1.72, ...over }),
+      isLoading: false,
+      isError: false,
+    });
+    renderWithProviders(<Page />);
+    expect([tile("discount"), tile("shipping")]).toEqual([discount, shipping]);
+    // the tiles are keyed apart even when a charge carries the same name
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+    errors.mockRestore();
+  });
+});

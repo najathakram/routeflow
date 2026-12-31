@@ -31,6 +31,7 @@ import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
+import { EditOnOrderLink } from "../_components/EditOnOrder";
 import { useStartCarry } from "./_components/useStartCarry";
 import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
@@ -1583,6 +1584,7 @@ export default function EditInvoicePage() {
     const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
+        orderWay={<EditOnOrderLink invoice={invoice} />}
         emailed={emailedOf(invoice.sendState)}
         body={review.dto}
         orderNumber={orderNo}

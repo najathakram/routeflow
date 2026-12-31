@@ -654,7 +654,7 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
   });
   it("R-3316 audit shares sum to the posted 120.00 with open orders: 10 at 50, 2 out and not invoiced before E (96 / 24 / 0)", async () => {
     const s = await seed("2026-03-01T15:00:00Z");
-    await sale(s, 2, "2027-01-01T00:00:00Z", "2026-03-02T15:00:00Z");
+    await sale(s, 2, "2099-01-01T00:00:00Z", "2026-03-02T15:00:00Z"); // invoiced after the posting: far ahead
     await withService(s, async (svc, as) => {
       const id = await chargeId(s);
       await as(() => svc.postPoCharge(s.po.id, id, s.userId));

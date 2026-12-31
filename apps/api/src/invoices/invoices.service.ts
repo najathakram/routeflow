@@ -1430,8 +1430,8 @@ export class InvoicesService {
     orderId: string,
     opts: drafts.DraftReconcileOpts & { tx: any },
   ) {
-    const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const db = opts.tx;
+    const tz = await tenantTimeZone(db, { tenantId: this.prisma.getTenantId() }); // SA-495a: the tenant's due day, once per call
     const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
@@ -1866,8 +1866,8 @@ export class InvoicesService {
       held?: HeldCounts;
     },
   ): Promise<any[]> {
-    const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const tenantId = this.prisma.getTenantId();
+    const tz = await tenantTimeZone(db, { tenantId }); // SA-495a: the tenant's due day, once per call
     const customer = await db.customer.findFirst({
       where: { id: order.customerId },
       select: { isTaxExempt: true },

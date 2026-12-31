@@ -9,14 +9,27 @@ jest.mock("../invoices/invoice-pdf.service", () => ({
 }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
-import { Logger } from "@nestjs/common";
+import { ForbiddenException, INestApplication, Logger } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
 import { sumSignedMoney } from "@routeflow/pricing";
+import request from "supertest";
+import { BuyerController } from "../buyer/buyer.controller";
+import { BuyerJwtAuthGuard } from "../buyer/guards/buyer-jwt-auth.guard";
+import { BuyerSellerContextGuard } from "../buyer/guards/buyer-seller-context.guard";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { buildGlobalValidationPipe } from "../common/global-validation-pipe";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
+import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { NumberingService } from "../import/numbering.service";
 import { buildOrderStockWorld } from "../inventory/testing/order-stock-world";
 import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { saveNotesAlone, type NotesEdit } from "./note-alone";
 import { askEditTotal } from "./order-edit-total";
+import { OrdersController } from "./orders.controller";
+import { OrdersService } from "./orders.service";
 
 type Row = Record<string, any>;
 const deal = (type: string, value: number, minQty: number | null, over: Row = {}) => [
@@ -24,6 +37,8 @@ const deal = (type: string, value: number, minQty: number | null, over: Row = {}
 ];
 const BUY2GET1 = deal("BUY_N_GET_M", 1, 2);
 const BUY5GET1 = deal("BUY_N_GET_M", 1, 5);
+/** 10 % off from 12 pieces. */
+const BREAK12 = deal("QTY_BREAK", 10, 12);
 const TAX = "8.25";
 const BOX = 12;
 const boxes = (n: number, unitPrice: number, over: Row = {}): Row => ({
@@ -90,6 +105,7 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     Object.assign(w.orders, {
       gateway,
       invoicesService: invoices,
+      saveNotesAlone: (edit: NotesEdit) => saveNotesAlone(w.prisma, edit),
       fromOrder: new UpdateFromOrderService(w.prisma as any, invoices),
       systemConfig: config,
       promotionsService: { activeForCatalog: async () => state.promos },
@@ -113,6 +129,7 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     await w?.prisma.productUnit.deleteMany({ where: T });
     await w?.prisma.orderItem.deleteMany({ where: T });
     await w?.prisma.orderRevision.deleteMany({ where: T });
+    await w?.prisma.deliveryMutation.deleteMany({ where: T });
     await w?.prisma.order.deleteMany({ where: T });
     await w?.prisma.routeRunStop.deleteMany({ where: T });
     await w?.prisma.routeRun.deleteMany({ where: T });
@@ -127,7 +144,10 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     state.promos = [];
     state.taxRate = null;
     w.orders.oversellReader = { read: async () => ({ allowOversell: true }) };
-    await w.prisma.customer.update({ where: { id: w.customerId }, data: { creditLimit: null } });
+    await w.prisma.customer.update({
+      where: { id: w.customerId },
+      data: { creditLimit: null, isTaxExempt: false },
+    });
     jest.clearAllMocks();
   });
 
@@ -236,7 +256,7 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     for (const emit of Object.values(gateway)) expect(emit).not.toHaveBeenCalled();
     return answer;
   };
-  const save = (orderId: string, body: Row, user: any = w.jwt) =>
+  const save = (orderId: string, body: Row, user: any = w.jwt): Promise<any> =>
     w.inTenant(() =>
       user.role === "CUSTOMER"
         ? w.orders.updateOrderItems(orderId, copy(body), user, { buyerLineIds: true })
@@ -256,6 +276,7 @@ describeDb("W-3683: the answer is what the Save stores", () => {
         productId: l.productId,
         qty: Number(l.qty),
         freeUnits: l.promoFreeUnits ?? 0,
+        unitPrice: Number(l.unitPrice),
         subtotal: Number(l.subtotal),
       })),
     };
@@ -426,8 +447,8 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       const inlineReturn = { items: [] };
       expect((await quietAsk(o, { items: [], inlineReturn })).total).toBe(28.65);
     });
-    it("a new line at 0, a removed line, an unlisted line: in the save's own order", async () => {
-      const [a, b, c] = [await product(), await product(), await product()];
+    it("a removed line, an unlisted line, an added product: in the save's own order", async () => {
+      const [a, b] = [await product(), await product()];
       const o = await sell([
         { productId: a, qty: 1, unitPrice: 10 },
         { productId: b, qty: 1, unitPrice: 10 },
@@ -437,12 +458,10 @@ describeDb("W-3683: the answer is what the Save stores", () => {
         items: [
           { id: y.id, action: "DELETE" },
           { name: "Acme pallet fee", qty: 1, unitPrice: 3 },
-          { productId: c, qty: 0 },
           { productId: b, qty: 2 },
         ],
       });
       expect(got.lines[0].id).toBe(x.id);
-      // the save leaves a new line at 0 out
       expect(got.lines.map((l) => [l.productId, l.qty])).toEqual([
         [a, 1],
         [null, 1],
@@ -468,6 +487,33 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       const saved = await save(o, body).catch((e) => e);
       expect(asked.getStatus()).toBe(409);
       expect(asked.getResponse()).toEqual(saved.getResponse());
+    });
+    it("a line raised past a quantity break", async () => {
+      state.promos = BREAK12;
+      const o = await sell([{ productId: await product(), qty: 6, unitPrice: 10 }]);
+      const [{ id }] = await linesOf(o);
+      await askThenSave(o, { items: [{ id, qty: 12 }] });
+    });
+    it("a price adjusted by hand and not sent again: the price the save keeps, also under a deal", async () => {
+      state.promos = BREAK12;
+      const [a, b] = [await product(), await product()];
+      const by = { originalPrice: 10, priceType: "MANUAL", overrideReason: "agreed" };
+      const o = await sell([
+        { productId: a, qty: 6, unitPrice: 8, ...by },
+        { productId: b, qty: 1, unitPrice: 10 },
+      ]);
+      const [x, y] = await linesOf(o);
+      const beside = await askThenSave(o, { items: [{ id: y.id, qty: 2 }] });
+      expect(beside.lines[0]).toMatchObject({ unitPrice: 8, subtotal: 48 });
+      const raised = await askThenSave(o, { items: [{ id: x.id, qty: 12 }] });
+      expect(raised.lines[0]).toMatchObject({ unitPrice: 8, subtotal: 96 });
+    });
+    it("a tax-exempt customer: no sales tax, no category tax", async () => {
+      await w.prisma.customer.update({ where: { id: w.customerId }, data: { isTaxExempt: true } });
+      const { o, x } = await cents("PENDING", { status: "DRAFT" });
+      const got = await askThenSave(o, { items: [{ id: x.id, qty: 4 }] });
+      // 4 x 10.10 + 3 x 10.10 - 10.00 + 5.00
+      expect(got).toMatchObject({ subtotal: 70.7, tax: 0, categoryTax: 0, total: 65.7 });
     });
     it("a draft order", async () => {
       const o = await sell([{ productId: await product(), qty: 2, unitPrice: 10 }], {
@@ -555,6 +601,23 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       ]);
       expect((await askThenSave(o, await list(o, { 0: to * BOX }), buyer)).total).toBe(total);
     });
+    it("a line raised past a quantity break: 12 at 9.00", async () => {
+      state.promos = BREAK12;
+      const o = await sell([{ productId: await product(), qty: 6, unitPrice: 10 }]);
+      const got = await askThenSave(o, await list(o, { 0: 12 }), buyer);
+      expect(got.lines[0]).toMatchObject({ unitPrice: 9, subtotal: 108 });
+    });
+    it("a price adjusted by hand, another line raised, a deal running: the price the save keeps", async () => {
+      state.promos = BREAK12;
+      const [a, b] = [await product(), await product()];
+      const by = { originalPrice: 10, priceType: "MANUAL", overrideReason: "agreed" };
+      const o = await sell([
+        { productId: a, qty: 12, unitPrice: 8, ...by },
+        { productId: b, qty: 1, unitPrice: 10 },
+      ]);
+      const got = await askThenSave(o, await list(o, { 1: 2 }), buyer);
+      expect(got.lines[0]).toMatchObject({ unitPrice: 8, subtotal: 96 });
+    });
     it("another customer's order: the save's own refusal, nothing written", async () => {
       const o = await sell([{ productId: await product(), qty: 1, unitPrice: 10 }]);
       const body = await list(o, { 0: 2 });
@@ -565,6 +628,19 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       expect(asked.getResponse()).toEqual(saved.getResponse());
       expect(await everything()).toEqual(before);
     });
+    it.each([false, true])(
+      "more than 100,000 of a line: the save's own refusal (added: %s)",
+      async (added) => {
+        const p = await product();
+        const o = await sell([{ productId: p, qty: 1, unitPrice: 10 }]);
+        const more = added ? [{ productId: await product(), qty: 100_001 }] : [];
+        const body = await list(o, added ? {} : { 0: 100_001 }, more);
+        const asked = await ask(o, body, buyer).catch((e) => e);
+        const saved = await save(o, body, buyer).catch((e) => e);
+        expect(asked.getStatus()).toBe(400);
+        expect(asked.getResponse()).toEqual(saved.getResponse());
+      },
+    );
     it("ackSentRevert is taken from the portal too, and means nothing there", async () => {
       const o = await sell([{ productId: await product(), qty: 1, unitPrice: 10 }]);
       const body = await list(o, { 0: 2 });
@@ -614,6 +690,12 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       [
         "0 Cases + 8 pcs, price 30.00",
         EIGHT,
+        { unitLabel: "Case", unitPrice: 30, boxes: 0, pieces: 8 },
+        20,
+      ],
+      [
+        "0 Cases + 8 pcs, price 30.00, delivered",
+        { ...EIGHT, ...DELIVERED, deliveredQty: 8 },
         { unitLabel: "Case", unitPrice: 30, boxes: 0, pieces: 8 },
         20,
       ],
@@ -724,20 +806,6 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     expect(same).toMatchObject({ total: 20, lines: [{ productId: a, qty: 2 }] });
   });
 
-  it("a note alone on an order whose invoice has a payment: the ask saves no note", async () => {
-    const o = await sell([{ productId: await product(), qty: 2, unitPrice: 10 }]);
-    const [x] = await linesOf(o);
-    const inv = await bill(o, [x.id], { status: "SENT", sentAt: new Date() });
-    await pay(inv.id);
-    const before = await everything();
-    const body = { items: [{ id: x.id, notes: "ring first" }] };
-    const asked = await ask(o, body).catch((e) => e);
-    const saved = await save(o, body).catch((e) => e); // the save's first answer; its route then saves the note alone
-    expect(asked.getStatus()).toBe(400);
-    expect(asked.getResponse()).toEqual(saved.getResponse());
-    expect(await everything()).toEqual(before);
-  });
-
   it("over the credit limit and out of stock: a figure, where the save refuses", async () => {
     await w.prisma.customer.update({ where: { id: w.customerId }, data: { creditLimit: 1 } });
     w.orders.oversellReader = { read: async () => ({ allowOversell: false }) };
@@ -747,6 +815,260 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     const body = { items: [{ id: x.id, qty: 500 }] };
     expect((await quietAsk(o, body)).total).toBe(5000);
     await expect(save(o, body)).rejects.toBeDefined();
+  });
+
+  it.each(["licence", "selling restriction"])(
+    "a %s that refuses the save: a figure all the same, and the one stored once it is lifted",
+    async (which) => {
+      const { authGuard, sellingRestrictions } = w.orders;
+      const refuse = jest.fn().mockRejectedValue(new ForbiddenException("NOT_FOR_SALE"));
+      const o = await sell([{ productId: await product(), qty: 1, unitPrice: 10 }]);
+      const body = { items: [{ productId: await product(), qty: 2 }] };
+      let got: Row;
+      try {
+        if (which === "licence") w.orders.authGuard = { assertAuthorizedOrThrow: refuse };
+        else
+          w.orders.sellingRestrictions = {
+            getPolicy: async () => ({ enabled: true, addressPrecedence: "BILLING_FIRST" }),
+            assertLinesSellable: refuse,
+          };
+        got = await quietAsk(o, body);
+        expect(refuse).not.toHaveBeenCalled();
+        await expect(save(o, body)).rejects.toThrow("NOT_FOR_SALE");
+      } finally {
+        Object.assign(w.orders, { authGuard, sellingRestrictions });
+      }
+      expect(got.total).toBe(30);
+      await save(o, body);
+      expect(noIds(got)).toEqual(await stored(o));
+    },
+  );
+
+  describe("over HTTP, the two real routes", () => {
+    let app: INestApplication;
+    beforeAll(async () => {
+      const as = (fill: (req: any) => void) => ({
+        canActivate: (c: any) => {
+          fill(c.switchToHttp().getRequest());
+          return true;
+        },
+      });
+      const module = await Test.createTestingModule({
+        controllers: [OrdersController, BuyerController],
+        providers: [
+          { provide: OrdersService, useValue: w.orders },
+          { provide: PrismaService, useValue: w.prisma },
+          { provide: TenantContextService, useValue: w.orders.tenantCtx },
+        ],
+      })
+        .useMocker(
+          () =>
+            new Proxy(
+              {},
+              { get: (_t, p) => (p === "then" || typeof p === "symbol" ? undefined : jest.fn()) },
+            ),
+        )
+        .overrideGuard(JwtAuthGuard)
+        .useValue(as((req) => (req.user = { ...w.jwt, role: "TENANT_ADMIN" })))
+        .overrideGuard(BuyerJwtAuthGuard)
+        .useValue(as(() => undefined))
+        .overrideGuard(BuyerSellerContextGuard)
+        .useValue(
+          as(
+            (req) =>
+              (req.buyerCustomer = {
+                ...T,
+                tenantSlug: w.slug,
+                customerId: w.customerId,
+                userId: w.jwt.sub,
+              }),
+          ),
+        )
+        .compile();
+      app = module.createNestApplication({ logger: false });
+      app.useGlobalPipes(buildGlobalValidationPipe());
+      app.use((_req: any, _res: any, next: any) => void w.orders.tenantCtx.run(w.tenantId, next));
+      await listenOnLoopback(app);
+    });
+    afterAll(() => app?.close());
+
+    it.each([
+      ["the office", "/orders", (l: Row) => ({ id: l.id })],
+      [
+        "the customer",
+        "/buyer/orders",
+        (l: Row) => ({ orderItemId: l.id, productId: l.productId }),
+      ],
+    ])("%s: the answer, then the save; a count of 0 is a 400 on both", async (_n, path, names) => {
+      const http = request(app.getHttpServer());
+      const o = await sell([{ productId: await product(), qty: 1, unitPrice: 10 }]);
+      const [l] = await linesOf(o);
+      const url = `${path}/${o}/items`;
+      const body = (qty: number) => ({ items: [{ ...names(l), qty }] });
+      const before = await everything();
+      const zero = await http.post(`${url}/total`).send(body(0));
+      expect(zero.status).toBe(400);
+      const got = await http.post(`${url}/total`).send(body(3));
+      expect(got.status).toBe(200);
+      expect(await everything()).toEqual(before);
+      expect((await http.patch(url).send(body(0))).body).toEqual(zero.body);
+      expect((await http.patch(url).send(body(3))).status).toBe(200);
+      expect(noIds(got.body)).toEqual(await stored(o));
+      expect(got.body.total).toBe(30);
+    });
+    /** 4 at 10.00 and 2 at 5.00, all of it billed: 50.00. */
+    const billed = async (status: string, paid: number) => {
+      const [a, b] = [await product(), await product({ pricePerUnit: 5 })];
+      const o = await sell(
+        [
+          { productId: a, qty: 4, unitPrice: 10 },
+          { productId: b, qty: 2, unitPrice: 5 },
+        ],
+        { status },
+      );
+      const lines = await linesOf(o);
+      for (const [i, l] of lines.entries()) {
+        const part = status === "PARTIALLY_DELIVERED";
+        if (status === "DELIVERED" || (part && i === 0))
+          await w.prisma.orderItem.update({
+            where: { id: l.id },
+            data: { deliveredQty: part ? 2 : l.qty, status: part ? "PARTIAL" : "DELIVERED" },
+          });
+      }
+      const inv = await bill(
+        o,
+        lines.map((l) => l.id),
+        { status: "SENT", sentAt: new Date() },
+      );
+      if (paid) await pay(inv.id, paid);
+      if (paid === 50)
+        await w.prisma.invoice.update({ where: { id: inv.id }, data: { status: "PAID" } });
+      return { o, x: lines[0].id, y: lines[1].id };
+    };
+    it("a note alone on an order whose invoice has a payment: answered, not saved; the save stores it", async () => {
+      const http = request(app.getHttpServer());
+      const { o, x } = await billed("PENDING", 5);
+      for (const body of [
+        { items: [{ id: x, notes: "ring first" }] },
+        { items: [], orderNotes: "x" },
+      ]) {
+        const before = await everything();
+        const asked = await http.post(`/orders/${o}/items/total`).send(body);
+        expect(asked.status).toBe(200);
+        expect(await everything()).toEqual(before);
+        expect((await http.patch(`/orders/${o}/items`).send(body)).status).toBe(200);
+        expect(noIds(asked.body)).toEqual(await stored(o));
+        expect(asked.body.total).toBe(50);
+      }
+      expect((await linesOf(o))[0].notes).toBe("ring first");
+    });
+    it("every edit the save takes on a sent, part-paid, paid or delivered order is answered with its figures", async () => {
+      const http = request(app.getHttpServer());
+      const extra = await product();
+      const edits: Record<string, (x: string, y: string) => Row> = {
+        "count up": (x) => ({ items: [{ id: x, qty: 6 }] }),
+        "count down": (x) => ({ items: [{ id: x, qty: 3 }] }),
+        "price up": (x) => ({ items: [{ id: x, unitPrice: 12, overrideReason: "agreed" }] }),
+        "price down": (x) => ({ items: [{ id: x, unitPrice: 8, overrideReason: "agreed" }] }),
+        "same count": (x) => ({ items: [{ id: x, qty: 4 }] }),
+        "line note": (x) => ({ items: [{ id: x, notes: "ring first" }] }),
+        "order note": () => ({ items: [], orderNotes: "ring first" }),
+        "note and price": (x) => ({ items: [{ id: x, notes: "n", unitPrice: 12 }] }),
+        "add a line": () => ({ items: [{ productId: extra, qty: 1 }] }),
+        "delete a line": (_x, y) => ({ items: [{ id: y, action: "DELETE" }] }),
+        "cancel a line": (_x, y) => ({ items: [{ id: y, action: "CANCEL" }] }),
+        "a fee": () => ({ items: [], shippingFee: 7 }),
+      };
+      const wrong: string[] = [];
+      const seen: string[] = [];
+      for (const status of ["PENDING", "OUT_FOR_DELIVERY", "PARTIALLY_DELIVERED", "DELIVERED"])
+        for (const paid of [0, 5, 50])
+          for (const [name, edit] of Object.entries(edits)) {
+            const { o, x, y } = await billed(status, paid);
+            const url = `/orders/${o}/items`;
+            const body = edit(x, y);
+            const asked = await http.post(`${url}/total`).send(body);
+            const sure = { ...body, ackSentRevert: true };
+            let saved = await http.patch(url).send(sure);
+            const plan = saved.body.invoicePreview; // the page's "Update invoice and save"
+            if (saved.status === 409 && plan)
+              saved = await http.patch(url).send({
+                ...sure,
+                invoiceUpdate: {
+                  invoiceId: plan.invoiceId,
+                  choices: {},
+                  expectedUpdatedAt: plan.updatedAt,
+                  expectedNewTotal: plan.newInvoiceTotal,
+                  expectedOrderTotal: plan.orderTotalAfter,
+                },
+              });
+            const how = `${status}, paid ${paid}, ${name}${plan ? " (invoice updated)" : ""}`;
+            const code = saved.body.code ?? saved.body.message;
+            seen.push(
+              `${how}: save ${saved.status} ${code ?? ""}, ask ${asked.status} ${asked.body.total}`,
+            );
+            const same =
+              saved.status === 200
+                ? asked.status === 200 &&
+                  JSON.stringify(noIds(asked.body)) === JSON.stringify(await stored(o))
+                : asked.status === 200 || asked.body.code === saved.body.code;
+            if (!same)
+              wrong.push(`${how}: save ${saved.status} ${code}, ask ${JSON.stringify(asked.body)}`);
+          }
+      process.stdout.write(`W-3683 table:\n${seen.join("\n")}\n`);
+      expect(wrong).toEqual([]);
+    }, 240_000);
+    it("the customer: boxes and pieces that don't add up get the save's own 400", async () => {
+      const http = request(app.getHttpServer());
+      const p = await product({ unitsPerBox: BOX, pricePerUnit: 12 });
+      const o = await sell([{ productId: p, ...boxes(1, 12) }]);
+      const [l] = await linesOf(o);
+      const items = [{ orderItemId: l.id, productId: p, qty: 30, boxes: 2, pieces: 0 }];
+      const asked = await http.post(`/buyer/orders/${o}/items/total`).send({ items });
+      expect(asked.status).toBe(400);
+      const saved = await http.patch(`/buyer/orders/${o}/items`).send({ items });
+      expect(asked.body).toEqual(saved.body);
+    });
+  });
+
+  it.each([
+    ["not delivered, draft invoice", "PENDING", "DRAFT", { qty: 6 }, 70],
+    ["not delivered, sent invoice", "PENDING", "SENT", { qty: 4, unitPrice: 12 }, 58],
+    ["delivered, sent invoice", "DELIVERED", "SENT", { qty: 6 }, 70],
+    ["delivered, price down", "DELIVERED", "SENT", { qty: 4, unitPrice: 8 }, 42],
+  ])("the invoice-first switch on, %s", async (_name, status, sent, change, total) => {
+    const keys = ["invoice_edit_moves_stock", "invoice_edit_before_delivery"];
+    const featureConfig = {
+      getEffectiveMode: jest.fn(async (_t: string, key: string) =>
+        keys.includes(key) ? "on" : "unset",
+      ),
+    };
+    const were = [w.orders.featureConfig, invoices.featureConfig];
+    Object.assign(w.orders, { featureConfig });
+    Object.assign(invoices, { featureConfig });
+    try {
+      const o = await sell(
+        [
+          { productId: await product(), qty: 4, unitPrice: 10 },
+          { productId: await product({ pricePerUnit: 5 }), qty: 2, unitPrice: 5 },
+        ],
+        { status },
+      );
+      const lines = await linesOf(o);
+      if (status === "DELIVERED")
+        for (const l of lines)
+          await w.prisma.orderItem.update({
+            where: { id: l.id },
+            data: { deliveredQty: l.qty, status: "DELIVERED" },
+          });
+      const ids = lines.map((l) => l.id);
+      await bill(o, ids, { status: sent, sentAt: sent === "SENT" ? new Date() : null });
+      const body = { items: [{ id: ids[0], ...change }], ackSentRevert: true };
+      expect((await askThenSave(o, body)).total).toBe(total);
+      expect(featureConfig.getEffectiveMode).toHaveBeenCalledWith(w.tenantId, keys[0]);
+    } finally {
+      [w.orders.featureConfig, invoices.featureConfig] = were;
+    }
   });
 
   describe("beside a real Save", () => {
@@ -778,6 +1100,23 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       expect(all[5].status).toBe("fulfilled");
       expect((await stored(o)).total).toBe(30);
       expect((await ask(o, { items: [{ id, qty: 9 }] })).total).toBe(90);
+    });
+    it("ten asks at once on ten orders, then a Save on another: every ask answers, the Save lands", async () => {
+      const open10 = [];
+      for (let i = 0; i < 10; i++) {
+        const made = await open();
+        await bill(made.o, [made.id]);
+        open10.push(made);
+      }
+      const other = await open();
+      const all = open10.map(({ o, id }) => ask(o, { items: [{ id, qty: 7 }] }).catch((e) => e));
+      await new Promise((done) => setTimeout(done, 60));
+      const from = Date.now();
+      await save(other.o, { items: [{ id: other.id, qty: 3 }] });
+      const took = Date.now() - from;
+      process.stdout.write(`W-3683 timing: a Save beside ten asks ${took} ms\n`);
+      expect((await Promise.all(all)).map((a) => a.total ?? a.message)).toEqual(Array(10).fill(70));
+      expect(took).toBeLessThan(3_000); // 5.3 s when an ask waited for a second connection
     });
     it("a Save that meets an ask holding the order and its sent invoice waits and lands", async () => {
       const { o, id } = await open();

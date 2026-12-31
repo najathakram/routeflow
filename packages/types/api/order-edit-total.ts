@@ -7,6 +7,8 @@ export interface OrderEditTotalLine {
   /** Pieces. */
   qty: number;
   freeUnits: number;
+  /** The price the Save would store: a quantity deal can change it. */
+  unitPrice: number;
   subtotal: number;
 }
 

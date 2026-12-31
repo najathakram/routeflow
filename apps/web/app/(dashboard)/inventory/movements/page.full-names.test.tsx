@@ -3,9 +3,10 @@ import { renderWithProviders, screen } from "@/test-utils/render";
 import MovementsPage from "./page";
 
 /** SA-1216: a movement row and the product filter show a family variant as "<Family> - <Variant>". */
+let mockQuery = "";
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
-  useSearchParams: () => new URLSearchParams(""),
+  useSearchParams: () => new URLSearchParams(mockQuery),
   usePathname: () => "/inventory/movements",
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
@@ -20,6 +21,7 @@ jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({
     data: {
       data: [
+        { id: "fam-1", name: "Acme Vape", kind: "FAMILY" },
         {
           id: "v1",
           name: "Blueberry",
@@ -67,5 +69,14 @@ describe("Stock movements: full names (SA-1216)", () => {
       "/products/v1",
     );
     expect(screen.getByRole("option", { name: "Acme Vape - Blueberry" })).toBeInTheDocument();
+  });
+
+  it("a family heading is no choice, but stays when the page was opened for it (B1216)", () => {
+    const { unmount } = renderWithProviders(<MovementsPage />);
+    expect(screen.queryByRole("option", { name: "Acme Vape" })).toBeNull();
+    unmount();
+    mockQuery = "product=fam-1";
+    renderWithProviders(<MovementsPage />);
+    expect(screen.getByRole("option", { name: "Acme Vape", selected: true })).toBeInTheDocument();
   });
 });

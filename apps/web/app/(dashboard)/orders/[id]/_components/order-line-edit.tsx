@@ -29,6 +29,7 @@ import {
 } from "./DeliveredLineLock";
 import {
   correctedQtyFields,
+  deliveredNoteQty,
   isLineCorrectable,
   lockedLineHint,
   takeOffFields,
@@ -99,8 +100,8 @@ export interface EditItemState {
   correctable?: boolean;
   /** SA-1506: the sentence under a LOCKED delivered line (the server's reason, worded by `lockedLineHint`). */
   lockedHint?: string;
-  /** The delivered quantity a correctable line shows in its note. */
-  deliveredNote?: number;
+  /** What was delivered, for a correctable line's note: the words, or a plain number of the stored unit (`deliveredNoteQty`). */
+  deliveredNote?: number | string;
   /** W-1764: the amount off staff typed that was refused (above the price). Edit state only, never submitted. */
   refusedOff?: number;
   priceEdited?: boolean; // #2381: the operator typed this price (picker remounts keep it)
@@ -399,9 +400,7 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
   const ownLinePack = lineDisplayPack(li);
   const noPack = own.kind === "none"; // sold with no pack: a plain line, no split sent
   return {
-    ...(isLineCorrectable(li)
-      ? { correctable: true, deliveredNote: Number(li.deliveredQty ?? 0) }
-      : {}),
+    ...(isLineCorrectable(li) ? { correctable: true, deliveredNote: deliveredNoteQty(li) } : {}),
     ...(li.lineEditMode === "LOCKED" ? { lockedHint: lockedLineHint(li, label) } : {}),
     id: li.id,
     isUnlisted,
@@ -1537,7 +1536,12 @@ export function EditableLineItems({
 
           {isLocked(item.id) && !item.cancelled && <DeliveredLockedHint text={item.lockedHint} />}
           {item.correctable && !item.cancelled && (
-            <CorrectableLineNote qty={item.deliveredNote ?? 0} unit={item.unit} />
+            <CorrectableLineNote
+              qty={item.deliveredNote ?? 0}
+              unit={
+                typeof item.deliveredNote === "string" ? null : (item.originalUnit ?? item.unit)
+              }
+            />
           )}
           {takeOffId === item.id && (
             <TakeOffConfirm

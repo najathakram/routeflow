@@ -323,3 +323,47 @@ describe("W-2871: typing 0 does not take a 0 Cases + 8 pcs line off", () => {
     expect(await saved()).toEqual([{ productId: "p-1", qty: 36, orderItemId: "li-1" }]);
   });
 });
+
+describe("W-3066: on a phone both rows say what the price is per, as the shop tiles do", () => {
+  const cola = (unitsPerBox: number | null, unit = "each") => ({
+    product: { id: "p-1", name: "Sample Cola 12oz", unit, unitsPerBox },
+  });
+  const single = { qty: 3, boxes: null, pieces: null, unitsPerBox: null, ...cola(null) };
+  const inCases = { unitPrice: 24, unitLabel: "Case", ...cola(6) };
+
+  // [what, the stored line, the words]
+  it.each<[string, Record<string, unknown>, string]>([
+    ["whole boxes", {}, "$18.00 per box"],
+    ["3 boxes and 2 pieces", { qty: 38, pieces: 2, unitPrice: 60 }, "$60.00 per box"],
+    ["loose pieces of a box", { qty: 6, boxes: 0, pieces: 6 }, "$18.00 per box"],
+    ["a Case line", inCases, "$24.00 per case"],
+    ["a Case line with loose pieces", { ...inCases, qty: 44, pieces: 8 }, "$24.00 per case"],
+    ["single pieces", single, "$18.00 each"],
+    // the unit the line was sold in, not the product's own
+    [
+      "a Piece on a product sold by the case",
+      { ...single, unitsPerBox: 1, unitLabel: "Piece", ...cola(12, "case") },
+      "$18.00 per piece",
+    ],
+    ["a Case on a product sold by the box", { ...inCases, ...cola(6, "box") }, "$24.00 per case"],
+    [
+      "a Pallet on a product sold by the case",
+      { qty: 144, unitsPerBox: 48, unitLabel: "Pallet", ...cola(12, "case") },
+      "$18.00 per pallet",
+    ],
+  ])("%s", (_name, over, words) => {
+    mockOrder = order([boxLine(over)]);
+    renderWithProviders(<BuyerOrderDetailPage />);
+    const readOnly = screen.getByText(/^· \$/);
+    expect(readOnly).toHaveTextContent(`· ${words}`);
+    expect(readOnly).toHaveClass("sm:hidden");
+    fireEvent.click(screen.getByRole("button", { name: /edit items/i }));
+    expect(within(controls().row).getByText(words)).toHaveClass("sm:hidden");
+  });
+
+  it("a custom line has no unit: each", () => {
+    mockOrder = order([boxLine({ ...single, productId: null, product: null, name: "Pallet fee" })]);
+    renderWithProviders(<BuyerOrderDetailPage />);
+    expect(screen.getByText(/^· \$/)).toHaveTextContent("· $18.00 each");
+  });
+});

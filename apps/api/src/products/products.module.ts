@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ProductFamiliesController } from "./product-families.controller";
 import { ProductFamiliesService } from "./product-families.service";
+import { ProductFamilyLinksService } from "./product-family-links.service";
 import { ProductsController } from "./products.controller";
 import { ProductPortalVisibilityController } from "./product-portal-visibility.controller";
 import { ProductPortalVisibilityService } from "./product-portal-visibility.service";
@@ -43,6 +44,7 @@ import { GatewaysModule } from "../gateways/gateways.module";
     ProductsService,
     ProductPortalVisibilityService,
     ProductFamiliesService,
+    ProductFamilyLinksService,
     ProductUnitsService,
     ProductPriceGridService,
     ProductPriceWriteService,

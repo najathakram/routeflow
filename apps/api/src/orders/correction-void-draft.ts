@@ -14,6 +14,7 @@ import { assertNoCashRefundOnInvoice } from "../invoices/invoice-cash-refund-gua
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { sourcedLiveNotesWhere } from "../invoices/invoice-void-tx";
 import { UNPROJECTED_CUTTING_MESSAGE, fill } from "./delivered-line-copy";
+import type { syncInvoicesAfterEdit } from "./order-edit-invoice-sync";
 
 /**
  * W-1726 PR1b: the void of an unsent draft and the cut of the line it shares with a paid invoice, in ONE edit transaction.
@@ -34,6 +35,13 @@ export interface CorrectionInput {
   read?: (tx: any) => Promise<unknown>;
 }
 
+/** W-3683: the transaction's one attempt gives up after `timeout` ms and ends at `stop`. */
+export interface EditAsk {
+  timeout: number;
+  /** In the edit's transaction, where it would commit. Always throws. */
+  stop(tx: any, routing: Parameters<typeof syncInvoicesAfterEdit>[2]): Promise<never>;
+}
+
 /** The runner-only fields of the fourth `updateOrderItems` argument. */
 export interface CorrectionEditOpts {
   sale?: SaleRevisionInput;
@@ -41,7 +49,7 @@ export interface CorrectionEditOpts {
   /** W-3578: ONLY the staff Merge. The typed day, saved together with the goods. */
   requestedDeliveryDate?: Date;
   /** W-3683: ONLY `askEditTotal`, never a body field: answer, then roll back. */
-  totalOnly?: boolean;
+  askOnly?: EditAsk;
 }
 
 export interface CorrectionDryRunFigures {

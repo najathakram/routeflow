@@ -282,7 +282,7 @@ function countedBalance(inv: BalancedInvoice): number {
  *      plain balance — pre-D6 behaviour, no remainder added.
  *
  * @param input.invoices  every NON-SETTLED invoice, drafts included, each with its `order`, plus
- *   the PAID invoices of the customer's OPEN orders (they cover their order). Settled invoices never
+ *   the PAID invoices of the customer's orders that are OPEN or have a draft (they cover their order). Settled invoices never
  *   add a balance, and cover ONLY an order that is open or carries a backed draft, so a caller that
  *   over-fetches can never inflate the figure.
  * @param input.openOrders  orders in OPEN_ORDER_STATUSES.
@@ -392,8 +392,8 @@ export function judgedExposure(
  * The ONLY reader. `db` is the (tenant-scoped) client the caller passes — the hard
  * block passes its transaction client, the statement passes `prisma.forTenant()`.
  * Reads non-settled invoices INCLUDING drafts, each with its order (the pure core splits
- * counted vs pending on it), the PAID invoices of the customer's OPEN orders (they cover their
- * order, B577 — bounded by the customer's open orders, never by their paid history) and the
+ * counted vs pending on it), the PAID invoices of the customer's orders that are OPEN or still have a
+ * DRAFT invoice (they cover their order, B577 — bounded by those orders, never by the paid history) and the
  * customer's open orders, then derives everything through `computeCreditExposure`.
  */
 export async function loadCreditExposure(
@@ -422,12 +422,17 @@ export async function loadCreditExposure(
       ...EXCLUDE_OPENING_INVOICES,
       OR: [
         { status: { notIn: CREDIT_NOT_APPLICABLE } },
-        // B577: a PAID invoice has no balance but still covers its OPEN order's value. Open orders
-        // only: delivered orders are terminal, so their paid invoices would grow with lifetime
-        // history on every credit check.
+        // B577: a PAID invoice has no balance but still covers its order's value where the max rule counts that order:
+        // it is open, or one of its invoices is still a DRAFT (a split sale). Other delivered orders are terminal, so
+        // their paid invoices would grow with lifetime history on every credit check.
         {
           status: { in: SETTLED_COVERING_STATUSES },
-          order: { status: { in: OPEN_ORDER_STATUSES } },
+          order: {
+            OR: [
+              { status: { in: OPEN_ORDER_STATUSES } },
+              { invoices: { some: { status: InvoiceStatus.DRAFT } } },
+            ],
+          },
         },
         // The edited order's own PAID invoices, whatever its status (an edit may target a
         // delivered order): its prepayment is netted out of its projected total.
