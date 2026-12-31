@@ -30,6 +30,8 @@ interface Props<C extends PickerCustomer> {
   onCreateNew?: (name: string) => void;
   error?: string;
   inputRef: React.Ref<HTMLInputElement>;
+  /** W-2975: the list pushes the content below it down, for a window that scrolls its body (it would clip a hanging list). */
+  listInFlow?: boolean;
 }
 
 /**
@@ -50,6 +52,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
   onCreateNew,
   error,
   inputRef,
+  listInFlow = false,
 }: Props<C>) {
   const show = listOpen && !!value && (results.length > 0 || searched);
   const nav = useListboxNav({
@@ -92,7 +95,10 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
           id={nav.listId}
           role="listbox"
           aria-label="Customers"
-          className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown"
+          className={cn(
+            !listInFlow && "absolute left-0 right-0 top-full z-10",
+            "mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown",
+          )}
         >
           {searched && held && (results.length === 0 || held.exactName) && (
             <li role="presentation">
