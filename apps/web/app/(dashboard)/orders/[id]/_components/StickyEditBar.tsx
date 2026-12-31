@@ -27,9 +27,9 @@ export function StickyEditBar({
 }: {
   children: React.ReactNode;
   className?: string;
-  /** The figure Save would commit, already formatted ("$30.00"): shown as "New total" beside Save so
+  /** The figure Save would commit, already formatted: shown as "New total" beside Save so
    *  it is on screen at the moment of the tap, not under the bar (apple-ux r3 Q24). */
-  total?: string;
+  total?: React.ReactNode;
 }) {
   const barRef = React.useRef<HTMLDivElement>(null);
   useBottomBarInset(barRef);

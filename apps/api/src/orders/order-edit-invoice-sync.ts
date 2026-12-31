@@ -109,6 +109,7 @@ export async function syncInvoicesAfterEdit(
     restatedRows?: any[]; // W-1763: the in-tx restatement's rebuilt rows
     /** W-2172: a stamped-line answer moves no money: no resync, no price follow. */
     skipInvoiceSync?: boolean;
+    notesAlone?: boolean; // W-3683: no price changed and no goods left, so the drafts have nothing to follow
     /** W-2667: not delivered, and the held lines read as not partly billed (the edit judge says so). */
     fullyBilledBefore?: boolean;
     /** W-2846: the lines billed short before the edit: a draft rebuilt here bills no more of them. */
@@ -185,12 +186,13 @@ export async function syncInvoicesAfterEdit(
     : undefined;
   const follows = only ? staffEdit && only.length > 0 : !rebuilt && (staffEdit || routing.unbilled);
   const lines =
-    follows && !only && report && routing.linesBefore
+    follows && !only && !routing.notesAlone && report && routing.linesBefore
       ? await changedLines(report.db, orderId, routing.linesBefore)
       : only; // W-3647
-  const followed = follows
-    ? await invoices.followPartialPrices(orderId, ...gives, lines, !!only)
-    : null;
+  const followed =
+    follows && !routing.notesAlone
+      ? await invoices.followPartialPrices(orderId, ...gives, lines, !!only)
+      : null;
   const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
   invoicesRestated.push(...restatedOf(followed?.rows, routing.behind));
   if (routing.keptInvoiceId && followed?.rows.length)

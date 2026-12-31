@@ -1,4 +1,4 @@
-import { countPieces, roundMoney, type HeldSplitLine } from "@routeflow/pricing";
+import { countPieces, roundMoney, unitLineCount, type HeldSplitLine } from "@routeflow/pricing";
 import { keptLooseSplit, requestsUnit } from "../orders/unit-line-build";
 import { displayLineDescription, type LooseLineProduct } from "./invoice-line-name";
 
@@ -63,10 +63,16 @@ export function uncarriedFigures(
  * already in the row's own figure. W-2801: an unchanged count keeps the row's loose pieces, as the order's writer does.
  */
 export const sentPieces = (
-  line: { qty?: unknown; unitLabel?: string | null },
-  row: HeldSplitLine | null | undefined,
+  line: { qty?: unknown; unitLabel?: string | null; unitPrice?: unknown },
+  row: (HeldSplitLine & { unitPrice?: unknown }) | null | undefined,
 ): number =>
   keptLooseSplit(line, row)?.qty ??
   (requestsUnit(line)
-    ? countPieces([{ quantity: num(line.qty), factor: num(row?.unitsPerBox) || 1 }])
+    ? // W-3832: an unchanged line is its row's own quantity, whatever the split says; at a new price the order counts it again
+      row?.unitLabel &&
+      text(line.unitLabel) === text(row.unitLabel) &&
+      num(line.qty) === unitLineCount(row) &&
+      (line.unitPrice == null || money(line.unitPrice) === money(row.unitPrice))
+      ? num(row.qty)
+      : countPieces([{ quantity: num(line.qty), factor: num(row?.unitsPerBox) || 1 }])
     : num(line.qty));

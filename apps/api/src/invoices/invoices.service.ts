@@ -335,7 +335,7 @@ import {
   externalPaidOn,
   type SendOpts,
 } from "./invoice-send-guard";
-import { writeOffInvoice } from "./invoice-write-off";
+import { reinstateInvoice, writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
 import { readCorrectIssued } from "./invoice-edit-policy";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
@@ -3833,11 +3833,11 @@ export class InvoicesService {
   }
 
   // ─── Write-off ────────────────────────────────────────────────────────────
-
   async writeOff(id: string, dto: WriteOffDto, actorId: string | null = null) {
-    // SA-1050 PR-1: the write-off lives in invoice-write-off.ts (one home for the bad-debt rules).
-    const deps = { prisma: this.prisma, commissionEngine: this.commissionEngine };
-    return writeOffInvoice(deps, await this.findOneOrThrow(id), dto, actorId);
+    return writeOffInvoice(this.paymentDeps(), await this.findOneOrThrow(id), dto, actorId);
+  }
+  async reinstate(id: string, dto: WriteOffDto, actorId: string | null = null) {
+    return reinstateInvoice(this.paymentDeps(), await this.findOneOrThrow(id), dto, actorId);
   }
 
   // ─── Delete ───────────────────────────────────────────────────────────────

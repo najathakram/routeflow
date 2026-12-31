@@ -1,0 +1,46 @@
+{
+  "_": "W-3832: the one test for a unit line nobody changed (same unit, count and price), read by apps/web/app/(dashboard)/invoices/[id]/edit/page.unchanged-line.test.tsx (what the form shows) and by order-carriable.spec.ts here (the pieces the save counts). The row is 80 pieces of 1.00 stored as 3 Cases of 24.",
+  "row": {
+    "qty": 80,
+    "boxes": 3,
+    "pieces": 0,
+    "unitsPerBox": 24,
+    "unitLabel": "Case",
+    "unitPrice": 24,
+    "subtotal": 80
+  },
+  "rows": [
+    {
+      "name": "nothing changed",
+      "qty": 3,
+      "unitPrice": 24,
+      "pieces": 80,
+      "shows": "$80.00",
+      "total": "$100.00"
+    },
+    {
+      "name": "4 Cases",
+      "qty": 4,
+      "unitPrice": 24,
+      "pieces": 96,
+      "shows": "$96.00",
+      "total": "$116.00"
+    },
+    {
+      "name": "2 Cases",
+      "qty": 2,
+      "unitPrice": 24,
+      "pieces": 48,
+      "shows": "$48.00",
+      "total": "$68.00"
+    },
+    {
+      "name": "a new price",
+      "qty": 3,
+      "unitPrice": 30,
+      "pieces": 72,
+      "shows": "$90.00",
+      "total": "$110.00"
+    }
+  ]
+}

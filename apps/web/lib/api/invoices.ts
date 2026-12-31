@@ -692,7 +692,7 @@ export function useUpdateInvoice({
 export function useChangeInvoiceCustomer() {
   const qc = useQueryClient();
   return useMutation<
-    Invoice & { customerMoveId?: string | null },
+    Invoice & { customerMoveId?: string | null; needsStop?: boolean },
     Error,
     { id: string } & ChangeInvoiceCustomerRequest
   >({
