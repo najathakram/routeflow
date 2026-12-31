@@ -3,6 +3,7 @@
 import * as React from "react";
 import { X, Sparkles, Check, Plus } from "lucide-react";
 import { Button, useToast, cn } from "@routeflow/ui/web";
+import { Cost, CostEye } from "./cost/CostDisplay";
 import { SupplierSelect } from "./SupplierSelect";
 import { SearchableProductPicker } from "./SearchableProductPicker";
 import { ProductCreateModal } from "./ProductCreateModal";
@@ -140,6 +141,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
               {item.invoiceNumber ? ` · ${item.invoiceNumber}` : ""}
             </h2>
           </div>
+          <CostEye className="ml-auto mr-2" />
           <button
             onClick={onClose}
             className="rounded-lg p-1.5 text-navy/70 transition-colors hover:bg-surface-raised hover:text-navy"
@@ -185,7 +187,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                         {line.matchedProductName ?? line.extractedName ?? "Custom line"}
                       </span>
                       <span className="shrink-0 text-navy/70">
-                        {line.qty} × {fmt(line.unitCost)}
+                        {line.qty} × <Cost>{fmt(line.unitCost)}</Cost>
                       </span>
                     </div>
                   );
@@ -202,7 +204,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                     >
                       {line.extractedName ?? "Unnamed line"}
                       <span className="ml-2 font-normal text-navy/70">
-                        {line.qty} × {fmt(line.unitCost)}
+                        {line.qty} × <Cost>{fmt(line.unitCost)}</Cost>
                       </span>
                     </p>
                     {line.matchedProductId && !picks[i] && !customized[i] && (

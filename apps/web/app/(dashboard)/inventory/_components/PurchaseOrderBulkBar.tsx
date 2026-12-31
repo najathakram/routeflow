@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { costInRange, MIN_QTY } from "./purchase-orders-edit";
 
 const btn =
@@ -58,6 +59,7 @@ export function PurchaseOrderBulkBar({
   const [value, setValue] = React.useState("");
   const [problem, setProblem] = React.useState("");
   const hintId = React.useId();
+  const { shown } = useCostDisplay();
   const ask = (a: Ask) => {
     setAsking(asking === a ? null : a);
     setValue("");
@@ -145,7 +147,7 @@ export function PurchaseOrderBulkBar({
               change{skipping > 0 && `, ${skipping} skipped`}
             </b>
           )}
-          {rows.length > 0 && (
+          {rows.length > 0 && shown && (
             <ul
               aria-label="Cost before and after"
               tabIndex={0}

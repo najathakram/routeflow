@@ -16,6 +16,7 @@ import {
   type ImportFileStatus,
   type ImportQueueItem,
 } from "@/lib/api/batch-import";
+import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { BatchItemReviewModal } from "@/components/BatchItemReviewModal";
 
 const STATUS_META: Record<
@@ -162,6 +163,7 @@ export default function BatchImportPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          {items.length > 0 && <CostEye />}
           {b && (
             <span className="self-center font-mono text-[11px] text-navy/50">
               AI scans: {b.meteredScans}
@@ -314,7 +316,7 @@ function QueueRow({
           {item.invoiceNumber ? ` · ${item.invoiceNumber}` : ""}
         </p>
         <p className="text-xs text-navy/50">
-          {item.total ? `$${item.total}` : "—"}
+          {item.total ? <Cost>{`$${item.total}`}</Cost> : "—"}
           {item.status === "NEEDS_REVIEW" && item.unreviewedLines > 0
             ? ` · ${item.unreviewedLines} ${item.unreviewedLines === 1 ? "line needs" : "lines need"} review`
             : ""}

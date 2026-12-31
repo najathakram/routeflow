@@ -1,0 +1,130 @@
+import * as React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { CostPage } from "@/test-utils/cost-page";
+import { ScanInvoiceModal } from "./ScanInvoiceModal";
+import { SameLinesBanner } from "./ScanInvoiceSameLines";
+
+/** W-3786: the scan window covers the page, so it carries the page's eye; every price and total read from the paper follows it. */
+const mockScan = jest.fn();
+let mockDuplicate: unknown = null;
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: jest.fn() }),
+}));
+jest.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { role: "OWNER" } }) }));
+jest.mock("@/lib/api/invoice-scan", () => ({
+  ...jest.requireActual("@/lib/api/invoice-scan"),
+  scanInvoice: (...a: unknown[]) => mockScan(...a),
+}));
+jest.mock("@/lib/api/inventory", () => ({
+  useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply" }] }),
+}));
+jest.mock("@/lib/api/finance", () => ({
+  useExpenseCategories: () => ({ data: [] }),
+  useCreateExpense: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/vendor-bills", () => ({
+  ...jest.requireActual("@/lib/api/vendor-bills"),
+  useCreateVendorBill: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  useReceiveVendorBill: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  useSaveProductMapping: () => ({ mutate: jest.fn() }),
+  useCheckVendorBillDuplicate: () => ({
+    // On a later tick, as the network answers
+    mutateAsync: () =>
+      new Promise((done) => setTimeout(() => done({ duplicate: mockDuplicate }), 50)),
+    isPending: false,
+  }),
+}));
+const mockProducts = { data: [], isLoading: false, isError: false };
+jest.mock("@/lib/api/products", () => ({ useProductsByIds: () => mockProducts }));
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(async () => ({ data: {} })) } }));
+jest.mock("@/lib/scan-invoice-tenant-dates", () => ({ useFillTenantDates: () => undefined }));
+jest.mock("./SupplierSelect", () => ({ SupplierSelect: () => null }));
+jest.mock("./SearchableProductPicker", () => ({ SearchableProductPicker: () => null }));
+jest.mock("./ProductCreateModal", () => ({ ProductCreateModal: () => null }));
+jest.mock("@/components/PdfPreview", () => ({
+  PDF_PREVIEW_UNAVAILABLE: "x",
+  PdfPreview: () => null,
+}));
+
+beforeAll(() => {
+  (URL as any).createObjectURL = jest.fn(() => "blob:x");
+  (URL as any).revokeObjectURL = jest.fn();
+});
+beforeEach(() => {
+  mockDuplicate = null;
+  mockScan.mockResolvedValue({
+    ...{ supplier: "Acme Supply", invoiceNumber: "A-1", invoiceDate: "2026-12-01" },
+    ...{ subtotal: 91.09, tax: 7.03, total: 98.12 },
+    items: [
+      // 3 x 17.38 = 52.14, as printed; 2 x 19.41 = 38.82, printed 38.95; 1 case of 12 from pieces
+      { extractedName: "Acme Cola", qty: 3, unitCost: 17.38, lineTotal: 52.14, confidence: "high" },
+      { extractedName: "Acme Lime", qty: 2, unitCost: 19.41, lineTotal: 38.95, confidence: "high" },
+    ],
+  });
+});
+
+const COSTS = ["17.38", "$52.14", "19.41", "$38.95", "$38.82", "$90.96", "$7.03", "$98.12"];
+const seen = (all = COSTS) => all.filter((c) => document.body.innerHTML.includes(c));
+const eyes = () => screen.queryAllByRole("button", { name: /^(show|hide) cost$/i });
+const open = async (page: { start?: "hidden" | "shown"; mayShow?: boolean } = {}) => {
+  const { container } = render(
+    <CostPage {...page}>
+      <ScanInvoiceModal open onClose={jest.fn()} />
+    </CostPage>,
+  );
+  fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+    target: { files: [new File(["x"], "inv.png", { type: "image/png" })] },
+  });
+  await screen.findByDisplayValue("Acme Cola");
+};
+
+it("hidden: no price or total, quantities stay, a line that does not add up still warns", async () => {
+  await open();
+  expect(seen()).toEqual([]);
+  expect(screen.getByDisplayValue("3")).toBeInTheDocument();
+  expect(screen.getAllByText("Doesn't add up")).toHaveLength(1);
+  expect(eyes()).toHaveLength(1);
+  fireEvent.click(eyes()[0]!);
+  expect(seen()).toEqual(COSTS);
+  expect(screen.queryByText("Doesn't add up")).toBeNull();
+});
+
+it.each([
+  ["starts shown", { start: "shown" as const }, COSTS],
+  ["no right to see costs", { mayShow: false }, []],
+])("%s", async (_, page, expected) => {
+  await open(page);
+  expect(seen()).toEqual(expected);
+  expect(eyes()).toHaveLength(expected.length ? 1 : 0);
+});
+
+it("one price can be opened and corrected without the right to see costs", async () => {
+  await open({ mayShow: false });
+  fireEvent.click(screen.getByRole("button", { name: /^Unit price, line 1: hidden/ }));
+  fireEvent.change(screen.getByDisplayValue("17.38"), { target: { value: "17.5" } });
+  expect(screen.getByDisplayValue("17.5")).toBeInTheDocument();
+  expect(document.body.innerHTML).not.toMatch(/19\.41|AI: \$/);
+});
+
+it("the bill warnings name the bill, not its amount", async () => {
+  mockDuplicate = { billId: "b1", billNumber: "BILL-7", totalOwed: 61.27, resumable: true };
+  await open();
+  expect(await screen.findByText(/already exists — BILL-7/)).toBeInTheDocument();
+  expect(seen(["$61.27"])).toEqual([]);
+  fireEvent.click(eyes()[0]!);
+  expect(seen(["$61.27"])).toEqual(["$61.27"]);
+});
+
+it.each([
+  ["hidden", "Same quantities, prices and total as BILL-8 (Dec 1, 2026)."],
+  ["shown", "Same quantities, prices and total as BILL-8 (Dec 1, 2026, $63.31)."],
+] as const)("same-lines warning, costs %s", (start, words) => {
+  const bill = { billId: "b1", number: "BILL-8", date: "2026-12-01", total: 63.31 };
+  render(
+    <CostPage start={start}>
+      <SameLinesBanner bill={{ ...bill, supplierId: "s1" } as never} onSkip={jest.fn()} />
+    </CostPage>,
+  );
+  expect(screen.getByText(words)).toBeInTheDocument();
+});

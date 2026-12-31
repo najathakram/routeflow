@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { PageHeader } from "@routeflow/ui/web";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useSuppliers } from "@/lib/api/inventory";
 import { useProducts } from "@/lib/api/products";
@@ -45,6 +46,7 @@ export default function PurchaseOrdersPage() {
       <PageHeader
         title="Purchase orders"
         subtitle="Orders you place with suppliers — draft, send, receive into stock."
+        action={<CostEye />}
       />
       <PurchaseOrdersTab
         suppliers={suppliers as Supplier[]}

@@ -4,6 +4,7 @@ import * as React from "react";
 import { Plus, X } from "lucide-react";
 import { Button, Modal, ScrollShadow, useToast } from "@routeflow/ui/web";
 import { formatMoney } from "@/lib/format";
+import { Cost, CostEye, CostField } from "@/components/cost/CostDisplay";
 import { useCreatePurchaseOrder, useStockPositions } from "@/lib/api/inventory";
 import { POLineStock } from "./POLineStock";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
@@ -234,6 +235,7 @@ export function CreatePOModal({
             <PurchaseOrderScanBar {...scan.barProps} inWindow />
             <div className="mb-2 flex items-center justify-between">
               <label className="text-sm font-semibold text-navy">Line items</label>
+              <CostEye className="ml-auto" />
               <button
                 type="button"
                 onClick={addLine}
@@ -351,18 +353,20 @@ export function CreatePOModal({
                           )}
                         </td>
                         <td className="px-3 py-2">
-                          <input
-                            type="number"
-                            min={0}
-                            step={0.0001}
-                            placeholder="0.00"
-                            title={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
-                            aria-label={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
-                            name={`cost-${i}`}
-                            value={line.unitCost}
-                            onChange={(e) => updateLine(i, "unitCost", e.target.value)}
-                            className="w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                          />
+                          <CostField value={line.unitCost} label={`Cost, line ${i + 1}`}>
+                            <input
+                              type="number"
+                              min={0}
+                              step={0.0001}
+                              placeholder="0.00"
+                              title={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
+                              aria-label={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
+                              name={`cost-${i}`}
+                              value={line.unitCost}
+                              onChange={(e) => updateLine(i, "unitCost", e.target.value)}
+                              className="w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                            />
+                          </CostField>
                           <p className="mt-0.5 text-[10px] text-navy/50">
                             per {isBoxed ? UW.pack.lower : UW.base.lower}
                           </p>
@@ -373,7 +377,7 @@ export function CreatePOModal({
                           )}
                         </td>
                         <td className="px-3 py-2 text-right text-navy/70">
-                          {subtotal > 0 ? formatMoney(subtotal) : "—"}
+                          {subtotal > 0 ? <Cost>{formatMoney(subtotal)}</Cost> : "—"}
                         </td>
                         <td className="px-2 py-2">
                           <button
@@ -399,7 +403,7 @@ export function CreatePOModal({
                       Total
                     </td>
                     <td className="px-3 py-2 text-right text-sm font-semibold text-navy">
-                      {formatMoney(total)}
+                      <Cost>{formatMoney(total)}</Cost>
                     </td>
                     <td />
                   </tr>
