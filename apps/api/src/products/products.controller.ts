@@ -5,6 +5,7 @@ import {
   Controller,
   Delete,
   Get,
+  Optional,
   Param,
   Patch,
   Post,
@@ -28,6 +29,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { ProductsService } from "./products.service";
+import { FamilyJoinService } from "./family-join.service";
 import { ProductsExportService } from "./products-export.service";
 import { ProductOpenOrdersService, clampOpenOrdersLimit } from "./product-open-orders.service";
 import { streamCsv } from "./products-export.stream";
@@ -51,6 +53,7 @@ export class ProductsController {
     private readonly productsService: ProductsService,
     private readonly exporter: ProductsExportService,
     private readonly openOrders: ProductOpenOrdersService,
+    @Optional() private readonly familyJoin?: FamilyJoinService,
   ) {}
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
@@ -135,14 +138,22 @@ export class ProductsController {
       actorName: user.username ?? null,
       impersonatedBy: user.impersonatedBy ?? null,
     });
-    return redactProductCost(product, await this.productsService.costVisibleFor(user));
+    // W-3743: a family picked by hand stays; else the new product joins the one its name fits
+    const familyJoin = dto.parentProductId ? undefined : await this.joined([product.id], user);
+    const view = redactProductCost(product, await this.productsService.costVisibleFor(user));
+    return familyJoin ? { ...view, familyJoin } : view;
+  }
+
+  private joined(ids: string[], user: JwtPayload) {
+    return this.familyJoin?.join(ids, { actorId: user.sub, actorName: user.username ?? null });
   }
 
   // Must be declared before :id to avoid route collision
   @Post("import")
   @Roles(UserRole.TENANT_ADMIN)
-  importFromZoho(@Body() dto: ImportProductsDto) {
-    return this.productsService.importFromZoho(dto);
+  async importFromZoho(@Body() dto: ImportProductsDto, @CurrentUser() user: JwtPayload) {
+    const { createdIds, ...result } = await this.productsService.importFromZoho(dto);
+    return { ...result, familyJoin: await this.joined(createdIds, user) };
   }
 
   // Must be declared before :id to avoid route collision. The primary MSRP

@@ -139,7 +139,7 @@ export function tenantSafeParentView<T extends { tenantId?: string | null }>(
  * `product.family_assigned` audit row. A fifth source is one union member.
  */
 export type FamilyAssignVia =
-  "editor" | "bulk_assign" | "import" | "inventory" | "family_editor" | "undo";
+  "editor" | "bulk_assign" | "import" | "inventory" | "family_editor" | "undo" | "auto";
 
 /** W-3743: what a link may change on a product, and what its Undo puts back. No price, cost or stock. */
 export interface LinkState extends VariantName {
@@ -172,6 +172,8 @@ export interface FamilyLinkStep {
   /** The labels the family had when the link was made: an Undo takes these off again, and no other. */
   labelIds: string[];
   back?: { before: LinkState; after: LinkState };
+  /** RouteFlow linked it by itself (N6). */
+  via?: "auto";
   /** The family the page saw the product in (null = none). */
   seenParentId?: string | null;
 }

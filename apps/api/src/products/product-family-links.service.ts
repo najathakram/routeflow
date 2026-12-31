@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
 import { effectiveCategoryIdsUnder } from "../product-labels/keep-labels-on-reparent";
@@ -11,7 +12,7 @@ import { ProductsService } from "./products.service";
 
 type Actor = { actorId: string | null; actorName: string | null };
 /** One request of a press, as its history row keeps it. */
-type Press = { familyId: string; made: boolean; productIds: string[] };
+type Press = { familyId: string; made: boolean; productIds: string[]; via?: "auto" };
 type Linked = {
   id: string;
   labelIds: string[];
@@ -42,7 +43,7 @@ export class ProductFamilyLinksService {
   }
 
   /** POST /products/bulk-assign-parent. A body with neither a name nor a link id is the group window's, as ever. */
-  async link(dto: BulkAssignParentDto, actor: Actor) {
+  async link(dto: BulkAssignParentDto, actor: Actor, via?: "auto") {
     const { parentProductId, assignments } = dto;
     if (parentProductId && !dto.linkId) {
       return this.products.bulkAssignParent({ parentProductId, assignments }, actor);
@@ -53,12 +54,12 @@ export class ProductFamilyLinksService {
     this.products.assertFlavorNames(assignments); // before a heading is made for them
     const linkId = dto.linkId ?? randomUUID();
     const { made, labelIds, family } = await this.prisma.tenantTransaction((tx: CatalogTx) =>
-      this.open(tx, dto, linkId, actor.actorId),
+      this.open(tx, dto, linkId, actor.actorId, via),
     );
     const result = await this.products.bulkAssignParent(
       { parentProductId: family.id, assignments },
       actor,
-      { linkId, labelIds },
+      { linkId, labelIds, via },
     );
     if (made && result.succeeded.length === 0) await this.archiveIfEmpty(family.id);
     return { ...result, linkId, family };
@@ -70,6 +71,7 @@ export class ProductFamilyLinksService {
     dto: BulkAssignParentDto,
     linkId: string,
     actorId: string | null,
+    via?: "auto",
   ) {
     const tenantId = this.tenant();
     const productIds = dto.assignments.map((a) => a.id);
@@ -82,7 +84,7 @@ export class ProductFamilyLinksService {
       select: { id: true, name: true },
     });
     const labels = await effectiveCategoryIdsUnder(tx, tenantId, familyId, null);
-    const meta: Press = { familyId, made, productIds };
+    const meta: Press = { familyId, made, productIds, ...(via && { via }) };
     await tx.auditLog.create({
       data: {
         tenantId,
@@ -140,14 +142,22 @@ export class ProductFamilyLinksService {
     return { done, kept, left, next: left > 0 ? part[part.length - 1].id : null };
   }
 
-  /** GET /products/family-links/last: the newest press of this business with a product an Undo would still put back. */
+  /**
+   * GET /products/family-links/last: the newest press of this business with a product an Undo would still put back. Only a
+   * person's: a link RouteFlow made by itself (N6) has its own note and must not take the card's Undo away.
+   */
   async last() {
     const tenantId = this.tenant();
     const seen: string[] = [];
     while (seen.length < 20) {
       // eslint-disable-next-line no-await-in-loop -- nearly always the first one
       const press = await this.prisma.forTenant().auditLog.findFirst({
-        where: { tenantId, entityType: "ProductLink", entityId: { notIn: seen } },
+        where: {
+          tenantId,
+          entityType: "ProductLink",
+          entityId: { notIn: seen },
+          meta: { path: ["via"], equals: Prisma.DbNull },
+        },
         orderBy: { createdAt: "desc" },
         select: { entityId: true, createdAt: true },
       });

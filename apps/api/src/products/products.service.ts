@@ -2437,7 +2437,7 @@ export class ProductsService {
           link && (await this.isInFamily(assignment, dto.parentProductId))
             ? null
             : this.assignToParent(assignment.id, dto.parentProductId, assignment.variantName, {
-                via: "bulk_assign",
+                via: link?.via ?? "bulk_assign",
                 suppressEmit: true,
                 actorId: actor?.actorId ?? null,
                 actorName: actor?.actorName ?? null,
@@ -2463,7 +2463,8 @@ export class ProductsService {
     }
     // ONE coalesced event for the whole request, never one per reassigned row —
     // each call above ran with suppressEmit so this is the only emit it produces.
-    if (succeeded.length > 0) this.emitProductChanged(null, "bulk");
+    // N6 links many families in one go and sends its own one event.
+    if (succeeded.length > 0 && !link?.via) this.emitProductChanged(null, "bulk");
     return { succeeded, failed, keptLabels, keptShortNames };
   }
 
@@ -2584,6 +2585,7 @@ export class ProductsService {
 
   async importFromZoho(dto: ImportProductsDto): Promise<{
     created: number;
+    createdIds: string[];
     skipped: number;
     errors: Array<{ row: number; name: string; reason: string }>;
   }> {
@@ -2591,7 +2593,7 @@ export class ProductsService {
     // before any write when one item carries a reorder point.
     if (dto.items.some((item) => item.reorderPoint != null)) await this.assertReorderAllowed();
 
-    let created = 0;
+    const createdIds: string[] = [];
     let skipped = 0;
     const errors: Array<{ row: number; name: string; reason: string }> = [];
     // S4: one cached flag read before the loop (and before any transaction).
@@ -2657,7 +2659,7 @@ export class ProductsService {
         const openingCost = item.averageCost != null ? new Prisma.Decimal(item.averageCost) : null;
         const tenantIdForBulk = this.prisma.getTenantId();
         if (!tenantIdForBulk) throw new BadRequestException("No tenant context");
-        await this.prisma.tenantTransaction(async (tx: any) => {
+        const { id } = await this.prisma.tenantTransaction(async (tx: any) => {
           // #2717 M1 (SA-572b Q4/Q6): lock+check BEFORE the create, same as the single-row create().
           await claimCodes(tx, {
             tenantId: tenantIdForBulk,
@@ -2730,7 +2732,7 @@ export class ProductsService {
           return created;
         });
 
-        created++;
+        createdIds.push(id);
       } catch (err: any) {
         // F8-003: never echo the raw Prisma/exception text (it discloses table
         // and column names). Log the real error server-side; return a generic
@@ -2743,7 +2745,7 @@ export class ProductsService {
     }
 
     // ONE coalesced event for the whole import, never one per created row.
-    if (created > 0) this.emitProductChanged(null, "bulk");
-    return { created, skipped, errors };
+    if (createdIds.length > 0) this.emitProductChanged(null, "bulk");
+    return { created: createdIds.length, createdIds, skipped, errors };
   }
 }

@@ -88,6 +88,8 @@ const ALLOWED: Record<string, string> = {
   "products/dto/bulk-assign-parent.dto.ts": "the request DTO (validated, then handed to update())",
   "products/product-family-links.service.ts":
     "W-3743: links through bulkAssignParent and undoes through ProductsService.update(), with the names update() stored; its own writes are the heading (createFamilyContainer) and an audit row",
+  "products/family-join.service.ts":
+    "W-3743 N6: hands a new product's flavor to the bulk link (ProductFamilyLinksService.link); writes no product row of its own",
   "products/product-parent.ts":
     "writeFamilyAssigned: variantName is AUDIT META on product.family_assigned (SA-823b); writes no product row",
   "import/product-family-import.service.ts":
