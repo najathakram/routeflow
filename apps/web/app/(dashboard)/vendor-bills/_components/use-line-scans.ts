@@ -13,7 +13,8 @@ const QUICK_MS = 50; // nobody types six keys in a row this fast
 /** Goes along with a line's every change, so a late answer finds its line, or finds it gone. */
 const LINE = Symbol("line");
 /** `taken`: new with each scan taken out; `waits`: scans out since it had no product; `more`: scans counted on it. */
-type Mark = { taken?: object; waits?: Set<object>; more: number };
+/** `by`: the inputs of a person in it; `settle` takes those of a scan back. */
+type Mark = { taken?: object; waits?: Set<object>; more: number; by: number };
 type Line = {
   productId: string;
   description: string;
@@ -22,12 +23,12 @@ type Line = {
   packSize?: string | number | null;
   [LINE]?: Mark;
 };
-export const lineOf = (row: Line): Mark => (row[LINE] ??= { more: 0 });
+export const lineOf = (row: Line): Mark => (row[LINE] ??= { more: 0, by: 0 });
 const FIELDS = { qty: "Qty", packSize: "Pcs/case", unitCost: "Cost", description: "Description" };
 const digits = (text: string) => text.replace(/\D/g, "").length;
 const rowAt = (el?: Element) => Number(el?.closest("[data-line]")?.getAttribute("data-line") ?? -1);
 /** Keys less than 0.1 s apart. `was`: the line before the first one; ms before it: `gap` since a key, `since` a scan. */
-type Piece<Row> = { text: string; was: Row; quick: boolean; gap: number; since: number };
+type Piece<R> = { text: string; was: R; quick: boolean } & Record<"gap" | "since" | "by", number>;
 const textOf = (run: Array<{ text: string }>) => run.map((p) => p.text).join("");
 /** A barcode whose last digit fits the others (GS1). */
 const gtin = (code: string) =>
@@ -74,7 +75,8 @@ export function useLineScans<Row extends Line>(
     if (live.timer && gap > (whole ? PIECE_GAP_MS : REST_MS)) settle();
     if (!live.pieces.length || gap > PIECE_GAP_MS) {
       const was = newest.current[rowAt(el)];
-      live.pieces.push({ text: "", was, quick: true, gap, since: at - live.end });
+      const { by } = lineOf(was);
+      live.pieces.push({ text: "", was, quick: true, gap, since: at - live.end, by });
     } else if (gap > QUICK_MS) live.pieces.at(-1)!.quick = false;
     live.pieces.at(-1)!.text += text;
     live.last = at;
@@ -114,7 +116,7 @@ export function useLineScans<Row extends Line>(
     };
     const codes: string[] = [];
     let was: Row | undefined;
-    let stop = 0; // before the first key of the scan
+    let [stop, by] = [0, 0]; // before the first key of the scan
     // From the last one back: a person's keys may stand before a scan.
     while (pieces.length) {
       const one = isScan(pieces.at(-1)!) ? pieces.slice(-1) : undefined;
@@ -122,7 +124,7 @@ export function useLineScans<Row extends Line>(
       const code = run(/^[^\s.]{2,}$/) ?? one ?? (el.type === "number" && run(/^\d{1,3}$/));
       if (!code) break;
       codes.unshift(textOf(code));
-      ({ was, gap: stop } = code[0]);
+      ({ was, by, gap: stop } = code[0]);
       pieces.splice(-code.length);
     }
     const row = newest.current[rowAt(el)];
@@ -148,6 +150,7 @@ export function useLineScans<Row extends Line>(
     clear();
     live.end = live.last;
     const [line, shown] = [lineOf(row), el.value];
+    line.by = by = goes ? start[0].by : by; // the scan's own start is no person's either
     if (!shown) el.value = ""; // "00-12" is no value, but a number box still shows it
     const put = (to: Row) => {
       line.taken = {};
@@ -173,12 +176,12 @@ export function useLineScans<Row extends Line>(
     );
     const say = (old = other!) => {
       const at = newest.current.findIndex((r) => r[LINE] === line); // its number and figure as they are now
-      const figures =
-        key && `is ${newest.current[at]?.[key] || "empty"}, it was ${old[key] || "empty"}`;
+      const now = newest.current[at];
+      const figures = key && `is ${now?.[key] || "empty"}, it was ${old[key] || "empty"}`;
       const hidden = key === "unitCost" && !costs.shown;
       const description = key && `${FIELDS[key]} ${hidden ? "has changed" : figures}.`;
       const title = `Check line ${at + 1}: ${whole} may be one code.`;
-      if (at >= 0) toast({ title, description, variant: "warning" });
+      if (now && (!key || now[key] !== old[key])) toast({ title, description, variant: "warning" });
     };
     if (doubt && zeros && key) say();
     const all = doubt && !zeros && resolveBillScan(whole, scans);
@@ -190,10 +193,10 @@ export function useLineScans<Row extends Line>(
       const go = goes && found.product && own.matches; // not on file by itself
       if (go) await scans.lines.current?.calm();
       const plus = (r: Row, n = line.more - had) => ({ ...r, qty: n ? `${+r.qty + n}` : r.qty });
-      const now = Object.entries(newest.current.find((r) => r[LINE] === line) ?? {});
-      const same = go && now.length && now.every(([k, v]) => v === plus(back)[k as keyof Row]);
-      if (same) put({ ...plus(other!), [LINE]: line }); // only scans have changed the line since
-      note = same ? back : other;
+      const now = go && line.by === by && newest.current.find((r) => r[LINE] === line);
+      const same = now && Object.entries(now).every(([k, v]) => v === plus(back)[k as keyof Row]);
+      if (same) put({ ...plus(other!), [LINE]: line }); // nobody has changed the line since
+      note = same ? back : plus(other!);
       return go ? found : own;
     });
     for (const [i, code] of codes.entries()) {
@@ -282,9 +285,12 @@ export function useLineScans<Row extends Line>(
         const el = fieldOf(e);
         const { data, inputType, isComposing } = e.nativeEvent as InputEvent;
         live.typed = true;
-        if (!el || live.keyed) return void (live.keyed = false);
-        if (inputType === "insertText" && data && !isComposing) key(el, data, e.timeStamp);
-        else clear(); // a paste, a phone's delete, the arrows of the box: no scan
+        if (!el) return void (live.keyed = false);
+        const typed = inputType === "insertText" && data && !isComposing;
+        if (!live.keyed && typed) key(el, data, e.timeStamp);
+        else if (!live.keyed) clear(); // a paste, a phone's delete, the arrows of the box: no scan
+        live.keyed = false;
+        lineOf(newest.current[rowAt(el)]).by++;
       },
       onMouseDownCapture: leave,
       onBlurCapture: leave,

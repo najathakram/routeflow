@@ -214,8 +214,8 @@ function put(el: HTMLInputElement, text: string) {
   if (number && text === ".") return void (dot = before.includes(".") ? "" : ".");
   const value = before + (number ? dot + text.replace(/[^\d.]/g, "") : text);
   dot = "";
-  if (value !== el.value)
-    timed(createEvent.input(el, { target: { value }, data: text, inputType: "insertText" }), el);
+  // Also a 4 typed over a 4: the browser tells it, the value is the same.
+  timed(createEvent.input(el, { target: { value }, data: text, inputType: "insertText" }), el);
 }
 const focus = (el: HTMLElement) => document.activeElement !== el && act(() => el.focus());
 async function type(el: HTMLInputElement, text: string, gap = 10) {
@@ -1045,6 +1045,62 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(shown()).toEqual(["Acme Cola | 5 |  | 9.99"]);
       expect(said()).toEqual(["Check line 1: 4006381333900 may be one code."]);
       screen.getByText("Qty is 5, it was 4.");
+    });
+
+    // R-5609, R-5610: who changed the line decides, not what it holds.
+    it.each([
+      ["4", 350],
+      ["45", 350],
+      ["4", 2_500],
+    ])(
+      "%s typed while the lookup of a code cut after its 4 is out (%s ms more): it stays",
+      async (figure, late) => {
+        await page.open();
+        const { qty, cost } = boxes(0);
+        await cutScan(qty, ["", "4", 150, "006381333931", 2], 0);
+        await wait(700);
+        await typeOver(qty, "4");
+        await wait(350);
+        if (late > 350) (act(() => cost.focus()), await wait(late)); // and gone on to the cost
+        await reply();
+        await reply();
+        if (figure === "45") await type(qty, "5");
+        await wait(400);
+        expect(shown()).toEqual([`Acme Cola | ${figure} |  | 9.99`, BAG_1]);
+        expect(said()).toEqual(["Check line 1: 4006381333931 may be one code."]);
+        screen.getByText("Qty is 4, it was 3.");
+      },
+    );
+
+    it("its own code, slow, then a cut one on file nowhere: the notice counts the first", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      set(qty, "5");
+      await scan(qty, C);
+      await wait(800);
+      await cutScan(qty, ["", "4", 150, "006381333979", 2], 0);
+      await reply(1);
+      await reply();
+      await reply();
+      expect(shown()).toEqual(["Acme Cola | 5 |  | 9.99"]);
+      screen.getByText("Qty is 5, it was 6.");
+    });
+
+    it("its own code cut after a 4: 4, and no word, for the figure is the same", async () => {
+      await page.open();
+      await cutScan(boxes(0).qty, ["", "4", 150, "006381333900", 2]);
+      expect(shown()).toEqual(["Acme Cola | 4 |  | 9.99"]);
+      expect(said()).toEqual([]);
+    });
+
+    it("its own code cut after a 4 twice, both lookups out: both count, no digit stays", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      await cutScan(qty, ["", "4", 150, "006381333900", 2], 0);
+      await wait(800);
+      await cutScan(qty, ["", "4", 150, "006381333900", 2], 0);
+      for (let i = 0; i < 4; i++) await reply();
+      expect(shown()).toEqual(["Acme Cola | 5 |  | 9.99"]);
     });
 
     it("a cut code and a whole one after it, slow lookups: the digit goes", async () => {
