@@ -6,6 +6,7 @@ import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
 import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
 import { outcomeUnknown } from "../credit-note-error-copy";
+import { auditHistoryKey } from "./audit";
 import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
@@ -180,9 +181,10 @@ export function useSetCostBasis() {
     } & CostUnitFields) =>
       apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
     meta: { localErrorToast: saidByTheCostWindow },
-    onSettled: () => {
+    onSettled: (_saved, _err, { productId }) => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("Product", productId) });
     },
   });
 }

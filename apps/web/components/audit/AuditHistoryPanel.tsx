@@ -7,6 +7,8 @@ import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
 import { Button, Card, badgeStatusLabel } from "@routeflow/ui/web";
 import { useAuditHistory } from "@/lib/api/audit";
 import { useCostDisplay } from "@/components/cost/CostDisplay";
+import type { ApiProduct } from "@/lib/api/products";
+import { pieceMoney } from "@/lib/cost-entry";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
@@ -14,6 +16,7 @@ import { useTierLabels } from "@/lib/api/tier-labels";
 import { tierLabel } from "@/lib/tier-label";
 import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
 import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-copy";
+import { PutBackCost } from "./PutBackCost";
 
 /**
  * W-1504 R16 / T37: one record's History (invoice, credit note; more placements in PR-8b). Rows come from
@@ -185,6 +188,31 @@ function TierChangeLines({ entry, own }: { entry: AuditHistoryEntry; own?: boole
   );
 }
 
+type CostProduct = Pick<ApiProduct, "id" | "name" | "kind" | "costingMethod">;
+
+/**
+ * W-3902: the old and the new cost of a piece, while the page's eye shows costs. `product` (its own page) offers the old
+ * one again, but only where Set cost writes the same cost the line is about: the standard cost on STANDARD, else the average.
+ */
+function CostChange({ entry, product }: { entry: AuditHistoryEntry; product?: CostProduct }) {
+  const { shown } = useCostDisplay();
+  const key = ["averageCost", "standardCost"].find((k) => k in (entry.after ?? {}));
+  if (!shown || !key) return null;
+  const was = entry.before?.[key];
+  const now = entry.after?.[key];
+  const writes = product?.costingMethod === "STANDARD" ? "standardCost" : "averageCost";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="money text-xs text-navy/70">
+        {`Cost: ${was == null ? "none" : pieceMoney(Number(was))} → ${now == null ? "none" : `${pieceMoney(Number(now))} per piece`}`}
+      </p>
+      {product?.costingMethod && product.kind !== "FAMILY" && key === writes && was != null && (
+        <PutBackCost productId={product.id} name={product.name} cost={Number(was)} />
+      )}
+    </div>
+  );
+}
+
 /** W-3020: each kind of subject in words, and the page it opens (none: plain text). */
 const SUBJECT_KINDS: Record<string, { label: string; path?: string }> = {
   Invoice: { label: "Invoice", path: "/invoices" },
@@ -247,10 +275,12 @@ export function HistoryRow({
   entry,
   own,
   hideMoney,
+  product,
 }: {
   entry: AuditHistoryEntry;
   own?: boolean;
   hideMoney?: boolean;
+  product?: CostProduct;
 }) {
   return (
     <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm [overflow-wrap:anywhere] last:border-b-0">
@@ -277,6 +307,7 @@ export function HistoryRow({
       {entry.action === "customer.price-tier-changed" && (
         <TierChangeLines entry={entry} own={own} />
       )}
+      {entry.action === "product.cost-changed" && <CostChange entry={entry} product={product} />}
       {valueLines(entry, hideMoney).map((line) => (
         <p key={line} className="money text-xs text-navy/70">
           {line}
@@ -291,6 +322,8 @@ export function AuditHistoryPanel(props: {
   entityId: string;
   /** A short first page for a crowded screen; "Show more" still pages by the same size. */
   pageSize?: number;
+  /** The product's own page: an old cost can be put back. */
+  product?: CostProduct;
 }) {
   const q = useAuditHistory(props.entityType, props.entityId, props.pageSize);
   // A supplier bill's amounts are what the business paid: they follow the page's eye
@@ -326,7 +359,7 @@ export function AuditHistoryPanel(props: {
         <>
           <ul>
             {entries.map((e) => (
-              <HistoryRow key={e.id} entry={e} own hideMoney={hideMoney} />
+              <HistoryRow key={e.id} entry={e} own hideMoney={hideMoney} product={props.product} />
             ))}
           </ul>
           {q.hasNextPage && (

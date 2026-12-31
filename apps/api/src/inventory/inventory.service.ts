@@ -381,6 +381,7 @@ export class InventoryService {
         standardCost: costVisible ? p.standardCost : null,
         costingMethod: p.costingMethod,
         totalValue: costVisible ? value : null,
+        ...(costVisible ? {} : { hasCost: unitCost !== null }), // W-3902: is one saved, never the figure
       };
     });
   }
@@ -3600,7 +3601,12 @@ export class InventoryService {
   /** `product` is the row the caller read INSIDE its tx, after `lockProducts` (SA-767 L-2). */
   private async setCostBasisInTx(
     tx: Prisma.TransactionClient,
-    product: { id: string; costingMethod: CostingMethod; standardCost: Prisma.Decimal | null },
+    product: {
+      id: string;
+      costingMethod: CostingMethod;
+      averageCost: Prisma.Decimal | null;
+      standardCost: Prisma.Decimal | null;
+    },
     dto: SetCostBasisDto,
     actor: { userId: string; impersonatedBy: string | null },
     reference?: string,
@@ -3629,21 +3635,20 @@ export class InventoryService {
     ]);
     const movement = await tx.stockMovement.findUniqueOrThrow({ where: { id: applied.id } });
 
-    // W-1504 R9 (PR-5c): the helper wrote standardCost only for a STANDARD product (it read the method under the
-    // lock, as `product` was). That is a cost change like a product edit's: the same row, via STAFF, in this tx. The
-    // same cost at 4 dp writes none.
-    if (product.costingMethod === CostingMethod.STANDARD) {
-      await writeCostChanged(tx, {
-        tenantId: this.stockTenantId(),
-        productId: product.id,
-        before: product.standardCost,
-        after: unitCost,
-        actor: {
-          ...auditIdentity(actor.userId, currentRequestRole(), actor.impersonatedBy),
-          via: "STAFF",
-        },
-      });
-    }
+    // W-1504 R9 (PR-5c), W-3902: the same history row a product edit writes, via STAFF, in this tx, for every costing
+    // method. `before` is the cost the product was valued at, read under the lock (a STANDARD product with no standard
+    // cost yet: its average). The same cost at 4 dp writes none.
+    await writeCostChanged(tx, {
+      tenantId: this.stockTenantId(),
+      productId: product.id,
+      field: product.costingMethod === CostingMethod.STANDARD ? "standardCost" : "averageCost",
+      before: effectiveUnitCost(product),
+      after: unitCost,
+      actor: {
+        ...auditIdentity(actor.userId, currentRequestRole(), actor.impersonatedBy),
+        via: "STAFF",
+      },
+    });
 
     if (dto.applyToLots) {
       await tx.stockLot.updateMany({
