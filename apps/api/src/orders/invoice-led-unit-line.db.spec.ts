@@ -21,6 +21,8 @@ jest.mock("../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
+import { readFileSync } from "fs";
+import { join } from "path";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { NumberingService } from "../import/numbering.service";
@@ -1244,6 +1246,104 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect(captureAndIssueInTx).toHaveBeenCalledTimes(1);
     expect(await storedTotal(s)).toBe(110);
     expect(await watchRecords(s)).toHaveLength(1);
+  }, 90_000);
+
+  // --- W-3829: a line sold by the Case is swapped for another product, all pieces kept --------------------------
+
+  /** The order page's own bodies: page.unit-line-loose-pieces.test.tsx takes them off the screen's Save. */
+  const SWAPS: {
+    what: string;
+    line: string;
+    to: string;
+    body: object;
+    stored: any;
+    again: object;
+  }[] = JSON.parse(readFileSync(join(__dirname, "unit-line-swap.bodies.json"), "utf8"));
+  const SWAP_LINES: Record<string, SeedOptions["shape"]> = {
+    ...{ WHOLE, PART, EACH, SINGLE },
+    BOXED: { ...PART, unitLabel: null },
+  };
+  /** What a swap goes to: a Tray (5.00, no pack) or a Crate (24.00 a pack of 6). */
+  const swapTo = async (s: Seeded, to = "Tray") => {
+    const { id } = await tray(s);
+    const data = { unitsPerBox: 6, pricePerUnit: 24 };
+    if (to === "Crate") await prisma.product.update({ where: { id }, data });
+    return id;
+  };
+  const lineNow = async (s: Seeded) => {
+    const l = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.line.id } });
+    const n = (v: unknown) => (v == null ? null : Number(v));
+    return {
+      ...{ productId: l.productId, unitLabel: l.unitLabel, total: await storedTotal(s) },
+      ...{ qty: n(l.qty), boxes: n(l.boxes), pieces: n(l.pieces), unitsPerBox: n(l.unitsPerBox) },
+      ...{ unitPrice: n(l.unitPrice), subtotal: n(l.subtotal) },
+    };
+  };
+
+  it.each(SWAPS)(
+    "W-3829, the order page's swap, $what: saved, and the same after a second save",
+    async ({ line, to, body, stored, again }) => {
+      const s = await seedOpen(SWAP_LINES[line]);
+      const productId = await swapTo(s, to);
+      const right = { ...stored, productId, unitLabel: null, total: stored.subtotal };
+      const { id } = s.line;
+      await edit(s, [{ id, substituteProductId: productId, ...body }]); // before: 409 UNIT_AWARE_LINE
+      expect(await lineNow(s)).toEqual(right);
+      await edit(s, [{ id, action: "UPDATE", notes: "Top shelf", ...again }]);
+      expect(await lineNow(s)).toEqual(right);
+    },
+    90_000,
+  );
+
+  it("W-3829: swapped back after the save, the first product takes the 44 pieces at its own price", async () => {
+    const s = await seedOpen(PART);
+    const { id } = s.line;
+    await edit(s, [{ id, substituteProductId: await swapTo(s), qty: 44, unitLabel: null }]);
+    await edit(s, [{ id, substituteProductId: s.product.id, qty: 44 }]);
+    const back = { productId: s.product.id, unitLabel: null, qty: 44, boxes: null, total: 44 };
+    expect(await lineNow(s)).toMatchObject(back);
+  }, 90_000);
+
+  it("W-3829: a free Case goes with the old product, and the line keeps its note", async () => {
+    const s = await seedOpen({ ...PART, promoFreeUnits: 1, subtotal: 64, notes: "Top shelf" });
+    const { id } = s.line;
+    await edit(s, [{ id, substituteProductId: await swapTo(s), qty: 44, unitLabel: null }]);
+    expect(await lineNow(s)).toMatchObject({ qty: 44, subtotal: 220, total: 220 });
+    const l = await prisma.orderItem.findUniqueOrThrow({ where: { id } });
+    expect([l.promoFreeUnits, l.notes]).toEqual([null, "Top shelf"]);
+  }, 90_000);
+
+  it.each([
+    ["delivered", 44],
+    ["part delivered", 12],
+  ])(
+    "W-3829: a %s Case line is still not swapped",
+    async (_what, deliveredQty) => {
+      const s = await seedOpen(PART);
+      await prisma.orderItem.update({ where: { id: s.line.id }, data: { deliveredQty } });
+      const substituteProductId = await swapTo(s);
+      const swap = { id: s.line.id, substituteProductId, qty: 44, unitLabel: null };
+      const err = await edit(s, [swap]).catch((e: any) => e);
+      expect(err.status).toBe(409);
+      expect(err.response.code).not.toBe("UNIT_AWARE_LINE");
+      const same = { productId: s.product.id, unitLabel: "Case", qty: 44, total: 88 };
+      expect(await lineNow(s)).toMatchObject(same);
+    },
+    90_000,
+  );
+
+  it("W-3829: the order's draft invoice bills the new product, with no old unit", async () => {
+    const s = await seed({ on: false, shape: PART, invoice: { status: "DRAFT" } });
+    const open = { status: "PENDING", deliveredQty: 0 } as const;
+    await prisma.orderItem.update({ where: { id: s.line.id }, data: open });
+    await prisma.order.update({ where: { id: s.order.id }, data: { status: "CONFIRMED" } });
+    const productId = await swapTo(s);
+    await edit(s, [{ id: s.line.id, substituteProductId: productId, qty: 44, unitLabel: null }]);
+    const where = { invoiceId: s.invoice.id };
+    const billed = await prisma.invoiceItem.findMany({ where });
+    expect(
+      billed.map((i) => [i.productId, i.unitLabel, Number(i.qty), Number(i.subtotal)]),
+    ).toEqual([[productId, null, 44, 220]]);
   }, 90_000);
 
   /** The order out for delivery on a running route, and a driver approving `asked` at the stop. */
