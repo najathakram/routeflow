@@ -206,6 +206,8 @@ export interface DeliveredLineEdit {
     held: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>,
     status: string,
     carrier: CarrierEditGuard,
+    /** W-3683: an ask for the total goes on where the save stops to ask. */
+    ask?: boolean,
   ): {
     routedByHeldLines: boolean;
     hasCorrectEntry: boolean;
@@ -260,7 +262,10 @@ export interface DeliveredLineEdit {
     unbilled: number;
     behind: any[];
   };
-  /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
+  /**
+   * SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. Headroom over Prisma's 5 s default: the merge
+   * branch issues per-line queries inside the transaction (same shape as create()'s in-tx per-line work).
+   */
   txOptions(): { timeout: number };
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
   flushAfterCommit(): void;
@@ -748,7 +753,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         ledByFacts(modes),
       );
     },
-    judgeFlags: (held, status, carrier) => {
+    judgeFlags: (held, status, carrier, ask) => {
       restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
       fullyBilledBefore = false;
@@ -758,7 +763,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return {
         excessToCredit: excess,
         unbilled,
-        preview: i.dto.previewReturn,
+        preview: ask || i.dto.previewReturn,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the

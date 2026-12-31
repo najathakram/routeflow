@@ -10,7 +10,7 @@ import {
   assertReplayItems,
   type InlineReturnReplayLines,
 } from "../returns/inline-return-fingerprint";
-import { stockTxBounded } from "../common/stock-tx";
+import { boundedTenantTx, stockTxBounded } from "../common/stock-tx";
 import { uniqueViolationOn } from "../common/prisma-unique";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { InlineReturnLinesDto } from "../returns/dto/capture-inline-return.dto";
@@ -20,8 +20,11 @@ import type {
   SaleAsTyped,
 } from "../returns/inline-returns-quote.service";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import { isInvoiceLed } from "../invoices/invoice-led";
 import type { PrismaService } from "../prisma/prisma.service";
+import { readFamilyPriceMode } from "../products/family-price";
 import { EditDryRun } from "./edit-dry-run";
+import type { OrdersService } from "./orders.service";
 
 /**
  * B1106 / SA-1105 PR B: an OPERATOR / TENANT_ADMIN order create stores the DTO's `routeRunId` / `routeRunStopId` on the order
@@ -350,6 +353,23 @@ export async function reserveEditReturnNumber(p: PreparedInlineReturn | null): P
     p.creditNoteNumber = await p.svc.reserveCreditNoteNumber();
 }
 
+type EditSettings = Pick<OrdersService, "entitlements" | "featureConfig" | "invoicesService">;
+/**
+ * W-3683: the cached settings an edit reads on its way, read before it opens its transaction. Ten edits after a restart
+ * each held a connection and waited for a second one. A failed read isn't kept: its own reader asks again and decides.
+ */
+async function readSettingsFirst(prisma: any, s: EditSettings): Promise<void> {
+  const id = prisma.getTenantId?.();
+  if (!id) return;
+  const plan = s.entitlements?.hasFlag(id, "flag.sales_agents"); // fills the cache of every plan flag
+  await Promise.allSettled([
+    isInvoiceLed(s.featureConfig, id),
+    readFamilyPriceMode(s.featureConfig, id),
+    plan,
+    s.invoicesService?.authority?.can(id, "flag.msrp"), // asked again as the invoice is rebuilt
+  ]);
+}
+
 /**
  * The edit tx (`prisma.tenantTransaction(fn, opts)`) inside `retryStockTx` (SA-767 r-note 3 (b); it was
  * a conflict-only retry, for a request carrying a return alone, SA-340): EVERY edit now re-runs the whole
@@ -363,7 +383,10 @@ export async function runEditTx<T>(
   prisma: any,
   fn: (tx: any) => Promise<T>,
   opts?: any,
+  settings?: EditSettings,
 ): Promise<T> {
+  if (settings) await readSettingsFirst(prisma, settings);
+  if (opts?.stop) return boundedTenantTx(prisma, fn, { timeout: opts.timeout }); // W-3683: an ask is never tried again
   try {
     return await stockTxBounded(prisma, "orders.updateOrderItems", fn, opts);
   } catch (e) {
