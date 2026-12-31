@@ -183,7 +183,9 @@ describe("W-1762: a refused edit of a delivered line", () => {
     async (reason) => {
       patch.mockRejectedValueOnce(refusal());
       await lowerAndSave(reason);
-      expect(await screen.findByTestId("delivered-line-refusal")).toBeInTheDocument();
+      expect(await screen.findByTestId("delivered-line-refusal")).toHaveTextContent(
+        /Nothing was saved\..* Undelivered lines can still be edited\./, // what the toast said
+      );
       expect(mockToast).not.toHaveBeenCalled();
     },
   );

@@ -368,11 +368,8 @@ export default function OrderDetailPage() {
     if (n > 0) toast({ title: "Someone else changed this order — re-check it", variant: "error" });
   });
   const updateItems = useUpdateOrderItems({
-    localErrorToast: (e) =>
-      overpay.ownsToast(e) ||
-      stale.ownsToast(e) ||
-      sentEdit.ownsToast(e) ||
-      (localStatus === "DELIVERED" && !!deliveredRefusalOf(e, [], [])), // W-3624: the note below says it
+    localErrorToast: (e) => overpay.ownsToast(e) || stale.ownsToast(e) || sentEdit.ownsToast(e),
+    lineDeliveredToast: localStatus !== "DELIVERED", // W-3624: there the DeliveredLineRefusal note says it
   });
   const savingItems = updateItems.isPending;
   const sentEdit = useSentInvoiceEditConfirm(order?.editRevertsSentInvoices, isEditing); // B1372 K2
@@ -1365,9 +1362,8 @@ export default function OrderDetailPage() {
               delivered order is now a legal staff-only reasoned demotion
               (DELIVERED → CONFIRMED), wired through the same DemoteReasonModal
               as every other one-step-back transition. A route-delivered order
-              (routeRunStopId on a COMPLETED stop) 409s server-side — that
-              surfaces via the standard error toast (app/providers.tsx), no
-              special-cased UI needed here. */}
+              (routeRunStopId on a COMPLETED stop) 409s server-side, which
+              the standard error toast says (app/providers.tsx). */}
           {access.staff && localStatus === "DELIVERED" && (
             <>
               <ReopenDeliveredTier

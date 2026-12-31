@@ -691,12 +691,14 @@ export function patchOrderItems<T = Order>({
   });
 }
 
-export function useUpdateOrderItems(options?: LocalErrorToastOption) {
+export function useUpdateOrderItems(
+  options?: LocalErrorToastOption & { lineDeliveredToast?: boolean },
+) {
   const qc = useQueryClient();
   return useMutation<Order, Error, OrderItemsSave>({
     meta: {
-      // B1234: a delivered line's 409 LINE_ALREADY_DELIVERED is toasted here (mutation-error-toast).
-      lineDeliveredToast: true,
+      // B1234: a delivered line's 409 LINE_ALREADY_DELIVERED is toasted here (mutation-error-toast), unless the page says it.
+      lineDeliveredToast: options?.lineDeliveredToast ?? true,
       ...(options?.localErrorToast ? { localErrorToast: options.localErrorToast } : {}),
     },
     mutationFn: (save) => patchOrderItems(save),

@@ -1305,11 +1305,14 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       },
     );
 
-    it("an unvoid that fails with no code keeps the retry line", async () => {
+    // W-3624: with no answer the unvoid may have landed, so the line says to check first, then try again.
+    it("an unvoid that fails with no answer says to check, then try again", async () => {
       landMove();
       await openMoved(jest.fn().mockRejectedValue(new Error("network")));
       fireEvent.click(screen.getByRole("button", { name: "Unvoid now" }));
-      expect(await screen.findByRole("alert")).toHaveTextContent("Could not unvoid. Try again.");
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "this may not have gone through. Refresh to check, then try again.",
+      );
     });
   });
 });

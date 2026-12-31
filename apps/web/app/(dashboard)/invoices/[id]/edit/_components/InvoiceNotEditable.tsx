@@ -3,6 +3,7 @@ import type { InvoiceEditBlockReason } from "@routeflow/types";
 import { VOID_ORDER_CANCELLED_COPY, invoiceLockedCopy } from "@/lib/invoice-edit-refusal-copy";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
 
 /**
@@ -42,9 +43,12 @@ export function InvoiceNotEditable({
         </Button>
       )}
       {copy === VOID_ORDER_CANCELLED_COPY && (
-        <Button variant="secondary" href="/invoices/new">
-          New invoice
-        </Button>
+        <>
+          <WriteButton variant="secondary" href="/invoices/new">
+            New invoice
+          </WriteButton>
+          <ReadOnlyHint />
+        </>
       )}
     </div>
   );
