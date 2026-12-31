@@ -717,7 +717,10 @@ describe("RoutesService — F10 stop-state guards (REG-B54/B55/B71/B72/B120/B121
           update: jest.fn().mockResolvedValue({}),
         },
         transaction: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-        routeRunStop: { update: jest.fn().mockResolvedValue({}) },
+        routeRunStop: {
+          update: jest.fn().mockResolvedValue({}),
+          findUnique: jest.fn().mockResolvedValue(null), // W-3620: the moved-stop guard's second read
+        },
         routeRun: {
           update: jest.fn().mockResolvedValue({}),
           findUnique: jest.fn().mockResolvedValue({
@@ -809,7 +812,10 @@ describe("RoutesService — F10 stop-state guards (REG-B54/B55/B71/B72/B120/B121
           update: jest.fn().mockResolvedValue({}),
         },
         transaction: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-        routeRunStop: { update: jest.fn().mockResolvedValue({}) },
+        routeRunStop: {
+          update: jest.fn().mockResolvedValue({}),
+          findUnique: jest.fn().mockResolvedValue(null), // W-3620: the moved-stop guard's second read
+        },
         routeRun: {
           update: jest.fn().mockResolvedValue({}),
           findUnique: jest.fn().mockResolvedValue({

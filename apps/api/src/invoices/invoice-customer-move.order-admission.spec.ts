@@ -1,13 +1,15 @@
 import {
+  INVOICE_CUSTOMER_MOVE_AT_STOP_MESSAGE,
   INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE,
   INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES,
   ORDER_STATUS_VALUES,
   invoiceCustomerMoveNeedsReason,
 } from "@routeflow/types";
 import {
+  MOVE_AT_STOP_MESSAGE,
   MOVE_ON_THE_ROAD_MESSAGE,
   MOVE_REFUSAL_COPY,
-  isOnTheRoad,
+  refusalError,
   moveNeedsReason,
   customerMoveRefusal,
   orderAdmits,
@@ -39,7 +41,7 @@ const ADMITTED: MoveOrderFacts = {
 };
 
 /** W-1913 PR-B: a delivered order on the only (finished) stop of a finished run. */
-const DONE_STOP = { status: "COMPLETED", runStatus: "COMPLETED", orderCount: 1 };
+const DONE_STOP = { status: "COMPLETED", runId: "r1", orderCount: 1 };
 const ROUTED: MoveOrderFacts = {
   ...ADMITTED,
   routeRunId: "r1",
@@ -96,7 +98,6 @@ describe("orderAdmits (W-1854)", () => {
     ["a route run", { routeRunId: "r1" }],
     ["a route stop", { routeRunStopId: "s1" }],
     ["a batch with a stop", { batch: { routeRunStopId: "s1", otherInvoices: 0 } }],
-    ["a batch shared with another invoice", { batch: { routeRunStopId: null, otherInvoices: 1 } }],
     ["a counter sale", { counterSale: true }],
     ["any return", { returns: 1 }],
     ["an order credit note", { orderCreditNotes: 1 }],
@@ -111,13 +112,20 @@ describe("orderAdmits (W-1854)", () => {
     expect(customerMoveRefusal(facts(order))).toBe("ORDER_LINKED");
   });
 
-  /** W-3620 PR 1: off a run, an order moves with its invoice whatever its status; on one, only once delivered. */
+  /** W-3620: off a run, or on one with no stop, an undelivered order moves; on a stop it must be read as not started. */
   it.each(ORDER_STATUS_VALUES)("status %s: off a run, and on one", (status) => {
     const off = status === "PARTIALLY_DELIVERED" ? "ORDER_STATUS" : null;
     expect(orderRefusalDetail({ ...ADMITTED, status }, false)).toBe(off);
-    const on = status === "DELIVERED" ? "ROUTE" : "ORDER_STATUS";
-    for (const run of [{ routeRunId: "r1" }, { routeRunStopId: "s1" }])
-      expect(orderRefusalDetail({ ...ADMITTED, status, ...run }, false)).toBe(on);
+    const on = (run: object) => orderRefusalDetail({ ...ADMITTED, status, ...run }, false);
+    const at = (stop: string) =>
+      on({ routeRunStopId: "s1", stop: { ...DONE_STOP, status: stop, orderCount: 2 } });
+    const delivered = status === "DELIVERED";
+    expect(on({ routeRunId: "r1" })).toBe(delivered ? "ROUTE" : off);
+    expect(on({ routeRunStopId: "s1" })).toBe(delivered ? "ROUTE" : "ORDER_STATUS");
+    for (const stop of ["PENDING", "SKIPPED"])
+      expect(at(stop)).toBe(delivered ? "ORDER_STATUS" : off);
+    expect(at("IN_PROGRESS")).toBe("ORDER_STATUS");
+    expect(at("COMPLETED")).toBe(delivered ? off : "ORDER_STATUS");
   });
 
   it("a batch with no stop and no other invoice, and a legacy APP row, are admitted", () => {
@@ -154,7 +162,6 @@ describe("orderRefusalDetail (W-1909 PR-2)", () => {
       { batch: { routeRunStopId: "s1", otherInvoices: 0 } },
       "DELIVERY_BATCH",
     ],
-    ["a shared batch", { batch: { routeRunStopId: null, otherInvoices: 1 } }, "DELIVERY_BATCH"],
     ["a counter sale", { counterSale: true }, "COUNTER_SALE"],
     ["any return", { returns: 1 }, "RETURN"],
     ["an order credit note", { orderCreditNotes: 1 }, "CREDIT_NOTE"],
@@ -200,7 +207,6 @@ describe("orderRefusalDetail (W-1909 PR-2)", () => {
       { status: "PARTIALLY_DELIVERED" },
       { otherLiveInvoices: 1 },
       { routeRunId: "r" },
-      { routeRunId: "r", routeRunStopId: "s", stop: { ...DONE_STOP, orderCount: 2 } },
       { batch: { routeRunStopId: "s", otherInvoices: 0 } },
       { counterSale: true },
       { returns: 1 },
@@ -216,9 +222,9 @@ describe("orderRefusalDetail (W-1909 PR-2)", () => {
   });
 });
 
-/** W-1913 PR-B (S1, S2): a delivered route order on a finished stop and run moves; anything unfinished is on the road. */
+/** W-1913 PR-B (S1, S2): a delivered route order on a finished stop moves, whatever its run; anything unfinished is on the road. */
 describe("orderRefusalDetail for route orders (W-1913 PR-B)", () => {
-  it("admits a delivered order on the only COMPLETED stop of a COMPLETED run, and its own batch", () => {
+  it("admits a delivered order on the only COMPLETED stop, and its own batch", () => {
     expect(orderAdmits(ROUTED, false)).toBe(true);
     expect(
       orderAdmits({ ...ROUTED, batch: { routeRunStopId: "s1", otherInvoices: 0 } }, false),
@@ -229,28 +235,46 @@ describe("orderRefusalDetail for route orders (W-1913 PR-B)", () => {
   });
 
   it.each<[string, Partial<MoveOrderFacts>]>([
-    ["a stop still in progress", { stop: { ...DONE_STOP, status: "IN_PROGRESS" } }],
-    ["a run still in progress", { stop: { ...DONE_STOP, runStatus: "IN_PROGRESS" } }],
-    ["a partly delivered order", { status: "PARTIALLY_DELIVERED" }],
-  ])("%s is on the road: ORDER_STATUS, and the one sentence", (_l, over) => {
+    ["on the road: a stop still waiting", { stop: { ...DONE_STOP, status: "PENDING" } }],
+    ["on the road: a partly delivered order", { status: "PARTIALLY_DELIVERED" }],
+    ["at the stop", { stop: { ...DONE_STOP, status: "IN_PROGRESS" } }],
+    [
+      "at the stop, cancelled",
+      { status: "CANCELLED", stop: { ...DONE_STOP, status: "IN_PROGRESS" } },
+    ],
+    ["neither: cancelled on a finished stop", { status: "CANCELLED" }],
+  ])("%s: ORDER_STATUS, and its sentence", (label, over) => {
     const o = { ...ROUTED, ...over };
     expect(orderRefusalDetail(o, false)).toBe("ORDER_STATUS");
-    expect(isOnTheRoad(o)).toBe(true);
+    let body: any;
+    try {
+      refusalError("ORDER_LINKED", "DRAFT", facts(o));
+    } catch (e: any) {
+      body = e.getResponse();
+    }
+    const [atStop, onRoad] = [label.startsWith("at the stop"), label.startsWith("on the road")];
+    expect([!!body.atStop, !!body.onRoad]).toEqual([atStop, onRoad]);
+    if (atStop) expect(body.message).toBe(MOVE_AT_STOP_MESSAGE);
+    if (onRoad) expect(body.message).toBe(MOVE_ON_THE_ROAD_MESSAGE);
   });
 
-  it("a cancelled routed order is not on the road; a routed order with no stop facts stays ROUTE", () => {
-    expect(isOnTheRoad({ ...ROUTED, status: "CANCELLED" })).toBe(false);
+  it("a delivered routed order with no stop facts stays ROUTE", () => {
     expect(orderRefusalDetail({ ...ADMITTED, routeRunId: "r1" }, false)).toBe("ROUTE");
     expect(orderRefusalDetail({ ...ROUTED, stop: null }, false)).toBe("ROUTE");
   });
 
-  it("a stop with another order is STOP_SHARED", () => {
-    expect(orderRefusalDetail({ ...ROUTED, stop: { ...DONE_STOP, orderCount: 2 } }, false)).toBe(
-      "STOP_SHARED",
+  it("W-3620: a finished stop with another order, or a batch with another invoice, moves", () => {
+    const o = { ...ROUTED, stop: { ...DONE_STOP, orderCount: 2 } };
+    expect(orderAdmits(o, false)).toBe(true);
+    const batch = { routeRunStopId: "s1", otherInvoices: 1 };
+    expect(orderAdmits({ ...o, batch }, false)).toBe(true);
+    expect(orderAdmits({ ...ADMITTED, batch: { ...batch, routeRunStopId: null } }, false)).toBe(
+      true,
     );
   });
 
-  it("the on-the-road sentence is the same one in the API and the shared copy", () => {
+  it("the two sentences are the same ones in the API and the shared copy", () => {
+    expect(MOVE_AT_STOP_MESSAGE).toBe(INVOICE_CUSTOMER_MOVE_AT_STOP_MESSAGE);
     expect(MOVE_ON_THE_ROAD_MESSAGE).toBe(INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE);
     expect(MOVE_ON_THE_ROAD_MESSAGE).toBe(
       "This order is still on the road. Move it after it's delivered.",

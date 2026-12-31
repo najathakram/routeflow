@@ -66,7 +66,6 @@ export const INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES = [
   "ORDER_STATUS",
   "OTHER_INVOICE",
   "ROUTE",
-  "STOP_SHARED",
   "DELIVERY_BATCH",
   "COUNTER_SALE",
   "RETURN",
@@ -296,8 +295,10 @@ export interface InvoiceCustomerMoveRefusalBody {
   orderLinked?: boolean;
   /** ORDER_LINKED / ORDER_STATUS: the order's own status (a cancelled or refused order is never going to be delivered). */
   orderStatus?: string;
-  /** W-1913 PR-B, ORDER_LINKED / ORDER_STATUS: a route order whose stop or run is not finished (the order is still on the road). */
+  /** W-1913 PR-B, ORDER_LINKED / ORDER_STATUS: a route order whose stop is not finished (the order is still on the road). */
   onRoad?: boolean;
+  /** W-3620, ORDER_LINKED / ORDER_STATUS: the driver is at the order's stop. */
+  atStop?: boolean;
   /** W-2616, NOT_DRAFT of an invoice-led sale: its step, never Revert to draft or Reopen. */
   saleStep?: InvoiceCustomerMoveSaleStep;
 }
@@ -360,12 +361,6 @@ const ORDER_DETAIL_COPY: Record<
   ROUTE: {
     fact: (o) => `${cap(o)} went out on a route, so its customer can't change here.`,
     fix: "VOID",
-  },
-  STOP_SHARED: {
-    fact: () =>
-      "This delivery stop also has other orders, so this order can't be moved on its own.",
-    fix: "VOID",
-    ask: "Void it and bill the right customer.",
   },
   DELIVERY_BATCH: {
     fact: (o) => `${cap(o)} is part of a delivery stop, so its customer can't change here.`,
@@ -442,11 +437,18 @@ export interface InvoiceCustomerMoveCopyInput {
   orderLinked?: boolean;
   /** The refusal body's `onRoad` (W-1913 PR-B). */
   onRoad?: boolean;
+  atStop?: boolean;
   /** The refusal body's `saleStep` (W-2616). */
   saleStep?: string;
 }
 
-/** W-1913 PR-B S1: the order's stop or run is not finished. Pinned equal to the API's copy by the order-admission spec. */
+/** W-3620: the driver is at the order's stop. Pinned equal to the API's copy by the order-admission spec. */
+export const INVOICE_CUSTOMER_MOVE_AT_STOP_MESSAGE =
+  "The driver is at this stop now. Try again when they finish.";
+/** W-3620: the move took the order off its run and the new customer has no waiting stop there. */
+export const INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE = "This order needs a new stop.";
+
+/** W-1913 PR-B S1: the order's stop is not finished. Pinned equal to the API's copy by the order-admission spec. */
 export const INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE =
   "This order is still on the road. Move it after it's delivered.";
 
@@ -522,6 +524,8 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
   }
   // An order that is not delivered refuses a void invoice's move whatever is done to the order (cancelling it too), so the
   // only step that works is a new invoice.
+  if (reason === "ORDER_LINKED" && a.detail === "ORDER_STATUS" && a.atStop === true)
+    return { message: INVOICE_CUSTOMER_MOVE_AT_STOP_MESSAGE, nextStep: null };
   if (reason === "ORDER_LINKED" && a.detail === "ORDER_STATUS" && a.onRoad === true)
     return { message: INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE, nextStep: null };
   if (reason === "ORDER_LINKED" && a.detail === "ORDER_STATUS" && isVoid)

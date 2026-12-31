@@ -4,7 +4,10 @@ import { BadRequestException } from "@nestjs/common";
 import { STOP_MOVED_MESSAGE, assertStopNotMoved } from "./moved-stop-guard";
 
 describe("assertStopNotMoved (W-1913 PR-B S4)", () => {
-  const tx = (row: unknown) => ({ auditLog: { findFirst: jest.fn().mockResolvedValue(row) } });
+  const tx = (row: unknown, stop: unknown = null) => ({
+    auditLog: { findFirst: jest.fn().mockResolvedValue(row) },
+    routeRunStop: { findUnique: jest.fn().mockResolvedValue(stop) },
+  });
 
   it("refuses a stop that carries the move row, with the plain-words message", async () => {
     const t = tx({ id: "a1" });
@@ -18,6 +21,13 @@ describe("assertStopNotMoved (W-1913 PR-B S4)", () => {
 
   it("lets a stop with no move row through", async () => {
     await expect(assertStopNotMoved(tx(null), "s1")).resolves.toBeUndefined();
+  });
+
+  it("W-3620: refuses a finished stop that kept its customer while one of its orders was moved", async () => {
+    const stop = (...ids: string[]) =>
+      tx(null, { customerId: "a", orders: ids.map((customerId) => ({ customerId })) });
+    await expect(assertStopNotMoved(stop("a", "b"), "s1")).rejects.toThrow(STOP_MOVED_MESSAGE);
+    await expect(assertStopNotMoved(stop("a", "a"), "s1")).resolves.toBeUndefined();
   });
 
   it("every stop writer calls it: reopenStop, completeStop and completeWithPayment", () => {

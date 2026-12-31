@@ -9,16 +9,25 @@ export const STOP_MOVED_MESSAGE =
  * Refuses a stop that carries the `route-stop.customer-moved` audit row (written in the move transaction). Called by
  * the three stop writers (reopenStop, completeStop, completeWithPayment) inside their transaction, after the stop's
  * orders are locked: the move holds the same order locks, so a move and a writer never interleave (L-301, L-406).
+ * W-3620: a finished stop that kept its customer while one of its orders was moved has no such row; its orders tell.
  */
 export async function assertStopNotMoved(
-  tx: { auditLog: { findFirst(args: unknown): Promise<unknown> } },
+  tx: {
+    auditLog: { findFirst(args: unknown): Promise<unknown> };
+    routeRunStop: { findUnique(args: unknown): Promise<any> };
+  },
   stopId: string,
 ): Promise<void> {
   const moved = await tx.auditLog.findFirst({
     where: { entityType: "route-stop", entityId: stopId, action: "route-stop.customer-moved" },
     select: { id: true },
   });
-  if (moved) throw new BadRequestException(STOP_MOVED_MESSAGE);
+  const stop = await tx.routeRunStop.findUnique({
+    where: { id: stopId, status: "COMPLETED", customerId: { not: null } },
+    select: { customerId: true, orders: { select: { customerId: true } } },
+  });
+  const mixed = stop?.orders?.some((o: { customerId: string }) => o.customerId !== stop.customerId);
+  if (moved || mixed) throw new BadRequestException(STOP_MOVED_MESSAGE);
 }
 
 /** W-1913 PR-B S3 (owner note): who a moved stop came from, when, by whom and why. Read from the move's audit row. */

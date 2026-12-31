@@ -29,11 +29,14 @@ import {
   type ResolvedCreditMode,
 } from "../orders/credit-sites";
 import { PolicyService } from "../policy/policy.service";
+import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import { RouteRealtime } from "../routes/route-realtime";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertChangeCustomerOn } from "./change-customer-switch";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CLEARED_OVERRIDE_STAMP } from "../common/restriction-override-columns";
 import { withAdvisoryLocks } from "../common/db-locks";
+import { retryRouteTx } from "../common/tx-retry";
 import { TERMINAL_ORDER_STATUSES } from "../common/terminal-order-statuses";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
@@ -55,6 +58,7 @@ import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-s
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { lastCustomerMove } from "./invoice-moved-from";
 import { movedLines } from "./moved-prices";
+import { lockMoveRun, moveOnRun, NOT_STARTED, type RunPlace } from "./customer-move-run";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 
 /**
@@ -258,6 +262,7 @@ export interface MoveOrderFacts {
   customerId: string;
   routeRunId: string | null;
   routeRunStopId: string | null;
+  fulfillPath?: string;
   templateId: string | null;
   counterSale: boolean;
   source: string | null;
@@ -273,26 +278,20 @@ export interface MoveOrderFacts {
   transactions: number;
   /** PENDING change requests plus unresolved review flags. */
   openReviews: number;
-  /** This invoice's delivery batch, when it has one: a batch tied to a route stop or shared with another invoice is refused. */
+  /** This invoice's delivery batch, when it has one: one tied to another route stop is refused, one shared with another invoice is split. */
   batch: { routeRunStopId: string | null; otherInvoices: number } | null;
   /**
-   * W-1913 PR-B: the order's route stop, read for a route order. Absent (or null) on a routed order = refused as ROUTE,
-   * as before. `runStatus` is the run's status; `orderCount` is every order on the stop (the move takes the stop only
-   * when this order is its only one).
+   * W-1913 PR-B: the order's route stop, read for a route order. `orderCount` is every order on the stop (a delivered
+   * order's move takes the stop only when this order is its only one; else the stop stays with the others).
    */
-  stop?: { status: string; runStatus: string; orderCount: number } | null;
+  stop?: { status: string; runId: string; orderCount: number } | null;
 }
 
-/** W-1913 PR-B S1: a route order whose stop or run is not finished is still on the road. */
+/** W-1913 PR-B S1: an order whose stop has begun and isn't finished, or that was delivered in part. */
 export const MOVE_ON_THE_ROAD_MESSAGE =
   "This order is still on the road. Move it after it's delivered.";
-
-/** A routed order that is not DELIVERED on a COMPLETED stop of a COMPLETED run (needs the stop facts). */
-export const isOnTheRoad = (o: MoveOrderFacts): boolean =>
-  o.stop != null &&
-  (o.status !== "DELIVERED" || o.stop.status !== "COMPLETED" || o.stop.runStatus !== "COMPLETED") &&
-  o.status !== "CANCELLED" &&
-  o.status !== "REFUSED";
+/** W-3620: the driver is at the order's stop. Pinned equal to the shared `INVOICE_CUSTOMER_MOVE_AT_STOP_MESSAGE`. */
+export const MOVE_AT_STOP_MESSAGE = "The driver is at this stop now. Try again when they finish.";
 
 /**
  * W-3620: this order's goods are still to be handed over, so the law asks about the new customer's licence, as a new order
@@ -313,21 +312,19 @@ export function orderRefusalDetail(
   targetExempt: boolean,
 ): InvoiceCustomerMoveOrderDetail | null {
   const routed = o.routeRunId != null || o.routeRunStopId != null;
-  // W-3620 PR 1: an undelivered order moves too, unless a run already holds it or part of it was delivered.
-  if (o.status !== "DELIVERED" && (routed || o.status === "PARTIALLY_DELIVERED"))
+  // W-3620: an undelivered order moves too, unless its stop has begun or part of it was delivered.
+  if (
+    o.status === "PARTIALLY_DELIVERED" ||
+    (o.status !== "DELIVERED" && o.routeRunStopId != null && !NOT_STARTED.has(o.stop?.status ?? ""))
+  )
     return "ORDER_STATUS";
   if (o.otherLiveInvoices !== 0) return "OTHER_INVOICE";
-  if (routed) {
-    // W-1913 PR-B: a delivered order on a finished stop of a finished run moves with its stop; no stop facts = ROUTE.
+  if (routed && o.status === "DELIVERED") {
+    // W-1913 PR-B: a delivered order on a finished stop moves with its stop; no stop facts = ROUTE.
     if (!o.stop || o.routeRunStopId == null) return "ROUTE";
-    if (isOnTheRoad(o)) return "ORDER_STATUS";
-    if (o.stop.orderCount !== 1) return "STOP_SHARED";
+    if (o.stop.status !== "COMPLETED") return "ORDER_STATUS";
   }
-  if (
-    o.batch != null &&
-    ((o.batch.routeRunStopId != null && !(routed && o.batch.routeRunStopId === o.routeRunStopId)) ||
-      o.batch.otherInvoices !== 0)
-  )
+  if (o.batch?.routeRunStopId != null && o.batch.routeRunStopId !== o.routeRunStopId)
     return "DELIVERY_BATCH";
   if (o.counterSale) return "COUNTER_SALE";
   if (o.returns !== 0) return "RETURN";
@@ -546,10 +543,12 @@ export function refusalError(
       ? "OTHER_INVOICE"
       : orderDetailOf(f);
   const external = (f.externalPaid ?? 0) > 0.001;
-  const onRoad =
-    reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && !!f.order && isOnTheRoad(f.order);
+  const begun = reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && !!f.order?.stop;
+  const atStop = begun && f.order?.stop?.status === "IN_PROGRESS";
+  const onRoad = begun && !atStop && !["CANCELLED", "REFUSED"].includes(f.order!.status);
   let { message, nextStep } = MOVE_REFUSAL_COPY[reason];
   if (onRoad) ({ message, nextStep } = { message: MOVE_ON_THE_ROAD_MESSAGE, nextStep: null });
+  if (atStop) ({ message, nextStep } = { message: MOVE_AT_STOP_MESSAGE, nextStep: null });
   if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
     ({ message, nextStep } = MOVE_VOID_FILED_PERIOD_COPY);
   if (reason === "TARGET_INACTIVE" && targetName) message = moveInactiveMessage(targetName);
@@ -611,7 +610,8 @@ export function refusalError(
     ...(reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && f.order
       ? { orderStatus: f.order.status }
       : {}),
-    ...(onRoad ? { onRoad: true } : {}), // W-1913 S1: a route order whose stop or run is not finished
+    ...(onRoad ? { onRoad: true } : {}), // W-1913 S1: a route order whose stop is not finished
+    ...(atStop ? { atStop: true } : {}),
     ...(reason === "ORDER_LINKED" && detail === "OTHER_INVOICE" && f.order?.otherInvoice
       ? { otherInvoice: f.order.otherInvoice }
       : {}),
@@ -693,7 +693,7 @@ async function readOrderFacts(
       customerId: true,
       routeRunId: true,
       routeRunStopId: true,
-      routeRun: { select: { status: true } },
+      fulfillPath: true,
       templateId: true,
       counterSale: true,
       source: true,
@@ -704,11 +704,10 @@ async function readOrderFacts(
   });
   if (!o) return null;
   const n = (v: number | null | undefined) => Number(v ?? 0);
-  const { routeRun, ...order } = o;
   const stop = o.routeRunStopId
     ? await db.routeRunStop.findUnique({
         where: { id: o.routeRunStopId },
-        select: { status: true },
+        select: { status: true, routeRunId: true },
       })
     : null;
   const batch = inv.deliveryBatchId
@@ -718,11 +717,11 @@ async function readOrderFacts(
       })
     : null;
   return {
-    ...order,
+    ...o,
     stop: stop
       ? {
           status: stop.status as string,
-          runStatus: (routeRun?.status ?? "") as string,
+          runId: stop.routeRunId as string,
           orderCount: n(await db.order.count({ where: { routeRunStopId: o.routeRunStopId } })),
         }
       : null,
@@ -1011,6 +1010,7 @@ export class InvoiceCustomerMove {
     /** W-1963 C2: read the credit mode so a move that takes the new customer over the limit is recorded (never refused). */
     @Optional() private readonly policies?: PolicyService,
     @Optional() private readonly entitlements?: EntitlementsService,
+    @Optional() private readonly gateway?: RouteFlowGateway,
   ) {}
 
   private readonly logger = new Logger(InvoiceCustomerMove.name);
@@ -1025,9 +1025,9 @@ export class InvoiceCustomerMove {
     // A named Undo that does not exactly reverse the last move is a plain move: the switch judges it again.
     if (dto.undoOf)
       await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!pre.facts.undoExempt);
-    // W-1913 PR-B (owner W-1909 ruling): a delivered route order moves for admins only.
+    // W-1913 PR-B (owner W-1909 ruling): a route order moves for admins only.
     if (pre.facts.order?.routeRunStopId && !admin && user.role !== UserRole.SUPER_ADMIN)
-      throw new ForbiddenException("Only an admin can move a delivered route order.");
+      throw new ForbiddenException("Only an admin can move an order that is on a route.");
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
     // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
@@ -1059,12 +1059,22 @@ export class InvoiceCustomerMove {
     const write = (tx: any) =>
       this.writeMove(tx, tenantId, id, dto, user, pre, restriction, creditCheck);
     // W-1913 PR-B: the response carries the id of the move it just wrote (`customerMoveId`), which Undo names as `undoOf`.
-    const withMoveId = async <T extends object>(moved: T) => ({
-      ...moved,
-      customerMoveId:
-        ((await lastCustomerMove(this.prisma.forTenant(), tenantId, id)) as { id?: string } | null)
-          ?.id ?? null,
-    });
+    const withMoveId = async ({
+      runId,
+      ...moved
+    }: Awaited<ReturnType<InvoiceCustomerMove["writeMove"]>>) => {
+      if (runId && this.gateway)
+        await new RouteRealtime(this.prisma, this.gateway, this.logger).runProgress(runId);
+      return {
+        ...moved,
+        customerMoveId:
+          (
+            (await lastCustomerMove(this.prisma.forTenant(), tenantId, id)) as {
+              id?: string;
+            } | null
+          )?.id ?? null,
+      };
+    };
     if (!pre.inv.orderId) return withMoveId(await this.prisma.tenantTransaction(write));
     // W-1854: an order-linked move changes the order's owner too. THE ONE LOCK ORDER (db-locks.ts ROW_LOCK_ORDER): the
     // customer-level `order-merge` advisories of both customers (sorted by withAdvisoryLocks), then in the tx both
@@ -1076,10 +1086,12 @@ export class InvoiceCustomerMove {
       await withAdvisoryLocks(
         { family: "order-merge", keys: [pre.inv.customerId, pre.targetId], waitMs: 10_000 },
         () =>
-          this.prisma.tenantTransaction(async (tx: any) => {
-            for (const row of rows) await lockReturnCustomer(tx, row);
-            return write(tx);
-          }),
+          retryRouteTx("invoices.changeCustomer", () =>
+            this.prisma.tenantTransaction(async (tx: any) => {
+              for (const row of rows) await lockReturnCustomer(tx, row);
+              return write(tx);
+            }),
+          ),
       ),
     );
   }
@@ -1107,6 +1119,15 @@ export class InvoiceCustomerMove {
     creditCheck?: ResolvedCreditMode,
   ) {
     {
+      const was = pre.facts.order;
+      const undone =
+        pre.facts.undoOf || pre.facts.undoExempt
+          ? (await lastCustomerMove(tx, tenantId, id))?.meta?.extra
+          : null;
+      const back: RunPlace | null = undone?.run ? JSON.parse(undone.run) : null;
+      const runId = was?.stop?.runId ?? was?.routeRunId ?? back?.runId;
+      // W-3620: orders, then stops (SA-706f), before the invoice, so a driver who starts or closes a stop is waited for.
+      if (was && runId) await lockMoveRun(tx, pre.inv.orderId, was.routeRunStopId, runId);
       // The row lock comes first among the row locks (the Order, then the Invoice, when the invoice has an order).
       const locked = await lockInvoiceRow(tx, id, pre.inv.orderId ?? null);
       if (!locked) throw new NotFoundException("Invoice not found");
@@ -1116,7 +1137,10 @@ export class InvoiceCustomerMove {
         now.inv.orderId !== pre.inv.orderId ||
         now.inv.customerId !== pre.inv.customerId ||
         (now.facts.order?.customerId ?? null) !== (pre.facts.order?.customerId ?? null) ||
-        (goodsToGo(now.facts.order) && !goodsToGo(pre.facts.order)) // became a sale meanwhile: the licence wasn't asked
+        (goodsToGo(now.facts.order) && !goodsToGo(pre.facts.order)) || // became a sale meanwhile: the licence wasn't asked
+        (now.facts.order?.routeRunId ?? null) !== (was?.routeRunId ?? null) ||
+        (now.facts.order?.routeRunStopId ?? null) !== (was?.routeRunStopId ?? null) ||
+        (was?.stop && was.status !== "DELIVERED" && now.facts.order?.status === "DELIVERED") // the driver finished first
       )
         throw new ConflictException({
           code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
@@ -1146,12 +1170,41 @@ export class InvoiceCustomerMove {
           },
         });
       }
-      await this.moveStop(tx, tenantId, now, dto, user, fromCustomerId);
+      const undelivered = !!now.inv.orderId && now.facts.order?.status !== "DELIVERED";
+      const ride =
+        undelivered && runId
+          ? await moveOnRun(
+              tx,
+              { id: now.inv.orderId, ...now.facts.order! },
+              now.targetId,
+              runId,
+              back,
+            )
+          : null;
+      if (!undelivered) await this.moveStop(tx, tenantId, now, dto, user, fromCustomerId);
       // W-3703: the old customer's address block is not the new one's (W-1909 G); an exact Undo brings back what the
       // undone move, the last one, wrote down.
       const undoOf = now.facts.undoOf ?? now.facts.undoExempt;
-      const back = undoOf && (await lastCustomerMove(tx, tenantId, id))?.meta?.extra?.addresses;
-      const { billTo, shipTo } = back ? JSON.parse(back) : { billTo: null, shipTo: null };
+      const { billTo, shipTo } =
+        undoOf && undone?.addresses ? JSON.parse(undone.addresses) : { billTo: null, shipTo: null };
+      let deliveryBatchId = now.inv.deliveryBatchId;
+      if (now.inv.orderId && now.inv.deliveryBatchId) {
+        const batch = { id: now.inv.deliveryBatchId };
+        if (now.facts.order?.batch?.otherInvoices) {
+          // W-3620: the other invoices keep their batch as it was; this order's part becomes its own.
+          const { id: _shared, ...same } = await tx.deliveryBatch.findUniqueOrThrow({
+            where: batch,
+          });
+          const own = await tx.deliveryBatch.create({
+            data: { ...same, customerId: now.targetId },
+          });
+          await tx.deliveryMutation.updateMany({
+            where: { orderId: now.inv.orderId, deliveryBatchId: batch.id },
+            data: { deliveryBatchId: own.id },
+          });
+          deliveryBatchId = own.id;
+        } else await tx.deliveryBatch.update({ where: batch, data: { customerId: now.targetId } });
+      }
       const moved = await tx.invoice.update({
         where: {
           id,
@@ -1159,6 +1212,7 @@ export class InvoiceCustomerMove {
         },
         data: {
           customerId: now.targetId,
+          deliveryBatchId,
           pdfUrl: null,
           viewedAt: null,
           billTo: billTo ?? Prisma.DbNull,
@@ -1166,15 +1220,8 @@ export class InvoiceCustomerMove {
         },
         include: { customer: { select: { id: true, businessName: true } } },
       });
-      if (now.inv.orderId && now.inv.deliveryBatchId) {
-        await tx.deliveryBatch.update({
-          where: { id: now.inv.deliveryBatchId },
-          data: { customerId: now.targetId },
-        });
-      }
       // W-1909 D3: a VOID invoice's lines hold stamps judged for the OLD customer, and unvoid counts held stamps as coverage
       // (sticky). Cleared here, so only the mover's own acknowledgement below survives and unvoid judges the rest live.
-      const undelivered = !!now.inv.orderId && now.facts.order?.status !== "DELIVERED";
       if (now.inv.status === InvoiceStatus.VOID || undelivered) {
         await tx.invoiceItem.updateMany({
           where: { invoiceId: id },
@@ -1240,6 +1287,7 @@ export class InvoiceCustomerMove {
           ...((now.inv.billTo || now.inv.shipTo) && {
             addresses: JSON.stringify({ billTo: now.inv.billTo, shipTo: now.inv.shipTo }),
           }),
+          ...(ride?.left && { run: JSON.stringify(ride.left) }),
           ...(paidMove
             ? now.facts.undoOf
               ? { undoOf: now.facts.undoOf }
@@ -1252,12 +1300,13 @@ export class InvoiceCustomerMove {
           { type: "Customer", id: now.targetId },
         ],
       });
-      return moved;
+      return { ...moved, needsStop: ride?.needsStop ?? false, runId: ride ? runId : undefined };
     }
   }
 
   /**
-   * W-1913 PR-B S2/S4: the run's stop follows its only order (a no-op for an order with no stop). Nothing captured at the
+   * W-1913 PR-B S2/S4: the run's stop follows its only order (a no-op for an order with no stop, and for a stop with
+   * other orders: it stays theirs, W-3620). Nothing captured at the
    * door is written, and the recurring RouteStop never is. The audit row is what the stop writers read (moved-stop-guard.ts).
    */
   private async moveStop(
@@ -1271,6 +1320,7 @@ export class InvoiceCustomerMove {
     const stopId = now.facts.order?.routeRunStopId ?? null;
     if (!now.inv.orderId || !stopId) return;
     if (moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
+    if (now.facts.order?.stop?.orderCount !== 1) return;
     await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
     await writeAuditEvent(tx, {
       tenantId,
