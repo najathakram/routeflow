@@ -1503,9 +1503,9 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
 
   type Sale = Awaited<ReturnType<typeof differs>>;
   /** A row only the invoice has: the fee of a returned check, or a charge added by hand. */
-  const onInvoiceOnly = async (s: Sale, row: object = { description: "Returned check fee", systemKind: "NSF_FEE" }) => {
+  const onInvoiceOnly = async (s: Sale, row: object = { description: "Returned check fee", systemKind: "NSF_FEE" }, fee = 35) => {
     await h.prisma.invoiceItem.create({ data: { tenantId: s.t.tenantId, invoiceId: s.id, qty: 1, unitPrice: 35, subtotal: 35, position: 9, ...row } as never });
-    await h.prisma.invoice.update({ where: { id: s.id }, data: { subtotal: { increment: 35 }, total: { increment: 35 } } });
+    await h.prisma.invoice.update({ where: { id: s.id }, data: { subtotal: { increment: fee }, total: { increment: fee } } });
     return s;
   }; // prettier-ignore
   const withFee = async () => onInvoiceOnly(await totalled({}));
@@ -1528,10 +1528,10 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
   const toB = (change: object) => (s: Sale) => s.body(change);
   const toA = (unitPrice: number) => (s: Sale) => s.body({}, { unitPrice, ...x });
   it.each<[string, () => Promise<Sale>, (s: Sale) => Promise<object>, number, number[], number[]]>([
-    ["1 fee, B 2 to 3", withFee, toB({ qty: 3 }), 180, [145, 146], [140, 144]],
-    ["2 fee, B 2 to 4", withFee, toB({ qty: 4 }), 195, [160, 161], [140, 159]],
+    ["1 fee, B 2 to 3", withFee, toB({ qty: 3 }), 180, [180, 180.01], [144, 145, 179.99]],
+    ["2 fee, B 2 to 4", withFee, toB({ qty: 4 }), 195, [195, 195.01], [159, 160, 194.99]],
     ["3 fee, B to 10.00", withFee, toB({ unitPrice: 10, ...x }), 155, [100, 119, 120, 121], []],
-    ["5 fee, 100.00 paid, B 2 to 3", paidWithFee, toB({ qty: 3 }), 180, [65, 66], [64]],
+    ["5 fee, 100.00 paid, B 2 to 3", paidWithFee, toB({ qty: 3 }), 180, [80, 80.01], [64, 65, 79.99]],
     ["6 the order holds more (170.00), B 2 to 3", () => totalled(SEVEN), toB({ qty: 3 }), 145, [145, 146], [131, 144]],
     ["7 two invoices, the first to 105.00", () => two(), toA(21), 105, [135, 136], [134]],
     ["7 two invoices, the first to 95.00", () => two(), toA(19), 95, [100, 120], []],
@@ -1540,6 +1540,21 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     ["9 a draft with a charge added by hand, B 2 to 3", draftCharge, toB({ qty: 3 }), 180, [145, 146], [144]],
   ])("I14 credit limit, case %s: a raise is judged on the invoices before and after", (_n, make, change, total, saved, refused) =>
     limited(make, change, total, saved, refused),
+  600_000); // prettier-ignore
+
+  /** Lines 140.00 and a returned-check fee of 25.00: the customer owes 165.00. */
+  const jar = async () => {
+    const s = await totalled({});
+    await s.t.edit(s.id, await s.body({ unitPrice: 20, ...x }), s.t.admin);
+    return onInvoiceOnly(s, { description: "Returned check fee", systemKind: "NSF_FEE", unitPrice: 25, subtotal: 25 }, 25);
+  }; // prettier-ignore
+  it.each<[string, (s: Sale) => Promise<object>, number, number[], number[]]>([
+    ["jar 20.00 to 25.00", toA(25), 190, [190, 190.01], [175, 189.99]],
+    ["a lower price", toA(18), 155, [100, 154.99], []],
+    ["a note only", async (s) => ({ ...(await s.body({})), notes: "Call first" }), 165, [100, 164.99], []],
+    ["one line up, one down", (s) => s.body({ unitPrice: 7.5, ...x }, { unitPrice: 25, ...x }), 165, [100, 164.99], []],
+  ])("I16 credit limit, a returned-check fee is counted once in what the customer owes: %s", (_n, change, total, saved, refused) =>
+    limited(jar, change, total, saved, refused),
   600_000); // prettier-ignore
 
   it.each<[string, number, object | null]>([

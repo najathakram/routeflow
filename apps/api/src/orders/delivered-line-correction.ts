@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
+import { isNsfLine } from "../invoices/nsf-line";
 import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -196,6 +197,8 @@ export interface DeliveredLineEdit {
   assertLocked(tx: any, held: DeliveredModeInput["held"]): Promise<DeliveredModes>;
   /** What the credit limit compares `newTotal` with; on a sale edit the difference is what the sale's invoices rise. */
   totalBefore(tx: any, orderTotal: number, newTotal: number): Promise<number>;
+  /** The returned-check fees on a sale edit's live invoices (0 on any other edit). Call after `assertLocked`. */
+  invoiceFees(): number;
   /** Call after `assertLocked` (it reads the locked status that decides the strip). */
   reduce<T extends DeliveredLockEntry>(
     modes: DeliveredModes,
@@ -331,6 +334,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   // sale's own edit follows the invoice-led rules whatever the switch says; `isSaleEdit` decided who may make one.
   let invoiceLedRead: Promise<boolean> | undefined;
   let billed = new Map<string, number>(); // what each of the sale's invoices billed before this attempt
+  let fees = 0;
   let ledOn = false; // the read's answer, for the sync `judgeFlags`
   const ledRead = (): Promise<boolean> =>
     (invoiceLedRead ??= (
@@ -694,10 +698,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       routingUnderLock(preHolds, held);
       if (i.sale) {
         const where = { orderId: i.order.id, status: { not: InvoiceStatus.VOID } };
-        const live = await tx.invoice.findMany({ where, select: { id: true, total: true } });
-        billed = new Map(
-          live.map((inv: { id: string; total: unknown }) => [inv.id, Number(inv.total)]),
-        );
+        const live: any[] = await tx.invoice.findMany({ where, include: { items: true } });
+        billed = new Map(live.map((inv) => [inv.id, Number(inv.total)]));
+        const own = live.flatMap((inv) => inv.items).filter(isNsfLine);
+        fees = sumSignedMoney(own.map((l) => l.subtotal));
         await followInvoiceLines(tx, i.order.id, held); // W-3802
       }
       const counted = await countsOf(tx, held, lockedStatus);
@@ -725,6 +729,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
       return modes;
     },
+    invoiceFees: () => fees,
     async totalBefore(tx, orderTotal, newTotal) {
       if (!i.sale) return orderTotal;
       const draft = !!i.sale.mirror;
