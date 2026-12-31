@@ -10,8 +10,8 @@ const stored = (day?: string) => (day ? new Date(isoFromCalendarDate(day)) : und
 
 /**
  * W-3776: a draft order writes no category-tax record; its promote is the sale and books it, in the promote's own
- * transaction. A still-DRAFT invoice with no record yet moves to the same day, so the two never differ. The settle
- * writes only what changed: a draft that already holds its record gets no second one.
+ * transaction, on the invoice's own date; a still-DRAFT invoice moves to the promote's day first. An invoice that
+ * already holds its record keeps its date: the settle books only what changed, today.
  */
 export async function bookPromotedSale(
   tx: Prisma.TransactionClient,
@@ -19,6 +19,9 @@ export async function bookPromotedSale(
   order: Pick<Order, "id" | "orderDate" | "tenantId">,
 ): Promise<void> {
   const { id: orderId, tenantId } = order;
+  if (!tenantId) return;
+  // A bill saved while this promote waited is not in its snapshot; it changed these lines, so the lock retries (40001).
+  await tx.$executeRaw`SELECT id FROM "OrderItem" WHERE "orderId" = ${orderId} AND ("tenantId" IS NULL OR "tenantId" = ${tenantId}) ORDER BY id FOR UPDATE`;
   const invoices = await tx.invoice.findMany({
     where: {
       orderId,
@@ -28,7 +31,7 @@ export async function bookPromotedSale(
     include: { items: true },
     orderBy: { id: "asc" },
   });
-  if (invoices.length === 0 || !tenantId) return;
+  if (invoices.length === 0) return;
   const { zone } = await resolveZone(tx, { tenantId });
   const issueDay = orderInvoiceIssueDate(order.orderDate, zone, new Date());
   const packs = await packAtSaleByProduct(
@@ -37,9 +40,9 @@ export async function bookPromotedSale(
   );
   for (const { items, ...invoice } of invoices) {
     const invoiceId = invoice.id;
-    const patch = restampPatch(invoice, issueDay);
-    const where = { invoiceId, entryType: "SALE" as const };
-    if (patch && (await tx.regulatedSalesLedger.count({ where })) === 0)
+    const booked = await tx.regulatedSalesLedger.count({ where: { invoiceId, entryType: "SALE" } });
+    const patch = booked ? null : restampPatch(invoice, issueDay);
+    if (patch)
       await tx.invoice.update({
         where: { id: invoiceId },
         data: {
@@ -54,7 +57,7 @@ export async function bookPromotedSale(
       orderId,
       tenantId,
       lines: toSaleLedgerLines(items, packs),
-      soldAt: issueDay,
+      soldAt: booked ? undefined : patch ? issueDay : invoice.issueDate,
     });
   }
 }

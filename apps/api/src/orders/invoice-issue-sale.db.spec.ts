@@ -21,6 +21,8 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
 import { linesOffered } from "../invoices/correction/mirror-door";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
+import { prismaQueryable, waitUntilBlocked } from "../common/testing/blocked-wait";
 import { draftInvoiceFirstSale } from "./invoice-first-sale";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
 import { latestEditRevisionNumber } from "./order-revisions";
@@ -831,6 +833,171 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect(await t.kinds()).toEqual(["SALE 2", "SALE 2"]);
     expect(new Set(rows.map((r) => r.invoiceId)).size).toBe(2);
   }, 60_000);
+
+  /** Net tax-record quantity and sales per month. */
+  const perMonth = (rows: any[]) =>
+    rows.reduce<Record<string, number[]>>((m, r) => {
+      const [qty, net] = m[r.periodBucket] ?? [0, 0];
+      return { ...m, [r.periodBucket]: [qty + Number(r.qty), net + Number(r.netSales)] };
+    }, {});
+
+  it("W-3776 12: a backdated order put back to draft, changed and promoted again: its month stays, the change books now", async () => {
+    const t = await seedTaxed();
+    const orderDate = dayOf(daysAgo(65))!;
+    const sale: any = await t.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: (t.dto("k") as any).customerId,
+          items: [{ productId: t.pT.id, qty: 5 }],
+          idempotencyKey: `w3776-${randomUUID()}`,
+          deliveredNow: false,
+          orderDate,
+        } as never,
+        t.user,
+      ),
+    );
+    const month = orderDate.slice(0, 7);
+    expect(perMonth(await t.taxRows())).toEqual({ [month]: [5, 25] });
+    await t.inTenant(() =>
+      h.orders.changeStatus(sale.orderId, { status: "DRAFT", reason: "one more" } as never, t.user),
+    );
+    const [line] = await h.prisma.orderItem.findMany({ where: { orderId: sale.orderId } });
+    const items = [{ id: line.id, productId: t.pT.id, qty: 8 }];
+    await t.inTenant(() => h.orders.updateOrderItems(sale.orderId, { items } as never, t.user));
+    await t.promote(sale);
+    expect(perMonth(await t.taxRows())).toEqual({
+      [month]: [5, 25],
+      [dayOf(new Date())!.slice(0, 7)]: [3, 15],
+    });
+  }, 60_000);
+
+  it("W-3776 13: an invoice already sent when its draft order is promoted: the row is on the invoice's own date", async () => {
+    const t = await seedTaxed();
+    const d = await on(daysAgo(5), () => t.taxed());
+    // what a deposit collected at the order leaves: the invoice sent, the order still a draft
+    await h.prisma.invoice.update({ where: { id: d.invoice.id }, data: { status: "SENT" } });
+    await t.promote(d);
+    const sent = dayOf(daysAgo(5));
+    expect(await t.days(d)).toEqual({ invoice: sent, rows: [sent] });
+  }, 60_000);
+
+  /** A taxed draft order with no invoice yet. */
+  async function unbilledDraft() {
+    const t = await seedTaxed();
+    const d = await t.taxed();
+    await h.prisma.invoiceItem.deleteMany({ where: { tenantId: t.tenantId } });
+    await h.prisma.invoice.deleteMany({ where: { tenantId: t.tenantId } });
+    await h.prisma.orderItem.updateMany({
+      where: { orderId: d.orderId },
+      data: { invoicedQty: 0 },
+    });
+    return {
+      t,
+      d,
+      bill: () => t.inTenant(() => h.invoicesService.createInvoiceFromOrder(d.orderId)),
+    };
+  }
+  /** Holds `obj[method]` open inside its transaction, after it ran, until `release`. */
+  function holdAfter(obj: any, method: string) {
+    const real = obj[method].bind(obj);
+    let release!: () => void;
+    let reached!: () => void;
+    const go = new Promise<void>((r) => (release = r));
+    const inside = new Promise<void>((r) => (reached = r));
+    jest.spyOn(obj, method).mockImplementationOnce(async (...args: unknown[]) => {
+      const out = await real(...args);
+      reached();
+      await go;
+      return out;
+    });
+    return { inside, release };
+  }
+
+  it.each(["the bill", "the promote"])(
+    "W-3776 14: one person bills the draft while another promotes it, %s first: one invoice, one tax row",
+    async (first) => {
+      const { t, d, bill } = await unbilledDraft();
+      const promote = () => t.promote(d);
+      const billFirst = first === "the bill";
+      const hold = billFirst
+        ? holdAfter((h.invoicesService as any).creditNotes, "settleOrderCreditsInTx")
+        : holdAfter(h.orders, "decrementStockForSale");
+      const one = billFirst ? bill() : promote();
+      await hold.inside;
+      const two = billFirst ? promote() : bill();
+      expect(await waitUntilBlocked(prismaQueryable(h.prisma))).toHaveLength(1);
+      hold.release();
+      await Promise.all([one, two]);
+      expect((await t.orderNow(d.orderId))!.status).toBe("PENDING");
+      expect(await h.prisma.invoice.count({ where: { orderId: d.orderId } })).toBe(1);
+      expect(await t.kinds()).toEqual(["SALE 5"]);
+      expect(await t.shelfT()).toBe(95);
+    },
+    60_000,
+  );
+
+  describe("W-3776 15: a customer without the licence, real licence guard", () => {
+    async function unlicensed() {
+      const t = await seedTaxed();
+      const pL = await t.section("L", {
+        taxType: "PERCENT_OF_SALE",
+        rate: 0.1,
+        invoiceTreatment: "LINE_TAX",
+        requiresLicense: true,
+      });
+      const guard = new AuthorizationGuardService(
+        h.prisma as never,
+        { isOverrideActive: async () => false } as never,
+      );
+      jest.replaceProperty(h.invoicesService as any, "authGuard", guard);
+      jest.replaceProperty(h.orders as any, "authGuard", guard);
+      return { t, pL };
+    }
+    const codeOf = (run: Promise<unknown>) =>
+      run.then(
+        () => "ok",
+        (e) => e.getResponse?.().code ?? String(e),
+      );
+
+    it("the draft saves whole; its issue asks for the licence, moves nothing, then goes out", async () => {
+      const { t, pL } = await unlicensed();
+      const items = [{ productId: pL.id, qty: 5 }];
+      const d = await t.draftOf(items);
+      const lines = () =>
+        h.prisma.invoice.findMany({ where: { tenantId: t.tenantId }, select: { status: true } });
+      expect(await lines()).toEqual([{ status: "DRAFT" }]);
+      expect(await t.kinds()).toEqual([]);
+      const send = () => t.inTenant(() => h.invoicesService.send(d.invoice.id));
+      expect(await codeOf(send())).toBe("INVOICE_SENDS_AFTER_DELIVERY"); // no way out past the question
+      expect(await codeOf(t.issueNow(d))).toBe("REGULATED_AUTH_REQUIRED");
+      expect(await lines()).toEqual([{ status: "DRAFT" }]);
+      expect((await t.orderNow(d.orderId))!.status).toBe("DRAFT");
+      expect(await t.kinds()).toEqual([]);
+      await h.prisma.customerAuthorization.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: (t.dto("k") as any).customerId,
+          trackedCategoryId: pL.trackedCategoryId!,
+          status: "VERIFIED",
+        } as never,
+      });
+      await t.issueNow(d);
+      expect(await t.kinds()).toEqual(["SALE 5"]);
+    }, 60_000);
+
+    it("guard: billing a draft order still asks for the licence", async () => {
+      const { t, pL } = await unlicensed();
+      const customerId = (t.dto("k") as any).customerId;
+      const items = [{ productId: pL.id, qty: 5 }];
+      const order: any = await t.inTenant(() =>
+        h.orders.create({ customerId, items, status: "DRAFT" } as never, t.user),
+      );
+      expect(
+        await codeOf(t.inTenant(() => h.invoicesService.createInvoiceFromOrder(order.id))),
+      ).toBe("REGULATED_AUTH_REQUIRED");
+      expect(await h.prisma.invoice.count({ where: { orderId: order.id } })).toBe(0);
+    }, 60_000);
+  });
 
   describe("W-3776 guards: green before and after", () => {
     const sell = (t: any, more: object) =>

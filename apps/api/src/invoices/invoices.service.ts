@@ -730,6 +730,7 @@ export class InvoicesService {
       db,
       tenantId,
       extraInvoiceData,
+      savesDraft: order.status === "DRAFT" && overrides?.keepDraft, // no route sends keepDraft
       include: {
         customer: {
           select: { id: true, businessName: true, email: true, phone: true, mobile: true },
@@ -1022,6 +1023,7 @@ export class InvoicesService {
     extraInvoiceData: Record<string, any>;
     include: any;
     planOnly?: boolean; // W-2667: the invoices it would create, nothing judged or written
+    savesDraft?: boolean; // W-3776: the draft of a New sale, no sale until its promote
     planned?: ReadonlyArray<PlannedInvoice>; // W-3086: the order's drafts as that plan leaves them
   }): Promise<any[]> {
     const { order, remainingItems, isTaxExempt, db, tenantId, extraInvoiceData, include } = params;
@@ -1033,17 +1035,14 @@ export class InvoicesService {
       ? undefined!
       : await judgeDraftOrderSale(this, tenantId, order, productIds);
 
-    // W6b backstop: re-run the license guard at invoice time. Catches a regulated
-    // line added to the order after its create-time guard (buyer merge) or a license
-    // that EXPIRED between order creation and invoicing. Runs before any invoice row
-    // is written (inside the tx), so a block never half-creates. Category resolves
-    // from the line snapshot or, for this GUARD only, the live product (a license check reads the current state).
-    // orderId is passed so ORDER-scoped §8 overrides apply.
+    // W6b backstop: re-run the license guard at invoice time, before any invoice row. Catches a regulated line added
+    // after the create-time guard (buyer merge) or a license EXPIRED since. Category: the line snapshot or, for this
+    // GUARD only, the live product. orderId: ORDER-scoped §8 overrides. A saved draft sale is asked at its promote.
     const lines = remainingItems.map(({ li }) => ({
       trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
     }));
     const { id: orderId, customerId } = order;
-    if (!params.planOnly)
+    if (!params.planOnly && !params.savesDraft)
       await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
 
     const groups = await this.groupOrderLinesForInvoicing(remainingItems, db);
