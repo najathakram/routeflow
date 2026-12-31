@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithProviders as render } from "@/test-utils/render";
 import { CostPage } from "@/test-utils/cost-page";
 import { ScanInvoiceModal } from "./ScanInvoiceModal";
@@ -7,6 +7,7 @@ import { SameLinesBanner } from "./ScanInvoiceSameLines";
 
 /** W-3786: the scan window covers the page, so it carries the page's eye; every price and total read from the paper follows it. */
 const mockScan = jest.fn();
+const mockBill = jest.fn(async (_bill: any) => ({ id: "b1" }));
 let mockDuplicate: unknown = null;
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -29,7 +30,7 @@ jest.mock("@/lib/api/finance", () => ({
 }));
 jest.mock("@/lib/api/vendor-bills", () => ({
   ...jest.requireActual("@/lib/api/vendor-bills"),
-  useCreateVendorBill: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  useCreateVendorBill: () => ({ mutateAsync: mockBill, isPending: false }),
   useReceiveVendorBill: () => ({ mutateAsync: jest.fn(), isPending: false }),
   useSaveProductMapping: () => ({ mutate: jest.fn() }),
   useCheckVendorBillDuplicate: () => ({
@@ -155,6 +156,22 @@ it("a hidden price can be opened and corrected", async () => {
   fireEvent.click(eyes()[0]!);
   expect(screen.getByDisplayValue("17.5")).toBeInTheDocument();
   expect(document.body.innerHTML).not.toMatch(/19\.41|AI: \$/);
+});
+
+it("a save with prices hidden sends every price as the paper says it", async () => {
+  // "2 lines aren't linked to a product": create anyway
+  const ask = jest.spyOn(window, "confirm").mockReturnValue(true);
+  await open();
+  expect(seen()).toEqual([]);
+  const create = screen.getByRole("button", { name: "Create supplier bill" });
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.click(create);
+  await waitFor(() => expect(mockBill).toHaveBeenCalled());
+  expect(mockBill.mock.calls[0]![0].items).toMatchObject([
+    { qty: 3, unitCost: 17.38 },
+    { qty: 2, unitCost: 19.41 },
+  ]);
+  ask.mockRestore();
 });
 
 it("the bill warnings name the bill, not its amount", async () => {

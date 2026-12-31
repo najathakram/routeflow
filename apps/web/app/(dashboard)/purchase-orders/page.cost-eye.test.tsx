@@ -21,6 +21,7 @@ const mockPo: Record<string, any> = {
 const mockStock = new Map([
   ["p1", { productId: "p1", onHand: 4, lastPoPrice: 16.21, averageCost: 15.94 }],
 ]);
+const mockUpdate = jest.fn();
 const mockMutation = () => ({ mutate: jest.fn(), isPending: false });
 jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrders: () => ({ data: { data: [mockPo] }, isLoading: false }),
@@ -29,7 +30,7 @@ jest.mock("@/lib/api/inventory", () => ({
   useSendPurchaseOrder: () => mockMutation(),
   useClosePurchaseOrder: () => mockMutation(),
   useCreatePurchaseOrder: () => mockMutation(),
-  useUpdatePurchaseOrder: () => mockMutation(),
+  useUpdatePurchaseOrder: () => ({ mutate: mockUpdate, isPending: false }),
   useStockPositions: () => ({ data: mockStock, isLoading: false, isError: false }),
 }));
 const mockCatalog = {
@@ -89,6 +90,20 @@ it("edit window: cost, stock line and totals hide; the window has the eye", () =
   expect(screen.getByDisplayValue("17.38")).toBeInTheDocument();
   expect(html()).toMatch(/16\.21/);
   expect(screen.getAllByText("$173.80").length).toBeGreaterThan(1);
+});
+
+it("edit window: a save with costs hidden sends every cost as it stood", () => {
+  open();
+  press("Edit PO-0001");
+  const qty = screen.getAllByDisplayValue("10")[0]!;
+  fireEvent.change(qty, { target: { value: "11" } });
+  expect(html()).not.toMatch(COSTS);
+  fireEvent.submit(qty.closest("form")!);
+  const { items } = mockUpdate.mock.calls[0]![0];
+  expect(items).toMatchObject([
+    { qtyOrdered: 11, unitCost: 17.38 },
+    { qtyOrdered: 1, unitCost: 0 },
+  ]);
 });
 
 it("edit window: a bulk cost change says how many lines change, not the costs", () => {
