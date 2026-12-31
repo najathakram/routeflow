@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { FamilyJoinDto } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
-import { useFamilyJoin, whyAlone } from "@/lib/api/family-join";
+import { familiesFor, useFamilyJoin, whyAlone } from "@/lib/api/family-join";
 import { useFamilyLinks } from "@/lib/api/product-family-links";
 
 const products = (n: number, one: string, many: string) =>
@@ -27,7 +27,8 @@ export function FamilyJoinNote({ result }: { result: FamilyJoinDto }) {
     if (changed !== "false") status.current?.focus(); // the pressed button is gone
   }, [changed]);
   const stayed = outcome?.left.length ?? 0;
-  const waiting = unsure.filter((p) => !chosen[p.id]).length;
+  const taken = unsure.filter((p) => !familiesFor(p).length).length;
+  const waiting = unsure.filter((p) => !chosen[p.id]).length - taken;
   const text = [
     joined.length > 0 &&
       (outcome
@@ -37,6 +38,8 @@ export function FamilyJoinNote({ result }: { result: FamilyJoinDto }) {
       (outcome
         ? `${waiting} more ${waiting === 1 ? "product needs" : "products need"} a family: choose one below.`
         : `${products(waiting, "is on its own", "are on their own")}: choose a family.`),
+    taken > 0 &&
+      `${products(taken, "has a name that its family", "have names that their families")} already ${taken === 1 ? "has" : "have"}.`,
   ];
   return (
     <div className="rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy">
@@ -62,9 +65,9 @@ export function FamilyJoinNote({ result }: { result: FamilyJoinDto }) {
           {unsure.map((p) => (
             <li key={p.id}>
               {p.name}: {chosen[p.id] ? `added to ${chosen[p.id]}.` : whyAlone(p)}
-              {!chosen[p.id] && (
+              {!chosen[p.id] && familiesFor(p).length > 0 && (
                 <span className="mt-1 flex flex-wrap gap-2">
-                  {p.families.map((f) => (
+                  {familiesFor(p).map((f) => (
                     <Button
                       key={f.id}
                       variant="secondary"

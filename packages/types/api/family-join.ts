@@ -13,7 +13,8 @@ export interface FamilyJoinDto {
     id: string;
     name: string;
     flavor: string;
-    why: "families" | "box" | "pack" | "name" | "failed";
+    /** "taken": the family (the only one named) has a product with this name, so it can't be added. */
+    why: "families" | "box" | "pack" | "name" | "taken" | "failed";
     families: FamilyRef[];
   }>;
 }

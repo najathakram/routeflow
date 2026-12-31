@@ -76,6 +76,13 @@ describe("after one new product", () => {
     expect(screen.getByRole("button", { name: "Add to Acme Bar 15K 5CT" })).toBeInTheDocument();
   });
 
+  it("the family has that name already: says so, and offers no button that can't work", async () => {
+    await save(unsure({ why: "taken", families: [BAR] }));
+    const text = "Acme Bar 15K 5CT already has a product with this name.";
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add to/ })).toBeNull();
+  });
+
   it("a failed Undo, and a failed choice, keep a way to try again", async () => {
     await save(joinedOne);
     post.mockRejectedValueOnce(new Error("offline"));
@@ -131,6 +138,15 @@ describe("after an import", () => {
       "37 products are on their own again. 1 more product needs a family: choose one below.",
     );
     expect(note).toHaveFocus();
+  });
+
+  it("a name the family has already: said, no button, and nothing to choose", () => {
+    renderWithProviders(<FamilyJoinNote result={unsure({ why: "taken", families: [BAR] })} />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^1 product has a name that its family already has\.$/,
+    );
+    expect(screen.getByText(/Acme Bar 15K 5CT already has a product/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add to/ })).toBeNull();
   });
 
   it("a refused choice keeps its button; a lost Undo keeps Undo", async () => {

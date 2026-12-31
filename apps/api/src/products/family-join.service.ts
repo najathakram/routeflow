@@ -5,6 +5,7 @@ import type { FamilyJoinDto, FamilyRef } from "@routeflow/types";
 import { productNameViolation } from "../common/text-cell-guards";
 import { PrismaService } from "../prisma/prisma.service";
 import { MAX_ROWS } from "./product-families.service";
+import { productDisplayName } from "./product-display-name";
 import { ProductFamilyLinksService } from "./product-family-links.service";
 import { ProductsService } from "./products.service";
 
@@ -83,6 +84,10 @@ export class FamilyJoinService {
     for (const { families: near, products } of find(rows)) {
       if (!near.length) continue;
       const linked = rows.filter((r) => near.some((f) => f.id === r.parentProductId));
+      const key = (family: string | null, name: string) => `${family} ${name.toLowerCase()}`;
+      const names = new Set(
+        linked.map((r) => key(r.parentProductId, productDisplayName(r, r.parent?.name))),
+      );
       for (const { id, name } of products) {
         // a big import must not hold up everybody else's requests
         // eslint-disable-next-line no-await-in-loop
@@ -101,8 +106,10 @@ export class FamilyJoinService {
           : doubts.includes("pack")
             ? pack
             : "name";
+        const taken = families.find((f) => names.has(key(f.id, name)));
         const isSure = !doubts.length && isSureOfFamily(name, families[0].name);
-        if (!isSure || !flavor) unsure.push({ ...p, why });
+        if (taken) unsure.push({ ...p, why: "taken", families: [taken] });
+        else if (!isSure || !flavor) unsure.push({ ...p, why });
         else fits.push(p);
       }
     }

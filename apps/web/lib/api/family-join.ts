@@ -16,8 +16,13 @@ export const whyAlone = ({ why, families }: UnsureProduct): string =>
     box: "It has no box size yet.",
     pack: `Its box size isn't the usual one in ${families[0].name}.`,
     name: `Its name doesn't clearly say it's a flavor of ${families[0].name}.`,
+    taken: `${families[0].name} already has a product with this name.`,
     failed: `It couldn't be added to ${families[0].name}.`,
   })[why];
+
+/** The families it can be added to: none when its family has that name already. */
+export const familiesFor = ({ why, families }: UnsureProduct): FamilyRef[] =>
+  why === "taken" ? [] : families;
 
 /** W-3743: what a new product's family note offers. The product itself stays, whatever is pressed. */
 export function useFamilyJoin() {
@@ -91,7 +96,7 @@ export function useFamilyJoin() {
         variant: "info",
         title: `${p.name} is on its own`,
         description: whyAlone(p),
-        actions: p.families.map((f) => ({
+        actions: familiesFor(p).map((f) => ({
           label: `Add to ${f.name}`,
           onClick: () => void add(p, f),
         })),

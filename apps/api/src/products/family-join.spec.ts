@@ -290,6 +290,19 @@ describe("W-3743: a new flavor joins its family by itself", () => {
     });
   });
 
+  it.each([
+    ["in other capitals", `${BAR} - MINT`, {}],
+    ["with another box size", `${BAR} - Mint`, { unitsPerBox: 10 }],
+    ["as an old short row", `${BAR} - Plum`, {}],
+  ])("the family has that name already, %s: says so and tries nothing", async (_c, name, over) => {
+    const short = { ...flavor("bar", "Plum"), nameIsWhole: false };
+    const { run, link } = setup([...three(), short, fresh("n", name, over)]);
+    expect((await run("n"))?.unsure).toMatchObject([
+      { id: "n", why: "taken", families: [BAR_REF] },
+    ]);
+    expect(link).not.toHaveBeenCalled();
+  });
+
   it("a catalog that can't be read never fails the save", async () => {
     const { run, findMany } = setup([]);
     findMany.mockRejectedValue(new Error("db"));
