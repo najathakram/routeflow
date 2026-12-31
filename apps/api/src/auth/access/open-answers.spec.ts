@@ -130,7 +130,11 @@ const ANSWERS: Record<string, unknown> = {
   ],
   "InvoicesController.send": invoice,
   "InvoicesController.update": invoice,
-  "InvoicesController.saveAddresses": { id: "i1", billTo: invoice.billTo, shipTo: null },
+  "InvoicesController.saveAddresses": {
+    id: "i1",
+    billTo: { line1: "1 Main St", aColumnOfTomorrow: 1 },
+    shipTo: null,
+  },
   "InvoicesController.sendEmail": { success: true, sentTo: "a@b.c", ccTo: ["cc@acme.test"] },
   "InvoiceIssueSaleController.issueSale": invoice,
   "OrdersController.sell": invoice,
