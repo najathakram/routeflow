@@ -123,6 +123,7 @@ import {
   unitWords,
   roundMoney,
   storedUnitSplit,
+  unitLineCount,
   TAX_PERCENT_DECIMALS,
   taxFractionToPercent,
   taxPercentToFraction,
@@ -403,10 +404,18 @@ function ProductSearchInput({
   );
 }
 
+/** W-3832: a unit line nobody changed is its row's own quantity, whatever its split says: `sentPieces` on the server. */
+function unchangedSplit({ storedLine: row, ...it }: LineItemState) {
+  if (!row || !(Number(row.unitsPerBox) > 1) || it.unitLabel !== row.unitLabel?.trim()) return null;
+  if (Number(it.qty) !== unitLineCount(row)) return null;
+  if (roundMoney(Number(it.unitPrice)) !== roundMoney(Number(row.unitPrice))) return null;
+  return normalizeBoxesPieces({ qty: Number(row.qty), unitsPerBox: Number(row.unitsPerBox) });
+}
+
 /** The pricing-helper view of a line: boxed split, BUY_N_GET_M free units, discount, tax rate. */
 function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
   // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
-  const kept = storedUnitSplit(it, it.storedLine);
+  const kept = storedUnitSplit(it, it.storedLine) ?? unchangedSplit(it);
   return {
     unitPrice: Number(it.unitPrice),
     ...(kept ?? { qty: Number(it.qty), ...lineSplit(it) }),

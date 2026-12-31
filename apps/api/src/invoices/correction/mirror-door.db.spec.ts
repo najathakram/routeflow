@@ -629,25 +629,32 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     120_000,
   );
 
+  /** A draft of 100.00: 80 pieces of A at 24.00 a Case, stored as 3 Cases of 24, and 5 B at 4.00. */
+  const seedEighty = async () => {
+    const s = await seed({ unit: true });
+    const p: any = h.prisma;
+    const mine = { where: { tenantId: s.tenantId, productId: s.pA.id } };
+    const eighty = { qty: 80, subtotal: 80 };
+    await p.orderItem.updateMany({ ...mine, data: { ...eighty, invoicedQty: 80 } });
+    await p.invoiceItem.updateMany({ ...mine, data: eighty });
+    await p.stockMovement.updateMany({ ...mine, data: { quantity: -80 } });
+    for (const model of ["order", "invoice"])
+      await p[model].updateMany({
+        where: { tenantId: s.tenantId },
+        data: { subtotal: 100, total: 100 },
+      });
+    return s;
+  };
+
   it.each<[string, Change, number, number, number]>([
-    ["a note on it", { a: { notes: "Top shelf" } }, 80, 100, 0],
-    ["another line changed", { b: { qty: 4 } }, 80, 96, 0],
-    ["4 Cases", { a: { qty: 4 } }, 96, 116, -16],
+    ["a note on it keeps 80.00 of 100.00", { a: { notes: "Top shelf" } }, 80, 100, 0],
+    ["another line changed keeps its 80.00", { b: { qty: 4 } }, 80, 96, 0],
+    ["4 Cases are 96.00", { a: { qty: 4 } }, 96, 116, -16],
   ])(
-    "W-3832: 80 pieces stored as 3 Cases of 24, %s: the line $%i, the sale $%i",
+    "W-3832: 80 pieces stored as 3 Cases of 24: %s",
     async (_name, change, amount, total, shelf) => {
-      const s = await seed({ unit: true });
+      const s = await seedEighty();
       const p: any = h.prisma;
-      const mine = { where: { tenantId: s.tenantId, productId: s.pA.id } };
-      const eighty = { qty: 80, subtotal: 80 };
-      await p.orderItem.updateMany({ ...mine, data: { ...eighty, invoicedQty: 80 } });
-      await p.invoiceItem.updateMany({ ...mine, data: eighty });
-      await p.stockMovement.updateMany({ ...mine, data: { quantity: -80 } });
-      for (const model of ["order", "invoice"])
-        await p[model].updateMany({
-          where: { tenantId: s.tenantId },
-          data: { subtotal: 100, total: 100 },
-        });
       const onShelf = async () =>
         Number((await p.product.findUnique({ where: { id: s.pA.id } })).currentStock);
       const before = await onShelf();
@@ -657,6 +664,41 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       expect([line.qty, line.price, line.subtotal]).toEqual([amount, 24, amount]);
       expect([invoices[0].total, order.total]).toEqual([total, total]);
       expect((await onShelf()) - before).toBe(shelf);
+    },
+    90_000,
+  );
+
+  it.each<[string, Change, string, number | "refused"]>([
+    [
+      "5 B to 6, over the limit of 100.00: the true total is 104.00",
+      { b: { qty: 6 } },
+      "100.00",
+      "refused",
+    ],
+    ["5 B to 6, at a limit of 104.00", { b: { qty: 6 } }, "104.00", 104],
+    ["a note on it, at the limit of 100.00", { a: { notes: "Top shelf" } }, "100.00", 100],
+    ["a note on it, over the limit of 90.00", { a: { notes: "Top shelf" } }, "90.00", 100],
+  ])(
+    "W-3832: 80 pieces stored as 3 Cases of 24, credit limit: %s",
+    async (_name, change, creditLimit, total) => {
+      const s = await seedEighty();
+      const p: any = h.prisma;
+      await p.customer.updateMany({ where: { tenantId: s.tenantId }, data: { creditLimit } });
+      const start = await book(s);
+      const said = await outcome(byInvoice(s, change));
+      const after = await book(s);
+      if (total === "refused") {
+        expect(said).toMatchObject({
+          status: 409,
+          message: expect.stringMatching(/credit limit/i),
+        });
+        expect(after).toEqual(start);
+      } else {
+        expect(said).toBe("saved");
+        const line = after.invoices[0].items.find((r: any) => r.p === "A");
+        expect([line.qty, line.subtotal, after.invoices[0].total]).toEqual([80, 80, total]);
+        expect(after.order.total).toBe(total);
+      }
     },
     90_000,
   );

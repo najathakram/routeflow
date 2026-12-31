@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import { BadRequestException } from "@nestjs/common";
 import { toOrderEdit } from "./correction/invoice-line-to-order-edit";
 import { sentPieces, uncarriedFigures } from "./order-carriable";
@@ -106,6 +108,13 @@ describe("uncarriedFigures: the one list, asked directly", () => {
   });
 });
 
+const unchanged: { row: object; rows: { name: string; pieces: number }[] } = JSON.parse(
+  readFileSync(
+    join(__dirname, "../../../web/app/(dashboard)/invoices/[id]/edit/unchanged-line.table.json"),
+    "utf8",
+  ),
+);
+
 describe("sentPieces (W-2580, W-2801): what a line counts, in pieces", () => {
   const part = { unitLabel: "Case", boxes: 3, pieces: 8, unitsPerBox: 12, qty: "44" };
   const whole = { ...part, pieces: 0, qty: "36" };
@@ -127,4 +136,8 @@ describe("sentPieces (W-2580, W-2801): what a line counts, in pieces", () => {
     const pieces = (unitPrice: number) => sentPieces({ qty: 3, unitLabel: "Case", unitPrice }, off);
     expect([pieces(24), pieces(25)]).toEqual([40, 36]);
   });
+  // the invoice form shows its amounts by the same table (page.unchanged-line.test.tsx)
+  it.each(unchanged.rows.map((r) => [r.name, r] as const))("W-3832, as the form: %s", (_n, r) =>
+    expect(sentPieces({ ...r, unitLabel: "Case" }, unchanged.row)).toBe(r.pieces),
+  );
 });

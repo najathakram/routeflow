@@ -1,5 +1,5 @@
 {
-  "_": "W-3832: one table, read by note-only-line.test.tsx here (what the page sends) and by apps/api/src/orders/note-only-line.spec.ts (what the server then stores). `does` is what the person does; `sends` null = nothing.",
+  "_": "W-3832: one table, read by note-only-line.test.tsx here (what the page sends) and by apps/api/src/orders/note-only-line.spec.ts (what the server then stores). `does` is what the person does; `sends` null = nothing. `shows` is the right amount for the row; `showsYet` marks a row where the page still works out a wrong one (its own line amount is not cured here).",
   "lines": {
     "split": {
       "qty": 40,
@@ -46,6 +46,15 @@
       "unitPrice": 23,
       "subtotal": 69
     },
+    "oneCase": {
+      "qty": 12,
+      "boxes": 1,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 12,
+      "subtotal": 12
+    },
     "plain": {
       "qty": 5,
       "boxes": null,
@@ -72,24 +81,29 @@
       "name": "a split that disagrees with its count",
       "line": "split",
       "does": [["note", "Top shelf"]],
+      "shows": "$80.00",
+      "showsYet": "$72.00",
       "sends": { "notes": "Top shelf" }
     },
     {
       "name": "a split that agrees",
       "line": "loose",
       "does": [["note", "Top shelf"]],
+      "shows": "$88.00",
       "sends": { "notes": "Top shelf" }
     },
     {
       "name": "a plain line",
       "line": "plain",
       "does": [["note", "Top shelf"]],
+      "shows": "$25.00",
       "sends": { "notes": "Top shelf" }
     },
     {
       "name": "loose pieces only",
       "line": "eight",
       "does": [["note", "Top shelf"]],
+      "shows": "$16.00",
       "sends": { "notes": "Top shelf" }
     },
     {
@@ -97,6 +111,8 @@
       "line": "plain",
       "over": { "subtotal": 20 },
       "does": [["note", "Top shelf"]],
+      "shows": "$20.00",
+      "showsYet": "$25.00",
       "sends": { "notes": "Top shelf" }
     },
     {
@@ -104,6 +120,7 @@
       "line": "plain",
       "over": { "promoFreeUnits": 1, "subtotal": 20 },
       "does": [["note", "Top shelf"]],
+      "shows": "$20.00",
       "sends": { "notes": "Top shelf" }
     },
     {
@@ -111,6 +128,8 @@
       "line": "split",
       "over": { "categoryTaxAmount": 4.4 },
       "does": [["note", "Top shelf"]],
+      "shows": "$80.00",
+      "showsYet": "$72.00",
       "sends": { "notes": "Top shelf" }
     },
     {
@@ -118,6 +137,8 @@
       "line": "split",
       "over": { "status": "DELIVERED", "deliveredQty": 40, "lineEditMode": "CORRECT" },
       "does": [["note", "Top shelf"]],
+      "shows": "$80.00",
+      "showsYet": "$72.00",
       "sends": { "notes": "Top shelf" }
     },
     {
@@ -125,12 +146,16 @@
       "line": "split",
       "twice": true,
       "does": [["note", "Top shelf"]],
+      "shows": "$80.00",
+      "showsYet": "$72.00",
       "sends": { "notes": "Top shelf" }
     },
     {
       "name": "a charge typed by name",
       "line": "unlisted",
       "does": [["note", "Top shelf"]],
+      "shows": "$20.00",
+      "showsYet": "$25.00",
       "sends": { "notes": "Top shelf" }
     },
     {
@@ -140,6 +165,8 @@
         ["price", "30"],
         ["price", "24"]
       ],
+      "shows": "$80.00",
+      "showsYet": "$72.00",
       "sends": null
     },
     {
@@ -149,6 +176,8 @@
         ["count", "4"],
         ["count", "3"]
       ],
+      "shows": "$80.00",
+      "showsYet": "$72.00",
       "sends": null
     },
     {
@@ -158,6 +187,7 @@
         ["note", "Top shelf"],
         ["count", "4"]
       ],
+      "shows": "$96.00",
       "sends": { "qty": 4, "unitLabel": "Case", "productId": "p-1", "notes": "Top shelf" },
       "stores": { "qty": 48, "unitPrice": 24, "subtotal": 96 }
     },
@@ -213,6 +243,25 @@
       "does": [["unit", "Pack"]],
       "shows": "$12.00",
       "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "unitPrice": 12 },
+      "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "1 Case at 12.00 to a Pack, also 12.00: only the unit differs",
+      "line": "oneCase",
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1" },
+      "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "1 Case at 12.00 to a Pack, also 12.00: the reason of its old price goes too",
+      "line": "oneCase",
+      "over": { "overrideReason": "Deal" },
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "overrideReason": "" },
       "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
     }
   ]

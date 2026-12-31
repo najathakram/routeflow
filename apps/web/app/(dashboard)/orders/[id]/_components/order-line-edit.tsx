@@ -509,6 +509,7 @@ export function buildItemUpdates(
     }
     const origQty =
       orig.unitLabel != null ? (unitLineCount(orig) ?? edited.originalQty) : Number(orig.qty);
+    const sameUnit = edited.unitLabel === edited.originalUnitLabel;
     const qtyChanged =
       Math.abs(edited.qty - origQty) > 0.0001 ||
       // W-3175: 10 boxes made 10 loose pieces keep the number, not the goods
@@ -516,7 +517,7 @@ export function buildItemUpdates(
     const priceChanged =
       Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
       // the stored price was for another unit, so the same figure typed here is a new price
-      (priceEditAllowed && !!edited.priceEdited && edited.unitLabel !== edited.originalUnitLabel);
+      (priceEditAllowed && !!edited.priceEdited && !sameUnit);
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
@@ -539,7 +540,7 @@ export function buildItemUpdates(
         ...(priceChanged ? { unitPrice: edited.unitPrice } : {}),
         ...notePatch,
       });
-    } else if (!edited.isUnlisted && reasonChanged && !qtyChanged && !priceChanged) {
+    } else if (!edited.isUnlisted && reasonChanged && !qtyChanged && !priceChanged && sameUnit) {
       // W-2854: a reason alone names no quantity, so it saves on a count-locked line too.
       updates.push({
         id: edited.id,
@@ -547,13 +548,10 @@ export function buildItemUpdates(
         overrideReason: (edited.overrideReason ?? "").trim(),
         ...notePatch,
       });
-    } else if (
-      edited.packLocked ||
-      (!qtyChanged && !priceChanged && edited.unitLabel === edited.originalUnitLabel)
-    ) {
+    } else if (edited.packLocked || (!qtyChanged && !priceChanged && sameUnit)) {
       // SA-1097 A-2, W-3832: a note alone names no qty, split or unit: the server prices any line it gets a count for.
       if (noteChanged) updates.push({ id: edited.id, action: "UPDATE", ...notePatch });
-    } else if (qtyChanged || priceChanged || noteChanged) {
+    } else {
       // SA-1546 M2: a correctable line's price-only edit names no quantity (a price is never a delivered statement); a changed
       // quantity opts in to the server's correction with `correctDelivered`.
       // W-2841: "8 pcs" of a Case has no count to send: a new price sends the line's own split back, a note nothing.
