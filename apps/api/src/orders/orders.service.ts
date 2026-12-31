@@ -206,7 +206,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
 import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
-import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
+import { editRevertRules } from "../invoices/order-edit-revert-set"; // B1372 N2, W-3671
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
@@ -2122,10 +2122,12 @@ export class OrdersService implements OnApplicationBootstrap {
     // a paid one throws cleanly before any mutation so money never detaches from a sent
     // document. No-op when there's no such invoice.
     await inlineReturn.preflightInlineReturn(inlineRet, order, user, !postDeliveryEdit); // #2178
+    const revertRules = editRevertRules(user, dto, opts);
     if (!postDeliveryEdit && !carrier.billsShip && !opts?.sale) {
       // Row 586: read-only here (a paid mirror still refuses cleanly before any mutation); the revert itself runs in the
       // edit tx under the Order lock (carrierRevertUnderLock), so a binding 409 rolls it back instead of stranding DRAFT.
       await this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, undefined, {
+        paidDeposit: revertRules.paidDeposit,
         preflightOnly: true,
       });
     }
@@ -2282,7 +2284,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // delivered-line lock, unit checks): refuse first, write after. Lock order Order -> Invoice, NOWAIT on the
         // invoice rows (409 INVOICE_BUSY, retryable); the paid-mirror refusal is re-counted under that lock, because
         // the pre-tx preflight is advisory. Any later refusal in this tx rolls the revert back with the edit.
-        const revertOpts = { lockRows: true, requireAck: sentRevertNeedsAck(user, dto, opts) };
+        const revertOpts = { ...revertRules, lockRows: true };
         const carrierLocked = await carrierGuard.carrierRevertUnderLock(
           tx,
           orderId,

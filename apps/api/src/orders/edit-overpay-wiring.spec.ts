@@ -67,7 +67,8 @@ describe("judgeEditTail: the scope the edit hands the judge", () => {
     const projectEditedInvoiceTotals = jest.fn().mockResolvedValue([]);
     const tx = {
       $executeRaw: jest.fn(),
-      invoice: { findMany: jest.fn().mockResolvedValue([]) }, // W-871: the fail-closed read (no live invoice)
+      // W-871: the fail-closed read (no live invoice); W-3671: no paid deposit invoice
+      invoice: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
       orderItem: { findMany: jest.fn().mockResolvedValue([]) }, // B1659 PR-B: relinkExactPairs reads the order's lines
       invoicePayment: { findMany: jest.fn() },
     };

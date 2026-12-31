@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { SETTLE_ADJUSTED_PAYMENT_WHERE } from "./settle-adjusted-payment";
 import { InvoiceStatus, UserRole } from "@prisma/client";
-import { keptDiscounts, roundMoney } from "@routeflow/pricing";
+import { keptDiscounts, remainingCapacity, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockRowsNoWait } from "../common/db-locks";
 import { carrierEditGuard, resyncsInPlace, type CarrierOrder } from "../orders/order-carrier-guard";
@@ -11,6 +11,7 @@ type HeldLinesForRouting = {
   lineItems: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>;
 };
 import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
+import { DEPOSIT_MIRROR_STATUSES } from "./invoice-status-sets";
 import { sumConfirmed } from "./payment-predicates";
 
 /** W-3647: PAID only because its lines keep their discounts: it can be edited like a part-paid one. */
@@ -116,12 +117,14 @@ export interface EditBlockingInvoice extends EditRevertCandidate {
  * SA-1144 (W-871 reopened, Decision 7): the order's own invoices a pre-delivery edit must refuse on: the SAME where-fragment the merge
  * filter reads (`EDIT_BLOCKING_INVOICE_WHERE`: non-VOID, non-batch, PAID / PARTIAL / WRITTEN_OFF, or carrying a live payment), minus the
  * WP-D1 fence: a deposit mirror that is the order's sole non-void invoice stays exempt while it is neither PAID nor WRITTEN_OFF (the
- * widened reconcile keeps it in step; the deposit flow), but a fully PAID one is not (nothing re-syncs a settled invoice). One query,
- * plus the fence reads only when such a deposit invoice is in play.
+ * widened reconcile keeps it in step; the deposit flow). A fully PAID one is exempt only with `paidDeposit` (W-3671: an office item
+ * edit, which `assertPaidDepositCovered` then judges on the new total). One query, plus the fence reads only when such a deposit
+ * invoice is in play.
  */
 export async function selectEditBlockingInvoices(
   db: RevertSetDb,
   orderId: string,
+  paidDeposit?: boolean,
 ): Promise<EditBlockingInvoice[]> {
   const held: EditBlockingInvoice[] = await db.invoice.findMany({
     where: { orderId, ...EDIT_BLOCKING_INVOICE_WHERE },
@@ -138,12 +141,47 @@ export async function selectEditBlockingInvoices(
   });
   const fenceCandidate = (inv: EditBlockingInvoice) =>
     inv.depositPercent != null &&
-    (inv.status !== InvoiceStatus.PAID || paidByDiscounts(inv)) &&
-    inv.status !== InvoiceStatus.WRITTEN_OFF;
+    (inv.status === InvoiceStatus.DRAFT ||
+      DEPOSIT_MIRROR_STATUSES.includes(inv.status as InvoiceStatus) ||
+      (paidDeposit && inv.status === InvoiceStatus.PAID) ||
+      paidByDiscounts(inv));
   if (!held.some(fenceCandidate)) return held;
   return (await depositMirrorExempt(db, orderId))
     ? held.filter((inv) => !fenceCandidate(inv))
     : held;
+}
+
+function hasPaymentsRefusal(first: { invoiceNumber: string; status: string }) {
+  const closed = EDIT_BLOCKING_STATUSES.includes(first.status as InvoiceStatus);
+  return new BadRequestException({
+    code: API_ERROR_CODES.ORDER_EDIT_INVOICE_HAS_PAYMENTS,
+    message: !closed
+      ? `This order can't be edited while invoice ${first.invoiceNumber} has payments recorded. ` +
+        `Void the invoice or remove its payments first.`
+      : first.status === InvoiceStatus.WRITTEN_OFF
+        ? `Invoice ${first.invoiceNumber} is written off, so this order's items can't change here. ` +
+          `Put the extra items on a new order.`
+        : `Invoice ${first.invoiceNumber} has payments recorded, so this order's items can't change here. ` +
+          `Remove its payments first, or put the extra items on a new order.`,
+  });
+}
+
+/**
+ * W-3671: before delivery no money moves off an invoice, so a paid deposit invoice follows its order only while the new total
+ * covers every payment recorded on it, uncleared ones too. Asked in the edit's transaction once the order holds the new total;
+ * the invoice row has been locked since `revertLinkedInvoicesToDraft`, and that one lets only the order's sole invoice through.
+ */
+export async function assertPaidDepositCovered(tx: any, orderId: string): Promise<void> {
+  const paid = await tx.invoice.findFirst({
+    where: {
+      ...{ orderId, deliveryBatchId: null },
+      ...{ status: InvoiceStatus.PAID, depositPercent: { not: null } },
+    },
+    include: { items: true, payments: true, order: { select: { total: true } } },
+  });
+  if (!paid || paidByDiscounts(paid)) return;
+  if (remainingCapacity(Number(paid.order.total), paid.payments) < 0)
+    throw hasPaymentsRefusal(paid);
 }
 
 /**
@@ -211,6 +249,24 @@ export function sentRevertNeedsAck(
   return seesSentRevertConfirm(user?.role) && !opts?.isCreateMerge && dto.ackSentRevert !== true;
 }
 
+/**
+ * What an items edit may do to its order's invoices. `paidDeposit` (W-3671): only the office's own save (or its total, asked)
+ * takes a fully paid deposit invoice along. A buyer, a driver, a merge, a correction and a save that carries a return or an
+ * invoice update are refused as before.
+ */
+export function editRevertRules(
+  user: Parameters<typeof sentRevertNeedsAck>[0],
+  dto: { ackSentRevert?: boolean; inlineReturn?: unknown; invoiceUpdate?: unknown },
+  opts?: { isCreateMerge?: boolean; askOnly?: unknown },
+) {
+  const staff = user?.role === UserRole.OPERATOR || user?.role === UserRole.TENANT_ADMIN;
+  const own = (!opts || !!opts.askOnly) && !dto.inlineReturn && !dto.invoiceUpdate;
+  return {
+    requireAck: sentRevertNeedsAck(user, dto, opts),
+    ...(staff && own ? { paidDeposit: true } : {}),
+  };
+}
+
 export async function editRevertedInvoicesFor(
   db: RevertSetDb,
   order: CarrierOrder & { id: string; status: string } & HeldLinesForRouting,
@@ -262,7 +318,12 @@ export async function editRevertedInvoicesFor(
 export async function revertLinkedInvoicesToDraft(
   db: any,
   orderId: string,
-  opts?: { lockRows?: boolean; preflightOnly?: boolean; requireAck?: boolean },
+  opts?: {
+    lockRows?: boolean;
+    preflightOnly?: boolean;
+    requireAck?: boolean;
+    paidDeposit?: boolean;
+  },
 ): Promise<string[]> {
   // SA-1144 (Decision 1): under the caller's tx the order's invoices are locked FIRST (the lock `recordPayment` takes), and both
   // sets are read from the locked rows, so a final payment cannot land between the read and the commit.
@@ -283,22 +344,8 @@ export async function revertLinkedInvoicesToDraft(
   const linked = await selectEditRevertedInvoices(db, orderId);
   // SA-1144: a paid, part-paid or written-off invoice (or one holding a live payment) cannot follow an edit of its order, so the
   // edit is refused (400) before anything is written.
-  const blocking = await selectEditBlockingInvoices(db, orderId);
-  if (blocking.length > 0) {
-    const first = blocking[0];
-    const closed = EDIT_BLOCKING_STATUSES.includes(first.status as InvoiceStatus);
-    throw new BadRequestException({
-      code: API_ERROR_CODES.ORDER_EDIT_INVOICE_HAS_PAYMENTS,
-      message: !closed
-        ? `This order can't be edited while invoice ${first.invoiceNumber} has payments recorded. ` +
-          `Void the invoice or remove its payments first.`
-        : first.status === InvoiceStatus.WRITTEN_OFF
-          ? `Invoice ${first.invoiceNumber} is written off, so this order's items can't change here. ` +
-            `Put the extra items on a new order.`
-          : `Invoice ${first.invoiceNumber} has payments recorded, so this order's items can't change here. ` +
-            `Remove its payments first, or put the extra items on a new order.`,
-    });
-  }
+  const blocking = await selectEditBlockingInvoices(db, orderId, opts?.paidDeposit);
+  if (blocking.length > 0) throw hasPaymentsRefusal(blocking[0]);
   if (opts?.requireAck && !opts.preflightOnly && linked.length > 0) {
     const invoiceNumbers = linked.map((inv) => inv.invoiceNumber);
     throw new ConflictException({

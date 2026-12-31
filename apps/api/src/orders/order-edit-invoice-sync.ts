@@ -169,6 +169,7 @@ export async function syncInvoicesAfterEdit(
       ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
       ...(routing.heldCounts ? { held: routing.heldCounts } : {}),
       owed: true, // W-2846: with what an earlier save could not bill
+      ...(staffEdit ? { paidDeposit: true } : {}), // W-3671: the save has checked that the order covers what is paid
       unbilled,
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;

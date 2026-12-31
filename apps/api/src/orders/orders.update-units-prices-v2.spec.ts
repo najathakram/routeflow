@@ -441,7 +441,7 @@ describe("OrdersService.updateOrderItems — billing reads typed customer unit p
     expect(invoicesService.revertLinkedInvoicesForOrderEdit).toHaveBeenCalledWith(
       "ord-1",
       undefined,
-      { preflightOnly: true },
+      { preflightOnly: true, paidDeposit: true },
     );
   });
 

@@ -26,6 +26,7 @@ import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
 import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
+import { assertPaidDepositCovered } from "../invoices/order-edit-revert-set";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import {
@@ -306,6 +307,7 @@ export async function judgeEditTail(
   orderId: string,
   edit: EditTailInput,
 ): Promise<boolean> {
+  if (!edit.postDeliveryEdit && !edit.sale) await assertPaidDepositCovered(tx, orderId); // W-3671
   const iu = edit.invoiceUpdate;
   if (!iu?.block)
     return judgeOrLeaveSplit(deps, tx, orderId, edit).catch((e) => {

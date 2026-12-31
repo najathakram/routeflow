@@ -3,6 +3,7 @@ import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
 import type { HeldCounts } from "../orders/merge-idempotency";
 import type { Projected } from "../orders/edit-overpay-judge";
 import { orderToBill } from "./invoice-line-name";
+import { DEPOSIT_MIRROR_STATUSES } from "./invoice-status-sets";
 import { invoicesNeedReview, isSoleBillingDraftIn } from "./invoice-partition";
 import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
 import { handFeeIds } from "./resync-plan";
@@ -17,9 +18,14 @@ import {
 /**
  * Which one invoice the pre-delivery reconcile rebuilds when there is no split: the open draft, else a sole issued
  * deposit mirror. `partial`: it is not the order's only billing draft, so it keeps its lines and fee. NULL: none.
- * The writer and the credit floor's plan both ask here (W-2635).
+ * The writer and the credit floor's plan both ask here (W-2635). `paidDeposit` (W-3671): a fully paid mirror too.
  */
-export async function soleDraftTarget(db: any, orderId: string, openDraft: any) {
+export async function soleDraftTarget(
+  db: any,
+  orderId: string,
+  openDraft: any,
+  paidDeposit?: boolean,
+) {
   let draft = openDraft;
   let isDepositMirror = false;
   if (!draft) {
@@ -32,17 +38,13 @@ export async function soleDraftTarget(db: any, orderId: string, openDraft: any) 
         where: { orderId, status: { not: InvoiceStatus.VOID } },
         include: { payments: true, items: true },
       });
-      const DEPOSIT_MIRROR_STATUSES: InvoiceStatus[] = [
-        InvoiceStatus.SENT,
-        InvoiceStatus.VIEWED,
-        InvoiceStatus.PARTIAL,
-        InvoiceStatus.OVERDUE,
-      ];
       if (
         nonVoid.length === 1 &&
         nonVoid[0].deliveryBatchId == null &&
         nonVoid[0].depositPercent != null &&
-        (DEPOSIT_MIRROR_STATUSES.includes(nonVoid[0].status) || paidByDiscounts(nonVoid[0]))
+        (DEPOSIT_MIRROR_STATUSES.includes(nonVoid[0].status) ||
+          (paidDeposit && nonVoid[0].status === InvoiceStatus.PAID) ||
+          paidByDiscounts(nonVoid[0]))
       ) {
         draft = nonVoid[0];
         isDepositMirror = true;
@@ -92,7 +94,13 @@ export async function planOrderDraft(
   let plan: { order: any; pairs: Array<{ draft: any; lines: any[] }> } | null =
     await splitDraftPairs(deps, orderId, db);
   if (!plan) {
-    const target = await soleDraftTarget(db, orderId, await deps.findOpenOrderDraft(orderId, db));
+    // W-3671: a paid mirror gets this far only in an edit that takes it along
+    const target = await soleDraftTarget(
+      db,
+      orderId,
+      await deps.findOpenOrderDraft(orderId, db),
+      true,
+    );
     if (!target || target.partial) return []; // nothing is rebuilt
     const order = await orderToBill(db, { id: orderId });
     const draft = await db.invoice.findUnique({

@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import {
   EDIT_BLOCKING_INVOICE_WHERE,
   EDIT_BLOCKING_STATUSES,
+  editRevertRules,
   revertLinkedInvoicesToDraft,
 } from "./order-edit-revert-set";
 import { SETTLE_ADJUSTED_PAYMENT_WHERE } from "./settle-adjusted-payment";
@@ -69,7 +70,7 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
     expect(await revertLinkedInvoicesToDraft(db([]), "o1")).toEqual([]);
   });
 
-  it("the exempt deposit mirror (sole non-void invoice, PARTIAL) is not refused; a fully PAID one is", async () => {
+  it("the exempt deposit mirror (sole non-void invoice, PARTIAL) is not refused; a fully PAID one is, unless the office's edit takes it (W-3671)", async () => {
     const exempt = db([{ status: "PARTIAL", depositPercent: 30 }]);
     exempt.invoice.count.mockResolvedValue(1);
     expect(await revertLinkedInvoicesToDraft(exempt, "o1")).toEqual([]);
@@ -78,6 +79,32 @@ describe("revertLinkedInvoicesToDraft refusal (SA-1144)", () => {
     await expect(revertLinkedInvoicesToDraft(paid, "o1")).rejects.toBeInstanceOf(
       BadRequestException,
     );
+    const office = { paidDeposit: true };
+    expect(await revertLinkedInvoicesToDraft(paid, "o1", office)).toEqual([]);
+    expect(paid.invoice.update).not.toHaveBeenCalled();
+    for (const [other, count] of [
+      [{ status: "PAID", depositPercent: 30 }, 2], // a second invoice
+      [{ status: "PAID" }, 1], // no deposit
+      [{ status: "WRITTEN_OFF", depositPercent: 30 }, 1],
+    ] as const) {
+      const d = db([other]);
+      d.invoice.count.mockResolvedValue(count);
+      await expect(revertLinkedInvoicesToDraft(d, "o1", office)).rejects.toThrow(/INV-0/);
+    }
+  });
+
+  it("only the office's own save takes a paid deposit along (W-3671)", () => {
+    const office = { role: "OPERATOR" };
+    const takes = (...a: Parameters<typeof editRevertRules>) => !!editRevertRules(...a).paidDeposit;
+    expect(takes(office, {})).toBe(true);
+    expect(takes({ role: "TENANT_ADMIN" }, {}, { askOnly: {} })).toBe(true); // its total, asked
+    for (const role of ["CUSTOMER", "DRIVER", "SUPER_ADMIN"])
+      expect(takes({ role }, {})).toBe(false);
+    expect(takes(undefined, {})).toBe(false);
+    expect(takes(office, {}, { isCreateMerge: true })).toBe(false);
+    expect(takes(office, {}, { correction: {} } as never)).toBe(false);
+    expect(takes(office, { inlineReturn: { lines: [] } })).toBe(false);
+    expect(takes(office, { invoiceUpdate: { invoiceId: "i1" } })).toBe(false);
   });
 
   it("Decision 1: under lockRows the invoices are locked BEFORE the blocking set is read", async () => {

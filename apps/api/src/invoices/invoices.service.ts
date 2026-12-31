@@ -198,6 +198,7 @@ import {
 import * as owed from "../orders/invoice-owed";
 import * as drafts from "./split-draft-reconcile";
 import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
+import { DEPOSIT_MIRROR_STATUSES } from "./invoice-status-sets";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
 import * as invAudit from "./invoice-audit";
@@ -1298,7 +1299,8 @@ export class InvoicesService {
    * same. When there's no open draft, ALSO reconcile an order-linked invoice that is
    * the order's ONLY non-void invoice, carries a deposit (`depositPercent != null` —
    * a plain operator-issued SENT invoice is NEVER touched by this), is in a status a
-   * deposit mirror can realistically be in (SENT/VIEWED/PARTIAL/OVERDUE), and whose
+   * deposit mirror can realistically be in (DEPOSIT_MIRROR_STATUSES; PAID only with
+   * `paidDeposit`), and whose
    * order hasn't reached DELIVERED/CANCELLED (post-delivery edits are
    * resyncOrderInvoicesForEdit's job instead). Requiring it to be the order's sole
    * invoice keeps this OUT of split/partial territory — never fold every order line
@@ -1396,7 +1398,8 @@ export class InvoicesService {
     const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
-    const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
+    const open = await this.findOpenOrderDraft(orderId, db);
+    const target = await soleDraftTarget(db, orderId, open, opts.paidDeposit);
     if (!target) return null;
     const { draft, isDepositMirror } = target;
     if (target.partial) return RECONCILE_PARTIALS; // SA-681
@@ -1505,6 +1508,7 @@ export class InvoicesService {
         shippingFee: draftFee,
         total,
         status: nextStatus,
+        ...(draft.status === InvoiceStatus.PAID && nextStatus !== draft.status && { paidAt: null }), // W-3671
         pdfUrl: null,
         items: { create: createLines },
       },
@@ -1704,17 +1708,11 @@ export class InvoicesService {
     });
     if (nonVoid.length !== 1) return null;
     const mirror = nonVoid[0];
-    const REBUILDABLE: InvoiceStatus[] = [
-      InvoiceStatus.SENT,
-      InvoiceStatus.VIEWED,
-      InvoiceStatus.PARTIAL,
-      InvoiceStatus.OVERDUE,
-      InvoiceStatus.PAID,
-    ];
+    const rebuildable = [...DEPOSIT_MIRROR_STATUSES, InvoiceStatus.PAID];
     if (
       mirror.deliveryBatchId != null ||
       mirror.depositPercent == null ||
-      !REBUILDABLE.includes(mirror.status)
+      !rebuildable.includes(mirror.status)
     ) {
       return null;
     }
@@ -3381,7 +3379,7 @@ export class InvoicesService {
   async revertLinkedInvoicesForOrderEdit(
     orderId: string,
     tx?: any,
-    opts?: { lockRows?: boolean; preflightOnly?: boolean; requireAck?: boolean }, // B1372 N2: requireAck
+    opts?: Parameters<typeof revertLinkedInvoicesToDraft>[2], // B1372 N2: requireAck
   ): Promise<string[]> {
     const db = tx ?? this.prisma.forTenant();
     const reverted = await revertLinkedInvoicesToDraft(db, orderId, opts);
