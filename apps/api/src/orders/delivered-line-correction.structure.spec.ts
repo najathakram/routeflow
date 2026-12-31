@@ -106,7 +106,6 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
       [
         "followPartialPrices", // W-3747: an order billed in parts, a new price beside a return
         "projectEditedInvoiceTotals",
-        "projectEditedInvoiceTotals", // W-3802: a sale edit's credit limit, the invoices before and after
         "projectEditedInvoiceTotals", // W-2635: the credit floor's read, on the edit's tx too
         "projectEditedInvoiceTotals", // W-2667: the hand-split drafts as the rebuild would leave them, read before it
         "resyncOrderInvoicesForEdit",

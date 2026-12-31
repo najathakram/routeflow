@@ -1525,6 +1525,29 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     if (money) await own(() => h.invoicesService.recordPayment(other, { amount: money, method: "CASH" } as never, { by: recorderOf(s.t.admin, "STAFF") } as never));
     return { ...s, body: (_b?: object, toA: object = {}) => s.to(toA) } as unknown as Sale;
   }; // prettier-ignore
+  const byMemo = async (s: Sale, invoiceId: string, amount: number) => {
+    const { tenantId, customer } = s.t;
+    const memo = await h.prisma.creditNote.create({ data: { tenantId, customerId: customer.id, creditNoteNumber: `CM-${tenantId}`, amount, status: "APPLIED" } as never });
+    await h.prisma.invoicePayment.create({ data: { tenantId, invoiceId, method: "CREDIT_NOTE", amount, status: "PAID", creditNoteId: memo.id } as never });
+    await h.prisma.invoice.update({ where: { id: invoiceId }, data: { status: amount < 65 ? "PARTIAL" : "PAID" } });
+    return s;
+  }; // prettier-ignore
+  const feeAndMemo = async (amount: number) => {
+    const s = await withFee();
+    return byMemo(s, s.id, amount);
+  };
+  /** `two` with the fee on B's invoice (65.00); `memo` pays it. */
+  const twoWithFee = async (memo = 0) => {
+    const s = await two();
+    const b = await h.prisma.invoice.findFirstOrThrow({ where: { orderId: s.orderId, id: { not: s.id } } });
+    await onInvoiceOnly({ ...s, id: b.id });
+    return memo ? byMemo(s, b.id, memo) : s;
+  }; // prettier-ignore
+  const keptWithFee = async () => {
+    const s = await totalled(KEPT_ORDER, kept3(2));
+    await h.prisma.productUnit.create({ data: { productId: s.t.product.id, tenantId: s.t.tenantId, label: "Case", factorToBase: 5, price: 100 } });
+    return onInvoiceOnly(s);
+  }; // prettier-ignore
   const toB = (change: object) => (s: Sale) => s.body(change);
   const toA = (unitPrice: number) => (s: Sale) => s.body({}, { unitPrice, ...x });
   it.each<[string, () => Promise<Sale>, (s: Sale) => Promise<object>, number, number[], number[]]>([
@@ -1537,8 +1560,13 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     ["7 two invoices, the first to 95.00", () => two(), toA(19), 95, [100, 120], []],
     ["8 the second paid, the first to 105.00", () => two(30), toA(21), 105, [105, 106], [104]],
     ["8 the second paid, the first to 95.00", () => two(30), toA(19), 95, [60, 90], []],
-    ["9 a draft with a charge added by hand, B 2 to 3", draftCharge, toB({ qty: 3 }), 180, [145, 146], [144]],
-  ])("I14 credit limit, case %s: a raise is judged on the invoices before and after", (_n, make, change, total, saved, refused) =>
+    ["9 a draft with a charge added by hand, B 2 to 3", draftCharge, toB({ qty: 3 }), 180, [180, 180.01], [144, 145, 179.99]],
+    ["10 fee, a memo of 50.00 applied, B 2 to 3", () => feeAndMemo(50), toB({ qty: 3 }), 180, [130, 145, 160, 179], [129.99]],
+    ["11 fee, a memo of 50.00 applied, B to 10.00", () => feeAndMemo(50), toB({ unitPrice: 10, ...x }), 155, [1], []],
+    ["12 the second invoice with the fee, open, the first to 105.00", () => twoWithFee(), toA(21), 105, [170], [135, 169.99]],
+    ["13 the second invoice with the fee, paid in full by a memo, the first to 105.00", () => twoWithFee(65), toA(21), 105, [105, 139], [104.99]],
+    ["14 fee, loose pieces kept, B to 4", keptWithFee, toB({ qty: 4 }), 355, [295], [260, 294.99]],
+  ])("I14 credit limit, case %s: a raise is judged on what the customer owes after it", (_n, make, change, total, saved, refused) =>
     limited(make, change, total, saved, refused),
   600_000); // prettier-ignore
 

@@ -189,7 +189,7 @@ describe("W-1726 projected pass: restateInvoices re-checks the written rows and 
       .fn()
       .mockResolvedValue(o.rebuilt === undefined ? [{ id: "inv-1" }] : o.rebuilt);
     const findMany = jest.fn();
-    if (o.sale) findMany.mockResolvedValueOnce(o.before.map((b) => ({ items: [], ...b }))); // what the sale's invoices billed, for the credit limit
+    if (o.sale) findMany.mockResolvedValueOnce(o.before); // what the sale's invoices billed, for the credit limit
     findMany.mockResolvedValueOnce(o.before);
     if (o.after) findMany.mockResolvedValueOnce(o.after);
     const tx = {

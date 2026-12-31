@@ -169,6 +169,8 @@ export interface CreditGuardOptions {
    * Zero or negative adds nothing and is never judged.
    */
   movedIn?: number;
+  /** W-3802: the write is done, so what is counted now is judged, less this amount (pieces the save only keeps, W-2801). */
+  writtenLess?: number;
 }
 
 export async function assertWithinCreditLimit(
@@ -181,7 +183,7 @@ export async function assertWithinCreditLimit(
   opts: CreditGuardOptions = {},
 ): Promise<void> {
   if (!creditCheckEnabled) return;
-  const { invoicesSurviveEdit = false, action = "edit", movedIn } = opts;
+  const { invoicesSurviveEdit = false, action = "edit", movedIn, writtenLess } = opts;
 
   const customer = await db.customer.findFirst({
     where: { id: customerId },
@@ -195,9 +197,9 @@ export async function assertWithinCreditLimit(
   const { counted, openAdvances, excludedOrderPaid, excludedOrderUnsettledOutstanding } =
     await loadCreditExposure(db, customerId, { excludeOrderId: currentOrderId });
 
-  if (movedIn !== undefined) {
-    const after = judgedExposure(counted, 0, openAdvances);
-    if (movedIn > 0 && after > limit)
+  if (movedIn !== undefined || writtenLess !== undefined) {
+    const after = judgedExposure(counted, -(writtenLess ?? 0), openAdvances);
+    if ((movedIn ?? 1) > 0 && after > limit)
       throw buildCreditRefusal({ action, limit, exposure: after }, true);
     return;
   }

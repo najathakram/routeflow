@@ -1,6 +1,5 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
-import { isNsfLine } from "../invoices/nsf-line";
 import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -155,7 +154,6 @@ export interface DeliveredLineEditInput {
         | "voidInvoiceInTx"
         | "reconcileOrderDraftInvoice"
         | "followPartialPrices"
-        | "projectEditedInvoiceTotals"
       >;
     };
   /** The pre-tx order read (with `lineItems`). */
@@ -195,10 +193,8 @@ export interface DeliveredLineEdit {
     creditLock?: () => Promise<unknown>,
   ): Promise<void>;
   assertLocked(tx: any, held: DeliveredModeInput["held"]): Promise<DeliveredModes>;
-  /** What the credit limit compares `newTotal` with; on a sale edit the difference is what the sale's invoices rise. */
+  /** What the credit limit compares `newTotal` with; on a sale edit the difference is what its written invoices rose. */
   totalBefore(tx: any, orderTotal: number, newTotal: number): Promise<number>;
-  /** The returned-check fees on a sale edit's live invoices (0 on any other edit). Call after `assertLocked`. */
-  invoiceFees(): number;
   /** Call after `assertLocked` (it reads the locked status that decides the strip). */
   reduce<T extends DeliveredLockEntry>(
     modes: DeliveredModes,
@@ -245,6 +241,8 @@ export interface DeliveredLineEdit {
     resyncFollows?: boolean,
     /** W-3747: the return this save carries; a new price reaches the invoice before the return is credited from it. */
     ret?: PreparedInlineReturn | null,
+    /** W-3802: a sale edit's credit check, run once its invoices are written and before a dry run stops. */
+    credit?: (() => Promise<unknown>) | null,
   ): Promise<void>;
   /** SA-1544 (ar): this attempt restated the invoices inside the edit tx, so the post-commit tail neither resyncs nor follows prices. */
   restatedInTx(): boolean;
@@ -333,8 +331,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   // IF-1S PR 2 / W-2574: the switch, read once per request (the facts and the engine share the answer). W-3734: a sent
   // sale's own edit follows the invoice-led rules whatever the switch says; `isSaleEdit` decided who may make one.
   let invoiceLedRead: Promise<boolean> | undefined;
-  let billed = new Map<string, number>(); // what each of the sale's invoices billed before this attempt
-  let fees = 0;
+  let billed = 0; // what the sale's invoices billed before this attempt
+  const billedNow = async (tx: any): Promise<number> => {
+    const where = { orderId: i.order.id, status: { not: InvoiceStatus.VOID } };
+    const live: any[] = await tx.invoice.findMany({ where, select: { total: true } });
+    return sumSignedMoney(live.map((inv) => Number(inv.total)));
+  };
   let ledOn = false; // the read's answer, for the sync `judgeFlags`
   const ledRead = (): Promise<boolean> =>
     (invoiceLedRead ??= (
@@ -466,7 +468,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
-    async restateInvoices(tx, corrected, resyncFollows, ret) {
+    async restateInvoices(tx, corrected, resyncFollows, ret, credit) {
       /** W-3747: what the after-save step would write, written now; that step then finds it done. */
       const invoicesFirst = async (): Promise<void> => {
         const staff = i.user?.role === UserRole.OPERATOR || i.user?.role === UserRole.TENANT_ADMIN;
@@ -511,6 +513,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (excess.pending.length > 0) throw new ConflictException(excess.pending[0].body);
         if (i.correction)
           await endCorrection(db, i.correction, i.order.id, cutLine, restated || kept, saleBefore);
+        await credit?.(); // W-3802
         await dryRunStop(db);
         if (!(rebuilds || laterHeld || kept) || isStampedAnswerOnly(i.dto)) return;
         owedInvoiceId = await noteOwed(
@@ -697,11 +700,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
       if (i.sale) {
-        const where = { orderId: i.order.id, status: { not: InvoiceStatus.VOID } };
-        const live: any[] = await tx.invoice.findMany({ where, include: { items: true } });
-        billed = new Map(live.map((inv) => [inv.id, Number(inv.total)]));
-        const own = live.flatMap((inv) => inv.items).filter(isNsfLine);
-        fees = sumSignedMoney(own.map((l) => l.subtotal));
+        billed = await billedNow(tx);
         await followInvoiceLines(tx, i.order.id, held); // W-3802
       }
       const counted = await countsOf(tx, held, lockedStatus);
@@ -729,16 +728,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (hasCorrectEntry) await assertCorrectionMonthOpen(tx, i);
       return modes;
     },
-    invoiceFees: () => fees,
-    async totalBefore(tx, orderTotal, newTotal) {
-      if (!i.sale) return orderTotal;
-      const draft = !!i.sale.mirror;
-      const scope = { resync: !draft, draft, partials: false, held: heldCounts };
-      const after = await i.deps.invoicesService!.projectEditedInvoiceTotals(tx, i.order.id, scope);
-      if (after.length === 0) return orderTotal; // no plan is not 0.00
-      const rises = after.flatMap((p) => [billed.get(p.invoiceId), -p.projectedTotal]);
-      return sumSignedMoney([newTotal, ...rises]);
-    },
+    totalBefore: async (tx, orderTotal, newTotal) =>
+      i.sale ? sumSignedMoney([newTotal, billed, -(await billedNow(tx))]) : orderTotal,
     reduce: (modes, booked, items) => {
       const held = booked.map(asBilled);
       // W-3175: for a line it loaded as correctable the page sends a new price or unit with no quantity. The line's own
