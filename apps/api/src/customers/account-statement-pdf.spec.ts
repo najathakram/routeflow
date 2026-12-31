@@ -155,6 +155,12 @@ describe("PD1: every figure on the page is the read's, to the cent", () => {
     expect(m.foot.value).toBe(`$${s.openBalance.toFixed(2)}`);
   });
 
+  it("W-3827: prints the customer number after the name", () => {
+    const s = statement();
+    s.customer.customerNumber = "1001";
+    expect(buildAccountStatementPdfModel(s).customerName).toBe(`${s.customer.businessName} #1001`);
+  });
+
   it("says '1 day late' in the singular", () => {
     const m = buildAccountStatementPdfModel(
       statement({ openInvoices: [invoice(1, { daysLate: 1 })] }),

@@ -36,6 +36,7 @@ const customerSchema = z
     fulfillPath: z.enum(FULFILL_PATH_VALUES).optional(),
     // Business-specific
     businessName: z.string().optional().or(z.literal("")),
+    customerNumber: z.string().optional(),
     contactName: z.string().optional().or(z.literal("")),
     // Individual-specific
     salutation: z.string().optional(),
@@ -111,7 +112,9 @@ export interface CustomerFormModalProps {
   addressRequired?: boolean;
   initialData?: {
     id?: string;
+    isWalkIn?: boolean | null;
     businessName: string;
+    customerNumber?: string | null;
     contactName: string;
     phone?: string;
     mobile?: string;
@@ -177,6 +180,7 @@ function buildDefaultValues(
     customerType: (initialData.customerType as "BUSINESS" | "INDIVIDUAL") ?? "BUSINESS",
     fulfillPath: formFulfillPath(initialData.fulfillPath),
     businessName: initialData.businessName ?? "",
+    customerNumber: initialData.customerNumber ?? "",
     contactName: initialData.contactName ?? "",
     salutation: initialData.salutation ?? "",
     firstName: initialData.firstName ?? "",
@@ -450,6 +454,11 @@ export function CustomerFormModal({
           email: data.email ?? "",
           businessName: resolvedBusinessName,
           contactName: resolvedContactName,
+          // Sent only when changed here, so saving another field never puts back a number a colleague has since changed.
+          customerNumber:
+            data.customerNumber === (initialData.customerNumber ?? "")
+              ? undefined
+              : clearableField(data.customerNumber, initialData.customerNumber),
           // B1033: an emptied optional field is an explicit null (the API stores null); `|| undefined`
           // made it a silent no-op and the old value stayed. Only a value the form actually loaded can be
           // cleared — an already-empty field is left out, so an edit can never wipe a column it never saw.
@@ -749,6 +758,13 @@ export function CustomerFormModal({
           {/* ── Account ─────────────────────────────────────────────────────── */}
           <section className="space-y-3">
             <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">Account</p>
+            {mode === "edit" && !initialData?.isWalkIn && (
+              <Input
+                label="Customer number (optional)"
+                maxLength={20}
+                register={register("customerNumber")}
+              />
+            )}
             {!limited && (
               <div className="grid grid-cols-2 gap-3">
                 <Select

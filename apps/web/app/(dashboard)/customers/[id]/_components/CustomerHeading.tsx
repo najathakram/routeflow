@@ -27,6 +27,13 @@ export function CustomerHeading({
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-2xl font-bold text-navy">{customer.businessName}</h1>
+          {(customer.customerNumber || customer.zohoContactId) && (
+            <span className="text-base text-navy/70 [overflow-wrap:anywhere]">
+              {customer.customerNumber
+                ? `#${customer.customerNumber}`
+                : `Imported ID ${customer.zohoContactId}`}
+            </span>
+          )}
           {isRemoved ? <Badge variant="danger" label="Removed" /> : <Badge status={status} />}
           <Badge variant="neutral" label={`${tierLabel} pricing`} />
           <Badge

@@ -23,7 +23,12 @@ import {
   Optional,
 } from "@nestjs/common";
 import * as crypto from "crypto";
-import { BuyerMergeRequestStatus, MergeInitiator, type PaymentMethod } from "@prisma/client";
+import {
+  BuyerMergeRequestStatus,
+  MergeInitiator,
+  type PaymentMethod,
+  type Prisma,
+} from "@prisma/client";
 import type { PaymentRefOpts } from "../invoices/payment-ref-dedupe";
 import { ConfigService } from "@nestjs/config";
 import * as bcrypt from "bcrypt";
@@ -94,6 +99,7 @@ import { StorageService } from "../storage/storage.service";
 import { compressDocument } from "../storage/compress.util";
 import { CreateCustomerDto } from "./dto/create-customer.dto";
 import { UpdateCustomerDto } from "./dto/update-customer.dto";
+import { nextCustomerNumber, withFreeCustomerNumber } from "./customer-number";
 import { UpdateBuyerProfileDto } from "../buyer/dto/update-buyer-profile.dto";
 import { omitStaffOnlyCustomerFields } from "./self-service-fields";
 import { withTaxIdLast4 } from "./customer-identity";
@@ -260,7 +266,12 @@ export class CustomersService {
         { phone: { contains: q, mode: "insensitive" } },
         { email: { contains: q, mode: "insensitive" } },
         { displayName: { contains: q, mode: "insensitive" } },
-        ...(id ? [{ zohoContactId: { contains: id, mode: "insensitive" } }] : []),
+        ...(id
+          ? [
+              { customerNumber: { contains: id, mode: "insensitive" } },
+              { zohoContactId: { contains: id, mode: "insensitive" } },
+            ]
+          : []),
       ];
     }
     // W-1934: an exact business-name lookup (trim, case-fold), so "is this name taken" never depends on the page size.
@@ -488,6 +499,7 @@ export class CustomersService {
           phone: dto.phone,
           notes: dto.notes,
           fulfillPath: dto.fulfillPath ?? "ROUTE",
+          customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId()),
           ...(dto.mobile !== undefined && { mobile: dto.mobile }),
           ...(dto.customerType !== undefined && { customerType: dto.customerType }),
           ...(dto.displayName !== undefined && { displayName: dto.displayName }),
@@ -720,10 +732,15 @@ export class CustomersService {
           .customer.findUnique({ where: { id }, select: { tobaccoLicenseNo: true } })
       : null;
     assertSafeCustomerUpdate(dto, { ...existing, ...stored }, options?.compliance); // B956 / B984 / B964
-    const updated = await this.prisma.forTenant().customer.update({
-      where: { id },
-      data: compliance.withCompliance(options, customerUpdateData(dto)),
-    });
+    const write = (db: Pick<Prisma.TransactionClient, "customer">) =>
+      db.customer.update({
+        where: { id },
+        data: compliance.withCompliance(options, customerUpdateData(dto)),
+      });
+    const updated =
+      dto.customerNumber && dto.customerNumber !== existing.customerNumber
+        ? await withFreeCustomerNumber(this.prisma, id, dto.customerNumber, write)
+        : await write(this.prisma.forTenant() as unknown as Prisma.TransactionClient);
     await writeCustomerPriceTierLine(
       this.prisma.forTenant(),
       existing.tenantId!,
@@ -1002,7 +1019,10 @@ export class CustomersService {
 
   /** SA-1078: the account statement read; `staff` adds emailOnFile + toCollect (the buyer's own view omits them). */
   async getAccountStatement(customerId: string, opts: { staff: boolean; now?: Date }) {
-    return buildAccountStatement(this.prisma, await this.findCustomerOrThrow(customerId), opts);
+    const customer = await this.findCustomerOrThrow(customerId);
+    // W-3827: the portal's own page does not show the customer number yet.
+    const shown = opts.staff ? customer : { ...customer, customerNumber: null };
+    return buildAccountStatement(this.prisma, shown, opts);
   }
 
   /** PR5: the buyer portal's statement lines of refunds (no staff name), the same 30-day read as the account statement. */

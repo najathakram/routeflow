@@ -92,7 +92,9 @@ export function AccountStatementBody({
     <div className="space-y-5" data-testid="account-statement-body">
       <div>
         <p className="text-sm text-navy/70" data-testid="account-statement-subtitle">
-          {statement.customer.businessName} · As of {asOf}
+          {statement.customer.businessName}
+          {statement.customer.customerNumber && ` · #${statement.customer.customerNumber}`} · As of{" "}
+          {asOf}
         </p>
         <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-navy/70">
           {STATEMENT_COPY.openBalance}
