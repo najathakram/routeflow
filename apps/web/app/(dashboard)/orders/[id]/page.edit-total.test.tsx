@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { Providers } from "@/app/providers";
 import { figuresLine } from "@/lib/api/order-edit-total";
 import { seedSession } from "@/test-utils/session";
@@ -214,6 +214,55 @@ it("the price box shows the answered price, which is never sent; a typed one sta
   expect(price()).toHaveValue("9.50");
   await asked(2);
   expect(questions()[1][1].items).toEqual([{ ...plain[0], unitPrice: 9.5 }]);
+});
+
+it("a stored amount its count doesn't give: kept on opening, then the answer's, never the page's own sum", async () => {
+  // 3 Cases at 24.00 give 72.00 and 5 at 5.00 give 25.00; the order stores 80.00 and 20.00
+  const kept = {
+    ...{ id: "li-1", productId: "p1", qty: 40, unitPrice: 24, subtotal: 80, status: "PENDING" },
+    ...{ boxes: 3, pieces: 8, unitsPerBox: 12, unitLabel: "Case" },
+    product: { id: "p1", name: "Widget", unit: "each", unitsPerBox: null },
+  };
+  const other = {
+    ...{ id: "li-2", productId: "p2", qty: 5, unitPrice: 5, subtotal: 20, status: "PENDING" },
+    product: { id: "p2", name: "Gadget", unit: "each", unitsPerBox: null },
+  };
+  const two = { ...order, subtotal: 100, tax: 0, total: 100, lineItems: [kept, other] };
+  const before = get.getMockImplementation()!;
+  get.mockImplementation((url: string) =>
+    url === "/orders/o1" ? Promise.resolve({ data: two }) : before(url),
+  );
+  cleanup();
+  render(
+    <Providers>
+      <OrderDetailPage />
+    </Providers>,
+  );
+  await edit();
+  const amounts = () =>
+    [...document.querySelectorAll("span.money.w-20")].map((el) => el.textContent);
+  const says = (a: number, b: number) => ({
+    ...ELEVEN,
+    lines: [
+      { id: "li-1", productId: "p1", qty: 40, freeUnits: 0, subtotal: a },
+      { id: "li-2", productId: "p2", qty: 5, freeUnits: 0, subtotal: b },
+    ],
+  });
+  expect(amounts()).toEqual(["$80.00", "$20.00"]);
+  const [note] = screen.getAllByPlaceholderText(/^note for this line/i);
+  fireEvent.change(note, { target: { value: "top shelf" } });
+  expect(amounts()).toEqual(["$80.00", "$20.00"]);
+  await asked(1);
+  await reply(0, says(80.01, 20.01)); // figures only the answer can give
+  expect(amounts()).toEqual(["$80.01", "$20.01"]);
+  fireEvent.change(note, { target: { value: "" } });
+  await waitFor(() => expect(amounts()).toEqual(["$80.00", "$20.00"]));
+  fireEvent.change(screen.getAllByRole("spinbutton", { name: /^Qty/ }).at(-1)!, {
+    target: { value: "6" },
+  });
+  await asked(2);
+  await reply(1, says(80.02, 30));
+  expect(amounts()).toEqual(["$80.02", "$30.00"]);
 });
 
 it("Save goes at once while a question is out, and its late answer is not written", async () => {
