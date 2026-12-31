@@ -28,6 +28,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { calendarStampFromInput, startOfCalendarDay, undatedDay } from "../common/calendar-date";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { CustomersService } from "../customers/customers.service";
+import { nextCustomerNumber } from "../customers/customer-number";
 import { customerNameViolation } from "../customers/customer-name-guard";
 import { excludeWalkIn } from "../customers/walk-in-protected";
 import {
@@ -608,6 +609,7 @@ export class ImportService {
       .customer.findFirst({ where: { isWalkIn: true, deletedAt: null } });
     const claimedCustomerIds = new Map<string, number>();
     let rowNumber = 0;
+    let lastNumber: string | null = null; // W-3827: the number the previous new customer got
 
     for (const row of rows) {
       rowNumber++;
@@ -1060,9 +1062,11 @@ export class ImportService {
                 currency,
                 notes: notes || null,
                 zohoContactId: zohoContactId || null,
+                customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
             newCustomerId = customer.id;
+            lastNumber = customer.customerNumber;
 
             // Billing address
             if (hasBilling) {
@@ -1249,6 +1253,7 @@ export class ImportService {
     // No pre-check here — the soft cap blocks only a deliberate new-customer create,
     // never a finance import.
     let autoCreatedCustomers = false;
+    let lastNumber: string | null = null; // W-3827: the number the previous new customer got
     const errors: string[] = [];
 
     // Group by Invoice ID
@@ -1399,8 +1404,10 @@ export class ImportService {
                 businessName: customerName,
                 contactName: customerName,
                 phone: phone || null,
+                customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
+            lastNumber = customer!.customerNumber;
             if (street || city) {
               await tx.customerAddress.create({
                 data: {
@@ -2471,7 +2478,7 @@ export class ImportService {
     const ids = toMark.map((c) => c.id);
     await this.prisma.forTenant().customer.updateMany({
       where: { id: { in: ids } },
-      data: { supplierOnly: true },
+      data: { supplierOnly: true, customerNumber: null }, // W-3827: a contact in no list holds no number
     });
 
     return { marked: toMark.length, alreadyMarked: 0 };

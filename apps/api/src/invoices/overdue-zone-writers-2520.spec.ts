@@ -383,7 +383,7 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
       "utf8",
     );
     expect(cn).toMatch(
-      /async settleOrderCreditsInTx\([\s\S]*?tenantTimeZone\(this\.prisma, \{ tenantId \}\)/,
+      /async settleOrderCreditsInTx\([\s\S]*?tenantTimeZone\(tx, \{ tenantId: tenantId \?\? /, // W-3683: on the transaction it runs in
     );
   });
 

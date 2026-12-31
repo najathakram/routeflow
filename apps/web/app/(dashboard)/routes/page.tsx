@@ -28,6 +28,7 @@ import {
 import { usePageTitle } from "@/lib/page-title-context";
 import { useOnTenantToday, useTenantToday } from "@/lib/tenant-timezone";
 import { RunVehicleBadge } from "./_components/RunVehicleBadge";
+import { NO_STOPS, runStopCounts } from "@/lib/run-stop-counts";
 import { useResetOnOpen } from "@/lib/use-reset-on-open";
 import {
   useRoutes,
@@ -71,10 +72,8 @@ function ProgressBar({ done, total }: { done: number; total: number }) {
   return (
     <div className="space-y-1">
       <div className="flex justify-between text-xs text-navy/70">
-        <span>
-          {done} of {total} stops
-        </span>
-        <span>{pct}%</span>
+        <span>{total ? `${done} of ${total} stops` : NO_STOPS}</span>
+        {total > 0 && <span>{pct}%</span>}
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-surface-border">
         <div
@@ -598,10 +597,7 @@ export default function RoutesPage() {
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
             {activeRuns.map((run) => {
-              const total = run._count?.stops ?? run.stops?.length ?? 0;
-              const done =
-                run.stops?.filter((s) => s.status === "COMPLETED" || s.status === "SKIPPED")
-                  .length ?? 0;
+              const { done, total } = runStopCounts(run);
               const driverName = run.driver?.contactName ?? "Unassigned";
               const routeName = run.route?.name ?? "Route";
               const scheduledLabel = (() => {

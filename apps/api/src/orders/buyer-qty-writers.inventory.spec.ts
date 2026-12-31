@@ -110,6 +110,9 @@ const INVENTORY: Record<string, Guard> = {
   // The unit-aware per-line diff branch (SA-407, updateUnitLine) is covered by "REG-B1386 E7" (unit-line-edit.b1386.spec.ts).
   "BuyerController.updateOrderItems": { guard: "service-cap", reg: "REG-B1386 E1" },
   "OrdersController.updateOrderItems": { guard: "service-cap", reg: "REG-B1386 E1" },
+  // W-3683: the total of an edit runs the save itself, so its cap too (order-edit-total.db.spec.ts asks for 100,001)
+  "BuyerController.updateOrderItemsTotal": { guard: "service-cap", reg: "REG-B1386 E1" },
+  "OrdersController.updateOrderItemsTotal": { guard: "service-cap", reg: "REG-B1386 E1" },
   // Change request: filed by a CUSTOMER, resolved by staff; the filing refuses a line past the cap.
   "BuyerController.createChangeRequest": { guard: "service-cap", reg: "REG-B1386 C1" },
   "OrdersController.createChangeRequest": { guard: "service-cap", reg: "REG-B1386 C1" },

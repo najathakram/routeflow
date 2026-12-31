@@ -12,6 +12,7 @@ import {
 import { MapPin } from "lucide-react";
 import { badgeStatusLabel } from "@routeflow/ui/web";
 import type { RouteRunStop } from "@/lib/api/routes";
+import { runStopCounts } from "@/lib/run-stop-counts";
 import { useGoogleMapsKey } from "@/hooks/useGoogleMapsKey";
 import { MapErrorBoundary, MapsApiGate } from "@/components/GoogleMapsGate";
 import { DrivingPathLayer } from "@/components/DrivingPathLayer";
@@ -199,7 +200,7 @@ function MapPlaceholder({
   stops: RouteRunStop[];
   reason: "no-key" | "no-geocoded" | "maps-failed";
 }) {
-  const done = stops.filter((s) => s.status === "COMPLETED" || s.status === "SKIPPED").length;
+  const { done } = runStopCounts({ stops });
   const active = stops.filter((s) => s.status === "IN_PROGRESS").length;
   const pending = stops.filter((s) => s.status === "PENDING").length;
 

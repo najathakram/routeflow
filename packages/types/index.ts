@@ -200,6 +200,7 @@ export * from "./api/invoices";
 export * from "./api/invoice-address";
 export * from "./api/update-from-order";
 export * from "./api/order-edit-invoice-out-of-step";
+export * from "./api/order-edit-total";
 export * from "./api/crm";
 export * from "./api/checks";
 export * from "./api/features";

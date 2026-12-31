@@ -37,6 +37,7 @@ const customerSchema = z
     fulfillPath: z.enum(FULFILL_PATH_VALUES).optional(),
     // Business-specific
     businessName: z.string().optional().or(z.literal("")),
+    customerNumber: z.string().optional(),
     contactName: z.string().optional().or(z.literal("")),
     // Individual-specific
     salutation: z.string().optional(),
@@ -112,7 +113,9 @@ export interface CustomerFormModalProps {
   addressRequired?: boolean;
   initialData?: {
     id?: string;
+    isWalkIn?: boolean | null;
     businessName: string;
+    customerNumber?: string | null;
     contactName: string;
     phone?: string;
     mobile?: string;
@@ -178,6 +181,7 @@ function buildDefaultValues(
     customerType: (initialData.customerType as "BUSINESS" | "INDIVIDUAL") ?? "BUSINESS",
     fulfillPath: formFulfillPath(initialData.fulfillPath),
     businessName: initialData.businessName ?? "",
+    customerNumber: initialData.customerNumber ?? "",
     contactName: initialData.contactName ?? "",
     salutation: initialData.salutation ?? "",
     firstName: initialData.firstName ?? "",
@@ -331,15 +335,16 @@ export function CustomerFormModal({
 
   const apiError = (createCustomer.error || updateCustomer.error) as Error | null;
   // B956: the form scrolls inside the modal, so a banner at the top is out of view after the address
-  // is filled. A refused name scrolls the banner into view and focuses the refused field.
+  // is filled. Every refusal scrolls the banner into view; a refused name also focuses its field.
   // State (not a ref): the modal body mounts after this component, so the effect must wait for it.
   const [bannerEl, setBannerEl] = React.useState<HTMLDivElement | null>(null);
   const refusal = apiError ? safeTextErrorCopy(apiError) : null;
   const refusedField = (apiError as { response?: { data?: { field?: string } } } | null)?.response
     ?.data?.field;
   React.useEffect(() => {
-    if (!refusal || !bannerEl) return;
+    if (!apiError || !bannerEl) return;
     bannerEl.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    if (!refusal) return;
     // An INDIVIDUAL customer has no business-name field: its names come from first/last name.
     const target: "firstName" | "contactName" | "businessName" = !isBusiness
       ? "firstName"
@@ -451,6 +456,11 @@ export function CustomerFormModal({
           email: data.email ?? "",
           businessName: resolvedBusinessName,
           contactName: resolvedContactName,
+          // Sent only when changed here, so saving another field never puts back a number a colleague has since changed.
+          customerNumber:
+            data.customerNumber === (initialData.customerNumber ?? "")
+              ? undefined
+              : clearableField(data.customerNumber, initialData.customerNumber),
           // B1033: an emptied optional field is an explicit null (the API stores null); `|| undefined`
           // made it a silent no-op and the old value stayed. Only a value the form actually loaded can be
           // cleared — an already-empty field is left out, so an edit can never wipe a column it never saw.
@@ -750,6 +760,13 @@ export function CustomerFormModal({
           {/* ── Account ─────────────────────────────────────────────────────── */}
           <section className="space-y-3">
             <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">Account</p>
+            {mode === "edit" && !initialData?.isWalkIn && (
+              <Input
+                label="Customer number (optional)"
+                maxLength={20}
+                register={register("customerNumber")}
+              />
+            )}
             {!limited && (
               <div className="grid grid-cols-2 gap-3">
                 <Select

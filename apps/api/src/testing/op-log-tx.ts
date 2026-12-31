@@ -55,6 +55,7 @@ export function createOpLogTx(respond: (op: string, args: any) => unknown = () =
         // `then` stays undefined so neither the tx nor a model delegate is ever mistaken for a
         // thenable by an `await` or a promise resolution.
         if (typeof model !== "string" || model === "then") return undefined;
+        if (model === "getTenantId") return undefined; // a real transaction has none
         return new Proxy(
           {},
           {

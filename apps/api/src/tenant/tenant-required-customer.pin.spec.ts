@@ -31,6 +31,8 @@ const EXPECTED: Record<string, Kind> = {
     "token-tenant",
   "POST /api/v1/orders OrdersController#create": "token-tenant",
   "POST /api/v1/orders/:id/change-requests OrdersController#createChangeRequest": "token-tenant",
+  // W-3683: rolled back, writes nothing; the save's own tenant and ownership checks run
+  "POST /api/v1/orders/:id/items/total OrdersController#updateOrderItemsTotal": "token-tenant",
   "POST /api/v1/returns ReturnsController#create": "token-tenant",
   "POST /api/v1/returns/:id/cancel ReturnsController#cancel": "token-tenant",
 };

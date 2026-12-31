@@ -24,6 +24,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import type { OrdersService } from "./orders.service";
 import { resolveFulfilPath, type FulfilCaller, type FulfilPathDeps } from "./fulfil-path-resolver";
 import { EDIT_BLOCKING_INVOICE_WHERE } from "../invoices/order-edit-revert-set";
+import { ORDER_LINE_ORDER_BY } from "./line-position";
 import { mergeBlockedByDiscount } from "./merge-discount-guard";
 import { OFFLINE_GATE_FINDING_CODES } from "./offline/offline-create";
 import { LINE_CANCELLED_BY_SELLER } from "./order-edit-cancelled";
@@ -206,6 +207,7 @@ export async function findActiveOrderImpl(
       lineItems: {
         where: { status: { not: ItemStatus.CANCELLED } },
         include: { product: { select: { id: true, name: true, unit: true } } },
+        orderBy: ORDER_LINE_ORDER_BY, // W-1187: a merge writes the lines back in the order it reads them
       },
       customer: { select: { id: true, businessName: true } },
     },
