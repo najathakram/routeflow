@@ -3,6 +3,11 @@ import { readFileSync } from "fs";
 import { resolve } from "path";
 import { CountAdjustModal } from "./CountAdjustModal";
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
+
 const mockMutate = jest.fn();
 const mockLadder: { current: { id: string; label: string; factorToBase: number }[] | undefined } = {
   current: undefined,

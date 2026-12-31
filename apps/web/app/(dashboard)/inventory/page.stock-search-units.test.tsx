@@ -6,6 +6,11 @@ import * as React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import InventoryPage from "./page";
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
+
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
   useSearchParams: () => new URLSearchParams(""),
