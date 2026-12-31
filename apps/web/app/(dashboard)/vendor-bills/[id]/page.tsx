@@ -1144,7 +1144,7 @@ export default function VendorBillDetailPage() {
         onError: (err: any) => {
           // A coded refusal (e.g. INVENTORY_LEDGER_GAP) shows fixed copy that says what happened; "try again" would not help.
           setIsVoidOpen(false);
-          toast(voidFailureToast(err));
+          ownedErrorToast(toast, err, () => voidFailureToast(err));
         },
       },
     );

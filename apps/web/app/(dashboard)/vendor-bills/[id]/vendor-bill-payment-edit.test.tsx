@@ -43,8 +43,10 @@ const bill = {
 };
 /** Typed 1,000.00 on a bill of 800.00; 150.00 of the 200.00 credit paid BILL-000002. */
 let mockNeedsSupplier = false;
-const mockImpact = (amount = 1000) => ({
-  total: 1000,
+let mockTotal = 1000;
+const mockImpact = (amount = mockTotal) => ({
+  total: mockTotal,
+  owes: Math.max(0, 800 - amount),
   toBill: Math.min(amount, 800),
   toCredit: Math.max(0, amount - 800),
   backOn: amount < 950 ? [{ billId: "b2", billNumber: "BILL-000002", amount: 150 }] : [],
@@ -80,6 +82,7 @@ const save = () => screen.getByRole("button", { name: "Save" });
 beforeEach(() => {
   jest.clearAllMocks();
   mockNeedsSupplier = false;
+  mockTotal = 1000;
   mockHistory = [];
   mockPatch.mockResolvedValue({ data: { bill } });
   mockDelete.mockResolvedValue({ data: { bill } });
@@ -105,6 +108,7 @@ describe("Edit a supplier payment (W-3629)", () => {
         "$150.00 of this payment's credit paid bill BILL-000002. That bill will owe it again.",
       ),
     ).toBeVisible();
+    expect(screen.getByText("This bill will owe $300.00.")).toBeVisible();
     await userEvent.click(save());
     await waitFor(() =>
       expect(mockPatch).toHaveBeenCalledWith("/vendor-bills/bill-1/payments/pay-1", {
@@ -113,6 +117,23 @@ describe("Edit a supplier payment (W-3629)", () => {
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Payment changed" }));
+  });
+
+  it("an amount a colleague corrected meanwhile is not put back by a save that only changes the method", async () => {
+    renderWithProviders(<VendorBillDetailPage />);
+    await open();
+    await userEvent.selectOptions(screen.getByLabelText("Payment method"), "ACH");
+    mockTotal = 50; // corrected by someone else; the first save fails, and the window reads the payment again
+    mockPatch.mockRejectedValueOnce(new Error("Network Error"));
+    await userEvent.click(save());
+    expect(await screen.findByText("This bill will owe $750.00.")).toBeVisible();
+    await waitFor(() => expect(save()).toBeEnabled());
+    await userEvent.click(save());
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
+    expect(mockPatch.mock.calls.map(([, body]) => body)).toEqual([
+      { method: "ACH" },
+      { method: "ACH" },
+    ]);
   });
 
   it("a wrong amount and a missing supplier are said in the window; nothing changed sends nothing", async () => {

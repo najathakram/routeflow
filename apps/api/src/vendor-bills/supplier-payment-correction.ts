@@ -118,7 +118,11 @@ function planOf({ bill, payment, credit }: Awaited<ReturnType<typeof load>>, amo
     short = roundMoney(short - back);
     return [{ use, billId: use.vendorBillId, billNumber: use.vendorBill.billNumber, amount: back }];
   });
-  return { total, same, toBill, toCredit, backOn };
+  const owes =
+    bill.status === "VOID"
+      ? null
+      : roundMoney(Math.max(0, Number(bill.totalOwed) - others - toBill));
+  return { total, same, toBill, toCredit, owes, backOn };
 }
 
 export async function billPaymentImpact(
@@ -129,11 +133,12 @@ export async function billPaymentImpact(
 ) {
   return prisma.tenantTransaction(async (tx: Tx) => {
     const state = await load(tx, prisma.getTenantId() ?? "", billId, paymentId);
-    const { total, toBill, toCredit, backOn } = planOf(state, amount && roundMoney(amount));
+    const { total, toBill, toCredit, owes, backOn } = planOf(state, amount && roundMoney(amount));
     return {
       total,
       toBill,
       toCredit,
+      owes,
       backOn: backOn.map(({ use: _use, ...on }) => on),
       needsSupplier: toCredit > 0 && !state.credit && !state.bill.supplierId,
     };

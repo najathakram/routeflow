@@ -3,6 +3,7 @@
  * Collected only by `jest.db.config.js`; throwaway tenants from the shared bill rig.
  */
 import { IdempotencyService } from "../common/idempotency.service";
+import { prismaQueryable, waitUntilBlockedBy } from "../common/testing/blocked-wait";
 import { describeDb } from "../common/testing/db-spec";
 import { VendorBillsController } from "./vendor-bills.controller";
 import {
@@ -15,6 +16,17 @@ const WIDGET: CreateWidget = (prisma, name, tenantId) =>
   prisma.product.create({
     data: { name, tenantId, unit: "ea", pricePerUnit: 10, currentStock: 0 },
   });
+
+/** mulberry32: the same edits on every run, so a red one can be repeated. */
+function dice(seed: number) {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
 
 describeDb("W-3629 correct a payment on one supplier bill — real Postgres", () => {
   let rig: Awaited<ReturnType<typeof setupBillUnitRig>>;
@@ -113,12 +125,15 @@ describeDb("W-3629 correct a payment on one supplier bill — real Postgres", ()
       total: 500,
       toBill: 800,
       toCredit: 200,
+      owes: 0,
       backOn: [],
     });
     await edit(w, id, p, { amount: 1000 });
     expect(await bill(id)).toEqual({ owes: 0, status: "PAID" });
     expect(await credits(w)).toEqual([{ amount: 200, balance: 200 }]);
     expect((await impact(w, id, p)).total).toBe(1000);
+    expect((await impact(w, id, p, 500)).owes).toBe(300);
+    expect((await impact(w, id, p, 0)).owes).toBe(800);
     await edit(w, id, p, { amount: 500 });
     expect(await bill(id)).toEqual({ owes: 300, status: "PARTIAL" });
     expect(await credits(w)).toEqual([{ amount: 0, balance: 0 }]);
@@ -287,6 +302,7 @@ describeDb("W-3629 correct a payment on one supplier bill — real Postgres", ()
     const id = await billOf(w, 800);
     const p = await pay(w, id, 500);
     await rig.prisma.vendorBill.update({ where: { id }, data: { status: "VOID" } });
+    expect((await impact(w, id, p, 400)).owes).toBeNull(); // a void bill owes nothing
     await edit(w, id, p, { amount: 600 });
     expect(await bill(id)).toEqual({ owes: 300, status: "VOID" });
     expect(await credits(w)).toEqual([{ amount: 100, balance: 100 }]);
@@ -350,6 +366,34 @@ describeDb("W-3629 correct a payment on one supplier bill — real Postgres", ()
     expect([900, 1000]).toContain(await cashOut(w));
   });
 
+  it("a colleague draws the credit during the edit: nothing is saved, and the next try takes it back", async () => {
+    const w = await newWorld();
+    const id = await billOf(w, 800);
+    const p = await pay(w, id, 500);
+    await edit(w, id, p, { amount: 1000 });
+    let edited!: Promise<string>;
+    let drawnOn!: string;
+    await rig.prisma.$transaction(
+      async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        await tx.$queryRaw`SELECT id FROM "VendorBill" WHERE id = ${id} FOR UPDATE`;
+        // The edit has read which bills use its credit (none) and now waits for its own bill
+        edited = code(edit(w, id, p, { amount: 500 }));
+        expect(await waitUntilBlockedBy(prismaQueryable(rig.prisma), pid)).toBe(true);
+        drawnOn = await billOf(w, 150);
+      },
+      { timeout: 30_000 },
+    );
+    expect(await edited).toBe("BILL_STATE_CHANGED");
+    expect((await bill(id)).owes).toBe(0);
+    expect((await bill(drawnOn)).owes).toBe(0);
+    expect(await credits(w)).toEqual([{ amount: 200, balance: 50 }]);
+    expect(await history(id, "supplier-bill.payment-edited")).toHaveLength(1);
+    await edit(w, id, p, { amount: 500 });
+    expect((await bill(id)).owes).toBe(300);
+    expect((await bill(drawnOn)).owes).toBe(150);
+  });
+
   it("a repeated first press finds the edited payment, and says so when it was removed", async () => {
     const w = await newWorld();
     const id = await billOf(w, 800);
@@ -366,7 +410,8 @@ describeDb("W-3629 correct a payment on one supplier bill — real Postgres", ()
     const id = await billOf(w, 700);
     const others: string[] = [];
     const typed = new Map<string, number>();
-    const cents = (max: number) => Math.round(Math.random() * max * 100 + 1) / 100;
+    const random = dice(3629);
+    const cents = (max: number) => Math.round(random() * max * 100 + 1) / 100;
     for (let i = 0; i < 10; i += 1) {
       const known = [...typed.keys()];
       const owes = (await bill(id)).owes;
@@ -374,7 +419,7 @@ describeDb("W-3629 correct a payment on one supplier bill — real Postgres", ()
         const amount = Math.min(owes, cents(300));
         typed.set(await pay(w, id, amount), amount);
       }
-      const p = [...typed.keys()][Math.floor(Math.random() * typed.size)];
+      const p = [...typed.keys()][Math.floor(random() * typed.size)];
       const still = await rig.prisma.billPayment.findUnique({ where: { id: p } });
       if (still && i % 5 === 4) {
         await remove(w, id, p);

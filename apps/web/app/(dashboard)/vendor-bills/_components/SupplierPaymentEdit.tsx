@@ -176,6 +176,8 @@ function EditForm({
   const correct = useCorrectVendorBillPayment();
   const { data: suppliers } = useSuppliers();
   const storedDay = tenantDateOf(payment.paidAt ?? payment.createdAt, zone);
+  // The window reads the payment again after a failed save or a lost connection; what was typed is compared with this.
+  const [opened] = React.useState(now.total);
   const [form, setForm] = React.useState({
     amount: roundMoney(now.total).toFixed(2),
     method: payment.method as SelectablePaymentMethod,
@@ -196,9 +198,10 @@ function EditForm({
   const [removing, setRemoving] = React.useState(false);
 
   const amount = roundMoney(Number(form.amount));
-  const asked = useDebounce(amount > 0 ? amount : now.total);
+  const typed = amount > 0 && amount !== opened ? amount : undefined;
+  const asked = useDebounce(typed);
   const impact = useBillPaymentImpact(billId, payment.id, asked);
-  const known = impact.data && asked === amount ? impact.data : null;
+  const known = impact.data && amount > 0 && asked === typed ? impact.data : null;
 
   const save = (body: Parameters<typeof correct.mutate>[0]["body"]) =>
     correct.mutate(
@@ -228,7 +231,7 @@ function EditForm({
     if (known?.needsSupplier && !form.supplierId) return setError("Choose the supplier.");
     // Only what was changed is sent, so a field someone else just corrected is not put back.
     const body = {
-      ...(amount !== now.total && { amount }),
+      ...(typed && { amount: typed }),
       ...(form.method !== payment.method && { method: form.method }),
       ...(form.paidAt !== storedDay && { paidAt: form.paidAt }),
       ...(form.reference !== (payment.reference ?? "") && { reference: form.reference }),
@@ -317,7 +320,7 @@ function EditForm({
   );
 }
 
-/** What stays as credit, and which bills owe again because they were paid with it. `known`: the answer for what is typed. */
+/** What the bill will owe, what stays as credit, and which bills owe again because they were paid with it. `known`: the answer for what is typed. */
 function ImpactLines({
   read,
   known = read.data,
@@ -328,6 +331,7 @@ function ImpactLines({
   const { shown } = useCostDisplay();
   return (
     <div aria-live="polite" className="mt-1.5 space-y-1 text-sm text-navy/70">
+      {shown && typeof known?.owes === "number" && <p>This bill will owe {fmt(known.owes)}.</p>}
       {known && known.toCredit > 0 && (
         <p>{shown ? fmt(known.toCredit) : "Part of it"} stays as credit with the supplier.</p>
       )}

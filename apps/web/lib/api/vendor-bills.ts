@@ -617,6 +617,8 @@ export interface BillPaymentImpact {
   total: number;
   toBill: number;
   toCredit: number;
+  /** What this bill owes after the save; null when it is void. */
+  owes: number | null;
   backOn: { billId: string; billNumber: string; amount: number }[];
   needsSupplier: boolean;
 }
@@ -647,15 +649,15 @@ export function useCorrectVendorBillPayment() {
       return (body ? apiClient.patch(url, body) : apiClient.delete(url)).then((r) => r.data);
     },
     meta: { localErrorToast: true },
-    onError: () => qc.invalidateQueries({ queryKey: ["bill-payment-impact"] }),
     // Also after a failure, so a lost answer re-reads what was saved. Other bills and an expense may have changed too.
-    onSettled: () => {
+    onSettled: (_saved, err) => {
       for (const key of [
         "vendor-bills",
         "audit-history",
         "suppliers",
         "expenses",
         "finance-dashboard",
+        ...(err ? ["bill-payment-impact"] : []),
       ])
         qc.invalidateQueries({ queryKey: [key] });
     },
