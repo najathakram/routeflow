@@ -1,9 +1,15 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { Providers } from "@/app/providers";
 import { figuresLine } from "@/lib/api/order-edit-total";
 import { seedSession } from "@/test-utils/session";
 import OrderDetailPage from "./page";
-import priceAlone from "./price-alone.table.json";
+
+// Read, never imported: the web image has no apps/api, and its build type checks this file.
+const priceAlone: { lines: Record<string, any>; rows: any[] } = JSON.parse(
+  readFileSync(join(__dirname, "../../../../../api/src/orders/price-alone.table.json"), "utf8"),
+);
 
 /** W-3683: the box under the lines, the credits, the bar beside Save and the rows show what the server says Save stores. */
 const get = jest.fn();
@@ -279,7 +285,7 @@ it("a stored amount its count doesn't give: kept on opening, then the answer's, 
 it.each(priceAlone.rows.map((r) => [r.name, r] as const))(
   "only a price typed, %s: the question and the save carry the same entry",
   async (_name, r) => {
-    const own = priceAlone.lines[r.line as keyof typeof priceAlone.lines];
+    const own = priceAlone.lines[r.line];
     const item = "productId" in own ? {} : { productId: "p1", product: order.lineItems[0].product };
     const done = { status: "DELIVERED", deliveredQty: own.qty, lineEditMode: r.mode };
     const line = { id: "li-1", status: "PENDING", ...item, ...own, ...(r.mode ? done : {}) };

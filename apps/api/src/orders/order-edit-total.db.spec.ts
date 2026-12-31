@@ -69,7 +69,7 @@ const boxes = (n: number, unitPrice: number, over: Row = {}): Row => ({
 /** The order page's own entries; its tests (page.edit-total, note-only-line) prove that its question and its Save send them. */
 const table = (path: string): { lines: Record<string, Row>; rows: Row[] } =>
   JSON.parse(readFileSync(join(__dirname, path), "utf8"));
-const PRICE_ALONE = table("../../../web/app/(dashboard)/orders/[id]/price-alone.table.json");
+const PRICE_ALONE = table("price-alone.table.json");
 const PAGE = table("note-only-line.table.json");
 
 describeDb("W-3683: the answer is what the Save stores", () => {
