@@ -145,7 +145,7 @@ import { CustomerSearchPicker } from "./CustomerSearchPicker";
 import { useNewCustomerDoor } from "./useNewCustomerDoor";
 import { STALE_CREDIT_COPY, isStaleCreditRefusal } from "./stale-credit-refusal";
 import { useCustomerChangeUndo } from "./use-customer-change-undo";
-import { useListboxNav } from "@/lib/use-listbox-nav";
+import { revealOpenedList, useListboxNav } from "@/lib/use-listbox-nav";
 import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
@@ -2946,9 +2946,11 @@ export function CreateOrderModal({
               {productSearch &&
                 (filteredProducts.length > 0 || debouncedProductSearch.length > 0) && (
                   <ProductSearchList
+                    key={String(filteredProducts.length > 0)} // results after the loading line open anew
                     products={filteredProducts}
                     index={productSearchIndex}
                     nav={productNav}
+                    listRef={revealOpenedList}
                     expandedParentId={expandedParentId}
                     autoExpandedIds={productGroups.expandedIds}
                     isAdded={(id) => lineItems.some((li) => li.productId === id)}

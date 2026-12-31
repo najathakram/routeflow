@@ -22,6 +22,12 @@ export interface UseListboxNavOptions<T> {
   idPrefix: string;
 }
 
+/** `ref` of a list in the flow: on opening, its field goes to the top of the scroll part, then its first row wholly in view. */
+export const revealOpenedList = (list: HTMLElement | null) => {
+  list?.parentElement?.scrollIntoView?.({ block: "start" });
+  list?.firstElementChild?.scrollIntoView?.({ block: "nearest" });
+};
+
 export function useListboxNav<T>({
   items,
   open,
@@ -49,14 +55,12 @@ export function useListboxNav<T>({
     if ((e.defaultPrevented && e.key !== "Escape") || !open) return false;
     // IME composition (isComposing / legacy keyCode 229): the keys belong to the IME, not the list.
     if (e.nativeEvent?.isComposing || e.keyCode === 229) return false;
-    if (e.key === "ArrowDown" && items.length > 0) {
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (step && items.length > 0) {
       e.preventDefault();
-      setHighlight((h) => Math.min(h + 1, items.length - 1));
-      return true;
-    }
-    if (e.key === "ArrowUp" && items.length > 0) {
-      e.preventDefault();
-      setHighlight((h) => Math.max(h - 1, initial < 0 ? 0 : initial));
+      const next = Math.min(Math.max(highlight + step, 0, initial), items.length - 1);
+      setHighlight(next);
+      document.getElementById(optionId(next))?.scrollIntoView?.({ block: "nearest" });
       return true;
     }
     if (e.key === "Enter" && highlight >= 0 && items[highlight] !== undefined) {

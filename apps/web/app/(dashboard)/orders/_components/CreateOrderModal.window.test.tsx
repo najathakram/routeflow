@@ -9,7 +9,11 @@ import { CustomerSearchPicker } from "./CustomerSearchPicker";
  * keyboard is open. Its two search lists sit in the flow (an absolute list hangs out of a scroll body) and stay next
  * to their field, so Tab still walks from the field through the rows.
  */
-window.HTMLElement.prototype.scrollIntoView = jest.fn();
+const mockScroll = jest.fn();
+window.HTMLElement.prototype.scrollIntoView = mockScroll;
+/** Every scroll asked for so far, in order: the element and where it should land. */
+const scrolls = () =>
+  mockScroll.mock.calls.map(([o], i) => [mockScroll.mock.instances[i], o.block]);
 
 const LONG =
   "Acme Extra Long Name for a Wholesale Market and Delicatessen on the Corner of Main Street";
@@ -59,6 +63,7 @@ async function openWindow() {
 
 beforeEach(() => {
   localStorage.clear();
+  mockScroll.mockClear();
   mockCustomers = [];
   mockHeld = [];
   mockProducts = [];
@@ -129,6 +134,59 @@ describe("Create Order window (W-2975)", () => {
     expect(first).toHaveFocus();
   });
 
+  // jsdom lays nothing out: this pins what is asked for and in which order, not the pixels.
+  it.each(["Customers", "Products"])(
+    "%s list: opening shows its field and first row, an arrow key the marked row, new results nothing",
+    async (name) => {
+      const isCustomer = name === "Customers";
+      const answer = (names: string[]) => {
+        mockCustomers = names.map(customer);
+        mockProducts = names.map(product);
+      };
+      answer(["Acme A", "Acme B", "Acme C"]);
+      const { dialog } = await openWindow();
+      const user = userEvent.setup({ delay: null });
+      const field = within(dialog).getByPlaceholderText(
+        isCustomer ? CUSTOMER_FIELD : PRODUCT_FIELD,
+      );
+      await user.type(field, "Acme");
+      const list = await within(dialog).findByRole("listbox", { name });
+      const rows = within(list).getAllByRole("option");
+      // the row comes last: where both do not fit, it is the row that stays whole
+      const opened = [
+        [field.parentElement, "start"],
+        [rows[0].parentElement, "nearest"],
+      ];
+      expect(scrolls()).toEqual(opened);
+
+      await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
+      const marked = [rows[0], rows[1], rows[0]].map((row) => [row, "nearest"]);
+      expect(scrolls()).toEqual([...opened, ...marked]);
+
+      answer(["Acme B", "Acme D"]);
+      await user.type(field, " ");
+      await within(list).findByRole("option", { name: /^Acme D/ });
+      expect(scrolls()).toHaveLength(5);
+      expect(field).toHaveFocus();
+    },
+  );
+
+  it("products: the empty line shown while the search loads gives way to results, which come into view too", async () => {
+    const { dialog } = await openWindow();
+    const user = userEvent.setup({ delay: null });
+    const field = within(dialog).getByPlaceholderText(PRODUCT_FIELD);
+    await user.type(field, "Acme");
+    await within(dialog).findByText("No products found.");
+    mockScroll.mockClear();
+    mockProducts = [product("Acme A")];
+    await user.type(field, " ");
+    const row = await within(dialog).findByRole("option", { name: /^Acme A/ });
+    expect(scrolls()).toEqual([
+      [field.parentElement, "start"],
+      [row.parentElement, "nearest"],
+    ]);
+  });
+
   it("arrow keys and Enter pick; Escape closes the list, not the window", async () => {
     mockCustomers = [customer("Acme Foods"), customer("Acme Deli")];
     const { dialog, onClose } = await openWindow();
@@ -186,5 +244,6 @@ describe("Create Order window (W-2975)", () => {
       "absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown",
       { exact: true },
     );
+    expect(scrolls()).toEqual([]); // and the page does not move when it opens
   });
 });
