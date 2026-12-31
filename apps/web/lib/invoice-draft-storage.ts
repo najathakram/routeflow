@@ -441,6 +441,8 @@ export interface HeldSale {
   saleDto: object;
   send: boolean;
   form: InvoiceDraftSnapshot;
+  /** W-3736: what the return inside `saleDto` was quoted at. */
+  returnCredit?: number;
 }
 
 /** Kept per tab, as the till's held attempt (counter-sale.ts): leaving the page must not make the sale twice. */
