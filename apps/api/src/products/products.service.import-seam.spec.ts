@@ -113,7 +113,8 @@ describe("ProductsService — importer seam (B858)", () => {
       tenantId: "test-tenant",
       name: { equals: "Widget", mode: "insensitive" },
       isActive: true,
-      parentProductId: null,
+      // W-3743: a product on its own, or a flavor that shows this whole name
+      OR: [{ parentProductId: null }, { parentProductId: { not: null }, nameIsWhole: true }],
     });
   });
 

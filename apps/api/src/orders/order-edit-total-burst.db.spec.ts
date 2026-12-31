@@ -1,5 +1,5 @@
 /**
- * W-3683, the real app on real Postgres over HTTP (AppModule with its own pool of 10; only the Bull queues are stubs):
+ * W-3683, the real app on real Postgres over HTTP (AppModule with its own 8 + 2 connections; only Bull queues are stubs):
  * a burst of asks never holds the pool, so every ask gets a total or the coded 503 and a Save beside them lands.
  * SAFETY: two throwaway `qa-w3683burst-*` tenants (`assertTestTenant`), wiped in `afterAll`.
  */
@@ -60,7 +60,7 @@ describeDb("W-3683: a burst of asks on the real app", () => {
     registerGlobalExceptionFilters(app);
     await listenOnLoopback(app);
     prisma = app.get(PrismaService);
-    expect(prisma.pgPool.options.max).toBe(10);
+    expect(prisma.pgPool.options.max).toBe(8);
 
     const plan = { name: "Acme plan", isCustom: false, featureFlags: ["flag.sales_agents"] };
     const version = await prisma.planVersion.create({
@@ -235,13 +235,19 @@ describeDb("W-3683: a burst of asks on the real app", () => {
     allAnswered(rounds);
   }, 120_000);
 
-  // Each round starts with a fresh 5 s memory: one that runs out inside such a burst still stalls it (W-3880).
-  it("ten asks and nine Saves, cold, then warm: every one is answered", async () => {
+  // The last rounds: the kept 5 s setting ends inside the burst, so it is read beside the open transactions (W-3880).
+  it("ten asks and nine Saves, cold, warm, and a setting that ends in the middle: every one is answered", async () => {
     const made = await sales(19);
     const rounds: Round[] = [];
     for (const label of ["cold", "warm", "warm"]) {
       forget(label === "cold" ? "start" : "pause");
       rounds.push(await burst(`nine Saves ${label}`, made.slice(9), made.slice(0, 9)));
+    }
+    const { EntitlementsModeService } = require("../billing/entitlements-mode.service");
+    const mode = app.get<any>(EntitlementsModeService, { strict: false });
+    for (const left of [300, 600, 1_000]) {
+      mode.cached = { value: "shadow", expiresAt: Date.now() + left };
+      rounds.push(await burst(`nine Saves, ends at ${left}`, made.slice(9), made.slice(0, 9)));
     }
     allAnswered(rounds, 4_500); // nine Saves on one customer wait for each other; a stall takes over 5 s
   }, 120_000);
