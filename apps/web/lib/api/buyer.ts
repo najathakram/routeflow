@@ -17,6 +17,7 @@ import type {
   AccountStatement,
   BuyerInvoiceDetailAccount,
   BuyerOrderItemEdit,
+  OrderEditTotal,
   ReorderLinesRequest,
   OrderStatusGroupValue,
   ReorderLinesResponse,
@@ -547,25 +548,30 @@ export function useBuyerReorderOrderLines() {
   });
 }
 
+type BuyerOrderEdit = {
+  orderId: string;
+  items: BuyerOrderItemEdit[];
+  /** Row 380: the revision the editor loaded; behind the server's latest it is 409 ORDER_REVISION_STALE. */
+  expectedRevisionNumber?: number;
+};
+const orderEditBody = ({ items, expectedRevisionNumber }: BuyerOrderEdit) => ({
+  items,
+  namesLines: true,
+  expectedRevisionNumber,
+});
+
+/** W-3129: what the save of this edit would store. The same body as the save's; nothing is kept. */
+export const askBuyerOrderEditTotal = (edit: BuyerOrderEdit) =>
+  buyerApiClient
+    .post<OrderEditTotal>(`/buyer/orders/${edit.orderId}/items/total`, orderEditBody(edit))
+    .then((r) => r.data);
+
 export function useBuyerUpdateOrderItems() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      orderId,
-      items,
-      expectedRevisionNumber,
-    }: {
-      orderId: string;
-      items: BuyerOrderItemEdit[];
-      /** Row 380: the revision the editor loaded; behind the server's latest it is 409 ORDER_REVISION_STALE. */
-      expectedRevisionNumber?: number;
-    }) =>
+    mutationFn: (edit: BuyerOrderEdit) =>
       buyerApiClient
-        .patch(`/buyer/orders/${orderId}/items`, {
-          items,
-          namesLines: true,
-          expectedRevisionNumber,
-        })
+        .patch(`/buyer/orders/${edit.orderId}/items`, orderEditBody(edit))
         .then((r) => r.data),
     // Row 380: the order page shows a stale save itself (notice + Reload); no generic toast on top of it.
     // B1659 N4: so does a refusal for invoices that need review (the page's own fixed sentence).
