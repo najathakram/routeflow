@@ -164,7 +164,7 @@ async function addProduct(
   fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: term } });
   fireEvent.click(await screen.findByRole("button", { name }));
   wait(DEBOUNCE);
-  const why = screen.queryByLabelText("Why?"); // a no-products quote moves to "Just an amount": no reason there
+  const why = screen.queryByRole("combobox", { name: "Why?" }); // a no-products quote moves to "Just an amount": no reason there
   if (reason && why) fireEvent.change(why, { target: { value: reason } });
 }
 const qtyInputs = () => screen.getAllByLabelText(/^pieces$/i) as HTMLInputElement[];
@@ -192,21 +192,26 @@ describe("test 1: opens on Products, customer prefilled", () => {
 });
 
 describe("R-1578 MINOR 2: a tall products memo scrolls inside the modal, not off the screen", () => {
-  it("the products area scrolls at 65vh, and neither the customer search nor the footer is inside it", async () => {
+  it("the products area scrolls with the window (W-2975), and neither the customer search nor the footer is inside it", async () => {
     renderForm();
     await addProduct("Widget");
     await addProduct("Gadget");
     const area = screen.getByRole("button", { name: "Products" }).closest(".overflow-y-auto");
     expect(area).toBeTruthy();
-    expect(area?.className).toContain("max-h-[65vh]");
+    expect(area?.parentElement).toBe(screen.getByRole("dialog"));
     expect(area?.contains(screen.getByLabelText(/add another product/i))).toBe(true);
     expect(area?.contains(giveButton())).toBe(false);
   });
 
-  it("the customer search stays above the scroll area, so its list is not clipped", () => {
+  it("the customer search's list opens outside the scroll area, so it is not clipped (W-2975)", () => {
+    mockCustomerList = [{ id: "cust-1", businessName: "Acme" }];
     renderForm({ customer: undefined });
     const search = screen.getByPlaceholderText(/search by business name/i);
-    expect(search.closest(".overflow-y-auto")).toBeNull();
+    fireEvent.change(search, { target: { value: "Acm" } });
+    wait(300);
+    const area = search.closest(".overflow-y-auto");
+    expect(area).toBeTruthy();
+    expect(area?.contains(screen.getByRole("button", { name: "Acme" }))).toBe(false);
   });
 });
 

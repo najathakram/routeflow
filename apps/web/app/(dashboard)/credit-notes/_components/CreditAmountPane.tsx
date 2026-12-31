@@ -14,6 +14,7 @@ import { creditNoteErrorCopy, isExcessBoundRefusal } from "@/lib/credit-note-err
 import { isInvoiceStale } from "@/lib/invoice-stale";
 import { memoPlanGateLine } from "./memo-plan-gate";
 import { useInvoice } from "@/lib/api/invoices";
+import { useInvalidFocus } from "@/lib/form-errors";
 import { fmt } from "@/lib/formatting";
 
 interface CreateFormState {
@@ -88,7 +89,9 @@ export function CreditAmountPane({
     amount: initialAmount != null ? String(initialAmount) : "",
     reason: initialReason ?? "",
   });
-  const [errors, setErrors] = React.useState<Partial<Record<keyof CreateFormState, string>>>({});
+  // Keyed by form field, or by invoice line id for a line's own amount.
+  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const focusInvalid = useInvalidFocus();
   const [confirming, setConfirming] = React.useState(false);
   const [settling, setSettling] = React.useState(false); // the host's re-read after the create is still out
   const [refusal, setRefusal] = React.useState("");
@@ -96,6 +99,12 @@ export function CreditAmountPane({
     onConfirmingChange?.(confirming);
     return () => onConfirmingChange?.(false);
   }, [confirming, onConfirmingChange]);
+  // The buttons stick over the end of a long form: bring the confirm question, or the server's refusal, into view.
+  const askRef = React.useRef<HTMLDivElement>(null);
+  const refusalRef = React.useRef<HTMLParagraphElement>(null);
+  React.useEffect(() => {
+    (askRef.current ?? refusalRef.current)?.scrollIntoView?.({ block: "center" });
+  }, [confirming, refusal]);
   // Line linkage: which invoice lines this credit applies to (drives the regulated
   // ledger reversal). Keyed by invoiceItemId. Empty selection => lump-sum credit.
   const [lineSel, setLineSel] = React.useState<Record<string, boolean>>({});
@@ -125,25 +134,20 @@ export function CreditAmountPane({
   }, [invoiceId, invoiceItems.length]);
 
   function validate() {
-    const e: Partial<Record<keyof CreateFormState, string>> = {};
+    const e: Record<string, string> = {};
     if (hasLineSelection) {
       for (const it of selectedLines) {
         const a = parseFloat(lineAmt[it.id] ?? "");
-        if (isNaN(a) || a <= 0) {
-          e.amount = "Each selected line needs an amount greater than 0.";
-          break;
-        }
-        if (a > Number(it.subtotal ?? 0) + 0.001) {
-          e.amount = "A line credit can't exceed its line total.";
-          break;
-        }
+        if (isNaN(a) || a <= 0) e[it.id] = "Each selected line needs an amount greater than 0.";
+        else if (a > Number(it.subtotal ?? 0) + 0.001)
+          e[it.id] = "A line credit can't exceed its line total.";
       }
     } else {
       const amt = parseFloat(form.amount);
       if (!form.amount || isNaN(amt) || amt <= 0) e.amount = "Enter an amount greater than 0.";
     }
-    if (!e.amount && bound && amount > bound.max)
-      e.amount = `The most you can credit here is ${fmt(bound.max)}.`;
+    if (Object.keys(e).length === 0 && bound && amount > bound.max)
+      e[selectedLines[0]?.id ?? "amount"] = `The most you can credit here is ${fmt(bound.max)}.`;
     if (!form.reason.trim()) e.reason = "Reason is required.";
     if (form.expiresAt) {
       const d = new Date(form.expiresAt);
@@ -160,12 +164,13 @@ export function CreditAmountPane({
     e.preventDefault();
     const errs = validate();
     setErrors(errs);
+    setRefusal("");
     if (Object.keys(errs).length === 0) setConfirming(true);
+    else focusInvalid(Object.values(errs).map((message) => ({ message })));
   }
 
   function handleGive() {
     if (settling) return;
-    setRefusal("");
     createCreditNote.mutate(
       {
         customerId: customer.id,
@@ -232,15 +237,17 @@ export function CreditAmountPane({
     const owed = customer.openBalance;
     return (
       <div className="space-y-4">
-        <p className="text-base font-semibold text-navy">
-          {`Give ${customer.businessName} ${fmt(amount)} credit${invoiceId && invoiceNumber ? ` for ${invoiceNumber}` : ""}?`}
-        </p>
-        {owed !== undefined && amount > owed && (
-          <p className="text-sm text-navy/80">
-            {`This is more than ${customer.businessName} owes (${fmt(owed)}).`}
+        <div ref={askRef} className="scroll-mb-16 space-y-4">
+          <p className="text-base font-semibold text-navy">
+            {`Give ${customer.businessName} ${fmt(amount)} credit${invoiceId && invoiceNumber ? ` for ${invoiceNumber}` : ""}?`}
           </p>
-        )}
-        <div className="flex justify-end gap-2">
+          {owed !== undefined && amount > owed && (
+            <p className="text-sm text-navy/80">
+              {`This is more than ${customer.businessName} owes (${fmt(owed)}).`}
+            </p>
+          )}
+        </div>
+        <div className="sticky bottom-0 flex justify-end gap-2 bg-white py-1">
           <Button
             variant="secondary"
             onClick={() => setConfirming(false)}
@@ -262,7 +269,11 @@ export function CreditAmountPane({
   }
 
   return (
-    <form onSubmit={handleContinue} noValidate className="space-y-4">
+    <form
+      onSubmit={handleContinue}
+      noValidate
+      className="space-y-4 [&_input]:scroll-mb-16 [&_textarea]:scroll-mb-16"
+    >
       {/* Line picker — attribute the credit to specific invoice lines. Selecting a
           regulated line reverses its category tax in the regulated ledger. */}
       {invoiceId && invoiceItems.length > 0 && (
@@ -276,6 +287,7 @@ export function CreditAmountPane({
           <div className="space-y-1.5">
             {invoiceItems.map((it) => {
               const checked = !!lineSel[it.id];
+              const lineError = checked ? errors[it.id] : undefined;
               const regulated = !!it.trackedCategoryId;
               return (
                 <div
@@ -303,6 +315,7 @@ export function CreditAmountPane({
                     <span className="text-xs text-navy/50">
                       {Number(it.qty)} × · line {fmt(Number(it.subtotal ?? 0))}
                     </span>
+                    {lineError && <p className="mt-1 text-xs text-danger">{lineError}</p>}
                   </div>
                   <div className="relative w-24 flex-shrink-0">
                     <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs text-navy/40">
@@ -313,9 +326,14 @@ export function CreditAmountPane({
                       step="0.01"
                       min="0"
                       disabled={!checked}
+                      aria-label={`Amount for ${it.description}`}
+                      aria-invalid={!!lineError}
                       value={lineAmt[it.id] ?? ""}
                       onChange={(e) => setLineAmt((a) => ({ ...a, [it.id]: e.target.value }))}
-                      className="h-8 w-full rounded-md border border-surface-border bg-white pl-5 pr-2 text-right text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
+                      className={cn(
+                        "h-8 w-full rounded-md border bg-white pl-5 pr-2 text-right text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50",
+                        lineError ? "border-danger" : "border-surface-border",
+                      )}
                     />
                   </div>
                 </div>
@@ -333,7 +351,9 @@ export function CreditAmountPane({
 
       {/* Amount — derived from selected lines, or a free lump sum when none are picked. */}
       <div>
-        <label className="mb-1.5 block text-sm font-medium text-navy/80">Amount ($)</label>
+        <label htmlFor="memo-amount" className="mb-1.5 block text-sm font-medium text-navy/80">
+          Amount ($)
+        </label>
         {hasLineSelection ? (
           <div className="flex h-10 w-full items-center justify-between rounded-lg border border-surface-border bg-surface-raised px-3 text-sm">
             <span className="text-navy/60">
@@ -343,12 +363,14 @@ export function CreditAmountPane({
           </div>
         ) : (
           <input
+            id="memo-amount"
             type="number"
             step="0.01"
             min="0.01"
             placeholder="0.00"
             value={form.amount}
             onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
+            aria-invalid={!!errors.amount}
             className={inputCls(errors.amount)}
           />
         )}
@@ -357,12 +379,16 @@ export function CreditAmountPane({
 
       {/* Reason */}
       <div>
-        <label className="mb-1.5 block text-sm font-medium text-navy/80">Why?</label>
+        <label htmlFor="memo-reason" className="mb-1.5 block text-sm font-medium text-navy/80">
+          Why?
+        </label>
         <textarea
+          id="memo-reason"
           rows={3}
           placeholder="Reason for credit…"
           value={form.reason}
           onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
+          aria-invalid={!!errors.reason}
           className={cn(
             "w-full resize-none rounded-lg border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
             errors.reason ? "border-danger" : "border-surface-border",
@@ -373,14 +399,16 @@ export function CreditAmountPane({
 
       {/* Expires (optional) */}
       <div>
-        <label className="mb-1.5 block text-sm font-medium text-navy/80">
+        <label htmlFor="memo-expires" className="mb-1.5 block text-sm font-medium text-navy/80">
           Expires <span className="text-navy/70">(optional)</span>
         </label>
         <input
+          id="memo-expires"
           type="date"
           min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
           value={form.expiresAt}
           onChange={(e) => setForm((f) => ({ ...f, expiresAt: e.target.value }))}
+          aria-invalid={!!errors.expiresAt}
           className={inputCls(errors.expiresAt)}
         />
         {errors.expiresAt && <p className="mt-1 text-xs text-danger">{errors.expiresAt}</p>}
@@ -390,11 +418,11 @@ export function CreditAmountPane({
       </div>
 
       {refusal && (
-        <p role="alert" className="text-sm text-danger">
+        <p ref={refusalRef} role="alert" className="scroll-mb-16 text-sm text-danger">
           {refusal}
         </p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="sticky bottom-0 flex justify-end gap-2 bg-white py-1">
         <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>

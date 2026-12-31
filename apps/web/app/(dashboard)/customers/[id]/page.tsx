@@ -183,6 +183,7 @@ import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { LastMethodSelect } from "@/components/LastMethodSelect";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
+import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { focusRefusedContactField } from "@/lib/refused-text-field";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { paymentKeyScope, usePaymentSubmitKey } from "@/lib/payment-submit-key";
@@ -392,7 +393,9 @@ function AddressFormModal({
 
   return (
     <Modal
-      scroll={false} // B1444: CLIP
+      onInteractOutside={keepScreenFillingWindow}
+      onEscapeKeyDown={closeListFirst}
+      className="supports-[height:100dvh]:max-h-[92dvh]"
       open={isOpen}
       onClose={onClose}
       title={mode === "add" ? "Add Address" : "Edit Address"}
