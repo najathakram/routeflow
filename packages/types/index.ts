@@ -197,6 +197,7 @@ export * from "./api/decimal";
 export * from "./api/buyer";
 export * from "./api/misc";
 export * from "./api/invoices";
+export * from "./api/invoice-address";
 export * from "./api/update-from-order";
 export * from "./api/order-edit-invoice-out-of-step";
 export * from "./api/crm";
