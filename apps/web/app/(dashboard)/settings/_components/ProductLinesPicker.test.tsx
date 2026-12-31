@@ -7,6 +7,7 @@ import {
   summarizeByProduct,
   type ProductLine,
 } from "@routeflow/pricing";
+import { rateLimit } from "@/lib/api/product-family-links";
 import { ProductTotalsCard } from "./ProductTotalsCard";
 
 // W-2719: RouteFlow finds the product lines, the business adds them in one tap, on the Total by product card.
@@ -55,10 +56,23 @@ jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: mockToast, dismiss: mockDismiss }),
 }));
+/** W-3743: without the Catalog right the card adds lines as names, as before; with it, it makes families. */
+let mockDenied: string[] = [];
+let mockPending = false;
+let mockReadFailed = false;
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroupsState: () => ({ denied: mockDenied, pending: mockPending }),
+  usePermissionsReadFailed: () => mockReadFailed,
+}));
+const mockPost = jest.fn();
+let mockLast: unknown = null;
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
+    post: async (url: string, body: unknown) => ({ data: await mockPost(url, body) }),
     get: async (url: string, cfg?: unknown) => {
       mockGet(url, cfg);
+      if (url === "/products/family-links/last") return { data: { last: mockLast } };
       if (url !== "/products")
         return { data: { productTotalsPlaces: ["invoices"], productLines: mockLines } };
       if (mockReadFails) throw new Error("down");
@@ -81,6 +95,10 @@ jest.mock("@/lib/api-client", () => ({
 
 beforeEach(() => {
   mockLines = [];
+  mockDenied = ["CATALOG"];
+  mockPending = mockReadFailed = false;
+  mockLast = null;
+  localStorage.clear();
   mockProducts = [...KITS, ...SCENTS, product("Acme Tray")];
   mockSaveFails = mockReadFails = false;
   mockHold = mockError = undefined;
@@ -1003,5 +1021,255 @@ describe("ProductLinesPicker (W-2719)", () => {
     mockProducts = KITS;
     await userEvent.click(button("Find product lines"));
     expect(await screen.findByRole("checkbox", { name: /Acme Kit 30K/ })).toBeVisible();
+  });
+});
+
+describe("ProductLinesPicker makes families (W-3743)", () => {
+  type Row = ReturnType<typeof product> & { nameIsWhole?: boolean };
+  type Body = {
+    linkId: string;
+    familyName?: string;
+    parentProductId?: string;
+    assignments: Array<{ id: string; variantName: string; seenParentId: null }>;
+  };
+  const LINK = "/products/bulk-assign-parent";
+  const UNDO = "/products/family-links/undo";
+  const CUP = "Acme Cup 5oz";
+  const lost = Object.assign(new Error("Network Error"), { isAxiosError: true });
+  const answer = (status: number, data: unknown = {}) =>
+    Object.assign(new Error("no"), { isAxiosError: true, response: { status, data } });
+  const heading = (name = "") => `family of ${name}`;
+  /** As the server: a product joins, and stands under its heading from then on. */
+  const join = (body: Body, refused: Record<string, string> = {}) => {
+    const id = body.parentProductId ?? heading(body.familyName);
+    const parent = { name: id.replace("family of ", "") };
+    const ids = body.assignments.map((a) => a.id);
+    const ok = ids.filter((i) => !refused[i]);
+    mockProducts = (mockProducts as Row[]).map((p) =>
+      ok.includes(p.id) ? { ...p, parentProductId: id, parent, nameIsWhole: true } : p,
+    ) as unknown[];
+    mockLast = {
+      linkId: body.linkId,
+      at: "2026-12-31T18:00:00Z",
+      families: 1,
+      products: ok.length,
+    };
+    return {
+      succeeded: ok,
+      failed: ids.filter((i) => refused[i]).map((i) => ({ id: i, reason: refused[i] })),
+      linkId: body.linkId,
+      family: { id, name: parent.name },
+    };
+  };
+  const sent = () =>
+    mockPost.mock.calls.filter(([url]) => url === LINK).map(([, body]) => body as Body);
+  const press = async (name: string) =>
+    userEvent.click((await screen.findAllByRole("button", { name })).at(-1)!);
+
+  beforeEach(() => {
+    mockDenied = [];
+    mockProducts = [...KITS, ...CUPS];
+    mockPost.mockReset().mockImplementation((_url, body) => join(body));
+  });
+
+  it("one request for each ticked line, with product ids and one link id; no names are saved", async () => {
+    await find();
+    await tickAll();
+    await press("Make 2 families");
+    expect(await screen.findByText("2 families are ready.")).toBeVisible();
+    expect(sent().map((b) => [b.familyName, b.assignments.map((a) => a.id)])).toEqual([
+      [KIT, ["Grape", "Lime", "Mango"].map((f) => `Acme Kit 30K ${f} 5-CT`)],
+      [CUP, ["Blue", "Gray", "Red"].map((f) => `${CUP} ${f}`)],
+    ]);
+    expect(sent()[1].assignments[0]).toEqual({
+      id: `${CUP} Blue`,
+      variantName: "Blue",
+      seenParentId: null,
+    });
+    expect(sent()[0].linkId).toBeTruthy();
+    expect(sent()[1].linkId).toBe(sent()[0].linkId);
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(await screen.findByText("No new product lines found.")).toBeVisible();
+    expect(screen.getByText("2 families are ready.").parentElement).toHaveFocus();
+  });
+
+  it.each([
+    ["without the Catalog right", () => (mockDenied = ["CATALOG"])],
+    ["while the rights are read", () => (mockPending = true)],
+    ["when they can't be read", () => (mockReadFailed = true)],
+  ])("%s the card saves names, as before", async (_when, set) => {
+    set();
+    await find();
+    await tickAll();
+    await userEvent.click(button("Add 2 product lines"));
+    await screen.findByText("2 product lines added");
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockGet.mock.calls.some(([url]) => /family-links/.test(url))).toBe(false);
+  });
+
+  it("the connection drops at the second one: the first is made, the second stays ticked", async () => {
+    mockPost.mockImplementationOnce((_url, body) => join(body)).mockRejectedValueOnce(lost);
+    await find();
+    await tickAll();
+    await press("Make 2 families");
+    expect(await screen.findByText("1 family is ready.")).toBeVisible();
+    expect(mockToast.mock.lastCall![0]).toMatchObject({
+      variant: "error",
+      title: "Couldn't make every family",
+    });
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: /Acme Kit/ })).toBeNull());
+    expect(box(`${CUP} 3 products`)).toBeChecked();
+    await press("Make 1 family");
+    expect(await screen.findByText("1 family is ready.")).toBeVisible();
+    expect(sent().map((b) => b.familyName)).toEqual([KIT, CUP, CUP]);
+  });
+
+  it("a family the server refuses is listed, and the next ones are made", async () => {
+    mockPost.mockRejectedValueOnce(answer(400));
+    await find();
+    await tickAll();
+    await press("Make 2 families");
+    expect(await screen.findByText("1 family is ready.")).toBeVisible();
+    expect(screen.getByRole("listitem")).toHaveTextContent(new RegExp(`^${KIT}: `));
+    expect(box(`${KIT} 3 products`)).toBeChecked();
+  });
+
+  it("the server's rate limit isn't the person's: it waits and goes on", async () => {
+    rateLimit.waitMs = 0;
+    mockPost.mockRejectedValueOnce(answer(429));
+    await find();
+    await tickAll();
+    await press("Make 2 families");
+    await waitFor(() => expect(sent()).toHaveLength(3));
+    expect(await screen.findByText("2 families are ready.")).toBeVisible();
+    expect(sent()[1]).toEqual(sent()[0]);
+  });
+
+  it("a product that is left out stays on its own; the name can be changed", async () => {
+    await find();
+    await userEvent.click(await screen.findByRole("checkbox", { name: `${KIT} 3 products` }));
+    await userEvent.click(screen.getByText(/^Change the name/));
+    await userEvent.click(box("Acme Kit 30K Lime 5-CT"));
+    expect(box(`${KIT} 2 of 3 products`)).toBeChecked();
+    const name = screen.getByRole("textbox", { name: `Family name for ${KIT}` });
+    await userEvent.clear(name);
+    await userEvent.type(name, "Acme Kit Mine");
+    await press("Make 1 family");
+    await screen.findByText("1 family is ready.");
+    expect(sent()[0].familyName).toBe("Acme Kit Mine");
+    expect(sent()[0].assignments.map((a) => a.id)).toEqual([
+      "Acme Kit 30K Grape 5-CT",
+      "Acme Kit 30K Mango 5-CT",
+    ]);
+  });
+
+  it("new flavors go to the family that is there, by its id", async () => {
+    const id = "f1";
+    mockProducts = [
+      ...KITS.map((p) => ({ ...p, parentProductId: id, parent: { name: KIT }, nameIsWhole: true })),
+      product("Acme Kit 30K Plum 5-CT"),
+      product("Acme Kit 30K Kiwi 5-CT"),
+    ];
+    await find();
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: `2 new flavors for ${KIT}` }),
+    );
+    await press("Add to 1 family");
+    await screen.findByText("1 family is ready.");
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).toMatchObject({ parentProductId: id });
+    expect(sent()[0]).not.toHaveProperty("familyName");
+  });
+
+  it("201 products go in two requests, the second one to the family of the first", async () => {
+    const letter = (i: number) => String.fromCharCode(97 + i);
+    mockProducts = Array.from({ length: 201 }, (_, i) =>
+      product(`Acme Pod 30K - F${letter(i % 26)}${letter(Math.floor(i / 26))}`),
+    );
+    await find();
+    await tickAll();
+    await press("Make 1 family");
+    await screen.findByText("1 family is ready.");
+    expect(sent().map((b) => b.assignments.length)).toEqual([200, 1]);
+    expect(sent()[1]).toMatchObject({ parentProductId: heading("Acme Pod 30K") });
+  });
+
+  it("what can't join is listed by name with the reason; a parent alone is no family made", async () => {
+    const why = 'It is already in the family "Acme Other".';
+    mockProducts = KITS;
+    mockPost.mockImplementationOnce((_url, body) => {
+      const { family, ...rest } = join(body, { "Acme Kit 30K Lime 5-CT": why });
+      return {
+        ...rest,
+        succeeded: ["Acme Kit 30K Grape 5-CT"],
+        family: { ...family, id: "Acme Kit 30K Grape 5-CT" },
+      };
+    });
+    await find();
+    await tickAll();
+    await press("Make 1 family");
+    expect(await screen.findByText("0 families are ready.")).toBeVisible();
+    expect(screen.getByRole("listitem")).toHaveTextContent(`Acme Kit 30K Lime 5-CT: ${why}`);
+  });
+
+  it("lines saved as names are offered under their name; made, they leave the list, and Undo brings them back", async () => {
+    const mine = saved("My kits", ...names(KITS), "Acme Kit 30K Old 5-CT");
+    mockLines = [mine];
+    await find();
+    await userEvent.click(await screen.findByRole("checkbox", { name: "My kits 3 products" }));
+    await press("Make 1 family");
+    await screen.findByText("1 family is ready.");
+    expect(sent()[0].familyName).toBe("My kits");
+    // the archived product isn't in the family: older invoices still count it in the line
+    await waitFor(() => expect(mockLines).toEqual([saved("My kits", "Acme Kit 30K Old 5-CT")]));
+
+    mockPost.mockImplementation(() => ({ done: names(KITS), kept: [], next: null }));
+    await press("Undo grouping 3 products");
+    await screen.findByText("3 products are on their own again.");
+    await waitFor(() =>
+      expect([...mockLines[0].products].sort()).toEqual([...mine.products].sort()),
+    );
+  });
+
+  it("after a reload Undo is there without a search; it goes on to the end and lists what stayed", async () => {
+    mockLast = { linkId: "L1", at: "2026-12-31T18:00:00Z", families: 2, products: 3 };
+    mockPost
+      .mockResolvedValueOnce({ done: ["a", "b"], kept: [], next: "b" })
+      .mockImplementationOnce(() => {
+        mockLast = null;
+        return {
+          done: [],
+          kept: [{ id: "c", name: "Acme C", reason: "It was changed." }],
+          next: null,
+        };
+      });
+    start();
+    await press("Undo grouping 3 products");
+    expect(await screen.findByText("2 products are on their own again.")).toBeVisible();
+    expect(mockPost.mock.calls).toEqual([
+      [UNDO, { linkId: "L1" }],
+      [UNDO, { linkId: "L1", after: "b" }],
+    ]);
+    expect(screen.getByRole("listitem")).toHaveTextContent("Acme C: It was changed.");
+    await waitFor(() => expect(undo()).toBeNull());
+    expect(catalogReads()).toHaveLength(0);
+  });
+
+  it("shows how far it is, sends nothing twice, and stops when the page is left", async () => {
+    let go!: () => void;
+    mockPost.mockImplementationOnce(async (_url, body) => {
+      await new Promise<void>((yes) => (go = yes));
+      return join(body);
+    });
+    const { unmount } = await find();
+    await tickAll();
+    await press("Make 2 families");
+    expect(await screen.findAllByRole("button", { name: "0 of 2 families" })).toHaveLength(2);
+    expect(screen.getByRole("status")).toHaveTextContent(/^Keep this page open/);
+    await press("0 of 2 families");
+    unmount();
+    await act(async () => go());
+    expect(sent()).toHaveLength(1);
   });
 });
