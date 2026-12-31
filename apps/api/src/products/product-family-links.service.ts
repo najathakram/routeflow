@@ -169,20 +169,21 @@ export class ProductFamilyLinksService {
       for (const { id: productId, ...now } of rows) {
         const before = linkState(now);
         const sent = { variantName: assignments.find((a) => a.id === productId)!.variantName };
-        const { names } = variantNameSave(before, family, sent, true);
-        const after = {
-          ...names,
-          kind: kind === "FAMILY" ? ("VARIANT" as const) : before.kind,
-          parentProductId,
-        };
+        const { name, variantName, nameIsWhole } = variantNameSave(
+          before,
+          family,
+          sent,
+          true,
+        ).names;
+        const kindNow = kind === "FAMILY" ? "VARIANT" : before.kind;
         // eslint-disable-next-line no-await-in-loop
         const { count } = await tx.product.updateMany({
           where: { id: productId, tenantId, isActive: true, parentProductId: null, name: now.name },
-          data: after,
+          data: { name, variantName, nameIsWhole, kind: kindNow, parentProductId },
         });
         if (!count) continue;
-        const { variantName } = names;
         const move = { fromParentId: null, toParentId: parentProductId, via: "auto" as const };
+        const after = { name, variantName, nameIsWhole, kind: kindNow, parentProductId };
         const link = { linkId, labelIds, before, after };
         // eslint-disable-next-line no-await-in-loop
         await writeFamilyAssigned(tx, { tenantId, actorId, productId, variantName, ...move, link });
