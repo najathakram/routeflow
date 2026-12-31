@@ -10,7 +10,8 @@ import {
   assertReplayItems,
   type InlineReturnReplayLines,
 } from "../returns/inline-return-fingerprint";
-import { stockTxBounded } from "../common/stock-tx";
+import { boundedTenantTx, stockTxBounded } from "../common/stock-tx";
+import { ASK_TX } from "./order-edit-total";
 import { uniqueViolationOn } from "../common/prisma-unique";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { InlineReturnLinesDto } from "../returns/dto/capture-inline-return.dto";
@@ -364,6 +365,7 @@ export async function runEditTx<T>(
   fn: (tx: any) => Promise<T>,
   opts?: any,
 ): Promise<T> {
+  if (opts === ASK_TX) return boundedTenantTx(prisma, fn, opts); // W-3683: an ask is never tried again
   try {
     return await stockTxBounded(prisma, "orders.updateOrderItems", fn, opts);
   } catch (e) {
