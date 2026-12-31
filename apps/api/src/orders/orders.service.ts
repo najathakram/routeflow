@@ -3446,6 +3446,7 @@ export class OrdersService implements OnApplicationBootstrap {
         return { subtotal, tax, total, shouldRevert, shippingFee };
       },
       opts?.askOnly ?? dl.txOptions(), // SA-1544 (as): 20 s for the correction lock class, 15 s otherwise
+      this,
     );
     dl.flushAfterCommit(); // SA-1536 (ab): the in-tx invoice rebuild's emits
     inlineReturn.emitInlineReturnCredit(inlineRet, this.prisma.getTenantId(), inlineMinted);
