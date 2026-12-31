@@ -1,5 +1,5 @@
 /**
- * W-3832, the server half: each body the order edit page sends (the page's own table, proved there by
+ * W-3832, the server half: each body the order edit page sends (one table, proved there by
  * note-only-line.test.tsx) goes through the real `updateOrderItems`, and the line must hold the money the table says. A row
  * without `stores` changes no money: the server may write the note and nothing else.
  */
@@ -11,16 +11,14 @@ import { operatorWithRights } from "../common/testing/operator-with-rights";
 type Fields = Record<string, unknown>;
 type Row = { name: string; line: string; over?: Fields; sends: Fields | null; stores?: Fields };
 const table: { lines: Record<string, Fields>; rows: Row[] } = JSON.parse(
-  readFileSync(
-    join(__dirname, "../../../web/app/(dashboard)/orders/[id]/note-only-line.table.json"),
-    "utf8",
-  ),
+  readFileSync(join(__dirname, "note-only-line.table.json"), "utf8"),
 );
 
 const PRODUCT = {
   ...{ id: "p-1", name: "Widget", unit: "ea", unitsPerBox: null, pricePerUnit: 2 },
   ...{ category: null, trackedCategoryId: null, trackedSubcategoryId: null },
 };
+const OTHER = { ...PRODUCT, id: "p-2", name: "Gadget", pricePerUnit: 3 };
 const level = (label: string, factorToBase: number, price: string) => ({
   ...{ id: `u-${label}`, productId: "p-1", label, factorToBase, price, sortOrder: 0 },
   ...{ priceTier2: null, priceTier3: null, priceTier4: null, priceTier5: null },
@@ -44,7 +42,8 @@ async function store(r: Row, sends: Fields) {
   prisma.customerPrice.findMany.mockResolvedValue([]);
   prisma.product.findFirst.mockResolvedValue(PRODUCT);
   prisma.product.findUnique.mockResolvedValue(PRODUCT);
-  prisma.product.findMany.mockResolvedValue([PRODUCT]);
+  prisma.product.findMany.mockResolvedValue([PRODUCT, OTHER]);
+  prisma.product.findUniqueOrThrow.mockResolvedValue(OTHER); // read for a swap only
   prisma.productUnit.findMany.mockResolvedValue([
     level("Case", 12, "24.00"),
     level("Pack", 6, "12.00"),
@@ -69,8 +68,8 @@ describe("what the server stores for each body the order edit page sends (W-3832
       const { line, written } = await store(r, sends);
       if (!r.stores) return expect(written).toEqual({ notes: sends.notes });
       const after = { ...line, ...written };
-      const { qty, unitPrice, subtotal } = after;
-      expect({ qty, unitPrice, subtotal }).toEqual(r.stores);
+      const { qty, unitPrice, subtotal, notes } = after;
+      expect({ qty, unitPrice, subtotal, notes }).toEqual({ ...r.stores, notes: sends.notes });
     },
   );
 });

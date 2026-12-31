@@ -509,7 +509,7 @@ export function buildItemUpdates(
     }
     const origQty =
       orig.unitLabel != null ? (unitLineCount(orig) ?? edited.originalQty) : Number(orig.qty);
-    const sameUnit = edited.unitLabel === edited.originalUnitLabel;
+    const sameUnit = edited.unitLabel === (orig.unitLabel ?? undefined);
     const qtyChanged =
       Math.abs(edited.qty - origQty) > 0.0001 ||
       // W-3175: 10 boxes made 10 loose pieces keep the number, not the goods
@@ -518,6 +518,8 @@ export function buildItemUpdates(
       Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
       // the stored price was for another unit, so the same figure typed here is a new price
       (priceEditAllowed && !!edited.priceEdited && !sameUnit);
+    // W-3832: with no other change a delivered line keeps its unit, so the note beside it still saves
+    const keepsUnit = sameUnit || Number(orig.deliveredQty ?? 0) > 0;
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
@@ -529,7 +531,7 @@ export function buildItemUpdates(
     if (edited.cancelled) {
       updates.push({ id: edited.id, action: "CANCEL", ...takeOffFields(orig) });
     } else if (edited.substituteProductId) {
-      updates.push(substituteDtoUpdate(edited, priceEditAllowed));
+      updates.push({ ...substituteDtoUpdate(edited, priceEditAllowed), ...notePatch });
     } else if (edited.isUnlisted && (qtyChanged || priceChanged || nameChanged || noteChanged)) {
       // Rename / reprice an existing unlisted line: { id, name?, qty?, unitPrice? }.
       updates.push({
@@ -540,7 +542,7 @@ export function buildItemUpdates(
         ...(priceChanged ? { unitPrice: edited.unitPrice } : {}),
         ...notePatch,
       });
-    } else if (!edited.isUnlisted && reasonChanged && !qtyChanged && !priceChanged && sameUnit) {
+    } else if (!edited.isUnlisted && reasonChanged && !qtyChanged && !priceChanged && keepsUnit) {
       // W-2854: a reason alone names no quantity, so it saves on a count-locked line too.
       updates.push({
         id: edited.id,
@@ -548,7 +550,7 @@ export function buildItemUpdates(
         overrideReason: (edited.overrideReason ?? "").trim(),
         ...notePatch,
       });
-    } else if (edited.packLocked || (!qtyChanged && !priceChanged && sameUnit)) {
+    } else if (edited.packLocked || (!qtyChanged && !priceChanged && keepsUnit)) {
       // SA-1097 A-2, W-3832: a note alone names no qty, split or unit: the server prices any line it gets a count for.
       if (noteChanged) updates.push({ id: edited.id, action: "UPDATE", ...notePatch });
     } else {

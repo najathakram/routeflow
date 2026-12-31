@@ -109,10 +109,7 @@ describe("uncarriedFigures: the one list, asked directly", () => {
 });
 
 const unchanged: { row: object; rows: { name: string; pieces: number }[] } = JSON.parse(
-  readFileSync(
-    join(__dirname, "../../../web/app/(dashboard)/invoices/[id]/edit/unchanged-line.table.json"),
-    "utf8",
-  ),
+  readFileSync(join(__dirname, "unchanged-line.table.json"), "utf8"),
 );
 
 describe("sentPieces (W-2580, W-2801): what a line counts, in pieces", () => {

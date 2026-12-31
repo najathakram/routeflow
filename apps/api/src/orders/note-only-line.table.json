@@ -1,5 +1,5 @@
 {
-  "_": "W-3832: one table, read by note-only-line.test.tsx here (what the page sends) and by apps/api/src/orders/note-only-line.spec.ts (what the server then stores). `does` is what the person does; `sends` null = nothing. `shows` is the right amount for the row; `showsYet` marks a row where the page still works out a wrong one (its own line amount is not cured here).",
+  "_": "W-3832: one table, read by apps/web/app/(dashboard)/orders/[id]/note-only-line.test.tsx (what the page sends) and by note-only-line.spec.ts here (what the server then stores). `does` is what the person does; `sends` null = nothing. `shows` is the right amount for the row; `showsYet` marks a row where the page still works out a wrong one (its own line amount is not cured here).",
   "lines": {
     "split": {
       "qty": 40,
@@ -263,6 +263,29 @@
       "shows": "$12.00",
       "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "overrideReason": "" },
       "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "a delivered Case at 12.00 to a Pack, also 12.00, and a note: the note alone",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "CORRECT" },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a product swapped for another, and a note",
+      "line": "plain",
+      "does": [
+        ["swap", "Gadget"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$15.00",
+      "sends": { "substituteProductId": "p-2", "qty": 5, "notes": "Top shelf" },
+      "stores": { "qty": 5, "unitPrice": 3, "subtotal": 15 }
     }
   ]
 }

@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import EditInvoicePage from "./page";
-import table from "./unchanged-line.table.json";
 
 /**
  * W-3832: the draft invoice of an order not delivered yet, with 80 pieces stored as 3 Cases of 24. The save keeps the 80
@@ -39,6 +40,13 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 }));
 jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
 
+type Row = { name: string; qty: number; unitPrice: number; shows: string; total: string };
+const table: { row: { boxes: number; unitPrice: number }; rows: Row[] } = JSON.parse(
+  readFileSync(
+    join(__dirname, "../../../../../../api/src/invoices/unchanged-line.table.json"),
+    "utf8",
+  ),
+);
 const LINE = {
   ...table.row,
   id: "li-1",
