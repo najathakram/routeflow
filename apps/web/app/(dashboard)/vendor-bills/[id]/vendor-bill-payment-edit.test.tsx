@@ -152,7 +152,7 @@ describe("Edit a supplier payment (W-3629)", () => {
       expect(mockToast).toHaveBeenCalledWith(
         expect.objectContaining({
           title: "Payment not removed",
-          description: expect.stringContaining("move it to supplier credit"),
+          description: expect.stringContaining("Move it to supplier credit"),
         }),
       ),
     );
