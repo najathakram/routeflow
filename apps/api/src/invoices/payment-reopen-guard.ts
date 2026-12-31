@@ -54,28 +54,22 @@ export async function receiptPaymentIds(
   return rows.map((r) => r.id);
 }
 
-/** Does credit this row's receipt left (an advance sourced to its group, or to the row alone) still stand? */
-export async function receiptStillHoldsCredit(
-  tx: any,
-  payment: { id: string; paymentGroupId?: string | null },
-): Promise<boolean> {
-  const ids = await receiptPaymentIds(tx, payment);
-  const kept = await tx.advancePayment.findFirst({
-    where: { sourcePaymentId: { in: ids }, ...NOT_REVERSED_ADVANCE_WHERE },
+type ReceiptRow = { id: string; paymentGroupId?: string | null };
+
+/** Is there an advance sourced to this row's receipt (its group, or the row alone) that fits the filter? */
+async function receiptAdvance(tx: any, payment: ReceiptRow, where: object): Promise<boolean> {
+  const sourcePaymentId = { in: await receiptPaymentIds(tx, payment) };
+  const found = await tx.advancePayment.findFirst({
+    where: { sourcePaymentId, ...where },
     select: { id: true },
   });
-  return !!kept;
+  return !!found;
 }
 
-/** Is an advance sourced to this row's receipt (its group, or the row alone) reversed? */
-async function keptCreditReversed(
-  tx: any,
-  payment: { id: string; paymentGroupId?: string | null },
-): Promise<boolean> {
-  const ids = await receiptPaymentIds(tx, payment);
-  const reversed = await tx.advancePayment.findFirst({
-    where: { sourcePaymentId: { in: ids }, reference: { endsWith: REVERSED_SUFFIX } },
-    select: { id: true },
-  });
-  return !!reversed;
-}
+/** Does credit this row's receipt left still stand? */
+export const receiptStillHoldsCredit = (tx: any, payment: ReceiptRow) =>
+  receiptAdvance(tx, payment, NOT_REVERSED_ADVANCE_WHERE);
+
+/** Is credit this row's receipt left reversed? */
+const keptCreditReversed = (tx: any, payment: ReceiptRow) =>
+  receiptAdvance(tx, payment, { reference: { endsWith: REVERSED_SUFFIX } });
