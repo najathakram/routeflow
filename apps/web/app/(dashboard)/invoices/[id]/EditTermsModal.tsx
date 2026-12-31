@@ -36,18 +36,43 @@ export function EditTermsModal({
 }) {
   const storedDueDate = invoice.dueDate ? invoice.dueDate.slice(0, 10) : "";
   const storedLabel = invoice.paymentTermsLabel ?? "";
-  const [{ dueDate, paymentTermsLabel, referenceNumber, subject }, change] = useKeepTyped(isOpen, {
+  const [form, change] = useKeepTyped(isOpen, {
     dueDate: storedDueDate,
     paymentTermsLabel: storedLabel,
     referenceNumber: invoice.referenceNumber ?? "",
     subject: invoice.subject ?? "",
   });
+  const { referenceNumber, subject } = form;
+  // The date a term gives from the ISSUE date (the anchor the server itself uses); null when either is missing.
+  const dueFor = (label: string) => {
+    const days = getDaysForTerms(label);
+    return days != null && invoice.issueDate
+      ? addDaysIso(String(invoice.issueDate).slice(0, 10), days)
+      : null;
+  };
+  // A picked term and its date are one choice: `form.dueDate` then holds the TERM, so the date follows the issue date.
+  // Someone who may not change the terms sees the stored ones; what was typed stays underneath.
+  const termsHeld = canChangeTerms === false;
+  const picked = getDaysForTerms(form.dueDate) != null;
+  const dueDate = termsHeld
+    ? storedDueDate
+    : picked
+      ? (dueFor(form.dueDate) ?? storedDueDate)
+      : form.dueDate;
+  const paymentTermsLabel = termsHeld
+    ? storedLabel
+    : picked
+      ? form.dueDate
+      : form.paymentTermsLabel;
   // R-345d N5: a custom days box showing an error holds Save (the create and edit forms do the same).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
 
   // W-1487 item 22: the due date and terms are sent only when they changed, and only by a caller who may change them
   // (the API refuses the others with 403). An unchanged stored label is never re-sent, so it is never re-validated.
-  const termsHeld = canChangeTerms === false;
+  // A changed term goes with the date on screen, or the server would work out its own.
+  const termChanged = paymentTermsLabel !== storedLabel;
+  const sendDueDate =
+    dueDate !== storedDueDate || (termChanged && getDaysForTerms(paymentTermsLabel) != null);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -55,12 +80,12 @@ export function EditTermsModal({
     onConfirm({
       // dueDate stays undefined-when-empty: the DTO takes an ISO date and this
       // modal never clears a due date.
-      ...(!termsHeld && dueDate && dueDate !== storedDueDate ? { dueDate } : {}),
+      ...(dueDate && sendDueDate ? { dueDate } : {}),
       // The text fields are sent even when empty: "" is how this modal CLEARS a stale
       // label / reference / subject (the server maps it to null). Collapsing them to
       // undefined would make the server treat a deliberately blanked field as "leave
       // unchanged" and the old value would reappear on the next refetch.
-      ...(!termsHeld && paymentTermsLabel !== storedLabel ? { paymentTermsLabel } : {}),
+      ...(termChanged ? { paymentTermsLabel } : {}),
       referenceNumber: referenceNumber.trim(),
       subject: subject.trim(),
     });
@@ -102,21 +127,22 @@ export function EditTermsModal({
           <div>
             <label className="mb-1.5 block text-sm font-medium text-navy/80">Terms</label>
             <PaymentTermsSelect
+              key={String(termsHeld)} // a half-typed custom term must not hold Save behind a grey field
               aria-label="Payment terms"
               disabled={termsHeld}
               value={paymentTermsLabel}
               emptyLabel="Select terms…"
               onInvalidChange={setTermsInvalid}
               onChange={(label) => {
-                change({ paymentTermsLabel: label });
-                // The client-reported bug: changing the term used to leave the old due
-                // date in place, persisting "Net 60" over Net-30 arithmetic. A known term
-                // recomputes from the ISSUE date (the anchor the server itself uses);
-                // picking "Select terms…" leaves the date alone for a manual correction.
-                const days = getDaysForTerms(label);
-                if (days != null && invoice.issueDate) {
-                  change({ dueDate: addDaysIso(String(invoice.issueDate).slice(0, 10), days) });
-                }
+                // The client-reported bug: changing the term used to leave the old due date in place, persisting
+                // "Net 60" over Net-30 arithmetic. A known term brings its date; "Select terms…" leaves the date
+                // alone for a manual correction. Set back to exactly what is stored, it is no choice any more.
+                const due = dueFor(label);
+                const setBack = label === storedLabel && due === storedDueDate;
+                change({
+                  paymentTermsLabel: label,
+                  dueDate: due === null ? dueDate : setBack ? due : label,
+                });
               }}
               className={inputCls}
             />

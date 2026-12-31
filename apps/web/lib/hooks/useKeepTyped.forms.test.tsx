@@ -42,13 +42,19 @@ const STORED: Server = { a: 30, b: 10 };
 type Form = { el: (s: Server, open: boolean) => React.ReactElement; a: Find; b: Find };
 type Find = () => HTMLElement;
 
-const terms = (s: Server, open = true, onConfirm = jest.fn()) => (
+const terms = (
+  s: Server,
+  open = true,
+  onConfirm = jest.fn(),
+  over: Partial<Invoice> = {},
+  canChangeTerms = true,
+) => (
   <EditTermsModal
     isOpen={open}
     onClose={jest.fn()}
     onConfirm={onConfirm}
     isPending={false}
-    canChangeTerms
+    canChangeTerms={canChangeTerms}
     invoice={
       {
         id: "inv-1",
@@ -58,6 +64,7 @@ const terms = (s: Server, open = true, onConfirm = jest.fn()) => (
         paymentTermsLabel: "Net 30",
         referenceNumber: String(s.a),
         subject: String(s.b),
+        ...over,
       } as unknown as Invoice
     }
   />
@@ -173,6 +180,102 @@ it("edit terms: a save after a read sends the typed reference and the colleague'
     paymentTermsLabel: "Net 60",
     referenceNumber: "20",
     subject: "12",
+  });
+});
+
+describe("edit terms: the term and its due date, read again while open", () => {
+  type Row = {
+    stored?: Partial<Invoice>;
+    typed: { term?: string; date?: string }[];
+    next: Partial<Invoice>;
+    held?: boolean;
+    shown: [string, string];
+    sent: { dueDate?: string; paymentTermsLabel?: string };
+  };
+  const utc = (day: string) => `${day}T00:00:00.000Z`;
+  // stored unless a row says otherwise: issued Jan 4, Net 30, due Feb 3
+  const TERM_ROWS: Record<string, Row> = {
+    "a picked term follows a moved issue date": {
+      typed: [{ term: "Net 60" }],
+      next: { issueDate: utc("2027-01-10"), dueDate: utc("2027-02-09") },
+      shown: ["2027-03-11", "Net 60"],
+      sent: { dueDate: "2027-03-11", paymentTermsLabel: "Net 60" },
+    },
+    "a picked term keeps its date when a colleague sets another due date": {
+      stored: { paymentTermsLabel: "" },
+      typed: [{ term: "Net 30" }],
+      next: { paymentTermsLabel: "", dueDate: utc("2027-02-20") },
+      shown: ["2027-02-03", "Net 30"],
+      sent: { dueDate: "2027-02-03", paymentTermsLabel: "Net 30" },
+    },
+    "the right to change terms ends: the grey fields show what is stored": {
+      typed: [{ term: "Net 60" }],
+      next: { status: "SENT" },
+      held: true,
+      shown: ["2027-02-03", "Net 30"],
+      sent: {},
+    },
+    "a date typed after the term stays typed": {
+      typed: [{ term: "Net 60" }, { date: "2027-03-20" }],
+      next: { issueDate: utc("2027-01-10"), dueDate: utc("2027-02-09") },
+      shown: ["2027-03-20", "Net 60"],
+      sent: { dueDate: "2027-03-20", paymentTermsLabel: "Net 60" },
+    },
+    "a date typed back to the stored one is sent beside a new term": {
+      typed: [{ term: "Net 60" }, { date: "2027-02-03" }],
+      next: {},
+      shown: ["2027-02-03", "Net 60"],
+      sent: { dueDate: "2027-02-03", paymentTermsLabel: "Net 60" },
+    },
+    "a term picked and set back follows the server": {
+      typed: [{ term: "Net 60" }, { term: "Net 30" }],
+      next: { paymentTermsLabel: "Net 45", dueDate: utc("2027-02-18") },
+      shown: ["2027-02-18", "Net 45"],
+      sent: {},
+    },
+    "the stored term picked again over a hand-set date is still a choice": {
+      stored: { dueDate: utc("2027-03-01") },
+      typed: [{ term: "Net 60" }, { term: "Net 30" }],
+      next: { paymentTermsLabel: "Net 45", dueDate: utc("2027-02-18") },
+      shown: ["2027-02-03", "Net 30"],
+      sent: { dueDate: "2027-02-03", paymentTermsLabel: "Net 30" },
+    },
+    "a term picked and then cleared leaves its date": {
+      typed: [{ term: "Net 60" }, { term: "" }],
+      next: {},
+      shown: ["2027-03-05", ""],
+      sent: { dueDate: "2027-03-05", paymentTermsLabel: "" },
+    },
+  };
+  const date = () => screen.getByLabelText("Due date") as HTMLInputElement;
+  const term = () => screen.getByLabelText("Payment terms") as HTMLSelectElement;
+
+  it.each(Object.entries(TERM_ROWS))("%s", (_row, { stored, typed, next, held, shown, sent }) => {
+    const onConfirm = jest.fn();
+    const { rerender } = renderWithProviders(terms(STORED, true, onConfirm, stored));
+    typed.forEach((t) =>
+      t.date === undefined ? type(term(), t.term ?? "") : type(date(), t.date),
+    );
+    rerender(terms(STORED, true, onConfirm, next, !held));
+    expect([date().value, term().value]).toEqual(shown);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onConfirm).toHaveBeenCalledWith({ ...sent, referenceNumber: "30", subject: "10" });
+    if (!held) return;
+    rerender(terms(STORED, true, onConfirm, next)); // the right is back: the typed term was kept underneath
+    expect([date().value, term().value]).toEqual(["2027-03-05", "Net 60"]);
+  });
+
+  it("an unfinished custom term never holds Save once the terms are grey", () => {
+    const onConfirm = jest.fn();
+    const { rerender } = renderWithProviders(terms(STORED, true, onConfirm));
+    fireEvent.change(term(), { target: { value: "__custom__" } });
+    type(screen.getByLabelText("Number of days"), "400");
+    fireEvent.blur(screen.getByLabelText("Number of days"));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    rerender(terms(STORED, true, onConfirm, { status: "SENT" }, false));
+    expect(term().value).toBe("Net 30");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onConfirm).toHaveBeenCalledWith({ referenceNumber: "30", subject: "10" });
   });
 });
 
