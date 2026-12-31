@@ -26,7 +26,10 @@ export function CostingMethodCard({
   product,
   canEdit,
 }: {
-  product: Pick<ApiProduct, "id" | "costingMethod" | "standardCost" | "hasStock">;
+  product: Pick<
+    ApiProduct,
+    "id" | "costingMethod" | "standardCost" | "hasStandardCost" | "hasStock"
+  >;
   canEdit: boolean;
 }) {
   const { toast } = useToast();
@@ -35,7 +38,8 @@ export function CostingMethodCard({
   // The choice in flight: held while the confirm dialog is open and while the save runs, cleared on cancel or error.
   const [choice, setChoice] = React.useState<SelectableCostingMethod | null>(null);
   const [asking, setAsking] = React.useState(false);
-  const standardOk = hasStandardCost(product.standardCost);
+  // A withheld standard cost reads as null; the server then says whether one is stored (W-3821)
+  const standardOk = product.hasStandardCost ?? hasStandardCost(product.standardCost);
   const label = COSTING_METHOD_OPTIONS.find((o) => o.value === saved)?.label ?? saved;
 
   const save = (method: SelectableCostingMethod) => {
