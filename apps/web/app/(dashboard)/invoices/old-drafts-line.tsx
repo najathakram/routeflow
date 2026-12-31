@@ -1,9 +1,21 @@
 import { Button } from "@routeflow/ui/web";
 import { useInvoices } from "@/lib/api/invoices";
 
-/** W-3665: names the drafts dated `dateTo` or earlier. Nothing while loading, after a failure or at 0. */
+/** W-3665: names the drafts dated `dateTo` or earlier. */
 export function OldDraftsLine({ dateTo, onShow }: { dateTo: string; onShow: () => void }) {
-  const { data, isError } = useInvoices({ status: "DRAFT", dateTo, limit: 1 });
+  return (
+    <OldDraftsCount read={useInvoices({ status: "DRAFT", dateTo, limit: 1 })} onShow={onShow} />
+  );
+}
+
+/** The line itself, for invoices and supplier bills. Nothing while loading, after a failure or at 0. */
+export function OldDraftsCount({
+  read: { data, isError },
+  onShow,
+}: {
+  read: { data?: { meta: { total: number } }; isError: boolean };
+  onShow: () => void;
+}) {
   const n = data?.meta.total;
   if (isError || !n) return null;
   return (

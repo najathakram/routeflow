@@ -2479,6 +2479,23 @@ async function ensureBetaStateFixtures2(tenantId) {
     },
     update: {},
   });
+
+  // W-3665: a draft bill dated 30 days before each run, for the bills list's "older than a week" line. No product on it.
+  const oldDraft = { tenantId, billNumber: "E2E-FIX-BILL-OLDDRAFT" };
+  const keepOld = { status: "DRAFT", billDate: utcDaysAgo(30) };
+  const oldLine = { description: "E2E Fixture old draft line", qty: 1, unitCost: cents(1000) };
+  await prisma.vendorBill.upsert({
+    where: { tenantId_billNumber: oldDraft },
+    create: {
+      ...oldDraft,
+      ...keepOld,
+      supplierId: supplier.id,
+      subtotal: cents(1000),
+      totalOwed: cents(1000),
+      items: { create: [{ tenantId, lineTotal: cents(1000), ...oldLine }] },
+    },
+    update: keepOld,
+  });
   const order = await ensureDeliveredOrder(
     tenantId,
     saleCustomer.id,

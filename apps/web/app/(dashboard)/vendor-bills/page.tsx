@@ -4,6 +4,8 @@ import { API_ERROR_CODES, PREF } from "@routeflow/types";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  OldBillDraftsLine,
+  STATUS_OPTIONS,
   SupplierFilterChip,
   SupplierFilterSelect,
   useSupplierBills,
@@ -43,7 +45,6 @@ import {
   useBulkDeleteVendorBills,
   getDuplicateVendorBillError,
   type VendorBill,
-  type VendorBillStatus,
   type CreateVendorBillItem,
   type DuplicateVendorBillInfo,
 } from "@/lib/api/vendor-bills";
@@ -133,24 +134,6 @@ import {
   paymentMethodLabel,
 } from "@/lib/payment-methods";
 import { billLineUnit, roundMoney } from "@routeflow/pricing";
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-// ─── Status filter options ─────────────────────────────────────────────────────
-
-// Typed against the shared `VendorBillStatus` (same import the suppliers detail page uses for
-// its STATUS_LABELS/STATUS_VARIANTS records), so a status added to the schema-pinned union can
-// no longer go missing from this filter unnoticed — which is exactly how `OVERDUE` was absent
-// while the table below renders an "Overdue" badge for it.
-const STATUS_OPTIONS: Array<{ value: "" | VendorBillStatus; label: string }> = [
-  { value: "", label: "All statuses" },
-  { value: "DRAFT", label: "Draft" },
-  { value: "RECEIVED", label: "Received" },
-  { value: "PARTIAL", label: "Partial" },
-  { value: "PAID", label: "Paid" },
-  { value: "OVERDUE", label: "Overdue" },
-  { value: "VOID", label: "Void" },
-];
 
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
 
@@ -1141,6 +1124,17 @@ function InventoryPurchasesTab() {
     return { outstanding, unpaidCount, dueThisWeekCount, dueThisWeekAmount, spend30d };
   }, [all, today]);
 
+  // W-3665: the newest bill date older than a week, on the business's calendar.
+  const oldDraftsTo = today ? addDaysIso(today, -8) : "";
+  const showOldDrafts = () => {
+    setSearch("");
+    setSupplier("", true); // also drops the page
+    setDateFrom("");
+    setNeedsMappingOnly(false);
+    setStatusFilter("DRAFT");
+    setDateTo(oldDraftsTo);
+  };
+
   const totalPages = meta?.totalPages ?? 1;
 
   const sortedBills = React.useMemo(() => {
@@ -1471,6 +1465,9 @@ function InventoryPurchasesTab() {
       </div>
 
       <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
+      {oldDraftsTo && !(statusFilter === "DRAFT" && dateTo === oldDraftsTo) && (
+        <OldBillDraftsLine dateTo={oldDraftsTo} onShow={showOldDrafts} />
+      )}
       <BillsList
         show={columns.show}
         bills={bills}
