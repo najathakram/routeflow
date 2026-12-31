@@ -2,8 +2,12 @@ import { useRef } from "react";
 import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { auditHistoryKey } from "./audit";
+import { useFamilyJoin } from "./family-join";
+import { invalidateProductSet } from "./product-set";
 import type { ProductKind, FamilyMovePreviewDto } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
+
+export { invalidateProductSet };
 
 /** The cache key of the list read below, shared with callers that reset it. */
 export const productsKey = (params?: unknown) => ["products", params] as const;
@@ -107,22 +111,17 @@ export function useProductCategories() {
   });
 }
 
-/** Invalidate every query whose data depends on the set of products. */
-export function invalidateProductSet(qc: ReturnType<typeof useQueryClient>) {
-  qc.invalidateQueries({ queryKey: ["products"] });
-  // Inventory overview + valuation are derived from products but keyed
-  // separately — refresh them so a newly created/deleted product shows up
-  // in the stock table, valuation card, and modal pickers immediately.
-  qc.invalidateQueries({ queryKey: ["inventory"] });
-}
-
 export function useCreateProduct(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
+  const { note } = useFamilyJoin();
   return useMutation({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: (data: Record<string, unknown>) =>
       apiClient.post("/products", data).then((r) => r.data),
-    onSuccess: () => invalidateProductSet(qc),
+    onSuccess: (product) => {
+      invalidateProductSet(qc);
+      note(product?.familyJoin);
+    },
   });
 }
 
