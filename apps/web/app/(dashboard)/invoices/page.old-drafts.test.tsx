@@ -215,7 +215,7 @@ describe("W-3665 invoice list: drafts older than a week", () => {
     const row = screen.getByRole("button", { name: "Status key" }).parentElement!;
     expect(row).toHaveClass("min-h-[44px]", "md:min-h-7");
     expect(row).not.toHaveClass("flex-wrap");
-    expect(row.parentElement).toHaveClass("md:min-w-[22rem]", "md:flex-1");
+    expect(row.parentElement).toHaveClass("md:min-w-[20rem]", "md:flex-1");
     expect(row.textContent).toBe(want ? `Status key${want}Show them` : "Status key");
     const first = screen.getAllByRole("button", { name: /^View invoice/ })[0];
     expect(row.compareDocumentPosition(first)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);

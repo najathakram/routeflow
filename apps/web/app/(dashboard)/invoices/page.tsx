@@ -971,7 +971,7 @@ export default function InvoicesPage() {
         </FiltersDisclosure>
         {/* R-356 F1: the staff legend; a CUSTOMER sees the list as on master, with no key */}
         {!isCustomer && (
-          <div className="mt-2 md:mt-1 md:min-w-[22rem] md:flex-1">
+          <div className="mt-2 md:mt-1 md:min-w-[20rem] md:flex-1">
             {/* W-3665: fixed height and width, so the list stays put when the old drafts arrive. */}
             <div className="flex min-h-[44px] items-center gap-x-3 md:min-h-7">
               <button
