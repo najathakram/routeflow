@@ -349,7 +349,7 @@ describe("PKG-4 product search keyboard reaches variants and Create new product"
     await rowBtn(/Sample Soda/);
     await user.keyboard("{ArrowDown}{Enter}");
     await rowBtn(/1L/);
-    await user.hover(await rowBtn(/Sample Soda/));
+    await user.pointer({ target: await rowBtn(/Sample Soda/), coords: { clientX: 1, clientY: 1 } });
     expect(active()).toHaveTextContent("Sample Soda");
     await user.keyboard("{Enter}");
     expect(await screen.findAllByTitle("Remove")).toHaveLength(1);

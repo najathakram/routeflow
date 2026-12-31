@@ -643,6 +643,14 @@ describe("ReceivePurchaseOrder", () => {
     expect(screen.getByRole("link", { name: "Back to the order" })).toBeInTheDocument();
   });
 
+  it("W-3632: a closed, fully received order names Reopen too: once reopened it takes more", () => {
+    po = { ...plainPo, status: "CLOSED", items: [{ ...plainPo.items[0], qtyReceived: "10" }] };
+    show();
+    expect(
+      screen.getByText("PO-0007 is closed; open the order and press Reopen first."),
+    ).toBeInTheDocument();
+  });
+
   it("the page heading is the only h1-level title (the top bar owns h1) and inputs are 44px tall", () => {
     const { container } = show();
     expect(container.querySelector("h1")).toBeNull();
