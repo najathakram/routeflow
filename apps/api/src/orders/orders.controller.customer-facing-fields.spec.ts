@@ -13,7 +13,6 @@ import { OrderBatchShipService } from "./order-batch-ship";
 import { PackingSlipService } from "./packing-slip.service";
 import { StockAvailabilityService } from "./stock-availability.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { pickCustomerOrderFields } from "../common/staff-only-fields";
 import { expectNoStaffLeaks, leakyOrder } from "../common/testing/customer-leak-fixtures";
 
 /**
@@ -83,33 +82,4 @@ describe.each(ROUTES)("%s — customer-facing fields only", (_name, call) => {
     expect(out).toBe(row);
     expect(out).toEqual(orderRow());
   });
-});
-
-// W-3683: a customer may not read /settings, and the order edit's live total needs the rate the save uses
-describe("GET /orders/:id says how the edit is taxed, for a customer only", () => {
-  const read = async (role: JwtPayload["role"]) => {
-    const row = pickCustomerOrderFields({ ...orderRow(), discountTaxBase: "PRE_TAX" });
-    const service = {
-      findOne: jest.fn().mockResolvedValue(row),
-      getTaxRate: jest.fn().mockResolvedValue(0.0825),
-    };
-    const controller: OrdersController = Reflect.construct(OrdersController, [service]);
-    return { out: await controller.findOne("ord-1", principal(role)), row, service };
-  };
-
-  it("customer: the order plus the rate; where its discount is taxed is kept", async () => {
-    const { out, row } = await read("CUSTOMER");
-    expect(out).toEqual({ ...row, taxRatePercent: 8.25 });
-    expect(out).toHaveProperty("discountTaxBase", "PRE_TAX");
-    expectNoStaffLeaks(out);
-  });
-
-  it.each(["OPERATOR", "TENANT_ADMIN", "DRIVER"] as const)(
-    "%s: untouched, no read",
-    async (role) => {
-      const { out, row, service } = await read(role);
-      expect(out).toBe(row);
-      expect(service.getTaxRate).not.toHaveBeenCalled();
-    },
-  );
 });

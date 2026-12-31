@@ -72,8 +72,6 @@ async function open(line: object, over: Record<string, unknown> = {}) {
   };
   get.mockImplementation((url: string) => {
     if (url === "/orders/o1") return Promise.resolve({ data: order });
-    if (url === "/settings")
-      return Promise.resolve({ data: { taxRate: (order.tax / order.subtotal) * 100 } });
     return Promise.resolve({ data: url === "/products" ? { data: [OTHER] } : [] });
   });
   patch.mockResolvedValue({ data: order });
@@ -206,7 +204,7 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
     await waitFor(() => expect(substitute).toBeEnabled()); // the customer's prices are in
     fireEvent.click(substitute);
     fireEvent.click(await screen.findByRole("button", { name: /Tray/ }));
-    await waitFor(() => expect(shown()).toEqual(all("$180.00"))); // 36 at 5.00, once its category is read
+    expect(shown()).toEqual(all("$180.00")); // 36 at 5.00
     fireEvent.click(within(row()).getByRole("button", { name: "Undo" }));
     expect(shown()).toEqual(all("$88.00", LOOSE));
   });
@@ -317,13 +315,9 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
     ["3 boxes + 8 pcs", BOXED, "$88.00"],
     ["a single line of 5", SINGLE, "$25.00"],
     ["0 Cases + 8 pcs, locked", { ...PART, qty: 8, boxes: 0, subtotal: 16 }, "$16.00"],
+    ["a split that isn't its quantity", { ...PART, qty: 40, subtotal: 80 }, "$72.00"],
   ])("control: %s is as today", async (_what, line, amount) => {
     await open(line);
     expect(shown()).toEqual(all(amount));
-  });
-
-  it("a split that isn't its quantity: the row as today, the stored 80.00 until an edit", async () => {
-    await open({ ...PART, qty: 40, subtotal: 80 });
-    expect(shown()).toEqual({ ...all("$80.00"), amount: "$72.00" });
   });
 });

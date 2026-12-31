@@ -55,7 +55,6 @@ import {
   normalizeBoxesPieces,
   resolveAmountOff,
   storedUnitSplit,
-  withinStaffOverrideTolerance,
 } from "@routeflow/pricing";
 import { type SpecialLine } from "@/lib/useCustomerLinePricing";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
@@ -66,6 +65,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { newProductPrefill, type PrefillDoor } from "@/lib/product-prefill";
 import { resolveProductByCode } from "@/lib/barcode-resolve";
 import * as scan from "../scan-level-line";
+import { Figure } from "./OrderEditTotalBox";
 import { OrderEditTotals } from "./OrderEditTotals";
 import { storedPackBasis } from "../stored-pack-basis";
 import { lineDisplayPack, lineOwnPack } from "@/lib/line-own-pack";
@@ -587,27 +587,18 @@ export function buildItemUpdates(
  * invoice edit form). Capped at units − 1 — the buyer always pays the N in every
  * (N + M). A pending SUBSTITUTION earns nothing: the snapshot belongs to the
  * product being replaced, and undoing the substitution restores it.
- * A typed price earns nothing either, unless it is the customer's price today, as in the save; null while that is unread.
  */
 export function editLineFreeUnits(it: {
-  priceToday?: number | null;
-  unitPrice?: number;
-  originalUnitPrice?: number | null;
   qty: number;
   unitsPerBox?: number | null;
   boxSplit?: boolean;
   substituteProductId?: string;
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
-}): number | null {
+}): number {
   if (it.substituteProductId) return 0;
   const stored = Math.max(0, Math.trunc(Number(it.promoFreeUnits ?? 0) || 0));
   if (stored <= 0) return 0;
-  const { unitPrice = 0, originalUnitPrice: was, priceToday: now } = it;
-  if (was != null && !withinStaffOverrideTolerance(unitPrice, was)) {
-    if (now === null) return null;
-    if (now === undefined || !withinStaffOverrideTolerance(unitPrice, now)) return 0;
-  }
   const { boxes } = editBoxedSplit(it);
   const units = Math.trunc(Number(boxes != null ? boxes : it.qty) || 0);
   if (units <= 0) return 0;
@@ -618,7 +609,6 @@ export function editLineFreeUnits(it: {
 
 /** Boxed-aware line subtotal for the edit preview (matches server pricing). */
 export function editLineSubtotal(it: {
-  priceToday?: number | null;
   unitPrice: number;
   qty: number;
   unitsPerBox?: number | null;
@@ -649,7 +639,7 @@ export function editLineSubtotal(it: {
     unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
     // BUY_N_GET_M: free whole units come off before pricing, exactly like the
     // server — a plain qty*unitPrice previews a BOGO line at full price.
-    freeUnits: editLineFreeUnits(it) ?? 0,
+    freeUnits: editLineFreeUnits(it),
   });
 }
 
@@ -844,7 +834,6 @@ export function EditableLineItems({
   canEditPrice,
   priceHistory,
   tierPriceFor,
-  priceToday,
   isSpecialTierFor,
   tierForProductId,
   layerOf,
@@ -857,11 +846,16 @@ export function EditableLineItems({
   savedLines,
   creditedLineIds,
   customerPrices,
+  figureOf = (it) => ({ subtotal: editLineSubtotal(it), freeUnits: editLineFreeUnits(it) }),
+  figuresPending = false,
 }: {
   /** W-3138: the stored lines this edit is judged against, those with a credit or a return, and the customer's own rows. */
   savedLines?: OrderItem[];
   creditedLineIds?: string[];
   customerPrices?: unknown;
+  /** W-3683: a row's money and free units; the order page passes the server's, and undefined shows a dash. */
+  figureOf?: (item: EditItemState) => { subtotal: number; freeUnits: number } | undefined;
+  figuresPending?: boolean;
   /** F08: edit opened from the keyboard - focus the first quantity instead of the scan bar. */
   focusFirstQty?: boolean;
   items: EditItemState[];
@@ -877,8 +871,6 @@ export function EditableLineItems({
   /** This customer's contracted price for a product (per-product tier override,
    *  else the customer's tier). Mirrors mobile's `tierPriceFor`. */
   tierPriceFor: (product: SubstituteOption) => number;
-  /** That price for a line on the form, as the total reads it; null while unread. */
-  priceToday?: (it: EditItemState) => number | null;
   /** True when this customer's effective tier for the product is not tier 1 — a
    *  contracted price a stale remembered price must never outrank. */
   isSpecialTierFor: (product: SubstituteOption, line?: SpecialLine) => boolean;
@@ -900,7 +892,6 @@ export function EditableLineItems({
   /** SA-1086: a DRAFT holds no stock, so the live stock note counts its saved lines whole. */
   orderStatus?: string;
 }) {
-  const live = (it: EditItemState) => ({ ...it, priceToday: priceToday?.(it) });
   const isLocked = (id: string) => lockedLineIds?.has(id) === true;
   // SA-1415: a delivered line is taken off only after "Take off" is confirmed (its stock and invoice move).
   const [takeOffId, setTakeOffId] = React.useState<string | null>(null);
@@ -1361,18 +1352,16 @@ export function EditableLineItems({
               )}
 
             {/* BUY_N_GET_M: name the units the live total below nets off. */}
-            {!item.cancelled && !!editLineFreeUnits(live(item)) && (
+            {!item.cancelled && !!figureOf(item)?.freeUnits && (
               <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">
-                {editLineFreeUnits(live(item))} free
+                {figureOf(item)?.freeUnits} free
               </span>
             )}
 
             {/* Live line total */}
             {!item.cancelled && (
               <span className="money w-20 shrink-0 text-right text-sm font-semibold text-navy">
-                {editLineFreeUnits(live(item)) === null
-                  ? "—"
-                  : formatMoney(editLineSubtotal(live(item)))}
+                <Figure value={figureOf(item)?.subtotal} pending={figuresPending} />
               </span>
             )}
 

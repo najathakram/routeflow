@@ -772,11 +772,8 @@ export class OrdersController {
 
   @Get(":id")
   @CostRead(redactOrderCost) // W-2210: line products' averageCost follow the shared cost rule
-  async findOne(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    const order = await this.ordersService.findOne(id, user);
-    if (user.role !== UserRole.CUSTOMER) return order;
-    // W-3683: the rate their edit is saved at; a customer may not read /settings
-    return { ...order, taxRatePercent: (await this.ordersService.getTaxRate()) * 100 };
+  findOne(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.ordersService.findOne(id, user);
   }
 
   /** SA-1124: mark a review flag on an offline order reviewed (price, open order, backorder kinds only). */

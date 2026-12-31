@@ -21,6 +21,7 @@ import { Badge, Button, Card, cn, useToast, type BadgeStatus } from "@routeflow/
 import { orderLineName } from "@/lib/product-display";
 import { usePageTitle } from "@/lib/page-title-context";
 import {
+  askOrderEditTotal,
   useOrder,
   useUpdateOrderStatus,
   useUpdateOrderItems,
@@ -124,11 +125,8 @@ import {
   type DeliveredRefusal,
 } from "./_components/DeliveredLineRefusal";
 import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
-import {
-  moneyOrDash,
-  OrderEditTotalBox,
-  useOrderEditTotals,
-} from "./_components/OrderEditTotalBox";
+import { Figure, OrderEditTotalBox } from "./_components/OrderEditTotalBox";
+import { figuresLine, useOrderEditTotal } from "@/lib/api/order-edit-total";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
 import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
 import { findLockedUnitLineEdit, lockedUnitLineRefusal } from "./_components/unit-line-lock";
@@ -409,17 +407,24 @@ export default function OrderDetailPage() {
       },
       { items: editItems, pendingDeletes, shippingFee: editShippingFee, creditsTouched },
     );
-  const newTotals = useOrderEditTotals(order, {
-    items: isEditing ? editItems : [],
-    stored: stale.baseLines(),
-    shipping: editShippingFee,
-    isTaxExempt: customerDetail && !!customerDetail.isTaxExempt,
-    priceFor: (p) => (pricingReady && priceLayer.lineReady(p.id) ? tierPriceFor(p) : null),
-  });
   const leaveGuard = useOrderEditLeaveGuard(editDirty, cancelEditMode, router);
   // #2406: an inline return started in edit mode, folded into the SAME updateOrderItems write.
   const returnsRef = React.useRef<OrderInlineReturnsSectionHandle>(null);
   const [returnTyped, setReturnTyped] = React.useState(false);
+  // what Save refuses is not built here: a locked line's edit would throw while the page draws
+  const edit =
+    isEditing &&
+    order &&
+    !findLockedUnitLineEdit(editItems, stale.baseLines() ?? order.lineItems) &&
+    !refusedAmountOffTitle(editItems)
+      ? pendingEdit()
+      : null;
+  // a return alone is saved too, at today's tax rate
+  const asked = useOrderEditTotal(
+    edit && (edit.changed || returnTyped) ? edit.body : null,
+    askOrderEditTotal,
+    savingItems,
+  );
   const returnSave = useOrderInlineReturnSave(returnsRef, (_why, message) =>
     toast({ title: message, variant: "error" }),
   );
@@ -631,13 +636,15 @@ export default function OrderDetailPage() {
   }
 
   /** What Save and Publish send: a hard delete (or CANCEL) for each removed line, then the edits. */
-  const lineUpdates = (mayPrice: boolean): ItemUpdate[] => [
-    ...deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes),
-    ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice),
-  ];
+  function lineUpdates(mayPrice: boolean): ItemUpdate[] {
+    return [
+      ...deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes),
+      ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice),
+    ];
+  }
 
   /** W-3747: the change as Save, Publish and the return's credit send it. */
-  const pendingEdit = () => {
+  function pendingEdit() {
     const items = lineUpdates(priceEditAllowed);
     // Only send shippingFee when it actually changed — avoids no-op churn (and
     // matches the API's "no dto.shippingFee ⇒ keep the stored fee" rule).
@@ -661,7 +668,7 @@ export default function OrderDetailPage() {
         ...(creditsTouched ? { appliedCreditNotes: editCredits } : {}),
       },
     };
-  };
+  }
 
   function handleSaveItems() {
     // Row 698 (F23): ONE write per Save. `isPending` is stale for the second tap of a double tap, so a synchronous latch
@@ -971,18 +978,15 @@ export default function OrderDetailPage() {
       .filter((li) => li.status !== "CANCELLED")
       .reduce((s, li) => s + Number(li.categoryTaxAmount ?? 0), 0),
   );
-  // what Save refuses is not built here: a locked line's edit would throw while the page draws
-  const edit =
-    isEditing &&
-    !findLockedUnitLineEdit(editItems, stale.baseLines() ?? order!.lineItems) &&
-    !refusedAmountOffTitle(editItems)
-      ? pendingEdit()
-      : null;
-  // W-3683: nothing to save shows the order as stored; a return alone is saved too, at today's tax rate
-  const editTotals =
-    edit?.changed === false && !returnTyped
-      ? { ...order, regularTax: order.tax, categoryTax: orderCategoryTax }
-      : newTotals;
+  // W-3683: the server's figures; the stored ones while there is nothing to save, none for what Save refuses
+  const stored = {
+    ...{ ...order, total, shippingFee, categoryTax: orderCategoryTax },
+    discount: Number(order.discountAmount ?? 0),
+    lines: order.lineItems.map((li) => ({
+      ...{ ...li, freeUnits: li.promoFreeUnits ?? 0, subtotal: Number(li.subtotal ?? 0) },
+    })),
+  };
+  const figures = !edit ? null : asked.figures === undefined ? stored : asked.figures;
 
   // B64: cancelling an order now marks every surviving line CANCELLED, so the
   // usual "active lines" filter would report "Line items 0 / Total quantity 0"
@@ -1486,7 +1490,6 @@ export default function OrderDetailPage() {
                   canEditPrice={canEdit}
                   priceHistory={priceHistory}
                   tierPriceFor={tierPriceFor}
-                  priceToday={newTotals.priceToday}
                   isSpecialTierFor={isSpecialTierFor}
                   tierForProductId={tierForProductId}
                   layerOf={priceLayer.layerOf}
@@ -1498,12 +1501,15 @@ export default function OrderDetailPage() {
                   savedLines={stale.baseLines() ?? order.lineItems}
                   creditedLineIds={order.creditedLineIds}
                   customerPrices={customerPrices}
+                  figureOf={(item) => figuresLine(figures, editItems, item)}
+                  figuresPending={asked.pending}
                 />
 
                 {/* Live total preview */}
                 <OrderEditTotalBox
                   order={order}
-                  totals={editTotals}
+                  figures={figures}
+                  pending={asked.pending}
                   shippingFee={editShippingFee}
                   onShippingFee={setEditShippingFee}
                 />
@@ -1518,7 +1524,8 @@ export default function OrderDetailPage() {
                     setEditCredits(next);
                     setCreditsTouched(true);
                   }}
-                  estimatedOrderTotal={editTotals.total ?? undefined}
+                  estimatedOrderTotal={figures?.total}
+                  estimatePending={asked.pending}
                   appliedOnOrder={appliedOnOrderRows(order)}
                 />
 
@@ -1534,7 +1541,7 @@ export default function OrderDetailPage() {
                   refusalReturn={returnSave.refusalReturn}
                 />
 
-                <StickyEditBar total={moneyOrDash(editTotals.total)}>
+                <StickyEditBar total={<Figure value={figures?.total} pending={asked.pending} />}>
                   <PriceLayerNotice
                     layer={gateNoticeLayer(pricingGate, priceLayer, retryCustomerPricing)}
                     unconfirmed={layerBlocked || !pricingReady}

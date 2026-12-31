@@ -40,7 +40,6 @@ export const CUSTOMER_ORDER_FIELDS = [
   "tax",
   "total",
   "discountAmount",
-  "discountTaxBase", // W-3683: whether that discount comes off before or after tax, for the edit's live total
   "editWindow",
   // How the order reaches the buyer and, once shipped, its carrier details (the shipment card).
   "fulfillPath",
