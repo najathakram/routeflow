@@ -1,5 +1,5 @@
 import { MoneyInput } from "@/components/MoneyInput";
-import type { OrderEditFigures } from "@/lib/api/order-edit-total";
+import type { OrderEditTotal } from "@routeflow/types";
 import type { Order } from "@/lib/api/orders";
 import { formatMoney } from "@/lib/format";
 import { EditTaxLabel } from "./EditTaxLabel";
@@ -22,7 +22,7 @@ export function OrderEditTotalBox({
   onShippingFee,
 }: {
   order: Order;
-  figures: OrderEditFigures | null;
+  figures: OrderEditTotal | null;
   pending: boolean;
   shippingFee: number;
   onShippingFee: (fee: number) => void;

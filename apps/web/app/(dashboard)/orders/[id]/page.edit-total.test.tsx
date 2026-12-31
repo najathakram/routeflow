@@ -55,6 +55,7 @@ const QUESTION = "/orders/o1/items/total";
 const questions = () => post.mock.calls.filter(([url]) => url === QUESTION);
 /** Each question waits here until the test answers it. */
 let waiting: { resolve: (r: unknown) => void; reject: (e: unknown) => void }[] = [];
+let failSave: () => void;
 const reply = (n: number, data: unknown) => act(async () => waiting[n]?.resolve({ data }));
 const asked = (n: number) => waitFor(() => expect(waiting).toHaveLength(n));
 const quiet = () => act(() => new Promise((r) => setTimeout(r, 450)));
@@ -93,7 +94,9 @@ beforeEach(async () => {
       ? new Promise((resolve, reject) => waiting.push({ resolve, reject }))
       : Promise.resolve({ data: { ...ELEVEN, chunks: [], taxAmount: 0, productBreakdown: {} } }),
   );
-  patch.mockImplementation(() => new Promise(() => undefined));
+  patch.mockImplementation(
+    () => new Promise((_, reject) => (failSave = () => reject(new Error("off")))),
+  );
   render(
     <Providers>
       <OrderDetailPage />
@@ -185,6 +188,32 @@ it("asks with the save's own body, and the row names the free unit", async () =>
   const { expectedRevisionNumber, ...sent } = patch.mock.calls[0][1];
   expect(expectedRevisionNumber).toBe(4);
   expect(questions()[0][1]).toEqual({ ...sent, ackSentRevert: true });
+});
+
+it("the price box shows the answered price, which is never sent; a typed one stays and is sent", async () => {
+  const price = () => screen.getByRole("textbox", { name: /^price/i });
+  const at909 = { ...ELEVEN, lines: [{ ...ELEVEN.lines[0], unitPrice: 9.09 }] };
+  const plain = [{ id: "li-1", action: "UPDATE", qty: 11 }];
+  expect(price()).toHaveValue("10.00");
+  qty("11");
+  await asked(1);
+  await reply(0, at909);
+  expect(price()).toHaveValue("9.09");
+  fireEvent.focus(price());
+  fireEvent.blur(price());
+  await quiet();
+  expect(questions().map(([, body]) => body.items)).toEqual([plain]);
+  fireEvent.click(save());
+  await waitFor(() => expect(patch).toHaveBeenCalled());
+  expect(patch.mock.calls[0][1].items).toEqual(plain);
+  await act(async () => failSave());
+  fireEvent.focus(price());
+  fireEvent.change(price(), { target: { value: "9.5" } });
+  expect(price()).toHaveValue("9.5"); // the answer on screen still says 9.09
+  fireEvent.blur(price());
+  expect(price()).toHaveValue("9.50");
+  await asked(2);
+  expect(questions()[1][1].items).toEqual([{ ...plain[0], unitPrice: 9.5 }]);
 });
 
 it("Save goes at once while a question is out, and its late answer is not written", async () => {

@@ -25,9 +25,9 @@ import type {
   UpdateFromOrderInvoiceBlock,
   InvoiceOutOfStep,
   InvoiceRestated,
+  OrderEditTotal,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
-import type { OrderEditFigures } from "./order-edit-total";
 import type {
   BackToDeliveredView,
   FulfillPath,
@@ -692,7 +692,7 @@ export function patchOrderItems<T = Order>(
 
 /** W-3683: what the save of this edit would store. Nothing is kept, so the save itself still asks about a sent invoice. */
 export const askOrderEditTotal = (edit: OrderItemsSave) =>
-  patchOrderItems<OrderEditFigures>(
+  patchOrderItems<OrderEditTotal>(
     { ...edit, ackSentRevert: true, expectedRevisionNumber: undefined },
     true,
   );
