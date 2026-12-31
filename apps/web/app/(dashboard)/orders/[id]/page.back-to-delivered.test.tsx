@@ -33,8 +33,13 @@ const back = (basis: string, more: object = {}) => ({
   ...{ day: "2026-12-03", basis, min: "2026-12-01", max: "2026-12-30" },
   ...more,
 });
-const open = async (backToDelivered: unknown, status = "CONFIRMED", more: object = {}) => {
-  seedSession("TENANT_ADMIN");
+const open = async (
+  backToDelivered: unknown,
+  status = "CONFIRMED",
+  more: object = {},
+  role: Parameters<typeof seedSession>[0] = "TENANT_ADMIN",
+) => {
+  seedSession(role);
   const order = {
     ...{ id: "o1", orderNumber: "ORD-1", customerId: "c1", status, fulfillPath: "ROUTE" },
     ...{ customer: { id: "c1", businessName: "Acme Retail" }, editWindow: { editable: true } },
@@ -84,18 +89,23 @@ it("an older order shows its order date, which can be changed before the press",
   await waitFor(() => expect(sent()[0][1]).toMatchObject({ deliveredOn: "2026-12-02" }));
 });
 
-it("no day anywhere: it says so, and a day outside the order's own is brought back inside", async () => {
+it("no day anywhere: it says so, and a day outside the order's own stays as typed, a cleared one is the first again", async () => {
   await open(back("none"));
   expect(screen.getByText("The delivery day wasn't recorded.")).toBeInTheDocument();
   const field = screen.getByLabelText("Delivered on");
   for (const [typed, kept] of [
-    ["2027-05-01", "2026-12-30"],
-    ["2026-11-01", "2026-12-01"],
+    ["2027-05-01", "2027-05-01"],
+    ["2026-11-01", "2026-11-01"],
     ["", "2026-12-03"],
   ]) {
     fireEvent.change(field, { target: { value: typed } });
     fireEvent.blur(field);
     expect(field).toHaveValue(kept);
+    if (!typed) continue;
+    // W-3828: with a day outside left in the field there is nothing to press, so nothing is sent.
+    expect(button()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark delivered" })).toBeNull();
+    expect(sent()).toEqual([]);
   }
 });
 
@@ -176,23 +186,127 @@ describe("W-3828: a parcel still with the carrier", () => {
     );
   });
 
-  it("a day outside the two ends comes back inside; cleared, Mark delivered is back", async () => {
-    await parcel();
-    for (const [typed, kept] of [
-      ["2027-05-01", "2026-12-30"],
-      ["2026-11-01", "2026-12-01"],
-      ["", ""],
-    ]) {
-      fireEvent.change(earlier(), { target: { value: typed } });
-      fireEvent.blur(earlier());
-      expect(earlier()).toHaveValue(kept);
-    }
-    expect(markDelivered()).toBeInTheDocument();
-  });
-
   it("nothing offered (a route order, shipped today): only Mark delivered", async () => {
     await open(null, "OUT_FOR_DELIVERY", { fulfillPath: "SHIP" });
     expect(markDelivered()).toBeInTheDocument();
     expect(screen.queryByLabelText("Delivered on an earlier day?")).toBeNull();
+  });
+});
+
+/**
+ * W-3828: one rule for the field in both places. What Chrome does was read with real keys: a half typed day has the value ""
+ * and raises no input event, only key-ups, with `validity.badInput`. jsdom has no badInput, so it is set by hand here.
+ */
+describe.each([
+  ["a parcel", "TENANT_ADMIN", true],
+  ["a parcel", "OPERATOR", true],
+  ["a reopened order", "TENANT_ADMIN", false],
+  ["a reopened order", "OPERATOR", false],
+] as const)("W-3828: the day field of %s, as %s", (_name, role, shipped) => {
+  const offered = shipped ? "" : "2026-12-03";
+  const field = () =>
+    screen.getByLabelText<HTMLInputElement>(
+      shipped ? "Delivered on an earlier day?" : "Delivered on",
+    );
+  const markDelivered = () => screen.queryByRole("button", { name: "Mark delivered" });
+  const dated = () =>
+    shipped ? screen.queryByRole("button", { name: /^Delivered on / }) : button();
+  const words = () =>
+    screen.queryByText(
+      "Finish the day, or clear it. Any day from Dec 1, 2026 to Dec 30, 2026 works.",
+    );
+  const show = () =>
+    shipped
+      ? open(back("shipped", { day: "" }), "OUT_FOR_DELIVERY", { fulfillPath: "SHIP" }, role)
+      : open(back("none"), "CONFIRMED", {}, role);
+  /** One key: the value the browser then has, and whether the field holds a day that is not whole. No blur. */
+  const key = (value: string, badInput = false) => {
+    Object.defineProperty(field(), "validity", { configurable: true, value: { badInput } });
+    if (field().value !== value) fireEvent.change(field(), { target: { value } });
+    fireEvent.keyUp(field());
+  };
+  const unfinished = (value: string) => {
+    expect(words()).toBeInTheDocument();
+    expect(dated()).toBeNull();
+    expect(markDelivered()).toBeNull();
+    expect(field()).toHaveValue(value);
+  };
+  const asOffered = () => {
+    expect(field()).toHaveValue(offered);
+    expect(words()).toBeNull();
+    expect(!!markDelivered()).toBe(shipped);
+    expect(!!dated()).toBe(!shipped);
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  };
+  const sends = async (deliveredOn: string) => {
+    fireEvent.click(dated()!);
+    await waitFor(() => expect(sent()[0][1]).toMatchObject({ backToDelivered: true, deliveredOn }));
+  };
+
+  it.each<[string, Array<[string, boolean?]>]>([
+    ["12/05 without a year", [["", true]]],
+    ["02/31/2026", [["", true]]],
+    ["the year at 2", [["", true], ["0002-12-05"]]],
+    ["the year at 20", [["", true], ["0002-12-05"], ["0020-12-05"]]],
+    ["the year at 202", [["0020-12-05"], ["0202-12-05"]]],
+    ["the day before the first day", [["2026-11-30"]]],
+    ["the day after today", [["2026-12-31"]]],
+    ["next year", [["2027-01-05"]]],
+    ["a two digit year outside the days", [["0002-01-05"], ["0027-01-05"]]],
+    ["a whole day, then its year deleted", [["2026-12-05"], ["", true]]],
+  ])("%s: no button, the words, the field as typed, also after a blur", async (_what, keys) => {
+    await show();
+    for (const [value, bad] of keys) key(value, bad);
+    unfinished(keys.at(-1)![0]);
+    fireEvent.blur(field());
+    unfinished(keys.at(-1)![0]);
+    expect(sent()).toEqual([]);
+  });
+
+  it.each<[string, string[], string]>([
+    ["12/05/2026", ["0002-12-05", "0020-12-05", "0202-12-05", "2026-12-05"], "2026-12-05"],
+    ["12/05/26, read as 2026", ["0002-12-05", "0026-12-05"], "2026-12-05"],
+    ["the first day", ["2026-12-01"], "2026-12-01"],
+    ["the last day", ["2026-12-30"], "2026-12-30"],
+  ])("%s, pressed without a blur: that day is said and sent", async (_what, values, day) => {
+    await show();
+    for (const value of values) key(value);
+    expect(field()).toHaveValue(values.at(-1)); // never rewritten while it is typed
+    expect(words()).toBeNull();
+    expect(markDelivered()).toBeNull();
+    expect(screen.getByText("The customer gets no message.")).toBeInTheDocument();
+    if (shipped) expect(dated()).toHaveTextContent(`Delivered on Dec ${+day.slice(8)}, 2026`);
+    await sends(day);
+  });
+
+  it("12/05/26 and a blur: the field shows 2026, the button stays where it was", async () => {
+    await show();
+    key("0026-12-05");
+    const before = dated();
+    fireEvent.blur(field());
+    expect(field()).toHaveValue("2026-12-05");
+    expect(dated()).toBe(before);
+    await sends("2026-12-05");
+  });
+
+  it.each<[string, () => void]>([
+    ["emptied with the keys", () => key("")],
+    ["the Clear button", () => fireEvent.click(screen.getByRole("button", { name: "Clear" }))],
+  ])("cleared again (%s): all is as first offered", async (_how, clear) => {
+    await show();
+    asOffered();
+    for (const [value, bad] of [["", true], ["2026-12-05"], ["2027-01-05"]] as const) {
+      key(value, bad);
+      clear();
+      asOffered();
+    }
+  });
+
+  it("Tab goes from the field to the button", async () => {
+    await show();
+    key("2026-12-05");
+    expect(
+      field().compareDocumentPosition(dated()!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
