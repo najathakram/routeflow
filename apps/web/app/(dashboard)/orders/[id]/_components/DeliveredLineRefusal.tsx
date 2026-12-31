@@ -57,7 +57,7 @@ export function deliveredRefusalOf(
 }
 
 /**
- * W-1762: the save of an edit that touched a DELIVERED line was refused. A toast fades, so the refusal also stays here, above
+ * W-1762: the save of an edit that touched a DELIVERED line was refused. A toast fades, so the refusal stays here alone, above
  * the lines, naming the line and saying the server's reason. "Reopen order" (the page's existing reopen flow) is offered only
  * when the server's reason for that line is REOPEN_FIRST; ROUTE (a driver delivered it) offers "Record a return" where the
  * returns add-on is on; any other reason shows its own sentence and no button.
@@ -85,7 +85,7 @@ export function DeliveredLineRefusal({
         <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <span>
           {refusal.name}: {refusal.message} Nothing was saved.
-          {reopen && " Then save again. Undelivered lines can still be edited."}
+          {reopen && " Then save again."} Undelivered lines can still be edited.
           {returnOn && " If items came back, record a return."}
         </span>
       </p>

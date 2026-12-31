@@ -6,6 +6,7 @@ import { isLiveDeliveredLine } from "./delivered-line-lock";
  * every combination of facts and line shape. The reference below is a COPY of `deliveredLineEditMode` as it stood at
  * 9cbfd9b9ab, kept as code (never a snapshot). It is frozen: when a later ruling changes order-led behaviour on
  * purpose, that ruling edits this copy in the same diff and says so.
+ * W-3624: a DELIVERED order whose stop is COMPLETED answers ROUTE (its Reopen is refused), no longer REOPEN_FIRST.
  */
 type Ref =
   | { mode: "EDIT" }
@@ -31,7 +32,8 @@ function referenceMode(
       operatorNote: facts.role === "OPERATOR" && asAdmin.mode === "CORRECT",
     });
   }
-  if (facts.orderStatus === "DELIVERED") return locked("REOPEN_FIRST");
+  if (facts.orderStatus === "DELIVERED")
+    return locked(facts.stopCompleted ? "ROUTE" : "REOPEN_FIRST");
   if (!["CONFIRMED", "PARTIALLY_DELIVERED"].includes(facts.orderStatus))
     return locked("STATUS", { status: facts.orderStatus });
   if (facts.onRun) return locked("ON_RUN");

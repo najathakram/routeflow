@@ -25,6 +25,7 @@ import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
+import { LOCKED_COPY } from "./delivered-line-copy";
 import { buildStatusUpdateData } from "./order-status-claim";
 import { SHIP_STATE_REOPENED, updateStatusWithShipMarker } from "./order-ship-state";
 import { seedInlineReturn } from "../returns/testing/inline-return-seed";
@@ -88,6 +89,11 @@ describeDb("SA-1101 A-5 (B1272): a live return blocks the office demotion — re
       await w.prisma.return.deleteMany(where).catch(swallow);
       await w.prisma.creditNoteItem.deleteMany(where).catch(swallow);
       await w.prisma.creditNote.deleteMany(where).catch(swallow);
+      await w.prisma.order.deleteMany(where).catch(swallow);
+      await w.prisma.routeRunStop.deleteMany(where).catch(swallow);
+      await w.prisma.routeRun.deleteMany(where).catch(swallow);
+      await w.prisma.routeStop.deleteMany(where).catch(swallow);
+      await w.prisma.route.deleteMany(where).catch(swallow);
     }
     await w?.cleanup();
   }, 120_000);
@@ -163,6 +169,76 @@ describeDb("SA-1101 A-5 (B1272): a live return blocks the office demotion — re
   const refusedWith409 = {
     response: { code: "ORDER_HAS_RETURN", message: DEMOTE_MESSAGE },
   };
+
+  /** The order was delivered on a run: its stop is COMPLETED, `delivered` of the 10 were handed over. */
+  async function onCompletedStop(s: Seed, delivered: number) {
+    const own = { tenantId: w.tenantId };
+    const route = await w.prisma.route.create({ data: { ...own, name: "R" } });
+    const stop = await w.prisma.routeStop.create({
+      data: { ...own, routeId: route.id, stopNumber: 1, customerId: w.customerId },
+    });
+    const run = await w.prisma.routeRun.create({
+      data: { ...own, routeId: route.id, status: "COMPLETED", scheduledDate: new Date() },
+    });
+    const runStop = await w.prisma.routeRunStop.create({
+      data: {
+        ...own,
+        routeRunId: run.id,
+        routeStopId: stop.id,
+        customerId: w.customerId,
+        stopNumber: 1,
+        status: "COMPLETED",
+      },
+    });
+    await w.prisma.order.update({
+      where: { id: s.orderId },
+      data: { routeRunId: run.id, routeRunStopId: runStop.id },
+    });
+    await w.prisma.orderItem.update({ where: { id: s.lineId }, data: { deliveredQty: delivered } });
+    await w.prisma.deliveryMutation.updateMany({
+      where: { orderId: s.orderId },
+      data: { routeRunStopId: runStop.id, quantityDelivered: delivered },
+    });
+  }
+
+  // W-3624: the refusal of a delivered line names the step that works for how the order was delivered.
+  it.each([
+    ["a driver, in full", 10, "ROUTE"],
+    ["a driver, in part", 6, "ROUTE"],
+    ["the counter or the office", null, "REOPEN_FIRST"],
+  ] as const)(
+    "W-3624: delivered by %s (%s): the refused edit names a step that works: %s",
+    async (_by, onRun, reason) => {
+      const s = await deliveredOrder(`w3624-${onRun ?? "office"}`, { recorded: true });
+      if (onRun !== null) await onCompletedStop(s, onRun);
+      const admin = { ...w.jwt, role: "TENANT_ADMIN" };
+      const items = [{ id: s.lineId, qty: 3 }];
+      await expect(
+        w.inTenant(() =>
+          w.orders.updateOrderItems(s.orderId, { replaceAll: false, items }, admin as never),
+        ),
+      ).rejects.toMatchObject({
+        response: {
+          code: "LINE_ALREADY_DELIVERED",
+          message: expect.stringContaining(LOCKED_COPY[reason]),
+        },
+      });
+      expect(await w.stockOf(s.productId)).toBe(START - SOLD); // nothing was saved
+
+      if (reason === "REOPEN_FIRST") {
+        await reopen(s.orderId);
+        expect((await row(s.orderId)).status).toBe("CONFIRMED");
+        return;
+      }
+      // The old step: refused. The step it names now: the return is recorded and received.
+      await expect(reopen(s.orderId)).rejects.toMatchObject({
+        response: { code: "ORDER_ROUTE_STOP_COMPLETED" },
+      });
+      await receivedReturn(s, 4);
+      expect(await w.stockOf(s.productId)).toBe(START - SOLD + 4);
+    },
+    120_000,
+  );
 
   it("RO-24: a legacy DELIVERED order with a received return (+4) cannot be reopened: 409 ORDER_HAS_RETURN, status, deliveredAt and stock 94 unchanged", async () => {
     const s = await deliveredOrder("ro24");

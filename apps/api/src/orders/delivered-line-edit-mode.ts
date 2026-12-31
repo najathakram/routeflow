@@ -27,7 +27,7 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *  3b (IF-1S) invoice-led, a caller who may correct the invoice but is not an admin, where an admin would get CORRECT:
  *     CORRECT (owner box 1), or BILL_ONLY when the business limits restocking to admins; otherwise ROLE
  *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S; or, W-3175, a line in `inPlaceLineIds` that a reopened
- *     order would let an admin CORRECT); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
+ *     order would let an admin CORRECT; ROUTE when its stop is COMPLETED, W-3624); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
  *  5 the order's stop is not COMPLETED: ON_RUN
  *  6 a driver / stop row on the line, a COMPLETED stop, or any run link on the order (routeRunId): ROUTE (SA-1533 M-3)
  *  7 a live return (invoice-led: only one not tied to a line): RETURN   8 partly invoiced: SPLIT_BILL (not invoice-led, W-3234)   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
@@ -188,7 +188,9 @@ export function deliveredLineEditMode(
     // W-3175: what Reopen would let an admin correct is corrected without it; anything else keeps its answer.
     const reopened = { ...facts, orderStatus: OrderStatus.CONFIRMED };
     const d = facts.inPlaceLineIds?.has(line.id) ? deliveredLineEditMode(line, reopened) : null;
-    return d?.mode === "CORRECT" ? d : locked("REOPEN_FIRST");
+    if (d?.mode === "CORRECT") return d;
+    // W-3624: a COMPLETED stop refuses the reopen itself (delivered-demotion.guard.ts), so it is never named as the step.
+    return locked(facts.stopCompleted ? "ROUTE" : "REOPEN_FIRST");
   }
   if (!invoiceLedDelivered && !CORRECTABLE_STATUSES.includes(facts.orderStatus))
     return locked("STATUS", { status: facts.orderStatus });

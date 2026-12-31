@@ -12,6 +12,7 @@ import OrderDetailPage from "./page";
 const get = jest.fn();
 let addons: string[] = [];
 const patch = jest.fn();
+const mockToast = jest.fn();
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "o1" }),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -24,7 +25,7 @@ jest.mock("@/components/ReAuthProvider", () => ({
 jest.mock("@/components/PlanGateNotice", () => ({ PlanGateNotice: () => null }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: jest.fn() }),
+  useToast: () => ({ toast: mockToast }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -175,6 +176,23 @@ describe("W-1762: a refused edit of a delivered line", () => {
     expect(note).toHaveTextContent(/If items came back, record a return\./);
     fireEvent.click(button!);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it.each(["ROUTE", "REOPEN_FIRST"])(
+    "W-3624: %s is one message: the note, and no toast",
+    async (reason) => {
+      patch.mockRejectedValueOnce(refusal());
+      await lowerAndSave(reason);
+      expect(await screen.findByTestId("delivered-line-refusal")).toBeInTheDocument();
+      expect(mockToast).not.toHaveBeenCalled();
+    },
+  );
+
+  it("W-3624: any other refusal of the save still has its toast", async () => {
+    patch.mockRejectedValueOnce({ response: { status: 500, data: {} } });
+    await lowerAndSave();
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("delivered-line-refusal")).toBeNull();
   });
 
   it("names the refused line and shows one Reopen order button while the note is up", async () => {

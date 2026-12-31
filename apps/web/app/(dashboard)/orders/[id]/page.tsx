@@ -368,7 +368,11 @@ export default function OrderDetailPage() {
     if (n > 0) toast({ title: "Someone else changed this order — re-check it", variant: "error" });
   });
   const updateItems = useUpdateOrderItems({
-    localErrorToast: (e) => overpay.ownsToast(e) || stale.ownsToast(e) || sentEdit.ownsToast(e),
+    localErrorToast: (e) =>
+      overpay.ownsToast(e) ||
+      stale.ownsToast(e) ||
+      sentEdit.ownsToast(e) ||
+      (localStatus === "DELIVERED" && !!deliveredRefusalOf(e, [], [])), // W-3624: the note below says it
   });
   const savingItems = updateItems.isPending;
   const sentEdit = useSentInvoiceEditConfirm(order?.editRevertsSentInvoices, isEditing); // B1372 K2

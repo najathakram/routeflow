@@ -85,6 +85,16 @@ describe("deliveredLineEditMode", () => {
     });
   });
 
+  it("4 (W-3624): DELIVERED on a completed stop is LOCKED ROUTE, where Reopen itself is refused; any other delivery keeps REOPEN_FIRST", () => {
+    const reasonOf = (over: Partial<DeliveredLineFacts>) =>
+      deliveredLineEditMode(line, facts({ orderStatus: "DELIVERED", ...over }));
+    const inPlaceLineIds = new Set(["L1"]);
+    expect(reasonOf({ stopCompleted: true })).toMatchObject({ mode: "LOCKED", reason: "ROUTE" });
+    expect(reasonOf({ stopCompleted: true, inPlaceLineIds })).toMatchObject({ reason: "ROUTE" });
+    for (const over of [{}, { onRun: true }, { routeRunLinked: true }])
+      expect(reasonOf(over)).toMatchObject({ reason: "REOPEN_FIRST" });
+  });
+
   it("4: every other status outside CONFIRMED / PARTIALLY_DELIVERED is LOCKED STATUS, carrying the status", () => {
     for (const orderStatus of ["DRAFT", "PENDING", "OUT_FOR_DELIVERY", "REFUSED", "CANCELLED"])
       expect(deliveredLineEditMode(line, facts({ orderStatus }))).toEqual({
