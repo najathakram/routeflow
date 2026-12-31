@@ -115,7 +115,9 @@ export function CostField({
   const [inside, setInside] = React.useState(false);
   const wrap = React.useRef<HTMLDivElement>(null);
   const current = value == null ? "" : String(value);
-  if (shown || inside || current.trim() === "" || typed === current) {
+  // "1.50" typed and 1.5 kept are one cost
+  const mine = typed === current || (!!typed?.trim() && Number(typed) === Number(current));
+  if (shown || inside || current.trim() === "" || mine) {
     // display:contents: the wrapper only listens, it never changes the field's layout
     return (
       <div

@@ -13,7 +13,6 @@ import { mayEditIssuedInvoice, mayEditSaleOnInvoice } from "../issued-edit-permi
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { heldWithCounts } from "../../orders/old-delivered-count";
 import { keptLooseSplit, requestsUnit } from "../../orders/unit-line-build";
-import { assertSaleDraftNotRegulated } from "../../orders/invoice-draft-regulated";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.dto";
@@ -573,9 +572,6 @@ async function readSaleEdit(
     rows,
     async () => true,
   );
-  // W-2672: a saved draft never takes a regulated sale, sent or already on it (the ledger books on the day of a save).
-  if (mirror && status === "DRAFT")
-    await assertSaleDraftNotRegulated(deps.prisma, [...lines, ...dto.items]);
   // W-3151: the unit of a stored line changes on a sent sale only; a draft's mirror answers as it did
   const units = mirror ? new Map<string, never>() : await loadUnitChanges(db, stored, dto.items);
   return { header, lineEdit: { orderId, live, lines, stored, units }, mirror };

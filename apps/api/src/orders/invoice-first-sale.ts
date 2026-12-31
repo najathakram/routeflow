@@ -128,12 +128,10 @@ export async function draftInvoiceFirstSale(
 
 /**
  * W-1806: a draft saved days ago must not go out dated the day it was saved, so each still-DRAFT invoice is restamped onto
- * `issueDay` before the send. NOT an invoice that already holds a regulated SALE row: the excise ledger booked it with
- * `soldAt` = its issue date (invoices.service.ts:1227, writeSaleEntries) and the ledger is append-only (no function
- * re-dates a row), so moving only the invoice would leave its date and its ledger row on different days. Those drafts keep
- * the dates they were saved with, exactly as on master; which date a re-dated regulated invoice should file under is a
- * separate ruling (see the PR body). Nor a draft that was issued once and returned (W-2627): a person may have chosen its
- * dates since. Both are read only when something would move.
+ * `issueDay` before the send. NOT an invoice that already holds a regulated SALE row: the ledger is append-only, so its
+ * date stays with its row; the promote put both on the sale's day (W-3776, promoted-sale-ledger.ts).
+ * Nor a draft that was issued once and returned (W-2627): a person may have chosen its dates since. Both are read only
+ * when something would move.
  */
 async function restampDrafts(
   orders: OrdersService,

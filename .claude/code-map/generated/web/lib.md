@@ -84,7 +84,7 @@
 - `apps/web/lib/credit-moved-words.ts`: `creditMovedWords(rows)`
 - `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `outcomeUnknown(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/web/lib/credit-use-line.ts`: `creditUseLineParts(l, zone)`, `creditUseLineText(l, zone)`, `earlierUsesText(more)`, `mayOpenInvoice(role, deniedGroups)`
-- `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
+- `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `blobText(b)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
 - `apps/web/lib/customer-credit-limit.ts`: `isCreditLimitInput(raw)`, `creditLimitForSubmit(raw, mode, hadLimit)`
 - `apps/web/lib/customer-form-error-copy.ts`: `CUSTOMER_CODE_COPY`, `KNOWN_SERVER_SENTENCES`, `customerFormErrorCopy(err)`
 - `apps/web/lib/customer-fulfill-path.ts`: `formFulfillPath(value)`, `writableFulfillPath(value)`, `payloadFulfillPath(value, pickForm, staffDefault, opened)`
@@ -117,7 +117,7 @@
 - `apps/web/lib/email-receipt.ts`: `RECEIPT_EMAIL_COPY`, `isValidReceiptEmail(raw)`, `receiptEmailPrefill(customer)`, `type ReceiptEmailFailure`, `isFinalReceiptEmailPhase(phase)`, `receiptEmailFailureOf(err)`
 - `apps/web/lib/entry-from.ts`: `useTrackEntry()`, `useCameFrom()`
 - `apps/web/lib/estimate-tax-basis.ts`: `{estimateTaxBasisNotice, EstimateTaxBasis} from @routeflow/types/estimate-tax-basis`
-- `apps/web/lib/export.ts`: `downloadCsvBlob(filename, blob)`, `csvFilename(prefix, from?, to?)`, `downloadCsv(filename, headers, rows)`, `csvDate(d?)`
+- `apps/web/lib/export.ts`: `FORMULA_LEAD`, `downloadCsvBlob(filename, blob)`, `csvFilename(prefix, from?, to?)`, `downloadCsv(filename, headers, rows)`, `csvDate(d?)`
 - `apps/web/lib/family-conflicts.ts`: `type FamilyField`, `interface FamilyCellConflict`, `type FamilyConflicts`, `familyCellKey(row, field)`, `getFamilyConflicts(err)`
 - `apps/web/lib/family-grid.ts`: `MAX_FAMILY_ROWS`, `interface GridRow`, `blankRow(key)`, `interface FamilyForm`, `type RowField`, `interface FamilyValidation`, `CANNOT_CLEAR_MSG`, `FAMILY_PRICE_REQUIRED_MSG`, `COPY_PRICE_NEEDS_PRICE_MSG`, `validateRows(rowsIn, opts)`, `validateFamilyForm(f)`, `toCreateRequest(f)`, `diffVariantUpdates(original, edited)`, `patchRowToGridIndex(row, request, edited)`, `requestRowCount(r)`
 - `apps/web/lib/far-from-list.ts`: `farFromListReference(listPrice, systemSet, typed)`, `farFromListText(unitPrice, listPrice)`
