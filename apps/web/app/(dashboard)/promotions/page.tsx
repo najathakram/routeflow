@@ -12,6 +12,7 @@ import {
   EmptyState,
   useToast,
 } from "@routeflow/ui/web";
+import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useProducts, type ApiProduct } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
@@ -429,12 +430,12 @@ function PromotionFormModal({
 
   return (
     <Modal
-      scroll={false} // B1444: OWN-SCROLL
       open={open}
       onClose={onClose}
       title={editing ? "Edit promotion" : "New promotion"}
       description="Pricing applies at cart time. This defines the rule and its schedule."
-      className="max-w-xl"
+      onInteractOutside={keepScreenFillingWindow}
+      className="max-w-xl supports-[height:100dvh]:max-h-[92dvh]"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={isSaving}>
@@ -446,7 +447,7 @@ function PromotionFormModal({
         </>
       }
     >
-      <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+      <div className="space-y-4">
         {error && (
           <div className="rounded-lg border border-danger/30 bg-danger-bg px-3 py-2 text-sm text-danger">
             {error}
