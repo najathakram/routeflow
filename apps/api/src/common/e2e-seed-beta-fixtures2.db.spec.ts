@@ -482,6 +482,29 @@ describeDb("e2e-seed.js W-2423 beta fixtures - real Postgres", () => {
     expect(await count()).toEqual(once);
   }, 600_000);
 
+  it("W-3665: one draft dated 30 days back, and a run brings a moved date back without a second row", async () => {
+    const load = () =>
+      prisma.invoice.findMany({
+        where: { tenantId, invoiceNumber: "E2E-FIX-INV-OLDDRAFT" },
+        include: { items: true },
+      });
+    const shape = (rows: Awaited<ReturnType<typeof load>>) =>
+      rows.map((r) => ({
+        status: r.status,
+        orderId: r.orderId,
+        daysOld: (utcMidnight().getTime() - r.issueDate.getTime()) / DAY,
+        lines: r.items.length,
+      }));
+    const want = [{ status: "DRAFT", orderId: null, daysOld: 30, lines: 1 }];
+    const [first] = await load();
+    expect(shape(await load())).toEqual(want);
+    await prisma.invoice.update({ where: { id: first.id }, data: { issueDate: utcMidnight() } });
+    runSeed(dbUrl);
+    const again = await load();
+    expect(shape(again)).toEqual(want);
+    expect(again[0].id).toBe(first.id);
+  }, 300_000);
+
   // T8
   it("the older fixture products keep their stock and average cost", async () => {
     const after = await stockOf();

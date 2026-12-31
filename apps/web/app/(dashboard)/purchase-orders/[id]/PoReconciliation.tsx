@@ -3,6 +3,7 @@
 import * as React from "react";
 import { fromCents } from "@routeflow/pricing";
 import { formatMoney, formatQty } from "@/lib/format";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { usePlanFlag } from "@/lib/api/plan-flags";
 import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { usePoReconciliation } from "@/lib/api/vendor-bills";
@@ -25,12 +26,16 @@ const signed = (n: number, fmt: (v: number) => string) =>
 export function PoReconciliation({
   poId,
   nameById,
+  ownEye = false,
 }: {
   poId: string;
   nameById: Map<string, { name?: string }>;
+  /** The page has no eye when the order's own costs were not sent; these values were, by the bills right. */
+  ownEye?: boolean;
 }) {
   const flag = usePlanFlag("flag.ap_bills");
   const visible = planFlagVisible(flag);
+  const { shown } = useCostDisplay();
   const on = flag.resolved && flag.enabled && visible;
   const { data, isError, error } = usePoReconciliation(poId, { enabled: on });
   if (!on) return null;
@@ -45,19 +50,26 @@ export function PoReconciliation({
   }
   if (!data || !data.bill) return null;
 
+  const moneyCell = (n: number) => (
+    <td className="px-3 py-2 text-right">
+      <Cost>{formatMoney(n)}</Cost>
+    </td>
+  );
   const qtyCell = (q: { qty: number; value: number }) => (
     <>
       <td className="px-3 py-2 text-right">{formatQty(q.qty)}</td>
-      <td className="px-3 py-2 text-right">{formatMoney(q.value)}</td>
+      {moneyCell(q.value)}
     </>
   );
-  const moneyCell = (n: number) => <td className="px-3 py-2 text-right">{formatMoney(n)}</td>;
   const { totals } = data;
   return (
     <section aria-labelledby="po-recon-h" className="space-y-2" data-testid="po-reconciliation">
-      <h3 id="po-recon-h" className="text-base font-semibold text-navy">
-        Cost reconciliation
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="po-recon-h" className="text-base font-semibold text-navy">
+          Cost reconciliation
+        </h3>
+        {ownEye && <CostEye />}
+      </div>
       <div className="overflow-x-auto rounded-lg border border-surface-border bg-white">
         <table className="w-full text-xs">
           <thead className="bg-surface-raised text-navy/70">
@@ -90,7 +102,7 @@ export function PoReconciliation({
                     {!v.qtyMatched && signed(v.qty, formatQty)}
                   </td>
                   <td className={`px-3 py-2 text-right font-medium ${tone}`}>
-                    {!v.valueWithinCent && signed(v.value, formatMoney)}
+                    {!v.valueWithinCent && <Cost>{signed(v.value, formatMoney)}</Cost>}
                     {dir !== 0 && (
                       <span className="ml-1 font-semibold">
                         {dir > 0 ? "Over-billed" : "Under-billed"}
@@ -110,7 +122,9 @@ export function PoReconciliation({
                 <td colSpan={4} />
                 {qtyCell(l)}
                 <td className="px-3 py-2 text-right">{signed(l.qty, formatQty)}</td>
-                <td className="px-3 py-2 text-right">{signed(l.value, formatMoney)}</td>
+                <td className="px-3 py-2 text-right">
+                  <Cost>{signed(l.value, formatMoney)}</Cost>
+                </td>
               </tr>
             ))}
             {totals.roundingCents !== 0 && (
@@ -118,7 +132,7 @@ export function PoReconciliation({
                 <td className="px-3 py-2 text-left">Rounding</td>
                 <td colSpan={7} />
                 <td className="px-3 py-2 text-right">
-                  {signed(fromCents(totals.roundingCents), formatMoney)}
+                  <Cost>{signed(fromCents(totals.roundingCents), formatMoney)}</Cost>
                 </td>
               </tr>
             )}
@@ -132,9 +146,9 @@ export function PoReconciliation({
               ))}
               <td />
               <td
-                className={`px-3 py-2 text-right ${totals.roundingOnly ? "" : totals.variance > 0 ? "text-danger" : totals.variance < 0 ? "text-warning" : ""}`}
+                className={`px-3 py-2 text-right ${totals.roundingOnly || !shown ? "" : totals.variance > 0 ? "text-danger" : totals.variance < 0 ? "text-warning" : ""}`}
               >
-                {signed(totals.variance, formatMoney)}
+                <Cost>{signed(totals.variance, formatMoney)}</Cost>
               </td>
             </tr>
           </tbody>

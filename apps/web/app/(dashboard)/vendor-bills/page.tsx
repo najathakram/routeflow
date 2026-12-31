@@ -91,7 +91,7 @@ import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
-import { Cost, CostEye, CostField } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, CostField, OwnCosts } from "@/components/cost/CostDisplay";
 import { useProducts, useLineProducts } from "@/lib/api/products";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { displayProductName } from "@/lib/product-display";
@@ -1596,6 +1596,7 @@ function PurchaseOrdersTab() {
             {f.label}
           </button>
         ))}
+        {orders.some((po) => poTotal(po) != null) && <CostEye className="ml-auto" />}
       </div>
 
       {/* Table */}
@@ -1658,7 +1659,7 @@ function PurchaseOrdersTab() {
                     </td>
                     <td className="px-4 py-3">{poStatusBadge(po.status as POStatus)}</td>
                     <td className="px-4 py-3 text-right font-medium text-navy">
-                      {total == null ? <HiddenCost /> : fmt(total)}
+                      {total == null ? <HiddenCost /> : <Cost>{fmt(total)}</Cost>}
                     </td>
                   </tr>
                 );
@@ -2358,7 +2359,9 @@ function ExpensesContent() {
       {activeTab === "inventory" ? (
         <InventoryPurchasesTab />
       ) : activeTab === "pos" ? (
-        <PurchaseOrdersTab />
+        <OwnCosts>
+          <PurchaseOrdersTab />
+        </OwnCosts>
       ) : (
         <OtherExpensesTab />
       )}
