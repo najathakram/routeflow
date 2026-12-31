@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4661 files in 140 modules.
+4668 files in 140 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -41,7 +41,7 @@
 - api `apps/api/src/ops-dashboard/`: 2 files, [ops-dashboard](api/ops-dashboard.md)
 - api `apps/api/src/order-corrections/`: 5 files, [order-corrections](api/order-corrections.md)
 - api `apps/api/src/order-templates/`: 16 files, [order-templates](api/order-templates.md)
-- api `apps/api/src/orders/`: 273 files, [orders](api/orders.md)
+- api `apps/api/src/orders/`: 274 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 9 files, [payment-requests](api/payment-requests.md)
 - api `apps/api/src/payment-review/`: 7 files, [payment-review](api/payment-review.md)
 - api `apps/api/src/platform-admin/`: 58 files, [platform-admin](api/platform-admin.md)
@@ -49,7 +49,7 @@
 - api `apps/api/src/prisma/`: 5 files, [prisma](api/prisma.md)
 - api `apps/api/src/product-categories/`: 8 files, [product-categories](api/product-categories.md)
 - api `apps/api/src/product-labels/`: 5 files, [product-labels](api/product-labels.md)
-- api `apps/api/src/products/`: 78 files, [products](api/products.md)
+- api `apps/api/src/products/`: 79 files, [products](api/products.md)
 - api `apps/api/src/promotions/`: 6 files, [promotions](api/promotions.md)
 - api `apps/api/src/receivables/`: 2 files, [receivables](api/receivables.md)
 - api `apps/api/src/recurring-invoices/`: 11 files, [recurring-invoices](api/recurring-invoices.md)
@@ -103,7 +103,7 @@
 - web `apps/web/components/credits/`: 1 files, [components-credits](web/components-credits.md)
 - web `apps/web/components/customers/`: 1 files, [components-customers](web/components-customers.md)
 - web `apps/web/components/family/`: 6 files, [components-family](web/components-family.md)
-- web `apps/web/components/import/`: 2 files, [components-import](web/components-import.md)
+- web `apps/web/components/import/`: 3 files, [components-import](web/components-import.md)
 - web `apps/web/components/insights/`: 6 files, [components-insights](web/components-insights.md)
 - web `apps/web/components/inventory/`: 4 files, [components-inventory](web/components-inventory.md)
 - web `apps/web/components/invoices/`: 7 files, [components-invoices](web/components-invoices.md)
@@ -119,7 +119,7 @@
 - web `apps/web/components/site-frame/`: 3 files, [components-site-frame](web/components-site-frame.md)
 - web `apps/web/hooks/`: 2 files, [hooks](web/hooks.md)
 - web `apps/web/lib/`: 368 files, [lib](web/lib.md)
-- web `apps/web/lib/api/`: 128 files, [lib-api](web/lib-api.md)
+- web `apps/web/lib/api/`: 130 files, [lib-api](web/lib-api.md)
 - web `apps/web/lib/hooks/`: 18 files, [lib-hooks](web/lib-hooks.md)
 - web `apps/web/lib/i18n/`: 2 files, [lib-i18n](web/lib-i18n.md)
 - web `apps/web/lib/order-draft/`: 8 files, [lib-order-draft](web/lib-order-draft.md)
@@ -144,5 +144,5 @@
 - packages `packages/pricing/`: 114 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 169 files, [types](packages/types.md)
+- packages `packages/types/`: 171 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)
