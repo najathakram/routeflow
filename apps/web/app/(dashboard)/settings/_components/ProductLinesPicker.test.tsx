@@ -67,12 +67,16 @@ jest.mock("@/lib/api/my-permissions", () => ({
 }));
 const mockPost = jest.fn();
 let mockLast: unknown = null;
+let mockLastFails = false;
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     post: async (url: string, body: unknown) => ({ data: await mockPost(url, body) }),
     get: async (url: string, cfg?: unknown) => {
       mockGet(url, cfg);
-      if (url === "/products/family-links/last") return { data: { last: mockLast } };
+      if (url === "/products/family-links/last") {
+        if (mockLastFails) throw new Error("Network Error");
+        return { data: { last: mockLast } };
+      }
       if (url !== "/products")
         return { data: { productTotalsPlaces: ["invoices"], productLines: mockLines } };
       if (mockReadFails) throw new Error("down");
@@ -98,7 +102,7 @@ beforeEach(() => {
   mockDenied = ["CATALOG"];
   mockPending = mockReadFailed = false;
   mockLast = null;
-  localStorage.clear();
+  mockLastFails = false;
   mockProducts = [...KITS, ...SCENTS, product("Acme Tray")];
   mockSaveFails = mockReadFails = false;
   mockHold = mockError = undefined;
@@ -124,7 +128,8 @@ const catalogReads = () => mockGet.mock.calls.filter(([url]) => url === "/produc
 const start = () => renderWithProviders(<ProductTotalsCard />);
 const find = async () => {
   const card = start();
-  await userEvent.click(await screen.findByRole("button", { name: "Find product lines" }));
+  const what = mockDenied.length || mockPending || mockReadFailed ? "lines" : "families";
+  await userEvent.click(await screen.findByRole("button", { name: `Find product ${what}` }));
   return card;
 };
 /** Ticks every line without a note. */
@@ -770,7 +775,7 @@ describe("ProductLinesPicker (W-2719)", () => {
     await tickAll();
     await userEvent.click(what === "Product lines" ? button("Add 1 product line") : box("Orders"));
     const lines =
-      "This may not have been saved. Your ticks and names are still here. Press Find product lines to see what was saved, then try again.";
+      "This may not have been saved. Your ticks and names are still here. Search again to see what was saved, then try again.";
     const said = what === "Product lines" ? lines : expect.stringContaining("Refresh");
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith({
@@ -1089,7 +1094,7 @@ describe("ProductLinesPicker makes families (W-3743)", () => {
     expect(sent()[0].linkId).toBeTruthy();
     expect(sent()[1].linkId).toBe(sent()[0].linkId);
     expect(mockPatch).not.toHaveBeenCalled();
-    expect(await screen.findByText("No new product lines found.")).toBeVisible();
+    expect(await screen.findByText("No new product families found.")).toBeVisible();
     expect(screen.getByText("2 families are ready.").parentElement).toHaveFocus();
   });
 
@@ -1123,6 +1128,32 @@ describe("ProductLinesPicker makes families (W-3743)", () => {
     await press("Make 1 family");
     expect(await screen.findByText("1 family is ready.")).toBeVisible();
     expect(sent().map((b) => b.familyName)).toEqual([KIT, CUP, CUP]);
+  });
+
+  it("the first request fails: no result line, the ticks stay; the headings say families", async () => {
+    mockPost.mockRejectedValue(lost);
+    await find();
+    expect(screen.getByRole("heading", { name: "Product families" })).toBeVisible();
+    await tickAll();
+    await press("Make 2 families");
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    expect(await screen.findAllByRole("button", { name: "Make 2 families" })).toHaveLength(2);
+    expect(screen.queryByText(/ready\.$/)).toBeNull();
+  });
+
+  it("the last press can't be read after a make: it says so, hides the older Undo, and tries again", async () => {
+    mockLast = { linkId: "old", at: "2026-12-30T18:00:00Z", families: 1, products: 9 };
+    await find();
+    await screen.findAllByRole("button", { name: "Undo grouping 9 products" });
+    await tickAll();
+    mockLastFails = true;
+    await press("Make 2 families");
+    expect(await screen.findByText(/^Couldn't read what was grouped last/)).toBeVisible();
+    expect(undo()).toBeNull();
+    mockLastFails = false;
+    await press("Try again");
+    expect(await screen.findAllByRole("button", { name: "Undo grouping 3 products" })).toBeTruthy();
+    expect(screen.queryByText(/^Couldn't read what was grouped last/)).toBeNull();
   });
 
   it("a family the server refuses is listed, and the next ones are made", async () => {
@@ -1209,27 +1240,103 @@ describe("ProductLinesPicker makes families (W-3743)", () => {
     await find();
     await tickAll();
     await press("Make 1 family");
-    expect(await screen.findByText("0 families are ready.")).toBeVisible();
+    expect(await screen.findByText("These stayed as they were:")).toBeVisible();
+    expect(screen.queryByText(/ready\.$/)).toBeNull();
     expect(screen.getByRole("listitem")).toHaveTextContent(`Acme Kit 30K Lime 5-CT: ${why}`);
   });
 
-  it("lines saved as names are offered under their name; made, they leave the list, and Undo brings them back", async () => {
-    const mine = saved("My kits", ...names(KITS), "Acme Kit 30K Old 5-CT");
-    mockLines = [mine];
-    await find();
-    await userEvent.click(await screen.findByRole("checkbox", { name: "My kits 3 products" }));
-    await press("Make 1 family");
-    await screen.findByText("1 family is ready.");
-    expect(sent()[0].familyName).toBe("My kits");
-    // the archived product isn't in the family: older invoices still count it in the line
-    await waitFor(() => expect(mockLines).toEqual([saved("My kits", "Acme Kit 30K Old 5-CT")]));
+  describe("lines saved as names stay whole", () => {
+    const mine = saved("My kits", ...names(KITS));
+    const free = () => {
+      mockProducts = KITS;
+      mockLast = null;
+      return { done: names(KITS), kept: [], next: null };
+    };
+    const make = async () => {
+      // the offer stands above the saved line
+      const offers = await screen.findAllByRole("checkbox", { name: "My kits 3 products" });
+      expect(offers).toHaveLength(2);
+      await userEvent.click(offers[0]);
+      await press("Make 1 family");
+    };
+    const takeBack = async () => {
+      mockPost.mockImplementation(free);
+      await press("Undo grouping 3 products");
+      await screen.findByText("3 products are on their own again.");
+    };
+    beforeEach(() => {
+      mockLines = [mine];
+      mockProducts = KITS;
+    });
+    /** No settings are written at any time: that also needs the right to change them. */
+    afterEach(() => {
+      expect(mockLines).toEqual([mine]);
+      expect(mockPatch).not.toHaveBeenCalled();
+    });
 
-    mockPost.mockImplementation(() => ({ done: names(KITS), kept: [], next: null }));
-    await press("Undo grouping 3 products");
-    await screen.findByText("3 products are on their own again.");
-    await waitFor(() =>
-      expect([...mockLines[0].products].sort()).toEqual([...mine.products].sort()),
-    );
+    it("offered under the saved name; made, not offered again, and the card says what counts", async () => {
+      await find();
+      await make();
+      await screen.findByText("1 family is ready.");
+      expect(sent()[0].familyName).toBe("My kits");
+      expect(await screen.findByText("No new product families found.")).toBeVisible();
+      await openAdded("1 product line added");
+      expect(
+        screen.getByText("Products in a family count with their family instead."),
+      ).toBeVisible();
+    });
+
+    it("Undo in another browser", async () => {
+      const { unmount } = await find();
+      await make();
+      await screen.findByText("1 family is ready.");
+      unmount();
+      localStorage.clear();
+      start();
+      await takeBack();
+    });
+
+    it("the browser can't store anything", async () => {
+      const store = jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("full");
+      });
+      await find();
+      await make();
+      await screen.findByText("1 family is ready.");
+      await takeBack();
+      store.mockRestore();
+    });
+
+    it("the Undo's answer is lost, and nothing can be read: the button stays", async () => {
+      await find();
+      await make();
+      await screen.findByText("1 family is ready.");
+      mockPost.mockRejectedValueOnce(lost);
+      mockLastFails = true;
+      await press("Undo grouping 3 products");
+      await waitFor(() =>
+        expect(mockToast.mock.lastCall![0]).toMatchObject({ title: "Couldn't undo everything" }),
+      );
+      expect(screen.queryByText(/own again/)).toBeNull();
+      mockLastFails = false;
+      await takeBack();
+    });
+
+    it("the family's answer is lost, pressed again, then Undo", async () => {
+      mockPost.mockImplementationOnce((_url, body) => {
+        const before = mockProducts;
+        join(body);
+        mockProducts = before; // the page still offers them
+        throw lost;
+      });
+      await find();
+      await make();
+      await waitFor(() => expect(mockToast).toHaveBeenCalled());
+      await press("Make 1 family");
+      await screen.findByText("1 family is ready.");
+      expect(sent()).toHaveLength(2);
+      await takeBack();
+    });
   });
 
   it("after a reload Undo is there without a search; it goes on to the end and lists what stayed", async () => {

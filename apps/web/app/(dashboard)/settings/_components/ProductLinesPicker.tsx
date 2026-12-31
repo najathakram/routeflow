@@ -80,6 +80,7 @@ export function ProductLinesPicker({
   const families = !pending && !isUnread && !denied.includes("CATALOG");
   const links = useFamilyLinks(families);
   const { last, running, outcome } = links;
+  const what = families ? "families" : "lines";
   const busy = !!saving || !!running;
   const result = React.useRef<HTMLDivElement>(null);
   /** The products left out of a ticked line, by product id. */
@@ -199,7 +200,7 @@ export function ProductLinesPicker({
       familyId: l.families[0]?.id,
       products: l.take,
     }));
-    const done = await links.make(orders, picked);
+    const done = await links.make(orders);
     setTicks((now) => now.filter((id) => !done.includes(id)));
   };
   const keysOf = (of: typeof lines) => new Set(of.map((l) => lineNameKey(l.final))).size;
@@ -330,7 +331,7 @@ export function ProductLinesPicker({
   return (
     <section aria-labelledby="product-lines" className="mt-4 border-t border-surface-border pt-4">
       <h4 id="product-lines" ref={heading} tabIndex={-1} className="text-sm font-medium text-navy">
-        Product lines
+        Product {what}
       </h4>
       <p className="mb-3 text-xs text-navy/70">
         {families
@@ -348,7 +349,7 @@ export function ProductLinesPicker({
           setAsked(true);
         }}
       >
-        Find product lines
+        Find product {what}
       </Button>
       <p role="status" className="mt-2 text-xs text-navy/70">
         {running
@@ -357,10 +358,10 @@ export function ProductLinesPicker({
             ? "Reading your products…"
             : catalog.isError
               ? "Couldn't read your products."
-              : products && !lines.length && "No new product lines found."}
+              : products && !lines.length && `No new product ${what} found.`}
       </p>
       <div ref={result} tabIndex={-1} className="text-sm text-navy">
-        {outcome && <p className="mt-2">{outcome.text}</p>}
+        {outcome?.text && <p className="mt-2">{outcome.text}</p>}
         {!!outcome?.left.length && (
           <>
             <p className="mt-2 font-medium">These stayed as they were:</p>
@@ -372,6 +373,20 @@ export function ProductLinesPicker({
           </>
         )}
       </div>
+      {families && links.isLastUnread && (
+        <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-navy">
+          Couldn&apos;t read what was grouped last, so Undo isn&apos;t shown.
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-[44px] aria-disabled:opacity-50"
+            aria-disabled={links.isReadingLast}
+            onClick={() => !links.isReadingLast && links.readLast()}
+          >
+            Try again
+          </Button>
+        </div>
+      )}
       {(plain.length > 0 || (lines.length > 0 && (families || undoable.length > 0 || notice))) && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           {plain.length > 0 && (
@@ -415,7 +430,9 @@ export function ProductLinesPicker({
             {`${countOf(picked.length, "product line")} added`}
           </summary>
           <p className="text-xs text-navy/70">
-            Products grouped as variants count with their group instead.
+            {families
+              ? "Products in a family count with their family instead."
+              : "Products grouped as variants count with their group instead."}
           </p>
           {picked.map(({ name, products: inLine }, row) => (
             <div key={name}>

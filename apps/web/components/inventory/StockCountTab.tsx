@@ -20,6 +20,7 @@ import {
 
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
+import { isFamilyProduct, sellableOnly } from "@/lib/product-search-groups";
 import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { useAuth } from "@/lib/auth-context";
@@ -475,13 +476,14 @@ export function StockCountTab() {
       category?: string | null;
       averageCost?: number | null;
       isActive?: boolean;
+      kind?: string | null;
     }>;
     const skuExact: typeof items = [];
     const skuPrefix: typeof items = [];
     const nameMatch: typeof items = [];
     const other: typeof items = [];
     for (const p of items) {
-      if (p.isActive === false) continue;
+      if (p.isActive === false || isFamilyProduct(p)) continue;
       const sku = (p.sku ?? "").toLowerCase();
       const name = p.name.toLowerCase();
       const cat = (p.category ?? "").toLowerCase();
@@ -505,8 +507,8 @@ export function StockCountTab() {
   }, [suggestOpen]);
 
   const totalActiveProducts = React.useMemo(() => {
-    const items = (stockOverview ?? []) as Array<{ isActive?: boolean }>;
-    return items.filter((p) => p.isActive !== false).length;
+    const items = (stockOverview ?? []) as Array<{ isActive?: boolean; kind?: string | null }>;
+    return sellableOnly(items).filter((p) => p.isActive !== false).length;
   }, [stockOverview]);
   const uncountedCount = Math.max(0, totalActiveProducts - rows.length);
 

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { flavorInName, lineNameKey, type ProductLine } from "@routeflow/pricing";
+import { flavorInName } from "@routeflow/pricing";
 import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
@@ -9,7 +9,6 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { groupAssignErrorCopy } from "@/lib/group-assign-error-copy";
 import { newClientId } from "@/lib/new-client-id";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
-import { useUpdateInvoiceSettings } from "./invoices";
 import { chunkIds, invalidateProductSet, type BulkAssignParentResult } from "./products";
 
 /** One ticked line: a family to make (or, with `familyId`, to add to) and the products that join it. */
@@ -20,6 +19,7 @@ export interface FamilyOrder {
   products: Array<{ id: string; name: string }>;
 }
 export interface FamilyOutcome {
+  /** Empty when nothing was done. */
   text: string;
   /** What stayed out, by name, and why. */
   left: Array<{ name: string; reason: string }>;
@@ -62,24 +62,14 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   }
 }
 
-/** The saved lines a press took products off, for its Undo, also after a reload (this browser). */
-const savedKey = (linkId: string) => `rf.family-link.${linkId}`;
-function readSaved(linkId: string): ProductLine[] {
-  try {
-    return JSON.parse(localStorage.getItem(savedKey(linkId)) ?? "[]");
-  } catch {
-    return [];
-  }
-}
-
 /**
  * W-3743: makes product families one request at a time, all under one link id, and takes the last press back. Leaving
- * the page stops it after the request that runs: what is done stays, and the next press goes on.
+ * the page stops it after the request that runs: what is done stays, and the next press goes on. Lines saved as names
+ * stay saved: a family counts first, and after the Undo they count again.
  */
 export function useFamilyLinks(isOn: boolean) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const settings = useUpdateInvoiceSettings();
   const last = useQuery<LastLink | null>({
     queryKey: ["products", "family-links", "last"], // read again with the products, after each change of them
     queryFn: () => apiClient.get("/products/family-links/last").then((r) => r.data.last ?? null),
@@ -87,6 +77,8 @@ export function useFamilyLinks(isOn: boolean) {
   });
   const [running, setRunning] = React.useState<{ what: "make" | "undo"; text: string }>();
   const [outcome, setOutcome] = React.useState<FamilyOutcome>();
+  /** The press this page made or took back last: its Undo stays, also when the newest press can't be read. */
+  const pressed = React.useRef<string>(undefined);
   const isHere = React.useRef(true);
   React.useEffect(() => {
     isHere.current = true;
@@ -104,15 +96,14 @@ export function useFamilyLinks(isOn: boolean) {
   const finish = (result: FamilyOutcome) => {
     invalidateProductSet(qc);
     setRunning(undefined);
-    setOutcome(result);
+    setOutcome(result.text || result.left.length ? result : undefined);
   };
 
-  /** Answers the ids of the orders that are done, not of a refused one; `saved`: the lines saved as names. */
-  const make = async (orders: FamilyOrder[], saved: ProductLine[]): Promise<string[]> => {
-    const linkId = newClientId();
+  /** Answers the ids of the orders that are done, not of a refused one. */
+  const make = async (orders: FamilyOrder[]): Promise<string[]> => {
+    const linkId = (pressed.current = newClientId());
     const done: string[] = [];
     const ready = new Set<string>();
-    const linked = new Set<string>(); // names
     const left: FamilyOutcome["left"] = [];
     setOutcome(undefined);
     for (const [i, order] of orders.entries()) {
@@ -137,7 +128,6 @@ export function useFamilyLinks(isOn: boolean) {
           );
           const family = answer.family.id;
           familyId = family;
-          answer.succeeded.forEach((id) => linked.add(lineNameKey(nameOf.get(id) ?? "")));
           if (answer.succeeded.some((id) => id !== family)) ready.add(family);
           left.push(
             ...answer.failed.map((f) => ({ name: nameOf.get(f.id) ?? "", reason: f.reason })),
@@ -153,29 +143,18 @@ export function useFamilyLinks(isOn: boolean) {
         left.push({ name: order.name, reason });
       }
     }
-    left.forEach((l) => linked.delete(lineNameKey(l.name))); // two products can have one name
-    // the family counts them now: their names leave the saved lines, and the Undo puts them back
-    const off = saved
-      .map((l) => ({ ...l, products: l.products.filter((p) => linked.has(lineNameKey(p))) }))
-      .filter((l) => l.products.length);
-    if (off.length) {
-      try {
-        localStorage.setItem(savedKey(linkId), JSON.stringify(off));
-      } catch {
-        /* storage unavailable: the Undo gives back the products, not the saved names */
-      }
-      settings.mutate({ productLinesOff: off.flatMap((l) => l.products) }); // offline it waits: not awaited
-    }
-    const isOne = ready.size === 1;
-    finish({ text: `${familyCount(ready.size)} ${isOne ? "is" : "are"} ready.`, left });
+    const text = `${familyCount(ready.size)} ${ready.size === 1 ? "is" : "are"} ready.`;
+    finish({ text: ready.size ? text : "", left });
     return done;
   };
 
   const undo = async ({ linkId, products }: LastLink): Promise<void> => {
     const left: FamilyOutcome["left"] = [];
     let back = 0;
+    let none = "Nothing was left to undo.";
     let after: string | null = null;
     setOutcome(undefined);
+    pressed.current = linkId;
     try {
       do {
         setRunning({ what: "undo", text: `${Math.min(back, products)} of ${products} taken back` });
@@ -188,23 +167,20 @@ export function useFamilyLinks(isOn: boolean) {
         left.push(...answer.kept.map(({ name, reason }) => ({ name, reason })));
         after = answer.next;
       } while (after && isHere.current);
-      const saved = after ? [] : readSaved(linkId);
-      if (saved.length)
-        settings.mutate(
-          { productLinesOn: saved },
-          { onSuccess: () => localStorage.removeItem(savedKey(linkId)) },
-        );
     } catch (err) {
       fail(err, "Couldn't undo everything", "Press Undo again for the rest.");
+      none = "";
     }
-    finish({
-      text: `${productCount(back)} ${back === 1 ? "is on its" : "are on their"} own again.`,
-      left,
-    });
+    const text = `${productCount(back)} ${back === 1 ? "is on its" : "are on their"} own again.`;
+    finish({ text: back ? text : left.length ? "" : none, left });
   };
 
+  const isLastUnread = last.isError && (!last.data || last.data.linkId !== pressed.current);
   return {
-    last: last.data ?? undefined,
+    /** Not the one read before, when the newest can't be read: Undo would take back another press. */
+    last: isLastUnread ? undefined : (last.data ?? undefined),
+    isLastUnread,
+    readLast: () => void last.refetch(),
     /** The last press may be another one by now. */
     isReadingLast: last.isFetching,
     running,
