@@ -5,11 +5,14 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Badge, type BadgeVariant, Button, Card, PageHeader } from "@routeflow/ui/web";
 import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
+import { HiddenCost } from "@/components/HiddenCost";
 import { usePageTitle } from "@/lib/page-title-context";
 import { displayProductName } from "@/lib/product-display";
 import { fmt, fmtDate } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
+import { costHidden } from "@routeflow/types";
 import {
+  byVarianceSize,
   computeCountedAfter,
   computeQtyVariance,
   useStockCountSession,
@@ -47,7 +50,7 @@ export default function StockCountDetailPage() {
       const dollarVariance = roundMoney(qtyVariance * avgCost);
       return { line: l, after, qtyVariance, dollarVariance };
     })
-    .sort((a, b) => Math.abs(b.dollarVariance) - Math.abs(a.dollarVariance));
+    .sort(byVarianceSize);
 
   const changed = previews.filter((p) => p.qtyVariance !== 0);
   const netVariance = roundMoney(changed.reduce((s, p) => s + p.dollarVariance, 0));
@@ -129,10 +132,14 @@ export default function StockCountDetailPage() {
                   : "text-danger"
             }`}
           >
-            <Cost>
-              {netVariance > 0 ? "+" : netVariance < 0 ? "−" : ""}
-              {fmt(Math.abs(netVariance))}
-            </Cost>
+            {costHidden(session) ? (
+              <HiddenCost />
+            ) : (
+              <Cost>
+                {netVariance > 0 ? "+" : netVariance < 0 ? "−" : ""}
+                {fmt(Math.abs(netVariance))}
+              </Cost>
+            )}
           </p>
         </Card>
         <Card className="space-y-1">
@@ -225,14 +232,20 @@ export default function StockCountDetailPage() {
                         : "text-navy/70"
                   }`}
                 >
-                  <Cost>
-                    {dollarVariance > 0 ? "+" : dollarVariance < 0 ? "−" : ""}
-                    {fmt(Math.abs(dollarVariance))}
-                  </Cost>
+                  {costHidden(session) ? (
+                    <HiddenCost />
+                  ) : (
+                    <Cost>
+                      {dollarVariance > 0 ? "+" : dollarVariance < 0 ? "−" : ""}
+                      {fmt(Math.abs(dollarVariance))}
+                    </Cost>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-navy/70">
                   {line.unitCostOverride != null ? (
                     <Cost>{`$${Number(line.unitCostOverride).toFixed(4)}`}</Cost>
+                  ) : line.unitCostSet ? (
+                    <HiddenCost />
                   ) : (
                     "—"
                   )}

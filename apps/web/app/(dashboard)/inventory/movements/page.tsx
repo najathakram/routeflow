@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { MovementsExportButton } from "./_components/MovementsExportButton";
-import { noteNamesCost } from "./note-names-cost";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Badge, Button, ScrollShadow, cn, badgeStatusLabel } from "@routeflow/ui/web";
@@ -13,7 +12,7 @@ import {
   type MovementType,
 } from "@routeflow/types";
 import { usePageTitle } from "@/lib/page-title-context";
-import { costHidden } from "@routeflow/types";
+import { costHidden, noteNamesCost } from "@routeflow/types";
 import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useStockMovements } from "@/lib/api/inventory";
