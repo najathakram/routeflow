@@ -593,7 +593,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect((await t.invoicesOf(drafted.id)).map((i) => i.status)).toEqual(["DRAFT"]);
   }, 120_000);
 
-  it("(8) W-1806: finalize restamps a draft saved 20 days ago (Net 30 from the finalize day); a regulated sibling keeps its issue date = its ledger soldAt", async () => {
+  it("(8) W-1806: finalize restamps a draft saved 20 days ago (Net 30 from the finalize day); W-3776: its regulated sibling moves too, and the ledger row is on that day", async () => {
     const t = await seed();
     const { prisma } = h;
     const cat = await prisma.trackedCategory.create({
@@ -619,10 +619,12 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     await t.draft(key, { items: [...t.items, { productId: excise.id, qty: 1 }] });
     const [order] = await t.orders(key);
     expect(await t.invoicesOf(order.id)).toHaveLength(2); // the standard invoice and its regulated -R1 sibling
-    const held = await prisma.regulatedSalesLedger.findMany({
-      where: { tenantId: t.tenantId, orderId: order.id, entryType: "SALE" },
+    const ledgerRows = () =>
+      prisma.regulatedSalesLedger.findMany({ where: { tenantId: t.tenantId, orderId: order.id } });
+    expect(await ledgerRows()).toEqual([]); // W-3776: a draft writes no record
+    const { invoiceId: regulatedId } = await prisma.invoiceItem.findFirstOrThrow({
+      where: { trackedCategoryId: cat.id, invoice: { orderId: order.id } },
     });
-    const regulatedId = held[0].invoiceId as string;
     const standardId = (await t.invoicesOf(order.id)).find((i) => i.id !== regulatedId)!.id;
     const day = (offset: number) => {
       const d = new Date();
@@ -631,14 +633,10 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       return d;
     };
     const dayStr = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
-    // the draft was saved 20 days ago: the dates AND the excise row's soldAt were booked on that day
+    // the draft was saved 20 days ago
     await prisma.invoice.updateMany({
       where: { orderId: order.id },
       data: { issueDate: day(-20), dueDate: day(10), paymentTermsLabel: "Net 30" },
-    });
-    await prisma.regulatedSalesLedger.updateMany({
-      where: { tenantId: t.tenantId, orderId: order.id },
-      data: { soldAt: day(-20) },
     });
     const money = (rows: Array<{ id: string; total: unknown; subtotal: unknown }>) =>
       rows.map((i) => [i.id, Number(i.total), Number(i.subtotal)]);
@@ -651,13 +649,12 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     const reg = after.find((i) => i.id === regulatedId)!;
     expect([dayStr(day(0)), dayStr(new Date())]).toContain(dayStr(std.issueDate)); // onto the finalize day
     expect(dayStr(std.dueDate)).toBe(dayStr(new Date(+std.issueDate! + 30 * 86_400_000))); // Net 30 from it
-    // the regulated sibling is NOT restamped: its issue date still equals the ledger row's soldAt day
-    const sold = await prisma.regulatedSalesLedger.findMany({
-      where: { tenantId: t.tenantId, invoiceId: regulatedId, entryType: "SALE" },
-    });
-    expect(dayStr(reg.issueDate)).toBe(dayStr(day(-20)));
-    expect(dayStr(reg.issueDate)).toBe(dayStr(sold[0].soldAt));
-    expect(dayStr(reg.dueDate)).toBe(dayStr(day(10))); // exactly as on master
+    // W-3776: the regulated sibling moves with it, and its one ledger row is on the same day
+    const sold = await ledgerRows();
+    expect(sold.map((r) => [r.entryType, r.invoiceId])).toEqual([["SALE", regulatedId]]);
+    expect(dayStr(reg.issueDate)).toBe(dayStr(std.issueDate));
+    expect(dayStr(sold[0].soldAt)).toBe(dayStr(reg.issueDate));
+    expect(dayStr(reg.dueDate)).toBe(dayStr(std.dueDate));
     expect(after.every((i) => i.status === "SENT")).toBe(true);
     expect(money(after)).toEqual(moneyBefore); // no money field moved
   }, 120_000);

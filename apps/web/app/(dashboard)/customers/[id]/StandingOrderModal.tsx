@@ -3,6 +3,7 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Modal, Button, cn, useToast } from "@routeflow/ui/web";
+import { SearchPickList } from "@/components/SearchPickList";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
@@ -12,6 +13,7 @@ import {
   type OrderTemplate,
 } from "@/lib/api/order-templates";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { newClientId } from "@/lib/new-client-id";
 
 // ─── Day of week config ───────────────────────────────────────────────────────
@@ -265,12 +267,13 @@ export function StandingOrderModal({
 
   return (
     <Modal
-      scroll={false} // B1444: CLIP
       open={isOpen}
       onClose={onClose}
       title={isEditing ? "Edit Standing Order" : "Add Standing Order"}
       description="Create a recurring order template that auto-generates orders on selected days."
-      className="max-w-2xl"
+      onInteractOutside={keepScreenFillingWindow}
+      onEscapeKeyDown={closeListFirst}
+      className="max-w-2xl supports-[height:100dvh]:max-h-[92dvh]"
       footer={
         <>
           <Button variant="secondary" type="button" onClick={onClose} disabled={isPending}>
@@ -282,12 +285,7 @@ export function StandingOrderModal({
         </>
       }
     >
-      <form
-        id="standing-order-form"
-        onSubmit={handleSubmit}
-        noValidate
-        className="max-h-[65vh] overflow-y-auto pr-1"
-      >
+      <form id="standing-order-form" onSubmit={handleSubmit} noValidate>
         <div className="space-y-5">
           {apiError && (
             <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
@@ -347,42 +345,34 @@ export function StandingOrderModal({
               Products <span className="text-danger">*</span>
             </p>
 
-            <div className="relative">
-              <input
-                type="search"
-                placeholder="Search products to add…"
-                value={productSearch}
-                onChange={(e) => {
-                  setProductSearch(e.target.value);
-                  setItemsError("");
-                }}
-                className={cn(
-                  "h-10 w-full rounded border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:outline-none focus:ring-2 focus:ring-brand-500",
-                  itemsError && lineItems.length === 0 ? "border-danger" : "border-surface-border",
-                )}
-              />
-              {filteredProducts.length > 0 && productSearch && (
-                <ul className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
-                  {filteredProducts.map((p: any) => (
-                    <li key={p.id}>
-                      <button
-                        type="button"
-                        onClick={() => addLineItem(p)}
-                        className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
-                      >
-                        <div>
-                          <span className="font-medium">{displayProductName(p)}</span>
-                          <span className="ml-2 text-xs text-navy/70">{p.unit}</span>
-                        </div>
-                        <span className="text-xs font-medium text-navy/70">
-                          ${Number(p.pricePerUnit ?? 0).toFixed(2)}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+            <SearchPickList<any>
+              label="Products"
+              placeholder="Search products to add…"
+              value={productSearch}
+              onValueChange={(v) => {
+                setProductSearch(v);
+                setItemsError("");
+              }}
+              items={filteredProducts}
+              ready={!!productSearch}
+              onPick={addLineItem}
+              className={cn(
+                "h-10 w-full rounded border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:outline-none focus:ring-2 focus:ring-brand-500",
+                itemsError && lineItems.length === 0 ? "border-danger" : "border-surface-border",
               )}
-            </div>
+              rowClassName="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
+              renderRow={(p) => (
+                <>
+                  <div>
+                    <span className="font-medium">{displayProductName(p)}</span>
+                    <span className="ml-2 text-xs text-navy/70">{p.unit}</span>
+                  </div>
+                  <span className="text-xs font-medium text-navy/70">
+                    ${Number(p.pricePerUnit ?? 0).toFixed(2)}
+                  </span>
+                </>
+              )}
+            />
 
             {itemsError && lineItems.length === 0 && (
               <p className="text-xs text-danger">{itemsError}</p>

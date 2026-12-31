@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { SearchableProductPicker } from "@/components/SearchableProductPicker";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
+import { sellableOnly } from "@/lib/product-search-groups";
 import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { formatQtySplit, normalizeBoxesPieces } from "@routeflow/pricing";
@@ -95,6 +96,7 @@ export function QuickRestockModal({
     setScanLoading(true);
     try {
       const result = await resolveProductByCode(code);
+      const matches = result.notFound ? [] : sellableOnly<any>(result.matches ?? [result.product]);
       if (result.archived) {
         // F30 / R5: restocking a retired product would post stock movements
         // against something the tenant has taken out of service. Name it
@@ -104,11 +106,11 @@ export function QuickRestockModal({
           description: "Reactivate it on the Products page, then restock it.",
           variant: "error",
         });
-      } else if (!result.notFound && (result.suggestion || result.ambiguous)) {
+      } else if (matches.length && (result.suggestion || result.ambiguous)) {
         // B1219: a fuzzy guess selects the product only after the operator confirms it.
-        setScanMatches(result.matches?.length ? result.matches : [result.product]);
-      } else if (!result.notFound) {
-        setForm((f) => ({ ...f, productId: result.product.id }));
+        setScanMatches(matches);
+      } else if (matches.length) {
+        setForm((f) => ({ ...f, productId: matches[0].id }));
         qtyInputRef.current?.focus();
       } else {
         scanToast({

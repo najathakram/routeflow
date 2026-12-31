@@ -527,6 +527,13 @@ describe("B736 — every rebuildSiblingDrafts caller selects the fields the core
     }
   });
 
+  it("W-3855: every caller's items select carries productId too (a swapped line drops the old pack)", () => {
+    const missing = findCallers().filter(
+      (c) => !/\bproductId\b/.test(itemsSubBlock(c.selectBlock)),
+    );
+    expect(missing.map((c) => c.methodName)).toEqual([]);
+  });
+
   it("every caller selects shippingFee + discount (the sibling-fee placement and total calc)", () => {
     const callers = findCallers();
     for (const c of callers) {

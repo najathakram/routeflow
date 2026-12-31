@@ -1,0 +1,108 @@
+[
+  {
+    "what": "3 whole Cases, no pack",
+    "line": "WHOLE",
+    "to": "Tray",
+    "body": { "qty": 36, "unitLabel": null },
+    "stored": {
+      "qty": 36,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitPrice": 5,
+      "subtotal": 180
+    },
+    "again": { "qty": 36 }
+  },
+  {
+    "what": "3 Cases + 8 pcs, no pack",
+    "line": "PART",
+    "to": "Tray",
+    "body": { "qty": 44, "unitLabel": null },
+    "stored": {
+      "qty": 44,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitPrice": 5,
+      "subtotal": 220
+    },
+    "again": { "qty": 44 }
+  },
+  {
+    "what": "3 Cases + 8 pcs, a pack of 6",
+    "line": "PART",
+    "to": "Crate",
+    "body": { "qty": 44, "boxes": 7, "pieces": 2, "unitLabel": null },
+    "stored": {
+      "qty": 44,
+      "boxes": 7,
+      "pieces": 2,
+      "unitsPerBox": 6,
+      "unitPrice": 24,
+      "subtotal": 176
+    },
+    "again": { "qty": 44, "boxes": 7, "pieces": 2 }
+  },
+  {
+    "what": "3 Cases + 8 pcs, 4.00 typed",
+    "line": "PART",
+    "to": "Tray",
+    "price": "4",
+    "body": { "qty": 44, "unitPrice": 4, "unitLabel": null },
+    "stored": {
+      "qty": 44,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitPrice": 4,
+      "subtotal": 176
+    },
+    "again": { "qty": 44 }
+  },
+  {
+    "what": "5 Each",
+    "line": "EACH",
+    "to": "Tray",
+    "body": { "qty": 5, "unitLabel": null },
+    "stored": {
+      "qty": 5,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitPrice": 5,
+      "subtotal": 25
+    },
+    "again": { "qty": 5 }
+  },
+  {
+    "what": "not sold by a unit: 5 single",
+    "line": "SINGLE",
+    "to": "Tray",
+    "body": { "qty": 5 },
+    "stored": {
+      "qty": 5,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitPrice": 5,
+      "subtotal": 25
+    },
+    "again": { "qty": 5 }
+  },
+  {
+    "what": "not sold by a unit: 3 boxes + 8 pcs",
+    "line": "BOXED",
+    "to": "Crate",
+    "body": { "qty": 44, "boxes": 7, "pieces": 2 },
+    "stored": {
+      "qty": 44,
+      "boxes": 7,
+      "pieces": 2,
+      "unitsPerBox": 6,
+      "unitPrice": 24,
+      "subtotal": 176
+    },
+    "again": { "qty": 44, "boxes": 7, "pieces": 2 }
+  }
+]

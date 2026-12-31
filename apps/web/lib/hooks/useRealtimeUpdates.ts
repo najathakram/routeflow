@@ -148,6 +148,7 @@ export function useRealtimeUpdates(enabled = true) {
         void qc.invalidateQueries({ queryKey: ["credit-notes"] });
         void qc.invalidateQueries({ queryKey: ["credit-notes", data.creditNoteId] });
         void qc.invalidateQueries({ queryKey: ["customers", data.customerId, "statement"] });
+        invalidateInvoiceMoney(qc); // W-3754: the void puts the amount back on the invoice it came off
       },
     );
 

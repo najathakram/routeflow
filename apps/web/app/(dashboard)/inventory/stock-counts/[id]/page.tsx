@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Badge, type BadgeVariant, Button, Card, PageHeader } from "@routeflow/ui/web";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { usePageTitle } from "@/lib/page-title-context";
 import { displayProductName } from "@/lib/product-display";
 import { fmt, fmtDate } from "@/lib/formatting";
@@ -27,6 +28,7 @@ export default function StockCountDetailPage() {
   const router = useRouter();
   const { setTitle } = usePageTitle();
   const { data: session, isLoading } = useStockCountSession(params.id);
+  const { shown: costShown } = useCostDisplay();
 
   React.useEffect(() => {
     setTitle(session?.name || "Stock Count");
@@ -78,6 +80,7 @@ export default function StockCountDetailPage() {
         subtitle={`Started ${fmtDate(session.startedAt)}${session.startedBy ? ` by ${session.startedBy.username}` : ""}`}
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
+            <CostEye />
             <Badge variant={statusMeta.variant} label={statusMeta.label} />
             {session.status === "COMMITTED" && (
               <Button
@@ -119,11 +122,17 @@ export default function StockCountDetailPage() {
           </p>
           <p
             className={`text-xl font-bold ${
-              netVariance > 0 ? "text-success" : netVariance < 0 ? "text-danger" : "text-navy"
+              !costShown || netVariance === 0
+                ? "text-navy"
+                : netVariance > 0
+                  ? "text-success"
+                  : "text-danger"
             }`}
           >
-            {netVariance > 0 ? "+" : netVariance < 0 ? "−" : ""}
-            {fmt(Math.abs(netVariance))}
+            <Cost>
+              {netVariance > 0 ? "+" : netVariance < 0 ? "−" : ""}
+              {fmt(Math.abs(netVariance))}
+            </Cost>
           </p>
         </Card>
         <Card className="space-y-1">
@@ -216,13 +225,17 @@ export default function StockCountDetailPage() {
                         : "text-navy/70"
                   }`}
                 >
-                  {dollarVariance > 0 ? "+" : dollarVariance < 0 ? "−" : ""}
-                  {fmt(Math.abs(dollarVariance))}
+                  <Cost>
+                    {dollarVariance > 0 ? "+" : dollarVariance < 0 ? "−" : ""}
+                    {fmt(Math.abs(dollarVariance))}
+                  </Cost>
                 </td>
                 <td className="px-4 py-3 text-navy/70">
-                  {line.unitCostOverride != null
-                    ? `$${Number(line.unitCostOverride).toFixed(4)}`
-                    : "—"}
+                  {line.unitCostOverride != null ? (
+                    <Cost>{`$${Number(line.unitCostOverride).toFixed(4)}`}</Cost>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td className="px-4 py-3 text-navy/70">{counterName(line.countedById)}</td>
               </tr>

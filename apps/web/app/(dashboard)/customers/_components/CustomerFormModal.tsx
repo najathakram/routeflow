@@ -12,6 +12,7 @@ import { Building2, ChevronDown, User } from "lucide-react";
 import { Modal, Input, Textarea, Select, Button, useToast, cn } from "@routeflow/ui/web";
 import { useCreateCustomer, useUpdateCustomer } from "@/lib/api/customers";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
+import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { isInternalEmail } from "@/lib/formatting";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { SALES_AGENTS_ADDON } from "@/lib/api/addons";
@@ -580,7 +581,6 @@ export function CustomerFormModal({
 
   return (
     <Modal
-      scroll={false} // B1444: CLIP
       open={isOpen}
       onClose={onClose}
       title={mode === "add" ? "Add Customer" : "Edit Customer"}
@@ -600,7 +600,9 @@ export function CustomerFormModal({
             }
           : undefined
       }
-      className="max-w-2xl"
+      onInteractOutside={keepScreenFillingWindow}
+      onEscapeKeyDown={closeListFirst}
+      className="max-w-2xl supports-[height:100dvh]:max-h-[92dvh]"
       footer={
         <>
           <Button variant="secondary" type="button" onClick={onClose}>
@@ -621,7 +623,6 @@ export function CustomerFormModal({
           onInvalid(errs);
         })}
         noValidate
-        className="max-h-[60vh] overflow-y-auto pr-1"
       >
         {/* API error banner */}
         {apiError && (

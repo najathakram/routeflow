@@ -3,18 +3,11 @@ import { WriteButton } from "@/lib/read-only-gate";
 /** The id of the bar's "why Save draft is off" line. */
 export const SALE_DRAFT_HINT_ID = "save-draft-off";
 
-/**
- * W-2627: why this sale cannot be SAVED as a draft, or null. A line the page cannot recognise as regulated is refused
- * by the server (REGULATED_SALE_ISSUES_NOW).
- */
+/** W-2627: why this sale cannot be SAVED as a draft, or null. */
 export function saleDraftBlocked(
-  items: ReadonlyArray<{ productId?: string }>,
-  categoryOf: (productId: string) => string | null | undefined,
   deliveredOn: string,
   saleToday: string | undefined,
 ): string | null {
-  if (items.some((i) => i.productId && categoryOf(i.productId)))
-    return "Invoices with regulated items are issued right away.";
   if (saleToday && deliveredOn && deliveredOn < saleToday)
     return "A draft can't keep a past delivery day. Issue it now, or set the day to today.";
   return null;
