@@ -128,6 +128,22 @@ describe("CostDisplay", () => {
     expect(/47\.31/.test(container.innerHTML)).toBe(shown);
   });
 
+  /** W-3786: these screens showed what the server sends to whoever opens them; the eye takes none of it away. */
+  it.each(
+    ["/purchase-orders", "/purchase-orders/po1/receive", "/settings/batch-import"].flatMap((path) =>
+      ["standard", "shown", "hidden", "off"].map((mode) => [path, mode] as const),
+    ),
+  )("%s, setting %s: an eye also without the Pricing right", (path, mode) => {
+    mockPath = path;
+    mockMode = mode;
+    mockDenied = { denied: ["PRICING"], pending: false };
+    const { container } = render(<Page />);
+    const starts = mode === "standard" || mode === "shown";
+    expect(/47\.31/.test(container.innerHTML)).toBe(starts);
+    fireEvent.click(eye(starts ? /^hide cost$/i : /^show cost$/i)!);
+    expect(/47\.31/.test(container.innerHTML)).toBe(!starts);
+  });
+
   /** Supplier bills belong to "Invoices & payments" (FINANCE): Pricing is not asked for there. */
   describe("on a supplier bill", () => {
     beforeEach(() => {

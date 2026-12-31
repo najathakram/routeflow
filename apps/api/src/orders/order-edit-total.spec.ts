@@ -96,6 +96,104 @@ describe("W-3683: the total of an order edit", () => {
     });
   });
 
+  describe("a place for each ask", () => {
+    type Going = { id: string; end: (how?: Error) => void };
+    const going: Going[] = [];
+    const orders: any = {
+      updateOrderItems: jest.fn(
+        (id: string) =>
+          new Promise((_, stop) => {
+            going.push({ id, end: (how) => stop(how ?? new EditDryRun(ANSWER)) });
+          }),
+      ),
+    };
+    const ask = (id: string) => askEditTotal(orders, id, {} as any, { role: "OPERATOR" } as any);
+    const settle = () => jest.advanceTimersByTimeAsync(0);
+    const running = () => going.map((g) => g.id);
+    const endAll = async () => {
+      while (going.length) {
+        going.shift()!.end();
+        await settle();
+      }
+    };
+    beforeEach(() => {
+      jest.useFakeTimers();
+      orders.updateOrderItems.mockClear();
+    });
+    afterEach(async () => {
+      await endAll();
+      jest.useRealTimers();
+    });
+
+    it("never more than three run, and the longest waiting is next", async () => {
+      const asks = ["1", "2", "3", "4", "5"].map(ask);
+      await settle();
+      expect(running()).toEqual(["1", "2", "3"]);
+      going.splice(1, 1)[0].end();
+      await settle();
+      expect(running()).toEqual(["1", "3", "4"]);
+      await endAll();
+      expect(await Promise.all(asks)).toEqual(Array(5).fill(ANSWER));
+      expect(orders.updateOrderItems.mock.calls.map((c: any[]) => c[0])).toEqual([..."12345"]);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it("a refused or failed ask gives its place back", async () => {
+      const asks = Promise.allSettled(["1", "2", "3", "4", "5", "6"].map(ask));
+      await settle();
+      for (let i = 0; i < 3; i++) going.shift()!.end(new Error("refused"));
+      await settle();
+      expect(running()).toEqual(["4", "5", "6"]);
+      await endAll();
+      expect((await asks).map((a) => a.status)).toEqual([
+        ...Array(3).fill("rejected"),
+        ...Array(3).fill("fulfilled"),
+      ]);
+    });
+
+    it("after 4 s without a place: 503 LOCK_UNAVAILABLE, the save's code never called, and no place later", async () => {
+      const asks = ["1", "2", "3"].map(ask);
+      const late = ask("late").catch((e) => e);
+      await jest.advanceTimersByTimeAsync(3_999);
+      const next = ask("next");
+      await jest.advanceTimersByTimeAsync(1);
+      const refusal = await late;
+      expect([refusal.getStatus?.(), refusal.getResponse?.().code]).toEqual([
+        503,
+        "LOCK_UNAVAILABLE",
+      ]);
+      going.shift()!.end();
+      await settle();
+      expect(running()).toEqual(["2", "3", "next"]);
+      await endAll();
+      await Promise.all([...asks, next]);
+      // the count stayed right: exactly three can run again
+      const again = ["a", "b", "c", "d"].map(ask);
+      await settle();
+      expect(running()).toEqual(["a", "b", "c"]);
+      await endAll();
+      await Promise.all(again);
+      expect(orders.updateOrderItems.mock.calls.flat()).not.toContain("late");
+    });
+
+    it("a Save runs while three asks run and more wait", async () => {
+      const save = jest.fn();
+      const controller = new (OrdersController as any)({
+        ...orders,
+        updateOrderItems: (id: string, ...rest: any[]) =>
+          rest[2]?.askOnly ? orders.updateOrderItems(id) : save(id),
+      });
+      const asks = ["1", "2", "3", "4", "5"].map(ask);
+      await settle();
+      void controller.updateOrderItems("saved", { items: [] }, { role: "OPERATOR" });
+      await settle();
+      expect(save).toHaveBeenCalledWith("saved");
+      expect(running()).toEqual(["1", "2", "3"]);
+      await endAll();
+      await Promise.all(asks);
+    });
+  });
+
   it("both routes carry the asks' own limit", () => {
     for (const c of [OrdersController, BuyerController])
       expect(Reflect.getMetadata("THROTTLER:LIMITdefault", c.prototype.updateOrderItemsTotal)).toBe(
