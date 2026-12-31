@@ -50,7 +50,7 @@
  * tenant's `upsert()` serially, never fanning out. `mode: "try"`, matching the service's
  * best-effort contract: a caller that loses the race skips this sync rather than blocking a
  * live admin request, and the next sweep or admin action retries it. Worst case is therefore
- * 12 + 8 + 4 + 4 = 28 lock connections; with Prisma's pool (default 10) that is 38 — far
+ * 12 + 8 + 4 + 4 = 28 lock connections; with Prisma's two pools (8 + 2) that is 38 — far
  * below Postgres's `max_connections`, so the split costs nothing it cannot pay for.
  * Exhausting the CRON pool surfaces as `LockUnavailableError`, which `@LeaderCron` turns into a
  * skipped tick plus a warn — never a request-path error. `LOCK_FAMILIES` is the closed
