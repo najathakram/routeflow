@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Button, useToast } from "@routeflow/ui/web";
+import { displayProductName, type FamilyRef } from "@routeflow/types";
 import { useAuth } from "@/lib/auth-context";
 import { useUpdateFamilyVariants } from "@/lib/api/product-families";
 import { getFamilyConflicts, familyCellKey } from "@/lib/family-conflicts";
@@ -57,10 +58,12 @@ export function FamilyVariantsEditor({
   familyId,
   variants,
   familyName,
+  onTakeOut,
 }: {
   familyId: string;
   variants: FamilyVariantSource[];
   familyName?: string;
+  onTakeOut?: (id: string, family: FamilyRef) => void;
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -87,6 +90,14 @@ export function FamilyVariantsEditor({
   const canEdit = user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN";
   const request = React.useMemo(() => diffVariantUpdates(original, rows), [original, rows]);
   const changed = Object.keys(request).length > 0;
+  const parent = { name: familyName ?? "" };
+  const switchedOff = original
+    .filter((r) => r.id && request.deactivate?.includes(r.id))
+    .map((r) => displayProductName({ ...r.stored, name: r.stored?.name ?? r.name, parent }));
+  const [count, they, them] =
+    switchedOff.length === 1
+      ? ["1 product", "It", "it"]
+      : [`${switchedOff.length} products`, "They", "them"];
   const validation = React.useMemo(
     () => validateRows(rows, { original: baseline, capRows: false, family: familyName }),
     [rows, baseline, familyName],
@@ -232,6 +243,12 @@ export function FamilyVariantsEditor({
           {validation.formError}
         </p>
       )}
+      {editing && (
+        <p role="status" className="text-sm text-navy">
+          {switchedOff.length > 0 &&
+            `Saving switches off ${count}: ${switchedOff.join(", ")}. ${they} can't be sold any more. To only take ${them} out of the family, press Cancel, then Take out of family.`}
+        </p>
+      )}
       <FamilyVariantsGrid
         focusId={focusId}
         familyName={familyName}
@@ -242,6 +259,11 @@ export function FamilyVariantsEditor({
         cellMessages={editing ? cellMessages : {}}
         readOnly={!editing}
         disabled={update.isPending}
+        onTakeOut={
+          canEdit && !editing && onTakeOut
+            ? (id) => onTakeOut(id, { id: familyId, name: familyName ?? "" })
+            : undefined
+        }
       />
     </div>
   );
