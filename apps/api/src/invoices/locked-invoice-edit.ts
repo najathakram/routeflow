@@ -21,6 +21,7 @@ import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice
 import type { CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { assertRaiseKeyCurrent, lockRaiseCredit } from "./invoice-raise-lock";
+import type { PaidCutAnswer } from "./paid-cut-choice";
 import { sumConfirmed } from "./payment-predicates";
 import { intakeMoney } from "./invoice-edit-figures";
 import { LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
@@ -288,6 +289,8 @@ export interface IssuedEditCtx {
   display?: IssuedDisplayInputs;
   /** C-2: the credit mode (`issuedEditCreditCheck`), resolved before the transaction; false/absent = the raise is not judged. */
   creditCheck?: CreditCheck;
+  /** W-3353: the answer about a payment past the new total (`paidCutAnswerOf`), with the right read before the transaction. */
+  paidCut?: PaidCutAnswer;
 }
 
 /** The 409 of a refused issued edit; defined with its messages in `invoice-edit-policy.ts` (writer-free, IF-2p). */
@@ -508,17 +511,25 @@ export function assertNotOverpaidByEdit(
   newTotal: number,
   storedTotal: unknown,
 ): void {
+  const body = belowPaidBody(payments, newTotal);
+  if (body.paid <= 0) return;
+  const was = belowPaidBody(payments, Number(storedTotal)).excess;
+  if (body.excess > was) throw new ConflictException(body);
+}
+
+/** The refusal of a total below what was paid, with its figures. */
+export function belowPaidBody(
+  payments: ReadonlyArray<{ amount: unknown; status: unknown }> | null | undefined,
+  total: number,
+) {
   const paid = roundMoney(sumConfirmed(payments as any));
-  if (paid <= 0) return;
-  const over = (total: number) => Math.max(0, roundMoney(paid - roundMoney(total)));
-  if (over(newTotal) > over(Number(storedTotal))) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
-      message: `This change would take the invoice total ($${roundMoney(newTotal).toFixed(2)}) below the $${roundMoney(paid).toFixed(2)} already paid or credited. Remove the credit first, or change the lines or discount.`,
-      // IF-2a (Lens Q2): the figures beside the message, switch on or off
-      paid,
-      newTotal: roundMoney(newTotal),
-      excess: over(newTotal),
-    });
-  }
+  const newTotal = roundMoney(total);
+  return {
+    code: API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
+    message: `This change would take the invoice total ($${newTotal.toFixed(2)}) below the $${paid.toFixed(2)} already paid or credited. Remove the credit first, or change the lines or discount.`,
+    // IF-2a (Lens Q2): the figures beside the message, switch on or off
+    paid,
+    newTotal,
+    excess: Math.max(0, roundMoney(paid - newTotal)),
+  };
 }

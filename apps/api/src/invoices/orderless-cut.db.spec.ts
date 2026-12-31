@@ -366,4 +366,41 @@ describeDb("W-2600: a paid invoice with no order can be lowered below what was p
     await pay(s, 100, { method: "ADVANCE" });
     await refusedNoMoney(s, to(s, 70), BELOW);
   });
+
+  describe("W-3353: the payment was typed wrong", () => {
+    const correct = (s: S, a: Awaited<ReturnType<typeof state>>, change = {}) => ({
+      ...to(s, 70),
+      paidCut: { answer: "PAYMENT", paymentId: a.rows[0].id, from: 100, to: 70, ...change },
+    });
+
+    it("the payment goes down to the new total and no credit is made", async () => {
+      const s = await paid("typo", [100]);
+      const res: any = await save(s, correct(s, await state(s)));
+      expect(await state(s)).toMatchObject({
+        ...{ total: 70, status: "PAID", payments: [70], credit: [] },
+      });
+      expect(res.invoicesRestated[0]).toMatchObject({ totalAfter: 70, toStatus: "PAID" });
+      expect(res.invoicesRestated[0]).not.toHaveProperty("creditCreated");
+    });
+
+    it("figures that no longer hold: asked again, nothing written", async () => {
+      const s = await paid("stale", [100]);
+      const a = await state(s);
+      const shown = { invoiceId: s.inv.id, paymentId: a.rows[0].id, from: 100, to: 70 };
+      await refusedNoMoney(s, correct(s, a, { from: 90 }), {
+        ...{ ...BELOW, paid: 100, newTotal: 70, excess: 30 },
+        choices: { credit: 30, correctPayment: shown },
+      });
+    });
+
+    it("two payments: only credit, and nothing over at all: reload", async () => {
+      const two = await paid("two", [50, 50]);
+      await refusedNoMoney(two, correct(two, await state(two)), {
+        ...BELOW,
+        choices: { credit: 30, whyNot: expect.stringContaining("more than one payment") },
+      });
+      const less = await paid("less", [40]);
+      await refusedNoMoney(less, correct(less, await state(less)), { code: "INVOICE_STALE" });
+    });
+  });
 });

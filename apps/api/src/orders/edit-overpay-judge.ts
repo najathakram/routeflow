@@ -29,6 +29,7 @@ import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { assertPaidDepositCovered } from "../invoices/order-edit-revert-set";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
+import type { PaidCutAnswer } from "../invoices/paid-cut-choice";
 import {
   heldShortCounts,
   isFullyBilled,
@@ -300,6 +301,7 @@ export async function judgeEditTail(
   edit: EditTailInput,
 ): Promise<boolean> {
   if (!edit.postDeliveryEdit && !edit.sale) await assertPaidDepositCovered(tx, orderId); // W-3671
+  if (edit.excessToCredit) edit.excessToCredit.answer = edit.paidCut;
   const iu = edit.invoiceUpdate;
   if (!iu?.block)
     return judgeOrLeaveSplit(deps, tx, orderId, edit).catch((e) => {
@@ -472,6 +474,8 @@ export type EditTailInput = {
   invoiceLed?: boolean;
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
   excessToCredit?: ExcessMoves;
+  /** W-3353: what the person chose for that excess; it travels with the collector to the step that moves the money. */
+  paidCut?: PaidCutAnswer;
 };
 
 /** What this edit's rebuild will bill, by the writer's own branch. */

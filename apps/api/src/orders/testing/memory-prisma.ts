@@ -131,7 +131,7 @@ export class MemoryPrisma {
       this.beforeLock = undefined;
       run();
     }
-    return { text, values: query.values ?? values };
+    return { text, values: Array.isArray(query) ? values : query.values };
   }
   $executeRaw = async (query: any, ...values: any[]) => {
     const { text } = this.raw(query, values);
@@ -143,7 +143,8 @@ export class MemoryPrisma {
     // a locking read of rows by one key ("= ?", "IN (?, ?)" or "= ANY(?)"), or the stock writer's read of products
     const from = /^SELECT .+? FROM "(\w+)"/.exec(text);
     const by = /(?:\w+\.)?"?(id|orderId|invoiceId)"? (?:= \?|IN \([?, ]+\)|= ANY\(\?)/.exec(text);
-    if (!from || !by || !(from[1] === "Product" || /FOR (NO KEY )?UPDATE/.test(text)))
+    const read = from && ["Product", "AdvancePayment"].includes(from[1]); // the credit's own before and after figures
+    if (!from || !by || !(read || /FOR (NO KEY )?UPDATE/.test(text)))
       return unknown(`read "${text.slice(0, 140)}"`);
     const holes = (t: string) => t.split("?").length - 1;
     const start = holes(text.slice(0, by.index));
@@ -197,6 +198,8 @@ export class MemoryPrisma {
   private compare(f: Field, have: any, cond: Row): boolean {
     if (f.type === "Json" && cond.path) {
       const at = cond.path.reduce((v: any, k: string) => v?.[k], have);
+      if (cond.equals === Prisma.AnyNull) return at == null;
+      if ("not" in cond) return at != null && JSON.stringify(at) !== JSON.stringify(cond.not);
       if ("equals" in cond) return JSON.stringify(at) === JSON.stringify(cond.equals);
       if (!cond.array_contains) return unknown(`Json ${Object.keys(cond).join()}`);
       const within = (x: any, w: any) => Object.entries(w).every(([k, v]) => x?.[k] === v);
@@ -212,6 +215,7 @@ export class MemoryPrisma {
       if (op === "in") return want.some((w: any) => equal(f, have, w));
       if (op === "notIn") return have != null && !want.some((w: any) => equal(f, have, w));
       if (op === "startsWith") return String(have ?? "").startsWith(want);
+      if (op === "endsWith") return String(have ?? "").endsWith(want);
       if (op === "contains") return String(have ?? "").includes(want);
       if (op === "has") return (have ?? []).includes(want);
       const [a, b] =
@@ -374,6 +378,24 @@ export class MemoryPrisma {
     };
     const sum = (rows: Row[], key: string) =>
       rows.reduce((t, r) => t.plus(r[key] ?? 0), new Prisma.Decimal(0));
+    const figures = (rows: Row[], what: Row): Row => {
+      const out: Row = {};
+      for (const [op, keys] of Object.entries(what)) {
+        if (op === "_count") out._count = keys === true ? rows.length : { _all: rows.length };
+        else
+          out[op] = Object.fromEntries(
+            Object.keys(keys as Row).map((k) => {
+              const have = rows.filter((r) => r[k] != null);
+              if (!have.length) return [k, null];
+              if (op === "_sum") return [k, sum(have, k)];
+              const sorted = have.map((r) => r[k]).sort((a, b) => plain(a) - plain(b));
+              if (op === "_max") return [k, sorted[sorted.length - 1]];
+              return op === "_min" ? [k, sorted[0]] : unknown(`aggregate ${op}`);
+            }),
+          );
+      }
+      return out;
+    };
     const api: Row = {
       findMany: (args: Row = {}) => this.find(model, args).map((r) => this.show(model, r, args)),
       findFirst: (args: Row = {}) => show(one(args), args),
@@ -411,24 +433,17 @@ export class MemoryPrisma {
         for (const r of rows) this.drop(model, r);
         return { count: rows.length };
       },
-      aggregate: ({ where, ...what }: Row) => {
-        const rows = this.find(model, { where });
-        const out: Row = {};
-        for (const [op, keys] of Object.entries(what)) {
-          if (op === "_count") out._count = keys === true ? rows.length : { _all: rows.length };
-          else
-            out[op] = Object.fromEntries(
-              Object.keys(keys as Row).map((k) => {
-                const have = rows.filter((r) => r[k] != null);
-                if (!have.length) return [k, null];
-                if (op === "_sum") return [k, sum(have, k)];
-                const sorted = have.map((r) => r[k]).sort((a, b) => plain(a) - plain(b));
-                if (op === "_max") return [k, sorted[sorted.length - 1]];
-                return op === "_min" ? [k, sorted[0]] : unknown(`aggregate ${op}`);
-              }),
-            );
+      aggregate: ({ where, ...what }: Row) => figures(this.find(model, { where }), what),
+      groupBy: ({ by, where, ...what }: Row) => {
+        const groups = new Map<string, Row[]>();
+        for (const r of this.find(model, { where })) {
+          const key = JSON.stringify(by.map((k: string) => plain(r[k])));
+          groups.set(key, [...(groups.get(key) ?? []), r]);
         }
-        return out;
+        return [...groups.values()].map((rows) => ({
+          ...Object.fromEntries(by.map((k: string) => [k, rows[0][k]])),
+          ...figures(rows, what),
+        }));
       },
     };
     return new Proxy(api, {

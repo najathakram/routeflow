@@ -1,6 +1,7 @@
 import { CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { moveInvoiceExcessToCreditInTx, planExcessMoveInTx } from "./excess-to-credit";
+import { invoiceStale } from "./invoice-current";
 import {
   EDITABLE_ISSUED_STATUSES,
   paymentCountsOf,
@@ -8,10 +9,12 @@ import {
 } from "./invoice-edit-policy";
 import {
   assertNotOverpaidByEdit,
+  belowPaidBody,
   type EditMode,
   type IssuedEditCtx,
   type LockedInvoiceForEdit,
 } from "./locked-invoice-edit";
+import { correctsPayment } from "./paid-cut-choice";
 import { sumConfirmed } from "./payment-predicates";
 
 /**
@@ -98,8 +101,11 @@ export async function moveOrderlessCutInTx(
   const plan = await planOrderlessCut(tx, before, payments, total, edit.tenantId);
   if (!plan) {
     assertNotOverpaidByEdit(payments, total, before.total);
+    if (edit.paidCut?.answer === "PAYMENT") throw invoiceStale(); // W-3353: nothing is over any more
     return false;
   }
+  const move = { invoiceId: before.id, ...plan, body: belowPaidBody(payments, total) };
+  const noCredit = await correctsPayment(tx, { answer: edit.paidCut, pending: [move] });
   const tenantId = edit.tenantId ?? null;
   const timeZone = await tenantTimeZone(
     { tenantConfig: tx.tenantConfig, getTenantId: () => tenantId },
@@ -108,7 +114,8 @@ export async function moveOrderlessCutInTx(
   const { credit } = await moveInvoiceExcessToCreditInTx(
     tx,
     { user: edit.actor as NonNullable<IssuedEditCtx["actor"]>, tenantId, timeZone },
-    { invoiceId: before.id, rowId: plan.rowId, excess: plan.excess, body: {} },
+    move,
+    { noCredit },
   );
   const now = await tx.invoice.findUnique({
     where: { id: before.id },
@@ -123,7 +130,7 @@ export async function moveOrderlessCutInTx(
       toStatus: now.status,
       totalBefore: roundMoney(Number(before.total)),
       totalAfter: total,
-      creditCreated: credit,
+      ...(credit ? { creditCreated: credit } : {}),
     },
   ];
   return true;

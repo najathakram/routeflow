@@ -2,6 +2,9 @@ import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { orderEditMode } from "./order-edit-restrictions";
 import { roundMoney } from "@routeflow/pricing";
+import type { PaidCutChoice } from "@routeflow/types";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { paidCutAnswerOf } from "../invoices/paid-cut-choice";
 import { assertWalkInSaleEditable } from "./counter-sale/walk-in-sale-lock";
 import * as carrierGuard from "./order-carrier-guard";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
@@ -41,7 +44,7 @@ const WALK_IN_FLAG = { customer: { select: { isWalkIn: true } } } as const;
 /**
  * updateOrderItems' one call, before any write: the carrier routing (B1083 D2, B215), W-861's paid walk-in lock first
  * (SA-948 §2 MUST 3: a walk-in gets WALK_IN_SALE_PAID), then the W-871 replace refusal (a named customer's paid sale).
- * Returns the routing the edit goes on to use.
+ * Returns the routing the edit goes on to use, and W-3353's answer about a payment past the new total.
  */
 type CarrierArgs = Parameters<typeof carrierGuard.carrierEditGuard>;
 type HeldForRouting = { lineItems: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }> };
@@ -49,8 +52,8 @@ type HeldForRouting = { lineItems: ReadonlyArray<{ status?: unknown; deliveredQt
 export async function editGuards(
   deps: CarrierArgs[0] & { prisma: { forTenant(): any } },
   order: CarrierArgs[1] & { id: string; status: string } & HeldForRouting,
-  user: { role?: string } | undefined,
-  dto: { replaceAll?: boolean },
+  user: JwtPayload | undefined,
+  dto: { replaceAll?: boolean; paidCut?: PaidCutChoice },
   isDiffPayload: boolean,
 ) {
   const carrier = await carrierGuard.carrierEditGuard(deps, order);
@@ -64,7 +67,8 @@ export async function editGuards(
   const flag = await db.order.findUnique({ where: { id: order.id }, select: WALK_IN_FLAG });
   await assertWalkInSaleEditable(db, { id: order.id, customer: flag?.customer });
   assertNoReplaceAfterDelivery(postDeliveryEdit, user, dto, isDiffPayload);
-  return { carrier, postDeliveryEdit };
+  const paidCut = await paidCutAnswerOf(deps.prisma, user, dto.paidCut); // W-3353: the right is read off the transaction
+  return { carrier, postDeliveryEdit, paidCut };
 }
 
 /**

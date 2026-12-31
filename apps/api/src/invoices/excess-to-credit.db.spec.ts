@@ -1041,4 +1041,160 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       expect(onInvoice + adv.reduce((t, a) => t + Number(a.balance), 0)).toBe(100);
     }, 60_000);
   });
+
+  describe("W-3353: the person chose, credit or the payment's own amount", () => {
+    beforeEach(() => {
+      invoiceLedOn = true; // an order-page price is restated in the save's own transaction with the switch on
+    });
+    const paid100 = () => world({ payments: [{ status: "PAID", amount: 100 }], freeLine: true });
+    type W = Awaited<ReturnType<typeof paid100>>;
+    const price = (w: W, unitPrice: number, paidCut?: object) =>
+      edit(w.o.id, { items: [{ id: w.li.id, action: "UPDATE", qty: 10, unitPrice }], paidCut });
+    const CREDIT = { answer: "CREDIT" };
+    const correct = (w: W) => ({
+      ...{ answer: "PAYMENT", paymentId: w.rows[0].id, from: 100, to: 80 },
+    });
+    /** Total, status, payment rows, credit balances. */
+    const money = async (w: W) => {
+      const inv = await invoiceOf(w.invoiceId);
+      const rows = await raw.invoicePayment.findMany({
+        where: { invoiceId: w.invoiceId },
+        orderBy: { amount: "desc" },
+      });
+      const credit = await advancesOf(w.customerId);
+      return [
+        Number(inv.total),
+        inv.status,
+        rows.map((r) => Number(r.amount)),
+        credit.map((a) => Number(a.balance)),
+      ];
+    };
+    const codeOf = (r: PromiseSettledResult<unknown>) =>
+      r.status === "fulfilled" ? "saved" : r.reason?.response?.code;
+
+    it("credit: 80.00 and credit 20.00; up again the credit pays it", async () => {
+      const w = await paid100();
+      await price(w, 8, CREDIT);
+      expect(await money(w)).toEqual([80, "PAID", [80], [20]]);
+      await price(w, 10);
+      expect(await money(w)).toEqual([100, "PAID", [80, 20], [0]]);
+    }, 60_000);
+
+    it("the payment: 80.00, no credit, one history row with the person; up again owes 20.00", async () => {
+      const w = await paid100();
+      await price(w, 8, correct(w));
+      expect(await money(w)).toEqual([80, "PAID", [80], []]);
+      const where = { tenantId, action: "payment.edited", entityId: w.rows[0].id };
+      const [row, ...more] = await raw.auditLog.findMany({ where });
+      expect([more, row.userId]).toEqual([[], adminUserId]);
+      expect(row.meta).toMatchObject({ before: { amount: 100 }, after: { amount: 80 } });
+      await price(w, 10);
+      expect(await money(w)).toEqual([100, "PARTIAL", [80], []]);
+    }, 60_000);
+
+    it("a figure that no longer holds: asked again, nothing written", async () => {
+      const w = await paid100();
+      const where = { id: w.rows[0].id };
+      await raw.invoicePayment.update({ where, data: { amount: "90.00" } });
+      const before = await snapshot(w.o.id);
+      await expect(price(w, 8, correct(w))).rejects.toMatchObject({
+        status: 409,
+        response: {
+          ...{ code: "ORDER_EDIT_WOULD_OVERPAY", paid: 90, projectedTotal: 80, excess: 10 },
+          choices: { credit: 10, correctPayment: { paymentId: w.rows[0].id, from: 90, to: 80 } },
+        },
+      });
+      expect(await snapshot(w.o.id)).toEqual(before);
+    }, 60_000);
+
+    it("the payment write fails, or a step after it: price, invoice and payment are as before", async () => {
+      const w = await paid100();
+      const before = await snapshot(w.o.id);
+      const name = `w3353_${run}`;
+      await raw.$executeRawUnsafe(
+        `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced'; END $$`,
+      );
+      try {
+        await raw.$executeRawUnsafe(
+          `CREATE TRIGGER ${name} BEFORE UPDATE ON "InvoicePayment" FOR EACH ROW WHEN (OLD.id = '${w.rows[0].id}') EXECUTE FUNCTION ${name}()`,
+        );
+        await expect(price(w, 8, correct(w))).rejects.toThrow("forced");
+      } finally {
+        await raw.$executeRawUnsafe(`DROP FUNCTION ${name}() CASCADE`);
+      }
+      expect(await snapshot(w.o.id)).toEqual(before);
+
+      let lowered = 0;
+      commissionSync.mockImplementation(async (id: string, tx: any) => {
+        const row = await tx?.invoicePayment.findFirst({ where: { invoiceId: id } });
+        if (Number(row?.amount) !== 80) return;
+        lowered += 1;
+        throw new Error("forced after the payment");
+      });
+      try {
+        await expect(price(w, 8, correct(w))).rejects.toThrow("forced after the payment");
+      } finally {
+        commissionSync.mockReset().mockResolvedValue(undefined);
+      }
+      expect(lowered).toBe(1);
+      expect(await snapshot(w.o.id)).toEqual(before);
+    }, 60_000);
+
+    it("two people at once: one credit of 20.00 at most, and a payment changed once", async () => {
+      const both = await paid100();
+      expect(
+        (await Promise.allSettled([price(both, 8, CREDIT), price(both, 8, CREDIT)])).map(codeOf),
+      ).toEqual(["saved", "saved"]);
+      expect(await money(both)).toEqual([80, "PAID", [80], [20]]);
+
+      const same = await paid100();
+      const two = await Promise.allSettled(
+        [correct(same), correct(same)].map((c) => price(same, 8, c)),
+      );
+      expect(two.map(codeOf).sort()).toEqual(["ORDER_CHANGED_DURING_EDIT", "saved"]);
+      expect(await money(same)).toEqual([80, "PAID", [80], []]);
+
+      const mixed = await paid100();
+      const [asCredit, asPayment] = (
+        await Promise.allSettled([price(mixed, 8, CREDIT), price(mixed, 8, correct(mixed))])
+      ).map(codeOf);
+      expect(asCredit).toBe("saved");
+      expect(await money(mixed)).toEqual([80, "PAID", [80], asPayment === "saved" ? [] : [20]]);
+    }, 60_000);
+
+    it("a payment lands during the save: the save waits, then asks again with the new figures", async () => {
+      const w = await paid100();
+      const other = await pool.connect();
+      try {
+        await other.query("BEGIN");
+        await other.query('SELECT id FROM "Invoice" WHERE id = $1 FOR UPDATE', [w.invoiceId]);
+        await other.query(
+          `INSERT INTO "InvoicePayment" (id, "tenantId", "invoiceId", amount, method, status, "paidAt")
+             VALUES ($1, $2, $3, 10, 'CASH', 'PAID', now())`,
+          [randomUUID(), tenantId, w.invoiceId],
+        );
+        const saved = price(w, 8, correct(w)).then(
+          () => "saved",
+          (e: any) => e?.response,
+        );
+        for (let i = 0; ; i += 1) {
+          const { rows } = await pool.query(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+               AND wait_event_type = 'Lock' AND query ILIKE '%Invoice%'`,
+          );
+          if (rows.length > 0) break;
+          if (i > 200) throw new Error("the save never waited on the invoice");
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        await other.query("COMMIT");
+        expect(await saved).toMatchObject({
+          ...{ code: "ORDER_EDIT_WOULD_OVERPAY", paid: 110, projectedTotal: 80, excess: 30 },
+          choices: { credit: 30, whyNot: expect.stringContaining("more than one payment") },
+        });
+      } finally {
+        other.release();
+      }
+      expect(await money(w)).toEqual([100, "PAID", [100, 10], []]);
+    }, 60_000);
+  });
 });

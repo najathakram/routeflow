@@ -2090,7 +2090,8 @@ export class OrdersService implements OnApplicationBootstrap {
       mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
-    const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
+    const guards = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
+    const { carrier, postDeliveryEdit } = guards;
     // Lane R: a banned product added by this edit warns / refuses BEFORE the invoice revert and any write; a draft is
     // judged at its promotion UNLESS it has a live (non-VOID) linked invoice: the reconcile after this edit copies the
     // order's lines onto that sent mirror. Re-judged under the row lock (order-edit-restrictions.ts).
@@ -3403,11 +3404,9 @@ export class OrdersService implements OnApplicationBootstrap {
                 : {}),
           },
         });
-        // SA-1156 E5: refuse before commit
-        const shrinking = await settleShrinkPayments(tx, orderId, total);
+        const shrinking = await settleShrinkPayments(tx, orderId, total); // SA-1156 E5: refuse before commit
         await assertNoSourceGoneRestore(tx, shrinking);
-        // SA-763r P-3 (M4/M5): an edit never creates an overpayment; judged at the TAIL of this tx
-        // (edit-overpay-judge.ts), `skipInPlaceResync` from the in-tx HELD lines. A refusal rolls back all.
+        // SA-763r P-3 (M4/M5): no edit creates an overpayment; judged at this tx's TAIL on the HELD lines, a refusal rolls all back
         skipInPlaceResync = await judgeEditTail(
           { invoices: this.invoicesService, tenantId: this.prisma.getTenantId() },
           tx,
@@ -3415,6 +3414,7 @@ export class OrdersService implements OnApplicationBootstrap {
           {
             heldItems,
             postDeliveryEdit,
+            paidCut: guards.paidCut, // W-3353
             role: user?.role,
             priorOrderTotal,
             invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b

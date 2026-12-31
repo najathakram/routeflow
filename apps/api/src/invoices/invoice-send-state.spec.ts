@@ -493,6 +493,7 @@ describe("the refusal and the read share ONE predicate (sendLocked == what the s
       "discount",
       "issueDate",
       "items",
+      "paidCut",
       "restrictionOverrides",
       "revisionReason",
       "shippedLines",

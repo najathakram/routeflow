@@ -625,7 +625,8 @@ async function editOrderOfSale(
     });
   const expectedRevisionNumber = sale.mirror?.orderRevision;
   const send = async (items: Entry[]): Promise<unknown> => {
-    const dto = { replaceAll: false, items, expectedRevisionNumber } as unknown;
+    const { paidCut } = sale;
+    const dto = { replaceAll: false, items, expectedRevisionNumber, paidCut } as unknown;
     try {
       return await deps.orders.updateOrderItems(orderId, dto as UpdateOrderItemsDto, actor, {
         sale,
@@ -668,6 +669,7 @@ export async function translateInvoiceEdit(
     reason: dto.revisionReason?.trim() || null,
     siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
     header, // W-2580: the invoice's own details, written by the same restatement
+    paidCut: dto.paidCut,
     ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
   })) as OrderEditInvoiceOutOfStep | undefined;
   const invoice = await deps.invoices.findOne(inv.id, actor);

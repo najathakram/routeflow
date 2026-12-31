@@ -62,6 +62,7 @@ import {
 import { readInvoiceRevisions, revisionSides } from "./invoice-revisions";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import { relinkExactPairs } from "./invoice-line-relink";
+import { paidCutAnswerOf } from "./paid-cut-choice";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { recomputeOrderFromInvoices } from "./order-backsync";
 import { saveWithOrder } from "./save-with-order";
@@ -2693,6 +2694,7 @@ export class InvoicesService {
       issueDate,
       due,
       creditCheck,
+      paidCut: await paidCutAnswerOf(this.prisma, actor, dto.paidCut), // W-3353
     }; // SA-1508
 
     // units_v1: BOTH rewrite paths — the item replace (re-split at the LIVE pack) and the

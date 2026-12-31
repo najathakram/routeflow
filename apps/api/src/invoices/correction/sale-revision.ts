@@ -2,7 +2,7 @@ import { InternalServerErrorException } from "@nestjs/common";
 import { MovementType } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { roundMoney } from "@routeflow/pricing";
-import type { InvoiceRevisionSource } from "@routeflow/types";
+import type { InvoiceRevisionSource, PaidCutChoice } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { STOCK_MARK } from "../../inventory/stock-mark";
 import { orderStockReference } from "../../orders/order-stock";
@@ -39,6 +39,8 @@ export interface SaleRevisionInput {
   dryRun?: boolean;
   /** W-2592: an undelivered order's draft (mirror-door.ts), with the order revision the page holds (a preview may hold none). */
   mirror?: { orderRevision?: number };
+  /** W-3353: the person's answer about a payment past the new total, passed on to the order edit. */
+  paidCut?: PaidCutChoice;
 }
 
 /** W-2580: the changed detail columns, the payment terms they leave (null: unchanged) and who saved them. */

@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { REVERSED_SUFFIX } from "../customers/advance-balance-write";
+import { NOT_REVERSED_ADVANCE_WHERE, REVERSED_SUFFIX } from "../customers/advance-balance-write";
 
 /**
  * W-1503 H-3 M2 (decision.md Amendment 1 part 2): voiding a route stop's last confirmed door payment reverses the stop's
@@ -52,6 +52,19 @@ export async function receiptPaymentIds(
     select: { id: true },
   });
   return rows.map((r) => r.id);
+}
+
+/** Does credit this row's receipt left (an advance sourced to its group, or to the row alone) still stand? */
+export async function receiptStillHoldsCredit(
+  tx: any,
+  payment: { id: string; paymentGroupId?: string | null },
+): Promise<boolean> {
+  const ids = await receiptPaymentIds(tx, payment);
+  const kept = await tx.advancePayment.findFirst({
+    where: { sourcePaymentId: { in: ids }, ...NOT_REVERSED_ADVANCE_WHERE },
+    select: { id: true },
+  });
+  return !!kept;
 }
 
 /** Is an advance sourced to this row's receipt (its group, or the row alone) reversed? */
