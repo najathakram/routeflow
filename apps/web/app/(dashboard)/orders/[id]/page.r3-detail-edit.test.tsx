@@ -1,6 +1,7 @@
 import * as React from "react";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { Providers } from "@/app/providers";
+import { apiClient } from "@/lib/api-client";
 import { seedSession } from "@/test-utils/session";
 import OrderDetailPage from "./page";
 
@@ -130,8 +131,12 @@ describe("Row 6: which total does Save commit? (Q25 + F06, Q24)", () => {
     const total = within(bar).getByTestId("edit-bar-total");
     expect(total).toHaveTextContent("New total");
     expect(total).toHaveTextContent("$20.00");
+    const asked = { subtotal: 30, tax: 0, categoryTax: 0, shippingFee: 0, discount: 0, total: 30 };
+    jest.mocked(apiClient.post).mockResolvedValue({ data: { ...asked, lines: [] } });
     fireEvent.change(screen.getByRole("spinbutton", { name: /qty/i }), { target: { value: "15" } });
-    expect(within(bar).getByTestId("edit-bar-total")).toHaveTextContent("$30.00");
+    await waitFor(() =>
+      expect(within(bar).getByTestId("edit-bar-total")).toHaveTextContent("$30.00"),
+    );
     expect(bar).toContainElement(screen.getByRole("button", { name: /^save changes$/i }));
   });
 });

@@ -26,6 +26,7 @@
 - `apps/api/src/customers/customer-identity-fields.ts`: `CUSTOMER_IDENTITY_OMIT`, `last4(value)`, `maskedIdentity(value)`, `interface CustomerIdentityReader`, `CUSTOMER_IDENTITY_READERS`
 - `apps/api/src/customers/customer-identity.ts`: `withTaxIdLast4(prisma, customer)`
 - `apps/api/src/customers/customer-name-guard.ts`: `CUSTOMER_NAME_FIELDS`, `assertSafeCustomerNames(next, stored?)`, `refusedCustomerNameField(next, stored?)`, `customerNameViolation(next, stored?)`, `assertSafeCustomerUpdate(dto, existing, compliance)`
+- `apps/api/src/customers/customer-number.ts`: `CUSTOMER_NUMBER_MAX`, `toCustomerNumber({…})`, `nextCustomerNumber(tx, tenantId, after?)`, `withFreeCustomerNumber(prisma, {…}, customerNumber, write)`
 - `apps/api/src/customers/customer-order-suggestions.controller.ts`: `CustomerOrderSuggestionsController{getSuggestions(customerId, orderId?, user?)}`
   - routes: `GET /customers/:customerId/order-suggestions getSuggestions`
 - `apps/api/src/customers/customer-order-suggestions.service.ts`: `USUALLY_BUYS_DAYS`, `USUALLY_BUYS_LIMIT`, `USUALLY_BUYS_CANDIDATES`, `ORDER_AGAIN_COUNT`, `CustomerOrderSuggestionsService{getSuggestions(customerId, orderId?)}`

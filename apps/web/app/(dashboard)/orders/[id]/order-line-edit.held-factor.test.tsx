@@ -94,15 +94,15 @@ beforeEach(() => {
 });
 
 describe("order line edit: the held factor is the stored size", () => {
-  it("(a) a live non-pack level stays live and the #2305 refresh fires", () => {
+  it("(a) a live non-pack level stays live and keeps its own price", () => {
     mockLadders["p-li-live"] = [caseRow(24)]; // stored 24, ladder Case 24: live
     mockLadders["p-li-null"] = [caseRow(24)]; // stored null: unknown, never resized
     const onChange = jest.fn();
     renderRows([caseLine("li-live", "Alpha", 24), caseLine("li-null", "Bravo", null)], onChange);
     expect(optionTexts("Alpha").some((t) => t.includes("(as ordered)"))).toBe(false);
     expect(optionTexts("Bravo").some((t) => t.includes("(as ordered)"))).toBe(false);
-    expect(pricesWritten(onChange, "li-live")).toContain(60);
-    expect(pricesWritten(onChange, "li-null")).toContain(60);
+    expect(pricesWritten(onChange, "li-live")).not.toContain(60);
+    expect(pricesWritten(onChange, "li-null")).not.toContain(60);
   });
 
   it("(b) a level resized to the pack size reads resized", () => {
@@ -116,6 +116,17 @@ describe("order line edit: the held factor is the stored size", () => {
     expect(optionTexts("Charlie").some((t) => t.includes("(as ordered)"))).toBe(true);
     expect(pricesWritten(onChange, "li-resized")).not.toContain(60);
     expect(optionTexts("Delta").some((t) => t.includes("(as ordered)"))).toBe(false);
-    expect(pricesWritten(onChange, "li-null")).toContain(60);
+    expect(pricesWritten(onChange, "li-null")).not.toContain(60);
+  });
+
+  it("(c) W-3832: a new line, and a stored line moved to another unit, still take the ladder's price", () => {
+    mockLadders["p-li-new"] = [caseRow(24)];
+    mockLadders["p-li-moved"] = [caseRow(24)];
+    const onChange = jest.fn();
+    const added = { ...caseLine("li-new", "Echo", 24), isNew: true, originalUnitLabel: undefined };
+    const moved = { ...caseLine("li-moved", "Foxtrot", 24), originalUnitLabel: "Pack" };
+    renderRows([added, moved], onChange);
+    expect(pricesWritten(onChange, "li-new")).toContain(60);
+    expect(pricesWritten(onChange, "li-moved")).toContain(60);
   });
 });

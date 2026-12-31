@@ -544,6 +544,7 @@ export async function loadActivityInvoices(
       issueDate: true,
       dueDate: true,
       writtenOffAt: true,
+      writeOffEvents: { select: { amount: true, at: true } },
       paidAt: true,
       payments: {
         select: {

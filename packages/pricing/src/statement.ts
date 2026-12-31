@@ -244,7 +244,7 @@ export function statementSections<R extends StatementRow>(
 
 /**
  * The lines of an activity statement, each a dated event with a positive amount; the sign is the kind's:
- * an invoice, a returned payment and an overpayment add; a payment, a credit applied, a write-off and a shortfall marked paid subtract.
+ * an invoice, a returned payment, a write-off taken back and an overpayment add; a payment, a credit applied, a write-off and a shortfall marked paid subtract.
  */
 export const STATEMENT_LEDGER_KINDS = [
   "invoice",
@@ -252,6 +252,7 @@ export const STATEMENT_LEDGER_KINDS = [
   "credit",
   "returned_payment",
   "written_off",
+  "write_off_taken_back",
   "marked_paid",
   "overpaid",
 ] as const;
@@ -263,6 +264,7 @@ const LEDGER_SIGN = {
   credit: -1,
   returned_payment: 1,
   written_off: -1,
+  write_off_taken_back: 1,
   marked_paid: -1,
   overpaid: 1,
 } as const satisfies Record<StatementLedgerKind, 1 | -1>;
@@ -287,7 +289,13 @@ export interface StatementLedger<E extends StatementLedgerEvent = StatementLedge
   charges: number;
   payments: number;
   credits: number;
-  adjustments: { returnedPayments: number; writtenOff: number; overpaid: number };
+  adjustments: {
+    returnedPayments: number;
+    writtenOff: number;
+    /** never netted into `writtenOff`: a month with only a take-back would go below zero */
+    writeOffsTakenBack: number;
+    overpaid: number;
+  };
   closing: number;
   lines: StatementLedgerLine<E>[];
 }
@@ -403,6 +411,7 @@ export function statementLedger<E extends StatementLedgerEvent>(input: {
     adjustments: {
       returnedPayments: fromCents(byKind.returned_payment),
       writtenOff: fromCents(byKind.written_off + byKind.marked_paid),
+      writeOffsTakenBack: fromCents(byKind.write_off_taken_back),
       overpaid: fromCents(byKind.overpaid),
     },
     closing: fromCents(running),

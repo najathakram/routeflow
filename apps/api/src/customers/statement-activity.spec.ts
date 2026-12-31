@@ -72,6 +72,7 @@ function footed(l: ReturnType<typeof statement>["ledger"]): boolean {
     cents(l.credits) +
     cents(l.adjustments.returnedPayments) -
     cents(l.adjustments.writtenOff) +
+    cents(l.adjustments.writeOffsTakenBack) +
     cents(l.adjustments.overpaid);
   return sum === cents(l.closing);
 }
@@ -190,6 +191,59 @@ describe("activityEvents: the tie-out opening + activity = closing", () => {
     const { ledger, ends } = statement([i], "2026-11-01", "2026-11-30");
     expect(ledger).toMatchObject({ opening: 0, closing: 0 });
     expect(ends).toEqual([]);
+  });
+
+  // W-3625: the ledger's events, not today's status, say when an invoice was written off
+  const spell = (over: Partial<ActivityInvoiceInput>, payments: ActivityPaymentInput[] = []) =>
+    inv("i1", 107, "2026-01-05", payments, over);
+  const e = (amount: number, d: string) => ({ amount, at: at(`${d}T15:00:00Z`) });
+
+  it("a write-off taken back has its own line and total, and January keeps its write-off", () => {
+    const i = spell({ writeOffEvents: [e(107, "2026-01-20"), e(-107, "2026-03-10")] });
+    const jan = statement([i], "2026-01-01", "2026-01-31").ledger;
+    expect(jan.closing).toBe(0);
+    expect(jan.adjustments).toMatchObject({ writtenOff: 107, writeOffsTakenBack: 0 });
+    const mar = statement([i], "2026-03-01", "2026-03-31").ledger;
+    expect(mar).toMatchObject({ opening: 0, closing: 107 });
+    expect(mar.adjustments).toMatchObject({ writtenOff: 0, writeOffsTakenBack: 107 });
+    expect(footed(jan) && footed(mar)).toBe(true);
+  });
+
+  it("written off and taken back on one day, or taken back and written off again on one day: no line", () => {
+    const sameDay = spell({ writeOffEvents: [e(107, "2026-01-20"), e(-107, "2026-01-20")] });
+    expect(statement([sameDay], "2026-01-10", "2026-01-31").ledger).toMatchObject({
+      opening: 107,
+      closing: 107,
+      lines: [],
+    });
+    const again = spell({
+      status: "WRITTEN_OFF",
+      writtenOffAt: at("2026-03-10T16:00:00Z"),
+      writeOffEvents: [e(107, "2026-01-20"), e(-107, "2026-03-10"), e(107, "2026-03-10")],
+    });
+    expect(statement([again], "2026-03-01", "2026-03-31").ledger).toMatchObject({
+      opening: 0,
+      closing: 0,
+      lines: [],
+    });
+  });
+
+  it("marked paid while it was written off: the shortfall closes on the day of the take-back", () => {
+    const i = spell(
+      {
+        status: "PAID",
+        paidAt: at("2026-02-15T15:00:00Z"),
+        writeOffEvents: [e(107, "2026-01-20"), e(-107, "2026-03-10")],
+      },
+      [pay({ amount: 100, paidAt: at("2026-02-15T15:00:00Z") })],
+    );
+    const { ledger } = statement([i], "2026-03-01", "2026-03-31");
+    expect(ledger.lines.map((l) => [l.kind, l.signed])).toEqual([
+      ["write_off_taken_back", 107],
+      ["payment", -100],
+      ["marked_paid", -7],
+    ]);
+    expect(ledger.closing).toBe(0);
   });
 
   it("a deposit taken before its invoice is dated on the invoice's issue day", () => {

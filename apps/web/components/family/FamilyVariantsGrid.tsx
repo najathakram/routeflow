@@ -96,6 +96,7 @@ export function FamilyVariantsGrid({
   maxRows = MAX_FAMILY_ROWS,
   focusId,
   familyName,
+  onTakeOut,
 }: {
   rows: GridRow[];
   onChange: (rows: GridRow[]) => void;
@@ -112,6 +113,8 @@ export function FamilyVariantsGrid({
   focusId?: string;
   /** For the line that says a variant's complete name before it is saved. */
   familyName?: string;
+  /** Read-only rows: "Take out of family" beside each saved product's name. */
+  onTakeOut?: (id: string) => void;
 }) {
   const [marked, setMarked] = React.useState<string | null>(focusId ?? null);
   const tableRef = React.useRef<HTMLTableSectionElement>(null);
@@ -187,6 +190,9 @@ export function FamilyVariantsGrid({
                         <span
                           className={cn(
                             (c.align === "right" || c.money) && "block text-right tabular-nums",
+                            c.field === "name" &&
+                              onTakeOut &&
+                              "flex flex-wrap items-center justify-between gap-x-3",
                           )}
                         >
                           {!r[c.field] ? (
@@ -202,6 +208,18 @@ export function FamilyVariantsGrid({
                             </Link>
                           ) : (
                             r[c.field]
+                          )}
+                          {c.field === "name" && r.id && onTakeOut && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Take out of family: ${r.stored ? nameInFamily(r.stored) : r.name}`}
+                              className="relative z-10 min-h-11"
+                              onClick={() => onTakeOut(r.id as string)}
+                            >
+                              Take out of family
+                            </Button>
                           )}
                         </span>
                       ) : (

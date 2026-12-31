@@ -276,6 +276,7 @@
 - `apps/web/lib/rule-chooser.ts`: `RESTRICT_MAX`, `UNDO_ADD_REASON`, `ALREADY_IN_RULE`, `RESTRICT_SAVE_FAILED`, `RESTRICT_UNDO_FAILED`, `RESTRICT_TOO_MANY`, `OFF_PAGE_HINT`, `OFF_PAGE_HINT_ID`, `isRuleAdmin(role)`, `ruleHref(id)`, `productsText(n)`, `subjectText(n)`, `coverageText(summary?)`, `coverageCount(summary?)`, `ruleLine(r)`, `ruleLabel(r)`, `previewText(r)`, `chooserTitle(mode, n)`, `confirmTitle(mode, n, label)`, `confirmButton(mode, n)`, `addedTitle(added, alreadyIn, total)`, `removedTitle(removed)`, `needsATargetText(label)`
 - `apps/web/lib/rule-targets.ts`: `interface PickedTarget`, `PICKER_CHIP_COLLAPSE_AT`, `targetsToInput(list)`, `countsOf(list)`, `targetCountText(products, labels, sep)`, `appliesToLine(list, jurisdiction, states)`, `ruleCardTarget(r)`
 - `apps/web/lib/run-settlement-controls.ts`: `runHoldsMoney(run)`, `type DriverRunFooter`, `driverRunFooter(run)`, `interface OfficeSettlementControls`, `officeSettlementControls(run, isOperator)`
+- `apps/web/lib/run-stop-counts.ts`: `NO_STOPS`, `isEmptiedByMove(s)`, `runStopCounts(run)`
 - `apps/web/lib/safe-text-error-copy.ts`: `SAFE_TEXT_FIELD_LABELS`, `OVERRIDE_REASON_FORMULA_COPY`, `safeTextBodyCopy(body)`, `safeTextErrorCopy(err)`
 - `apps/web/lib/sale-dto.ts`: `interface SaleDtoInput`, `type SaleBody`, `adjustmentWire(adjustment)`, `buildSaleDto(i)`
 - `apps/web/lib/sale-line-pricing.ts`: `interface SaleLinePricing`, `saleLinePricing(product, tier, linePrice?)`, `saleLineStaffPriced(li)`
@@ -347,7 +348,7 @@
 - `apps/web/lib/use-grid-nav.ts`: `interface GridCell`, `interface GridKey`, `interface GridShape`, `type GridKeyAction`, `gridKeyTarget(k, at, grid)`, `gridCell(row, col)`, `restoreValue(el, value)`, `interface GridNavProps`, `useGridNav()`
 - `apps/web/lib/use-guarded-router.ts`: `useGuardedRouter()`
 - `apps/web/lib/use-invoice-tax-split.ts`: `useInvoiceTaxSplit(invoice, enabled)`, `useOrderCharges(lines, enabled)`
-- `apps/web/lib/use-listbox-nav.ts`: `interface UseListboxNavOptions`, `useListboxNav({…})`
+- `apps/web/lib/use-listbox-nav.ts`: `interface UseListboxNavOptions`, `revealOpenedList(list)`, `useListboxNav({…})`
 - `apps/web/lib/use-main-scroll-padding.ts`: `useMainScrollPadding(heightPx, opts?)`
 - `apps/web/lib/use-muted-while-open.ts`: `useMutedWhileOpen(muted)`
 - `apps/web/lib/use-no-shell-scroll.ts`: `useNoShellScroll(ref)`
