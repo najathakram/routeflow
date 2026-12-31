@@ -164,9 +164,12 @@ test.describe("Recurring template edit + standing-order item edit (F13)", () => 
       const modal = page.getByRole("dialog").filter({ hasText: "Edit Standing Order" });
       await expect(modal).toBeVisible({ timeout: 15_000 });
 
-      // Add Nut through the search dropdown.
+      // Add Nut through the search dropdown (its list opens outside the dialog, W-2975).
       await modal.getByPlaceholder("Search products to add…").fill(nutName);
-      await modal.getByRole("button", { name: new RegExp(nutName) }).click();
+      await page
+        .getByRole("listbox", { name: "Products" })
+        .getByRole("button", { name: new RegExp(nutName) })
+        .click();
 
       // Bump Bolt to qty 2 via its row's "+" button.
       const boltLine = modal.locator("li").filter({ hasText: boltName });

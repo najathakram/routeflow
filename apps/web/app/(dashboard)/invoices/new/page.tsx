@@ -1668,7 +1668,7 @@ export default function NewInvoicePage() {
   const draftBlocked = offersSaleDraft
     ? saleReturn.credit > 0
       ? DRAFT_WITH_RETURN_COPY
-      : saleDraftBlocked(items, categoryOfPicked, deliveredOn, saleToday)
+      : saleDraftBlocked(deliveredOn, saleToday)
     : null;
   const saveSaleDraft = () => withResolvedItems((l) => handleSubmitSale(false, l, true));
   const barActions = newSaleBarActions(isSale, {

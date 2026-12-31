@@ -62,11 +62,15 @@ export async function packAtSaleByProduct(
  * repo's-size-ratchet reason `toSaleLedgerLines` above already is.
  */
 export function priorUnitsPerBoxMap(
-  items: { orderItemId?: string | null; unitsPerBox?: number | null }[],
+  items: { orderItemId?: string | null; productId?: string | null; unitsPerBox?: number | null }[],
+  lines: { id: string; productId?: string | null }[],
 ): Map<string, number | null> {
+  const productOf = new Map(lines.map((li) => [li.id, li.productId]));
   return new Map(
     items
       .filter((it) => it.orderItemId)
+      // W-3855: a line swapped to another product takes that product's pack
+      .filter((it) => !it.productId || it.productId === productOf.get(it.orderItemId as string))
       .map((it) => [it.orderItemId as string, it.unitsPerBox ?? null]),
   );
 }

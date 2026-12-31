@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
+import { CostPage } from "@/test-utils/cost-page";
 import DashboardPage from "./page";
 
 /**
@@ -117,6 +118,19 @@ describe("Dashboard header: one New order", () => {
       "href",
       "/orders?action=new&builder=1",
     );
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])("the cost eye, right to see costs %s: %i (W-3786)", async (mayShow, eyes) => {
+    renderWithProviders(
+      <CostPage mayShow={mayShow}>
+        <DashboardPage />
+      </CostPage>,
+    );
+    expect(await screen.findByTestId("dashboard-ops")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Show cost" })).toHaveLength(eyes);
   });
 
   it("guard: New invoice and New route stay", () => {

@@ -6,7 +6,7 @@ export function isoDay(daysAgo = 0): string {
 }
 
 /** Text of a Blob (jsdom and old browsers lack `Blob.text`). */
-function blobText(b: Blob): Promise<string> {
+export function blobText(b: Blob): Promise<string> {
   if (typeof b.text === "function") return b.text();
   return new Promise((resolve, reject) => {
     const r = new FileReader();

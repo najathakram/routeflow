@@ -11,7 +11,6 @@ import { PERMISSION_KEY } from "../auth/permissions/permission.decorators";
 import { ROLES_KEY } from "../auth/decorators/roles.decorator";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
 import { finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { issueSaleOffered } from "./invoice-issue-offer";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
@@ -217,31 +216,6 @@ describe("POST /invoices/:id/issue-sale", () => {
     f.prisma.getTenantId = () => null as never;
     await expect(issue(f)).rejects.toMatchObject({ status: 403 });
     await expect(offered(f)).resolves.toBe(false);
-  });
-});
-
-describe("assertSaleDraftNotRegulated", () => {
-  const prisma = (count: number) => ({
-    forTenant: () => ({ product: { count: async () => count } }),
-  });
-
-  it("a tracked-category product is 400 REGULATED_SALE_ISSUES_NOW", async () => {
-    await expect(
-      assertSaleDraftNotRegulated(prisma(1), [{ productId: "p1" }]),
-    ).rejects.toMatchObject({
-      status: 400,
-      response: { code: "REGULATED_SALE_ISSUES_NOW", message: "A regulated sale is issued now." },
-    });
-    await expect(
-      assertSaleDraftNotRegulated(prisma(1), [{ productId: "p1" }]),
-    ).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it("no tracked product, or only unlisted lines, passes", async () => {
-    await expect(
-      assertSaleDraftNotRegulated(prisma(0), [{ productId: "p1" }]),
-    ).resolves.toBeUndefined();
-    await expect(assertSaleDraftNotRegulated(prisma(1), [{}])).resolves.toBeUndefined();
   });
 });
 
