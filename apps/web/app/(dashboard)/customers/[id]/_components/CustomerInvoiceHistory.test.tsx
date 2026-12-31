@@ -62,8 +62,23 @@ function captureSaves() {
   return { saved, restore: () => spy.mockRestore() };
 }
 let mockSold = false;
+let mockNote = false;
 jest.mock("@/lib/hooks/useBusinessColumns", () => ({
-  useBusinessColumns: () => ({ show: () => mockSold, loading: false, picker: null }),
+  useBusinessColumns: () => ({
+    show: (id: string) => (id === "note" ? mockNote : mockSold),
+    loading: false,
+    picker: null,
+  }),
+}));
+// The person's saved preferences, as the server keeps them between two visits.
+let mockPrefs: Record<string, string> = {};
+jest.mock("@/lib/api/users", () => ({
+  usePreferences: () => ({ data: mockPrefs }),
+  useSavePreferences: () => ({
+    mutate: (patch: Record<string, string>) => {
+      mockPrefs = { ...mockPrefs, ...patch };
+    },
+  }),
 }));
 const mockSoldAsked = jest.fn();
 jest.mock("@/lib/api/invoices-sold", () => ({
@@ -149,6 +164,8 @@ beforeEach(() => {
   toast.mockReset();
   mockLimit = 20;
   mockSold = false;
+  mockNote = false;
+  mockPrefs = {};
   mockSetLimit.mockClear();
   rows = [row("1")];
   total = 1;
@@ -181,6 +198,43 @@ const view = () =>
       tenantDay="2026-11-29"
     />,
   );
+
+describe("W-3824 private note and remembered sort", () => {
+  const note = "Acme: deliver to the back door";
+  it("shows each invoice's private note in the list", () => {
+    mockNote = true;
+    rows = [row("1", { staffNote: note })];
+    view();
+    expect(screen.getByRole("columnheader", { name: "Note" })).toBeInTheDocument();
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit, private note on INV-1" })).toBeInTheDocument();
+  });
+  it("hides it when the business hid the column", () => {
+    rows = [row("1", { staffNote: note })];
+    view();
+    expect(document.body).not.toHaveTextContent(note);
+    expect(screen.queryByRole("button", { name: /private note/ })).not.toBeInTheDocument();
+  });
+  it("keeps the chosen sort when the customer is opened again", () => {
+    const first = view();
+    fireEvent.click(screen.getByRole("button", { name: "Total" }));
+    fireEvent.click(screen.getByRole("button", { name: "Total" }));
+    expect(lastParams()).toMatchObject({ sortBy: "total", sortOrder: "asc" });
+    first.unmount();
+    useInvoices.mockClear();
+    view();
+    expect(useInvoices.mock.calls[0][0]).toMatchObject({ sortBy: "total", sortOrder: "asc" });
+    expect(mockPrefs).toEqual({ "list.customerInvoices.sort": "total:asc" });
+  });
+  it.each(["status:asc", "status", ""])(
+    "a saved sort this tab doesn't have (%p) is newest first",
+    (value) => {
+      mockPrefs = { "list.customerInvoices.sort": value };
+      view();
+      expect(lastParams()).toMatchObject({ sortBy: "issueDate", sortOrder: "desc" });
+    },
+  );
+});
 
 describe("W-3656 what was sold", () => {
   it("the tab asks for the page's invoices and shows it; the CSV does not ask", async () => {
