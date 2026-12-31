@@ -84,6 +84,7 @@ import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
 import { DiscountUsed } from "@/components/DiscountUsed";
 import { editTotalsLines } from "./_components/edit-totals-lines";
+import { toTotalsLine } from "./_components/totals-line";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
@@ -91,7 +92,6 @@ import { EditSaveBar } from "./_components/EditSaveBar";
 import {
   editBody,
   servedOnly,
-  lineFreeUnits,
   lineSplit,
   offersReason,
   carryReason,
@@ -115,7 +115,6 @@ import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard"
 import {
   isSpecialTier,
   computeInvoiceLineTotal,
-  type InvoiceTotalsLine,
   normalizeBoxesPieces,
   packFromOwnSplit,
   customerLinePrice,
@@ -125,7 +124,6 @@ import {
   unitWords,
   roundMoney,
   storedUnitSplit,
-  unitLineCount,
   TAX_PERCENT_DECIMALS,
   taxFractionToPercent,
   taxPercentToFraction,
@@ -404,39 +402,6 @@ function ProductSearchInput({
         )}
     </div>
   );
-}
-
-/** W-3832: a unit line nobody changed keeps its row's quantity and amount, whatever its split says: `sentPieces` on the server. */
-function unchangedLine({ storedLine: row, ...it }: LineItemState) {
-  if (row?.subtotal == null || it.unitLabel !== row.unitLabel?.trim()) return null;
-  // the count the form opened with: with no size stored, the row's own
-  const count = row.unitsPerBox == null ? Number(row.boxes ?? row.qty) : (unitLineCount(row) ?? 0);
-  if (Number(it.qty) !== count || it.discount !== Number(row.discount ?? 0)) return null;
-  if (roundMoney(Number(it.unitPrice)) !== roundMoney(Number(row.unitPrice))) return null;
-  const unitsPerBox = Number(row.unitsPerBox) || null;
-  const line = { qty: Number(row.qty), boxes: row.boxes, pieces: row.pieces, unitsPerBox };
-  const priced = computeInvoiceLineTotal({ ...line, unitPrice: it.unitPrice });
-  return { ...line, freeUnits: 0, discount: roundMoney(priced - Number(row.subtotal)) };
-}
-
-/** The pricing-helper view of a line: boxed split, BUY_N_GET_M free units, discount, tax rate. */
-function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
-  // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
-  const kept = storedUnitSplit(it, it.storedLine);
-  const line = {
-    unitPrice: Number(it.unitPrice),
-    ...(kept ?? { qty: Number(it.qty), ...lineSplit(it) }),
-    unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
-    // BUY_N_GET_M: free whole units come off before pricing, exactly like the server.
-    freeUnits: lineFreeUnits(it),
-    discount: Number(it.discount),
-    taxRate: Number(it.taxRate),
-    isNsf: isNsfLine(it), // SA-1141 R1: a fee line is not goods
-    ...unchangedLine(it),
-  };
-  if (line.discount !== it.fullDiscount) return line; // a typed one is taken as typed
-  const worth = computeInvoiceLineTotal({ ...line, discount: 0 });
-  return { ...line, discount: Math.min(line.discount, worth) }; // W-3647: it gives way at 0.00, as the server saves it
 }
 
 /** Post-discount line total, boxed-aware, rounded — same basis the server stores. */

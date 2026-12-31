@@ -121,7 +121,6 @@ import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { unbilledDiscount } from "../invoices/order-discount-share";
-import { changedLines } from "./line-discounts";
 import { loadResyncInputs } from "../invoices/resync-plan";
 
 /**
@@ -418,7 +417,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restated = false;
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
-  let heldBefore: DeliveredModeInput["held"] = i.order.lineItems ?? []; // W-3747: the lines under the Order lock, before the line writes
+  let heldBefore: DeliveredModeInput["held"] = []; // W-3747: the lines under the Order lock, before the line writes
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
   let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
@@ -472,7 +471,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       heldCounts,
       keptInvoiceId,
       otherKeptId,
-      linesBefore: heldBefore as any[],
+      linesBefore: i.order.lineItems,
       owedInvoiceId: rebuilds ? owedInvoiceId : undefined, // switch off: as silent as before W-2846
       unbilled,
       behind,
@@ -510,7 +509,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tx,
             undefined,
             unbilled,
-            await changedLines(tx, i.order.id, heldBefore), // W-3647
           );
           restatedRows = followed.rows; // still said after the save, whose own follow finds nothing left to move
           unbilled = 0; // handed on by that write

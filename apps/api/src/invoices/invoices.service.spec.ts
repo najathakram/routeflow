@@ -1245,7 +1245,7 @@ describe("InvoicesService", () => {
       expect(data.subtotal).toBeCloseTo(40, 2);
       expect(prisma.orderItem.update).toHaveBeenCalledWith({
         where: { id: "li1" },
-        data: { invoicedQty: 8 },
+        data: { invoicedQty: 8, lineDiscount: null },
       });
     });
 

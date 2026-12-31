@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-requests";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
-import type { LineLeft } from "@routeflow/pricing";
 import { savedWithoutInvoice } from "@routeflow/types";
 import { isDefinitiveSaleRefusal, isSaleVoided } from "@routeflow/types/sale-attempt";
 import type {
@@ -277,8 +276,8 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
   invoicedQty?: number;
   /** What the server would bill now, on an order billed in part; absent: `qty - invoicedQty`. */
   toBill?: number;
-  /** W-3647: what the line's bills left of it, for the Split window's amounts. */
-  billLeft?: LineLeft;
+  /** W-3647: what the next bill has its part of, where that isn't the line's amount (the Split window). */
+  toShare?: number;
   /** #2717 M3: frozen components of a composed (mixed-pack) line; absent on a plain line. */
   components?: LineComponentView[];
   /** Cumulative qty actually delivered — advanced by the route completeStop flow. */
