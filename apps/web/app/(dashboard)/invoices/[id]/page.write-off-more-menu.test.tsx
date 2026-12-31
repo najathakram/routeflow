@@ -224,6 +224,8 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
     const { unmount } = renderWithProviders(<InvoiceDetailPage />);
     await openMore();
     expect(await screen.findByRole("menuitem", { name: LABEL })).toBeEnabled();
+    // the refusals name the step now, so their lines are long: on a phone they wrap inside the screen
+    expect(screen.getByRole("menu").className).toContain("max-w-[calc(100vw-2rem)]");
     expect(screen.queryByRole("menuitem", { name: "Write off" })).not.toBeInTheDocument();
     unmount();
     mockReadOnly = true;
