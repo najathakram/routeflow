@@ -935,6 +935,24 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       expect(screen.queryAllByText(title)).toHaveLength(notices);
     });
 
+    it.each([
+      ["", 110],
+      ["", 140],
+      ["56", 110],
+      ["56", 140],
+    ])("%s before one carton's code, %s ms a key, stopped after 2: named", async (figure, gap) => {
+      await page.open();
+      const { qty } = boxes(0);
+      if (figure) (await typeOver(qty, figure), await wait(500));
+      await type(qty, "17", gap);
+      await wait(500);
+      await type(qty, "733000000014", gap);
+      key(qty, "Enter");
+      await reply();
+      await reply();
+      screen.getByText("Check line 1: 17733000000014 may be one code.");
+    });
+
     it("a carton's code whose scanner stopped after 2 digits is one code", async () => {
       await page.open();
       const { qty } = boxes(0);

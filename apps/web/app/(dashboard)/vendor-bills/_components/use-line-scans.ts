@@ -138,7 +138,7 @@ export function useLineScans<Row extends Line>(
     };
     const action = shown ? { label: "Put it back", onClick } : undefined;
     // 17 before a whole code can also be one carton's code, cut by a stop: say so when that is a product.
-    const both = pieces.length ? pieces.at(-1)!.text + codes[0] : "";
+    const both = pieces.length ? textOf(pieces).slice(codes[0].length - 14) + codes[0] : "";
     if (/^[1-9]\d{13}$/.test(both) && gtin(both))
       void resolveBillScan(both, scans).then(({ product }) => {
         const title = `Check line ${rowAt(el) + 1}: ${both} may be one code.`;
