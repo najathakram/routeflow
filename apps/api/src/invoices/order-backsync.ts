@@ -80,6 +80,7 @@ export async function recomputeOrderFromInvoices(
     // discount-source: exempt (back-sync reads no mode)
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     include: { items: true },
+    orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
   });
   if (invoices.length === 0) return null;
 

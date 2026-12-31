@@ -74,10 +74,20 @@ export function orderLineDiscount(line: HeldOrderLine | null | undefined): numbe
   return [sum, all].find((d) => d && heldLineDiscount(line, d) === d) ?? 0;
 }
 
+/** What a line comes to at the price it shows, read the way nearest to `amount`; null where its packs don't say. */
+export function atShownPrice(line: HeldOrderLine, amount: number): number | null {
+  const own = heldLineDiscount({ ...line, subtotal: 0 }, amount);
+  return own || !Number(line.unitPrice) ? own : null;
+}
+
 /** The part of its discount a line's amount really lacks: all of it, unless the line is worth less. */
 export function takenDiscount(line: HeldOrderLine, full = orderLineDiscount(line)): number {
-  return line.discount != null
-    ? Number(line.discount)
+  if (line.discount != null) return Number(line.discount);
+  const amount = Number(line.subtotal);
+  // bills at a higher price than the line shows: it didn't give way
+  if ((atShownPrice(line, amount) ?? amount) < amount - 0.05) return full;
+  return full <= 0.01 && amount > 0 // `heldLineDiscount` takes a cent for rounding
+    ? full
     : Math.min(full, heldLineDiscount(line, full));
 }
 
@@ -87,9 +97,11 @@ export const lessDiscount = (amount: number, lineDiscount = 0) => ({
   lineDiscount,
 });
 
-/** A rewritten line: its new figures less the discount the stored line holds. */
-export const keepLineDiscount = (held: HeldOrderLine | null | undefined, next: LineSubtotalInput) =>
-  lessDiscount(computeLineSubtotal(next), orderLineDiscount(held));
+/** A rewritten line: its new figures less the discount the stored line holds: at least what its live bills recorded. */
+export function keepLineDiscount(held: HeldOrderLine | null | undefined, next: LineSubtotalInput) {
+  const billed = held ? liveRows(held).reduce((n, r) => n + Number(r.lineDiscount ?? 0), 0) : 0;
+  return lessDiscount(computeLineSubtotal(next), orderLineDiscount(held) || roundMoney(billed));
+}
 
 /** An order's total with its lines' discounts added back: a kept discount never makes a check on paid money refuse. */
 export function gross(total: number, tax: number, lines: ReadonlyArray<any>): number {

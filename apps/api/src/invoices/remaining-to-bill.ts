@@ -75,10 +75,9 @@ export async function attachToBill(
 ): Promise<void> {
   if (role === "CUSTOMER") return;
   const billed = orders.filter((o) => o.lineItems?.some((li: any) => Number(li.invoicedQty) > 0));
-  // a line with a discount: its void bills too, they may be old
   const ids = orders
     .flatMap((o) => o.lineItems ?? [])
-    .filter((li: any) => Number(li.invoicedQty) > 0 || Number(li.lineDiscount))
+    .filter((li: any) => Number(li.invoicedQty) > 0)
     .map((li: any) => li.id);
   const rows = ids.length
     ? await db.invoiceItem.findMany({

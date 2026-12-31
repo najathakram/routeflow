@@ -1,4 +1,5 @@
 import { roundMoney } from "@routeflow/pricing";
+import { keepLineDiscount } from "../src/orders/line-discounts";
 
 /**
  * W-3647: one order line and its bills in memory, saved by the product's own functions: the copier, the draft page's plan, a
@@ -16,7 +17,11 @@ export type Step =
   | { do: "page"; bill: number; price?: number; qty?: number; discount?: number }
   | { do: "elsewhere" }
   | { do: "rest" }
-  | { do: "send"; bill: number };
+  | { do: "send"; bill: number }
+  | { do: "bill"; units: number }
+  | { do: "void"; bill: number }
+  | { do: "order"; qty?: number; price?: number }
+  | { do: "old" };
 export interface Sequence {
   unit: Unit;
   led: boolean;
@@ -66,7 +71,11 @@ const near = (a: unknown, b: unknown) => Math.abs(Number(a) - Number(b)) < 0.001
 export class OneLine {
   /** Pieces in one counted unit. */
   readonly size: number;
-  readonly bills: any[] = [];
+  /** Every bill made, void ones too; a step counts the live ones. */
+  private readonly made: any[] = [];
+  get bills(): any[] {
+    return this.made.filter((b) => b.status !== "VOID");
+  }
   private readonly li: any;
   private readonly order: any;
   private n = 0;
@@ -97,7 +106,7 @@ export class OneLine {
 
   /** The order line with its bill rows, as every read of it hands it over. */
   private full() {
-    const invoiceItems = this.bills.flatMap(({ items, id: invoiceId, status, createdAt }) =>
+    const invoiceItems = this.made.flatMap(({ items, id: invoiceId, status, createdAt }) =>
       items.map((r: any) => ({ ...r, invoiceId, invoice: { status, createdAt } })),
     );
     return { ...this.li, invoiceItems };
@@ -140,17 +149,23 @@ export class OneLine {
   bill(units: number) {
     const prior = this.billed();
     const row = this.fns.build(this.full(), units * this.size, null, { priorBilledQty: prior });
-    const id = `bill ${this.bills.length + 1}`;
-    this.bills.push({
+    const id = `bill ${this.made.length + 1}`;
+    this.made.push({
       ...{ id, invoiceNumber: id, orderId: "order", status: "DRAFT", createdAt: ++this.n },
       ...{ discount: 0, shippingFee: 0, taxAmount: 0, customerId: "c", subtotal: row.subtotal },
-      items: [{ ...row, id: `row ${this.bills.length + 1}`, invoiceId: id }],
+      items: [{ ...row, id: `row ${this.made.length + 1}`, invoiceId: id }],
     });
     this.li.invoicedQty = prior + units * this.size;
   }
 
   /** The discount box as the draft's page opens it. */
   box = (bill: number) => Number(this.rows()[bill].lineDiscount);
+  /** What the next bill of all that is left would come to. */
+  toBill = () => {
+    const [left, prior] = [this.left() * this.size, this.billed()];
+    const opts = { priorBilledQty: prior };
+    return left > 0 ? Number(this.fns.build(this.full(), left, null, opts).subtotal) : 0;
+  };
   /** The order line's amount and discount. */
   line = () => [this.li.subtotal, this.li.lineDiscount].map(Number);
 
@@ -164,6 +179,26 @@ export class OneLine {
     if (step.do === "send") {
       this.bills[step.bill].status = "SENT";
       return true;
+    }
+    if (step.do === "bill") {
+      this.bill(step.units);
+      return true;
+    }
+    if (step.do === "void") {
+      this.bills[step.bill].status = "VOID";
+      this.li.invoicedQty = this.billed();
+      return true;
+    }
+    if (step.do === "old") {
+      this.li.lineDiscount = null; // as saved before the columns
+      for (const b of this.made) Object.assign(b.items[0], { discount: 0, lineDiscount: null });
+      return true;
+    }
+    if (step.do === "order") {
+      const { price: unitPrice = this.li.unitPrice, qty = this.li.qty } = step;
+      const next = { qty, unitPrice, freeUnits: this.li.promoFreeUnits };
+      Object.assign(this.li, { qty, unitPrice }, keepLineDiscount(this.full(), next));
+      return this.elsewhere();
     }
     if (step.do === "elsewhere") return this.elsewhere();
     const bill = this.bills[step.bill];

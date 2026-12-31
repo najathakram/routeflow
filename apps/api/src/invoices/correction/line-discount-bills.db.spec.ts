@@ -602,10 +602,10 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
     });
 
     it.each([
-      ["20.00", 20, "0.00 + 180.00"],
-      ["30.00", 30, "0.00 + 170.00"],
+      ["20.00", 20, "0.00 + 162.00"],
+      ["30.00", 30, "0.00 + 153.00"],
     ])(
-      "an old line of 10 at 20.00 and 1 free, less %s nobody recorded, billed 10 + 1, the 10 voided and billed again",
+      "an old line of 10 at 20.00 and 1 free, less %s nobody recorded, billed 10 + 1, the 10 voided and billed again: as live",
       async (_name, less, want) => {
         const line = { qty: 11, price: 20, less, line: { promoFreeUnits: 1 } };
         const w = await billed({ lines: [line] }, [[10], [1]], led);

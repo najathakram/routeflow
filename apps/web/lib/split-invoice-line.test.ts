@@ -134,13 +134,13 @@ it.each([
   [
     "10 at 20.00 less 10.00, 3.00 typed on the bill of 6: the 4 left",
     { qty: 10, unitPrice: 20, subtotal: 193, invoicedQty: 6 },
-    { goods: 200, billedQty: 6, freeGiven: 0, goodsLeft: 80, discountLeft: 4, gaveWayLeft: 0 },
+    { goods: 200, billedQty: 6, freeGiven: 0, discountLeft: 4, paidLeft: 4, gaveWayLeft: 0 },
     [4, 76],
   ],
   [
     "6 at 10.00, 1 free, less 6.00, the 5 voided: the 5 again",
     { qty: 6, unitPrice: 10, subtotal: 44, invoicedQty: 1, promoFreeUnits: 1 },
-    { goods: 50, billedQty: 1, freeGiven: 1, goodsLeft: 50, discountLeft: 6, gaveWayLeft: 0 },
+    { goods: 50, billedQty: 1, freeGiven: 1, discountLeft: 6, paidLeft: 5, gaveWayLeft: 0 },
     [5, 44],
   ],
 ])("%s", (_name, li, billLeft, [billQty, amount]) => {

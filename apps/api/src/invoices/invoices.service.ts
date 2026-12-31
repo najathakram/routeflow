@@ -860,10 +860,9 @@ export class InvoicesService {
       freeSize: isBoxSplit && unitsPerBox > 0 ? unitsPerBox : 1,
     };
     const left = share.leftForBill(li, opts, billQty);
-    const bill = lineShare(line, billQty, left, opts?.own);
+    const bill = lineShare(line, billQty, left);
     const promoFreeUnits = bill.freeUnits;
-    let { subtotal, discount } = bill;
-    let lineDiscount = share.discountKnown(li, left) ? bill.lineDiscount : null;
+    let { subtotal, discount, lineDiscount } = bill;
     if (storedSubtotal == null || orderQty <= 0) {
       // Legacy/degenerate line with no stored money: fall back to the shared helper
       // using the STORED split (never a live re-split).

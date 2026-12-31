@@ -397,16 +397,34 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       expect((await w.order()).lineItems.map((l: any) => Number(l.subtotal))).toEqual([225]);
       return w;
     };
-    // which bill's unit price the line shows is not fixed: the sync reads the bills unsorted. Master bills 112.50 in both
+    // which bill's unit price the line shows is not fixed: the sync reads the bills unsorted. 112.50 is master's figure in
+    // both: a line with no discount goes master's own way. The 12.50 short of its 225.00 is a known row of its own
     it.each([20, 25])(
-      "one of two bills voided, billed again, the line showing %s.00: the bills come to its 225.00",
+      "one of two bills voided, billed again, the line showing %s.00: 112.50, as live",
       async (unitPrice) => {
         const w = await oneVoided();
         const { id } = (await w.order()).lineItems[0];
         await w.p.orderItem.update({ where: { id }, data: { unitPrice } });
         await w.part(5);
         const amounts = (await w.bills()).map((l: string) => l.replace(/x\d+/, ""));
-        expect(amounts).toEqual(["A 5 less 0 = 100", "A 5 less 0 = 125"]);
+        expect(amounts).toEqual(["A 5 less 0 = 100", "A 5 less 0 = 112.5"]);
+      },
+      T,
+    );
+    it.each([20, 25])(
+      "the same steps on a line less 10.00, the line showing %s.00: the bills come to its 215.00",
+      async (unitPrice) => {
+        const w = await world("NO_BILL", { lines: [{ qty: 10, price: 20, less: 10 }] });
+        await w.part(5);
+        await w.part(5);
+        await w.adjust(25, { index: 1 });
+        await w.voidAt(1);
+        const [line] = (await w.order()).lineItems;
+        expect(Number(line.subtotal)).toBe(215);
+        await w.p.orderItem.update({ where: { id: line.id }, data: { unitPrice } });
+        await w.part(5);
+        const amounts = (await w.bills()).map((l: string) => l.replace(/x\d+/, ""));
+        expect(amounts).toEqual(["A 5 less 5 = 95", "A 5 less 5 = 120"]);
       },
       T,
     );

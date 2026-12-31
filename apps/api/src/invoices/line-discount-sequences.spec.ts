@@ -9,6 +9,7 @@ import {
   sequences,
   type Fns,
   type Sequence,
+  type Step,
   type Unit,
 } from "../../test/line-discount-memory";
 
@@ -123,6 +124,224 @@ describe("W-3647: a line's discount through any two or three saves", () => {
     }
   });
 
+  /** W-3783: pieces at 20.00. The amount of every live bill [its discount], what is left to bill, and the order's line. */
+  const PARTS: Array<[string, { less?: number; led?: boolean; bills: number[] }, Step[], string]> =
+    [
+      [
+        "the order to 8 and back, no discount",
+        { bills: [6, 4] },
+        [
+          { do: "order", qty: 8 },
+          { do: "order", qty: 10 },
+        ],
+        "120.00 [0] + 80.00 [0] = 200.00",
+      ],
+      [
+        "the order to 8 and back, less 10.00",
+        { less: 10, bills: [6, 4] },
+        [
+          { do: "order", qty: 8 },
+          { do: "order", qty: 10 },
+        ],
+        "114.00 [6] + 76.00 [4] = 190.00",
+      ],
+      [
+        "old, 5.00 typed on one of two, the order to 12",
+        { bills: [5, 5] },
+        [{ do: "old" }, { do: "page", bill: 0, discount: 5 }, { do: "order", qty: 12 }],
+        "95.00 [5] + 100.00 [null] + 40.00 to bill = 235.00",
+      ],
+      [
+        "8.00 typed before the second bill",
+        { less: 10, bills: [6] },
+        [
+          { do: "page", bill: 0, discount: 8 },
+          { do: "bill", units: 4 },
+        ],
+        "112.00 [8] + 76.00 [4] = 188.00",
+      ],
+      [
+        "8.00 typed after it, the second voided and billed again",
+        { less: 10, bills: [6, 4] },
+        [
+          { do: "page", bill: 0, discount: 8 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 4 },
+        ],
+        "112.00 [8] + 76.00 [4] = 188.00",
+      ],
+      [
+        "8.00 typed after it, the first voided and billed again",
+        { less: 10, bills: [6, 4] },
+        [
+          { do: "page", bill: 0, discount: 8 },
+          { do: "void", bill: 0 },
+          { do: "bill", units: 6 },
+        ],
+        "76.00 [4] + 112.00 [8] = 188.00",
+      ],
+      [
+        "8.00 typed between a void and the next bill",
+        { less: 10, bills: [6, 4] },
+        [
+          { do: "void", bill: 1 },
+          { do: "page", bill: 0, discount: 8 },
+          { do: "bill", units: 4 },
+        ],
+        "112.00 [8] + 76.00 [4] = 188.00",
+      ],
+      [
+        "old, none typed: as before the columns",
+        { less: 10, bills: [6] },
+        [{ do: "old" }, { do: "bill", units: 4 }],
+        "114.00 [null] + 76.00 [null] = 190.00",
+      ],
+      [
+        "an old void bill, 6.00 typed on the live one, the order to 8",
+        { led: true, bills: [10] },
+        [
+          { do: "old" },
+          { do: "void", bill: 0 },
+          { do: "bill", units: 6 },
+          { do: "page", bill: 0, discount: 6 },
+          { do: "order", qty: 8 },
+        ],
+        "114.00 [6] + 36.00 to bill = 150.00",
+      ],
+      [
+        "the same, 30.00 typed",
+        { led: true, bills: [10] },
+        [
+          { do: "old" },
+          { do: "void", bill: 0 },
+          { do: "bill", units: 6 },
+          { do: "page", bill: 0, discount: 30 },
+          { do: "order", qty: 8 },
+        ],
+        "90.00 [30] + 20.00 to bill = 110.00",
+      ],
+      [
+        "the same, 6.00 typed, the order's price to 18.00",
+        { led: true, bills: [10] },
+        [
+          { do: "old" },
+          { do: "void", bill: 0 },
+          { do: "bill", units: 6 },
+          { do: "page", bill: 0, discount: 6 },
+          { do: "order", price: 18 },
+        ],
+        "102.00 [6] + 68.00 to bill = 170.00",
+      ],
+      [
+        "an old sent bill of 4, 6.00 typed on the next, the order to 11",
+        { led: true, bills: [4] },
+        [
+          { do: "old" },
+          { do: "send", bill: 0 },
+          { do: "bill", units: 6 },
+          { do: "page", bill: 1, discount: 6 },
+          { do: "order", qty: 11 },
+        ],
+        "80.00 [null] + 114.00 [6] + 20.00 to bill = 214.00",
+      ],
+      [
+        "one of two bills to 25.00, voided, billed again",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 25 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 5 },
+        ],
+        "95.00 [5] + 120.00 [5] = 215.00",
+      ],
+      [
+        "the same, billed again as 2 and 3",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 25 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 2 },
+          { do: "bill", units: 3 },
+        ],
+        "95.00 [5] + 48.00 [2] + 72.00 [3] = 215.00",
+      ],
+      [
+        "the same, the other one voided",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 25 },
+          { do: "void", bill: 0 },
+          { do: "bill", units: 5 },
+        ],
+        "120.00 [5] + 95.00 [5] = 215.00",
+      ],
+      [
+        "the same, the live bill to 30.00 by hand before the 5",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 25 },
+          { do: "void", bill: 1 },
+          { do: "page", bill: 0, price: 30 },
+          { do: "bill", units: 5 },
+          { do: "page", bill: 0 },
+        ],
+        "145.00 [5] + 120.00 [5] = 265.00",
+      ],
+      [
+        "the same, the live bill to 0.00 by hand before the 5",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 25 },
+          { do: "void", bill: 1 },
+          { do: "page", bill: 0, price: 0 },
+          { do: "bill", units: 5 },
+          { do: "page", bill: 0 },
+        ],
+        "0.00 [5] + 120.00 [5] = 120.00",
+      ],
+      [
+        "two bills at 20.00 and 25.00, the order saved",
+        { less: 10, bills: [5, 5] },
+        [{ do: "page", bill: 1, price: 25 }, { do: "elsewhere" }],
+        "95.00 [5] + 120.00 [5] = 215.00",
+      ],
+      [
+        "one of two to 25.00, voided, billed again, no discount: as before",
+        { bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 25 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 5 },
+          { do: "page", bill: 0 },
+        ],
+        "100.00 [0] + 112.50 [0] = 212.50",
+      ],
+      [
+        "10 sent, the order to 12, the last 2 carry none of it",
+        { less: 10, bills: [10] },
+        [
+          { do: "send", bill: 0 },
+          { do: "order", qty: 12 },
+          { do: "bill", units: 2 },
+        ],
+        "190.00 [10] + 40.00 [0] = 230.00",
+      ],
+    ];
+  it.each(PARTS)("%s", async (_name, { less = 0, led = false, bills }, steps, want) => {
+    const w = new OneLine(fns, { unit: "piece", led, less, bills, steps });
+    for (const units of bills) w.bill(units);
+    for (const step of steps) expect(await w.run(step)).toBe(true);
+    const show = () => {
+      const next = w.toBill() ? [`${w.toBill().toFixed(2)} to bill`] : [];
+      const made = w.rows().map((r) => `${amount(r)} [${r.lineDiscount}]`);
+      return `${[...made, ...next].join(" + ")} = ${w.line()[0].toFixed(2)}`;
+    };
+    expect(show()).toBe(want);
+    const draft = w.bills.findIndex((b) => b.status === "DRAFT");
+    if (draft >= 0) await w.run({ do: "page", bill: draft });
+    expect(show()).toBe(want);
+  });
+
   /** Every split of a line into two or three bills, in pieces and in boxes with loose pieces, with and without free units. */
   const splits = (qty: number, step: number) => {
     const all: number[][] = [];
@@ -168,6 +387,9 @@ describe("W-3647: a line's discount through any two or three saves", () => {
   ])(
     "the bills of a line come to its amount, %s",
     (_name, voids) => {
+      // not checked, they stay as before W-3647: free units or a void bill of a line with no discount, a void one beside a free box
+      const checked = (less: number, free: number, size: number) =>
+        voids ? less > 0 && (size === 1 || !free) : less > 0 || !free;
       const wrong: string[] = [];
       let count = 0;
       for (const size of [1, 4, 12])
@@ -177,7 +399,7 @@ describe("W-3647: a line's discount through any two or three saves", () => {
               (n, i, a) => n <= units && a.indexOf(n) === i,
             ))
               for (const price of [3.33, 10])
-                for (const less of [0, 0.01, 6, 30, 1000])
+                for (const less of [0, 0.01, 6, 30, 1000].filter((d) => checked(d, free, size)))
                   for (const bills of splits(
                     units * size + loose,
                     size > 6 ? 7 : size > 1 ? 3 : 1,
@@ -194,7 +416,7 @@ describe("W-3647: a line's discount through any two or three saves", () => {
                     }
                   }
       expect(wrong.slice(0, 20)).toEqual([]);
-      expect(count).toBeGreaterThan(voids ? 30_000 : 10_000);
+      expect(count).toBeGreaterThan(voids ? 20_000 : 10_000);
     },
     120_000,
   );

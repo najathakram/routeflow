@@ -28,7 +28,7 @@ describe("the discount of an order line", () => {
 
 describe("one bill's part of it", () => {
   const share = (li: ReturnType<typeof line>, opts: BillOpts & { qty: number }) =>
-    lineShare({ qty: 10, freeUnits: 0, freeSize: 1 }, opts.qty, leftForBill(li, opts), opts.own);
+    lineShare({ qty: 10, freeUnits: 0, freeSize: 1 }, opts.qty, leftForBill(li, opts));
   it.each([
     ["all of it", line(10), { qty: 10 }, 190, 10],
     ["6 of 10", line(10), { qty: 6 }, 114, 6],
@@ -41,7 +41,7 @@ describe("one bill's part of it", () => {
       10,
     ],
     ["2 of the 4 left", line(10, bill(6, 6, 6)), { qty: 2, priorBilledQty: 6 }, 38, 2],
-    ["one that has its own", line(10), { qty: 6, own: 9 }, 111, 9],
+    ["one that has its own", line(10), { qty: 6, row: bill(6, 9, 9) }, 111, 9],
     ["a line without one", { ...line(0), subtotal: 200 }, { qty: 6 }, 120, 0],
   ])("%s", (_name, li, opts, subtotal, discount) =>
     expect(share(li, opts)).toMatchObject({ subtotal, discount, lineDiscount: discount }),
