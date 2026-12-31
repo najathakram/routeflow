@@ -251,10 +251,10 @@ export function isOldBoxCount(
  */
 export function lineCostFitsBox(
   line: { packSize?: number | null; unitLabel?: string | null; unitCost: unknown },
-  productPack: number,
-  averageCost: unknown,
+  product: { unitsPerBox?: number | null; averageCost?: unknown } | null,
 ): boolean {
-  const average = Number(averageCost ?? 0);
-  if (linePack(line, 0) > 1 || !(productPack > 1) || !(average > 0)) return false;
-  return Number(line.unitCost) / average > Math.sqrt(productPack);
+  const pack = Number(product?.unitsPerBox ?? 0);
+  const average = Number(product?.averageCost ?? 0);
+  if (linePack(line, 0) > 1 || !(pack > 1) || !(average > 0)) return false;
+  return Number(line.unitCost) / average > Math.sqrt(pack);
 }

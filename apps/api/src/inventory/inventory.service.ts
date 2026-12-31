@@ -2065,11 +2065,11 @@ export class InventoryService {
     // A parent row from another tenant is never followed on a read (B1211's read-side twin).
     const items = po.items.map((i) => {
       if (!i.product) return i;
-      const { averageCost, ...product } = i.product;
+      const { averageCost: _cost, ...product } = i.product;
       return {
         ...i,
         // W-3632: this line can take what was ordered, not more (the receive page says why)
-        costPerBox: lineCostFitsBox(i, Number(product.unitsPerBox ?? 0), averageCost),
+        costPerBox: lineCostFitsBox(i, i.product),
         product: { ...product, parent: tenantSafeParentView(product.parent, tenantId) },
       };
     });
@@ -2231,7 +2231,7 @@ export class InventoryService {
           (recv.receivedBefore == null ||
             !item.qtyReceived.eq(recv.receivedBefore) ||
             receivedInAll.gt(MAX_RECEIVED_QTY) ||
-            lineCostFitsBox(item, livePack, prod?.averageCost) ||
+            lineCostFitsBox(item, prod) ||
             isOldBoxCount(item, livePack, receivedInAll.toNumber()))
         ) {
           throw new BadRequestException(

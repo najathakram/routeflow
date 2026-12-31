@@ -283,7 +283,7 @@ describe("buildEditedPOLine: the one kept-line rule for the server save and the 
 
 describe("lineCostFitsBox: an old order counted in boxes shows in its cost (W-3632)", () => {
   const fits = (unitCost: number | string, pack: number, average: unknown, line: object = {}) =>
-    lineCostFitsBox({ unitCost, ...line }, pack, average);
+    lineCostFitsBox({ unitCost, ...line }, { unitsPerBox: pack, averageCost: average });
 
   it("a box price against a piece average", () => {
     expect(fits(48, 24, 2)).toBe(true);
@@ -303,5 +303,6 @@ describe("lineCostFitsBox: an old order counted in boxes shows in its cost (W-36
     expect(fits(48, 24, 0)).toBe(false);
     expect(fits(48, 1, 2)).toBe(false);
     expect(fits(48, 24, 2, { packSize: 24 })).toBe(false);
+    expect(lineCostFitsBox({ unitCost: 48 }, null)).toBe(false);
   });
 });
