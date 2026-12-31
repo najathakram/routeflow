@@ -5,6 +5,9 @@ import { apiClient } from "@/lib/api-client";
 import CreditNotesPage from "./page";
 
 /** B1660 PR-3b test 11: "New credit memo" on the list opens the new form, not the old amount-only modal. */
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/lib/hooks/useUrlSearch", () => ({

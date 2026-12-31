@@ -26,6 +26,7 @@ import {
   useServerColumnStore,
   type ListKitColumn,
 } from "@/components/list-kit/useListKit";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { CREDIT_NOTE_STATUS_VALUES } from "@routeflow/types";
 
@@ -68,8 +69,10 @@ export const CREDIT_NOTE_KIT_COLUMNS: readonly ListKitColumn[] = [
   { id: "amount", label: "Amount", hideable: true },
   { id: "invoice", label: "Issued against", hideable: true },
   { id: "status", label: "Status", hideable: true },
-  { id: "actions", label: "View", hideable: false },
 ];
+
+/** With Status hidden nothing else says a memo is void: the word moves next to its number. */
+export const VOID_MARK = <span className="ml-2 text-xs font-semibold text-navy/70">Void</span>;
 
 // The screen's URL filter params: what a saved view keeps and restores.
 const URL_FILTERS = { status: "", dateFrom: "", dateTo: "" };
@@ -100,6 +103,15 @@ export default function CreditNotesKitList({
     paramKeys: PARAM_KEYS,
   });
   const { page, setPage } = kit;
+  // W-2863: the business's choice wins; a person's saved view can only hide more.
+  const business = useBusinessColumns("creditNotes", CREDIT_NOTE_KIT_COLUMNS);
+  const showStatus = business.show("status");
+  const columnVisibility = {
+    ...Object.fromEntries(
+      CREDIT_NOTE_KIT_COLUMNS.map((c) => [c.id, !c.hideable || business.show(c.id)]),
+    ),
+    ...kit.columnVisibility,
+  };
 
   // An unknown ?status= is never sent to the API.
   const statusFilter = (CREDIT_NOTE_STATUS_VALUES as readonly string[]).includes(filters.status)
@@ -143,7 +155,10 @@ export default function CreditNotesKitList({
         id: "number",
         header: "Credit memo",
         cell: ({ row }) => (
-          <span className="font-mono text-xs font-semibold">{row.original.creditNoteNumber}</span>
+          <>
+            <span className="font-mono text-xs font-semibold">{row.original.creditNoteNumber}</span>
+            {!showStatus && row.original.status === "VOID" && VOID_MARK}
+          </>
         ),
       },
       {
@@ -215,7 +230,7 @@ export default function CreditNotesKitList({
         ),
       },
     ],
-    [router],
+    [router, showStatus],
   );
 
   const statusChips = STATUS_CHIPS.map((chip) => {
@@ -388,12 +403,7 @@ export default function CreditNotesKitList({
             columns={
               <>
                 <ViewsMenu {...kit} />
-                <ColumnPicker
-                  columns={CREDIT_NOTE_KIT_COLUMNS}
-                  hidden={kit.hidden}
-                  onToggle={kit.toggleColumn}
-                  onReset={kit.resetColumns}
-                />
+                {business.picker && <ColumnPicker {...business.picker} onPhone business />}
               </>
             }
           />
@@ -425,8 +435,8 @@ export default function CreditNotesKitList({
           data={creditNotes}
           columns={columns}
           kitColumns={CREDIT_NOTE_KIT_COLUMNS}
-          kit={kit}
-          isLoading={isLoading}
+          kit={{ ...kit, columnVisibility }}
+          isLoading={isLoading || business.loading}
           emptyState={emptyState}
           onRowClick={(row) => router.push(`/credit-notes/${row.original.id}`)}
           className="rounded-none border-0"
