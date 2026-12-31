@@ -14,6 +14,11 @@ const heading = {
   tea: "Acme 7 Tea",
   brand: "Acme",
   mints: "All Mints",
+  snacks: "Acme 7 Snacks",
+  plain: "Acme Snacks",
+  starter: "Acme Starter Set",
+  set: "Starter Set",
+  golden: "Golden Acme",
 };
 let n = 0;
 const flavor = (
@@ -195,6 +200,48 @@ describe("W-3743: a new flavor joins its family by itself", () => {
       ["Acme 7 Tea - Mint", "Acme 7 Tea - Lime"],
       "Acme 7 Tea - Peach",
       "joined",
+    ],
+    [
+      "a word is missing",
+      "snacks",
+      ["Acme 7 - Chips", "Acme 7 - Nuts", "Acme 7 - Candy"],
+      "Acme 7 - Broom",
+      "name",
+    ],
+    [
+      "a word is missing",
+      "plain",
+      ["Acme - Chips", "Acme - Nuts", "Acme - Candy"],
+      "Acme - Broom",
+      "name",
+    ],
+    [
+      "words are missing",
+      "starter",
+      ["Acme - Blue", "Acme - Green", "Acme - Red"],
+      "Acme - Lighter",
+      "name",
+    ],
+    [
+      "no number",
+      "golden",
+      ["Golden Acme - Mint", "Golden Acme - Lime", "Golden Acme - Kiwi"],
+      "Golden Acme - Lighter",
+      "name",
+    ],
+    [
+      "no number",
+      "set",
+      ["Starter Set - Blue", "Starter Set - Red"],
+      "Starter Set - Green",
+      "name",
+    ],
+    [
+      "a flavor that can't be kept",
+      "bar",
+      [`${BAR} - Mint`, `${BAR} - Lime`],
+      `${BAR} - @Ice`,
+      "name",
     ],
   ])("only when sure, %s: %s %j, new %s", async (_c, family, old, name, want) => {
     const { run } = setup([...old.map((o) => flavor(family, o)), fresh("n", name)]);

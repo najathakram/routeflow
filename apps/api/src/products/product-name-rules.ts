@@ -48,6 +48,8 @@ export interface NameInput {
   parentProductId: string | null;
   name: string; // as people see it
   family?: string | null;
+  /** A product being made: a flavor with that whole name holds it too, it may have joined its family by itself (W-3743). */
+  isNew?: boolean;
 }
 
 /** Who has this name, or null. `excludeIds`: rows that don't count. */
@@ -57,7 +59,16 @@ export async function nameHolder(
 ): Promise<{ id: string; name: string } | null> {
   const { tenantId, parentProductId, name, family, excludeIds } = input;
   const scope = { tenantId, ...(excludeIds?.length ? { id: { notIn: [...excludeIds] } } : {}) };
-  const where = { ...scope, ...sameNameWhere(parentProductId, name, family) };
+  const same = sameNameWhere(parentProductId, name, family);
+  const where = {
+    ...scope,
+    ...same,
+    ...(input.isNew &&
+      !parentProductId && {
+        parentProductId: undefined,
+        OR: [{ parentProductId: null }, { nameIsWhole: true }],
+      }),
+  };
   return tx.product.findFirst({ where, select: { id: true, name: true } });
 }
 

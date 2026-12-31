@@ -464,6 +464,24 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
     expect([alone.isActive, Number(alone.pricePerUnit)]).toEqual([true, 41]);
   });
 
+  it("N6: the same name again is refused, as when the first one stood alone; a flavor's bare name is free", async () => {
+    const t = await seedTenant("double");
+    await link(t, await flavors(t, "Mint", "Lime", "Kiwi"), randomUUID());
+    const make = (name: string) =>
+      tenantCtx.run(t, () =>
+        products.create({ name, unit: "each", pricePerUnit: "41.00" } as never),
+      );
+    const grape = await make(`${FAMILY} - Grape`);
+    const out = await tenantCtx.run(t, () => join.join([grape.id], actor, "auto"));
+    expect(out?.joined).toHaveLength(1);
+    const again = `${FAMILY} - GRAPE`;
+    await expect(make(again)).rejects.toMatchObject({
+      status: 409,
+      message: `A product named "${again}" already exists`,
+    });
+    expect((await make("Grape")).parentProductId).toBeNull();
+  });
+
   it("another business sees nothing of it: not the products, not the Undo", async () => {
     const [t, stranger] = [await seedTenant("mine"), await seedTenant("theirs")];
     const rows = await flavors(t, "Mint");

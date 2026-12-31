@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { Injectable, Logger } from "@nestjs/common";
-import { findProductLines, flavorInName } from "@routeflow/pricing";
+import { findProductLines, flavorInName, isSureOfFamily } from "@routeflow/pricing";
 import type { FamilyJoinDto, FamilyRef } from "@routeflow/types";
 import { productNameViolation } from "../common/text-cell-guards";
 import { PrismaService } from "../prisma/prisma.service";
@@ -101,7 +101,8 @@ export class FamilyJoinService {
           : doubts.includes("pack")
             ? pack
             : "name";
-        if (doubts.length || !read) unsure.push({ ...p, why });
+        const isSure = !doubts.length && isSureOfFamily(name, families[0].name);
+        if (!isSure || !flavor) unsure.push({ ...p, why });
         else fits.push(p);
       }
     }

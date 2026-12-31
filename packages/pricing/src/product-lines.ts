@@ -306,6 +306,13 @@ function titleOf<P>(base: Member<P>[]) {
 const isBrandOnly = (title: string): boolean =>
   wordsOf(title.replace(LAST_PACK, "")).filter((w) => !PACK_COUNT.test(w)).length < 2;
 
+/** Sure without a person: every whole word of the family's name stands in the product's, a number among them. */
+export function isSureOfFamily(name: string, family: string): boolean {
+  const words = wordsOf(withoutCountry(family)[0]);
+  const own = new Set(wordsOf(name));
+  return words.some(hasNumber) && words.every((w) => own.has(w));
+}
+
 /**
  * W-3657: the flavors of one product that no parent links, by product id: names that differ only in their flavor.
  * For a question a person answers ("Make the other 5 $12.00"), never for a sum.
