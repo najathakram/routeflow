@@ -152,6 +152,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     hidePerPiece: layout.hidePerPiece,
     showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on
     accountBlock: await acct.detailAccountBlock(deps.prisma, inv, layout), // SA-1197: staff only until PR-2
+    accountPlace: layout.accountBalancePlace, // W-3739
     ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
     pendingMirror: await resolvePendingMirror(deps.featureConfig, inv.tenantId, inv, inv.order),
     // F3: the server's default PDF stage (a shipment invoice is FINAL); clients read it, never re-derive.

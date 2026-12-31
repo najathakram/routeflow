@@ -2,6 +2,7 @@ import {
   isRegulatedSource,
   listNewUnitNames,
   planCatalogCopy,
+  buildProductCreateInput,
   type SourceProduct,
   type TargetCatalog,
 } from "./catalog-copy.plan";
@@ -18,6 +19,7 @@ function src(over: Partial<SourceProduct> = {}): SourceProduct {
     barcode: null,
     parentProductId: null,
     variantName: null,
+    nameIsWhole: false,
     isTobacco: false,
     trackedCategoryId: null,
     trackedSubcategoryId: null,
@@ -104,6 +106,21 @@ describe("planCatalogCopy", () => {
     const plan = planCatalogCopy([parent, v1, v2], target({ products: [tp({ sku: "FAM-1" })] }));
     expect(createdIds(plan)).toEqual([]);
     expect(plan.skippedBySku.map((s) => s.sourceId)).toContain(parent.id);
+  });
+
+  it("W-3743: a complete name is copied as it is, with its flavor or none", () => {
+    const parent = src({ name: "Acme Bar" });
+    const whole = { parentProductId: parent.id, nameIsWhole: true };
+    const v1 = src({ ...whole, name: "Acme Bar China - Mint", variantName: "Mint" });
+    const v2 = src({ ...whole, name: "Acme Bar Plain" });
+    const [family] = planCatalogCopy([parent, v1, v2], target()).create;
+    const inputs = [v1, v2].map((v, i) =>
+      buildProductCreateInput({ ...v, prices: [] } as never, family.members[i + 1], "fam", false),
+    );
+    expect(inputs.map((i) => [i.name, i.variantName])).toEqual([
+      ["Acme Bar China - Mint", "Mint"],
+      ["Acme Bar Plain", undefined],
+    ]);
   });
 
   it("a new family is created root first, and a variant whose SKU clashes is skipped and listed", () => {

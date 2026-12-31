@@ -19,6 +19,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast, Badge } from "@routeflow/ui/web";
+import { displayProductName } from "@/lib/product-display";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
@@ -74,6 +75,7 @@ import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
+import { useMayReviewPrices } from "../_components/ReviewPrices";
 import {
   CasePackHint,
   tappedPackLeaves,
@@ -561,8 +563,8 @@ function ReceiveBillModal({
               return (
                 <li key={item.id} className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm text-navy">
-                      {item.product?.name ?? item.description}
+                    <p className="break-words text-sm text-navy">
+                      {item.product ? displayProductName(item.product) : item.description}
                     </p>
                     <p className="text-xs text-navy/60">
                       {received > 0 && `${received} of ${item.qty} already received · `}
@@ -584,7 +586,7 @@ function ReceiveBillModal({
                       "h-9 w-24 shrink-0 rounded border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500",
                       invalid ? "border-red-400" : "border-surface-border",
                     )}
-                    aria-label={`Quantity to receive for ${item.product?.name ?? item.description}`}
+                    aria-label={`Quantity to receive for ${item.product ? displayProductName(item.product) : item.description}`}
                   />
                 </li>
               );
@@ -915,6 +917,7 @@ export default function VendorBillDetailPage() {
   const tenantToday = useTenantToday(); // SA-964 §4
   const { data: bill, isLoading, error: readError } = useVendorBill(id);
   const receiveBill = useReceiveVendorBill(true);
+  const mayReview = useMayReviewPrices(bill); // W-3739
   const onPage = React.useRef(true); // after it is left: toasts, no dialogs, the bill named
   React.useEffect(() => {
     onPage.current = true;
@@ -1047,6 +1050,11 @@ export default function VendorBillDetailPage() {
 
   // Lines not linked to a product don't update stock or average costs when received.
   const billItems = bill.items ?? [];
+  // W-3739: one product opens from the header; several open from their own line (the list can't show just those).
+  const soleProductId =
+    new Set(billItems.flatMap((i) => i.productId ?? [])).size === 1
+      ? billItems.find((i) => i.productId)?.productId
+      : undefined;
   const unlinkedCount = billItems.filter((i) => !i.productId).length;
 
   // Receive affordance: DRAFT bills, paid-first bills that were never received
@@ -1425,6 +1433,17 @@ export default function VendorBillDetailPage() {
             </Button>
           )}
 
+          {mayReview && soleProductId && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="min-h-[44px] sm:min-h-0"
+              href={`/products/${soleProductId}`}
+            >
+              Review selling prices
+            </Button>
+          )}
+
           {(status === "RECEIVED" || status === "PARTIAL") && (
             <>
               {canReceive && (
@@ -1785,7 +1804,17 @@ export default function VendorBillDetailPage() {
                                 <div className="space-y-1">
                                   <span className="inline-flex items-center gap-1.5 text-navy">
                                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
-                                    {item.product.name}
+                                    {mayReview ? (
+                                      <Link
+                                        href={`/products/${item.productId}`}
+                                        title="Review selling prices"
+                                        className="inline-flex min-h-[44px] items-center text-brand-600 underline sm:min-h-0"
+                                      >
+                                        {displayProductName(item.product)}
+                                      </Link>
+                                    ) : (
+                                      displayProductName(item.product)
+                                    )}
                                   </span>
                                   {showVariantHint && (
                                     <button

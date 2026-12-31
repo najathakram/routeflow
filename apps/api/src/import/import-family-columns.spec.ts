@@ -17,6 +17,7 @@ import { CustomersService } from "../customers/customers.service";
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 import { ProductsService } from "../products/products.service";
+import { productDisplayName } from "../products/product-display-name";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { AuditService } from "../audit/audit.service";
@@ -42,6 +43,7 @@ interface Row {
   kind: "STANDARD" | "FAMILY" | "VARIANT";
   parentProductId: string | null;
   variantName: string | null;
+  nameIsWhole: boolean;
   isActive: boolean;
   isTobacco: boolean;
   trackedCategoryId: string | null;
@@ -58,6 +60,7 @@ const mk = (over: Partial<Row> & { id: string; name: string }): Row => ({
   kind: "STANDARD",
   parentProductId: null,
   variantName: null,
+  nameIsWhole: false,
   isActive: true,
   isTobacco: false,
   trackedCategoryId: null,
@@ -86,6 +89,8 @@ function matches(r: any, where: any): boolean {
         if (!same) return false;
       } else if ("not" in o) {
         if (val === o.not) return false;
+      } else if ("notIn" in o) {
+        if (o.notIn.includes(val)) return false;
       } else if ("in" in o) {
         if (!o.in.includes(val)) return false;
       }
@@ -182,7 +187,7 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
             r.isActive &&
             r.id !== excludeId &&
             ((p.name !== undefined &&
-              r.name.toLowerCase() === p.name.toLowerCase() &&
+              productDisplayName(r, p.family).toLowerCase() === p.name.toLowerCase() &&
               (r.parentProductId ?? null) === (p.parentProductId ?? null)) ||
               (p.sku && r.sku === p.sku)),
         );
@@ -208,8 +213,8 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
           Object.assign(r, opts.extraChanges ?? {}, {
             parentProductId: parentId,
             kind: "VARIANT",
-            name: label,
             variantName: label,
+            nameIsWhole: (opts.extraChanges?.name ?? r.name) !== label,
           });
           return r;
         },
@@ -224,6 +229,7 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
           kind: dto.parentProductId ? "VARIANT" : "STANDARD",
           parentProductId: dto.parentProductId ?? null,
           variantName: dto.parentProductId ? (dto.variantName ?? dto.name) : null,
+          nameIsWhole: !!dto.parentProductId && dto.name !== dto.variantName,
           pricePerUnit: dto.pricePerUnit,
           isTobacco: dto.isTobacco ?? false,
         });
@@ -325,7 +331,8 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       const p1 = rows.find((x) => x.id === "p1")!;
       expect(p1).toMatchObject({
         kind: "VARIANT",
-        name: "12oz",
+        name: "Acme Cola 12oz", // W-3743: the product keeps its name, the cell is its flavor
+        variantName: "12oz",
         currentStock: 40,
         pricePerUnit: 5,
       });
@@ -387,17 +394,17 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       });
     });
 
-    it("the preview writes nothing but shows the key, the rename, the display name and the stock", async () => {
+    it("the preview writes nothing but shows the key, the flavor, the display name and the stock, and no rename", async () => {
       const r = await run(csv(",S1,,,Acme Cola,12oz,,"), true);
       expect(productsService.assignToParent).not.toHaveBeenCalled();
       const plan = byRow(r, 1);
       expect(plan.action).toBe("update");
-      expect(plan.changes.name).toEqual({ from: "Acme Cola 12oz", to: "12oz" });
+      expect(plan.changes.name).toBeUndefined();
       expect(plan.family).toMatchObject({
         matchedBy: "sku",
         state: "existing",
         variantName: "12oz",
-        displayName: "Acme Cola - 12oz",
+        displayName: "Acme Cola 12oz",
         movesFrom: null,
         stock: 40,
       });
@@ -438,7 +445,7 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       expect(productsService.create).toHaveBeenCalledTimes(1);
       expect(productsService.create.mock.calls[0][0]).toMatchObject({
         parentProductId: fam.id,
-        name: "C",
+        name: "Soda C",
         variantName: "C",
         sku: "S12",
         pricePerUnit: 4,
@@ -577,9 +584,9 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       expect(byRow(r, 2).reason).toMatch(/regulated category/);
     });
 
-    it("a duplicate label: BOTH rows giving one family the same label are skipped", async () => {
-      rows.push(mk({ id: "p1", name: "P1", sku: "S1" }));
-      rows.push(mk({ id: "p2", name: "P2", sku: "S2" }));
+    it("two rows that would show one name in a family are BOTH skipped", async () => {
+      rows.push(mk({ id: "p1", name: "Zero", sku: "S1" }));
+      rows.push(mk({ id: "p2", name: "acme cola - zero", sku: "S2" }));
       const r = await run(csv(",S1,,,Acme Cola,Zero,,", ",S2,,,acme cola,zero,,"), true);
       expect(byRow(r, 1).action).toBe("skip");
       expect(byRow(r, 2).action).toBe("skip");
@@ -587,11 +594,22 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       expect(r.skipped).toBe(2);
     });
 
-    it("a label that an existing sibling already holds is a skip in the preview (the writer's own identity check)", async () => {
+    it("W-3743: two products of one flavor with their own names both join the family", async () => {
+      rows.push(mk({ id: "p1", name: "Acme Cola China - Zero", sku: "S1" }));
+      rows.push(mk({ id: "p2", name: "Acme Cola - Zero", sku: "S2" }));
+      const r = await run(csv(",S1,,,Acme Cola,Zero,,", ",S2,,,acme cola,zero,,"));
+      expect(r.skipped).toBe(0);
+      expect(["p1", "p2"].map((id) => rows.find((x) => x.id === id)!.name)).toEqual([
+        "Acme Cola China - Zero",
+        "Acme Cola - Zero",
+      ]);
+    });
+
+    it("a name that an existing sibling already shows is a skip in the preview (the writer's own identity check)", async () => {
       rows.push(
         mk({ id: "sib", name: "Zero", kind: "VARIANT", parentProductId: "fam", sku: "SS" }),
       );
-      rows.push(mk({ id: "p1", name: "P1", sku: "S1" }));
+      rows.push(mk({ id: "p1", name: "Acme Cola - Zero", sku: "S1" }));
       const r = await run(csv(",S1,,,Acme Cola,Zero,,"), true);
       expect(byRow(r, 1).action).toBe("skip");
     });
@@ -800,7 +818,7 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
     const r = await run(csv("Fresh One,SNEW,,6,Acme Cola,,,"));
     expect(r.created).toBe(1);
     expect(productsService.create.mock.calls[0][0]).toMatchObject({
-      name: "Fresh One",
+      name: "Acme Cola - Fresh One",
       variantName: "Fresh One",
       parentProductId: "fam",
       sku: "SNEW",
@@ -902,7 +920,8 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       expect(r.created).toBe(1);
       expect(productsService.create.mock.calls[0][0]).toMatchObject({
         parentProductId: "legacy",
-        name: "Mint",
+        name: "Acme Cola - Mint",
+        variantName: "Mint",
       });
     });
 

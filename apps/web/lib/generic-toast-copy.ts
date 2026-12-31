@@ -758,6 +758,8 @@ function receiveExceedsCopy(data: Record<string, unknown>): string {
 /** The closed duplicate-name 409s ("A category named "X" already exists."): the noun is matched, the typed name is never shown. */
 const DUPLICATE_NAME =
   /^A (category|subcategory|product) named ".*" already exists(?: in this section)?\.?$/;
+/** W-3743: names the taken flavor, the one the person typed; matched whole and shown as sent. */
+const VARIANT_NAME_TAKEN = /^A variant named ".{1,120}" already exists for this product$/;
 /**
  * K10e/O1: the units service's uncoded 400 for a 1-piece unit with any other name. It echoes the TENANT's piece name (set in
  * Settings, "Piece" when unset), never text a user typed here, so a short plain name (any letters or digits) is shown back and anything else is not.
@@ -830,6 +832,7 @@ function sentenceForMessage(
   const onePiece = ONE_PIECE_NAME.exec(message);
   if (onePiece)
     return `A 1-piece unit is always called ${onePiece[1]}. Rename it to ${onePiece[1]}, or give it more than one piece.`;
+  if (VARIANT_NAME_TAKEN.test(message)) return message;
   const dup = DUPLICATE_NAME.exec(message);
   if (dup) return `A ${dup[1]} with that name already exists. Choose a different name.`;
   const liveBill = PO_CANCEL_LIVE_BILL.exec(message);

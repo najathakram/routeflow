@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { ProductCreateModal } from "./ProductCreateModal";
 
@@ -100,6 +100,17 @@ describe("Variant of with no products", () => {
     expect(scan).toBeDisabled();
     expect(screen.queryByRole("button", { name: SCAN_TITLE })).toBeNull();
   });
+});
+
+it("says the new flavor's complete name (W-3743)", () => {
+  mockProducts = { data: [{ id: "p1", name: "Acme Bar 15K 5CT", parentProductId: null }] };
+  renderWithProviders(
+    <ProductCreateModal isOpen onClose={jest.fn()} onCreated={jest.fn()} defaultParentId="p1" />,
+  );
+  fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: "Mint" } });
+  expect(screen.getByTestId("name-after-save")).toHaveTextContent(
+    "Name will be: Acme Bar 15K 5CT - Mint",
+  );
 });
 
 describe("Variant of with products", () => {

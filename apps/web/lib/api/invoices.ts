@@ -366,6 +366,8 @@ export interface Invoice extends Pick<
   pendingAmount?: number;
   /** SA-1197: the server's account rows (open balance on the statement's basis); printed as given, never summed. */
   accountBlock?: InvoiceAccountRow[];
+  /** W-3739: where those rows print; absent = under Balance Due. */
+  accountPlace?: "due" | "top" | "bottom";
   /**
    * Server-computed (SA-770): an open (SENT/VIEWED/PARTIAL/OVERDUE) invoice that still owes AND whose due day
    * has ended in the tenant's zone. The one overdue rule, so a client never re-derives it from `status`.

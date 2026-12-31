@@ -139,7 +139,7 @@ describeDb("B1 variant name is stored bare: real Postgres", () => {
     });
   };
 
-  it("editing a variant twice through the web save payload keeps the bare name", async () => {
+  it("editing a variant twice through the web save payload never repeats the family's name", async () => {
     const t = await seedTenant("edit-twice");
     const parent = await mk(t, "Acme");
     const variant = await mk(t, "Classic", { parentProductId: parent.id, variantName: "Classic" });
@@ -154,7 +154,7 @@ describeDb("B1 variant name is stored bare: real Postgres", () => {
     }
     expect(stored).toEqual(["Classic", "Classic"]);
     const row = await fresh(variant.id);
-    expect(row.name).toBe("Classic");
+    expect(row.name).toBe("Acme - Classic");
   });
 
   it("a composed incoming name (one or many prefixes) is stripped to the bare name", async () => {
@@ -168,7 +168,7 @@ describeDb("B1 variant name is stored bare: real Postgres", () => {
     await patch(t, variant.id, { name: "Acme - Acme - Spicy" });
     const row = await fresh(variant.id);
     expect(row.variantName).toBe("Spicy");
-    expect(row.name).toBe("Spicy");
+    expect(row.name).toBe("Acme - Spicy");
   });
 
   it("an explicit composed variantName is stripped too; a bare name containing a dash is kept", async () => {
@@ -179,11 +179,11 @@ describeDb("B1 variant name is stored bare: real Postgres", () => {
     await patch(t, variant.id, { name: "Acme - Mint", variantName: "Acme - Mint" });
     expect((await fresh(variant.id)).variantName).toBe("Mint");
 
-    await patch(t, variant.id, { name: "Cool - Mint" });
+    await patch(t, variant.id, { variantName: "Cool - Mint" });
     expect((await fresh(variant.id)).variantName).toBe("Cool - Mint");
   });
 
-  it("make-variant / link-existing payloads (parent + composed name) store the bare name", async () => {
+  it("make-variant / link-existing payloads (parent + composed name) store the bare flavor", async () => {
     const t = await seedTenant("link");
     const parent = await mk(t, "Acme");
     const alone = await mk(t, "Old Standalone");
@@ -196,7 +196,7 @@ describeDb("B1 variant name is stored bare: real Postgres", () => {
     const row = await fresh(alone.id);
     expect(row.parentProductId).toBe(parent.id);
     expect(row.variantName).toBe("Berry");
-    expect(row.name).toBe("Berry");
+    expect(row.name).toBe("Old Standalone"); // W-3743: linking never renames
   });
 
   it("a standalone product whose name merely starts like a prefix is untouched", async () => {

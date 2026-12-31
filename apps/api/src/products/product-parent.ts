@@ -1,6 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import type { VariantName } from "./product-variant-name";
 
 /**
  * The ONE check for "may this product be given THIS parent": used by create(), update(),
@@ -186,4 +187,6 @@ export interface ReparentOptions {
    * cells on a regrouped row), so the row is all-or-nothing. assignToParent's own parent / name / variantName win.
    */
   extraChanges?: Record<string, unknown>;
+  /** W-3743: the names the import's plan already decided (and previewed), stored as they are. */
+  names?: VariantName;
 }

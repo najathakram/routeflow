@@ -350,6 +350,7 @@ export class CatalogCopyService {
           barcode: p.barcode,
           parentProductId: p.parentProductId,
           variantName: p.variantName,
+          nameIsWhole: p.nameIsWhole,
           isTobacco: p.isTobacco,
           trackedCategoryId: p.trackedCategoryId,
           trackedSubcategoryId: p.trackedSubcategoryId,
@@ -595,7 +596,10 @@ export class CatalogCopyService {
   ): Promise<string> {
     const created = await this.products.create(
       buildProductCreateInput(src, planned, parentTargetId, msrpHeld) as never,
-      { actorId: null, ...(parentTargetId ? { reparentVia: "import" as const } : {}) },
+      {
+        actorId: null,
+        ...(parentTargetId ? { reparentVia: "import" as const, nameIsWhole: src.nameIsWhole } : {}),
+      },
     );
     return (created as { id: string }).id;
   }

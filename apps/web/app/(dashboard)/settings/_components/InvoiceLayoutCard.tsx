@@ -40,7 +40,10 @@ type LayoutKey =
   | "hideDueTerms"
   | "showPaymentInstructions"
   | "footerText";
-type LayoutSettings = Pick<InvoiceSettings, LayoutKey | "accountBalanceMode">;
+type LayoutSettings = Pick<
+  InvoiceSettings,
+  LayoutKey | "accountBalanceMode" | "accountBalancePlace"
+>;
 
 interface MutateOptions {
   onSuccess: () => void;
@@ -75,16 +78,23 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
   const [edits, setEdits] = React.useState<TemplateValues>({});
   const [modeEdit, setModeEdit] = React.useState<"owed" | "account" | undefined>(undefined);
 
+  const [placeEdit, setPlaceEdit] = React.useState<InvoiceSettings["accountBalancePlace"]>();
+
   const saved = savedValues(SECTIONS, settings, undefined);
   const draft = { ...saved, ...edits };
   const savedMode = settings?.accountBalanceMode === "account" ? "account" : "owed";
   const mode = modeEdit ?? savedMode;
+  const savedPlace = settings?.accountBalancePlace ?? "due";
+  const place = placeEdit ?? savedPlace;
   const shown = { ...settings, ...pending, ...draft, accountBalanceMode: mode };
   const body = {
     ...toPatchBodies(SECTIONS, saved, draft).invoice,
     // The credit mode only matters while open balance is on; with it off the mode is not sent (R-2206 BETA MINOR).
     ...(mode !== savedMode && draft.showAccountBalance === true
       ? { accountBalanceMode: mode }
+      : {}),
+    ...(place !== savedPlace && draft.showAccountBalance === true
+      ? { accountBalancePlace: place }
       : {}),
   };
   const dirty = Object.keys(body).length > 0;
@@ -98,6 +108,7 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
   const discard = () => {
     setEdits({});
     setModeEdit(undefined);
+    setPlaceEdit(undefined);
   };
 
   const save = () => {
@@ -132,6 +143,24 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
   // Nested under its parent. The saved mode is kept while the parent is off: the box still shows it, and the PATCH
   // leaves accountBalanceMode out, so the stored value is never rewritten.
   const parentOn = draft.showAccountBalance === true;
+  const placeRow = (
+    <label className="ml-6 flex flex-wrap items-center gap-3 rounded-lg border border-surface-border bg-surface-raised p-4 text-sm font-semibold text-navy">
+      <span className="flex-1">Where the open balance prints</span>
+      <select
+        value={place}
+        onChange={(e) => setPlaceEdit(e.target.value as typeof place)}
+        disabled={disabled || !parentOn}
+        className="min-h-[44px] rounded border border-surface-border bg-white px-2 text-sm font-normal"
+      >
+        <option value="due">Under Balance Due</option>
+        <option value="top">Top right</option>
+        <option value="bottom">Bottom left</option>
+      </select>
+      <span className="w-full text-xs font-normal text-navy/70">
+        On the PDF and the invoice pages. The email keeps it under Balance Due.
+      </span>
+    </label>
+  );
   const creditRow = (
     <div className="ml-6 flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
       <div className="flex-1 space-y-1">
@@ -261,6 +290,7 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                     ) : null}
                   </div>
                   {sec.id === "showAccountBalance" ? creditRow : null}
+                  {sec.id === "showAccountBalance" ? placeRow : null}
                 </React.Fragment>
               );
             })}

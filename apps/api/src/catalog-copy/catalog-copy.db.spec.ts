@@ -287,9 +287,9 @@ describeDb("SA-1027 catalog copy - real Postgres", () => {
       const fam = rows.find((p) => p.name === "Fam A")!;
       expect(fam.kind).toBe("FAMILY");
       const variants = rows.filter((p) => p.parentProductId === fam.id);
-      expect(variants.map((v) => v.name).sort()).toEqual(["A1", "A2"]);
+      expect(variants.map((v) => v.name).sort()).toEqual(["Fam A - A1", "Fam A - A2"]);
       expect(variants.every((v) => v.kind === "VARIANT")).toBe(true);
-      expect(variants.find((v) => v.name === "A1")!.barcode).toBe("B-FA1");
+      expect(variants.find((v) => v.variantName === "A1")!.barcode).toBe("B-FA1");
     });
 
     it("C-G3: a ladder source product is created pack-only when the target lacks units_v1", async () => {

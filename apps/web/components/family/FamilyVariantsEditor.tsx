@@ -20,6 +20,7 @@ export interface FamilyVariantSource {
   id: string;
   name: string;
   variantName?: string | null;
+  nameIsWhole?: boolean;
   sku?: string | null;
   barcode?: string | null;
   unitSku?: string | null;
@@ -31,10 +32,12 @@ export interface FamilyVariantSource {
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 
-export function variantToRow(v: FamilyVariantSource): GridRow {
+export function variantToRow(v: FamilyVariantSource, familyId: string): GridRow {
+  const { name, variantName, nameIsWhole } = v;
   return {
     key: v.id,
     id: v.id,
+    stored: { name, variantName, nameIsWhole, parentProductId: familyId },
     name: v.variantName ?? v.name,
     sku: str(v.sku),
     barcode: str(v.barcode),
@@ -53,9 +56,11 @@ export function variantToRow(v: FamilyVariantSource): GridRow {
 export function FamilyVariantsEditor({
   familyId,
   variants,
+  familyName,
 }: {
   familyId: string;
   variants: FamilyVariantSource[];
+  familyName?: string;
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -66,8 +71,8 @@ export function FamilyVariantsEditor({
     setFocusId(new URLSearchParams(window.location.search).get("variant") ?? undefined);
   }, []);
   const live = React.useMemo(
-    () => variants.filter((v) => v.isActive !== false).map(variantToRow),
-    [variants],
+    () => variants.filter((v) => v.isActive !== false).map((v) => variantToRow(v, familyId)),
+    [variants, familyId],
   );
   const [editing, setEditing] = React.useState(false);
   // Taken when Edit is clicked: a refetch mid-edit must not make a variant added elsewhere look removed.
@@ -83,8 +88,8 @@ export function FamilyVariantsEditor({
   const request = React.useMemo(() => diffVariantUpdates(original, rows), [original, rows]);
   const changed = Object.keys(request).length > 0;
   const validation = React.useMemo(
-    () => validateRows(rows, { original: baseline, capRows: false }),
-    [rows, baseline],
+    () => validateRows(rows, { original: baseline, capRows: false, family: familyName }),
+    [rows, baseline, familyName],
   );
 
   const begin = () => {
@@ -229,6 +234,7 @@ export function FamilyVariantsEditor({
       )}
       <FamilyVariantsGrid
         focusId={focusId}
+        familyName={familyName}
         rows={editing ? rows : live}
         showCostHint={false}
         maxRows={Infinity}
