@@ -1,6 +1,6 @@
 import { BadRequestException, Logger } from "@nestjs/common";
 import { orderToBill } from "./invoice-line-name";
-import type { BillOpts } from "./line-discount-share";
+import type { BillOpts } from "../orders/line-discounts";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
@@ -47,10 +47,9 @@ export interface FollowDeps {
   /** W-2667: rows of goods a full list left out: they come off, and nothing is re-priced. */
   drop?: string[];
   unbilled?: number; // W-3086: `unbilledDiscount` before the edit
-  only?: string[]; // the order lines to rebuild (W-3647: `changedLines`)
-  named?: boolean; // W-2938: the drafts are reported as changed
+  only?: string[]; // W-2938: order lines to re-price; their drafts are reported as changed
 }
-export type FollowArgs = [string, any?, string[]?, number?, string[]?, boolean?];
+export type FollowArgs = [string, any?, string[]?, number?, string[]?];
 
 /** B1461: the ONE regulated-ledger funnel's own signature (INVOICE_BILLED -> syncInvoiceEntries). */
 type ResyncInvoiceLedger = InvoicesService["resyncInvoiceLedger"];
@@ -154,15 +153,14 @@ export async function planPartialPriceFollow(
   const orderMode = discountModeOf(order); // SA-1141 R4: a derived draft takes the ORDER's mode
 
   const billedBefore = new Map<string, number>(); // orderItemId -> qty billed by EARLIER live invoices
-  const billRows = invoices.flatMap((inv) => inv.items);
   const plan: FollowPlan = { drafts: [], issuedPartialsUnchanged: [], hand: new Map() };
   for (const inv of invoices) {
     const priorOf = (orderItemId: string) => billedBefore.get(orderItemId) ?? 0;
     // Rebuild every order-linked line of this invoice at its OWN qty through the invoice-line builder; a line
     // is stale when its price fields moved, its BOGO free units moved, or the money the order line now
     // implies differs from what the invoice stored by more than rounding (a line-discount-only change moves
-    // the order line's subtotal with the unit price untouched). A qty-only edit rebuilds to the same figure and is not
-    // stale, unless the line holds a discount: its share moves with the quantity (W-3647). A line the builder cannot rebuild
+    // the order line's subtotal with the unit price untouched). A qty-only edit scales the line's subtotal
+    // with its qty, so it rebuilds to the same figure and is not stale. A line the builder cannot rebuild
     // (a legacy shape it refuses) is left alone rather than blocking the edit.
     const fresh = new Map<string, any>();
     for (const it of inv.items) {
@@ -172,8 +170,7 @@ export async function planPartialPriceFollow(
       try {
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
           priorBilledQty: priorOf(it.orderItemId),
-          row: it,
-          others: billRows.filter((r) => r.orderItemId === it.orderItemId && r !== it),
+          invoiceId: inv.id,
           priorPack: it.unitsPerBox,
         });
       } catch (err) {
@@ -252,10 +249,9 @@ export async function planPartialPriceFollow(
         });
       }
     }
-    for (const it of inv.items) {
-      if (!it.orderItemId) continue;
-      billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
-    }
+    for (const it of inv.items)
+      if (it.orderItemId)
+        billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
   }
   // W-3086: each discount follows its goods: cut to fit, or back where a save cut it
   const goods = new Map(plan.drafts.map((d) => [d.invoiceId, d.subtotal]));
@@ -328,7 +324,7 @@ export async function applyPartialPriceFollow(
   const cut = roundMoney(plan.drafts.reduce((t, d) => t + d.cut, own));
   await shiftDiscount(db, orderId, [], { cut, own, hand: plan.hand });
   const rows = await db.invoice.findMany({ where: { id: { in: followed } } }); // discount-source: exempt (reads totals)
-  if (deps.named)
+  if (deps.only)
     for (const r of rows) r.restatedFrom = plan.drafts.find((d) => d.invoiceId === r.id)!.was;
   return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed, rows };
 }

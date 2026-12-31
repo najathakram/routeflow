@@ -1,10 +1,5 @@
 import { computeInvoiceLineTotal } from "./invoice-totals";
-import {
-  computeLineSubtotal,
-  lineAmbiguityDetail,
-  prorateLineSubtotal,
-  roundMoney,
-} from "./pricing";
+import { computeLineSubtotal, lineAmbiguityDetail, roundMoney } from "./pricing";
 import { showOriginalPrice } from "./show-original-price";
 
 /** The stored line facts a discount is read from (an invoice line as captured). */
@@ -150,50 +145,4 @@ export function keptDiscounts(
     return 1 + Number(l.taxRate ?? 0) + levy;
   };
   return roundMoney(lines.reduce((n, l) => n + Number(l.discount ?? 0) * perDollar(l), 0));
-}
-
-/** What an order line's other bills left of it, at the line's own price. */
-export interface LineLeft {
-  /** The whole line: before its discount, or its amount where `discountLeft` isn't set. */
-  goods: number;
-  billedQty: number;
-  /** What no other bill gives of the line's discount. Not set: not known, the amount alone is shared, as before W-3647. */
-  discountLeft?: number;
-  /** The goods the other bills left: the line's last bill gets them where only cents differ. */
-  goodsLeft?: number;
-  /** Those goods are at the price of a bill since voided, not the line's: a new bill takes its part of them. */
-  atVoided?: boolean;
-  /** What of its discount the line gave way to the order's own discount, and no other bill has. */
-  gaveWayLeft?: number;
-  /** The discount the bill being rebuilt has already, which it keeps. */
-  own?: number | null;
-}
-
-/**
- * W-3647: one bill of an order line, for the invoice builder and the Split window: its part of the line in proportion, less
- * its part of the discount left. `freeSize`: what one free unit counts in `qty`.
- */
-export function lineShare(
-  line: { qty: number; freeUnits: number; freeSize: number },
-  billQty: number,
-  { goods, billedQty, discountLeft, goodsLeft = 0, atVoided, gaveWayLeft = 0, own }: LineLeft,
-): { freeUnits: number; subtotal: number; discount: number; lineDiscount: number | null } {
-  const { qty, freeUnits, freeSize } = line;
-  const free = (q: number) =>
-    qty > 0 ? Math.min(freeUnits, Math.floor((freeUnits * q) / qty)) : 0;
-  const bill = {
-    freeUnits: qty > 0 ? free(billedQty + billQty) - free(billedQty) : freeUnits,
-    subtotal: prorateLineSubtotal(goods, billQty, qty, freeUnits, freeSize, billedQty),
-  };
-  if (discountLeft == null) return { ...bill, discount: 0, lineDiscount: null };
-  const near = (a: number, b: number) => Math.abs(a - b) < 0.015;
-  const part = Math.min(1, billQty / (qty - billedQty || 1));
-  if (atVoided || (part === 1 && near(goodsLeft, bill.subtotal)))
-    bill.subtotal = roundMoney(goodsLeft * part);
-  const share = roundMoney(discountLeft * part);
-  const all = discountLeft >= goodsLeft && near(share, bill.subtotal); // all of it off: to the cent
-  const lineDiscount = own ?? (all ? bill.subtotal : share);
-  const taken = Math.min(lineDiscount, bill.subtotal) - roundMoney(gaveWayLeft * part);
-  const discount = Math.max(0, roundMoney(taken));
-  return { ...bill, subtotal: roundMoney(bill.subtotal - discount), discount, lineDiscount };
 }

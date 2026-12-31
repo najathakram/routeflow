@@ -1,7 +1,6 @@
+import { attachToShare } from "../orders/line-discounts";
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { LINE_INVOICE_ROWS, liveRows } from "../orders/line-discounts";
-import { leftOfLine } from "./line-discount-share";
 import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
 import type { TxOrClient } from "../prisma/prisma.service";
 import {
@@ -62,11 +61,7 @@ export async function assertDeliveryLeft(
     });
 }
 
-/**
- * What the Split window needs of each line, in one read each for all `orders`, of one business: what its bills left of it, so
- * the window shows the amount the next bill gets (W-3647); and, switch on, its delivered-capped remaining, so Split is
- * offered only when it would work (W-2938).
- */
+/** W-2938, switch on: each billed line's delivered-capped remaining, so Split is offered only when it would work. One read for all `orders`, of one business. */
 export async function attachToBill(
   db: TxOrClient,
   orders: any[],
@@ -75,22 +70,12 @@ export async function attachToBill(
 ): Promise<void> {
   if (role === "CUSTOMER") return;
   const billed = orders.filter((o) => o.lineItems?.some((li: any) => Number(li.invoicedQty) > 0));
-  const ids = orders
-    .flatMap((o) => o.lineItems ?? [])
-    .filter((li: any) => Number(li.invoicedQty) > 0)
-    .map((li: any) => li.id);
-  const rows = ids.length
-    ? await db.invoiceItem.findMany({
-        where: { orderItemId: { in: ids } },
-        select: { ...LINE_INVOICE_ROWS.select, orderItemId: true },
-      })
-    : [];
-  for (const li of orders.flatMap((o) => o.lineItems ?? [])) {
-    const line = { ...li, invoiceItems: rows.filter((r) => r.orderItemId === li.id) };
-    if (line.invoiceItems.length || Number(li.lineDiscount))
-      li.billLeft = leftOfLine(line, liveRows(line), Number(li.invoicedQty ?? 0));
-  }
-  if (!billed.length || !(await isInvoiceLed(featureConfig, billed[0].tenantId))) return;
+  if (!billed.length) return;
+  await attachToShare(
+    db,
+    billed.flatMap((o) => o.lineItems),
+  ); // W-3647
+  if (!(await isInvoiceLed(featureConfig, billed[0].tenantId))) return;
   const basis = await deliveredBasisByLine(db, { in: billed.map((o) => o.id) });
   for (const o of billed)
     for (const li of o.lineItems) li.toBill = remainingToBill(li, basis, "evidence");

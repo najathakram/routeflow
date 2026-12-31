@@ -6,7 +6,12 @@
  * contributing lines disagree on pack never folds across that disagreement.
  */
 import { allocateSplitFreeUnits } from "./merge-split-promo";
-import { lessDiscount, orderLineDiscount, type HeldOrderLine } from "./line-discounts";
+import {
+  keepsDiscount,
+  lessDiscount,
+  orderLineDiscount,
+  type HeldOrderLine,
+} from "./line-discounts";
 import { PriceType } from "@prisma/client";
 import {
   copyCategoryTaxSnapshot,
@@ -313,7 +318,8 @@ export function buildMergeLineWrites(
           pricePromoApplied: primary.priceType === PriceType.PROMO && primary.originalPrice != null,
         },
       );
-      const kept = [primary, ...others].reduce((n, c) => n + orderLineDiscount(c), 0); // W-3647: each brings its own
+      const all = [primary, ...others];
+      const kept = all.every(keepsDiscount) ? all.reduce((n, c) => n + orderLineDiscount(c), 0) : 0; // W-3647: each brings its own
       const money = lessDiscount(merged.subtotal, kept);
       const unitsPerBox = packForWrite(group.pack, merged.boxes);
 

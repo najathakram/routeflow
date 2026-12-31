@@ -3,7 +3,6 @@ import { InvoiceStatus } from "@prisma/client";
 import { allocateCentsLargestRemainder, roundMoney, toCents } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
 import { discountModeOf } from "../common/discount-tax-mode";
-import { paidQty } from "../orders/line-discounts";
 import { currentRequestUserId } from "../tenant/impersonation-context";
 import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import {
@@ -26,7 +25,7 @@ import { taxStateOf, type StoredTaxLine } from "./stored-tax-state";
  * stands (0.00 counts as its share given): nothing is made up for it. Callers hold the Order row's lock.
  */
 
-/** An invoice this save makes (no id) or rebuilds: its order goods, the rows it keeps beside them, what it bills (`paidByLine`). */
+/** An invoice this save makes (no id) or rebuilds: its order goods, the rows it keeps beside them, its qty per order line. */
 export interface DiscountPart {
   id?: string;
   goods: number;
@@ -68,11 +67,10 @@ function largestFirst(amount: number, room: number[]): number[] {
   return out;
 }
 
-/** What these rows bill of each order line: the quantity that is paid for, a free unit counts for nothing (W-3819). */
-export function paidByLine(items: any[]): Map<string, number> {
+function qtyByLine(items: any[]): Map<string, number> {
   const qty = new Map<string, number>();
   for (const it of items)
-    if (it.orderItemId) qty.set(it.orderItemId, (qty.get(it.orderItemId) ?? 0) + paidQty(it));
+    if (it.orderItemId) qty.set(it.orderItemId, (qty.get(it.orderItemId) ?? 0) + num(it.qty));
   return qty;
 }
 
@@ -84,8 +82,9 @@ async function discountGiven(db: any, order: any, planned: ReadonlyArray<Planned
   /** What this many of an order line are worth, never more than the line. */
   const worth = (id: string, qty: number) => {
     const l = lines.get(id);
-    const paid = l ? paidQty(l) : 0;
-    return paid > 0 ? (num(l.subtotal) * Math.min(Math.max(0, qty), paid)) / paid : 0;
+    return num(l?.qty) > 0
+      ? (num(l.subtotal) * Math.min(Math.max(0, qty), num(l.qty))) / num(l.qty)
+      : 0;
   };
   const value = (qty: ReadonlyMap<string, number>) => sum([...qty].map(([id, q]) => worth(id, q)));
   const stored: any[] = await db.invoice.findMany({
@@ -98,11 +97,11 @@ async function discountGiven(db: any, order: any, planned: ReadonlyArray<Planned
   });
   const goods = num(order.subtotal) || 1;
   const share = (i: any) =>
-    roundMoney((num(order.discountAmount) * value(paidByLine(i.items))) / goods);
+    roundMoney((num(order.discountAmount) * value(qtyByLine(i.items))) / goods);
   const had = (i: any) => num(i.discount) || share(i);
   /** What the order's goods beyond these are worth. */
   const open = (billed: ReadonlyMap<string, number>) =>
-    sum([...lines.values()].map((l) => worth(l.id, paidQty(l) - (billed.get(l.id) ?? 0))));
+    sum([...lines.values()].map((l) => worth(l.id, num(l.qty) - (billed.get(l.id) ?? 0))));
   const spare = num(order.discountAmount) - sum(live.map((i) => num(i.discount)));
   /** Of `before`, the share of unbilled goods before the save, what fits neither `room`, those that stay, nor another invoice. */
   const freed = (before: number, room: number) => Math.max(0, Math.min(before, spare) - room);
@@ -116,7 +115,7 @@ export async function unbilledDiscount(db: any, orderId: string, before?: number
   const all = num(order?.discountAmount);
   if (all <= 0) return 0;
   const { live, had, open, freed } = await discountGiven(db, order);
-  const goods = open(paidByLine(live.flatMap((i) => i.items)));
+  const goods = open(qtyByLine(live.flatMap((i) => i.items)));
   const share = Math.max(0, Math.min(all - sum(live.map(had)), goods));
   return roundMoney(before === undefined ? share : freed(before, goods));
 }
@@ -185,7 +184,7 @@ export async function orderDiscountShare(
   const others = live.filter((i) => !stored.includes(i));
   const rows = others.flatMap((i) => i.items);
 
-  const billed = paidByLine(rows);
+  const billed = qtyByLine(rows);
   for (const [id, q] of parts.flatMap((p) => [...p.qty])) billed.set(id, (billed.get(id) ?? 0) + q);
   const after = open(billed);
   const last = after < 0.005;
@@ -197,7 +196,7 @@ export async function orderDiscountShare(
   const now = stored.map((i, n) => roundMoney(num(i?.discount) + back[n]));
   const fresh = parts.map((p, i) => {
     if (!stored[i]) return p.goods;
-    const before = paidByLine(stored[i].items);
+    const before = qtyByLine(stored[i].items);
     return value(new Map([...p.qty].map(([id, q]) => [id, q - (before.get(id) ?? 0)])));
   });
   const left = all - sum(live.map(had)) - sum([...hand.values()]);
@@ -236,7 +235,7 @@ export async function orderDiscountShare(
   // a price typed on another invoice, or goods there without their order line: its tax is not the order's for its goods
   const moved = sum(
     rows.map((it) =>
-      it.orderItemId || it.productId ? num(it.subtotal) - worth(it.orderItemId, paidQty(it)) : 0,
+      it.orderItemId || it.productId ? num(it.subtotal) - worth(it.orderItemId, num(it.qty)) : 0,
     ),
   );
   if (last && Math.abs(moved) < 0.015 && rest >= 0) tax = rest;

@@ -8,8 +8,8 @@ import {
 } from "@nestjs/common";
 import { sendAfterCommit } from "./send-after-commit";
 import * as share from "./line-discount-share";
-import type { BillOpts, LineDiscounts } from "./line-discount-share";
-import { isInvoiceLed } from "./invoice-led";
+import type { LineDiscounts } from "./line-discount-share";
+import { billShare, endedDiscount, type BillOpts } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -50,7 +50,6 @@ import {
 import {
   computeLineSubtotal,
   keptDiscounts,
-  lineShare,
   roundMoney,
   normalizeBoxesPieces,
   effectiveDepositPercent,
@@ -235,7 +234,6 @@ import { settleOrderCents } from "./finalize-order-recompute";
 import {
   editedDraftTotals,
   orderDiscountShare,
-  paidByLine,
   partTax,
   rebuiltTaxes,
   auditDiscount,
@@ -852,26 +850,67 @@ export class InvoicesService {
 
     const prior = Math.max(0, Number(opts?.priorBilledQty ?? 0));
 
-    // W-3647: the bill's free units, amount and part of the line's discount, by what the line's other bills left of
-    // it (`lineShare`; the Split window works them out the same way). A free unit is a whole SELLING unit:
-    // `unitsPerBox` pieces on a box-split line, one qty unit otherwise. The snapshot of free units is what keeps a
-    // later DRAFT edit from re-pricing the line to full; a full bill copies the stored subtotal verbatim.
-    const line = {
-      qty: orderQty,
-      freeUnits: Math.max(0, Math.trunc(Number(li.promoFreeUnits ?? 0) || 0)),
-      freeSize: isBoxSplit && unitsPerBox > 0 ? unitsPerBox : 1,
-    };
-    const left = share.leftForBill(li, opts, billQty);
-    const bill = lineShare(line, billQty, left);
-    const promoFreeUnits = bill.freeUnits;
-    let { subtotal, discount, lineDiscount } = bill;
+    // BUY_N_GET_M: the order line's free-unit snapshot travels onto the invoice
+    // line, allocated across partials by a CUMULATIVE floor (so Σ(partials) == the
+    // order line's free units and a full bill copies it verbatim). The snapshot is
+    // what keeps a later DRAFT edit from re-pricing the line to full.
+    const storedFreeUnits = Math.max(0, Math.trunc(Number(li.promoFreeUnits ?? 0) || 0));
+    const hasFreeUnits = storedFreeUnits > 0 && orderQty > 0;
+    // A free unit is a whole SELLING unit: `unitsPerBox` pieces on a box-split line,
+    // one qty unit on a selling-unit line.
+    const freeUnitSize = isBoxSplit && unitsPerBox > 0 ? unitsPerBox : 1;
+    const freeUnitsThrough = (cumQty: number) =>
+      Math.min(storedFreeUnits, Math.floor((storedFreeUnits * Math.max(0, cumQty)) / orderQty));
+    const promoFreeUnits = !hasFreeUnits
+      ? storedFreeUnits
+      : freeUnitsThrough(prior + billQty) - freeUnitsThrough(prior);
+
+    // Free units are WHOLE units while the qty axis is pieces, so a subtotal prorated
+    // over the raw qty disagrees with the floored free-unit allocation by up to one
+    // unit price on a partial — and `update()` re-prices a DRAFT from the stored
+    // `promoFreeUnits`, so a no-op re-save would move the money. Prorate over the PAID
+    // quantity instead (raw minus the free units' worth): the stored subtotal then
+    // equals `computeLineSubtotal(split, promoFreeUnits)` and the round-trip is
+    // money-preserving, while Σ(partials) is still exactly the stored subtotal
+    // (paid(0) = 0, paid(orderQty) = paidQty). Non-BOGO lines are untouched.
+    const paidQty = orderQty - storedFreeUnits * freeUnitSize;
+    const onPaidBasis = hasFreeUnits && paidQty > 0;
+    const basisQty = onPaidBasis ? paidQty : orderQty;
+    const billedThrough = (cumQty: number) =>
+      onPaidBasis ? cumQty - freeUnitsThrough(cumQty) * freeUnitSize : cumQty;
+
+    const share = billShare(li, billQty, opts); // W-3647
+    const goods = share.goods;
+    let subtotal: number;
     if (storedSubtotal == null || orderQty <= 0) {
       // Legacy/degenerate line with no stored money: fall back to the shared helper
       // using the STORED split (never a live re-split).
-      const { qty, boxes, pieces } = split;
-      const freeUnits = promoFreeUnits;
-      subtotal = computeLineSubtotal({ unitPrice, qty, boxes, pieces, unitsPerBox, freeUnits });
-      [discount, lineDiscount] = [0, null];
+      subtotal = computeLineSubtotal({
+        unitPrice,
+        qty: split.qty,
+        boxes: split.boxes,
+        pieces: split.pieces,
+        unitsPerBox,
+        freeUnits: promoFreeUnits,
+      });
+    } else {
+      // Telescoping cumulative rounding — exact and drift-free across partials.
+      // F04/REG-B50 oracle-cap check (this lane): CAP each point at basisQty.
+      // With freeUnitSize > 1 the floored free-unit allocation (freeUnitsThrough)
+      // lands only near 100% delivered, so an uncapped billedThrough can exceed
+      // basisQty for a cumQty still short of orderQty — e.g. 2 free boxes of 8
+      // (unitsPerBox 6): at cumQty = 47 of 48, freeUnitsThrough floors to 1 (not
+      // yet 2), so billedThrough = 47 − 6 = 41 > basisQty 36, and an uncapped
+      // partial would bill 41/36 of the line — MORE than its whole agreed
+      // subtotal. `prorateLineSubtotal` in the web/mobile pricing.ts mirrors
+      // already carry this cap (F04); the reference oracle here did not.
+      // Unreachable at freeUnitSize 1 (billedThrough ≤ cumQty ≤ orderQty =
+      // basisQty then); a full bill (prior 0, billQty orderQty) still copies the
+      // stored subtotal back verbatim since billedThrough(orderQty) === basisQty.
+      subtotal = roundMoney(
+        roundMoney((goods * Math.min(billedThrough(prior + billQty), basisQty)) / basisQty) -
+          roundMoney((goods * Math.min(billedThrough(prior), basisQty)) / basisQty),
+      );
     }
 
     // RF-4: prorate the line's snapshotted category tax the SAME telescoping way as
@@ -913,9 +952,8 @@ export class InvoicesService {
       // `unitPrice` is ALREADY the net (post-override) price: the order stores the override as a reduced unitPrice
       // plus `originalPrice` for the strikethrough. Re-deriving a `discount` from originalPrice double-counts it:
       // every invoice consumer computes `computeLineSubtotal(unitPrice) - discount`, so {unitPrice 90, discount 10}
-      // would bill 80 for a 100→90 override. W-3647: a bill records its own part of the line's discount.
-      discount,
-      lineDiscount,
+      // would bill 80 for a 100→90 override. W-3647: a bill of the whole line records the line's discount (`less`).
+      ...share.less(subtotal),
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
       priceType: li.priceType ?? "STANDARD",
       overrideReason: li.overrideReason ?? null, // H3b: verbatim with the override price; STAFF-ONLY
@@ -927,7 +965,6 @@ export class InvoicesService {
       // applyPriceAdjustment's `Σ li.subtotal * li.taxRate` recompute silently
       // zero the regular tax on any order-derived invoice.
       taxRate: 0,
-      subtotal,
       // Phase 4 (W4): carry the line's regulated category onto the invoice line so the split can group by it
       // and reporting/ledger can read it. B297 row 373 (SA-734r2 r-note 8): the order line's own snapshot,
       // VERBATIM. An uncategorised line stays uncategorised (with its stored levy), whatever its product's
@@ -1057,7 +1094,7 @@ export class InvoicesService {
     const price = async (reader: any) => {
       const parts = groupData.map((gd) => ({
         goods: gd.subtotal,
-        qty: paidByLine(gd.itemsData),
+        qty: new Map<string, number>(gd.g.items.map((x: any) => [x.li.id, x.remainingQty])),
       }));
       const share = await orderDiscountShare(reader, order, parts, params.planned);
       const goods = parts.map((p) => p.goods);
@@ -1329,11 +1366,11 @@ export class InvoicesService {
    * returned. R-1 lock order. B1461: the ledger funnel is bound HERE, under the locks, for the apply only.
    */
   async followPartialPrices(...args: FollowArgs) {
-    const [orderId, tx, drop, unbilled, only, named] = args;
+    const [orderId, tx, drop, unbilled, only] = args;
     if (!tx && !(await hasLiveOrderInvoice(this.prisma.forTenant(), orderId))) return noFollow();
     return inOrderBillingTx(this.prisma, tx, orderId, (db) =>
       applyPartialPriceFollow(
-        { ...this.followDeps(), drop, unbilled, only, named },
+        { ...this.followDeps(), drop, unbilled, only },
         db,
         orderId,
         (id, items) => this.resyncInvoiceLedger(id, orderId, items, db),
@@ -1368,8 +1405,7 @@ export class InvoicesService {
       if (planned) return planned; // the invoices are restated: the partial follow does not run (the writer's rule)
     }
     if (!scope.partials) return [];
-    const deps = { ...this.followDeps(), only: scope.changed };
-    const follow = await planPartialPriceFollow(deps, tx, orderId);
+    const follow = await planPartialPriceFollow(this.followDeps(), tx, orderId);
     return follow.drafts.map(followFigures);
   }
 
@@ -1436,7 +1472,10 @@ export class InvoicesService {
       .filter((x: any) => x.billQty > 0.001);
 
     const itemsData = billable.map(({ li, billQty }: any) =>
-      this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+      this.buildInvoiceItemData(li, billQty, tenantId, {
+        priorPack: priorPackByLine.get(li.id),
+        invoiceId: draft.id,
+      }),
     );
     stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order
     grouping.carryProductCategoryLabels(itemsData, priorItems); // W-1485: a line keeps its label
@@ -1460,7 +1499,7 @@ export class InvoicesService {
     const draftFee = await shippingLeft(db, order, [draft.id]);
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
-    const qty = paidByLine(itemsData);
+    const qty = new Map<string, number>(billable.map((b: any) => [b.li.id, b.billQty]));
     const own = { lines: [...itemsData, ...nsf.keptRows], tax: categoryTax + nsf.keptTax };
     const part = { id: draft.id, draft, goods: subtotal, kept: nsf.keptSubtotal, qty, own };
     const share = await orderDiscountShare(db, order, [part], undefined, opts.unbilled); // W-3086
@@ -1558,7 +1597,10 @@ export class InvoicesService {
     for (const ol of allLines) {
       await db.orderItem.update({
         where: { id: ol.id },
-        data: { invoicedQty: billMap.get(ol.id) ?? 0 },
+        data: {
+          invoicedQty: billMap.get(ol.id) ?? 0,
+          lineDiscount: endedDiscount(itemsData, ol.id),
+        },
       });
     }
 
@@ -1831,7 +1873,10 @@ export class InvoicesService {
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
         .filter((x: any) => x.billQty > 0.001);
       const itemsData = billable.map(({ li, billQty }: any) =>
-        this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+        this.buildInvoiceItemData(li, billQty, tenantId, {
+          priorPack: priorPackByLine.get(li.id),
+          invoiceId: draft.id,
+        }),
       );
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a
@@ -1892,7 +1937,7 @@ export class InvoicesService {
       draft: pd.draft,
       goods: pd.subtotal,
       kept: pd.nsf.keptSubtotal,
-      qty: paidByLine(pd.itemsData),
+      qty: new Map<string, number>(pd.billable.map((b: any) => [b.li.id, b.billQty])),
       own: {
         lines: [...pd.itemsData, ...pd.nsf.keptRows],
         tax: pd.categoryTax + pd.nsf.keptTax, // RF-4, B1659 PR-K
@@ -1993,7 +2038,10 @@ export class InvoicesService {
       for (const li of pd.lines) {
         await db.orderItem.update({
           where: { id: li.id },
-          data: { invoicedQty: billMap.get(li.id) ?? 0 },
+          data: {
+            invoicedQty: billMap.get(li.id) ?? 0,
+            lineDiscount: endedDiscount(pd.itemsData, li.id),
+          },
         });
       }
     }
@@ -2463,7 +2511,7 @@ export class InvoicesService {
         (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const ids = dto.items.map((r) => r.orderItemId); // F2b: edited since the pre-check?
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
-      const qty = paidByLine(itemsData);
+      const qty = new Map(dto.items.map((r) => [r.orderItemId, r.qty]));
       const share = await orderDiscountShare(tx, order, [{ goods: subtotal, qty }]); // W-3086: under the lock
       const discount = share.discounts[0];
       const taxAmount = partTax(order, itemsData, {
@@ -2843,8 +2891,7 @@ export class InvoicesService {
             payments: true,
           },
         });
-        const led = await isInvoiceLed(this.featureConfig, this.prisma.getTenantId());
-        ownLines.typed = await share.saveTyped(tx, cur, editLines, led);
+        ownLines.typed = await share.saveTyped(tx, cur.customerId, editLines);
         await overridden?.stamp(tx, id);
         const said = await moveCut(tx, { ...cur, items: storedRows }, u, cut); // W-3086
         const syncLines = orderSyncLines(editLines, storedRows, cur, invDiscount, shipping);

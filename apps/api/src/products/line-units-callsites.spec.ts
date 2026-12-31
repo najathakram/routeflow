@@ -115,9 +115,6 @@ const BASELINE: Record<string, number> = {
   // pack. Count-pinned rather than exempted, so a third read still fails the build. (Train S2: this ratchet
   // landed on master after #3437 branched.)
   "orders/buyer-replace-keep.ts": 2,
-  // W-3647: paidQty reads the live pack ONLY for an old boxed row with no snapshot of its own, to count its free boxes in
-  // pieces. It shares money already on the line; it derives no line factor and writes no pack.
-  "orders/line-discounts.ts": 1,
 };
 
 // Files that legitimately read a product's pack and are not line writers.

@@ -20,7 +20,7 @@ import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-b
 import { orderToBill } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
 import { editedItemsTotals } from "./invoice-edit-figures";
-import { moreGiven, orderDiscountShare, paidByLine, shiftDiscount } from "./order-discount-share";
+import { moreGiven, orderDiscountShare, shiftDiscount } from "./order-discount-share";
 import { loadResyncInputs } from "./resync-plan";
 import { creditByLineOf, creditRefusalOf } from "./invoice-edit-policy";
 import { stampFromOrder } from "./invoice-line-position";
@@ -35,7 +35,7 @@ import {
 } from "./invoice-line-relink";
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
-import type { BillOpts } from "./line-discount-share";
+import type { BillOpts } from "../orders/line-discounts";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
 
 /**
@@ -402,7 +402,8 @@ export class UpdateFromOrderService {
     const rows: any[] = [...keptData, ...create];
     const goodsOf = (its: any[]) => roundMoney(its.reduce((t, it) => t + num(it.subtotal), 0));
     const billed = rows.filter((it) => it.orderItemId);
-    const qty = paidByLine(billed);
+    const qty = new Map<string, number>();
+    for (const it of billed) qty.set(it.orderItemId, (qty.get(it.orderItemId) ?? 0) + num(it.qty));
     const goods = goodsOf(billed);
     const part = { id: invoice.id, goods, kept: roundMoney(goodsOf(rows) - goods), qty };
     const share = await orderDiscountShare(tx, order, [part], undefined, s.edit.unbilled); // W-3086

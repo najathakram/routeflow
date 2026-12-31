@@ -347,12 +347,7 @@ export const COPIERS: Copier[] = [
     components: "rederived", // written by OrdersService.create, which syncs compositions in its tx
     na: "deliveredQty invoicedQty status notes" + W3647_NEW_SALE,
     reset: R510_STAMP + W3345_STOCK_RESET, // a banned line never reaches here: the template is judged first, and the principal acknowledges nothing
-    gaps: {
-      ...P0A_LABELS,
-      ...SA772_ORDER_TAX_GAP,
-      ...W3345_STOCK_GAP,
-      unitLabel: "unfiled",
-    },
+    gaps: { ...P0A_LABELS, ...SA772_ORDER_TAX_GAP, ...W3345_STOCK_GAP, unitLabel: "unfiled" },
   },
   { id: "C9a", fn: "mergeAllPendingForCustomerImpl", ...MERGE },
   { id: "C9b", fn: "forceConsolidateCustomerImpl", ...MERGE },

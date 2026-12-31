@@ -1,7 +1,5 @@
 import { finiteStoredMoney } from "../common/money-invariants.util"; // discount-source: exempt (line aggregation for the order back-sync; reads no mode)
 import { QTY_EPSILON } from "../orders/merge-idempotency";
-import { heldLineDiscount } from "@routeflow/pricing";
-import { orderLineDiscount } from "../orders/line-discounts";
 import { resolveProductMatches } from "./finalize-order-recompute";
 
 /**
@@ -20,7 +18,7 @@ export interface OrderBacksyncAgg {
   productId: string | null;
   qty: number;
   subtotal: number;
-  lineDiscount: number | null; // W-3647: sum of its bills' own discounts; null: one isn't known
+  lineDiscount: number | null; // W-3647: what its bills record; null: one records none
   categoryTax: number; // RF-4: sum of billed category tax for this source line
   freeUnits: number; // BUY_N_GET_M: sum of billed free selling units for this source line
   unitPrice: number;
@@ -100,12 +98,10 @@ export function aggregateInvoiceLines(
       prev.packs.add(Number(it.unitsPerBox ?? 0));
       prev.qty += money("qty", it.qty);
       prev.subtotal += money("subtotal", it.subtotal);
-      // W-3647: a bill whose amount lacks a discount nobody recorded: the line's own is not known either
-      const unknown =
-        Number(it.promoFreeUnits ?? 0) > 0 ||
-        (it.lineDiscount == null && !Number(it.discount) && heldLineDiscount(it) > 0);
       prev.lineDiscount =
-        unknown || prev.lineDiscount == null ? null : prev.lineDiscount + orderLineDiscount(it);
+        it.lineDiscount == null || prev.lineDiscount == null
+          ? null
+          : prev.lineDiscount + Number(it.lineDiscount);
       prev.categoryTax += money("category tax", it.categoryTaxAmount);
       prev.freeUnits += Math.max(0, Math.trunc(Number(it.promoFreeUnits ?? 0) || 0));
       prev.unitPrice = unitPrice; // most-recent line wins for display
