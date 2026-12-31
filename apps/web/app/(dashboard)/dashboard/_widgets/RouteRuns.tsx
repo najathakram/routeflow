@@ -6,6 +6,7 @@ import { ArrowRight } from "lucide-react";
 import { Badge, Card, EmptyState, Table } from "@routeflow/ui/web";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { useRouteRuns, type RouteRun } from "@/lib/api/routes";
+import { NO_STOPS, runStopCounts } from "@/lib/run-stop-counts";
 import type { DashboardWidgetCtx } from "./ctx";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import { PanelLoadError } from "./shared";
@@ -53,12 +54,10 @@ const routeColumnsFor = (zone: string | null | undefined): ColumnDef<RouteRun, u
     header: "Stops",
     enableSorting: false,
     cell: ({ row }) => {
-      const stops = row.original.stops ?? [];
-      const done = stops.filter((s) => s.status === "COMPLETED").length;
-      const total = row.original._count?.stops ?? stops.length;
+      const { completed, total } = runStopCounts(row.original);
       return (
         <span className="mono text-sm text-navy/70">
-          {done}/{total}
+          {total ? `${completed}/${total}` : NO_STOPS}
         </span>
       );
     },

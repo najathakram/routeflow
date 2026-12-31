@@ -282,39 +282,8 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
     T,
   );
 
-  // a line billed in parts works as before this change; W-3783 makes its bills keep their share
-  describe("part bills", () => {
-    it.each([
-      ["T12 price 18.00", { unitPrice: 18 }, "A 6x18 less 6 = 102", 170],
-      ["T22 raised to 12", { qty: 12 }, "A 6x20 less 5 = 115", 230],
-    ])(
-      "%s: a draft of 6 of 10",
-      async (_n, change, bill, orderTotal) => {
-        const w = await world("NO_BILL", ONE);
-        await w.part(6);
-        expect(await w.bills()).toEqual(["A 6x20 less 6 = 114"]);
-        await w.edit({ A: change });
-        expect(await w.bills()).toEqual([bill]);
-        expect(Number((await w.order()).total)).toBe(orderTotal);
-      },
-      T,
-    );
-
-    it(
-      "T13 three bills of 3, 3 and 4 give 190.00 in all, and the 10.00",
-      async () => {
-        const w = await world("NO_BILL", ONE);
-        for (const n of [3, 3, 4]) await w.part(n);
-        const items = await w.p.invoiceItem.findMany({ where: { tenantId: w.tenantId } });
-        const sum = (k: string) => items.reduce((n: number, r: any) => n + Number(r[k]), 0);
-        expect([sum("subtotal"), sum("discount")].map((n) => n.toFixed(2))).toEqual([
-          "190.00",
-          "10.00",
-        ]);
-      },
-      T,
-    );
-
+  // a line billed in parts works as before this change (W-3856)
+  describe("more than one bill", () => {
     it(
       "T13 10 billed and sent, raised to 12: the last 2 are 40.00",
       async () => {
@@ -432,23 +401,6 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
         await w.part(5);
         const amounts = (await w.bills()).map((l: string) => l.replace(/x\d+/, ""));
         expect(amounts).toEqual(["A 5 less 0 = 100", "A 5 less 0 = 112.5"]);
-      },
-      T,
-    );
-    it.each([20, 25])(
-      "the same steps on a line less 10.00, the line showing %s.00: the bills come to its 215.00",
-      async (unitPrice) => {
-        const w = await world("NO_BILL", { lines: [{ qty: 10, price: 20, less: 10 }] });
-        await w.part(5);
-        await w.part(5);
-        await w.adjust(25, { index: 1 });
-        await w.voidAt(1);
-        const [line] = (await w.order()).lineItems;
-        expect(Number(line.subtotal)).toBe(215);
-        await w.p.orderItem.update({ where: { id: line.id }, data: { unitPrice } });
-        await w.part(5);
-        const amounts = (await w.bills()).map((l: string) => l.replace(/x\d+/, ""));
-        expect(amounts).toEqual(["A 5 less 5 = 95", "A 5 less 5 = 120"]);
       },
       T,
     );
@@ -660,38 +612,6 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
   });
 
   it(
-    "voided and billed again while the price was 0.00, then 20.00: 190.00",
-    async () => {
-      const w = await world("NO_BILL", ONE);
-      await w.edit({ A: { unitPrice: 0 } });
-      await w.part(10);
-      await w.voidAt(0);
-      await w.part(10);
-      expect(await w.bills()).toEqual(["A 10x0 less 0 = 0"]);
-      await w.edit({ A: { unitPrice: 20 } });
-      expect(await w.bills()).toEqual(["A 10x20 less 10 = 190"]);
-      expect(Number((await w.order()).total)).toBe(190);
-    },
-    T,
-  );
-
-  it(
-    "two part bills, one cut to 0.50 by Adjust prices and back",
-    async () => {
-      const w = await world("NO_BILL", ONE);
-      await w.part(6);
-      await w.part(4);
-      await w.adjust(0.5, { index: 0 });
-      expect(await w.bills()).toEqual(["A 6x0.5 less 3 = 0", "A 4x20 less 4 = 76"]);
-      await w.adjust(20, { index: 0 });
-      expect(await w.bills()).toEqual(["A 6x20 less 6 = 114", "A 4x20 less 4 = 76"]);
-      const o = await w.order();
-      expect(Number(o.total)).toBe(190);
-    },
-    T,
-  );
-
-  it(
     "an edit answers with the figure as a number, for the page that opens again before it reads",
     async () => {
       const w = await world("NO_BILL", ONE);
@@ -761,7 +681,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
   );
 
   it(
-    "5 less 5.00 merged into a line billed 6 of 10: 285.00, both discounts kept (W-3783)",
+    "5 less 5.00 merged into a line billed 6 of 10: as before, 300.00 (W-3856: 285.00)",
     async () => {
       const w = await world("NO_BILL", ONE);
       await w.part(6);
@@ -789,13 +709,13 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
       const live = await w.p.order.findMany({
         where: { tenantId: w.tenantId, status: { not: "CANCELLED" } },
       });
-      expect(live.map((o: any) => Number(o.total))).toEqual([285]);
+      expect(live.map((o: any) => Number(o.total))).toEqual([300]);
     },
     T,
   );
 
   it(
-    "a merge moves a line without a product at its stored amount, 2 x 10.00 = 15.00",
+    "a merge moves a line without a product with its discount, 2 x 10.00 less 5.00 = 15.00",
     async () => {
       const w = await world("NO_BILL", ONE);
       const { lineItems: _l, id: _id, orderNumber: _n, ...one } = await w.order();
@@ -805,6 +725,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
         qty: 2,
         unitPrice: 10,
         subtotal: 15,
+        lineDiscount: 5,
         priceType: "MANUAL" as const,
       };
       await w.p.orderItem.create({ data: { ...fee, tenantId: w.tenantId, orderId: two.id } });

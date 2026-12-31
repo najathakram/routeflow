@@ -56,7 +56,7 @@ export async function planWriteOffBackfill(
       total: true,
       taxAmount: true,
       writtenOffAt: true,
-      writeOffEvents: { select: { id: true }, take: 1 },
+      writeOffEvents: { select: { amount: true } },
       payments: { where: { status: "PAID" }, select: { amount: true } },
     },
     orderBy: { id: "asc" },
@@ -73,7 +73,9 @@ export async function planWriteOffBackfill(
   // old = the unrounded term summed per (tenant, month) then rounded; new = each invoice rounded, then summed.
   const buckets = new Map<string, { m: BackfillMonth; oldRaw: number }>();
   for (const inv of written) {
-    if (inv.writeOffEvents.length > 0) continue;
+    // the same question as `ensureWriteOffEvent`: do its rows add up to more than zero?
+    if (roundMoney(inv.writeOffEvents.reduce((s: number, e: any) => s + Number(e.amount), 0)) > 0)
+      continue;
     if (!inv.tenantId) {
       plan.nullTenant += 1;
       continue;
@@ -123,7 +125,7 @@ export interface BackfillApplyResult {
 
 /**
  * Give each planned invoice its event through `ensureWriteOffEvent`, one transaction per invoice (a failure rolls back
- * only that invoice and is reported). A rerun writes 0: the writer skips an invoice that already has an event.
+ * only that invoice and is reported). A rerun writes 0: the writer skips an invoice whose events already carry the write-off.
  */
 export async function applyWriteOffBackfill(
   db: BackfillDb,

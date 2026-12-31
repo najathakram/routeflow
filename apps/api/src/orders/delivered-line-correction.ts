@@ -96,6 +96,8 @@ import {
   readPartLines,
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
+import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
+import { notesAlone } from "./note-alone";
 import { editReplacesLines } from "./order-edit-payload";
 import {
   bookedPieces,
@@ -118,7 +120,6 @@ import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { unbilledDiscount } from "../invoices/order-discount-share";
-import { changedLines } from "./line-discounts";
 import { loadResyncInputs } from "../invoices/resync-plan";
 
 /**
@@ -256,6 +257,7 @@ export interface DeliveredLineEdit {
     restatedInTx: boolean;
     restatedRows: any[];
     skipInvoiceSync: boolean;
+    notesAlone: boolean;
     fullyBilledBefore: boolean;
     heldCounts?: HeldCounts;
     keptInvoiceId?: string;
@@ -304,6 +306,7 @@ export function inCorrectionLockClass(
 
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
+  const noted = notesAlone(i.dto as UpdateOrderItemsDto); // read before the save, which rewrites its entries
   const mayEditIssued = issuedEditAsker(i.prisma, i.user, tenantId); // IF-2c: asked once, pre-tx, reused under the lock
   // W-1726: the projected cut (null = judge on the pre-edit lines). `assertPre` and `assertLocked` read the same rule.
   let projectedNow: DeliveredModeInput["held"] | null = null;
@@ -413,7 +416,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restated = false;
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
-  let heldBefore: DeliveredModeInput["held"] = i.order.lineItems ?? []; // W-3747: the lines under the Order lock, before the line writes
+  let heldBefore: DeliveredModeInput["held"] = []; // W-3747: the lines under the Order lock, before the line writes
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
   let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
@@ -462,11 +465,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restatedInTx: restated || !!restatedByEdit,
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
+      notesAlone: noted,
       fullyBilledBefore,
       heldCounts,
       keptInvoiceId,
       otherKeptId,
-      linesBefore: heldBefore as any[],
+      linesBefore: i.order.lineItems,
       owedInvoiceId: rebuilds ? owedInvoiceId : undefined, // switch off: as silent as before W-2846
       unbilled,
       behind,
@@ -498,7 +502,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tx,
             undefined,
             unbilled,
-            await changedLines(tx, i.order.id, heldBefore), // W-3647
           );
           restatedRows = followed.rows; // still said after the save, whose own follow finds nothing left to move
           unbilled = 0; // handed on by that write

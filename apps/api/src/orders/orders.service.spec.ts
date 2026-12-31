@@ -8521,13 +8521,8 @@ describe("OrdersService", () => {
       expect(prisma.orderItem.update).toHaveBeenCalledWith({
         where: { id: "li-1" },
         data: {
-          qty: 15,
-          boxes: null,
-          pieces: null,
-          unitsPerBox: null,
-          subtotal: 127.5,
-          lineDiscount: 0,
-          ...BUYER,
+          ...{ qty: 15, boxes: null, pieces: null, unitsPerBox: null },
+          ...{ subtotal: 127.5, lineDiscount: 0, ...BUYER },
         },
       });
       expect(prisma.orderItem.create).not.toHaveBeenCalled();

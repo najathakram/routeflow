@@ -18,14 +18,13 @@ import {
 import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { isInvoiceLed } from "./invoice-led";
 import type { LineDiscounts } from "./line-discount-share";
-import { inParts, LINE_DISCOUNT_INCLUDE, orderLineDiscount } from "../orders/line-discounts";
+import { keepsDiscount, LINE_DISCOUNT_INCLUDE, orderLineDiscount } from "../orders/line-discounts";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import {
   movedPriceLabel,
   orderLineShape,
   orderLineUnchanged,
   putBackRaise,
-  giveWayShort,
   repriceShortLine,
   SALE_NEUTRAL_COLUMNS,
 } from "./order-backsync-lines";
@@ -80,7 +79,6 @@ export async function recomputeOrderFromInvoices(
     // discount-source: exempt (back-sync reads no mode)
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     include: { items: true },
-    orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
   });
   if (invoices.length === 0) return null;
 
@@ -126,33 +124,31 @@ export async function recomputeOrderFromInvoices(
   const held = (order.lineItems as any[]).map((li) => ({ ...li })); // what stock holds, before any line is rewritten
   let subtotal = 0;
   let categoryTaxSum = 0;
-  const short: any[] = []; // billed short, and their price just moved
   for (const [key, agg] of follows ? byTarget : []) {
     const existing = agg.line;
     if (partly && existing && (await putBackRaise(db, agg, deliveredBasis))) touched.lines = true;
     if (partly && existing && agg.qty < Number(existing.qty) - QTY_EPSILON) {
       // billed short on purpose: the order keeps its quantity and takes a new price; its money is summed below
-      if (await repriceShortLine(db, order.customerId, agg, invoices)) short.push(existing);
+      if (await repriceShortLine(db, order.customerId, agg, invoices)) touched.lines = true;
       continue;
     }
     const lineSubtotal = roundMoney(agg.subtotal);
     const lineCategoryTax = roundMoney(agg.categoryTax);
-    // W-3647: what its bills give; null: not known
-    const unknown =
-      agg.lineDiscount == null || (existing?.lineDiscount === null && inParts(existing));
-    const lineDiscount = unknown ? null : roundMoney(agg.lineDiscount!);
     // BUY_N_GET_M: mirror the BILLED free units back too, so the order line's
     // snapshot can never contradict the subtotal it just took from the invoice.
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
     subtotal += lineSubtotal;
     categoryTaxSum += lineCategoryTax;
     const shape = orderLineShape(existing, agg);
+    // W-3647: a line keeps what its one bill of all of it records
+    const keeps = !existing || keepsDiscount({ ...existing, qty: shape.qty });
+    const lineDiscount = keeps ? agg.lineDiscount : null;
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.
       if (
         !orderLineUnchanged(existing, shape, agg) ||
         lineDiscount !==
-          (lineDiscount == null ? existing.lineDiscount : orderLineDiscount(existing))
+          (lineDiscount == null ? (existing.lineDiscount ?? null) : orderLineDiscount(existing))
       ) {
         // invoicedQty / levy-only normalisation is bookkeeping, not a change to the sale (row 372 MF2)
         if (!orderLineUnchanged(existing, shape, agg, SALE_NEUTRAL_COLUMNS)) touched.lines = true;
@@ -217,12 +213,9 @@ export async function recomputeOrderFromInvoices(
     }
   }
 
-  touched.lines ||= short.length > 0;
   // a line billed short, or not at all, stays on the order at its own money
-  const stay = [...(partly ? existingById.values() : [])].filter((l) => l.status !== "CANCELLED");
-  const others = stay.reduce((n, l) => n + (short.includes(l) ? 0 : Number(l.subtotal)), subtotal);
-  await giveWayShort(db, order.customerId, short, Number(order.discountAmount ?? 0) - others);
-  for (const li of stay) {
+  for (const li of partly ? [...existingById.values()] : []) {
+    if (li.status === "CANCELLED") continue;
     subtotal += Number(li.subtotal);
     categoryTaxSum += Number(li.categoryTaxAmount ?? 0);
   }

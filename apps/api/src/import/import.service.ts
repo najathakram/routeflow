@@ -158,7 +158,7 @@ import {
 } from "./invoice-import-preconditions";
 import { withImportPackReading } from "./import-pack-reading";
 import * as IN from "./import-notes";
-import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
+import { ensureWriteOffEvent, writeOffTakenBack } from "../invoices/invoice-write-off";
 import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
@@ -1569,6 +1569,9 @@ export class ImportService {
               if (!needsUpdate) return false;
               const refused = locked ? importPaymentRefusal(locked.status) : null;
               if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+                return false;
               // SA-1130: an order-linked invoice with an open price review is not moved past it by a file.
               if (
                 locked?.orderId &&
@@ -1664,6 +1667,9 @@ export class ImportService {
               if (!needsUpdate) return false;
               const refused = locked ? importPaymentRefusal(locked.status) : null;
               if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+                return false;
               // SA-1130: as the source-number branch above (this one also writes the synthetic payment below).
               if (
                 locked?.orderId &&
