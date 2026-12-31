@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { variantNameSave } from "@routeflow/pricing";
 import ProductDetailPage from "./page";
@@ -34,6 +34,7 @@ jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: (...a: unknown[]) => toast(...a) }),
+  useOptionalToast: () => ({ toast: (...a: unknown[]) => toast(...a) }),
 }));
 jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { role: "OPERATOR" } }),
@@ -348,15 +349,46 @@ it("the variants list tells two flavors of one label apart", () => {
     expect(screen.getByRole("link", { name })).toBeInTheDocument();
 });
 
-it("says in one sentence what a product is called when linking or unlinking changed its name", () => {
-  jest.spyOn(window, "confirm").mockReturnValue(true);
-  mutate.mockImplementation((_p: unknown, opts: { onSuccess: (d: unknown) => void }) =>
-    opts.onSuccess({ name: "Lime", keptShortName: true }),
-  );
-  current = SHORT;
-  mount();
-  fireEvent.click(screen.getAllByRole("button", { name: /unlink/i })[0]);
-  expect(toast.mock.calls[0][0].description).toBe('This product is now called "Lime".');
+describe("W-3607: take it out of its family", () => {
+  const api = jest.requireMock("@/lib/api-client").apiClient as Record<string, jest.Mock>;
+  const family = (parentProductId: string | null) =>
+    api.get.mockImplementation((url: string) =>
+      Promise.resolve({ data: /^\/products\/v\d$/.test(url) ? { parentProductId } : [] }),
+    );
+  const takeOut = () =>
+    act(
+      async () => void fireEvent.click(screen.getByRole("button", { name: "Take out of family" })),
+    );
+  beforeEach(() => api.patch.mockReset());
+  afterEach(() => api.get.mockReset().mockResolvedValue({ data: [] }));
+
+  it("one write and no question; the note says a changed name and its Undo puts it back", async () => {
+    const confirm = jest.spyOn(window, "confirm");
+    api.patch.mockResolvedValue({ data: { name: "Lime", keptShortName: true } });
+    family("p1");
+    current = SHORT;
+    mount();
+    expect(screen.getByText(/^In the family/)).toHaveTextContent("In the family Acme Bar 20K");
+    await takeOut();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.patch.mock.calls).toEqual([["/products/v2", { parentProductId: null }]]);
+    const note = toast.mock.calls[0][0];
+    expect(note).toMatchObject({
+      title: "Taken out of the family Acme Bar 20K",
+      description: 'This product is now called "Lime".',
+      action: { label: "Undo" },
+    });
+    family(null);
+    cleanup(); // the page is left before Undo
+    await act(async () => note.action.onClick());
+    expect(api.patch.mock.calls[1]).toEqual(["/products/v2", { parentProductId: "p1" }]);
+  });
+
+  it("not beside an open edit, whose Save would put it back: 'Variant of' is there", () => {
+    edit(SHORT);
+    expect(screen.queryByRole("button", { name: "Take out of family" })).toBeNull();
+    expect(field("Variant of")).toHaveValue("p1");
+  });
 });
 
 // K14 FE1: the page waits for the units v2 flag; these tests are flag-off, so it is known.

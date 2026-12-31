@@ -121,6 +121,7 @@ import {
   detailsPricePatch,
   type PriceDraftKey,
 } from "@/lib/product-tier-patch";
+import { useFamilyJoin } from "@/lib/api/family-join";
 import { moveNote, type MoveResult } from "@/lib/kept-labels-copy";
 import { isStaffRole } from "@/lib/default-unit-line";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -321,6 +322,7 @@ export default function ProductDetailPage() {
   const { user } = useAuth();
   // Owner ruling 2026-10-14: every product control is for STAFF (an operator or an account admin).
   const isStaff = isStaffRole(user?.role);
+  const { takeOut } = useFamilyJoin();
   const hasTobaccoAddon = useHasAddon(TOBACCO_ADDON);
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
   const v2 = usePricesV2Enabled({ enabled: isStaff }) && isStaff;
@@ -579,7 +581,7 @@ export default function ProductDetailPage() {
               variantName: draftNames.variantName,
             }
           : product.parentProductId
-            ? // "Variant of: None" on a linked product unlinks it: the same write as the Unlink button (audit 2026-10-14).
+            ? // "Variant of: None" on a linked product unlinks it: the same write as "Take out of family" (audit 2026-10-14).
               { parentProductId: null }
             : (product.variants?.length ?? 0) > 0
               ? // A product with variants names its own row ("assign name", audit 2026-10-14); its name is unchanged.
@@ -1012,30 +1014,6 @@ export default function ProductDetailPage() {
     }
   };
 
-  // ── Unlink from parent ────────────────────────────────────────────────────
-
-  const handleUnlinkFromParent = () => {
-    if (
-      !window.confirm(
-        "Unlink this product from its parent? It will become a standalone product again.",
-      )
-    )
-      return;
-    updateProduct.mutate(
-      // H2: the name and variantName stay (never sent as null); the labels it carried are kept by the API.
-      { id: id, parentProductId: null },
-      {
-        onSuccess: (data: MoveResult) =>
-          toast({
-            title: "Product unlinked — now standalone",
-            description: moveNote(data) ?? undefined,
-            variant: "success",
-          }),
-        onError: () => toast({ title: "Failed to unlink", variant: "error" }),
-      },
-    );
-  };
-
   // Display-only per-unit hint for a case-packed product's price fields (Tier 1 row + tier
   // grid). NEVER enters a payload — pricedPerLabel (perUnitPrice) is a display derivation, not line math.
   // Reads `activeUnitsPerBox` (the in-progress edit draft while editing, the saved value
@@ -1459,7 +1437,7 @@ export default function ProductDetailPage() {
                 {product.parentProductId && product.parent && (
                   <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 mb-4">
                     <p className="text-sm text-blue-700">
-                      This is a variant of{" "}
+                      In the family{" "}
                       <Link
                         href={`/products/${product.parentProductId}`}
                         className="font-medium underline"
@@ -1467,12 +1445,13 @@ export default function ProductDetailPage() {
                         {product.parent.name}
                       </Link>
                     </p>
-                    {isStaff && (
+                    {/* not while editing: the open edit's Save would put it back; "Variant of" is there */}
+                    {isStaff && !isEditing && (
                       <button
-                        onClick={handleUnlinkFromParent}
-                        className="text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                        onClick={() => takeOut(product.id, product.parent)}
+                        className="min-h-11 shrink-0 pl-3 text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline"
                       >
-                        Unlink
+                        Take out of family
                       </button>
                     )}
                   </div>
@@ -1799,6 +1778,7 @@ export default function ProductDetailPage() {
                 familyId={product.id}
                 variants={product.variants ?? []}
                 familyName={product.name}
+                onTakeOut={takeOut}
               />
             )}
             {isFamily && merchandising}
