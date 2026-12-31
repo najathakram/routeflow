@@ -21,7 +21,7 @@ import {
 import { Button, Card, Modal, cn, TAP_TARGET, useToast, Badge } from "@routeflow/ui/web";
 import { displayProductName } from "@/lib/product-display";
 import { usePageTitle } from "@/lib/page-title-context";
-import { useTenantToday } from "@/lib/tenant-timezone";
+import { tenantDateOf, useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
 import { editItemsField } from "@/lib/vendor-bill-edit-items";
 import {
@@ -58,6 +58,11 @@ import { useBillScans } from "../_components/use-bill-scans";
 import { useLineScans } from "../_components/use-line-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { BillDetailsForm } from "../_components/BillDetailsForm";
+import {
+  SupplierPaymentEdit,
+  SupplierPaymentFields,
+  type SupplierPaymentForm,
+} from "../_components/SupplierPaymentEdit";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
@@ -107,13 +112,6 @@ type MappedProductVariantHint = {
 
 // ─── Record Payment Modal ─────────────────────────────────────────────────────
 
-interface PaymentFormState {
-  method: SelectablePaymentMethod;
-  amount: string;
-  reference: string;
-  notes: string;
-}
-
 function RecordPaymentModal({
   isOpen,
   onClose,
@@ -125,12 +123,12 @@ function RecordPaymentModal({
   isOpen: boolean;
   onClose: () => void;
   /** Resolves to true when the answer was lost: the form then stays as sent. */
-  onRecord: (data: PaymentFormState) => Promise<boolean | void>;
+  onRecord: (data: SupplierPaymentForm) => Promise<boolean | void>;
   balance: number;
   isPending: boolean;
-  defaultMethod?: PaymentFormState["method"];
+  defaultMethod?: SupplierPaymentForm["method"];
 }) {
-  const [form, setForm] = React.useState<PaymentFormState>({
+  const [form, setForm] = React.useState<SupplierPaymentForm>({
     method: defaultMethod ?? "ACH",
     amount: "",
     reference: "",
@@ -191,65 +189,11 @@ function RecordPaymentModal({
         noValidate
         className="space-y-4"
       >
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment method</label>
-          <select
-            value={form.method}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, method: e.target.value as PaymentFormState["method"] }))
-            }
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          >
-            {SELECTABLE_PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAYMENT_METHOD_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Amount ($)</label>
-          <input
-            type="number"
-            step="0.01"
-            min="0.01"
-            placeholder="0.00"
-            value={form.amount}
-            onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
-            className={cn(
-              "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-              amountError ? "border-danger" : "border-surface-border",
-            )}
-          />
-          {amountError && <p className="mt-1 text-xs text-danger">{amountError}</p>}
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Reference # <span className="text-navy/70 font-normal">(optional)</span>
-          </label>
-          <input
-            type="text"
-            placeholder="Check number, ACH ID…"
-            value={form.reference}
-            onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Notes <span className="text-navy/70 font-normal">(optional)</span>
-          </label>
-          <textarea
-            rows={2}
-            placeholder="Additional payment notes…"
-            value={form.notes}
-            onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-            className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
+        <SupplierPaymentFields
+          form={form}
+          onChange={(part) => setForm((f) => ({ ...f, ...part }))}
+          amountError={amountError}
+        />
       </form>
     </Modal>
   );
@@ -922,6 +866,7 @@ export default function VendorBillDetailPage() {
   const { toast, dismiss } = useToast();
   const receiveErrors = React.useRef<string[]>([]); // W-2018: old messages go when a receive goes through
 
+  const zone = useTenantTimeZone();
   const tenantToday = useTenantToday(); // SA-964 §4
   const { data: bill, isLoading, error: readError } = useVendorBill(id);
   const receiveBill = useReceiveVendorBill(true);
@@ -946,6 +891,7 @@ export default function VendorBillDetailPage() {
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isRevertOpen, setIsRevertOpen] = React.useState(false);
+  const [editingPayment, setEditingPayment] = React.useState<VendorBillPayment | null>(null);
   const [movingPayment, setMovingPayment] = React.useState<VendorBillPayment | null>(null);
   const [isReceiveOpen, setIsReceiveOpen] = React.useState(false);
   // Variant-split modal (PR-D) — set from a line's "Generic — split into
@@ -1331,7 +1277,7 @@ export default function VendorBillDetailPage() {
   scans.run.current = handleSaveEdit;
 
   // mutateAsync, not per-call callbacks: those never run once the page is left.
-  const handleRecordPayment = async (data: PaymentFormState) => {
+  const handleRecordPayment = async (data: SupplierPaymentForm) => {
     const amount = parseFloat(data.amount);
     try {
       const saved = await recordPayment.mutateAsync({
@@ -1952,13 +1898,25 @@ export default function VendorBillDetailPage() {
                         <span className="text-sm font-semibold text-navy">
                           <Cost>{fmt(Number(pmt.amount))}</Cost>
                         </span>
-                        <span className="text-xs text-navy/70">{fmtDate(pmt.createdAt)}</span>
+                        <span className="text-xs text-navy/70">
+                          {fmtCalendarDate(tenantDateOf(pmt.paidAt ?? pmt.createdAt, zone))}
+                        </span>
                       </div>
                       <p className="mt-0.5 text-xs text-navy/70">
                         {paymentMethodLabel(pmt.method)}
                         {pmt.reference && ` · ${pmt.reference}`}
                       </p>
                       {pmt.notes && <p className="mt-0.5 text-xs text-navy/70">{pmt.notes}</p>}
+                      {pmt.correctable && !isEditing && (
+                        <WriteButton
+                          variant="link"
+                          size="sm"
+                          className="mr-4 mt-1"
+                          onClick={() => setEditingPayment(pmt)}
+                        >
+                          Edit payment
+                        </WriteButton>
+                      )}
                       {isMovableBillPayment(pmt) && !isEditing && (
                         <WriteButton
                           variant="link"
@@ -2042,7 +2000,7 @@ export default function VendorBillDetailPage() {
         onRecord={handleRecordPayment}
         balance={balance}
         isPending={recordPayment.isPending}
-        defaultMethod={(prefs?.[PREF.paymentLastMethod] as PaymentFormState["method"]) ?? "ACH"}
+        defaultMethod={(prefs?.[PREF.paymentLastMethod] as SupplierPaymentForm["method"]) ?? "ACH"}
       />
 
       <VoidConfirmModal
@@ -2053,6 +2011,14 @@ export default function VendorBillDetailPage() {
         isPending={voidBill.isPending}
         received={bill.receivedDate != null && !bill.purchaseOrderId}
       />
+
+      {editingPayment && (
+        <SupplierPaymentEdit
+          billId={bill.id}
+          payment={editingPayment}
+          onClose={() => setEditingPayment(null)}
+        />
+      )}
 
       <MovePaymentModal
         payment={movingPayment}

@@ -1475,6 +1475,8 @@ export const API_ERROR_CODES = {
   BILL_PAYMENT_NOT_CASH: "BILL_PAYMENT_NOT_CASH",
   /** 409 from move-to-credit: the bill has no supplier, so there is no account to hold the credit. */
   BILL_PAYMENT_NO_SUPPLIER: "BILL_PAYMENT_NO_SUPPLIER",
+  /** 409 from PATCH and DELETE /vendor-bills/:id/payments/:paymentId (W-3629): one payment over several bills. */
+  BILL_PAYMENT_IN_GROUP: "BILL_PAYMENT_IN_GROUP",
   /**
    * 400 from PUT /platform-admin/app-links: a link is not an https URL with a host (or is over 2048 characters);
    * body carries `field` (the link's name). Nothing was written.
