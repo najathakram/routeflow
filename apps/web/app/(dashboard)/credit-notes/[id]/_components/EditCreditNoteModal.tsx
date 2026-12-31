@@ -15,6 +15,7 @@ import {
 } from "@/lib/credit-note-error-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { useKeepTyped } from "@/lib/hooks/useKeepTyped";
 import { useInvoice } from "@/lib/api/invoices";
 import { ReturnBackedNotice } from "./ReturnBackedNotice";
 import {
@@ -68,23 +69,24 @@ export function EditCreditNoteModal({
   const describe = (invoiceItemId: string) =>
     invoice?.items?.find((it) => it.id === invoiceItemId)?.description ?? "Invoice line";
 
-  const [reason, setReason] = React.useState(note.reason ?? "");
-  const [expiry, setExpiry] = React.useState(toDateInput(note.expiresAt));
-  const [amount, setAmount] = React.useState<number | null>(Number(note.amount));
-  const [lineAmounts, setLineAmounts] = React.useState<Record<string, number | null>>({});
+  const [{ reason, expiry, amount }, change] = useKeepTyped(open, {
+    reason: note.reason ?? "",
+    expiry: toDateInput(note.expiresAt),
+    amount: Number(note.amount) as number | null,
+  });
+  const [lineAmounts, changeLines] = useKeepTyped<Record<string, number | null>>(
+    open,
+    Object.fromEntries(lines.map((l) => [l.invoiceItemId, Number(l.amount)])),
+  );
   const [confirming, setConfirming] = React.useState(false);
   const [key, setKey] = React.useState(newKey);
 
-  // Reset from the note every time the dialog opens; a new open is a new edit (new key).
+  // On open only: a new open is a new edit (new key), and a read of the note while it is open is not.
   React.useEffect(() => {
     if (!open) return;
-    setReason(note.reason ?? "");
-    setExpiry(toDateInput(note.expiresAt));
-    setAmount(Number(note.amount));
-    setLineAmounts(Object.fromEntries(lines.map((l) => [l.invoiceItemId, Number(l.amount)])));
     setConfirming(false);
     setKey(newKey());
-  }, [open, note, lines]);
+  }, [open]);
 
   const newAmount = lineLinked
     ? roundMoney(lines.reduce((s, l) => s + Number(lineAmounts[l.invoiceItemId] ?? 0), 0))
@@ -302,7 +304,7 @@ export function EditCreditNoteModal({
                   id={`cn-line-${l.invoiceItemId}`}
                   className="w-32"
                   value={lineAmounts[l.invoiceItemId] ?? null}
-                  onChange={(v) => setLineAmounts((m) => ({ ...m, [l.invoiceItemId]: v }))}
+                  onChange={(v) => changeLines({ [l.invoiceItemId]: v })}
                 />
               </div>
             ))}
@@ -316,7 +318,11 @@ export function EditCreditNoteModal({
             <label htmlFor="cn-edit-amount" className="text-sm font-medium text-navy">
               Credit amount
             </label>
-            <MoneyInput id="cn-edit-amount" value={amount} onChange={setAmount} />
+            <MoneyInput
+              id="cn-edit-amount"
+              value={amount}
+              onChange={(v) => change({ amount: v })}
+            />
           </div>
         )}
         {moneyChanged && (
@@ -335,7 +341,7 @@ export function EditCreditNoteModal({
             rows={2}
             value={reason}
             maxLength={450}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => change({ reason: e.target.value })}
             className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
           {reasonBlanked && (
@@ -358,7 +364,7 @@ export function EditCreditNoteModal({
             type="date"
             value={expiry}
             disabled={note.status !== "ISSUED" && !moneyChanged && !expiryChanged}
-            onChange={(e) => setExpiry(e.target.value)}
+            onChange={(e) => change({ expiry: e.target.value })}
             className="w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-surface-raised disabled:text-navy/50"
           />
           <p className="text-xs text-navy/60">Leave empty for no expiry.</p>
