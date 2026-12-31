@@ -10,6 +10,7 @@ import {
 } from "@routeflow/types";
 import { BUYER_QTY_SPLIT_MISMATCH_COPY } from "./buyer-cart-line";
 import { fmt } from "./formatting";
+import { invoiceRefusalSentence } from "./invoice-refusal-sentences";
 import { LIVE_RETURN_VOID_COPY } from "./live-return-credit-copy";
 import { READ_ONLY_SENTENCE } from "@routeflow/types/read-only-copy";
 import { LIVE_PAYMENTS_OFF_SENTENCE } from "@routeflow/types/live-payments-off-copy";
@@ -612,15 +613,6 @@ const KNOWN_REFUSAL_SENTENCES: Record<string, string> = {
     "None of these items are available to you right now.",
   "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.":
     "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit memo instead.",
-  // W-3624: refusals of an invoice edit whose way on is not "check the lines and the dates"
-  "This invoice has a line that isn't linked to your business, so it can't be edited safely. Contact support.":
-    "This invoice has a line that isn't linked to your business, so it can't be edited safely. Contact support.",
-  "This customer's pricing tier is invalid (must be 1-5) — fix it on the customer first.":
-    "This customer's pricing tier isn't valid. Set it to 1 to 5 on the customer, then save again.",
-  "A mixed-pack line can only change by whole boxes.":
-    "A mixed-pack line can only change by whole boxes.",
-  "The invoice changed while your edit was being applied — review it and try again.":
-    "This invoice changed while your edit was being saved. Review it, then save again.",
 };
 
 /** W-2410: CODE_COPY as the coverage test reads it (read-only; the sentences stay here, one per code). */
@@ -809,6 +801,7 @@ const OWN_SENTENCE_CODES: ReadonlySet<unknown> = new Set([
   API_ERROR_CODES.INVOICE_STALE,
 ]);
 const AS_SENT: Record<string, string> = {};
+const INVOICE_DOORS: Record<string, string> = {}; // W-3624: names and amounts stay on screen
 /**
  * W-2588 rule 12: the dialog only opens where the sale was offered, so this means the switch was turned off or the invoice
  * changed while it was open. Never send them to plain Void invoice (no restock).
@@ -824,6 +817,7 @@ function sentenceForMessage(
   only?: Record<string, string>,
 ): string | null {
   const message = data.message;
+  if (only === INVOICE_DOORS) return invoiceRefusalSentence(message);
   if (typeof message !== "string") return null;
   if (only === AS_SENT) return message.trim() ? message : null;
   if (only) return Object.prototype.hasOwnProperty.call(only, message) ? only[message] : null;
@@ -897,6 +891,8 @@ export function codedToastCopy(err: unknown): string | null {
   const code = typeof data.code === "string" ? data.code : "";
   const noInvoice = savedWithoutInvoice(err); // W-2934: the saved order, its missing invoice
   if (noInvoice) return savedWithoutInvoiceSentence(noInvoice, false);
+  const invoiceSaid = sentenceForMessage(data, INVOICE_DOORS);
+  if (invoiceSaid) return invoiceSaid;
   // W-2635: the two credit refusals that carry their own figure or kind of invoice
   if (
     (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT ||

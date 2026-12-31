@@ -3,6 +3,7 @@ import {
   ORDER_BILLING_CHANGED_REASONS,
   UNVOID_BILLING_COPY,
 } from "@routeflow/types";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { writtenOffLockedCopy } from "@/lib/written-off-locked";
 
 type Refusal = { response?: { status?: number; data?: { code?: unknown; reason?: unknown } } };
@@ -42,8 +43,7 @@ export function unvoidToastFields(
 
 /**
  * W-1909 PR-2: the sentence for ANY failed unvoid, by status and code, never the server's text (B986). Every refusal
- * names a step the user can take; the retry line is only for a failure where trying again can work (no code, a 5xx, a
- * dropped connection).
+ * names a step the user can take; any other one gets the shared words for its code or status.
  */
 export function unvoidFailureCopy(err: unknown): string {
   const known = unvoidRefusalCopy(err) ?? writtenOffLockedCopy(err);
@@ -63,7 +63,7 @@ export function unvoidFailureCopy(err: unknown): string {
   if (code === API_ERROR_CODES.RESTRICTION_OVERRIDE_REASON_INVALID)
     return "The reason for selling anyway wasn't accepted. Unvoid again and give a reason of 3 to 200 characters.";
   // The one coded-less refusal: "Only VOID invoices can be unvoided" (400), the invoice was restored while the sheet was open.
-  if (res?.status === 400)
+  if (res?.status === 400 && !code)
     return "This invoice is no longer void. Reload it to see where it stands.";
-  return "Could not unvoid. Try again.";
+  return genericToastCopy(err, "The invoice wasn't unvoided. Refresh to see where it stands.");
 }

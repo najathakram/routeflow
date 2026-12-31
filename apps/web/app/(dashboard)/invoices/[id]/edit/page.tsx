@@ -1393,10 +1393,7 @@ export default function EditInvoicePage() {
             description:
               safeTextErrorCopy(err) ??
               mirrorRefusalWords(err, mirror) ??
-              genericToastCopy(
-                err,
-                "This wasn't saved. Check the lines and the dates, then save again.",
-              ),
+              genericToastCopy(err, "This wasn't saved. Check what you changed, then save again."),
             variant: "error",
           });
         },

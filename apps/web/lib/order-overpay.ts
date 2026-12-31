@@ -52,7 +52,6 @@ export const ORDER_OVERPAY_GENERIC_COPY = orderOverpayCopy({
 export const creditedTotalCopy = (total: number) =>
   `This invoice can't go below the ${fmt(total)} already credited on it.`;
 
-/** B1595: `409 ORDER_EDIT_BELOW_CREDIT` (a cut below what a credit memo or return took): fixed copy and where to go. */
 type BelowCredit = { copy: string; href: string | null };
 /** W-3624: the edit would empty an invoice. The way on is that invoice; null when it can't be told which one it is. */
 export function parseOrderEditEmptiesInvoice(
@@ -74,6 +73,7 @@ export function parseOrderEditEmptiesInvoice(
   };
 }
 
+/** B1595: `409 ORDER_EDIT_BELOW_CREDIT` (a cut below what a credit memo or return took): fixed copy and where to go. */
 export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
   const d = body409(err, API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT);
   if (!d) return null;

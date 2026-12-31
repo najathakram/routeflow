@@ -85,14 +85,22 @@ const menu = async (item: string) => {
   await user().click(await screen.findByRole("menuitem", { name: item }));
 };
 
-type Row = [string, Record<string, unknown>, () => Promise<void>, string, string];
+type Row = [
+  string,
+  Record<string, unknown>,
+  () => Promise<void>,
+  string,
+  string,
+  real: [message: string, shown: string],
+];
 const PLACES: Row[] = [
   [
     "reminder",
     { status: "OVERDUE", isOverdue: true },
     async () => void fireEvent.click(last(/send reminder/i)),
     "Failed to send reminder",
-    "The reminder wasn't sent. Check the customer's email address, then try again.",
+    "The reminder wasn't sent. Refresh to see where this invoice stands.",
+    ["Restore the customer first", "This customer has been removed. Restore it first."],
   ],
   [
     "write-off",
@@ -105,6 +113,10 @@ const PLACES: Row[] = [
     },
     "Failed to write off invoice",
     "This invoice can't be written off as it stands now. Refresh to see its status.",
+    [
+      "Cannot write off an invoice with status PAID",
+      "This invoice can't be written off. Its status is paid.",
+    ],
   ],
   [
     "payment",
@@ -115,7 +127,11 @@ const PLACES: Row[] = [
       fireEvent.submit(document.getElementById("invoice-payment-form")!);
     },
     "Failed to record payment",
-    "The payment wasn't recorded. Check the amount and the date, then try again.",
+    "The payment wasn't recorded. Refresh to see what is still open on this invoice.",
+    [
+      "Payment exceeds remaining balance of 15.00",
+      "This payment is more than the $15.00 still open on this invoice. Enter $15.00 or less.",
+    ],
   ],
   [
     "check",
@@ -126,6 +142,10 @@ const PLACES: Row[] = [
     },
     "Failed to update check status",
     "The check wasn't updated. Refresh to see where it stands.",
+    [
+      "Cannot move check from CLEARED to DEPOSITED",
+      "This check is cleared now, so it can't be marked deposited.",
+    ],
   ],
   [
     "remove credit",
@@ -146,6 +166,10 @@ const PLACES: Row[] = [
     },
     "Failed to remove credit",
     "The credit wasn't removed. Refresh to see what is applied now.",
+    [
+      "This credit memo has no active application to that invoice",
+      "This credit memo has no active application to that invoice.",
+    ],
   ],
   [
     "revert",
@@ -159,6 +183,10 @@ const PLACES: Row[] = [
     },
     "Failed to revert the invoice to draft",
     "Only a sent invoice with no payments can go back to draft. Refresh to see where it stands.",
+    [
+      "Cannot revert to Draft: this invoice has payments recorded. Void it instead.",
+      "This invoice has payments recorded, so it can't go back to draft. Void those payments first.",
+    ],
   ],
   [
     "unvoid",
@@ -172,6 +200,10 @@ const PLACES: Row[] = [
     },
     "Failed to unvoid the invoice",
     "This invoice is no longer void. Reload it to see where it stands.",
+    [
+      "Only VOID invoices can be unvoided. Current status: DRAFT",
+      "This invoice is no longer void. Reload it to see where it stands.",
+    ],
   ],
 ];
 
@@ -182,8 +214,8 @@ describe("W-3624: a refused action on the invoice page", () => {
   });
   afterEach(() => seedSession(null));
 
-  it.each(PLACES)("%s: our sentence, not the server's", async (_n, over, act, title, copy) => {
-    mockError = { response: { status: 400, data: { message: "raw server text" } } };
+  const says = async ([, over, act, title]: Row, message: string, copy: string) => {
+    mockError = { response: { status: 400, data: { message } } };
     mockInvoice = invoice(over);
     renderWithProviders(<InvoiceDetailPage />);
     await act();
@@ -191,5 +223,12 @@ describe("W-3624: a refused action on the invoice page", () => {
     expect(mockToast.mock.calls.map((c) => c[0])).toEqual([
       expect.objectContaining({ title, description: copy, variant: "error" }),
     ]);
-  });
+  };
+
+  it.each(PLACES)("%s: our sentence, not an unknown server text", (...row) =>
+    says(row, "raw server text", row[4]),
+  );
+  it.each(PLACES)("%s: the server's real refusal keeps its facts", (...row) =>
+    says(row, ...row[5]),
+  );
 });

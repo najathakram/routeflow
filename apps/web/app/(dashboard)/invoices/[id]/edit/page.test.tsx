@@ -147,7 +147,7 @@ describe("invoice edit page — FLAG-OFF characterization: a pack-only draft edi
  * separator, instead of one readable message.
  */
 describe("invoice edit page — save-error toast (B788)", () => {
-  const NOT_SAVED = "This wasn't saved. Check the lines and the dates, then save again.";
+  const NOT_SAVED = "This wasn't saved. Check what you changed, then save again.";
 
   it("W-3624: an array validation message is never shown; the page's own sentence is", async () => {
     mockInvoice = draft([packLine]);
@@ -193,6 +193,18 @@ describe("invoice edit page — save-error toast (B788)", () => {
     ],
     ["A mixed-pack line can only change by whole boxes.", /by whole boxes\./],
     [
+      "Invoice discount ($50.00) cannot exceed subtotal ($35.00).",
+      "Invoice discount ($50.00) cannot exceed subtotal ($35.00).",
+    ],
+    [
+      "set the box and piece count for Acme Cola 12oz to edit it",
+      "Set the boxes and pieces for Acme Cola 12oz, then save again.",
+    ],
+    [
+      ["items.0.qty must not be less than 0.001"],
+      "Line 1: The quantity must not be less than 0.001.",
+    ],
+    [
       "The invoice changed while your edit was being applied — review it and try again.",
       /Review it, then save again\./,
     ],
@@ -200,7 +212,11 @@ describe("invoice edit page — save-error toast (B788)", () => {
     mockInvoice = draft([packLine]);
     updateMutate.mockImplementation(
       (_dto: unknown, handlers: { onError: (e: unknown) => void }) => {
-        handlers.onError({ response: { status: 409, data: { message } } });
+        const text = String(message);
+        const code = text.startsWith("The invoice changed")
+          ? { code: "INVOICE_CHANGED_DURING_EDIT" }
+          : text.startsWith("A mixed-pack line") && { code: "COMPOSED_LINE_EDIT" };
+        handlers.onError({ response: { status: 409, data: { message, ...code } } });
       },
     );
     renderWithProviders(<EditInvoicePage />);

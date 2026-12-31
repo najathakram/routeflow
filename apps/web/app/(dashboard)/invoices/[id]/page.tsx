@@ -922,7 +922,7 @@ export default function InvoiceDetailPage() {
             title: "Failed to send reminder",
             description: genericToastCopy(
               e,
-              "The reminder wasn't sent. Check the customer's email address, then try again.",
+              "The reminder wasn't sent. Refresh to see where this invoice stands.",
             ),
             variant: "error",
           }),
@@ -1044,7 +1044,7 @@ export default function InvoiceDetailPage() {
               dayClosedCopy(err) ??
               genericToastCopy(
                 err,
-                "The payment wasn't recorded. Check the amount and the date, then try again.",
+                "The payment wasn't recorded. Refresh to see what is still open on this invoice.",
               ),
             variant: "error",
           });
