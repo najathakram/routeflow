@@ -64,7 +64,7 @@ export const REFUSED_COPY: Record<Refused, string> = {
   nothing:
     "Nothing was billed, so there's no credit to undo. If the count is wrong, fix it in stock.",
   "written-off":
-    "This credit memo paid an invoice that was written off, so the return can't be undone.",
+    "This credit memo paid an invoice that was written off, so the return can't be undone. To change that, take the write-off back on the invoice first.",
 };
 const REFUSED_BY_CODE = new Map<unknown, Refused>([
   [API_ERROR_CODES.RETURN_REFUNDED_CASH, "cash"],

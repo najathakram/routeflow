@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { badDebtPreTax, roundMoney } from "@routeflow/pricing";
+import { auditActorOf } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { WriteOffDto } from "./dto/create-invoice.dto";
@@ -9,6 +10,7 @@ import { auditInvoiceWriteOff } from "./invoice-audit";
 import { lockInvoiceRow, writeOffRefusal } from "./invoice-send-guard";
 import { statusFromPayments } from "./invoice-status";
 import { sumConfirmed } from "./payment-predicates";
+import { voidGoneCreditUsesInTx } from "./payment-void-tx";
 
 /** The collaborators the write-off needs, bound by the caller (InvoicesService passes its own). */
 export interface WriteOffDeps {
@@ -148,9 +150,15 @@ export async function reinstateInTx(
       { id, tenantId: locked.tenantId },
       { kind: "REINSTATE", at: new Date(), byId: actorId, reason },
     );
+  const gone = await voidGoneCreditUsesInTx(
+    tx,
+    locked.tenantId,
+    id,
+    auditActorOf({ sub: actorId }),
+  );
   // SENT stands in for the current status: `statusFromPayments` hands WRITTEN_OFF straight back
   const status = statusFromPayments(
-    sumConfirmed(locked.payments),
+    sumConfirmed(locked.payments.filter((p: any) => !gone.includes(p.id))),
     Number(locked.total),
     locked.dueDate,
     InvoiceStatus.SENT,

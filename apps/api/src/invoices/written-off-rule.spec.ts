@@ -5,6 +5,13 @@ import { bailOnWrittenOff, firstWrittenOff, writtenOffInvoiceOf } from "./writte
  * B1607 follow-up (r2-b MINOR on #4938, plan-w1504 ruling A): the in-place rebuild's written-off bail leaves a trace.
  * The trace is a warn log with ids only (the order and the invoice), never the invoice number, a name or an amount.
  */
+// The API never value-imports `@routeflow/types` (no-runtime-workspace-imports.spec.ts): its words are pinned to the web's here.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const shared = require("@routeflow/types/payment-refusal-copy") as {
+  TAKE_BACK_WRITE_OFF_FIRST: string;
+  writtenOffDoorCopy: (door: string, invoiceNumber: string) => string;
+};
+
 describe("written-off-rule", () => {
   const dbWith = (rows: Array<{ id: string; status: string; invoiceNumber: string }>) => ({
     invoice: { findMany: jest.fn().mockResolvedValue(rows) },
@@ -82,7 +89,13 @@ describe("W-1797: the door table and the refusal body", () => {
       expect(sentence).not.toMatch(/yet/i);
       // "return" only as the noun the return-cancel door is about, never as an exit ("record a return")
       expect(sentence).not.toMatch(/record a return/i);
-      expect(WRITTEN_OFF_DOOR_COPY[door].next).toBe("");
+      // W-3625: every door names the way out; a void invoice has no write-off on it to take back
+      expect(WRITTEN_OFF_DOOR_COPY[door].next).toBe(
+        door === "unvoid" ? "" : shared.TAKE_BACK_WRITE_OFF_FIRST,
+      );
+      expect(writtenOffRefusal(door, "INV-1042").message).toBe(
+        shared.writtenOffDoorCopy(door, "INV-1042"),
+      );
     }
   });
 
@@ -95,7 +108,7 @@ describe("W-1797: the door table and the refusal body", () => {
     expect(writtenOffRefusal("bounce", "INV-7")).toEqual({
       code: "INVOICE_WRITTEN_OFF_LOCKED",
       message:
-        "Invoice INV-7 was written off, so this check can't be marked bounced here. It stays recorded as received.",
+        "Invoice INV-7 was written off, so this check can't be marked bounced here. It stays recorded as received. To change that, take the write-off back on the invoice first.",
       door: "bounce",
       invoiceNumber: "INV-7",
     });

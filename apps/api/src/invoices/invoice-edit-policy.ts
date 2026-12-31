@@ -25,6 +25,7 @@ import { roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
 import { issueSaleOffered } from "../orders/invoice-issue-offer";
 import { returnedPiecesByProduct } from "../returns/returns-pieces.util";
+import { TAKE_BACK_FIRST } from "./written-off-rule";
 // discount-source: exempt (its invoice is findOne's read, which selects order.createdAt and estimate.createdAt; a manual invoice only)
 
 /**
@@ -322,7 +323,7 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit memo instead.",
   CREDIT: "A credit memo or return on this invoice doesn't allow this change.",
   VOID: "This invoice is void. Restore it first, then edit it.",
-  WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
+  WRITTEN_OFF: `This invoice was written off, so it can't be changed. ${TAKE_BACK_FIRST}`,
   FILED: "This invoice sits in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't be changed on an issued invoice yet.",
   DEPOSIT:

@@ -256,6 +256,8 @@ export interface Invoice extends Pick<
   invoiceNumber: string;
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
   routed?: boolean;
+  /** W-3625, on a written-off invoice: credit that still counts as paid but whose own payment was returned or voided. */
+  goneCredit?: number;
   /** W-1485: "category" = print headings over the stored line order; frozen at create, null on every older invoice. */
   lineGrouping?: string | null;
   /** SA-1026: STAFF reads only: "To collect" (a check not received yet), derived by the server. Never computed here. */
@@ -1036,6 +1038,16 @@ export function useWriteOffInvoice() {
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },
+  });
+}
+
+/** W-3625: takes a write-off back. A second press, or one another person already made, answers the invoice as it stands. */
+export function useReinstateInvoice() {
+  const qc = useQueryClient();
+  return useMutation<Invoice, Error, { id: string; reason: string }>({
+    mutationFn: ({ id, reason }) =>
+      apiClient.post(`/invoices/${id}/reinstate`, { reason }).then((r) => r.data),
+    onSuccess: (_, { id }) => invalidateInvoiceMoney(qc, id),
   });
 }
 

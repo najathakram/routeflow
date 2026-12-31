@@ -125,6 +125,7 @@ import {
 } from "./_components/payment-form";
 import { FailedReloadNotice } from "./FailedReloadNotice";
 import { RecordPaymentModal } from "./_components/RecordPaymentModal";
+import { takeBackItems, TakeBackWriteOffModal } from "./_components/TakeBackWriteOffModal";
 import { KeepAsCreditPayment } from "./_components/KeepAsCreditPayment";
 import { type PaymentStart } from "@/components/CustomerRecordPaymentModal";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
@@ -425,8 +426,8 @@ function WriteOffModal({
         <div className="flex items-start gap-2 rounded-lg bg-yellow-50 p-3">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-600" />
           <p className="text-sm text-yellow-800">
-            Writing off an invoice marks the remaining balance as uncollectible. This action cannot
-            be undone.
+            Writing off an invoice marks the remaining balance as uncollectible. If the customer
+            pays later, you can take the write-off back.
           </p>
         </div>
         <p className="text-sm text-navy">
@@ -597,6 +598,7 @@ export default function InvoiceDetailPage() {
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isReopenOpen, setIsReopenOpen] = React.useState(false);
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
+  const [isTakeBackOpen, setIsTakeBackOpen] = React.useState(false);
   const [isEditTermsOpen, setIsEditTermsOpen] = React.useState(false);
   const [isRevertToDraftOpen, setIsRevertToDraftOpen] = React.useState(false);
   /** Change's "Revert to draft" step: told how the revert ended, so the dialog reopens only after a real revert. */
@@ -1645,6 +1647,7 @@ export default function InvoiceDetailPage() {
                       },
                     ]
                   : []),
+                ...takeBackItems(status, readOnlyGate.readOnly, () => setIsTakeBackOpen(true)),
                 {
                   label: showOther ? HIDE_OTHER_ACTIONS : SHOW_OTHER_ACTIONS,
                   onSelect: () => setShowOther((v) => !v),
@@ -2460,6 +2463,14 @@ export default function InvoiceDetailPage() {
         isPending={writeOffInvoice.isPending}
         notice={reloadNotice}
       />
+      {isTakeBackOpen && (
+        <TakeBackWriteOffModal
+          invoice={invoice}
+          onClose={() => setIsTakeBackOpen(false)}
+          onRecordPayment={() => setIsPaymentOpen(true)}
+          notice={reloadNotice}
+        />
+      )}
 
       <EditTermsModal
         isOpen={isEditTermsOpen}

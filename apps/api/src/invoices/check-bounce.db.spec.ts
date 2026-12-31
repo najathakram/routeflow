@@ -48,6 +48,7 @@ import {
 import { filterAvailableAdvances, loadAvailableCredit } from "../customers/available-credit";
 import { counterPay } from "./counter-payment-guard";
 import * as keptCredit from "./kept-credit-undo";
+import { goneCreditUses } from "./payment-void-tx";
 import { TILL_ADMIN } from "../testing/till-user";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -154,6 +155,7 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
 
   async function cleanupTenant(tenantId: string): Promise<void> {
     await prisma.auditLog.deleteMany({ where: { tenantId } });
+    await prisma.invoiceWriteOffEvent.deleteMany({ where: { tenantId } });
     await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
     await prisma.advancePayment.deleteMany({ where: { tenantId } });
     await prisma.creditNote.deleteMany({ where: { tenantId } });
@@ -674,5 +676,43 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
     expect((await s.pay(use!.id)).status).toBe("PAID");
     expect(res.check).toMatchObject({ skippedUseIds: [use!.id], voidedUseIds: [] });
     expect(n((await s.ap()).balance)).toBe(0);
+  }, 60_000);
+
+  it("T17 W-3625: taking that write-off back undoes the use: the whole invoice is owed, the credit stays gone", async () => {
+    const s = await seed("t17");
+    await s.apply(s.invC.id, 40);
+    const use = await s.useOn(s.invC.id);
+    await s.asTenant(() => invoices.writeOff(s.invC.id, { reason: "closed" }, null));
+    await s.bounce(s.invA, s.rowA);
+    expect((await s.asTenant(() => goneCreditUses(prisma, s.invC.id))).map((u) => u.id)).toEqual([
+      use!.id,
+    ]);
+    const open: any = await s.asTenant(() =>
+      invoices.reinstate(s.invC.id, { reason: "pays after all" }, null),
+    );
+    expect(open.status).toBe("SENT");
+    expect(await s.pay(use!.id)).toMatchObject({ status: "VOID", voidReason: "SOURCE_BOUNCED" });
+    expect(await s.confirmed(s.invC.id)).toBe(0); // 60.00 is owed again, not 20.00
+    expect(n((await s.ap()).balance)).toBe(0);
+    const events = await prisma.invoiceWriteOffEvent.findMany({
+      where: { invoiceId: s.invC.id },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(events.map((e) => n(e.amount))).toEqual([20, -20]);
+    const voided = await prisma.auditLog.count({
+      where: { tenantId: s.tenantId, action: "payment.voided", entityId: use!.id },
+    });
+    expect(voided).toBe(1);
+  }, 60_000);
+
+  it("T18 W-3625: credit that is still good stays on the invoice when the write-off is taken back", async () => {
+    const s = await seed("t18");
+    await s.apply(s.invC.id, 40);
+    await s.asTenant(() => invoices.writeOff(s.invC.id, { reason: "closed" }, null));
+    const open: any = await s.asTenant(() =>
+      invoices.reinstate(s.invC.id, { reason: "pays after all" }, null),
+    );
+    expect(open.status).toBe("PARTIAL");
+    expect(await s.confirmed(s.invC.id)).toBe(40);
   }, 60_000);
 });

@@ -63,8 +63,10 @@ const TABLE: Array<[string, string]> = [
 ];
 
 describe("genericToastCopy: INVOICE_WRITTEN_OFF_LOCKED (W-1797)", () => {
-  it.each(TABLE)("%s shows that door's sentence", (door, sentence) => {
-    expect(genericToastCopy(locked(door, "INV-1042"))).toBe(sentence);
+  it.each(TABLE)("%s shows that door's sentence, then the way out", (door, sentence) => {
+    const next =
+      door === "unvoid" ? "" : " To change that, take the write-off back on the invoice first.";
+    expect(genericToastCopy(locked(door, "INV-1042"))).toBe(sentence + next);
   });
 
   it("covers every door the server can name (14)", () => {
@@ -72,7 +74,8 @@ describe("genericToastCopy: INVOICE_WRITTEN_OFF_LOCKED (W-1797)", () => {
   });
 
   it("an unknown door or a missing invoice number gets the generic written-off sentence, never the body's text", () => {
-    const generic = "This invoice was written off, so it can't be changed.";
+    const generic =
+      "This invoice was written off, so it can't be changed. To change that, take the write-off back on the invoice first.";
     expect(genericToastCopy(locked("brand-new-door", "INV-1042"))).toBe(generic);
     expect(genericToastCopy(locked("bounce", undefined))).toBe(generic);
     expect(genericToastCopy(locked(undefined, undefined))).toBe(generic);

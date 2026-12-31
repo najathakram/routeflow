@@ -116,7 +116,7 @@ export async function planReturnUndo(
   if (payments.some((p) => p.invoice?.status === "WRITTEN_OFF"))
     throw refuse(
       API_ERROR_CODES.RETURN_UNDO_WRITTEN_OFF,
-      "This credit memo paid an invoice that was written off, so the return can't be undone.",
+      "This credit memo paid an invoice that was written off, so the return can't be undone. To change that, take the write-off back on the invoice first.",
     );
   const byInvoice = new Map<string, { invoiceId: string; invoiceNumber: string; amount: number }>();
   for (const p of payments) {
