@@ -117,20 +117,26 @@ it("hidden: no cost anywhere, quantities and warnings stay, one eye shows everyt
 });
 
 it.each([
-  ["starts shown", { start: "shown" as const }, true, COSTS],
-  ["no right to see costs", { mayShow: false }, true, []],
-  ["the server kept the costs back", {}, false, []],
-])("%s", (_, page, visible, expected) => {
-  mockCostVisible = visible;
-  if (visible) open(page);
-  else
-    render(
-      <CostPage {...page}>
-        <PurchaseOrderDetail id="po1" />
-      </CostPage>,
-    );
+  ["starts shown", { start: "shown" as const }, COSTS],
+  ["no right to see costs", { mayShow: false }, []],
+])("%s", (_, page, expected) => {
+  open(page);
   expect(seen()).toEqual(expected);
   expect(eyes()).toHaveLength(expected.length ? 1 : 0);
+});
+
+it("the server kept the order's costs back: the comparison it did send has the eye", () => {
+  mockCostVisible = false;
+  render(
+    <CostPage>
+      <PurchaseOrderDetail id="po1" />
+    </CostPage>,
+  );
+  expect(seen()).toEqual([]);
+  expect(eyes()).toHaveLength(1);
+  fireEvent.click(within(screen.getByTestId("po-reconciliation")).getByText("Show cost"));
+  // Every value of the comparison, none of the order's own
+  expect(seen()).toEqual(COSTS.slice(4, -1));
 });
 
 it("posting a charge asks without the amount while hidden", () => {

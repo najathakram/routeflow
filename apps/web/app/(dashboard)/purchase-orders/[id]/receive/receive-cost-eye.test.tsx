@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { CostPage } from "@/test-utils/cost-page";
 import { ReceivePurchaseOrder } from "./ReceivePurchaseOrder";
 
@@ -85,4 +85,6 @@ it("a cost can be typed while hidden, and voiding one asks without its amount", 
   fireEvent.click(screen.getByRole("button", { name: "Void Freight" }));
   expect(screen.getByText(/^Freight will no longer count/)).toBeInTheDocument();
   expect(seen()).toEqual([]);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Show cost" }));
+  expect(screen.getByText(/^Freight \(\$12\.57\) will no longer count/)).toBeInTheDocument();
 });

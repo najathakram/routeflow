@@ -6,7 +6,7 @@ import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useAddPoCharge, useVoidPoCharge } from "@/lib/api/inventory";
 import { formatMoney } from "@/lib/format";
-import { Cost, useCostDisplay } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MoneyInput } from "@/components/MoneyInput";
 import { newKey } from "./receive-logic";
@@ -211,7 +211,9 @@ export function ExpectedCharges({
         confirmLabel="Void cost"
         onClose={() => setVoiding(null)}
         onConfirm={() => void confirmVoid()}
-      />
+      >
+        <CostEye />
+      </ConfirmDialog>
     </section>
   );
 }

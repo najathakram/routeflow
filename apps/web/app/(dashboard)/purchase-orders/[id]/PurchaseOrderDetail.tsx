@@ -404,7 +404,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         )}
       </section>
 
-      <PoReconciliation poId={po.id} nameById={catalogById} />
+      <PoReconciliation poId={po.id} nameById={catalogById} ownEye={hidden} />
 
       <LandedCharges po={po} />
 

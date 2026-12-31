@@ -3,7 +3,7 @@
 import * as React from "react";
 import { fromCents } from "@routeflow/pricing";
 import { formatMoney, formatQty } from "@/lib/format";
-import { Cost, useCostDisplay } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { usePlanFlag } from "@/lib/api/plan-flags";
 import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { usePoReconciliation } from "@/lib/api/vendor-bills";
@@ -26,9 +26,12 @@ const signed = (n: number, fmt: (v: number) => string) =>
 export function PoReconciliation({
   poId,
   nameById,
+  ownEye = false,
 }: {
   poId: string;
   nameById: Map<string, { name?: string }>;
+  /** The page has no eye when the order's own costs were not sent; these values were, by the bills right. */
+  ownEye?: boolean;
 }) {
   const flag = usePlanFlag("flag.ap_bills");
   const visible = planFlagVisible(flag);
@@ -61,9 +64,12 @@ export function PoReconciliation({
   const { totals } = data;
   return (
     <section aria-labelledby="po-recon-h" className="space-y-2" data-testid="po-reconciliation">
-      <h3 id="po-recon-h" className="text-base font-semibold text-navy">
-        Cost reconciliation
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="po-recon-h" className="text-base font-semibold text-navy">
+          Cost reconciliation
+        </h3>
+        {ownEye && <CostEye />}
+      </div>
       <div className="overflow-x-auto rounded-lg border border-surface-border bg-white">
         <table className="w-full text-xs">
           <thead className="bg-surface-raised text-navy/70">
