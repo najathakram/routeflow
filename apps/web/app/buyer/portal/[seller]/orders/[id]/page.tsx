@@ -147,7 +147,7 @@ function unitLineRow(
 /** W-3066: what a price is per ("per box", "per case", "each"), by the shop tiles' own rule. */
 function pricePer(i: Pick<BuyerEditLine, "unitsPerBox" | "unitLine"> & { unit: string }): string {
   return pricedPerLabel({
-    unit: i.unit,
+    unit: i.unitLine?.label.toLowerCase() ?? i.unit,
     unitsPerBox: i.unitsPerBox,
     packLabel: i.unitLine?.label,
   }).per;

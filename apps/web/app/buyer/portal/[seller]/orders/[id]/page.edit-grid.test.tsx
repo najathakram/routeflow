@@ -325,8 +325,8 @@ describe("W-2871: typing 0 does not take a 0 Cases + 8 pcs line off", () => {
 });
 
 describe("W-3066: on a phone both rows say what the price is per, as the shop tiles do", () => {
-  const cola = (unitsPerBox: number | null) => ({
-    product: { id: "p-1", name: "Sample Cola 12oz", unit: "each", unitsPerBox },
+  const cola = (unitsPerBox: number | null, unit = "each") => ({
+    product: { id: "p-1", name: "Sample Cola 12oz", unit, unitsPerBox },
   });
   const single = { qty: 3, boxes: null, pieces: null, unitsPerBox: null, ...cola(null) };
   const inCases = { unitPrice: 24, unitLabel: "Case", ...cola(6) };
@@ -339,6 +339,18 @@ describe("W-3066: on a phone both rows say what the price is per, as the shop ti
     ["a Case line", inCases, "$24.00 per case"],
     ["a Case line with loose pieces", { ...inCases, qty: 44, pieces: 8 }, "$24.00 per case"],
     ["single pieces", single, "$18.00 each"],
+    // the unit the line was sold in, not the product's own
+    [
+      "a Piece on a product sold by the case",
+      { ...single, unitsPerBox: 1, unitLabel: "Piece", ...cola(12, "case") },
+      "$18.00 per piece",
+    ],
+    ["a Case on a product sold by the box", { ...inCases, ...cola(6, "box") }, "$24.00 per case"],
+    [
+      "a Pallet on a product sold by the case",
+      { qty: 144, unitsPerBox: 48, unitLabel: "Pallet", ...cola(12, "case") },
+      "$18.00 per pallet",
+    ],
   ])("%s", (_name, over, words) => {
     mockOrder = order([boxLine(over)]);
     renderWithProviders(<BuyerOrderDetailPage />);
