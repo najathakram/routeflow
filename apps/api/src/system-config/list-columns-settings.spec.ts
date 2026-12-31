@@ -40,6 +40,8 @@ describe("list columns (W-2855)", () => {
         invoices: [],
         customers: [],
         products: [],
+        suppliers: [],
+        creditNotes: [],
       });
     },
   );
@@ -52,6 +54,8 @@ describe("list columns (W-2855)", () => {
       invoices: [],
       customers: [],
       products: [],
+      suppliers: [],
+      creditNotes: [],
     });
   });
 
@@ -60,8 +64,14 @@ describe("list columns (W-2855)", () => {
     expect(await errorsOf({ list: "vendorBills", hidden: ["paid", "dueDate"] })).toEqual([]);
   });
 
+  it.each(["suppliers", "creditNotes"])("W-2863: accepts and reads back %s", async (list) => {
+    expect(await errorsOf({ list, hidden: ["status"] })).toEqual([]);
+    const all = { [`settings.listColumns.${list}`]: '["status"]' };
+    expect(readListColumns(all)).toMatchObject({ [list]: ["status"], vendorBills: [] });
+  });
+
   it.each([
-    { list: "suppliers", hidden: [] },
+    { list: "nope", hidden: [] },
     { list: "vendorBills" },
     { list: "vendorBills", hidden: "paid" },
     { list: "vendorBills", hidden: ["paid", "paid"] },

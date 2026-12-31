@@ -17,7 +17,11 @@ import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useListKitEnabled } from "@/components/list-kit/switch";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import CreditNotesKitList, {
+  CREDIT_NOTE_KIT_COLUMNS,
+  VOID_MARK,
   type CreateCreditNoteModalProps,
 } from "./_components/CreditNotesKitList";
 
@@ -86,6 +90,11 @@ function LegacyCreditNotesPage() {
     page,
     limit,
   });
+
+  // W-2863: the columns the business shows. The number and the View button always do.
+  const columns = useBusinessColumns("creditNotes", CREDIT_NOTE_KIT_COLUMNS);
+  const show = columns.show;
+  const span = 2 + CREDIT_NOTE_KIT_COLUMNS.filter((c) => c.hideable && show(c.id)).length;
 
   const creditNotes = data?.data ?? [];
   const meta = data?.meta;
@@ -254,6 +263,11 @@ function LegacyCreditNotesPage() {
               className="h-8 w-full rounded-lg border border-surface-border bg-white pl-8 pr-3 text-xs text-navy placeholder:text-navy/40 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
           </div>
+          {columns.picker && (
+            <div className="max-md:ml-auto">
+              <ColumnPicker {...columns.picker} onPhone business />
+            </div>
+          )}
         </div>
 
         {/* Table */}
@@ -264,32 +278,42 @@ function LegacyCreditNotesPage() {
                 <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">
                   Credit memo
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Customer</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Source</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Amount</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">
-                  Issued against
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Status</th>
+                {show("customer") && (
+                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Customer</th>
+                )}
+                {show("source") && (
+                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Source</th>
+                )}
+                {show("amount") && (
+                  <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Amount</th>
+                )}
+                {show("invoice") && (
+                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">
+                    Issued against
+                  </th>
+                )}
+                {show("status") && (
+                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Status</th>
+                )}
                 <th className="w-10 px-3 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border bg-white">
-              {isLoading ? (
+              {isLoading || columns.loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center">
+                  <td colSpan={span} className="px-4 py-12 text-center">
                     <Loader2 className="mx-auto h-6 w-6 animate-spin text-navy/70" />
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-sm text-danger">
+                  <td colSpan={span} className="px-4 py-12 text-center text-sm text-danger">
                     Failed to load credit memos. Please try again.
                   </td>
                 </tr>
               ) : creditNotes.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-0">
+                  <td colSpan={span} className="p-0">
                     {hasActiveFilters ? (
                       <EmptyState
                         variant="invoices"
@@ -326,35 +350,46 @@ function LegacyCreditNotesPage() {
                   >
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
                       {cn.creditNoteNumber}
+                      {!show("status") && cn.status === "VOID" && VOID_MARK}
                     </td>
-                    <td className="px-4 py-3 font-medium text-navy">
-                      {cn.customer?.businessName ?? "—"}
-                    </td>
-                    <td className="px-4 py-3 text-navy/70">
-                      <span className="line-clamp-1">{cn.reason || "—"}</span>
-                    </td>
-                    <td className="px-4 py-3 text-right money text-navy">
-                      {fmt(Number(cn.amount))}
-                      {/* A partially-applied note stays ISSUED — the face
+                    {show("customer") && (
+                      <td className="px-4 py-3 font-medium text-navy">
+                        {cn.customer?.businessName ?? "—"}
+                      </td>
+                    )}
+                    {show("source") && (
+                      <td className="px-4 py-3 text-navy/70">
+                        <span className="line-clamp-1">{cn.reason || "—"}</span>
+                      </td>
+                    )}
+                    {show("amount") && (
+                      <td className="px-4 py-3 text-right money text-navy">
+                        {fmt(Number(cn.amount))}
+                        {/* A partially-applied note stays ISSUED — the face
                           amount alone reads as "untouched". */}
-                      {Number(cn.amountUsed ?? 0) > 0 && openCreditBalance(cn) > 0 ? (
-                        <span className="block text-xs font-semibold text-brand-600">
-                          {fmt(openCreditBalance(cn))} left
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="px-4 py-3">
-                      {cn.invoiceId ? (
-                        <span className="font-mono text-xs text-brand-600">
-                          {cn.invoice?.invoiceNumber ?? cn.invoiceId}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-navy/40">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge status={cn.status} />
-                    </td>
+                        {Number(cn.amountUsed ?? 0) > 0 && openCreditBalance(cn) > 0 ? (
+                          <span className="block text-xs font-semibold text-brand-600">
+                            {fmt(openCreditBalance(cn))} left
+                          </span>
+                        ) : null}
+                      </td>
+                    )}
+                    {show("invoice") && (
+                      <td className="px-4 py-3">
+                        {cn.invoiceId ? (
+                          <span className="font-mono text-xs text-brand-600">
+                            {cn.invoice?.invoiceNumber ?? cn.invoiceId}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-navy/40">—</span>
+                        )}
+                      </td>
+                    )}
+                    {show("status") && (
+                      <td className="px-4 py-3">
+                        <Badge status={cn.status} />
+                      </td>
+                    )}
                     <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                       <button
                         title="View credit memo"

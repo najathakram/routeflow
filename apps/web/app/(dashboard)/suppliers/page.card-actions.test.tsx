@@ -10,6 +10,9 @@ const push = jest.fn();
 const deactivate = jest.fn().mockResolvedValue({});
 const del = jest.fn().mockResolvedValue({});
 let mockRealDelete = false;
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: jest.fn() }),
   usePathname: () => "/suppliers",
