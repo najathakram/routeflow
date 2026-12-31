@@ -1,4 +1,5 @@
 import {
+  bulkSetQuantity,
   buildUpdateItems,
   emptyEditLine,
   explainEditError,
@@ -100,6 +101,15 @@ describe("validateEditLines", () => {
     const msg = validateEditLines([line], p);
     expect(msg).toMatch(/can't go below what was already received \(8\)/);
     expect(msg).toMatch(/recording a return/);
+  });
+
+  it("W-3632: a line that got more than ordered may stay at its ordered quantity, not below", () => {
+    const over = toEditLine(item({ qtyOrdered: "10", qtyReceived: "12" }), 0);
+    expect(validateEditLines([over], p)).toBeNull();
+    expect(validateEditLines([{ ...over, qty: "11" }], p)).toBeNull();
+    expect(validateEditLines([{ ...over, qty: "9" }], p)).toMatch(/already ordered \(10\)/);
+    expect(bulkSetQuantity([over], new Set([0]), 10, p).skipped).toEqual([]);
+    expect(bulkSetQuantity([over], new Set([0]), 9, p).skipped).toHaveLength(1);
   });
 
   it("allows raising a received line and adding a new one", () => {

@@ -1,4 +1,5 @@
-import { poLineValueOf } from "@routeflow/pricing";
+import { isOldBoxCount, poLineValueOf } from "@routeflow/pricing";
+import { MAX_QTY } from "../../../inventory/_components/purchase-orders-edit";
 import {
   outstandingQty,
   overReceiptMessage,
@@ -33,8 +34,10 @@ export interface ReceiveLineStatus {
   accepted: number;
   /** Money value of the damaged pieces (pricing helper), shown live. */
   damagedValue: number;
-  /** Why Confirm is held for this line, or null. The API refuses both cases. */
+  /** Why Confirm is held for this line, or null. The API refuses these cases. */
   hold: string | null;
+  /** W-3632: "2 more than ordered" in all, or null. It is said, and Confirm stays open. */
+  more: string | null;
 }
 
 export function lineStatus(l: ReceiveLine, e: ReceiveEntry): ReceiveLineStatus {
@@ -49,11 +52,19 @@ export function lineStatus(l: ReceiveLine, e: ReceiveEntry): ReceiveLineStatus {
     },
     e.damaged,
   );
+  const ordered = Number(l.qtyOrdered ?? 0);
+  const inAll = round3(Number(l.qtyReceived ?? 0) + e.arriving);
   const hold =
     e.damaged > e.arriving
       ? `${sayQty(e.damaged, l.unitsPerBox)} damaged is more than the ${sayQty(e.arriving, l.unitsPerBox)} arriving.`
-      : overReceiptMessage(e.arriving, l, l.unitsPerBox);
-  return { outstanding, accepted, damagedValue, hold };
+      : isOldBoxCount({ ...l, qtyOrdered: ordered }, l.unitsPerBox, inAll) || inAll > MAX_QTY
+        ? overReceiptMessage(e.arriving, l, l.unitsPerBox)
+        : null;
+  const more =
+    !hold && e.arriving > 0 && inAll > ordered
+      ? `${sayQty(round3(inAll - ordered), l.unitsPerBox)} more than ordered`
+      : null;
+  return { outstanding, accepted, damagedValue, hold, more };
 }
 
 /** Why Confirm is off (the first line's hold, or nothing arriving at all), or null when it is open. */
@@ -86,6 +97,7 @@ export function buildReceiveBody(
     })),
     ...(notes ? { notes } : {}),
     ...(vendorReference ? { vendorReference } : {}),
+    ...(lines.some((l, i) => lineStatus(l, entries[i]).more) ? { allowOver: true as const } : {}),
   };
 }
 

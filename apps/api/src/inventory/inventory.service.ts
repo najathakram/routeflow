@@ -56,7 +56,13 @@ import {
   lockFamilyRow,
   readFamilyPriceMode,
 } from "../products/family-price";
-import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
+import {
+  billLineUnit,
+  isOldBoxCount,
+  linePack,
+  normalizeBoxesPieces,
+  roundMoney,
+} from "@routeflow/pricing";
 import { pieceCostsForBulk, readTypedCost } from "./cost-unit";
 import { loadUnitLadders } from "../orders/unit-line-build";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
@@ -197,6 +203,8 @@ export { REPLAY_CORRECTION_PREFIX, isReplayCorrection } from "./fold-ledger";
 export { effectiveDateOf } from "./stock-write-date";
 /** Averages closer than this are the same cost (costDecimal keeps 4dp). */
 const AVG_CORRECTION_EPSILON = new Prisma.Decimal("0.0001");
+/** `qtyReceived` is Decimal(10,3). */
+const MAX_RECEIVED_QTY = 9_999_999;
 
 type SavedPurchase = StockMovement & { sizeChanged: boolean };
 
@@ -2073,13 +2081,23 @@ export class InventoryService {
     return retryStockTx("inventory.sendPurchaseOrder", () =>
       this.stockTx(async (tx) => {
         await this.lockPurchaseOrder(tx, id);
-        const po = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
+        const po = await tx.purchaseOrder.findUnique({
+          where: { id },
+          select: { status: true, sentAt: true },
+        });
         if (!po) throw new NotFoundException("PO not found");
-        if (po.status !== PurchaseOrderStatus.DRAFT)
+        // W-3632: a draft received while its email was on the way: stamped as sent, the received status stays.
+        const receivedUnsent =
+          !po.sentAt &&
+          (po.status === PurchaseOrderStatus.PARTIAL || po.status === PurchaseOrderStatus.RECEIVED);
+        if (po.status !== PurchaseOrderStatus.DRAFT && !receivedUnsent)
           throw new BadRequestException("Only DRAFT purchase orders can be sent");
         return tx.purchaseOrder.update({
           where: { id },
-          data: { status: PurchaseOrderStatus.SENT, sentAt: new Date() },
+          data: {
+            status: receivedUnsent ? po.status : PurchaseOrderStatus.SENT,
+            sentAt: new Date(),
+          },
         });
       }),
     );
@@ -2131,10 +2149,10 @@ export class InventoryService {
         throw new BadRequestException(
           "This purchase order was cancelled; nothing can be received against it.",
         );
-      if (po.status === "RECEIVED") throw new BadRequestException("PO is already fully received");
-      // W-1477 S1: a DRAFT was never sent to the supplier; receiving it would book stock nobody ordered.
-      if (po.status === PurchaseOrderStatus.DRAFT)
-        throw new BadRequestException("Send the purchase order before receiving against it.");
+      // W-3632: more than ordered is booked when the caller says so. A draft is received like a sent order.
+      const allowOver = dto.allowOver === true;
+      if (po.status === "RECEIVED" && !allowOver)
+        throw new BadRequestException("PO is already fully received");
       // B1520 (SA-1324 A): every entry names exactly one line and no line twice, checked before any write.
       // `tx` and `dto` are untyped here, so the line and entry keep the `any` the loop always had.
       const resolution = resolveReceiveLines<any, any>(po.items, dto.items);
@@ -2149,6 +2167,7 @@ export class InventoryService {
       const planned: Array<{ item: any; prod: any; actualQty: number; damaged: number }> = [];
       for (const { entry: recv, line: item } of resolution.resolved) {
         const prod = await tx.product.findUnique({ where: { id: item.productId } });
+        const livePack = Number(prod?.unitsPerBox ?? 0);
 
         // Boxed payloads convert to pieces up front; a bare receivedQty/
         // qtyReceived KEEPS meaning pieces (existing callers must be
@@ -2160,19 +2179,20 @@ export class InventoryService {
             boxes,
             pieces,
             // #2734: the line's stored pack wins; the live product pack is only the fallback.
-            unitsPerBox: linePack(item, Number(prod?.unitsPerBox ?? 0)),
+            unitsPerBox: linePack(item, livePack),
           }).qty;
         const explicitBoxed = recv.boxes != null || recv.pieces != null;
         const receivedQty = explicitBoxed
           ? piecesOf(recv.boxes, recv.pieces)
           : (recv.receivedQty ?? recv.qtyReceived ?? 0);
 
-        // Never silently clamp an over-receipt down to what remains: a PO raised
+        // Never silently clamp a receipt above the order down to what remains: a PO raised
         // in BOXES (mobile, or anything created before the box→piece cutover)
         // has a box-denominated qtyOrdered, so clamping a piece-denominated
         // receipt against it under-receives by unitsPerBox, writes a per-box
         // unitCost as if per piece, and flips the PO to RECEIVED — after which
-        // the missing pieces can never be received. Fail loudly instead.
+        // the missing pieces can never be received. Fail loudly instead, also with
+        // `allowOver` when the pieces add up to exactly such an order (W-3632).
         // Compare in Decimal — qtyOrdered/qtyReceived are Decimal(10,3) and
         // decimal-unit lines are real (both qty inputs step by 0.001), so a
         // float subtraction (1.2 − 0.4 = 0.7999999999999999) would reject the
@@ -2201,7 +2221,13 @@ export class InventoryService {
           },
           new Prisma.Decimal(String(actualQty)).div(billLineUnit(item).factor),
         );
-        if (outstanding.lt(actualQty)) {
+        const receivedInAll = item.qtyReceived.plus(actualQty);
+        if (
+          outstanding.lt(actualQty) &&
+          (!allowOver ||
+            receivedInAll.gt(MAX_RECEIVED_QTY) ||
+            isOldBoxCount(item, livePack, receivedInAll.toNumber()))
+        ) {
           throw new BadRequestException(
             `Cannot receive ${actualQty} of "${prod?.name ?? item.productId}" — only ${outstanding} ` +
               `outstanding on ${po.poNumber} (ordered ${Number(item.qtyOrdered)}, already received ` +
@@ -2738,7 +2764,7 @@ export class InventoryService {
    *      • `false` — document-only: stock and cost are untouched (the PO cost
    *        may then diverge from valuation — by the operator's explicit choice).
    *    Either way (owner/lead ruling, three-document rule): a received line can't
-   *    drop below what was received, change product or be removed — a received
+   *    drop below what was received (or ordered, when more arrived), change product or be removed — a received
    *    quantity only comes back out through a recorded return — and a raised
    *    `qtyOrdered` or an added line is OUTSTANDING, received later through the
    *    normal receive and its over-receipt gate. A RECEIVED PO with outstanding
@@ -2948,7 +2974,9 @@ export class InventoryService {
         for (const line of items) {
           const ex = line.id ? existingById.get(line.id) : undefined;
           if (!ex) continue;
-          if (new Prisma.Decimal(line.qtyOrdered).lt(ex.qtyReceived)) {
+          // W-3632: a line that got more than ordered may stay at its own ordered quantity.
+          const floor = Prisma.Decimal.min(ex.qtyReceived, ex.qtyOrdered);
+          if (new Prisma.Decimal(line.qtyOrdered).lt(floor)) {
             throw new BadRequestException(
               `Cannot lower "${nameOf(line.productId)}" to ${line.qtyOrdered} — ${Number(ex.qtyReceived)} ` +
                 `already received on ${po.poNumber}. A received quantity can only come back out by ` +

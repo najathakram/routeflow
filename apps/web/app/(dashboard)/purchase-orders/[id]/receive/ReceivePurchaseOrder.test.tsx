@@ -171,7 +171,7 @@ describe("ReceivePurchaseOrder", () => {
     expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
   });
 
-  it("B1479 (moved from the old modal): 48 boxes of 3 ordered warns, shows pieces, holds Confirm", () => {
+  it("B1479 (moved from the old modal): 48 boxes of 3 ordered shows pieces and says how many more", async () => {
     po = {
       ...plainPo,
       items: [{ ...plainPo.items[0], qtyOrdered: "72", packSize: 24, unitCost: "0.5" }],
@@ -180,11 +180,42 @@ describe("ReceivePurchaseOrder", () => {
     expect(screen.getByTestId("receive-line-total")).toHaveTextContent("= 72 pcs");
     fireEvent.change(screen.getByLabelText("Arriving boxes Widget"), { target: { value: "48" } });
     expect(screen.getByTestId("receive-line-total")).toHaveTextContent("= 1,152 pcs");
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "48 boxes is more than the 3 boxes ordered.",
-    );
+    // W-3632: said in boxes and pieces on the line; Confirm stays open and tells the server it was seen
+    expect(screen.getByText("45 boxes more than ordered")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toEqual({
+      items: [{ id: "i1", receivedQty: 1152 }],
+      allowOver: true,
+    });
+  });
+
+  it("W-3632: a draft opens the receive page and sends no allowOver for what was ordered", async () => {
+    po = { ...plainPo, status: "DRAFT" };
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toEqual({ items: [{ id: "i1", receivedQty: 10 }] });
+  });
+
+  it("W-3632: a fully received order says so, starts at 0 and takes 2 more", async () => {
+    po = {
+      ...plainPo,
+      status: "RECEIVED",
+      items: [{ ...plainPo.items[0], qtyReceived: "10" }],
+    };
+    show();
+    expect(screen.getByText("This order is already fully received.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
-    expect(post).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "2" } });
+    expect(screen.getByText("2 more than ordered")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toEqual({
+      items: [{ id: "i1", receivedQty: 2 }],
+      allowOver: true,
+    });
   });
 
   it("scan: the first scan of an untouched prefilled line counts from 0, then adds 1", () => {

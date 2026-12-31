@@ -32,6 +32,23 @@ describe("REG-B1477 useReceivePurchaseOrder refreshes the products cache", () =>
     expect(qc.getQueryState(["inventory", "stock"])?.isInvalidated).toBe(true);
   });
 
+  it("W-3632: sends allowOver only when the page asked for it", async () => {
+    post.mockClear();
+    post.mockResolvedValue({ data: { ok: true } });
+    const qc = new QueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useReceivePurchaseOrder(), { wrapper });
+    const items = [{ id: "l1", receivedQty: 12 }];
+    await act(async () => {
+      await result.current.mutateAsync({ id: "po-1", items, allowOver: true });
+      await result.current.mutateAsync({ id: "po-1", items });
+    });
+    expect(post.mock.calls[0][1]).toMatchObject({ allowOver: true });
+    expect(post.mock.calls[1][1]).not.toHaveProperty("allowOver");
+  });
+
   it("owns its error toast (no second, generic toast from the app-wide handler)", async () => {
     post.mockRejectedValue({ response: { status: 409 } });
     const qc = new QueryClient();

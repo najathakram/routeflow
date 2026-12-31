@@ -149,19 +149,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       <div className="p-4 sm:p-6">
         <EmptyState
           title={
-            po && !isError
-              ? lines.length > 0 && lines.every((l) => outstandingOf(l) === 0)
-                ? "This order is already fully received."
-                : "This order can't be received"
-              : "Couldn't load this purchase order."
+            po && !isError ? "This order can't be received" : "Couldn't load this purchase order."
           }
           description={
             po && !isError
-              ? `${po.poNumber} is ${po.status.toLowerCase()}; ${
-                  poActions(po.status).reopen
-                    ? "open the order and press Reopen first."
-                    : "only a sent or partly received order takes goods in."
-                }`
+              ? `${po.poNumber} is ${po.status.toLowerCase()}; open the order and press Reopen first.`
               : "Check your connection and try again."
           }
           action={
@@ -339,6 +331,12 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           Enter what arrived and what was damaged on each line. Only the accepted figure goes into
           stock.
         </p>
+        {po.status === "RECEIVED" && (
+          <p role="status" className="mt-1 text-sm font-medium text-navy">
+            This order is already fully received.{" "}
+            <span className="font-normal">Anything you confirm here is added on top.</span>
+          </p>
+        )}
       </div>
 
       <fieldset disabled={locked} className="m-0 min-w-0 space-y-4 border-0 p-0">
@@ -457,6 +455,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                 {st.hold && (
                   <p role="alert" className="mt-1 text-xs font-medium text-danger">
                     {st.hold}
+                  </p>
+                )}
+                {st.more && (
+                  <p role="status" className="mt-1 text-xs font-medium text-navy">
+                    {st.more}
                   </p>
                 )}
               </li>

@@ -453,10 +453,10 @@ export function usePurchaseOrderPdf() {
  * item's `unitCost` is per piece from creation (CreatePurchaseOrderInput) and
  * the receive shape never re-scales it.
  *
- * It must not exceed the line's outstanding quantity (`qtyOrdered -
- * qtyReceived`): the API rejects an over-receipt rather than silently clamping
- * it down, which on a box-denominated legacy PO would under-receive by
- * unitsPerBox and close the PO for good.
+ * More than the line's outstanding quantity (`qtyOrdered - qtyReceived`) is
+ * booked only with `allowOver`; without it the API refuses rather than silently
+ * clamping it down. An old order counted in boxes is refused either way: its
+ * pieces would be booked at a box price.
  */
 export interface ReceivePurchaseOrderItemInput {
   id: string;
@@ -479,6 +479,7 @@ export function useReceivePurchaseOrder() {
       items,
       notes,
       vendorReference,
+      allowOver,
       idempotencyKey,
     }: {
       id: string;
@@ -486,13 +487,20 @@ export function useReceivePurchaseOrder() {
       notes?: string;
       /** The supplier's own reference for this delivery (stored on the receipt). */
       vendorReference?: string;
+      /** W-3632: the person saw that more arrived than was ordered. */
+      allowOver?: true;
       /** One per receive page open: a retried post applies once. */
       idempotencyKey?: string;
     }) =>
       apiClient
         .post(
           `/inventory/purchase-orders/${id}/receive`,
-          { items, ...(notes ? { notes } : {}), ...(vendorReference ? { vendorReference } : {}) },
+          {
+            items,
+            ...(notes ? { notes } : {}),
+            ...(vendorReference ? { vendorReference } : {}),
+            ...(allowOver ? { allowOver } : {}),
+          },
           idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
         )
         .then((r) => r.data),

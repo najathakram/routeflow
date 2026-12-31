@@ -11,7 +11,7 @@ import { wireStockHelper } from "./testing/stock-helper-mock";
  * W-1477 S1 (row 11): the server owns the PO state rules the screens already show.
  *  (a) Close is allowed only from SENT, PARTIAL or RECEIVED, under the PO row lock. A DRAFT close and a repeat
  *      close on CLOSED are a 400 and write nothing. On master closePurchaseOrder was a bare update: both wrote CLOSED.
- *  (b) Receive refuses a DRAFT (send it first). On master it fell through to the stock write.
+ *  (b) Receive refused a DRAFT (send it first) until W-3632: the goods are in the building, so a draft is received too.
  * Evidence on the board: comment 7208950160 (both CONFIRMED on master 69eb2e934b, HTTP 201 + DB status CLOSED).
  */
 const D = (n: number | string) => new Prisma.Decimal(n);
@@ -133,30 +133,10 @@ describe("W-1477 S1 (a): closePurchaseOrder status guard", () => {
   });
 });
 
-describe("W-1477 S1 (b): receivePurchaseOrder refuses a DRAFT", () => {
-  it("a DRAFT PO is refused with 400, no stock movement, no line update, no status write", async () => {
-    const { prisma, service } = await setup("DRAFT");
-    const r = await outcome(
-      service.receivePurchaseOrder("po-1", { items: [{ itemId: "poi-a", receivedQty: 4 }] }, "u1"),
-    );
-    expect({
-      refused400: r.error instanceof BadRequestException,
-      itemUpdates: prisma.purchaseOrderItem.update.mock.calls.length,
-      movements: prisma.stockMovement.create.mock.calls.length,
-      productWrites: prisma.product.update.mock.calls.length,
-      poStatus: prisma.purchaseOrder.update.mock.calls[0]?.[0]?.data?.status ?? null,
-    }).toEqual({
-      refused400: true,
-      itemUpdates: 0,
-      movements: 0,
-      productWrites: 0,
-      poStatus: null,
-    });
-    expect(r.error.message).toBe("Send the purchase order before receiving against it.");
-  });
-
-  it("a SENT PO still receives (the guard is DRAFT only)", async () => {
-    const { prisma, service } = await setup("SENT");
+describe("W-1477 S1 (b), changed by W-3632: receivePurchaseOrder takes goods in on a DRAFT", () => {
+  // The rows with stock and money run on a real database: inventory.po-receive-more.db.spec.ts.
+  it.each(["DRAFT", "SENT"])("a %s PO receives", async (status) => {
+    const { prisma, service } = await setup(status);
     const r = await outcome(
       service.receivePurchaseOrder("po-1", { items: [{ itemId: "poi-a", receivedQty: 4 }] }, "u1"),
     );

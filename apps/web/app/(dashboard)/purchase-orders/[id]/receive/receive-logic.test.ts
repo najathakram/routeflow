@@ -33,10 +33,35 @@ describe("receive-logic", () => {
     expect(canConfirm([l], [{ arriving: 10, damaged: 11 }])).toBe(false);
   });
 
-  it("holds Confirm when arriving is more than is still outstanding", () => {
+  it("W-3632: more than ordered is said, counted over all receipts, and does not hold Confirm", () => {
     const l = line({ qtyReceived: 4 });
     expect(outstandingOf(l)).toBe(6);
-    expect(lineStatus(l, { arriving: 7, damaged: 0 }).hold).toMatch(/more than/);
+    expect(lineStatus(l, { arriving: 6, damaged: 0 }).more).toBeNull();
+    const over = lineStatus(l, { arriving: 8, damaged: 0 });
+    expect([over.more, over.hold]).toEqual(["2 more than ordered", null]);
+    expect(canConfirm([l], [{ arriving: 8, damaged: 0 }])).toBe(true);
+    // damaged above arriving still holds, and then nothing else is said
+    const bad = lineStatus(l, { arriving: 8, damaged: 9 });
+    expect([bad.more, bad.hold]).toEqual([null, expect.stringMatching(/damaged/)]);
+    // a fully received order with nothing entered says nothing
+    expect(lineStatus(line({ qtyReceived: 12 }), { arriving: 0, damaged: 0 }).more).toBeNull();
+  });
+
+  it("W-3632: allowOver goes along only when a line is over", () => {
+    const body = (arriving: number) =>
+      buildReceiveBody([line()], [{ arriving, damaged: 0 }], { notes: "", vendorReference: "" });
+    expect(body(10)).not.toHaveProperty("allowOver");
+    expect(body(12)).toMatchObject({ items: [{ id: "i1", receivedQty: 12 }], allowOver: true });
+  });
+
+  it("W-3632: an old order counted in boxes, and a total too large to store, still hold Confirm", () => {
+    const old = line({ unitsPerBox: 24 });
+    expect(lineStatus(old, { arriving: 240, damaged: 0 }).hold).toMatch(/more than/);
+    expect(lineStatus(old, { arriving: 12, damaged: 0 }).hold).toBeNull();
+    // the same figures on a line that stored its pack are pieces
+    const stored = line({ unitsPerBox: 24, packSize: 24 });
+    expect(lineStatus(stored, { arriving: 240, damaged: 0 }).hold).toBeNull();
+    expect(lineStatus(line(), { arriving: 10_000_000, damaged: 0 }).hold).toMatch(/more than/);
   });
 
   it("values damaged pieces through the pricing helper (a case line prorates its stored total)", () => {
@@ -79,7 +104,7 @@ describe("receive-logic", () => {
     const l = line();
     expect(confirmBlock([l], [{ arriving: 10, damaged: 0 }])).toBeNull();
     expect(confirmBlock([l], [{ arriving: 0, damaged: 0 }])).toMatch(/at least one/);
-    expect(confirmBlock([l], [{ arriving: 12, damaged: 0 }])).toMatch(/more than/);
+    expect(confirmBlock([l], [{ arriving: 12, damaged: 0 }])).toBeNull(); // W-3632
     expect(confirmBlock([l], [{ arriving: 2, damaged: 3 }])).toMatch(/damaged/);
   });
 });

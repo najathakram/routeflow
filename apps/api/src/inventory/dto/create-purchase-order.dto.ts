@@ -18,6 +18,7 @@ import {
   ValidateIf,
   ArrayNotEmpty,
   ArrayMaxSize,
+  Equals,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
@@ -136,6 +137,8 @@ export class ReceivePurchaseOrderDto {
   @IsOptional() @IsString() notes?: string;
   /** W-1482: the supplier's own reference for this delivery (stored on the receipt). */
   @IsOptional() @IsString() @MaxLength(120) vendorReference?: string;
+  /** W-3632: the person saw that more arrived than was ordered. Absent (an older page) = more is refused, as before. */
+  @IsOptional() @Equals(true) allowOver?: true;
 }
 
 /** W-1483 P4a-2: one hand-keyed share of a MANUAL charge, by PO line. */

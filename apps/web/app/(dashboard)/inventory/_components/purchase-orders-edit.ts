@@ -42,6 +42,8 @@ export interface EditLine extends POLineItem {
   id?: string;
   /** Pieces already received on this line (0 for a new line). */
   received: number;
+  /** Pieces ordered as stored; absent on a new line. */
+  ordered?: number;
   sku?: string | null;
   packSize?: number | null;
   /** The stored line's own unit name; read-only here (the save never sends it). */
@@ -49,6 +51,9 @@ export interface EditLine extends POLineItem {
   /** W-1484: undefined = the note is closed (none stored); a string = its input is open. */
   note?: string;
 }
+
+/** W-3632: the lowest quantity a received line takes: what arrived, or what was ordered when more arrived. */
+export const lineFloor = (l: EditLine) => Math.min(l.received, l.ordered ?? l.received);
 
 export const emptyEditLine = (): EditLine => ({
   productId: "",
@@ -72,6 +77,7 @@ export function toEditLine(item: POItem, livePack: number): EditLine {
     id: item.id,
     productId: item.productId,
     received: Number(item.qtyReceived ?? 0),
+    ordered,
     sku: item.sku ?? null,
     packSize: item.packSize ?? null,
     unitLabel: item.unitLabel ?? null,
@@ -119,9 +125,9 @@ export function validateEditLines(
     if (qty < MIN_QTY) return "Every line needs a quantity of at least 0.001.";
     if (qty > MAX_QTY) return "A line quantity can't be more than 9,999,999.";
     if (unitCost > MAX_COST) return "A line cost can't be more than 999,999.";
-    if (l.id && qty < l.received) {
+    if (l.id && qty < lineFloor(l)) {
       return (
-        `A line can't go below what was already received (${l.received}). ` +
+        `A line can't go below what was already ${lineFloor(l) < l.received ? "ordered" : "received"} (${lineFloor(l)}). ` +
         "A received quantity only comes back out by recording a return."
       );
     }
@@ -271,7 +277,7 @@ export function bulkSetQuantity(
     const refuse: keyof typeof hit | false =
       (upb > 1 && !Number.isInteger(qty) && "whole") ||
       (pieces > MAX_QTY && "big") ||
-      (!!l.id && pieces < l.received && "below");
+      (!!l.id && pieces < lineFloor(l) && "below");
     if (refuse) {
       hit[refuse]++;
       return l;

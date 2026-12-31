@@ -12,6 +12,7 @@ import {
   bulkSetCost,
   bulkSetQuantity,
   emptyEditLine,
+  lineFloor,
   type EditLine,
 } from "./purchase-orders-edit";
 import { PurchaseOrderBulkBar, type CostKind } from "./PurchaseOrderBulkBar";
@@ -305,7 +306,7 @@ export function PurchaseOrderLinesTable({
                   ) : (
                     <input
                       type="number"
-                      min={locked ? line.received : 0.001}
+                      min={locked ? lineFloor(line) : 0.001}
                       step={0.001}
                       aria-label="Quantity"
                       value={line.qty}
