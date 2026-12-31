@@ -579,7 +579,9 @@ export default function ProductDetailPage() {
           : {}),
         ...(formParentId
           ? {
-              parentProductId: draft.parentProductId,
+              // A name built from the flavor needs its family, also when this page is behind (W-3607).
+              parentProductId:
+                draft.parentProductId ?? (draftNames.name !== undefined ? formParentId : undefined),
               variantName: draftNames.variantName,
             }
           : product.parentProductId

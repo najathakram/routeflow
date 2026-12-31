@@ -92,7 +92,9 @@ const edit = (product: Record<string, unknown>) => {
 const field = (label: string) =>
   label === "Variant of"
     ? screen.getByText("None (standalone product)").closest("select")!
-    : screen.getByLabelText(label);
+    : label === "Description"
+      ? screen.getByText(label).parentElement!.querySelector("textarea")!
+      : screen.getByLabelText(label);
 const type = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } });
 const saved = () => {
@@ -421,6 +423,34 @@ describe("W-3607: take it out of its family", () => {
     edit(ALONE);
     type("Variant of", "p1");
     expect(saved().parentProductId).toBe("p1");
+  });
+
+  it("a changed flavor or name goes with the family it was typed for, and nothing else sends it", () => {
+    const savedWith = (label: string, value: string) => {
+      cleanup();
+      mutate.mockReset();
+      edit(MARKED);
+      type(label, value);
+      return saved();
+    };
+    expect(savedWith("Flavor / variety", "Lime")).toMatchObject({
+      name: "Lime",
+      variantName: "Lime",
+      parentProductId: "p1",
+    });
+    expect(savedWith("Product name", "Acme Mint Bar 15K")).toMatchObject({
+      name: "Acme Mint Bar 15K",
+      parentProductId: "p1",
+    });
+    const emptied = savedWith("Flavor / variety", " ");
+    expect([emptied.name, emptied.variantName, emptied.parentProductId]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    const other = savedWith("Description", "Sold by the box");
+    expect(other.description).toBe("Sold by the box");
+    expect([other.name, other.parentProductId]).toEqual([undefined, undefined]);
   });
 
   it("not beside an open edit, whose Save would put it back: 'Variant of' is there", () => {
