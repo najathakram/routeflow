@@ -15,6 +15,10 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildStatementView, type StatementView } from "./statement-view";
 import { loadActivityInvoices } from "./customer-statement";
+import { openBalancesByCustomer } from "./open-balances";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
+import { createAdvanceInTx } from "./advance-balance-write";
+import { StandalonePaymentWriter } from "../invoices/standalone-payment-writer";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -59,7 +63,8 @@ describeDb("activity statement (W-1989), real Postgres", () => {
   let tenantId = "";
   let customerId = "";
   const num = (n: string) => `${n}-${RUN}`;
-  const allTenants = () => [tenantId, t2.tenantId].filter(Boolean);
+  const allTenants = () => [tenantId, t2.tenantId, ...extraTenants].filter(Boolean);
+  const extraTenants: string[] = [];
 
   /** a second throwaway tenant for the cases that would move F1's figures */
   let t2: Who = { tenantId: "", customerId: "" };
@@ -188,6 +193,7 @@ describeDb("activity statement (W-1989), real Postgres", () => {
   afterAll(async () => {
     for (const tenantId of allTenants()) {
       await prisma.invoicePayment.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      await prisma.advancePayment.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.invoice.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.order.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.customer.deleteMany({ where: { tenantId } }).catch(() => undefined);
@@ -484,6 +490,100 @@ describeDb("activity statement (W-1989), real Postgres", () => {
         t2,
       );
       expect(v.ledger.opening).toBe((await asOf("2026-10-31", t2)).totalDue);
+    });
+  });
+
+  describe("W-3876: a customer in credit still gets a period statement", () => {
+    const period = async (who: Who, from: string, to?: string) => {
+      const v = await view({ kind: "ACTIVITY", from, ...(to ? { to } : {}) }, "status", who);
+      expect(foots(v.ledger)).toBe(true);
+      return v.ledger;
+    };
+    const fresh = async (label: string) => {
+      const who = await newTenant(label);
+      extraTenants.push(who.tenantId);
+      return who;
+    };
+    const owedOnCustomerPage = (who: Who) =>
+      ctx.run(
+        who.tenantId,
+        async () =>
+          (await openBalancesByCustomer(prisma, [who.customerId], NOW)).get(who.customerId) ?? 0,
+      );
+
+    it("overpaid through the real payment writer, plus an advance and a legacy overpaid invoice", async () => {
+      const who = await fresh("credit");
+      await seed({ n: "A", total: 100, issue: "2026-10-10" }, who);
+      await seed({ n: "OVER", total: 50, issue: "2026-10-12" }, who);
+      const idOf = async (n: string) =>
+        (await prisma.invoice.findFirstOrThrow({ where: { invoiceNumber: num(n) } })).id;
+      const writer = new StandalonePaymentWriter(
+        prisma,
+        new Proxy({}, { get: () => async () => undefined }) as never,
+        async () => ({ tenantShort: RUN, start: next++ }),
+      );
+      let next = 1;
+      const pay = async (n: string, total: number, allocated: number, seenBalance: number) =>
+        writer.writeStandalonePayment(
+          {
+            customerId: who.customerId,
+            totalAmount: total,
+            method: "CASH",
+            paidAt: "2026-10-20",
+            allocations: [{ invoiceId: await idOf(n), amount: allocated, seenBalance }],
+          } as never,
+          { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+        );
+      await ctx.run(who.tenantId, async () => {
+        await pay("A", 150, 100, 100); // 50.00 above the invoice becomes the customer's credit
+        await pay("OVER", 80, 80, 50); // 80.00 put on a 50.00 invoice on purpose
+        // a plain advance, never applied
+        await prisma.tenantTransaction((tx) =>
+          createAdvanceInTx(
+            tx,
+            {
+              tenantId: who.tenantId,
+              customerId: who.customerId,
+              amount: 40,
+              balance: 40,
+              method: "CASH",
+              receivedAt: inst("2026-10-25"),
+            } as never,
+            TEST_RECORDER,
+            { refs: [] },
+          ),
+        );
+      });
+      const held = await prisma.advancePayment.findMany({ where: { tenantId: who.tenantId } });
+      expect(held.map((h) => Number(h.balance)).sort()).toEqual([40, 50]);
+      await seed({ n: "B", total: 30, issue: "2026-11-10" }, who);
+      await seed(
+        {
+          n: "C",
+          total: 20,
+          issue: "2026-11-12",
+          pays: [{ amount: 20, method: "ADVANCE", paidAt: inst("2026-11-12") }],
+        },
+        who,
+      );
+
+      const after = await period(who, "2026-11-01");
+      expect([after.opening, after.closing]).toEqual([0, 30]);
+      const including = await period(who, "2026-10-01");
+      expect([including.opening, including.closing]).toEqual([0, 30]);
+      expect(including.adjustments.overpaid).toBe(30);
+      expect(await owedOnCustomerPage(who)).toBe(30);
+    });
+
+    it("a credit-only invoice (total below zero) is left out, as the reader and the balance leave it", async () => {
+      const who = await fresh("neg");
+      await seed({ n: "CREDIT", total: -10.85, issue: "2026-10-10" }, who);
+      await seed({ n: "OWE", total: 30, issue: "2026-11-10" }, who);
+      for (const from of ["2026-10-01", "2026-11-01"]) {
+        const l = await period(who, from);
+        expect([l.opening, l.closing, l.lines.length]).toEqual([0, 30, 1]);
+      }
+      expect(await owedOnCustomerPage(who)).toBe(30);
     });
   });
 });
