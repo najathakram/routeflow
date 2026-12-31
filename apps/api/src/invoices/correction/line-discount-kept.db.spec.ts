@@ -1143,7 +1143,7 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
       T,
     );
     it(
-      "guard: without a discount the second edit is still refused",
+      "without a discount: a note saves at what is paid, and a cut under it is refused (W-3671)",
       async () => {
         const lines = [
           { qty: 10, price: 20, less: 0 },
@@ -1151,9 +1151,14 @@ describeDb("W-3647: a line keeps its discount, with money on the invoice", () =>
         ];
         const w = await deposit({ lines }, 240);
         await w.edit({ A: { unitPrice: 18.5 } });
-        await expect(w.edit({ A: { notes: "hello" } })).rejects.toMatchObject({
+        const even = { total: 235, orderTotal: 235, paid: 235 }; // the first edit made the 5.00 over it credit
+        expect(await w.show()).toMatchObject(even);
+        await w.edit({ A: { notes: "hello" } });
+        expect(await w.show()).toMatchObject(even);
+        await expect(w.edit({ A: { unitPrice: 18 } })).rejects.toMatchObject({
           response: { code: "ORDER_EDIT_INVOICE_HAS_PAYMENTS" },
         });
+        expect(await w.show()).toMatchObject(even);
       },
       T,
     );
