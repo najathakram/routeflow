@@ -38,7 +38,7 @@
 - `apps/web/app/(dashboard)/credit-notes/[id]/page.tsx`: `CreditNoteDetailPage()`
 - `apps/web/app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx`: `CreditAmountPane({…})`
 - `apps/web/app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx`: `useCreditMemoModes()`, `interface MemoInvoice`, `CreditMemoForm({…})`
-- `apps/web/app/(dashboard)/credit-notes/_components/CreditNotesKitList.tsx`: `interface StatTileProps`, `interface CreateCreditNoteModalProps`, `interface CreditNotesKitListProps`, `CREDIT_NOTE_KIT_COLUMNS`, `CreditNotesKitList({…})`
+- `apps/web/app/(dashboard)/credit-notes/_components/CreditNotesKitList.tsx`: `interface StatTileProps`, `interface CreateCreditNoteModalProps`, `interface CreditNotesKitListProps`, `CREDIT_NOTE_KIT_COLUMNS`, `VOID_MARK`, `CreditNotesKitList({…})`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-auto-apply-copy.ts`: `beforeSaveLine(customerName, hasUnpaid)`, `interface Origin`, `interface AfterSaveCopy`, `amountAfterSave(args)`, `productsAfterSave(args)`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-invoice-status.ts`: `invoiceTakesCredit(status)`, `offersUseOn(status?)`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-plan-gate.ts`: `MEMO_PLAN_REFUSED`, `MEMO_PLAN_UNCHECKED`, `memoPlanGateLine(err)`
