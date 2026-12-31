@@ -158,7 +158,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           description={
             po && !isError
               ? `${po.poNumber} is ${po.status.toLowerCase()}; ${
-                  poActions(po.status).reopen
+                  poActions(po.status).reopen && lines.some((l) => outstandingOf(l) > 0)
                     ? "open the order and press Reopen first."
                     : "only a sent or partly received order takes goods in."
                 }`
