@@ -43,6 +43,7 @@ import {
   invoiceLineQtyText,
   normalizeBoxesPieces,
   packFromOwnSplit,
+  pricedPerLabel,
   roundMoney,
   seedEditRowUnit,
   setEditRowCount,
@@ -141,6 +142,15 @@ function unitLineRow(
       changedPrice: li.changedUnitPrice,
     },
   };
+}
+
+/** W-3066: what a price is per ("per box", "per case", "each"), by the shop tiles' own rule. */
+function pricePer(i: Pick<BuyerEditLine, "unitsPerBox" | "unitLine"> & { unit: string }): string {
+  return pricedPerLabel({
+    unit: i.unit,
+    unitsPerBox: i.unitsPerBox,
+    packLabel: i.unitLine?.label,
+  }).per;
 }
 
 /** A row's identity: its stored line, else (a row added in this session) its product. */
@@ -1191,7 +1201,7 @@ export default function BuyerOrderDetailPage() {
                               )}
                               {!!item.unitPrice && (
                                 <p className="text-xs text-navy/70 sm:hidden">
-                                  {fmt(item.unitPrice)} each
+                                  {fmt(item.unitPrice)} {pricePer(item)}
                                 </p>
                               )}
                             </div>
@@ -1259,7 +1269,15 @@ export default function BuyerOrderDetailPage() {
                           <p className="text-sm font-medium text-navy">{lineLabel(li)}</p>
                           <p className="text-xs text-navy/70">
                             {li.product?.unit}
-                            <span className="sm:hidden"> · {fmt(Number(li.unitPrice))} each</span>
+                            <span className="sm:hidden">
+                              {" "}
+                              · {fmt(Number(li.unitPrice))}{" "}
+                              {pricePer({
+                                unit: li.product?.unit ?? "each",
+                                unitsPerBox: rowPack(li),
+                                ...(li.unitLabel ? unitLineRow(li) : {}),
+                              })}
+                            </span>
                             {li.product && li.priceType !== "STANDARD" && (
                               <span
                                 className={`ml-1.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${

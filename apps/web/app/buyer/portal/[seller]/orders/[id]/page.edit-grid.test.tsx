@@ -324,7 +324,34 @@ describe("W-2871: typing 0 does not take a 0 Cases + 8 pcs line off", () => {
   });
 });
 
-it("W-3066: on a phone the edit row says the price each under the name", () => {
-  open([boxLine()]);
-  expect(within(controls().row).getByText("$18.00 each")).toHaveClass("sm:hidden");
+describe("W-3066: on a phone both rows say what the price is per, as the shop tiles do", () => {
+  const cola = (unitsPerBox: number | null) => ({
+    product: { id: "p-1", name: "Sample Cola 12oz", unit: "each", unitsPerBox },
+  });
+  const single = { qty: 3, boxes: null, pieces: null, unitsPerBox: null, ...cola(null) };
+  const inCases = { unitPrice: 24, unitLabel: "Case", ...cola(6) };
+
+  // [what, the stored line, the words]
+  it.each<[string, Record<string, unknown>, string]>([
+    ["whole boxes", {}, "$18.00 per box"],
+    ["3 boxes and 2 pieces", { qty: 38, pieces: 2, unitPrice: 60 }, "$60.00 per box"],
+    ["loose pieces of a box", { qty: 6, boxes: 0, pieces: 6 }, "$18.00 per box"],
+    ["a Case line", inCases, "$24.00 per case"],
+    ["a Case line with loose pieces", { ...inCases, qty: 44, pieces: 8 }, "$24.00 per case"],
+    ["single pieces", single, "$18.00 each"],
+  ])("%s", (_name, over, words) => {
+    mockOrder = order([boxLine(over)]);
+    renderWithProviders(<BuyerOrderDetailPage />);
+    const readOnly = screen.getByText(/^· \$/);
+    expect(readOnly).toHaveTextContent(`· ${words}`);
+    expect(readOnly).toHaveClass("sm:hidden");
+    fireEvent.click(screen.getByRole("button", { name: /edit items/i }));
+    expect(within(controls().row).getByText(words)).toHaveClass("sm:hidden");
+  });
+
+  it("a custom line has no unit: each", () => {
+    mockOrder = order([boxLine({ ...single, productId: null, product: null, name: "Pallet fee" })]);
+    renderWithProviders(<BuyerOrderDetailPage />);
+    expect(screen.getByText(/^· \$/)).toHaveTextContent("· $18.00 each");
+  });
 });
