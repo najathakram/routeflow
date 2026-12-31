@@ -2,7 +2,6 @@ import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { InvoiceOutOfStepReason, InvoiceRestated } from "@routeflow/types";
-import { changedLines } from "./line-discounts";
 import { emailedByInvoice } from "../invoices/invoice-send-state";
 import { staleDraftsOf } from "../invoices/split-draft-reconcile";
 import { shortDraftOf, type HeldCounts } from "./merge-idempotency";
@@ -109,13 +108,14 @@ export async function syncInvoicesAfterEdit(
     restatedRows?: any[]; // W-1763: the in-tx restatement's rebuilt rows
     /** W-2172: a stamped-line answer moves no money: no resync, no price follow. */
     skipInvoiceSync?: boolean;
+    notesAlone?: boolean; // W-3683: no price changed and no goods left, so the drafts have nothing to follow
     /** W-2667: not delivered, and the held lines read as not partly billed (the edit judge says so). */
     fullyBilledBefore?: boolean;
     /** W-2846: the lines billed short before the edit: a draft rebuilt here bills no more of them. */
     heldCounts?: HeldCounts;
     /** W-2846: the edit was saved and this invoice left as it was; it no longer matches the order. */
     keptInvoiceId?: string;
-    linesBefore?: any[]; // W-2938: the order lines before this edit, read under its lock
+    linesBefore?: any[]; // W-2938: the order lines before this edit
     split?: boolean; // W-2938: kept because the order was split after an edit
     /** W-2846: this edit asked more of the invoices than they bill; said when the part drafts below stay as they are. */
     owedInvoiceId?: string;
@@ -185,13 +185,10 @@ export async function syncInvoicesAfterEdit(
     ? await repriced(report!.db, orderId, routing.linesBefore)
     : undefined;
   const follows = only ? staffEdit && only.length > 0 : !rebuilt && (staffEdit || routing.unbilled);
-  const lines =
-    follows && !only && report && routing.linesBefore
-      ? await changedLines(report.db, orderId, routing.linesBefore)
-      : only; // W-3647
-  const followed = follows
-    ? await invoices.followPartialPrices(orderId, ...gives, lines, !!only)
-    : null;
+  const followed =
+    follows && !routing.notesAlone
+      ? await invoices.followPartialPrices(orderId, ...gives, only)
+      : null;
   const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
   invoicesRestated.push(...restatedOf(followed?.rows, routing.behind));
   if (routing.keptInvoiceId && followed?.rows.length)

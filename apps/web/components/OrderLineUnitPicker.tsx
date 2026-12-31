@@ -192,6 +192,8 @@ function OrderLineUnitPickerInner({
   // back to the ladder's and Save then sent nothing.
   const heldUnit = options.find((o) => o.value === (line.unitLabel ?? ""));
   const lastLadderPrice = React.useRef<number | undefined>(undefined);
+  const heldAtOwnPrice =
+    !!held && held.unitLabel === line.unitLabel && held.unitPrice === line.unitPrice;
   React.useEffect(() => {
     if (disabled || !line.unitLabel || !heldUnit) return; // W-745: not recorded, so the first confirmed ladder is a first sight
     if (heldOption) return; // SA-1044: a gone/resized level bills at its snapshot; the ladder never re-prices it
@@ -199,6 +201,8 @@ function OrderLineUnitPickerInner({
     const ladderMoved = lastLadderPrice.current !== heldUnit.price;
     lastLadderPrice.current = heldUnit.price;
     if (!ladderMoved) return;
+    // W-3832: a stored line nobody changed keeps its own price, whatever the list says today
+    if (heldAtOwnPrice) return;
     // #2381: a remount (or a ladder arriving late) is a first sight, not a ladder move; a price
     // the operator typed stands. A real move afterwards (the tier changed) still re-prices.
     if (firstSight && line.priceEdited) return;
@@ -214,6 +218,7 @@ function OrderLineUnitPickerInner({
     line.priceEdited,
     heldUnit,
     heldOption,
+    heldAtOwnPrice,
     onChange,
     disabled,
   ]);

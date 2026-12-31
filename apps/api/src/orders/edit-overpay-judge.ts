@@ -36,13 +36,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
-import {
-  changedLines,
-  gross,
-  LINE_DISCOUNT_INCLUDE,
-  takenDiscount,
-  type HeldOrderLine,
-} from "./line-discounts";
+import { gross, LINE_DISCOUNT_INCLUDE, takenDiscount, type HeldOrderLine } from "./line-discounts";
 import { EditDryRun } from "./edit-dry-run";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
@@ -83,8 +77,6 @@ export interface OverpayJudgeScope {
   resync: boolean;
   /** A staff edit whose DRAFT partials the price-follow will re-price. */
   partials: boolean;
-  /** W-3647: the lines this edit changed (`changedLines`): only their drafts follow. */
-  changed?: string[];
   /** W-2635: the pre-delivery reconcile's own plan (the credit floor asks it). */
   draft?: boolean;
   /** W-2846: the lines billed short before the edit, as the writer gets them. */
@@ -650,7 +642,6 @@ async function judgeTail(
     // re-sync bails on an unclean partition). Whether it does is decided by projectEditedInvoiceTotals with
     // the SAME predicate the writer uses (reconcileOrderAfterEdit's `rebuilt`), so the scope is a superset.
     partials: staffEdit && !edit.noPriceFollow && !left,
-    changed: await changedLines(tx, orderId, edit.heldItems),
     held: edit.heldCounts,
     priorOrderTotal: edit.priorOrderTotal,
     // Only set when true, so an ordinary edit hands the judge exactly the scope it always did.

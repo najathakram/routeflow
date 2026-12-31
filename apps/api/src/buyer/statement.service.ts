@@ -15,6 +15,7 @@ import { collectedDayOf, tenantPeriod, tenantTodayDay } from "../common/calendar
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { loadAvailableCredit } from "../customers/available-credit";
 import { methodWords } from "../customers/account-statement-pdf-model";
+import { writtenOffAtEndOf } from "../customers/statement-activity";
 
 /** Strict "YYYY-MM" — anything else is a 400 before any query runs. */
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -75,7 +76,9 @@ export class StatementService {
     const { from, to } = monthRange(month);
     // W-3064: a payment's day is the business's day (collectedDayOf); invoice dates are plain days already.
     const zone = await tenantTimeZone(this.prisma);
-    const lastDay = new Date(to.getTime() - 1).toISOString().slice(0, 10);
+    const dayBefore = (boundary: Date) =>
+      new Date(boundary.getTime() - 1).toISOString().slice(0, 10);
+    const lastDay = dayBefore(to);
     const collectedDate = (p: Parameters<typeof collectedDateOf>[0]) =>
       new Date(`${collectedDayOf(collectedDateOf(p) as Date, zone)}T00:00:00.000Z`);
     const db = this.prisma.forTenant();
@@ -98,6 +101,8 @@ export class StatementService {
           total: true,
           status: true,
           issueDate: true,
+          writtenOffAt: true,
+          writeOffEvents: { select: { amount: true, at: true } },
           payments: {
             select: { amount: true, paidAt: true, settledAt: true, status: true, method: true },
           },
@@ -143,10 +148,13 @@ export class StatementService {
     // Net receivable at a boundary — getStatementForOperator.outstandingAmount
     // semantics (customers.service.ts:642-644) with the CONFIRMED payment basis
     // (F03/R1 — DRAFT and VOID rows both excluded) and time bounds applied.
+    // W-3625: an invoice is out on the days it was written off, whatever its status is today.
     const receivableAt = (boundary: Date): number =>
       roundMoney(
         invoices
-          .filter((inv) => inv.status !== "WRITTEN_OFF" && inv.issueDate < boundary)
+          .filter(
+            (inv) => inv.issueDate < boundary && !writtenOffAtEndOf(inv, dayBefore(boundary), zone),
+          )
           .reduce((sum, inv) => {
             // check-payments PR-2b (M2): a payment has reduced the balance as
             // of its collected date (settledAt ?? paidAt), not its paidAt.
@@ -182,7 +190,7 @@ export class StatementService {
         date: inv.issueDate.toISOString(),
         type: "INVOICE" as const,
         description: `Invoice #${inv.invoiceNumber}${
-          inv.status === "WRITTEN_OFF" ? " (written off)" : ""
+          writtenOffAtEndOf(inv, lastDay, zone) ? " (written off)" : ""
         }`,
         reference: inv.invoiceNumber,
         amount: roundMoney(Number(inv.total)),

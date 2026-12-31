@@ -87,6 +87,10 @@ describe("REG-B209 routeHasDeliveryEvidence — what makes a route undeletable (
     ["a stop podHistory (B120 archive)", withStop({ podHistory: [{ archivedAt: "2026-10-01" }] })],
     ["a stop driverNote", withStop({ driverNote: "left at back door" })],
     ["a stop skipReason", withStop({ skipReason: "closed" })],
+    [
+      "a stop the office emptied after the driver had arrived",
+      withStop({ status: "SKIPPED", skipReason: "Completed at counter", arrivedAt: new Date() }),
+    ],
     ["a stop ageVerified", withStop({ ageVerified: true })],
     ["a stop identityVerified", withStop({ identityVerified: true })],
     ["a stop identityType", withStop({ identityType: "DRIVERS_LICENSE" })],
@@ -132,6 +136,14 @@ describe("REG-B209 routeHasDeliveryEvidence — what makes a route undeletable (
   // Each would strand an empty route if counted (SA-842 "Deliberately NOT evidence").
   it.each<[string, EvidenceDb]>([
     ["no runs at all", emptyEvidenceDb()],
+    [
+      "a stop emptied by a customer change (W-3620)",
+      withStop({ status: "SKIPPED", skipReason: "Order moved to another customer" }),
+    ],
+    [
+      "a stop emptied by a counter sale (W-3620)",
+      withStop({ status: "SKIPPED", skipReason: "Completed at counter" }),
+    ],
     [
       "a SCHEDULED run with startedAt, notes and manuallyReordered",
       withRun({ startedAt: new Date(), notes: "load early", manuallyReordered: true }),

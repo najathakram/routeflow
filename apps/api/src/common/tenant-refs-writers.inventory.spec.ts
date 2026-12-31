@@ -174,6 +174,9 @@ const TABLE: Record<string, Row> = {
   [f("orders/order-lifecycle.ts", "releaseFinishedRunLink")]: X(
     "only clears routeRunId and routeRunStopId (null) on a tenant-scoped order the caller just read",
   ),
+  [f("invoices/customer-move-run.ts", "moveOnRun")]: X(
+    "clears the run link (null), or sets the run the tenant-scoped order was on and a stop read under the lock as the new customer's own on that run",
+  ),
   [f("orders/counter-sale/complete-at-counter-run.ts", "takeOrderOffRun")]: X(
     "only clears routeRunId and routeRunStopId (null) on the order the locked link names",
   ),

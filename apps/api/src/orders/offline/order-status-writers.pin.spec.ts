@@ -79,6 +79,12 @@ const INVENTORY: Record<string, Row> = {
     why: "the driver's PENDING -> CONFIRMED CAS",
     needs: ["PENDING"],
   },
+  "invoices/customer-move-run.ts::moveOnRun": {
+    how: "NOT_FROM_DRAFT",
+    n: 1,
+    why: "W-3620: OUT_FOR_DELIVERY -> CONFIRMED off a run, or back on an Undo; any other status is written as it was read under the lock",
+    needs: ["OUT_FOR_DELIVERY", "CONFIRMED"],
+  },
   "orders/deliver-again.ts::deliverAgainInTx": {
     how: "NOT_FROM_DRAFT",
     n: 1,

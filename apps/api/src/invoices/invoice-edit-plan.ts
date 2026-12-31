@@ -32,12 +32,7 @@
  */
 
 import { BadRequestException } from "@nestjs/common";
-import {
-  editableFreeUnits,
-  heldLineDiscount,
-  roundMoney,
-  type HeldLineMoney,
-} from "@routeflow/pricing";
+import { editableFreeUnits, roundMoney } from "@routeflow/pricing";
 import { issueDateStamp } from "../common/calendar-date";
 import { finiteStoredLevy, finiteStoredMoney } from "../common/money-invariants.util";
 import { assertSellableLines } from "../products/sellable-lines";
@@ -244,8 +239,8 @@ export interface EditedLine {
   untouched: boolean;
   /** The operator's explicit pack when it was the ONLY source of this line's pack (SA-189: audited). */
   attestedPack?: number;
-  /** W-3647: by how much a person changed the discount of this order-linked line. */
-  typed?: number;
+  /** W-3647: a person changed the recorded discount of this order-linked line. */
+  typed?: boolean;
   /** Every column the line writes (create shape minus tenantId, which the caller adds). */
   data: Record<string, any>;
 }
@@ -435,16 +430,13 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     const box = rawItem.discount ?? 0;
     const keepsRow = row != null && !productChanged;
     // W-3647: a box left alone keeps its discount, as far as the new figures are worth it (`worth`: before discount)
-    const linked = keepsRow && !!row.orderItemId;
-    const keepsDiscount = linked && same(box, shownDiscount(row));
+    const billed = keepsRow && !!row.orderItemId;
+    const recorded = billed && row.lineDiscount != null;
+    const keepsDiscount = billed && same(box, shownDiscount(row));
     const discountOf = (worth: () => number) =>
       keepsDiscount ? roundMoney(Math.min(box, worth()) - (ctx.give?.[i] ?? 0)) : box;
-    const had = () =>
-      Number(
-        row!.lineDiscount ?? (Number(row!.discount) || heldLineDiscount(row as HeldLineMoney)),
-      );
-    const typed = linked && !keepsDiscount ? roundMoney(box - had()) : undefined;
-    const lineDiscount = linked ? box : null;
+    const typed = recorded && !keepsDiscount;
+    const lineDiscount = recorded ? box : null;
     if (product && unitRes && isUnitAware(unitRes)) {
       // VU-4a (D3): the SAME builder create() uses for a unit line; a changed line writes its whole data.
       const category = product.trackedCategoryId
