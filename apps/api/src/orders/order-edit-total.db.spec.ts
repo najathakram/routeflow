@@ -129,6 +129,7 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     await w?.prisma.productUnit.deleteMany({ where: T });
     await w?.prisma.orderItem.deleteMany({ where: T });
     await w?.prisma.orderRevision.deleteMany({ where: T });
+    await w?.prisma.deliveryMutation.deleteMany({ where: T });
     await w?.prisma.order.deleteMany({ where: T });
     await w?.prisma.routeRunStop.deleteMany({ where: T });
     await w?.prisma.routeRun.deleteMany({ where: T });
@@ -1030,6 +1031,46 @@ describeDb("W-3683: the answer is what the Save stores", () => {
     });
   });
 
+  it.each([
+    ["not delivered, draft invoice", "PENDING", "DRAFT", { qty: 6 }, 70],
+    ["not delivered, sent invoice", "PENDING", "SENT", { qty: 4, unitPrice: 12 }, 58],
+    ["delivered, sent invoice", "DELIVERED", "SENT", { qty: 6 }, 70],
+    ["delivered, price down", "DELIVERED", "SENT", { qty: 4, unitPrice: 8 }, 42],
+  ])("the invoice-first switch on, %s", async (_name, status, sent, change, total) => {
+    const keys = ["invoice_edit_moves_stock", "invoice_edit_before_delivery"];
+    const featureConfig = {
+      getEffectiveMode: jest.fn(async (_t: string, key: string) =>
+        keys.includes(key) ? "on" : "unset",
+      ),
+    };
+    const were = [w.orders.featureConfig, invoices.featureConfig];
+    Object.assign(w.orders, { featureConfig });
+    Object.assign(invoices, { featureConfig });
+    try {
+      const o = await sell(
+        [
+          { productId: await product(), qty: 4, unitPrice: 10 },
+          { productId: await product({ pricePerUnit: 5 }), qty: 2, unitPrice: 5 },
+        ],
+        { status },
+      );
+      const lines = await linesOf(o);
+      if (status === "DELIVERED")
+        for (const l of lines)
+          await w.prisma.orderItem.update({
+            where: { id: l.id },
+            data: { deliveredQty: l.qty, status: "DELIVERED" },
+          });
+      const ids = lines.map((l) => l.id);
+      await bill(o, ids, { status: sent, sentAt: sent === "SENT" ? new Date() : null });
+      const body = { items: [{ id: ids[0], ...change }], ackSentRevert: true };
+      expect((await askThenSave(o, body)).total).toBe(total);
+      expect(featureConfig.getEffectiveMode).toHaveBeenCalledWith(w.tenantId, keys[0]);
+    } finally {
+      [w.orders.featureConfig, invoices.featureConfig] = were;
+    }
+  });
+
   describe("beside a real Save", () => {
     const open = async () => {
       const o = await sell([{ productId: await product(), qty: 1, unitPrice: 10 }]);
@@ -1059,6 +1100,23 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       expect(all[5].status).toBe("fulfilled");
       expect((await stored(o)).total).toBe(30);
       expect((await ask(o, { items: [{ id, qty: 9 }] })).total).toBe(90);
+    });
+    it("ten asks at once on ten orders, then a Save on another: every ask answers, the Save lands", async () => {
+      const open10 = [];
+      for (let i = 0; i < 10; i++) {
+        const made = await open();
+        await bill(made.o, [made.id]);
+        open10.push(made);
+      }
+      const other = await open();
+      const all = open10.map(({ o, id }) => ask(o, { items: [{ id, qty: 7 }] }).catch((e) => e));
+      await new Promise((done) => setTimeout(done, 60));
+      const from = Date.now();
+      await save(other.o, { items: [{ id: other.id, qty: 3 }] });
+      const took = Date.now() - from;
+      process.stdout.write(`W-3683 timing: a Save beside ten asks ${took} ms\n`);
+      expect((await Promise.all(all)).map((a) => a.total ?? a.message)).toEqual(Array(10).fill(70));
+      expect(took).toBeLessThan(3_000); // 5.3 s when an ask waited for a second connection
     });
     it("a Save that meets an ask holding the order and its sent invoice waits and lands", async () => {
       const { o, id } = await open();
