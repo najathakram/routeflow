@@ -12,6 +12,8 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 import { ForbiddenException, INestApplication, Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { sumSignedMoney } from "@routeflow/pricing";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import request from "supertest";
 import { BuyerController } from "../buyer/buyer.controller";
 import { BuyerJwtAuthGuard } from "../buyer/guards/buyer-jwt-auth.guard";
@@ -22,12 +24,15 @@ import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { NumberingService } from "../import/numbering.service";
 import { buildOrderStockWorld } from "../inventory/testing/order-stock-world";
+import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
+import { attachLineEditModes } from "./delivered-line-facts";
 import { saveNotesAlone, type NotesEdit } from "./note-alone";
 import { askEditTotal } from "./order-edit-total";
+import { orderStockReference } from "./order-stock";
 import { OrdersController } from "./orders.controller";
 import { OrdersService } from "./orders.service";
 
@@ -49,6 +54,14 @@ const boxes = (n: number, unitPrice: number, over: Row = {}): Row => ({
   unitPrice,
   ...over,
 });
+
+/** The order page's own entries, proved there by page.edit-total.test.tsx. */
+const PRICE_ALONE: { lines: Record<string, Row>; rows: Row[] } = JSON.parse(
+  readFileSync(
+    join(__dirname, "../../../web/app/(dashboard)/orders/[id]/price-alone.table.json"),
+    "utf8",
+  ),
+);
 
 describeDb("W-3683: the answer is what the Save stores", () => {
   let w: Awaited<ReturnType<typeof buildOrderStockWorld>>;
@@ -701,6 +714,22 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       ],
       ["0 Cases + 8 pcs, a note", EIGHT, { notes: "top shelf" }, 16],
       ["a split that isn't its quantity, a note", { qty: 40, subtotal: 80 }, { notes: "x" }, 80],
+      [
+        "a delivered Case at 12.00, 0.10 a piece, a note",
+        {
+          ...DELIVERED,
+          qty: 12,
+          boxes: 1,
+          pieces: 0,
+          deliveredQty: 12,
+          unitPrice: 12,
+          subtotal: 12,
+        },
+        { notes: "x" },
+        13.2,
+        undefined,
+        0.1,
+      ],
       // sent with its count, the save itself makes it 3 whole Cases
       ["a split that isn't its quantity, 3 Cases", { qty: 40, subtotal: 80 }, cases(3), 72],
     ])("%s", async (_name, line, entry, total, taxRate = "0", perPiece = 0) => {
@@ -752,6 +781,49 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       const [{ id }] = await linesOf(o);
       expect((await askThenSave(o, { items: [{ id, qty: 15 }] })).total).toBe(30);
     });
+  });
+
+  it.each(
+    PRICE_ALONE.rows.flatMap((r) => r.on.map((status: string) => [r.name, status, r] as const)),
+  )("only a price typed, %s (%s): the new price is answered and stored", async (_n, status, r) => {
+    const own = PRICE_ALONE.lines[r.line];
+    const productId = "productId" in own ? null : await product({ pricePerUnit: 2 });
+    if (own.unitLabel)
+      await w.prisma.productUnit.create({
+        data: { ...T, productId: productId!, label: "Case", factorToBase: 12, price: 24 },
+      });
+    const user = { ...w.jwt, role: r.operator ? "OPERATOR" : "TENANT_ADMIN" };
+    const key = { ...T, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY };
+    if (r.led)
+      await w.prisma.tenantFeatureConfig.create({ data: { ...key, mode: "on", reason: "test" } });
+    w.orders.featureConfig = { getEffectiveMode: async () => (r.led ? "on" : "off") };
+    try {
+      const done = r.mode ? { status: "DELIVERED", deliveredQty: own.qty } : {};
+      const o = await sell([{ ...own, productId, ...done }], { status });
+      // the goods left the shelf, as the sale books them
+      if (r.mode && productId)
+        await w.prisma.stockMovement.create({
+          data: {
+            ...{ ...T, productId, type: "SALE", quantity: -own.qty },
+            ...{ reference: orderStockReference(o), notes: "CREATE" },
+          } as any,
+        });
+      const read: any = await w.prisma.order.findUniqueOrThrow({
+        where: { id: o },
+        include: { lineItems: true },
+      });
+      await w.inTenant(() => attachLineEditModes(w.orders, read, user));
+      const [{ id, lineEditMode }] = read.lineItems;
+      expect(lineEditMode).toBe(r.mode ?? "EDIT");
+      const label = own.unitLabel ? { productId } : {};
+      const entry = { id, ...label, ...r.sends, unitPrice: r.price };
+      const answer = await askThenSave(o, { items: [entry] }, user);
+      const line = { qty: own.qty, unitPrice: r.price, subtotal: r.total };
+      expect(answer).toMatchObject({ total: r.total, lines: [line] });
+    } finally {
+      w.orders.featureConfig = undefined;
+      await w.prisma.tenantFeatureConfig.deleteMany({ where: key });
+    }
   });
 
   it("a driver: refused as the save refuses off the run, answered on it, also when nothing is left to do", async () => {

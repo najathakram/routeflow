@@ -1,0 +1,144 @@
+{
+  "about": "W-3683: only a price typed. `mode` is what the server says of a delivered line, in each `on` (order status), to an admin or an `operator`; `led`: the business corrects sales on the invoice. `sends` is the page's entry (its id left out), `total` what the server answers and stores.",
+  "lines": {
+    "plain": {
+      "qty": 5,
+      "unitPrice": 5,
+      "subtotal": 25
+    },
+    "boxes": {
+      "qty": 36,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitPrice": 24,
+      "subtotal": 72
+    },
+    "case": {
+      "qty": 44,
+      "boxes": 3,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "subtotal": 88
+    },
+    "charge": {
+      "productId": null,
+      "name": "Setup",
+      "qty": 2,
+      "unitPrice": 10,
+      "subtotal": 20
+    }
+  },
+  "rows": [
+    {
+      "name": "a plain line",
+      "line": "plain",
+      "price": 6,
+      "sends": {
+        "qty": 5
+      },
+      "total": 30,
+      "on": ["PENDING"]
+    },
+    {
+      "name": "a line of 3 boxes",
+      "line": "boxes",
+      "price": 30,
+      "sends": {
+        "qty": 36,
+        "boxes": 3,
+        "pieces": 0
+      },
+      "total": 90,
+      "on": ["PENDING"]
+    },
+    {
+      "name": "3 Cases + 8 pcs",
+      "line": "case",
+      "price": 30,
+      "sends": {
+        "qty": 3,
+        "unitLabel": "Case"
+      },
+      "total": 110,
+      "on": ["PENDING"]
+    },
+    {
+      "name": "a charge typed by name",
+      "line": "charge",
+      "price": 12,
+      "sends": {
+        "qty": 2
+      },
+      "total": 24,
+      "on": ["PENDING"]
+    },
+    {
+      "name": "delivered, a plain line",
+      "line": "plain",
+      "price": 6,
+      "mode": "CORRECT",
+      "on": ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"],
+      "sends": {},
+      "total": 30
+    },
+    {
+      "name": "delivered, a line of 3 boxes",
+      "line": "boxes",
+      "price": 30,
+      "mode": "CORRECT",
+      "on": ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"],
+      "sends": {},
+      "total": 90
+    },
+    {
+      "name": "delivered, a charge typed by name",
+      "line": "charge",
+      "price": 12,
+      "mode": "CORRECT",
+      "on": ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"],
+      "sends": {
+        "qty": 2
+      },
+      "total": 24
+    },
+    {
+      "name": "delivered, 3 Cases + 8 pcs, sales corrected on the invoice",
+      "line": "case",
+      "price": 30,
+      "mode": "CORRECT",
+      "led": true,
+      "on": ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"],
+      "sends": {
+        "unitLabel": "Case"
+      },
+      "total": 110
+    },
+    {
+      "name": "delivered, 3 Cases + 8 pcs",
+      "line": "case",
+      "price": 30,
+      "mode": "LOCKED",
+      "on": ["CONFIRMED"],
+      "sends": {
+        "qty": 3,
+        "unitLabel": "Case"
+      },
+      "total": 110
+    },
+    {
+      "name": "delivered, a plain line, an operator",
+      "line": "plain",
+      "price": 6,
+      "mode": "LOCKED",
+      "operator": true,
+      "on": ["CONFIRMED"],
+      "sends": {
+        "qty": 5
+      },
+      "total": 30
+    }
+  ]
+}
