@@ -160,9 +160,12 @@ export const linkState = (p: LinkState): LinkState => ({
   kind: p.kind,
   parentProductId: p.parentProductId ?? null,
 });
+/** What a link wrote, and every name our own family renames gave the product since: none of them is somebody's change. */
+export type HeldState = LinkState & { names?: string[] };
 /** The product still holds what the link wrote. `kind` follows the parent, so it isn't asked. */
-export const isAsLinked = (now: LinkState, after: LinkState): boolean =>
-  (["name", "variantName", "nameIsWhole", "parentProductId"] as const).every(
+export const isAsLinked = (now: LinkState, after: HeldState): boolean =>
+  (after.names ?? [after.name]).includes(now.name) &&
+  (["variantName", "nameIsWhole", "parentProductId"] as const).every(
     (k) => (now[k] ?? null) === after[k],
   );
 
@@ -171,7 +174,7 @@ export interface FamilyLinkStep {
   linkId: string;
   /** The labels the family had when the link was made: an Undo takes these off again, and no other. */
   labelIds: string[];
-  back?: { before: LinkState; after: LinkState };
+  back?: { before: LinkState; after: HeldState };
   /** The family the page saw the product in (null = none). */
   seenParentId?: string | null;
 }

@@ -14,7 +14,13 @@ import type { BulkAssignParentDto, UndoFamilyLinkDto } from "./dto/bulk-assign-p
 import type { CatalogTx } from "./product-catalog-sync";
 import { MAX_ROWS, ProductFamiliesService } from "./product-families.service";
 import { RENAME_ENTITY } from "./family-rename";
-import { assertValidParent, isAsLinked, LINK_STATE_SELECT, type LinkState } from "./product-parent";
+import {
+  assertValidParent,
+  isAsLinked,
+  LINK_STATE_SELECT,
+  type HeldState,
+  type LinkState,
+} from "./product-parent";
 import { ProductsService } from "./products.service";
 
 type Actor = { actorId: string | null; actorName: string | null };
@@ -24,7 +30,7 @@ type Linked = {
   id: string;
   labelIds: string[];
   before: LinkState;
-  after: LinkState;
+  after: HeldState;
   isUndone: boolean;
 };
 
@@ -213,15 +219,21 @@ export class ProductFamilyLinksService {
         },
       },
       orderBy: { createdAt: "asc" },
-      select: { entityId: true, meta: true },
+      select: { entityId: true, action: true, meta: true },
     });
     const linked = new Map<string, Linked>();
-    for (const { entityId, meta } of rows) {
+    for (const { entityId, action, meta } of rows) {
       const id = entityId as string;
       const row = meta as unknown as Linked & { linkId?: string; undoOf?: string };
       const was = linked.get(id);
-      if (row.linkId === linkId) linked.set(id, { ...row, id, isUndone: false });
-      else if (row.undoOf === linkId && was) was.isUndone = true;
+      const isRename = action === AUDIT_ACTIONS.PRODUCT_FAMILY_RENAMED;
+      if (row.linkId === linkId) {
+        if (!isRename && row.after) row.after.names = [row.after.name]; // a rename's own Undo takes back no later rename
+        linked.set(id, { ...row, id, isUndone: false });
+      } else if (row.undoOf === linkId && was) was.isUndone = true;
+      else if (isRename && was?.after.names?.includes(row.before.name)) {
+        was.after.names.push(row.after.name);
+      }
     }
     return { presses, linked: [...linked.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) };
   }

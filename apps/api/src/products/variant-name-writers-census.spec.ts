@@ -50,8 +50,8 @@ const GUARDED: Record<string, { calls: number; why: string }> = {
     why: "createFamily (the grid's variants), updateVariants add rows and update (rename) rows; variantNameWrite then gives an added row its complete name and a renamed row its name, flavor and mark (the grid's cell is the flavor); stripParentPrefix only orders the name locks",
   },
   "products/family-rename.ts": {
-    calls: 4,
-    why: "W-3743: planFamilyRename (the lock pass and the write pass) asks followFamily, which changes the beginning of a flavor's complete name with its family's; stripParentPrefix only words the name locks",
+    calls: 5,
+    why: "W-3743: planFamilyRename (the lock pass, and the write pass before and after it reads who has the new names outside the family) asks followFamily, which changes the beginning of a flavor's complete name with its family's; stripParentPrefix only words the name locks",
   },
   "inventory/inventory.service.ts": {
     calls: 3,

@@ -21,8 +21,9 @@ export const wholeNamed = <T extends VariantName>(flavors: T[] | undefined): T[]
 export function planFamilyRename<T extends Flavor>(
   flavors: T[],
   { familyId, from, to }: Omit<Rename, "tenantId">,
+  outside: string[] = [],
 ) {
-  const holder = new Map<string, string>();
+  const holder = new Map(outside.map((name) => [name.toLowerCase(), ""]));
   for (const f of flavors) {
     if (!f.isActive) continue;
     // an old short row is judged by its label, as its own save does
@@ -55,6 +56,21 @@ export async function lockFlavorNames(tx: CatalogTx, input: Rename, flavors: Fla
   }
 }
 
+/** The names other active products show, among those the flavors would take (a short row by its own family's name). */
+async function heldOutside(tx: CatalogTx, { tenantId, familyId }: Rename, flavors: Flavor[]) {
+  const names = flavors.flatMap((f) => [f.name, f.variantName ?? f.name]);
+  const rows: Array<LinkState & { parent: { name: string } | null }> = await tx.product.findMany({
+    where: {
+      tenantId,
+      isActive: true,
+      id: { not: familyId },
+      name: { in: names, mode: "insensitive" },
+    },
+    select: { ...LINK_STATE_SELECT, parent: { select: { name: true } } },
+  });
+  return rows.map((p) => productDisplayName(p, p.parent?.name));
+}
+
 /** After the family's own write, under its lock. A flavor somebody changes meanwhile keeps that name; none stops the rename. */
 export async function renameFlavors(
   tx: CatalogTx,
@@ -66,7 +82,12 @@ export async function renameFlavors(
     select: { id: true, isActive: true, ...LINK_STATE_SELECT },
     orderBy: { id: "asc" },
   });
-  const { changed, kept } = planFamilyRename(flavors, input);
+  const wanted = planFamilyRename(flavors, input).changed.map((c) => ({
+    ...c.flavor,
+    name: c.name,
+  }));
+  const outside = await heldOutside(tx, input, wanted);
+  const { changed, kept } = planFamilyRename(flavors, input, outside);
   const steps = [{ id: familyId, ...family }];
   for (const { flavor, name } of changed) {
     // eslint-disable-next-line no-await-in-loop -- one write a changed row, in id order (house lock order)

@@ -3,6 +3,6 @@ export interface FamilyRenameDto {
   /** The Undo (POST /products/family-links/undo), of the family's own name too. Null when no flavor changed. */
   linkId: string | null;
   changed: number;
-  /** Active flavors that kept their names: another beginning, or the new name is taken. */
+  /** Active flavors that kept their names: another beginning, or another product has the new name. */
   kept: Array<{ id: string; name: string }>;
 }

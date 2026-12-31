@@ -240,6 +240,92 @@ describeDb("W-3743: a family rename takes its flavors along, with Undo (real Pos
     });
   });
 
+  const linked = async (slug: string) => {
+    const t = await seedTenant(slug);
+    const rows = [await mk(t, `${FROM} - Mint`), await mk(t, `${FROM} - Lime`)];
+    const linkId = randomUUID();
+    const assignments = rows.map((r) => ({ id: r.id, variantName: r.name.split(" - ")[1] }));
+    const made = (await tenantCtx.run(t, () =>
+      links.link({ familyName: FROM, linkId, assignments } as never, actor),
+    )) as { family: { id: string } };
+    return { t, rows, linkId, fam: made.family };
+  };
+  const last = (tenantId: string) => tenantCtx.run(tenantId, () => links.last());
+
+  it("a renamed family keeps the Undo of its link, after a second rename and an undone one too", async () => {
+    const { t, rows, linkId, fam } = await linked("linkundo");
+    await rename(t, fam.id, TO);
+    expect((await last(t)).last).toMatchObject({ linkId, products: 2, families: 1 });
+    const second = await rename(t, fam.id, "Acme Bar 30K");
+    expect((await last(t)).last).toMatchObject({ linkId, products: 2 });
+    await undo(t, second.familyRename?.linkId);
+    expect(await names(...rows)).toEqual([`${TO} - Mint`, `${TO} - Lime`]);
+    expect((await last(t)).last).toMatchObject({ linkId, products: 2 });
+
+    const back = await undo(t, linkId);
+    expect([back.done.sort(), back.kept]).toEqual([rows.map((r) => r.id).sort(), []]);
+    expect(await prisma.product.findMany({ where: { id: { in: rows.map((r) => r.id) } } })).toEqual(
+      expect.arrayContaining(
+        rows.map(({ id, name }) => expect.objectContaining({ id, name, parentProductId: null })),
+      ),
+    );
+    expect(await last(t)).toEqual({ last: null });
+  });
+
+  it("a flavor renamed by hand still stays out of the link's Undo, before or after the family's rename", async () => {
+    for (const isBefore of [true, false]) {
+      const { t, rows, linkId, fam } = await linked(isBefore ? "handfirst" : "handlast");
+      const byHand = `${isBefore ? FROM : TO} Special - Lime`;
+      const steps = [() => rename(t, rows[1].id, byHand), () => rename(t, fam.id, TO)];
+      for (const step of isBefore ? steps : steps.reverse()) await step();
+      const back = await undo(t, linkId);
+      expect(back.done).toEqual([rows[0].id]);
+      expect(back.kept).toEqual([
+        expect.objectContaining({ id: rows[1].id, name: `${TO} Special - Lime` }),
+      ]);
+    }
+  });
+
+  it("an older rename's Undo doesn't take back a newer rename", async () => {
+    const t = await seedTenant("older");
+    const fam = await family(t);
+    const mint = await flavor(t, fam.id, `${FROM} - Mint`);
+    const first = await rename(t, fam.id, TO);
+    await rename(t, fam.id, "Acme Bar 30K");
+    expect((await undo(t, first.familyRename?.linkId)).done).toEqual([]);
+    expect(await names(fam, mint)).toEqual(["Acme Bar 30K", "Acme Bar 30K - Mint"]);
+  });
+
+  it("a product outside the family has the new name: the flavor stays and is listed", async () => {
+    const t = await seedTenant("outside");
+    const fam = await family(t);
+    const own = await Promise.all(
+      ["Mint", "Lime", "China - Kiwi", "Plum"].map((f) =>
+        flavor(t, fam.id, f.includes("China") ? `${FROM} ${f}` : `${FROM} - ${f}`),
+      ),
+    );
+    await mk(t, `${TO.toUpperCase()} - Mint`); // in no family
+    const other = await family(t, `${TO} China`);
+    await flavor(t, other.id, `${TO} - Lime`); // in another family
+    await flavor(t, other.id, "Kiwi", { nameIsWhole: false }); // shown as "<other> - Kiwi"
+    await mk(t, `${TO} - Plum`, { isActive: false }); // archived: holds no name
+    const { familyRename } = await rename(t, fam.id, TO);
+    expect(await names(fam, ...own)).toEqual([
+      TO,
+      `${FROM} - Mint`,
+      `${FROM} - Lime`,
+      `${FROM} China - Kiwi`,
+      `${TO} - Plum`,
+    ]);
+    expect(familyRename?.changed).toBe(1);
+    expect(familyRename?.kept.map((k) => k.id).sort()).toEqual(
+      own
+        .slice(0, 3)
+        .map((p) => p.id)
+        .sort(),
+    );
+  });
+
   it("201 flavors in one rename; the Undo goes on through `next`", async () => {
     const t = await seedTenant("many");
     const fam = await family(t);
