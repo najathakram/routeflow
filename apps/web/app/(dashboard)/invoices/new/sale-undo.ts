@@ -11,13 +11,14 @@ type Toast = (t: Omit<ToastData, "id">) => unknown;
  */
 function canRevert(
   inv: { status?: string; amountPaid?: unknown },
-  body: { appliedCreditNotes?: unknown[] },
+  body: { appliedCreditNotes?: unknown[]; inlineReturn?: unknown },
 ): boolean {
   const paid = Number(inv.amountPaid ?? 0);
   return (
     isOpenInvoiceStatus(inv.status) &&
     inv.status !== "PARTIAL" &&
     !(paid > 0) &&
+    !body.inlineReturn && // W-3736: its credit pays this invoice
     (body.appliedCreditNotes?.length ?? 0) === 0
   );
 }
@@ -32,7 +33,7 @@ const statusOf = (e: unknown): number | undefined =>
 
 export function saleUndoAction(
   inv: { id: string; status?: string; amountPaid?: unknown },
-  body: { appliedCreditNotes?: unknown[] },
+  body: { appliedCreditNotes?: unknown[]; inlineReturn?: unknown },
   revert: (id: string) => Promise<unknown>,
   toast: Toast,
   open: (path: string) => void,

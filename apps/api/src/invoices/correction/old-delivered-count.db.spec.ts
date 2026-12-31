@@ -639,13 +639,14 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     expect(answers[1]).toEqual(answers[0]);
   }, 90_000);
 
-  it("switch off: the invoice, the void and the cancel answer today's 409s word for word", async () => {
+  it("W-3773: switch off, the admin's cut on the invoice counts the old line, as with the switch on", async () => {
     const s = await seed([TEN], { on: false });
-    expect(await refusal(save(s, { 0: { qty: 8 } }, { 0: "CAME_BACK" }))).toMatchObject({
-      status: 409,
-      code: "INVOICE_EDIT_REFUSED",
-      reason: "ORDER_LINKED",
-    });
+    await save(s, { 0: { qty: 8 } }, { 0: "CAME_BACK" });
+    expect(await state(s)).toEqual({ rows: [2], shelf: [92], counts: [8], total: "40.00" });
+  }, 90_000);
+
+  it("switch off: the void and the cancel answer today's 409s word for word", async () => {
+    const s = await seed([TEN], { on: false });
     expect(await refusal(voidIt(s, { 0: "CAME_BACK" }))).toMatchObject({
       status: 409,
       code: "INVOICE_VOID_SALE_NOT_A_SALE",

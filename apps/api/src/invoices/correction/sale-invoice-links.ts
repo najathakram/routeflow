@@ -1,6 +1,8 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
+import { loadResyncInputs } from "../resync-plan";
 
 /** One live invoice of a sale, as the translator and its refusals read it. */
 export interface SaleInvoiceLink {
@@ -49,6 +51,12 @@ export async function hasLineDiscount(
   const invoice = { orderId, status: { not: InvoiceStatus.VOID } };
   const discounted = { where: { invoice, discount: { gt: 0 } }, select: { id: true }, take: 1 };
   return (await db.invoiceItem.findMany(discounted)).length > 0;
+}
+
+/** The sale's invoices bill every line of the order in full, each row linked: a restatement can stand in for them. */
+export async function billsWholeOrder(db: any, orderId: string): Promise<boolean> {
+  const plan = await loadResyncInputs(db, orderId);
+  return !!plan && !shouldSkipInPlaceResync(plan.order.lineItems);
 }
 
 /** The 409 of a sale billed by more than one live invoice: the one-click route is the sale editor (`path`). */

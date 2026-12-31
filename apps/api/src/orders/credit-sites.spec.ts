@@ -17,6 +17,7 @@ import {
   CREDIT_REFUSED_EDIT_COPY,
   CREDIT_REFUSED_PLACE_COPY,
   CREDIT_SITES,
+  type CreditFacts,
   judgeCreditAt,
   judgeCreditPoint,
   resolveCreditMode,
@@ -262,7 +263,7 @@ describe("credit sites (W-1963 C1b)", () => {
 
   describe("W-2907: an edit that doesn't raise the order's stored total is never refused", () => {
     // 60 is counted already, the limit is 100: an edited total of 50 doesn't fit.
-    const edit = async (d: Built, site: string, storedTotal: number | undefined) => {
+    const edit = async (d: Built, site: string, storedTotal: CreditFacts["storedTotal"]) => {
       const check = await resolveCreditMode(d as never, TENANT);
       const onWatch = jest.fn();
       const ctx = { db: d.db, check, logger: d.logger, onWatch };
@@ -287,6 +288,10 @@ describe("credit sites (W-1963 C1b)", () => {
             const { verdict } = await edit(build(mode), site, stored);
             expect(await refusalOf(verdict)).toMatchObject({ exposure: 110 });
           }
+          const cut = await edit(build(mode), site, async () => 50); // read only when it is needed
+          await expect(cut.verdict).resolves.toBe("watch");
+          const raise = await edit(build(mode), site, async () => 49.99);
+          expect(await refusalOf(raise.verdict)).toMatchObject({ exposure: 110 });
         },
       );
     });

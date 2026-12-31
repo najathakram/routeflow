@@ -284,11 +284,13 @@ export interface CreditJudgeCtx {
 export interface CreditFacts {
   customerId: string;
   projectedTotal: number;
+  /** W-3802: the edit and its invoices are written: judged on what the customer owes now, the figure their page shows. */
+  written?: boolean;
   /**
    * W-2907: the edited order's total before the edit, read under its lock. An edit that doesn't raise it is never refused:
-   * over the limit it is saved and recorded. Absent (a new order): judged.
+   * over the limit it is saved and recorded. Absent (a new order): judged. A function is read only over the limit.
    */
-  storedTotal?: number;
+  storedTotal?: number | (() => Promise<number>);
   /**
    * W-2801: the total a refusal is judged on when it is lower than `projectedTotal` (an edit's `totalWithoutKeptPieces`),
    * read only when `projectedTotal` is over the limit. The write is then saved and recorded, never refused.
@@ -327,11 +329,13 @@ export async function judgeCreditAt(
   const row = siteRow(site);
   const act = row[creditModeOf(ctx.check)];
   if (act === "allow") return "allow";
+  const exclude = facts.written ? null : (facts.excludeOrderId ?? null);
   const judge = (total: number) =>
-    assertWithinCreditLimit(ctx.db, facts.customerId, facts.excludeOrderId ?? null, total, true, {
+    assertWithinCreditLimit(ctx.db, facts.customerId, exclude, total, true, {
       action: row.action,
       invoicesSurviveEdit: facts.invoicesSurviveEdit,
       movedIn: facts.moved ? facts.projectedTotal : undefined,
+      writtenLess: facts.written ? facts.projectedTotal - total : undefined,
     });
   try {
     await judge(facts.projectedTotal);
@@ -346,7 +350,8 @@ export async function judgeCreditAt(
       return "allow";
     }
     const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
-    const { storedTotal } = facts;
+    const stored = facts.storedTotal;
+    const storedTotal = typeof stored === "function" ? await stored() : stored;
     const raised =
       storedTotal == null || roundMoney(facts.projectedTotal) > roundMoney(storedTotal);
     if (act === "refuse" && raised) {
