@@ -165,7 +165,7 @@
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
 - `apps/web/lib/issued-edit-local-refusal.ts`: `isServerWordedEditRefusal(err)`, `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
-- `apps/web/lib/keep-screen-filling-window.ts`: `keepScreenFillingWindow(event)`
+- `apps/web/lib/keep-screen-filling-window.ts`: `keepScreenFillingWindow(event)`, `closeListFirst(event)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`, `recordedSale(err)`, `keptSale(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `interface MoveResult`, `moveNote(data, family?)`, `keptLabelsNoteForBulk(kept)`, `groupNote(result)`
 - `apps/web/lib/kpi-tile.ts`: `KPI_TILE`

@@ -280,7 +280,7 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/LineUnitControl.tsx`: `LineUnitControl({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/NewSaleBarMore.tsx`: `interface BarAction`, `NewSaleBarMore({…})`, `newSaleBarActions(isSale, s)`
 - `apps/web/app/(dashboard)/invoices/new/_components/ProductSearchInput.tsx`: `ProductSearchInput({…})`
-- `apps/web/app/(dashboard)/invoices/new/_components/SaleBarActions.tsx`: `SALE_DRAFT_HINT_ID`, `saleDraftBlocked(items, categoryOf, deliveredOn, saleToday)`, `SaleBarActions({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/SaleBarActions.tsx`: `SALE_DRAFT_HINT_ID`, `saleDraftBlocked(deliveredOn, saleToday)`, `SaleBarActions({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleReturn.tsx`: `DRAFT_WITH_RETURN_COPY`, `useSaleReturn(customer, onBlocked, onTyped)`, `SaleReturnSection({…})`, `SaleTotal({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleUnknownPanel.tsx`: `SaleUnknownPanel({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `isCharge(it)`, `saleLineIssue(it)`, `saleLineMessage(it, canAddCharge)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`

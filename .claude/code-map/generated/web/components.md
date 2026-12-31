@@ -111,6 +111,7 @@
 - `apps/web/components/ScanInvoiceModal.tsx`: `interface ReviewItem`, `interface InvoiceGroup`, `ScanInvoiceModal({…})`
 - `apps/web/components/ScanInvoiceSameLines.tsx`: `canonicalizeLine(qty, unitCost, packSize)`, `sameLinesBillOf(inv)`, `skippedNote(invoices)`, `dotLabel(inv, label)`, `BillActions({…})`, `SameLinesBanner({…})`
 - `apps/web/components/ScanLineUnitToggle.tsx`: `ScanLineUnitToggle({…})`
+- `apps/web/components/SearchPickList.tsx`: `SearchPickList({…})`
 - `apps/web/components/SearchableProductPicker.tsx`: `SearchableProductPicker({…})`
 - `apps/web/components/SelectionBar.tsx`: `SelectionBar({…})`, `SelectionBarSpacer({…})`
 - `apps/web/components/SellerUnavailableLine.tsx`: `{sellerUnavailableCopy}`, `useSellerAcceptingOrders()`, `SellerUnavailableLine({…})`
