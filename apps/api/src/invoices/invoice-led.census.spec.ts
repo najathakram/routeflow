@@ -17,6 +17,7 @@ const CALLERS = [
   "orders/invoice-owed.ts", // W-2846: a draft keeps its short count only where the invoice leads; no stock write here
   "invoices/order-backsync.ts", // W-3234: the order follows an invoice beside a short line only where the invoice leads
   "orders/delivered-line-facts.ts",
+  "orders/order-inline-return.ts", // W-3683: reads the switch into the cache before the edit tx opens; decides nothing
   "orders/invoice-first-sale-gate.ts", // IF-1S.7 7b: the FINANCE door asks the switch (no stock write here)
   "orders/invoice-first-sale.ts", // IF-1S.7 7a: a new invoice-first draft asks the switch, its finalize does not (W-1805); no stock write here
   "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off

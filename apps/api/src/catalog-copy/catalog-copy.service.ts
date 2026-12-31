@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { StorageService } from "../storage/storage.service";
 import { ProductsService } from "../products/products.service";
+import { selfJoined } from "../products/product-parent";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { ProductUnitsService } from "../products/product-units.service";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -197,7 +198,7 @@ export class CatalogCopyService {
     const target = await this.tenantBySlug(args.target);
 
     const { rows, inactive, recipes } = await this.readSource(source.id);
-    const targetCatalog = await this.readTarget(target.id);
+    const targetCatalog = await this.readTarget(target.id, rows);
     const plan = planCatalogCopy(rows, targetCatalog);
     const byId = new Map(rows.map((r) => [r.id, r]));
     const report = this.buildReport(
@@ -381,11 +382,27 @@ export class CatalogCopyService {
     return { rows, inactive, recipes };
   }
 
-  private async readTarget(tenantId: string): Promise<TargetState> {
-    const products = await this.prisma.product.findMany({
+  private async readTarget(tenantId: string, source: SourceRow[]): Promise<TargetState> {
+    const active = await this.prisma.product.findMany({
       where: { tenantId, isActive: true },
-      select: { name: true, sku: true, unitSku: true, barcode: true, parentProductId: true },
+      select: {
+        id: true,
+        name: true,
+        sku: true,
+        unitSku: true,
+        barcode: true,
+        parentProductId: true,
+        nameIsWhole: true,
+      },
     });
+    const names = new Set(source.filter((p) => !p.sku).map((p) => p.name)); // matched by name (rule 4)
+    const flavors = active.filter((p) => p.parentProductId && p.nameIsWhole && names.has(p.name));
+    const joined = await selfJoined(
+      this.prisma,
+      tenantId,
+      flavors.map((p) => p.id),
+    );
+    const products = active.map((p) => ({ ...p, isSelfJoined: joined.has(p.id) }));
     const levelBarcodes = (
       await this.prisma.productBarcode.findMany({
         where: { tenantId, code: { not: null } },

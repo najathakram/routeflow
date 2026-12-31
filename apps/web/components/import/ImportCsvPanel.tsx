@@ -61,6 +61,7 @@ function importFailureCopy(err: unknown): string {
 import { Upload, AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Download } from "lucide-react";
 import { downloadCsv } from "@/lib/export";
 import { cn, useToast } from "@routeflow/ui/web";
+import { FamilyJoinNote } from "./FamilyJoinNote";
 import Link from "next/link";
 import {
   IMPORT_REQUIREMENT_NEXT_STEP,
@@ -71,6 +72,7 @@ import type { ImportColumnAlias } from "@routeflow/types";
 import type {
   ImportCostRow,
   ImportFamilyRowInfo,
+  FamilyJoinDto,
   ImportFamilySummary,
   ImportNote,
   ImportSkippedColumn,
@@ -156,6 +158,8 @@ export interface ImportCsvResult {
   dryRun: boolean;
   /** SA-823: the family block of a file with a Family column. */
   families?: ImportFamilySummary;
+  /** W-3743: new products that joined a family by their names, and those a person decides on (absent when none). */
+  familyJoin?: FamilyJoinDto;
   /** SA-823: set INSTEAD of a result when the server queued a large apply. */
   queued?: { jobId: string; rows: number };
   /** W-3297: the products whose Cost looks like the cost of a whole box (products only). */
@@ -201,7 +205,13 @@ function summarize(
 
 /** The toast after an apply: the counts, plus one fixed line when columns were skipped (SA-1193 K6). */
 function appliedDescription(result: ImportCsvResult): string {
-  const counts = summarize(result);
+  const joined = result.familyJoin?.joined ?? [];
+  const names = [...new Set(joined.map((p) => p.family.name))];
+  const more = names.length > 3 ? `, and ${names.length - 3} more` : "";
+  const families = joined.length
+    ? `. ${joined.length} product${joined.length === 1 ? "" : "s"} joined a family: ${names.slice(0, 3).join(", ")}${more}`
+    : "";
+  const counts = summarize(result) + families;
   return result.skippedColumns && result.skippedColumns.length > 0
     ? `${counts}. ${IMPORT_SKIPPED_COLUMNS_TOAST}`
     : counts;
@@ -1012,6 +1022,10 @@ export function ImportCsvPanel({
 
       {active?.families && (
         <FamilyBlock summary={active.families} done={!!final} testIdPrefix={prefix} />
+      )}
+
+      {final?.familyJoin && (
+        <FamilyJoinNote key={final.familyJoin.linkId} result={final.familyJoin} />
       )}
 
       {/* Unknown columns — "not imported" */}

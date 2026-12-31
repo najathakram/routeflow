@@ -50,7 +50,7 @@
  * tenant's `upsert()` serially, never fanning out. `mode: "try"`, matching the service's
  * best-effort contract: a caller that loses the race skips this sync rather than blocking a
  * live admin request, and the next sweep or admin action retries it. Worst case is therefore
- * 12 + 8 + 4 + 4 = 28 lock connections; with Prisma's pool (default 10) that is 38 — far
+ * 12 + 8 + 4 + 4 = 28 lock connections; with Prisma's two pools (8 + 2) that is 38 — far
  * below Postgres's `max_connections`, so the split costs nothing it cannot pay for.
  * Exhausting the CRON pool surfaces as `LockUnavailableError`, which `@LeaderCron` turns into a
  * skipped tick plus a warn — never a request-path error. `LOCK_FAMILIES` is the closed
@@ -150,6 +150,8 @@ export const LOCK_FAMILIES = [
   "estimate-send",
   // W-3658: `<tenantId>:<creditNoteId>` serialises one credit memo email send (cap -> PDF -> email), try mode: a second send is refused.
   "credit-memo-send",
+  // W-3827: `<tenantId>` serialises the next customer number with the insert, and a typed one with its check (xact lock, customers/customer-number.ts).
+  "customer-number",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**

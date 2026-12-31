@@ -75,7 +75,8 @@ export interface AccountStatementCredit {
 export interface AccountStatement {
   /** the tenant-zone day the figures are read at */
   asOf: string;
-  customer: { id: string; businessName: string };
+  /** `customerNumber`: absent when the customer has none, and on the portal's own page (W-3827) */
+  customer: { id: string; businessName: string; customerNumber?: string };
   /** staff route only */
   emailOnFile?: string | null;
   /** sum of `openInvoices[].unpaid`; never nets credit */

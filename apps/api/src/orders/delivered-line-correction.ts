@@ -96,6 +96,8 @@ import {
   readPartLines,
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
+import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
+import { notesAlone } from "./note-alone";
 import { editReplacesLines } from "./order-edit-payload";
 import {
   bookedPieces,
@@ -206,6 +208,8 @@ export interface DeliveredLineEdit {
     held: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>,
     status: string,
     carrier: CarrierEditGuard,
+    /** W-3683: an ask for the total goes on where the save stops to ask. */
+    ask?: boolean,
   ): {
     routedByHeldLines: boolean;
     hasCorrectEntry: boolean;
@@ -253,6 +257,7 @@ export interface DeliveredLineEdit {
     restatedInTx: boolean;
     restatedRows: any[];
     skipInvoiceSync: boolean;
+    notesAlone: boolean;
     fullyBilledBefore: boolean;
     heldCounts?: HeldCounts;
     keptInvoiceId?: string;
@@ -260,7 +265,10 @@ export interface DeliveredLineEdit {
     unbilled: number;
     behind: any[];
   };
-  /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
+  /**
+   * SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. Headroom over Prisma's 5 s default: the merge
+   * branch issues per-line queries inside the transaction (same shape as create()'s in-tx per-line work).
+   */
   txOptions(): { timeout: number };
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
   flushAfterCommit(): void;
@@ -298,6 +306,7 @@ export function inCorrectionLockClass(
 
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
+  const noted = notesAlone(i.dto as UpdateOrderItemsDto); // read before the save, which rewrites its entries
   const mayEditIssued = issuedEditAsker(i.prisma, i.user, tenantId); // IF-2c: asked once, pre-tx, reused under the lock
   // W-1726: the projected cut (null = judge on the pre-edit lines). `assertPre` and `assertLocked` read the same rule.
   let projectedNow: DeliveredModeInput["held"] | null = null;
@@ -456,6 +465,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restatedInTx: restated || !!restatedByEdit,
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
+      notesAlone: noted,
       fullyBilledBefore,
       heldCounts,
       keptInvoiceId,
@@ -748,7 +758,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         ledByFacts(modes),
       );
     },
-    judgeFlags: (held, status, carrier) => {
+    judgeFlags: (held, status, carrier, ask) => {
       restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
       fullyBilledBefore = false;
@@ -758,7 +768,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return {
         excessToCredit: excess,
         unbilled,
-        preview: i.dto.previewReturn,
+        preview: ask || i.dto.previewReturn,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the

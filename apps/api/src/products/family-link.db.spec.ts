@@ -7,6 +7,7 @@ import { randomUUID } from "crypto";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
 import { ProductsService } from "./products.service";
+import { FamilyJoinService } from "./family-join.service";
 import { ProductFamilyLinksService } from "./product-family-links.service";
 import { ProductFamiliesService } from "./product-families.service";
 import { BulkAssignParentDto } from "./dto/bulk-assign-parent.dto";
@@ -37,6 +38,7 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
   let tenantCtx: TenantContextService;
   let products: ProductsService;
   let links: ProductFamilyLinksService;
+  let join: FamilyJoinService;
   const createdTenantIds: string[] = [];
 
   beforeAll(async () => {
@@ -49,6 +51,7 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
         ProductsService,
         ProductFamiliesService,
         ProductFamilyLinksService,
+        FamilyJoinService,
         AuditService,
         { provide: PrismaService, useValue: prisma },
         {
@@ -87,6 +90,7 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
     }).compile();
     products = module.get(ProductsService);
     links = module.get(ProductFamilyLinksService);
+    join = module.get(FamilyJoinService);
   });
 
   afterAll(async () => {
@@ -425,6 +429,72 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
     expect((await now([mix]))[0].kind).toBe("VARIANT");
     expect((await undo(t, linkId)).done).toEqual([mix.id]);
     expect((await now([mix]))[0].kind).toBe("RECIPE");
+  });
+
+  it("N6: a new flavor joins with its own price, cost and box, as `auto`; its Undo leaves the product, and the card keeps the person's own press", async () => {
+    const t = await seedTenant("auto");
+    const rows = await flavors(t, "Mint", "Lime", "Kiwi");
+    const own = randomUUID();
+    const { family } = await link(t, rows, own);
+    const grape = await tenantCtx.run(t, () =>
+      products.create({
+        name: `${FAMILY} - Grape`,
+        unit: "each",
+        pricePerUnit: "41.00",
+        standardCost: "7.25",
+      } as never),
+    );
+    const out = await tenantCtx.run(t, () => join.join([grape.id], actor, "auto"));
+    const read = async () => (await now([grape]))[0];
+    const money = (p: Awaited<ReturnType<typeof read>>) =>
+      [p.pricePerUnit, p.priceTier2, p.standardCost, p.unitsPerBox].map(String);
+    const linked = await read();
+    expect(held(linked)).toEqual([`${FAMILY} - Grape`, "Grape", true, "VARIANT", family.id]);
+    expect(out).toMatchObject({ joined: [{ id: grape.id, family }], unsure: [] });
+    expect(Number(linked.pricePerUnit)).toBe(41);
+    expect(money(linked)).toEqual(money(grape as never));
+    const audit = await prisma.auditLog.findFirstOrThrow({
+      where: { tenantId: t, entityId: grape.id, action: "product.family_assigned" },
+    });
+    expect(audit.meta).toMatchObject({ via: "auto", linkId: out!.linkId });
+    expect((await last(t)).last).toMatchObject({ linkId: own, products: 3 });
+    expect((await undo(t, out!.linkId)).done).toEqual([grape.id]);
+    const alone = await read();
+    expect(held(alone)).toEqual([`${FAMILY} - Grape`, null, false, "STANDARD", null]);
+    expect([alone.isActive, Number(alone.pricePerUnit)]).toEqual([true, 41]);
+  });
+
+  it("N6: the name of a flavor that joined by itself is refused; one a person put in a family is free, as before", async () => {
+    const t = await seedTenant("double");
+    await link(t, await flavors(t, "Mint", "Lime", "Kiwi"), randomUUID());
+    const make = (name: string) =>
+      tenantCtx.run(t, () =>
+        products.create({ name, unit: "each", pricePerUnit: "41.00" } as never),
+      );
+    const grape = await make(`${FAMILY} - Grape`);
+    const out = await tenantCtx.run(t, () => join.join([grape.id], actor, "auto"));
+    expect(out?.joined).toHaveLength(1);
+    const again = `${FAMILY} - GRAPE`;
+    await expect(make(again)).rejects.toMatchObject({
+      status: 409,
+      message: `A product named "${again}" already exists`,
+    });
+    expect((await make("Grape")).parentProductId).toBeNull();
+    expect((await make(`${FAMILY} - Mint`)).parentProductId).toBeNull(); // a person linked that one
+    // a rename gives it a name it never had alone: free
+    const heading = out!.joined[0].family.id;
+    const { familyRename } = (await tenantCtx.run(t, () =>
+      products.update(heading, { name: "Acme Bar 20K 5CT" } as never, {
+        packPrecondition: "internal",
+      }),
+    )) as { familyRename?: { linkId: string } };
+    expect((await now([grape]))[0].name).toBe("Acme Bar 20K 5CT - Grape");
+    expect((await make("Acme Bar 20K 5CT - Grape")).parentProductId).toBeNull();
+    await undo(t, familyRename!.linkId);
+    // out again, and back in by a person: now it is their choice
+    await undo(t, out!.linkId);
+    expect((await link(t, [grape], randomUUID())).failed).toEqual([]);
+    expect((await make(again)).parentProductId).toBeNull();
   });
 
   it("another business sees nothing of it: not the products, not the Undo", async () => {

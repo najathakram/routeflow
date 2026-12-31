@@ -29,6 +29,7 @@ const WHY: Record<ProductLineDoubt["why"], string> = {
   brand: "Only a brand and a pack count in the name",
   two: "Only two products",
   families: "More than one family fits",
+  few: "Most flavors of this family begin another way",
 };
 const NO_LINES: ProductLine[] = [];
 const reasonOf = ({ why, odd }: ProductLineDoubt, families: boolean): string =>
