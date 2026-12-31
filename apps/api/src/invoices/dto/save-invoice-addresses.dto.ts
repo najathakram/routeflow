@@ -13,8 +13,8 @@ export class InvoiceAddressDto {
   @Trim() @IsString() @MaxLength(500) zip!: string;
 }
 
-/** W-3703: an address left out stays as it is. */
+/** W-3703: an address left out stays as it is; null clears it. */
 export class SaveInvoiceAddressesDto {
-  @IsOptional() @ValidateNested() @Type(() => InvoiceAddressDto) billTo?: InvoiceAddressDto;
-  @IsOptional() @ValidateNested() @Type(() => InvoiceAddressDto) shipTo?: InvoiceAddressDto;
+  @IsOptional() @ValidateNested() @Type(() => InvoiceAddressDto) billTo?: InvoiceAddressDto | null;
+  @IsOptional() @ValidateNested() @Type(() => InvoiceAddressDto) shipTo?: InvoiceAddressDto | null;
 }

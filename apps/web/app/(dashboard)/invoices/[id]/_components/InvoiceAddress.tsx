@@ -12,8 +12,11 @@ type Props = { invoice: Invoice; kind: "billTo" | "shipTo" };
 const NAMES = { billTo: "bill-to address", shipTo: "ship-to address" };
 const BLANK = { line1: "", line2: "", city: "", state: "", zip: "" };
 const OTHER = -1;
+const NONE = -2;
+const takesGoods = (a: { addressType?: string | null }) =>
+  /^\s*(shipping|delivery)\s*$/i.test(a.addressType ?? "");
 
-/** W-3703: one address of the invoice, and for whoever may edit it "Change address", on any status. */
+/** W-3703: one address of the invoice, and for whoever may edit it the button to change it, on any status. */
 export function InvoiceAddress({
   mayEdit = true,
   title,
@@ -26,9 +29,10 @@ export function InvoiceAddress({
   const editable = mayEdit && !!invoice.addressesEditable && !readOnly;
   const lines = addressLines(invoice[kind]);
   if (!lines.length && !editable) return null;
+  const action = `${lines.length ? "Change" : "Add"} ${NAMES[kind]}`;
   return (
     <div className="mt-1 text-sm text-navy/70">
-      {title && <p className="eyebrow-label mb-1.5 mt-4">{title}</p>}
+      {title && lines.length > 0 && <p className="eyebrow-label mb-1.5 mt-4">{title}</p>}
       {lines.map((line, i) => (
         <p key={i} className="break-words">
           {line}
@@ -38,16 +42,16 @@ export function InvoiceAddress({
         <button
           ref={button}
           type="button"
-          aria-label={`${lines.length ? "Change" : "Add"} ${NAMES[kind]}`}
           className="text-xs font-medium text-brand-700 underline max-sm:min-h-11 print:hidden"
           onClick={() => setOpen(true)}
         >
-          {lines.length ? "Change address" : "Add address"}
+          {action}
         </button>
       )}
       {open && (
         <AddressDialog
           {...props}
+          title={action}
           onClose={() => setOpen(false)}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
@@ -62,17 +66,20 @@ export function InvoiceAddress({
 function AddressDialog({
   invoice,
   kind,
+  title,
   onClose,
   onCloseAutoFocus,
-}: Props & { onClose: () => void; onCloseAutoFocus: (e: Event) => void }) {
+}: Props & { title: string; onClose: () => void; onCloseAutoFocus: (e: Event) => void }) {
   const { toast } = useToast();
   const save = useSaveInvoiceAddress();
   const shown = addressText(invoice[kind]);
-  // two saved addresses that read the same are one choice
-  const saved = (invoice.customer?.addresses ?? []).filter(
-    (a, i, all) => a.line1 && all.findIndex((b) => addressText(b) === addressText(a)) === i,
-  );
-  const [pick, setPick] = React.useState(() => saved.findIndex((a) => addressText(a) === shown)); // none: OTHER
+  // two saved addresses that read the same are one choice; for a ship-to the shipping ones come first
+  const saved = (invoice.customer?.addresses ?? [])
+    .filter((a, i, all) => a.line1 && all.findIndex((b) => addressText(b) === addressText(a)) === i)
+    .sort((a, b) => (kind === "shipTo" ? Number(takesGoods(b)) - Number(takesGoods(a)) : 0));
+  const [pick, setPick] = React.useState(() =>
+    shown ? saved.findIndex((a) => addressText(a) === shown) : Math.min(0, saved.length - 1),
+  ); // none: OTHER
   const [typed, setTyped] = React.useState(() => ({
     ...BLANK,
     ...(pick === OTHER ? invoice[kind] : null),
@@ -88,11 +95,10 @@ function AddressDialog({
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const from = saved[pick] ?? typed;
-    if (addressText(from) === shown) return onClose();
-    const { line1, line2, city, state, zip } = from;
+    const { line1, line2, city, state, zip } = saved[pick] ?? typed;
+    const address = { line1, line2: line2 ?? "", city, state, zip };
     save.mutate(
-      { id: invoice.id, [kind]: { line1, line2: line2 ?? "", city, state, zip } },
+      { id: invoice.id, [kind]: pick === NONE ? null : address },
       {
         onSuccess: onClose,
         onError: (err) =>
@@ -105,6 +111,7 @@ function AddressDialog({
     );
   };
 
+  const removable = kind === "shipTo" && !!shown;
   const choice = (at: number, label: React.ReactNode) => (
     <label key={at} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-navy">
       <input type="radio" name="address" checked={pick === at} onChange={() => setPick(at)} />
@@ -116,7 +123,8 @@ function AddressDialog({
       open
       onClose={onClose}
       onCloseAutoFocus={onCloseAutoFocus}
-      title={`Change ${NAMES[kind]}`}
+      onInteractOutside={(e) => pick === OTHER && e.preventDefault()} // keeps what was typed
+      title={title}
       description={`Changes invoice ${invoice.invoiceNumber} only. The customer's saved addresses stay as they are.`}
       footer={
         <>
@@ -130,13 +138,14 @@ function AddressDialog({
       }
     >
       <form id="invoice-address-form" onSubmit={submit} className="space-y-3">
-        {saved.length > 0 && (
+        {(saved.length > 0 || removable) && (
           <fieldset>
             <legend className="sr-only">Address</legend>
             {saved.map((a, i) =>
               choice(i, a.label ? `${a.label}: ${addressText(a)}` : addressText(a)),
             )}
             {choice(OTHER, "Another address")}
+            {removable && choice(NONE, "No ship-to address")}
           </fieldset>
         )}
         {pick === OTHER && (

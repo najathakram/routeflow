@@ -139,7 +139,6 @@ export interface InvoicePdfData {
       state: string;
       zip: string;
       isDefault: boolean;
-      addressType?: string | null;
     }>;
   };
   /** W-3703: the addresses stored on the invoice (Json; null = the customer's own). */
@@ -506,6 +505,12 @@ function StatusBadge({
   );
 }
 
+/** A word too long for its column breaks, with no hyphen added; any other word as always. */
+const wrapLong = (word: string, usual: (word: string) => string[]) =>
+  word.length > 24
+    ? word.match(/[^]{1,16}/g)!.map((string) => ({ string, hyphen: null }))
+    : usual(word);
+
 export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   // Row 401: a counter sale paid at the till prints no due date / terms (the invoice page's CQ-26 rule).
   const terms = pdfTermsView(invoice);
@@ -626,6 +631,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
       : DEFAULT_BRAND;
   const navy = primary === DEFAULT_BRAND ? DEFAULT_NAVY : darken(primary);
   const styles = buildStyles(primary, navy, pageBottomSpace(invoice.footerText));
+  const address = { style: styles.billSub, hyphenationCallback: wrapLong };
   // W-2875: a terms box that fits on a page moves to the next one whole; only a longer text may split.
   // 80 characters is under one printed line and 40 lines under one page, both with room to spare.
   const termsLines = (terms.termsAndConditions ?? "")
@@ -732,13 +738,13 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               {invoice.customer.phone ? (
                 <Text style={styles.billSub}>{invoice.customer.phone}</Text>
               ) : null}
-              {billTo ? <Text style={styles.billSub}>{billTo}</Text> : null}
+              {billTo ? <Text {...address}>{billTo}</Text> : null}
             </View>
             {shipTo && shipTo !== billTo ? (
               <View style={styles.billSection}>
                 <Text style={styles.billLabel}>Ship To</Text>
                 <Text style={styles.billValue}>{invoice.customer.businessName}</Text>
-                <Text style={styles.billSub}>{shipTo}</Text>
+                <Text {...address}>{shipTo}</Text>
               </View>
             ) : null}
             <View style={{ flex: 1, alignItems: "flex-end" }}>

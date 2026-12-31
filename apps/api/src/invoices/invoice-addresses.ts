@@ -1,5 +1,5 @@
 import { NotFoundException } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import { InvoiceStatus, Prisma } from "@prisma/client";
 import { addressText } from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
@@ -37,14 +37,17 @@ export async function saveInvoiceAddresses(
     if (inv.status !== InvoiceStatus.DRAFT && !mayEditIssued)
       throw invoiceEditRefusal({ reason: "NOT_ADMIN" });
     const changed = (["billTo", "shipTo"] as const).filter(
-      (key) => dto[key] && addressText(dto[key]) !== addressText(storedAddress(inv[key])),
+      (key) =>
+        dto[key] !== undefined && addressText(dto[key]) !== addressText(storedAddress(inv[key])),
     );
     const now = { ...inv, ...Object.fromEntries(changed.map((key) => [key, { ...dto[key] }])) };
     const texts = (from: typeof inv) =>
       Object.fromEntries(changed.map((key) => [key, addressText(invoiceAddresses(from)[key])]));
     if (changed.length) {
-      const data = Object.fromEntries(changed.map((key) => [key, now[key]]));
-      await tx.invoice.update({ where: { id }, data: { ...data, pdfUrl: null } });
+      const data = Object.fromEntries(
+        changed.map((key) => [key, dto[key] ? now[key] : Prisma.DbNull]),
+      );
+      await tx.invoice.update({ where: { id }, data });
       await writeAuditEvent(tx, {
         tenantId,
         action: "invoice.addresses-changed",

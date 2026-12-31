@@ -140,7 +140,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
   );
   return invoiceDetailFor(user, {
     ...inv,
-    ...invoiceAddresses(inv), // W-3703: stored on the invoice, else the customer's
+    ...invoiceAddresses(inv), // W-3703
     discountTaxBase: discountModeOf(inv), // SA-1141 R7: the footers read the mode, never the clock
     ...deriveInvoiceDetailFields(
       inv,

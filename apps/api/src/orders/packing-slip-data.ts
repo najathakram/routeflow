@@ -6,7 +6,7 @@
  */
 import { invoiceLineQtyText, type FamilyRow, type ProductLine } from "@routeflow/pricing";
 import { FulfillPath, OrderStatus } from "@prisma/client";
-import { addressLines } from "@routeflow/types";
+import { addressLines, addressText } from "@routeflow/types";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";
@@ -18,7 +18,7 @@ import {
   lineDisplayName,
   type LooseLineProduct,
 } from "../invoices/invoice-line-name";
-import { invoiceAddresses } from "../invoices/invoice-bill-to";
+import { storedAddress } from "../invoices/invoice-bill-to";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
 import { paperProductTotals, type PaperLine } from "../invoices/paper-product-totals";
 import type { InvoiceLineOrderFacts } from "../invoices/invoice-line-order";
@@ -42,6 +42,8 @@ export interface PackingSlipOrderLike {
   shippingCarrier: string | null;
   shippingTrackingNumber: string | null;
   notes?: string | null;
+  /** W-3703: the ship-to stored on each live invoice of the order. */
+  invoices?: { shipTo: unknown }[];
   customer: {
     businessName: string;
     contactName: string;
@@ -306,12 +308,23 @@ export function packLinesFor(
     }));
 }
 
-function shipToLines(doc: {
-  shipTo?: unknown;
-  customer: PackingSlipOrderLike["customer"];
-}): string[] {
-  const { businessName, contactName } = doc.customer;
-  return [businessName, contactName, ...addressLines(invoiceAddresses(doc).shipTo)].filter(
+function shipToLines({
+  customer,
+  ...src
+}: Pick<PackingSlipInvoiceLike & PackingSlipOrderLike, "shipTo" | "customer" | "invoices">) {
+  // Ship-to: the one stored on the invoice, for an order the one all its live invoices share (W-3703), else the customer's SHIPPING/DELIVERY address first (a billing
+  // default must not win), then the default, then the first one.
+  const isShipping = (a: { addressType?: string | null }) =>
+    ["SHIPPING", "DELIVERY"].includes((a.addressType ?? "").trim().toUpperCase());
+  const [own] = [...customer.addresses].sort(
+    (a, b) =>
+      Number(isShipping(b)) - Number(isShipping(a)) ||
+      Number(!!b.isDefault) - Number(!!a.isDefault),
+  );
+  const [first, ...rest] = (src.invoices ?? [src]).map((i) => storedAddress(i.shipTo));
+  const shared = rest.every((a) => addressText(a) === addressText(first)) && first;
+  const where = addressLines(shared || own);
+  return [customer.businessName, customer.contactName, ...where].filter(
     (s): s is string => !!s && s.trim() !== "",
   );
 }

@@ -22,7 +22,8 @@ export type ShownInvoice = Pick<Invoice, "id"> & Partial<Invoice>;
 const text = (v: unknown) => (typeof v === "object" ? JSON.stringify(v ?? null) : String(v));
 const FIGURES = ["items", "discount", "shippingFee", "taxAmount", "total", "balanceDue"] as const;
 const DATES = ["issueDate", "dueDate", "paymentTermsLabel"] as const;
-const SENT_FIELDS = [...FIGURES, ...DATES, "customer", "customerId", "notes", "terms"] as const;
+const PLACES = ["customer", "customerId", "billTo", "shipTo"] as const;
+const SENT_FIELDS = [...FIGURES, ...DATES, ...PLACES, "notes", "terms"] as const;
 const sentAt = (i: ShownInvoice) => i.sendState?.lastSentAt ?? i.sentAt ?? "";
 
 /** Nothing the person was shown has changed, and it was not sent since: only then may a send repeat itself. */

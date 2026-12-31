@@ -43,6 +43,8 @@ describeDb("an invoice's bill-to and ship-to address, real Postgres (W-3703)", (
     "%s: the ship-to changes, no figure moves, one History line; the same again writes nothing",
     async (status) => {
       const s = await withHome(`st-${status.toLowerCase()}`, status);
+      // the customer's own download reads it: a change of address must not take the PDF away
+      await db().invoice.update({ where: { id: s.inv.id }, data: { pdfUrl: "invoices/x.pdf" } });
       const before = await row(s);
       await save(s, { shipTo: DOCK });
       const after = await row(s);
@@ -52,7 +54,7 @@ describeDb("an invoice's bill-to and ship-to address, real Postgres (W-3703)", (
       const lines = await history(s);
       expect(lines).toHaveLength(1);
       expect(lines[0].meta).toMatchObject({
-        before: { shipTo: "1 Main St, Austin, TX 78701" },
+        before: { shipTo: "" },
         after: { shipTo: "9 Dock Rd, Gate 2, Waco, TX 76701" },
       });
     },
@@ -90,6 +92,17 @@ describeDb("an invoice's bill-to and ship-to address, real Postgres (W-3703)", (
     expect(admin.customer.addresses).toEqual([expect.objectContaining({ line1: "1 Main St" })]);
     expect((await read("OPERATOR")).addressesEditable).toBe(false);
     expect(JSON.stringify(await read("CUSTOMER"))).not.toMatch(/Dock Rd|Main St|addressesEditable/);
+  });
+
+  it("a ship-to added and taken off again: the invoice is as it was sent", async () => {
+    const s = await withHome("cleared", "SENT");
+    const print = () => run(s.tenantId, () => invoiceFingerprintOf(db(), undefined, s.inv.id));
+    const sent = await print();
+    await save(s, { shipTo: DOCK });
+    expect(await print()).not.toBe(sent);
+    await save(s, { shipTo: null });
+    expect((await row(s)).shipTo).toBeNull();
+    expect(await print()).toBe(sent);
   });
 
   it("the fingerprint follows a stored address, not the customer's later change", async () => {

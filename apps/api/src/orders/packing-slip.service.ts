@@ -18,7 +18,6 @@ import {
   Optional,
 } from "@nestjs/common";
 import { renderToBuffer } from "@react-pdf/renderer";
-import { BILL_TO_ADDRESS_ORDER } from "../invoices/invoice-bill-to";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import type { BatchShipOutcome } from "./order-batch-ship";
@@ -87,6 +86,7 @@ export class PackingSlipService {
             shippingCarrier: true,
             shippingTrackingNumber: true,
             notes: true,
+            invoices: { where: { status: { not: "VOID" } }, select: { shipTo: true } }, // W-3703
             customer: {
               select: {
                 businessName: true,
@@ -218,7 +218,7 @@ export class PackingSlipService {
                 isDefault: true,
                 addressType: true,
               },
-              orderBy: BILL_TO_ADDRESS_ORDER,
+              orderBy: { isDefault: "desc" },
             },
           },
         },

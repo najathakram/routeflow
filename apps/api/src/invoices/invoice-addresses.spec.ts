@@ -24,13 +24,13 @@ const STORED = { line1: "5 Stored Ave", line2: "Suite 4", city: "Waco", state: "
 describe("the one answer to an invoice's two addresses", () => {
   it.each([
     ["nothing stored, no customer address", {}, [], undefined, undefined],
-    ["one address is both", {}, [MAIN], "1 Main St", "1 Main St"],
-    ["the default bills, the shipping one ships", {}, [MAIN, DOCK], "1 Main St", "9 Dock Rd"],
-    ["no default: the first", {}, [at("2 Elm"), at("3 Oak")], "2 Elm", "2 Elm"],
-    ["bill-to stored only", { billTo: STORED }, [MAIN, DOCK], "5 Stored Ave", "9 Dock Rd"],
+    ["one customer address: it bills, no ship-to", {}, [MAIN], "1 Main St", undefined],
+    ["the customer's shipping address is no ship-to of the invoice", {}, [DOCK, MAIN], "1 Main St", undefined],
+    ["no default: the first", {}, [at("2 Elm"), at("3 Oak")], "2 Elm", undefined],
+    ["bill-to stored only", { billTo: STORED }, [MAIN, DOCK], "5 Stored Ave", undefined],
     ["ship-to stored only", { shipTo: STORED }, [MAIN, DOCK], "1 Main St", "5 Stored Ave"],
     ["both stored", { billTo: STORED, shipTo: STORED }, [MAIN], "5 Stored Ave", "5 Stored Ave"],
-    ["a stored value without a street is none", { billTo: { name: "Acme" } }, [MAIN], "1 Main St", "1 Main St"],
+    ["a stored value without a street is none", { shipTo: { name: "Acme" } }, [MAIN], "1 Main St", undefined],
   ])("%s", (_name, stored, addresses, billTo, shipTo) => {
     const got = invoiceAddresses({ ...stored, customer: { addresses } });
     expect([got.billTo?.line1, got.shipTo?.line1]).toEqual([billTo, shipTo]);
@@ -70,23 +70,22 @@ describe("the fingerprint", () => {
 });
 
 describe("the PDF", () => {
-  const printed = (over: object, addresses: object[] = [MAIN]) =>
-    pdfTexts(
-      renderInvoicePdfTree({
-        invoiceNumber: "INV-1",
-        status: "SENT",
-        createdAt: new Date("2026-11-01T12:00:00Z"),
-        subtotal: 50,
-        total: 50,
-        taxAmount: 0,
-        discount: 0,
-        shippingFee: 0,
-        items: [],
-        payments: [],
-        customer: { businessName: "Acme Buyer", addresses },
-        ...over,
-      }),
-    );
+  const tree = (over: object, addresses: object[] = [MAIN]) =>
+    renderInvoicePdfTree({
+      invoiceNumber: "INV-1",
+      status: "SENT",
+      createdAt: new Date("2026-11-01T12:00:00Z"),
+      subtotal: 50,
+      total: 50,
+      taxAmount: 0,
+      discount: 0,
+      shippingFee: 0,
+      items: [],
+      payments: [],
+      customer: { businessName: "Acme Buyer", addresses },
+      ...over,
+    });
+  const printed = (over: object, addresses?: object[]) => pdfTexts(tree(over, addresses));
   it("prints both when they differ", () => {
     const all = printed({ shipTo: STORED });
     expect(all).toEqual(expect.arrayContaining(["Bill To", "1 Main St, Austin, TX 78701"]));
@@ -95,12 +94,29 @@ describe("the PDF", () => {
     );
   });
   it.each([
-    ["nothing stored", {}],
-    ["both stored, equal", { billTo: STORED, shipTo: { ...STORED } }],
-  ])("prints one when they are equal: %s", (_name, over) => {
-    const all = printed(over);
+    ["nothing stored, whatever the customer's shipping address is today", {}, [MAIN, DOCK]],
+    ["both stored, equal", { billTo: STORED, shipTo: { ...STORED } }, [MAIN]],
+  ])("prints no Ship To: %s", (_name, over, addresses) => {
+    const all = printed(over, addresses);
     expect(all).toContain("Bill To");
     expect(all).not.toContain("Ship To");
+  });
+  it("a long text without a space wraps, unmarked; other words as they always did", () => {
+    const long = "9DockRd".repeat(40);
+    const shown = tree({ shipTo: { ...STORED, line1: long } }).filter(
+      (el) => typeof el.props?.children === "string" && /Austin|Waco/.test(el.props.children),
+    );
+    expect(shown).toHaveLength(2);
+    for (const { props } of shown) {
+      const wrap = props!.hyphenationCallback as (
+        word: string,
+        usual: (w: string) => string[],
+      ) => Array<{ string: string; hyphen: null }>;
+      const parts = wrap(long, () => [long]);
+      expect(parts.map((p) => p.string).join("")).toBe(long);
+      expect(parts.every((p) => p.string.length <= 16 && p.hyphen === null)).toBe(true);
+      expect(wrap("Congress", (w) => [w, "usual"])).toEqual(["Congress", "usual"]);
+    }
   });
 });
 
@@ -133,6 +149,20 @@ describe("the packing slip of an invoice", () => {
     ]);
     expect(slip({ billTo: STORED })).toEqual(["Acme", "Pat", "9 Dock Rd", "Austin, TX 78701"]);
   });
+  it.each([
+    ["its one live invoice", [STORED], "5 Stored Ave"],
+    ["two that agree", [STORED, { ...STORED }], "5 Stored Ave"],
+    ["two that differ: the customer's", [STORED, at("3 Elm")], "9 Dock Rd"],
+    ["two, one with none: the customer's", [STORED, null], "9 Dock Rd"],
+    ["none stored: the customer's", [null], "9 Dock Rd"],
+    ["no invoice yet: the customer's", [], "9 Dock Rd"],
+  ])("printed from the order it follows %s", (_name, stored, street) => {
+    const customer = { businessName: "Acme", contactName: "Pat", addresses: [MAIN, DOCK] };
+    const order = { id: "o1", customer, items: [], invoices: stored.map((shipTo) => ({ shipTo })) };
+    expect(buildSlipPages([{ kind: "order", order: order as never }], {})[0].shipTo[2]).toBe(
+      street,
+    );
+  });
 });
 
 describe("the save's body", () => {
@@ -144,6 +174,9 @@ describe("the save's body", () => {
     const { dto, errors } = check({ shipTo: { line1: " 9 Dock Rd ", city: null, state: "", zip: "" } }); // prettier-ignore
     expect(errors).toEqual([]);
     expect(dto.shipTo).toMatchObject({ line1: "9 Dock Rd", city: "" });
+  });
+  it("takes none, to clear one", () => {
+    expect(check({ shipTo: null })).toMatchObject({ dto: { shipTo: null }, errors: [] });
   });
   it("needs a street", () => {
     expect(check({ shipTo: { ...STORED, line1: "  " } }).errors).toHaveLength(1);

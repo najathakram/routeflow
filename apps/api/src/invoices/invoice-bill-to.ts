@@ -19,7 +19,6 @@ type CustomerAddress = {
   state?: string | null;
   zip?: string | null;
   isDefault?: boolean | null;
-  addressType?: string | null;
 };
 
 /** The address stored on the invoice (`billTo` / `shipTo`), or null when none is. */
@@ -28,24 +27,19 @@ export const storedAddress = (json: unknown): InvoiceAddressSnapshot | null =>
     ? (json as InvoiceAddressSnapshot)
     : null;
 
-const isShipping = (a: CustomerAddress) =>
-  ["SHIPPING", "DELIVERY"].includes((a.addressType ?? "").trim().toUpperCase());
-
 /**
  * W-3703: the ONE answer to where an invoice is billed and where it ships, for the page, the PDF, the fingerprint and the
- * packing slip: the address stored on it, else the customer's. The customer's two orders differ on purpose: bill-to takes
- * the default, ship-to a shipping or delivery address first (a billing default must not win).
+ * packing slip. Bill-to: the stored address, else the customer's default (or first). Ship-to: the stored one only, so a
+ * later change on the customer never puts a place on an old invoice that wasn't on it.
  */
 export function invoiceAddresses(inv: {
   billTo?: unknown;
   shipTo?: unknown;
   customer?: { addresses?: ReadonlyArray<CustomerAddress> | null } | null;
-}): { billTo: CustomerAddress | null; shipTo: CustomerAddress | null } {
+}): { billTo: CustomerAddress | null; shipTo: InvoiceAddressSnapshot | null } {
   const own = inv.customer?.addresses ?? [];
-  const main = (list: ReadonlyArray<CustomerAddress>) =>
-    list.find((a) => a.isDefault) ?? list[0] ?? null;
   return {
-    billTo: storedAddress(inv.billTo) ?? main(own),
-    shipTo: storedAddress(inv.shipTo) ?? main(own.filter(isShipping)) ?? main(own),
+    billTo: storedAddress(inv.billTo) ?? own.find((a) => a.isDefault) ?? own[0] ?? null,
+    shipTo: storedAddress(inv.shipTo),
   };
 }

@@ -9,6 +9,7 @@ let mockStatus = "SENT";
 let mockEmail: string | null = "buyer@acme.test";
 let mockBalance = "107.00";
 let mockExtra: Record<string, unknown> = {};
+let mockDenied: string[] = [];
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   useParams: () => ({ id: "inv-1" }),
@@ -71,7 +72,7 @@ jest.mock("@/lib/api/invoices", () => {
 // The permissions read settles after the first paint; a fixed answer keeps the inventory steady.
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
-  useDeniedGroups: () => [],
+  useDeniedGroups: () => mockDenied,
 }));
 jest.mock("@/lib/api/tracked-categories", () => ({
   useTrackedCategories: () => ({ data: [] }),
@@ -116,22 +117,23 @@ beforeEach(() => {
   mockEmail = "buyer@acme.test";
   mockBalance = "107.00";
   mockExtra = {};
+  mockDenied = [];
   setWidth(1440);
   seedSession("OPERATOR");
 });
 afterEach(() => seedSession(null));
 
 const MAIN = { id: "a1", label: "Main", line1: "1 Main St", line2: null, city: "Austin", state: "TX", zip: "78701" }; // prettier-ignore
-const DOCK = { id: "a2", label: "Dock", line1: "9 Dock Rd", line2: "Gate 2", city: "Waco", state: "TX", zip: "76701" }; // prettier-ignore
+const DOCK = { id: "a2", label: "Dock", line1: "9 Dock Rd", line2: "Gate 2", city: "Waco", state: "TX", zip: "76701", addressType: "DELIVERY" }; // prettier-ignore
 const read = (over: object = {}) => ({
   customer: { id: "c1", businessName: "Acme Foods", addresses: [MAIN, DOCK] },
   billTo: MAIN,
-  shipTo: MAIN,
+  shipTo: null,
   addressesEditable: true,
   ...over,
 });
 const open = async (kind: string) => {
-  const button = screen.getByRole("button", { name: `Change ${kind} address` });
+  const button = screen.getByRole("button", { name: new RegExp(`${kind} address`) });
   await user().click(button);
   return { button, dialog: screen.getByRole("dialog") };
 };
@@ -148,17 +150,33 @@ describe("the invoice page's addresses", () => {
     expect(screen.getByText("Gate 2")).toBeInTheDocument();
   });
 
-  it.each(["DRAFT", "SENT", "PAID", "VOID"])("%s: a saved address is picked", async (status) => {
-    mockStatus = status;
+  it.each(["DRAFT", "SENT", "PAID", "VOID"])(
+    "%s: no ship-to yet, one press on the customer's shipping address adds it",
+    async (status) => {
+      mockStatus = status;
+      mockExtra = read();
+      renderWithProviders(<InvoiceDetailPage />);
+      expect(screen.queryByText("9 Dock Rd")).not.toBeInTheDocument(); // the paper has none either
+      const { button, dialog } = await open("ship-to");
+      expect(button).toHaveTextContent("Add ship-to address");
+      expect(dialog).toHaveTextContent("Changes invoice INV-0014 only.");
+      const [first, second] = within(dialog).getAllByRole("radio");
+      expect(first).toBe(within(dialog).getByRole("radio", { name: /9 Dock Rd/ }));
+      expect(first).toBeChecked();
+      expect(second).toBe(within(dialog).getByRole("radio", { name: /1 Main St/ }));
+      await user().click(within(dialog).getByRole("button", { name: "Save" }));
+      const { id: _id, label: _label, addressType: _type, ...address } = DOCK;
+      expect(mockSave.mock.calls[0][0]).toEqual({ id: "inv-1", shipTo: address });
+    },
+  );
+
+  it("the customer's address, shown as bill-to, can be kept on the invoice", async () => {
     mockExtra = read();
     renderWithProviders(<InvoiceDetailPage />);
-    const { dialog } = await open("ship-to");
-    expect(dialog).toHaveTextContent("Changes invoice INV-0014 only.");
+    const { dialog } = await open("bill-to");
     expect(within(dialog).getByRole("radio", { name: /1 Main St/ })).toBeChecked();
-    await user().click(within(dialog).getByRole("radio", { name: /9 Dock Rd/ }));
     await user().click(within(dialog).getByRole("button", { name: "Save" }));
-    const { id: _id, label: _label, ...address } = DOCK;
-    expect(mockSave.mock.calls[0][0]).toEqual({ id: "inv-1", shipTo: address });
+    expect(mockSave.mock.calls[0][0]).toMatchObject({ billTo: { line1: "1 Main St" } });
   });
 
   it("another address is typed; the street is needed", async () => {
@@ -177,15 +195,40 @@ describe("the invoice page's addresses", () => {
     });
   });
 
-  it("an address only this invoice has opens in the fields; saved unchanged it sends nothing", async () => {
+  it("an address only this invoice has opens in the fields", async () => {
     mockExtra = read({ shipTo: { line1: "3 Own St", line2: null, city: "Waco", state: "TX", zip: "76701" } }); // prettier-ignore
     renderWithProviders(<InvoiceDetailPage />);
-    const { button, dialog } = await open("ship-to");
+    const { dialog } = await open("ship-to");
     expect(within(dialog).getByLabelText("Street")).toHaveValue("3 Own St");
+  });
+
+  it("a stored ship-to can be taken off again", async () => {
+    mockExtra = read({ shipTo: DOCK });
+    renderWithProviders(<InvoiceDetailPage />);
+    const { dialog } = await open("ship-to");
+    await user().click(within(dialog).getByRole("radio", { name: "No ship-to address" }));
     await user().click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(mockSave).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(button).toHaveFocus();
+    expect(mockSave.mock.calls[0][0]).toEqual({ id: "inv-1", shipTo: null });
+  });
+
+  it("a refused save says so and keeps the window and the text; a click outside keeps them too", async () => {
+    mockSave.mockImplementation((_dto, on) => on.onError(new Error("Network Error")));
+    mockExtra = read({ customer: { id: "c1", businessName: "Acme" } });
+    renderWithProviders(<InvoiceDetailPage />);
+    const { dialog } = await open("ship-to");
+    await user().type(within(dialog).getByLabelText("Street"), "5 Office Ave");
+    await user().click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Address not changed")).toBeInTheDocument();
+    await user().click(document.querySelector("[data-modal-overlay]")!);
+    expect(within(screen.getByRole("dialog")).getByLabelText("Street")).toHaveValue("5 Office Ave");
+  });
+
+  it("Finance is closed for this person: the addresses without a button", () => {
+    mockDenied = ["FINANCE"];
+    mockExtra = read({ shipTo: DOCK });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getByText("9 Dock Rd")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /-to address/ })).not.toBeInTheDocument();
   });
 
   it("Escape closes it and focus goes back to the button", async () => {
@@ -204,9 +247,10 @@ describe("the invoice page's addresses", () => {
   });
 
   it("may not edit: the addresses without a button", () => {
-    mockExtra = read({ addressesEditable: false });
+    mockExtra = read({ addressesEditable: false, shipTo: DOCK });
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.getAllByText("1 Main St")).toHaveLength(2);
+    expect(screen.getByText("1 Main St")).toBeInTheDocument();
+    expect(screen.getByText("9 Dock Rd")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /-to address/ })).not.toBeInTheDocument();
   });
 

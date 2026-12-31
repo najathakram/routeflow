@@ -297,11 +297,13 @@ export interface Invoice extends Pick<
     mobile?: string;
     email?: string;
     /** The customer's saved addresses, to pick from (staff only). */
-    addresses?: Array<{ id: string; label?: string | null } & InvoiceAddressSnapshot>;
+    addresses?: Array<
+      { id: string; label?: string | null; addressType?: string | null } & InvoiceAddressSnapshot
+    >;
     /** The shared Walk-in customer (a counter sale); the invoice read selects it. */
     isWalkIn?: boolean;
   };
-  /** W-3703: where it is billed and where it ships: stored on the invoice, else the customer's own (staff only). */
+  /** W-3703, staff only: billed to the address stored on it, else the customer's; shipped to a stored one, else null. */
   billTo?: InvoiceAddressSnapshot | null;
   shipTo?: InvoiceAddressSnapshot | null;
   status: InvoiceStatus;
@@ -773,8 +775,9 @@ export function useSaveInvoiceAddress() {
   return useMutation<
     unknown,
     Error,
-    { id: string } & Partial<Record<"billTo" | "shipTo", InvoiceAddressSnapshot>>
+    { id: string } & Partial<Record<"billTo" | "shipTo", InvoiceAddressSnapshot | null>>
   >({
+    networkMode: "always", // offline it fails at once, never a save later by itself
     meta: { localErrorToast: true }, // the address dialog words the error
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}/addresses`, dto),
     onSuccess: (_, { id }) => {
