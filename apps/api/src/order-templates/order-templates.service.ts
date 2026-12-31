@@ -40,6 +40,8 @@ import {
   categoryTaxSnapshotOf,
   computeCategoryTax,
   computeLineSubtotal,
+  keptPieceMark,
+  pieceCountSplit,
   roundMoney,
 } from "@routeflow/pricing";
 import { assertBuyerLinesWithinCap } from "../orders/buyer-line-cap";
@@ -343,11 +345,11 @@ export class OrderTemplatesService {
    * B1386 (SA-1285 section 4): a buyer's template quantity counts packs (generation reads qty x unitsPerBox) and is
    * capped on its piece total, rise-only. Template items carry no line id, so each product's new items are matched
    * one-to-one with its stored items, largest to largest: a second item never borrows a stored item another one
-   * already kept. The pack is the live one.
+   * already kept. The pack is the live one. A product the template counts in pieces is judged in pieces (W-3898).
    */
   private async assertBuyerTemplateCap(
     items: ReadonlyArray<{ productId: string; qty: number }>,
-    stored: ReadonlyArray<{ productId: string | null; qty: unknown }>,
+    stored: ReadonlyArray<{ productId: string | null; qty: unknown; unitLabel?: string | null }>,
   ): Promise<void> {
     const packs = await loadLiveUnitsPerBoxByProduct(
       this.prisma.forTenant(),
@@ -361,14 +363,15 @@ export class OrderTemplatesService {
     const lines = [...new Set(items.map((i) => i.productId))].flatMap((productId) => {
       const upb = packs.get(productId) ?? 0;
       const held = heldQty(productId);
+      const inPieces = !!keptPieceMark(stored, productId).unitLabel;
       return items
         .filter((i) => i.productId === productId)
         .map((i) => Number(i.qty))
         .sort((a, b) => b - a)
         .map((qty, k) => ({
           productId,
-          pieces: buyerLinePieces(qty, false, upb),
-          storedPieces: buyerLinePieces(held[k] ?? 0, false, upb),
+          pieces: buyerLinePieces(qty, inPieces, upb),
+          storedPieces: buyerLinePieces(held[k] ?? 0, inPieces, upb),
         }));
     });
     assertBuyerLinesWithinCap(lines);
@@ -439,7 +442,7 @@ export class OrderTemplatesService {
     editor?: { role: string; userId: string } | null,
   ) {
     assertPositiveTemplateQty(dto.items); // before any read or write
-    await this.findOne(id);
+    const held = await this.findOne(id);
     const include = {
       items: { include: { product: { select: { id: true, name: true, unit: true } } } },
       customer: { select: { id: true, businessName: true } },
@@ -515,6 +518,7 @@ export class OrderTemplatesService {
                 productId: item.productId,
                 qty: item.qty,
                 notes: item.notes,
+                ...keptPieceMark(held.items, item.productId), // W-3898
                 ...(keep
                   ? { suspendedAt: keep.suspendedAt, suspendedReason: keep.suspendedReason }
                   : {}),
@@ -579,7 +583,7 @@ export class OrderTemplatesService {
 
   async addItem(templateId: string, dto: AddTemplateItemDto, editor?: { role: string } | null) {
     assertPositiveTemplateQty([dto]); // before any read or write
-    await this.findOne(templateId);
+    const held = await this.findOne(templateId);
     const product = await this.prisma
       .forTenant()
       .product.findUnique({ where: { id: dto.productId } });
@@ -587,8 +591,9 @@ export class OrderTemplatesService {
     assertSellableLines([product]); // WS8
 
     await this.markItemsEdited(templateId, editor);
+    const { productId, qty, notes } = dto;
     return this.prisma.forTenant().orderTemplateItem.create({
-      data: { templateId, productId: dto.productId, qty: dto.qty, notes: dto.notes },
+      data: { templateId, productId, qty, notes, ...keptPieceMark(held.items, productId) }, // W-3898
       include: { product: { select: { id: true, name: true, unit: true } } },
     });
   }
@@ -1291,11 +1296,14 @@ export class OrderTemplatesService {
       // split into boxes/pieces here — the same "box-unaware boxed line" the interactive
       // path handles: unitPrice is the box price, qty bills as whole units, and the promo
       // context sees the true piece count so QTY_BREAK thresholds are measured in pieces.
+      // W-3898: a line marked as a piece count is the exception: it IS split, at the live box size.
       const upb = Number(product.unitsPerBox ?? 0);
-      const qtyUnits = item.qty;
+      const counted = pieceCountSplit(item, upb);
+      const split = counted && { ...counted, unitsPerBox: upb };
+      const qtyUnits = counted ? counted.boxes : item.qty;
       // B661-sweep: a line-tax (not ledger) box-unaware multiply — follow-up PR converts this to
       // @routeflow/pricing's regulatedUnitBasis; see no-second-legacy-line-pieces.spec.ts's allowlist.
-      const qtyPieces = upb > 1 ? item.qty * upb : item.qty;
+      const qtyPieces = upb > 1 && !counted ? item.qty * upb : item.qty;
       const layer = pc.layer(product);
       const resolved = this.ordersService.resolveBuyerLinePrice(
         product,
@@ -1304,7 +1312,7 @@ export class OrderTemplatesService {
         qtyPieces,
         qtyUnits,
         stickyFor(priceHistory[item.productId], product),
-        { boxes: null, pieces: null, unitsPerBox: upb },
+        split ?? { boxes: null, pieces: null, unitsPerBox: upb },
         // S19: the 8th argument exists only when the pack is in the customer layer (flag off: master's 7 arguments).
         ...((layer ? [layer] : []) as [CustomerLayerPrice] | []),
       );
@@ -1313,6 +1321,7 @@ export class OrderTemplatesService {
       const itemSubtotal = computeLineSubtotal({
         unitPrice: resolved.unitPrice,
         qty: item.qty,
+        ...split,
         freeUnits: resolved.freeUnits,
       });
       subtotal = roundMoney(subtotal + itemSubtotal);
@@ -1344,6 +1353,7 @@ export class OrderTemplatesService {
       return {
         productId: item.productId,
         qty: item.qty,
+        ...split,
         unitPrice: resolved.unitPrice,
         priceType: resolved.priceType,
         originalPrice: resolved.originalPrice,
@@ -1508,15 +1518,19 @@ export class OrderTemplatesService {
           await credit.flag(tx, order); // C4: a held draft takes no stock and no credit; the flag says why
           return order;
         }
-        // SA-714 R1: each stock line is paired with its created row (product + qty, consumed once) so the
+        // SA-714 R1: each stock line is paired with its created row (product + qty + boxes, consumed once) so the
         // decrement can SET that row's backorder marker; `position` is the template's own line order.
         const unmatched = [...(Array.isArray(order.lineItems) ? order.lineItems : [])];
         const stockLines = lineItemsData.map((li, position) => {
           const at = unmatched.findIndex(
-            (r) => r.productId === li.productId && Number(r.qty) === Number(li.qty),
+            (r) =>
+              r.productId === li.productId &&
+              Number(r.qty) === Number(li.qty) &&
+              (r.boxes ?? null) === (li.boxes ?? null),
           );
           const id = at >= 0 ? unmatched.splice(at, 1)[0].id : undefined;
-          return { id, position, productId: li.productId, qty: li.qty };
+          const { productId, qty, boxes, pieces, unitsPerBox } = li;
+          return { id, position, productId, qty, boxes, pieces, unitsPerBox };
         });
         // WS9: `allowOversell` is the resolved boolean (cron: template_cron = true; staff manual run
         // = true; a buyer's Reorder = their checkout's policy). Never a policy read in this section.

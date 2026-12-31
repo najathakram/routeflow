@@ -3,6 +3,7 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Modal, Button, cn, useToast } from "@routeflow/ui/web";
+import { keptPieceMark, unitWords } from "@routeflow/pricing";
 import { SearchPickList } from "@/components/SearchPickList";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
@@ -384,7 +385,11 @@ export function StandingOrderModal({
                   <li key={li.tempId} className="flex items-center gap-3 px-3 py-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-navy">{li.productName}</p>
-                      <p className="text-xs text-navy/70">{li.unit}</p>
+                      <p className="text-xs text-navy/70">
+                        {keptPieceMark(template?.items, li.productId).unitLabel
+                          ? `${li.qty} ${unitWords().baseFor(li.qty)}`
+                          : li.unit}
+                      </p>
                     </div>
                     <div className="flex items-center gap-1">
                       <button

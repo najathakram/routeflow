@@ -14,7 +14,7 @@ import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
 import { noCustomersText } from "@/lib/customer-search-copy";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useProduct, useProducts } from "@/lib/api/products";
-import { addDays, customerTierFor } from "@routeflow/pricing";
+import { addDays, customerTierFor, keptPieceMark, unitWords } from "@routeflow/pricing";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
 import { PRICE_LAYER_FAILED_COPY, PriceLayerNotice } from "@/components/PriceLayerNotice";
@@ -645,6 +645,12 @@ export function RecurringInvoiceForm({
                     priceFor={suggestedPrice}
                   />
                 )}
+                {keptPieceMark(initial?.items, item.productId).unitLabel &&
+                  Number.isInteger(item.qty) && (
+                    <p className="col-span-full text-xs text-navy/70">
+                      {item.qty} {unitWords().baseFor(item.qty)}, not boxes
+                    </p>
+                  )}
               </div>
             ))}
             <button

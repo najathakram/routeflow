@@ -191,6 +191,8 @@ export interface CreateRecurringInvoiceItem {
 
 export interface RecurringInvoiceItem extends CreateRecurringInvoiceItem {
   id?: string;
+  /** "Piece" when the line counts pieces, whatever box size the product has now (W-3898); clients never send it. */
+  unitLabel?: string | null;
 }
 
 export interface CreateRecurringInvoiceDto {
