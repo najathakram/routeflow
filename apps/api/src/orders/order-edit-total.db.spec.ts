@@ -1217,6 +1217,167 @@ describeDb("W-3683: the answer is what the Save stores", () => {
       const saved = await http.patch(`/buyer/orders/${o}/items`).send({ items });
       expect(asked.body).toEqual(saved.body);
     });
+
+    describe("one line billed on two invoices at two prices", () => {
+      type Kind = "DRAFT" | "SENT";
+      /** 5 at 45.00 = 225.00, billed 2 at 37.50 and 3 at 50.00 through the services, beside a line of 10.00. */
+      const twoPrices = async (status: string, kinds: Kind[]) => {
+        const o = await sell([
+          { productId: await product({ pricePerUnit: 45 }), qty: 5, unitPrice: 45 },
+          { productId: await product(), qty: 1, unitPrice: 10 },
+        ]);
+        const [x, y] = await linesOf(o);
+        // an invoice takes a price of its own only on a delivered order
+        for (const l of [x, y])
+          await w.prisma.orderItem.update({
+            where: { id: l.id },
+            data: { deliveredQty: l.qty, status: "DELIVERED" },
+          });
+        await w.prisma.order.update({ where: { id: o }, data: { status: "DELIVERED" } });
+        const parts = [
+          [{ orderItemId: x.id, qty: 2 }],
+          [
+            { orderItemId: x.id, qty: 3 },
+            { orderItemId: y.id, qty: 1 },
+          ],
+        ];
+        const ids: string[] = [];
+        for (const items of parts)
+          ids.push((await w.inTenant(() => invoices.createPartialFromOrder(o, { items }))).id);
+        for (const [n, price] of [37.5, 50].entries()) {
+          const inv = await w.prisma.invoice.findUniqueOrThrow({
+            where: { id: ids[n] },
+            include: { items: true },
+          });
+          const items = inv.items.map((r: Row) => ({
+            id: r.id,
+            productId: r.productId,
+            orderItemId: r.orderItemId,
+            description: r.description,
+            qty: Number(r.qty),
+            unitPrice: r.orderItemId === x.id ? price : Number(r.unitPrice),
+            taxRate: Number(r.taxRate),
+          }));
+          const expectedUpdatedAt = inv.updatedAt.toISOString();
+          await w.inTenant(() => invoices.update(ids[n], { expectedUpdatedAt, items } as never));
+          if (kinds[n] === "SENT")
+            await w.inTenant(() => invoices.send(ids[n], { suppressNotify: true } as never));
+        }
+        if (status === "PENDING") {
+          await w.prisma.orderItem.updateMany({
+            where: { orderId: o },
+            data: { deliveredQty: 0, status: "PENDING" },
+          });
+          await w.prisma.order.update({ where: { id: o }, data: { status: "PENDING" } });
+        }
+        return { o, x: x.id as string, y: y.id as string };
+      };
+      /** Every amount on the order and on both invoices, read back. */
+      const amounts = async (o: string) => {
+        const order = await w.prisma.order.findUniqueOrThrow({ where: { id: o } });
+        const billed = await w.prisma.invoice.findMany({
+          where: { orderId: o },
+          orderBy: { total: "asc" },
+          include: { items: { orderBy: { qty: "desc" } } },
+        });
+        const figures = (l: Row) => [Number(l.qty), Number(l.unitPrice), Number(l.subtotal)];
+        return {
+          order: Number(order.total),
+          lines: (await linesOf(o)).map(figures),
+          invoices: billed.map((i: Row) => [Number(i.total), ...i.items.map(figures)]),
+        };
+      };
+      const switched = async (on: boolean, run: () => Promise<void>) => {
+        const were = [w.orders.featureConfig, invoices.featureConfig];
+        const keys = ["invoice_edit_moves_stock", "invoice_edit_before_delivery"];
+        const featureConfig = {
+          getEffectiveMode: async (_t: string, key: string) =>
+            on && keys.includes(key) ? "on" : "unset",
+        };
+        Object.assign(w.orders, { featureConfig });
+        Object.assign(invoices, { featureConfig });
+        try {
+          await run();
+        } finally {
+          [w.orders.featureConfig, invoices.featureConfig] = were;
+        }
+      };
+      const both = (o: string, body: object) => {
+        const http = request(app.getHttpServer());
+        const sent = { ...body, ackSentRevert: true };
+        return {
+          ask: () => http.post(`/orders/${o}/items/total`).send(sent),
+          save: () => http.patch(`/orders/${o}/items`).send(sent),
+        };
+      };
+      type Sold = { x: string; y: string };
+      const NOTES: Record<string, (f: Sold) => object> = {
+        "its note": (f) => ({ items: [{ id: f.x, action: "UPDATE", notes: "Acme" }] }),
+        "its note beside its own count": (f) => ({
+          items: [{ id: f.x, action: "UPDATE", qty: 5, notes: "Acme" }],
+        }),
+        "the other line's note": (f) => ({ items: [{ id: f.y, action: "UPDATE", notes: "Acme" }] }),
+        "the order's note": () => ({ items: [], orderNotes: "Acme" }),
+      };
+      const KINDS: Kind[][] = [
+        ["DRAFT", "DRAFT"],
+        ["SENT", "SENT"],
+        ["SENT", "DRAFT"],
+      ];
+      const rows = [false, true].flatMap((on) =>
+        ["PENDING", "DELIVERED"].flatMap((status) =>
+          KINDS.flatMap((kinds) =>
+            Object.keys(NOTES)
+              // a count sent back on goods not delivered re-prices its line, as it always has: not a note alone
+              .filter((note) => on || status === "DELIVERED" || !note.includes("count"))
+              .map((note) => [note, status, kinds.join(" + "), on] as const),
+          ),
+        ),
+      );
+      it.each(rows)("%s, %s, %s, invoice-first %s: no amount moves", (note, status, kinds, on) =>
+        switched(on, async () => {
+          const f = await twoPrices(status, kinds.split(" + ") as Kind[]);
+          const before = await amounts(f.o);
+          expect(before.order).toBe(235);
+          expect(before.invoices).toEqual([
+            [75, [2, 37.5, 75]],
+            [160, [3, 50, 150], [1, 10, 10]],
+          ]);
+          const { ask: asks, save: saves } = both(f.o, NOTES[note](f));
+          const asked = await asks();
+          expect([asked.status, asked.body.total]).toEqual([200, 235]);
+          const saved = await saves();
+          expect([saved.status, Number(saved.body.total)]).toEqual([200, 235]);
+          expect(saved.body.invoiceOutOfStep).toBeUndefined();
+          expect(await amounts(f.o)).toEqual(before);
+          const [x, y] = await linesOf(f.o);
+          const { notes } = await w.prisma.order.findUniqueOrThrow({ where: { id: f.o } });
+          const written = { x: x.notes ?? "", y: y.notes ?? "", order: (notes ?? "").trim() };
+          const at = note.startsWith("its") ? "x" : note.includes("line") ? "y" : "order";
+          expect(written).toEqual({ x: "", y: "", order: "", [at]: "Acme" });
+        }),
+      );
+
+      it.each([
+        ["count", { qty: 6 }],
+        ["price", { qty: 5, unitPrice: 46, overrideReason: "Acme" }],
+      ])("a changed %s beside the note is refused as before, and nothing is kept", (_n, change) =>
+        switched(false, async () => {
+          const f = await twoPrices("DELIVERED", ["SENT", "SENT"]);
+          const before = await everything();
+          const items = [{ id: f.x, action: "UPDATE", notes: "Acme", ...change }];
+          const { ask: asks, save: saves } = both(f.o, { items });
+          for (const res of [await asks(), await saves()]) {
+            expect(res.status).toBe(409);
+            expect(res.body).toMatchObject({
+              code: "ORDER_INVOICES_NEED_REVIEW",
+              reason: "SHARED_LINE",
+            });
+          }
+          expect(await everything()).toEqual(before);
+        }),
+      );
+    });
   });
 
   it.each([
