@@ -1040,6 +1040,17 @@ const config = defineConfig({
       },
     },
 
+    // W-3584 (spec 102): a scan in a line's field on New bill; the lookup is answered by page.route.
+    {
+      name: "bill-line-scan",
+      testMatch: /102-bill-line-scan\.spec\.ts/,
+      dependencies: ["setup"],
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: path.join(AUTH_DIR, "operator.json"),
+      },
+    },
+
     // ── Connected mailbox card (F-10b, #2078) ─────────────────────────────────
     // Settings → Email → MailboxCard: every card state at 1440/768/390, Connect Gmail/Outlook,
     // the confirm / error / admin-consent / Google-cancel returns, and Disconnect three ways.
