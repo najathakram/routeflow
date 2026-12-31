@@ -44,7 +44,7 @@ import { runWithImpersonation } from "../tenant/impersonation-context";
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
 const RUN = randomUUID().slice(0, 8);
-const DUE = new Date("2026-12-31T00:00:00.000Z");
+const DUE = new Date("2099-12-31T00:00:00.000Z"); // far ahead: once past, a SENT invoice reads OVERDUE
 const stub = (v: object) => ({ useValue: v });
 
 describeDb("IF-2b: the invoice revision record (real Postgres)", () => {
