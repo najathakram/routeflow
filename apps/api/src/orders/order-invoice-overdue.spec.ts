@@ -1,5 +1,6 @@
 import { readFileSync } from "fs";
 import { join } from "path";
+import { invoiceFingerprint } from "../invoices/invoice-send-state";
 import { ORDER_INVOICES_SELECT } from "./order-payment-credit-notes";
 import { attachOrderInvoiceOverdue } from "./order-invoice-overdue";
 
@@ -123,6 +124,137 @@ describe("attachOrderInvoiceOverdue", () => {
     const d = db([]);
     await run(d, order([]));
     expect(d.$queryRaw).not.toHaveBeenCalled();
+  });
+});
+
+/** W-3704: an invoice that changed after it was emailed says so, with the email's date. Real fingerprints. */
+describe("changedSinceEmailedAt", () => {
+  const AT = new Date("2026-12-10T15:00:00Z");
+  const pay = (amount: number, createdAt: string, method = "CASH", status = "PAID") => ({
+    amount,
+    method,
+    status,
+    paidAt: new Date(createdAt),
+    createdAt: new Date(createdAt),
+    reference: null,
+  });
+  const inv = (id: string, total = 50, payments: ReturnType<typeof pay>[] = []) => ({
+    id,
+    invoiceNumber: id.toUpperCase(),
+    total,
+    items: [{ description: "Widget", qty: 5, subtotal: total }],
+    payments,
+  });
+  const fp = (id: string, variant = "final", total = 50) =>
+    invoiceFingerprint({ ...inv(id, total), variant });
+  type Email = { fp: string | null; at?: Date };
+
+  /** `emails[id]` = the tracked email that counts; "delivery" = a reminder only; absent = never emailed. */
+  const world = (
+    now: ReturnType<typeof inv>[],
+    emails: Record<string, Email | "delivery">,
+    status = "SENT",
+  ) => {
+    const findFirst = jest.fn(async ({ where }: any) => {
+      const e = emails[where.entityId] as Email;
+      return { createdAt: e.at ?? AT, meta: { to: "a@acme.test", fp: e.fp } };
+    });
+    const findUnique = jest.fn(async ({ where }: any) => now.find((i) => i.id === where.id));
+    const $queryRaw = jest.fn(async (q: any) =>
+      JSON.stringify(q).includes("invoice.emailed")
+        ? now.map(({ id }) => ({
+            id,
+            sentAt: null,
+            hasRow: !!emails[id],
+            tracked: emails[id] ? emails[id] !== "delivery" : null,
+            emailId: `e-${id}`,
+          }))
+        : [],
+    );
+    const tenant = { $queryRaw, auditLog: { findFirst }, invoice: { findUnique } };
+    const o = {
+      id: "o1",
+      customerId: "c1",
+      invoices: now.map(({ id }) => ({ id, status })) as Array<{
+        id: string;
+        isOverdue?: boolean;
+        changedSinceEmailedAt?: string;
+      }>,
+    };
+    const d = { $queryRaw, $executeRaw: jest.fn(), getTenantId: () => "t1" };
+    return { d: { ...d, forTenant: () => tenant }, o, findFirst, findUnique, $queryRaw };
+  };
+  const stamps = async (w: ReturnType<typeof world>, user?: unknown) => {
+    await run(w.d, w.o, user);
+    return w.o.invoices.map((i) => i.changedSinceEmailedAt);
+  };
+  const LATER = new Date("2026-12-12T09:00:00Z");
+
+  it.each<[string, Email | "delivery" | undefined, string | undefined]>([
+    ["never emailed", undefined, undefined],
+    ["emailed, same", { fp: fp("i1") }, undefined],
+    ["emailed, then changed", { fp: fp("i1", "final", 40) }, AT.toISOString()],
+    ["emailed again after the change", { fp: fp("i1"), at: LATER }, undefined],
+    ["emailed before tracking", { fp: null }, undefined],
+    ["only a reminder went out", "delivery", undefined],
+    ["emailed as draft, now final, same lines", { fp: fp("i1", "draft") }, undefined],
+    ["emailed as draft, lines changed", { fp: fp("i1", "draft", 40) }, AT.toISOString()],
+  ])("%s", async (_n, email, want) => {
+    expect(await stamps(world([inv("i1")], email ? { i1: email } : {}))).toEqual([want]);
+  });
+
+  const BEFORE = "2026-12-09T09:00:00Z";
+  const AFTER = "2026-12-11T09:00:00Z";
+  const paidBefore = invoiceFingerprint({ ...inv("i1", 50, [pay(10, BEFORE)]), variant: "final" });
+  it.each<[string, ReturnType<typeof inv>, string, string | undefined]>([
+    ["then paid in part", inv("i1", 50, [pay(20, AFTER)]), fp("i1"), undefined],
+    ["then paid in full", inv("i1", 50, [pay(50, AFTER)]), fp("i1"), undefined],
+    ["then a credit applied", inv("i1", 50, [pay(5, AFTER, "CREDIT_NOTE")]), fp("i1"), undefined],
+    [
+      "part paid, emailed, then the rest",
+      inv("i1", 50, [pay(10, BEFORE), pay(40, AFTER)]),
+      paidBefore,
+      undefined,
+    ],
+    ["then paid and a line changed", inv("i1", 70, [pay(20, AFTER)]), fp("i1"), AT.toISOString()],
+    ["then a payment from before it removed", inv("i1"), paidBefore, AT.toISOString()],
+    [
+      "then one from before it removed, one added",
+      inv("i1", 50, [pay(10, AFTER)]),
+      paidBefore,
+      AT.toISOString(),
+    ],
+  ])("emailed, %s", async (_n, now, sent, want) => {
+    expect(await stamps(world([now], { i1: { fp: sent } }))).toEqual([want]);
+  });
+
+  it("two invoices, one changed: only that one says so", async () => {
+    const emails = { i1: { fp: fp("i1") }, i2: { fp: fp("i2", "final", 40), at: LATER } };
+    const w = world([inv("i1"), inv("i2")], emails);
+    expect(await stamps(w)).toEqual([undefined, LATER.toISOString()]);
+  });
+
+  it("no emailed invoice, or a void one: nothing more is read", async () => {
+    const never = world([inv("i1")], {});
+    const gone = world([inv("i1")], { i1: { fp: fp("i1", "final", 40) } }, "VOID");
+    for (const w of [never, gone]) {
+      expect(await stamps(w)).toEqual([undefined]);
+      expect(w.$queryRaw).toHaveBeenCalledTimes(2);
+      expect(w.findFirst).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a failed read leaves only this field out", async () => {
+    const w = world([inv("i1")], { i1: { fp: fp("i1", "final", 40) } });
+    w.findUnique.mockRejectedValue(new Error("boom"));
+    expect(await stamps(w)).toEqual([undefined]);
+    expect(w.o.invoices[0].isOverdue).toBe(false);
+  });
+
+  it.each([["DRIVER"], ["CUSTOMER"]])("a %s gets no field and no read", async (role) => {
+    const w = world([inv("i1")], { i1: { fp: fp("i1", "final", 40) } });
+    expect(await stamps(w, { role })).toEqual([undefined]);
+    expect(w.$queryRaw).not.toHaveBeenCalled();
   });
 });
 

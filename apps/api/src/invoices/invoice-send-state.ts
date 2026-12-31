@@ -521,25 +521,46 @@ export async function changedSinceSentNumbers(
   prisma: PrismaLike,
   ids: string[],
 ): Promise<string[]> {
+  return (await changedSinceEmailed(prisma, ids)).flatMap((c) => c.invoiceNumber || []);
+}
+
+/**
+ * The same answer with each invoice's id and the date of the email that counts (W-3704: the order page says it).
+ * `paymentsOnly`: without the payments recorded after that email it is what was emailed, so nothing else changed.
+ */
+export async function changedSinceEmailed(
+  prisma: PrismaLike,
+  ids: string[],
+): Promise<
+  Array<{ id: string; invoiceNumber: string | null; emailedAt: Date; paymentsOnly: boolean }>
+> {
   const db = prisma.forTenant();
   const tenantId = prisma.getTenantId();
-  const changed: string[] = [];
+  const changed: Awaited<ReturnType<typeof changedSinceEmailed>> = [];
   try {
     const emails = await emailsOf(db, tenantId, ids);
     for (const id of ids) {
       const last = await lastEmailRow(db, tenantId, id, emails.get(id));
       const sent = last ? metaOf(last).fp : null;
-      if (!sent?.startsWith(`${FINGERPRINT_VERSION}:`)) continue;
+      if (!last || !sent?.startsWith(`${FINGERPRINT_VERSION}:`)) continue;
       const inv = await db.invoice.findUnique({ where: { id }, include: FINGERPRINT_INCLUDE });
       if (!inv) continue;
-      const same = ["draft", "final"].some(
-        (variant) => invoiceFingerprint({ ...inv, variant }) === sent,
-      );
-      if (!same && inv.invoiceNumber) changed.push(inv.invoiceNumber);
+      const same = (payments: Array<{ createdAt: Date }>) =>
+        ["draft", "final"].some(
+          (variant) => invoiceFingerprint({ ...inv, payments, variant }) === sent,
+        );
+      const before = (p: { createdAt: Date }) => p.createdAt <= last.createdAt;
+      if (same(inv.payments)) continue;
+      changed.push({
+        id,
+        invoiceNumber: inv.invoiceNumber,
+        emailedAt: last.createdAt,
+        paymentsOnly: same(inv.payments.filter(before)),
+      });
     }
   } catch (err) {
     logger.warn(
-      `invoice ${ids[0]}: the changed-since-sent check failed, the email goes without it: ${
+      `invoice ${ids[0]}: the changed-since-sent check failed, the line is left out: ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
@@ -582,7 +603,7 @@ export interface SendEmailOpts {
   shownLastSentAt?: string | null;
 }
 
-type PrismaLike = { forTenant(): any; getTenantId(): string | null | undefined };
+export type PrismaLike = { forTenant(): any; getTenantId(): string | null | undefined };
 
 /** Best-effort audit write AFTER the email was delivered: a failed write is logged, never thrown. */
 export async function recordInvoiceEmailed(
