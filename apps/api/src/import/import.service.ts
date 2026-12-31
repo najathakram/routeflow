@@ -15,6 +15,7 @@ import {
   type PaymentRecorder,
 } from "../invoices/payment-row-writer";
 import type {
+  FamilyJoinDto,
   ImportCostRow,
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -39,6 +40,7 @@ import {
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 import { onePriceLine, ProductsService } from "../products/products.service";
+import { FamilyJoinService } from "../products/family-join.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
   ProductFamilyImportService,
@@ -243,6 +245,7 @@ export class ImportService {
     @Optional() private readonly productImportJobs?: ProductImportJobService,
     // SA-1193 A1-2: the billing page's names for what a skipped column needs (absent in specs where no gate denies).
     @Optional() private readonly requirementLabels?: ImportRequirementLabelService,
+    @Optional() private readonly familyJoin?: FamilyJoinService,
   ) {}
 
   private parseCsv(buffer: Buffer): any[] {
@@ -2500,6 +2503,8 @@ export class ImportService {
     dryRun: boolean;
     /** SA-823: the family header block, present only when the file has a Family column. */
     families?: ImportFamilySummary;
+    /** W-3743: the new products that joined a family by their names, and those a person decides on. */
+    familyJoin?: FamilyJoinDto;
     /** SA-823 section 5: set INSTEAD of a result when the apply was queued; poll GET /import/products/jobs/:id. */
     queued?: { jobId: string; rows: number };
     /** W-3297: the products whose Cost looks like the cost of a whole box. */
@@ -2729,6 +2734,7 @@ export class ImportService {
       return summary;
     };
     let completed = false;
+    const aloneIds: string[] = [];
     try {
       for (let i = 0; i < rawRows.length; i++) {
         opts?.onProgress?.(i, rawRows.length, { created, updated, unchanged, skipped });
@@ -3161,7 +3167,8 @@ export class ImportService {
             this.familyImport!.markAssigned(famPlan!, fam.target);
             anyWrite = true;
           } else {
-            await this.productsService.create(dto as any, { suppressEmit: true });
+            const made = await this.productsService.create(dto as any, { suppressEmit: true });
+            aloneIds.push(made.id);
             anyWrite = true;
           }
           created++;
@@ -3186,6 +3193,8 @@ export class ImportService {
     }
     opts?.onProgress?.(rawRows.length, rawRows.length, { created, updated, unchanged, skipped });
     const families = await finishRun(true);
+    // W-3743: the new products without a Family cell, all at once
+    const familyJoin = await this.familyJoin?.join(aloneIds, { actorId: userId });
 
     // One bulk catalog-changed emission per file, never per row (SA-284 / cause-ruling.md §2.B).
     if (!dryRun && anyWrite) this.productsService.emitCatalogBulkChanged();
@@ -3208,6 +3217,7 @@ export class ImportService {
       skippedColumns,
       dryRun,
       ...(families ? { families } : {}),
+      ...(familyJoin ? { familyJoin } : {}),
       ...boxCosts.result(rowPlans),
     };
   }
