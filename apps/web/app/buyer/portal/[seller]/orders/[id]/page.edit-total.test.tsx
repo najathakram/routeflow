@@ -12,6 +12,8 @@ import BuyerOrderDetailPage from "./page";
 const post = jest.fn();
 const patch = jest.fn();
 let mockOrder: unknown;
+/** Today's pack of the product that can be added. */
+let mockPack: number | null = null;
 jest.mock("next/navigation", () => ({
   useParams: () => ({ seller: "acme", id: "ord-1" }),
   useRouter: () => ({ push: jest.fn() }),
@@ -35,7 +37,9 @@ jest.mock("@/lib/api/buyer", () => ({
   ...jest.requireActual("@/lib/api/buyer"),
   useBuyerOrder: () => ({ data: mockOrder, isLoading: false, refetch: jest.fn() }),
   useBuyerProducts: () => ({
-    data: { data: [{ id: "p-9", name: "Acme Soda", unit: "each", buyerPrice: 70 }] },
+    data: {
+      data: [{ id: "p-9", name: "Acme Soda", unit: "each", buyerPrice: 70, unitsPerBox: mockPack }],
+    },
   }),
 }));
 
@@ -118,6 +122,7 @@ const addSoda = async () => {
 beforeEach(() => {
   jest.clearAllMocks();
   waiting = [];
+  mockPack = null;
   post.mockImplementation(
     () => new Promise((resolve, reject) => waiting.push({ resolve, reject })),
   );
@@ -307,6 +312,25 @@ it.each([
   expect(total().firstElementChild).toHaveAttribute("aria-busy", "false");
 });
 
+it("the order is read again while Edit is open: the edit, its answer and its revision stay", async () => {
+  mockOrder = order([line("A", "p-1", 3, 60)]);
+  const { rerender } = renderWithProviders(<BuyerOrderDetailPage />);
+  edit();
+  qty(0, "4");
+  await asked(1);
+  await reply(0, answer(["p-1", 4, 240]));
+  mockOrder = { ...order([line("B", "p-1", 9, 60)]), revisionNumber: 4 };
+  rerender(<BuyerOrderDetailPage />);
+  await quiet();
+  expect(shown()).toEqual(["$245.00", "$240.00"]);
+  expect(post).toHaveBeenCalledTimes(1);
+  fireEvent.click(save());
+  await waitFor(() => expect(patch).toHaveBeenCalled());
+  // the server refuses it as stale: nobody else's change is written over
+  expect(patch.mock.calls[0][1]).toEqual(post.mock.calls[0][1]);
+  expect(patch.mock.calls[0][1].expectedRevisionNumber).toBe(3);
+});
+
 it("the tiles show the answer; a discount of 0 reads $0.00", async () => {
   open(line("A", "p-1", 3, 60));
   expect(tiles()).toEqual(["$180.00", "$0.00", "$0.00", "$180.00"]);
@@ -432,6 +456,7 @@ const FILE = "../../../../../../../api/src/orders/portal-edit-total.bodies.json"
 const ROWS: Row[] = JSON.parse(readFileSync(join(__dirname, FILE), "utf8"));
 
 const openRow = ({ order: { discount, categoryTax: _levy, ...head }, lines, products }: Row) => {
+  mockPack = products["p-9"]?.unitsPerBox ?? null;
   mockOrder = {
     ...{ ...order([]), ...head, discountAmount: discount, revisionNumber: 0 },
     lineItems: lines.map((l) => ({

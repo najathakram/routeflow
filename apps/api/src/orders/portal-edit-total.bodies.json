@@ -827,6 +827,101 @@
     }
   },
   {
+    "what": "a product with a box of 24 added, 2 of it",
+    "by": [["add", "2:2"]],
+    "products": {
+      "p-1": { "unitsPerBox": null, "price": 10, "casePrice": null, "perPiece": 0 },
+      "p-9": { "unitsPerBox": 24, "price": 70, "casePrice": null, "perPiece": 0 }
+    },
+    "deal": null,
+    "taxRate": null,
+    "order": {
+      "subtotal": 10.0,
+      "tax": 0.0,
+      "categoryTax": 0.0,
+      "shippingFee": 0,
+      "discount": 0,
+      "total": 10.0
+    },
+    "lines": [
+      {
+        "id": "line-1",
+        "productId": "p-1",
+        "boxes": null,
+        "pieces": null,
+        "unitsPerBox": null,
+        "unitLabel": null,
+        "promoFreeUnits": 0,
+        "categoryTaxAmount": 0,
+        "priceType": "STANDARD",
+        "qty": 1,
+        "unitPrice": 10,
+        "subtotal": 10.0
+      }
+    ],
+    "sends": {
+      "items": [
+        { "productId": "p-1", "qty": 1, "orderItemId": "line-1" },
+        { "productId": "p-9", "qty": 2 }
+      ],
+      "namesLines": true,
+      "expectedRevisionNumber": 0
+    },
+    "answer": {
+      "subtotal": 150.0,
+      "tax": 0.0,
+      "categoryTax": 0.0,
+      "shippingFee": 0,
+      "discount": 0,
+      "total": 150.0,
+      "lines": [
+        { "productId": "p-1", "qty": 1, "freeUnits": 0, "unitPrice": 10, "subtotal": 10 },
+        { "productId": "p-9", "qty": 2, "freeUnits": 0, "unitPrice": 70, "subtotal": 140 }
+      ]
+    }
+  },
+  {
+    "what": "the only line taken off",
+    "by": [["1:remove"]],
+    "products": { "p-1": { "unitsPerBox": 12, "price": 18, "casePrice": null, "perPiece": 0 } },
+    "deal": null,
+    "taxRate": null,
+    "order": {
+      "subtotal": 54.0,
+      "tax": 0.0,
+      "categoryTax": 0.0,
+      "shippingFee": 0,
+      "discount": 0,
+      "total": 54.0
+    },
+    "lines": [
+      {
+        "id": "line-1",
+        "productId": "p-1",
+        "boxes": 3,
+        "pieces": 0,
+        "unitsPerBox": 12,
+        "unitLabel": null,
+        "promoFreeUnits": 0,
+        "categoryTaxAmount": 0,
+        "priceType": "STANDARD",
+        "qty": 36,
+        "unitPrice": 18,
+        "subtotal": 54
+      }
+    ],
+    "sends": { "items": [], "namesLines": true, "expectedRevisionNumber": 0 },
+    "answer": {
+      "subtotal": 0.0,
+      "tax": 0.0,
+      "categoryTax": 0.0,
+      "shippingFee": 0,
+      "discount": 0,
+      "total": 0.0,
+      "lines": []
+    }
+  },
+  {
     "what": "two lines of one product, the second to 4, the deal running",
     "by": [["2:4"]],
     "products": { "p-1": { "unitsPerBox": null, "price": 60, "casePrice": null, "perPiece": 0 } },
