@@ -642,7 +642,7 @@ export function useCorrectVendorBillPayment() {
   return useMutation<
     { bill: VendorBill },
     Error,
-    { billId: string; paymentId: string; body: Record<string, string | number> | null }
+    { billId: string; paymentId: string; body: object | null }
   >({
     mutationFn: ({ billId, paymentId, body }) => {
       const url = `/vendor-bills/${billId}/payments/${paymentId}`;

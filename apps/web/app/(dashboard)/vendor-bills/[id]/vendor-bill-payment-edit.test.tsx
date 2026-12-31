@@ -116,24 +116,68 @@ describe("Edit a supplier payment (W-3629)", () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Payment changed" }));
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Payment saved" }));
   });
 
-  it("an amount a colleague corrected meanwhile is not put back by a save that only changes the method", async () => {
-    renderWithProviders(<VendorBillDetailPage />);
-    await open();
-    await userEvent.selectOptions(screen.getByLabelText("Payment method"), "ACH");
-    mockTotal = 50; // corrected by someone else; the first save fails, and the window reads the payment again
+  /** The save fails in the browser; `stored` is what the server holds when the window reads the payment again. */
+  const failedSave = async (stored: number) => {
+    mockTotal = stored;
     mockPatch.mockRejectedValueOnce(new Error("Network Error"));
+    await waitFor(() => expect(save()).toBeEnabled());
     await userEvent.click(save());
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+  };
+  const bodies = () => mockPatch.mock.calls.map(([, body]) => body);
+
+  it("a colleague's amount shows in the untouched box, and a save of the method sends no amount", async () => {
+    renderWithProviders(<VendorBillDetailPage />);
+    const amount = await open();
+    await userEvent.selectOptions(screen.getByLabelText("Payment method"), "ACH");
+    await failedSave(50);
+    await waitFor(() => expect(amount).toHaveValue(50));
     expect(await screen.findByText("This bill will owe $750.00.")).toBeVisible();
     await waitFor(() => expect(save()).toBeEnabled());
     await userEvent.click(save());
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
-    expect(mockPatch.mock.calls.map(([, body]) => body)).toEqual([
-      { method: "ACH" },
-      { method: "ACH" },
-    ]);
+    expect(bodies()).toEqual([{ method: "ACH" }, { method: "ACH" }]);
+  });
+
+  it("typed back after a save whose answer was lost: what was typed is sent, also when it is what the page knew", async () => {
+    renderWithProviders(<VendorBillDetailPage />);
+    const amount = await open();
+    const [method, reference, day] = ["Payment method", /^Reference/, "Payment date"].map((name) =>
+      screen.getByLabelText(name),
+    );
+    const type = (of: string[]) =>
+      [amount, method, reference, day].forEach((box, i) =>
+        fireEvent.change(box as Element, { target: { value: of[i] } }),
+      );
+    type(["500", "ACH", "CHK-2", "2026-11-04"]);
+    await failedSave(500); // it was saved, the answer was lost
+    type(["1000", "CHECK", "CHK-1", "2026-11-03"]);
+    await waitFor(() => expect(save()).toBeEnabled());
+    await userEvent.click(save());
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
+    expect(bodies()[1]).toEqual({
+      amount: 1000,
+      method: "CHECK",
+      reference: "CHK-1",
+      paidAt: "2026-11-03",
+    });
+  });
+
+  it("a typed amount stays when the stored one moves", async () => {
+    renderWithProviders(<VendorBillDetailPage />);
+    const amount = await open();
+    fireEvent.change(amount, { target: { value: "700" } });
+    await failedSave(50);
+    expect(await screen.findByText("This bill will owe $100.00.")).toBeVisible();
+    expect(amount).toHaveValue(700);
+    fireEvent.change(amount, { target: { value: "" } });
+    await userEvent.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter an amount greater than 0.");
+    expect(amount).toHaveValue(null);
+    expect(mockPatch).toHaveBeenCalledTimes(1);
   });
 
   it("a wrong amount and a missing supplier are said in the window; nothing changed sends nothing", async () => {

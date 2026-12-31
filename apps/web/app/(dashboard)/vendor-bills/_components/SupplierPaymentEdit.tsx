@@ -21,7 +21,7 @@ import {
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
-import { tenantDateOf, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
+import { tenantDateOf, useTenantTimeZone } from "@/lib/tenant-timezone";
 
 type Props = { billId: string; payment: VendorBillPayment; onClose: () => void };
 
@@ -36,6 +36,8 @@ export interface SupplierPaymentForm {
   reference: string;
   notes: string;
 }
+
+type Extra = { paidAt: string; supplierId: string };
 
 /** What is typed about a payment to a supplier: the bill page's Record window and the Edit window. */
 export function SupplierPaymentFields({
@@ -175,40 +177,35 @@ function EditForm({
   const id = React.useId();
   const correct = useCorrectVendorBillPayment();
   const { data: suppliers } = useSuppliers();
-  const storedDay = tenantDateOf(payment.paidAt ?? payment.createdAt, zone);
-  // The window reads the payment again after a failed save or a lost connection; what was typed is compared with this.
-  const [opened] = React.useState(now.total);
-  const [form, setForm] = React.useState({
+  // An untouched field shows what is stored now. A typed one stays and is always sent: after a lost answer the page's
+  // figure can be old, so "the same as stored" can't be told here. The server writes nothing when nothing changed.
+  const [typed, setTyped] = React.useState<Partial<SupplierPaymentForm & Extra>>({});
+  const form = {
     amount: roundMoney(now.total).toFixed(2),
     method: payment.method as SelectablePaymentMethod,
-    paidAt: storedDay,
+    paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
     reference: payment.reference ?? "",
     notes: payment.notes ?? "",
     supplierId: "",
-  });
-  const set = (part: Partial<typeof form>) => setForm((f) => ({ ...f, ...part }));
-  useResyncOnZone(
-    zone,
-    (z) => tenantDateOf(payment.paidAt ?? payment.createdAt, z),
-    form.paidAt,
-    (paidAt) => set({ paidAt }),
-  );
+    ...typed,
+  };
+  const set = (part: typeof typed) => setTyped((t) => ({ ...t, ...part }));
   const [amountError, setAmountError] = React.useState("");
   const [error, setError] = React.useState("");
   const [removing, setRemoving] = React.useState(false);
 
   const amount = roundMoney(Number(form.amount));
-  const typed = amount > 0 && amount !== opened ? amount : undefined;
-  const asked = useDebounce(typed);
+  const ask = typed.amount !== undefined && amount > 0 ? amount : undefined;
+  const asked = useDebounce(ask);
   const impact = useBillPaymentImpact(billId, payment.id, asked);
-  const known = impact.data && amount > 0 && asked === typed ? impact.data : null;
+  const known = impact.data && amount > 0 && asked === ask ? impact.data : null;
 
   const save = (body: Parameters<typeof correct.mutate>[0]["body"]) =>
     correct.mutate(
       { billId, paymentId: payment.id, body },
       {
         onSuccess: () => {
-          toast({ title: body ? "Payment changed" : "Payment removed", variant: "success" });
+          toast({ title: body ? "Payment saved" : "Payment removed", variant: "success" });
           onClose();
         },
         onError: (err) => {
@@ -229,16 +226,7 @@ function EditForm({
     if (!(amount > 0)) return;
     if (!form.paidAt) return setError("Enter the payment date.");
     if (known?.needsSupplier && !form.supplierId) return setError("Choose the supplier.");
-    // Only what was changed is sent, so a field someone else just corrected is not put back.
-    const body = {
-      ...(typed && { amount: typed }),
-      ...(form.method !== payment.method && { method: form.method }),
-      ...(form.paidAt !== storedDay && { paidAt: form.paidAt }),
-      ...(form.reference !== (payment.reference ?? "") && { reference: form.reference }),
-      ...(form.notes !== (payment.notes ?? "") && { notes: form.notes }),
-      ...(known?.needsSupplier && { supplierId: form.supplierId }),
-    };
-    if (Object.keys(body).length) save(body);
+    if (Object.keys(typed).length) save(ask ? { ...typed, amount: ask } : typed);
     else onClose();
   };
 

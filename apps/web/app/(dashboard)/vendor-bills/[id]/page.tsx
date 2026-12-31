@@ -2015,7 +2015,7 @@ export default function VendorBillDetailPage() {
       {editingPayment && (
         <SupplierPaymentEdit
           billId={bill.id}
-          payment={editingPayment}
+          payment={bill.payments?.find((p) => p.id === editingPayment.id) ?? editingPayment}
           onClose={() => setEditingPayment(null)}
         />
       )}

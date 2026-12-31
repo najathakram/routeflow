@@ -226,6 +226,7 @@ describeDb("W-3629 correct a payment on one supplier bill — real Postgres", ()
     expect(again.paidAt).toEqual(row.paidAt);
     expect(before.paidAt).not.toEqual(row.paidAt);
     expect(await history(id, "supplier-bill.payment-edited")).toHaveLength(rows);
+    expect(await credits(w)).toEqual([{ amount: 200, balance: 200 }]);
   });
 
   it("a bill without a supplier gets one there, only when money is left over", async () => {
