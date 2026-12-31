@@ -55,12 +55,28 @@ export function paidQty(r: any): number {
   return Math.max(0, Number(r.qty ?? 0) - free);
 }
 
+const freeUnits = (r: any) => Number(r.promoFreeUnits ?? 0) > 0;
+
+/** Billed on more than one live invoice, or with free units: an edit writes its amount as before W-3647, without a discount. */
+export const inParts = (line: HeldOrderLine): boolean =>
+  liveRows(line).length > 1 || [line, ...liveRows(line)].some(freeUnits);
+
+/** Billed on one live invoice, without free units. */
+export const soleBill = (line: HeldOrderLine): boolean =>
+  liveRows(line).length === 1 && !inParts(line);
+
+/** Is the discount of the line and of each of these bills recorded? Only then is it shared, and moved by one typed on a bill. */
+export const recordsDiscount = (
+  line: HeldOrderLine,
+  bills: ReadonlyArray<any> = liveRows(line),
+): boolean => ![line, ...bills].some((r) => r.lineDiscount == null || freeUnits(r));
+
 /**
  * The discount of an order line, or of one bill's row, in full: what every writer of its amount takes off. An old row has
  * what it took off; an old line what its bills (else its newest void one) recorded, if its amount lacks just that.
  */
 export function orderLineDiscount(line: HeldOrderLine | null | undefined): number {
-  if (!line) return 0;
+  if (!line || inParts(line)) return 0;
   const own = line.lineDiscount ?? line.discount;
   if (own != null) return Number(own);
   const at = (r: any) => Number(r.invoice?.createdAt ?? 0);
@@ -75,7 +91,7 @@ export function orderLineDiscount(line: HeldOrderLine | null | undefined): numbe
 }
 
 /** What a line comes to at the price it shows, read the way nearest to `amount`; null where its packs don't say. */
-export function atShownPrice(line: HeldOrderLine, amount: number): number | null {
+function atShownPrice(line: HeldOrderLine, amount: number): number | null {
   const own = heldLineDiscount({ ...line, subtotal: 0 }, amount);
   return own || !Number(line.unitPrice) ? own : null;
 }
@@ -99,8 +115,10 @@ export const lessDiscount = (amount: number, lineDiscount = 0) => ({
 
 /** A rewritten line: its new figures less the discount the stored line holds: at least what its live bills recorded. */
 export function keepLineDiscount(held: HeldOrderLine | null | undefined, next: LineSubtotalInput) {
+  const amount = computeLineSubtotal(next);
+  if (held && inParts(held)) return { subtotal: amount, lineDiscount: null };
   const billed = held ? liveRows(held).reduce((n, r) => n + Number(r.lineDiscount ?? 0), 0) : 0;
-  return lessDiscount(computeLineSubtotal(next), orderLineDiscount(held) || roundMoney(billed));
+  return lessDiscount(amount, orderLineDiscount(held) || roundMoney(billed));
 }
 
 /** An order's total with its lines' discounts added back: a kept discount never makes a check on paid money refuse. */

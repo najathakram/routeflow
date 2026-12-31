@@ -337,13 +337,17 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       await w.p.invoiceItem.updateMany({ where: { tenantId: w.tenantId }, data: none });
     };
     /** Delivery undone, there `more`, another line's price changed on the order, delivered again. */
-    const elsewhere = async (w: Bills, more = async () => undefined as unknown) => {
+    const elsewhere = async (
+      w: Bills,
+      more = async () => undefined as unknown,
+      refused = false,
+    ) => {
       const { where } = w;
       await w.p.order.updateMany({ where, data: { status: "CONFIRMED" } });
       await more();
       const save = w.edit({ B: { unitPrice: 8 } });
       // where invoice edits move stock such an order is changed on its invoices: refused, as on master
-      if (led) await expect(save).rejects.toMatchObject({ status: 409 });
+      if (led || refused) await expect(save).rejects.toMatchObject({ status: 409 });
       else await save;
       await w.p.order.updateMany({ where, data: { status: "DELIVERED" } });
     };
@@ -394,18 +398,18 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
     );
 
     it(
-      "6 at 10.00, 1 free, less 6.00, bills of 5 and 1: the 5 voided and billed again stays 44.00",
+      "6 at 10.00, 1 free, less 6.00, bills of 5 and 1: the 5 voided and billed again, as before W-3647 (W-3856: 44.00)",
       async () => {
         const w = await billed({ lines: [FREE] }, [[5], [1]], led);
         await w.voidAt(0);
         await w.bill(5);
-        expect(await twice(w)).toBe("0.00 + 44.00");
+        expect(await twice(w)).toBe("0.00 + 35.20");
       },
       T,
     );
 
     it(
-      "the same, the new bill of 5 sent, then the line at 11.00 with its free unit kept: 0.00 + 44.00",
+      "the same, the new bill of 5 sent, then the line at 11.00 with its free unit kept (W-3856: 0.00 + 44.00)",
       async () => {
         const w = await billed({ lines: [FREE] }, [[5], [1]], led);
         await w.voidAt(0);
@@ -414,13 +418,13 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
         await w.p.orderItem.updateMany({ where: w.where, data: { unitPrice: 11, subtotal: 49 } });
         const { id } = await w.order();
         await w.run(() => all.h.invoicesService.followPartialPrices(id));
-        expect(await twice(w)).toBe("0.00 + 44.00");
+        expect(await twice(w)).toBe("9.80 + 35.20");
       },
       T,
     );
 
     it(
-      "the same with 11.00 typed on the order: a typed price ends the free unit, so 11.00 + 49.00",
+      "the same with 11.00 typed on the order: a typed price ends the free unit (W-3856: 11.00 + 49.00)",
       async () => {
         const w = await billed({ lines: [FREE] }, [[5], [1]], led);
         await w.voidAt(0);
@@ -431,8 +435,8 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
         if (led) await expect(save).rejects.toMatchObject({ status: 409 });
         else await save;
         await w.p.order.updateMany({ where: w.where, data: { status: "DELIVERED" } });
-        expect(await twice(w)).toBe(led ? "0.00 + 44.00" : "11.00 + 49.00");
-        expect(await w.line()).toBe(led ? "44.00" : "60.00");
+        expect(await twice(w)).toBe(led ? "0.00 + 35.20" : "11.00 + 55.00");
+        expect(await w.line()).toBe(led ? "35.20" : "66.00");
       },
       T,
     );
@@ -442,12 +446,12 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       line: { boxes: units, pieces: 0, unitsPerBox: 4, promoFreeUnits: 1 },
     });
     it(
-      "3 boxes of 4 at 20.00, 1 free, less 6.00, bills of 4, 7 and 1 pieces: the 7 voided and billed again: 34.00",
+      "3 boxes of 4 at 20.00, 1 free, less 6.00, bills of 4, 7 and 1 pieces: the 7 voided and billed again (W-3856: 17.00 last)",
       async () => {
         const w = await billed({ lines: [boxes(3, 6)] }, [[4], [7], [1]], led);
         await w.voidAt(1);
         await w.bill(7);
-        expect(await w.amounts()).toBe("17.00 + 0.00 + 17.00");
+        expect(await w.amounts()).toBe("17.00 + 0.00 + 12.75");
         expect(await w.line()).toBe("34.00");
       },
       T,
@@ -474,7 +478,7 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
         await free.bill(5);
         const made = [typed, free].map(async (w) => (await w.amounts()).split(" + ")[1]);
         // where the invoice leads, a discount typed on a line's only draft moves what isn't billed yet with it: 2.00 left
-        const right = [led ? "78.00" : "76.00", "44.00"];
+        const right = [led ? "78.00" : "76.00", "35.20"]; // W-3856: 44.00
         expect([left, await Promise.all(made)]).toEqual([right, right]);
       },
       T,
@@ -509,11 +513,11 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
         3 * T,
       );
       it.each([
-        [undefined, "34.00"],
-        ["10", "37.40"],
+        [undefined, "34.00", "27.20"],
+        ["10", "37.40", "29.92"],
       ])(
-        "5 at 10.00 and 1 free, less 6.00, 10.00 off, tax %s: the bills come to %s",
-        async (taxRate, total) => {
+        "5 at 10.00 and 1 free, less 6.00, 10.00 off, tax %s: the bills come to %s, the first again: %s (W-3856: the same)",
+        async (taxRate, total, again) => {
           for (const bills of [
             [[5], [1]],
             [[1], [5]],
@@ -527,7 +531,7 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
             await w.voidAt(0); // now the later ones, the free unit too, were billed first
             await w.bill(...bills[0]);
             await twice(w);
-            expect([bills, "again", add(await totals(w))]).toEqual([bills, "again", total]);
+            expect([bills, "again", add(await totals(w))]).toEqual([bills, "again", again]);
           }
         },
         3 * T,
@@ -569,7 +573,7 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
           [2.21, 2.21, 2.94],
           "19.84 + 19.84 + 26.46",
         ],
-        ["5 + 5 at 20.00, 10.00 and 4.00", 20, [5, 5], [10, 4], "90.00 + 96.00"],
+        ["5 + 5 at 20.00, 10.00 and 4.00 (W-3856: 96.00)", 20, [5, 5], [10, 4], "90.00 + 93.00"],
       ] as Array<[string, number, number[], number[], string]>)(
         "%s",
         async (_name, price, bills, typed, want) => {
@@ -628,16 +632,17 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
     it.each([
       ["less 100.00, 50.00", 100, 50, "50.00 + 50.00"],
       ["less 10.00, 5.00", 10, 5, "95.00 + 95.00"],
-      ["H: less 10.00, 2.00", 10, 2, "98.00 + 95.00"],
+      ["H (W-3856: saved): less 10.00, 2.00", 10, 2, "98.00 + 95.00"],
     ])(
       "an old line %s typed on its first bill, the second sent, another line's price changed on the order",
       async (_name, less, typed, want) => {
         const w = await oldBills(less, typed);
         await send(w, 1);
-        await elsewhere(w);
+        // two bills at other amounts than the order's: its save is refused, as before W-3647
+        await elsewhere(w, undefined, typed === 2);
         expect(await twice(w)).toBe(want);
         const other = (await w.list())[0].items.find((r: any) => w.nameOf(r) === "B");
-        expect(money(other.subtotal)).toBe(led ? "7.00" : "8.00");
+        expect(money(other.subtotal)).toBe(led || typed === 2 ? "7.00" : "8.00");
       },
       T,
     );
@@ -753,7 +758,7 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
    * price, the next takes what the line has left (the save puts a sent one back to draft). The same after plain saves. */
   it.each([
     ["the 4 sent, no discount", 0, true, "120.00 + 40.00 of 160.00"],
-    ["the 4 sent, less 10.00", 10, true, "114.00 + 36.00 of 150.00"],
+    ["the 4 sent, less 10.00 (W-3856: 114.00 + 36.00)", 10, true, "120.00 + 40.00 of 160.00"],
     ["both drafts, no discount", 0, false, "120.00 + 40.00 of 160.00"],
   ])(
     "10 at 20.00 billed 6 + 4, %s, the order to 8",

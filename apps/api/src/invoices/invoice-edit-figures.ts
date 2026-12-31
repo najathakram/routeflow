@@ -85,7 +85,7 @@ export async function planEditedLines(a: {
   const matches = matchEditLines(a.items, a.storedRows, a.restampRate);
   const [had, off] = a.off ?? [0, 0];
   // lines that gave way to the invoice's own discount take theirs back first
-  if (off > 0 && roundMoney(a.storedRows.reduce((n, r) => n + Number(r.subtotal), 0)) <= had)
+  if (had > 0 && roundMoney(a.storedRows.reduce((n, r) => n + Number(r.subtotal), 0)) <= had)
     for (const m of matches)
       if (Number(m.row?.lineDiscount ?? 0) > Number(m.row?.discount ?? 0)) m.untouched = false;
   a.beforeBuild?.(matches);

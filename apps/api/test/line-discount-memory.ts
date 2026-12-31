@@ -286,3 +286,46 @@ export async function play(
   }
   return seen;
 }
+
+/** Every live bill's amount [its discount], what is left to bill and the order's line; a plain save of a draft moves nothing. */
+export async function billsAfter(
+  fns: Fns,
+  { less = 0, led = false, bills }: { less?: number; led?: boolean; bills: number[] },
+  steps: Step[],
+): Promise<string> {
+  const w = new OneLine(fns, { unit: "piece", led, less, bills, steps });
+  for (const units of bills) w.bill(units);
+  for (const step of steps) expect(await w.run(step)).toBe(true);
+  const show = () => {
+    const next = w.toBill() ? [`${w.toBill().toFixed(2)} to bill`] : [];
+    const made = w.rows().map((r) => `${Number(r.subtotal).toFixed(2)} [${r.lineDiscount}]`);
+    return `${[...made, ...next].join(" + ")} = ${w.line()[0].toFixed(2)}`;
+  };
+  const shown = show();
+  const draft = w.bills.findIndex((b) => b.status === "DRAFT");
+  if (draft >= 0) await w.run({ do: "page", bill: draft });
+  expect(show()).toBe(shown);
+  return shown;
+}
+
+export type Goods = { units: number; size: number; loose?: number; free: number; price: number; less: number }; // prettier-ignore
+/** The rows of these bills of one line, made in this order; `v` is voided after them and billed again as `parts`. */
+export const billed = (fns: Fns, l: Goods, bills: number[], v = -1, parts: number[] = []) => {
+  const { units, size, loose = 0 } = l;
+  const [qty, goods] = [units * size + loose, (units - l.free + loose / size) * l.price];
+  const lineAmount = Math.max(0, Math.round((goods - l.less) * 100 + 1e-6) / 100);
+  const li = {
+    ...{ id: "line", productId: "p", qty, unitPrice: l.price, promoFreeUnits: l.free },
+    ...(size > 1 ? { boxes: units, pieces: loose, unitsPerBox: size } : { boxes: null }),
+    ...{ subtotal: lineAmount, lineDiscount: l.less, product: { name: "A", unitsPerBox: size } },
+    invoiceItems: [] as any[],
+  };
+  const bill = (n: number) => {
+    const priorBilledQty = li.invoiceItems.reduce((sum, r) => sum + r.qty, 0);
+    li.invoiceItems.push({ ...fns.build(li, n, null, { priorBilledQty }), invoiceId: "i" });
+  };
+  bills.forEach(bill);
+  if (v >= 0) li.invoiceItems.splice(v, 1);
+  parts.forEach(bill);
+  return { lineAmount, rows: li.invoiceItems };
+};

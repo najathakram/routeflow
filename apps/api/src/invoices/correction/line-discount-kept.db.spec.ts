@@ -531,7 +531,7 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
         const w = await world("UNDELIVERED", { lines: [free] });
         await w.save({ A: { notes: "hello" } });
         expect(await w.show()).toMatchObject({ total: 340, orderTotal: 340 });
-        expect((await w.show()).invoice[0]).toContain("less 10");
+        expect((await w.show()).invoice[0]).toContain("less 0"); // free units (W-3856): the amount, no discount shown
       },
       T,
     );

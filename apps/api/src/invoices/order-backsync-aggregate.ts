@@ -101,7 +101,9 @@ export function aggregateInvoiceLines(
       prev.qty += money("qty", it.qty);
       prev.subtotal += money("subtotal", it.subtotal);
       // W-3647: a bill whose amount lacks a discount nobody recorded: the line's own is not known either
-      const unknown = it.lineDiscount == null && !Number(it.discount) && heldLineDiscount(it) > 0;
+      const unknown =
+        Number(it.promoFreeUnits ?? 0) > 0 ||
+        (it.lineDiscount == null && !Number(it.discount) && heldLineDiscount(it) > 0);
       prev.lineDiscount =
         unknown || prev.lineDiscount == null ? null : prev.lineDiscount + orderLineDiscount(it);
       prev.categoryTax += money("category tax", it.categoryTaxAmount);

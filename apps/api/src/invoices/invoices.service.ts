@@ -2618,6 +2618,11 @@ export class InvoicesService {
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
     assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3), after the sale edit; the IF-2p preview asks it too
+    // W-3647: a discount sent without the lines moves a line that gave way to it
+    const gaveWay = dto.items
+      ? undefined
+      : await share.gaveWayLines(this.prisma.forTenant(), inv, dto.discount);
+    if (gaveWay) dto = { ...dto, items: gaveWay };
     // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).
     const mayEdit =
       inv.status !== InvoiceStatus.DRAFT &&
@@ -2677,15 +2682,17 @@ export class InvoicesService {
       });
       await assertOrderItemIdsBelongToOrder(this.prisma.forTenant(), inv.orderId, items); // SA-093a rd6
       // Products (pack + regulated snapshot) and section tax config for the edited lines (mirrors create()).
-      const { productMap, categoryMap, unitsByProduct } = await loadEditCatalog(
-        this.prisma.forTenant(),
-        items,
-        { isStaff: true, prisma: this.prisma, entitlements: this.entitlements },
-      );
+      const readCatalog = (db: any, lines: typeof items) =>
+        loadEditCatalog(db, lines, {
+          isStaff: true,
+          prisma: this.prisma,
+          entitlements: this.entitlements,
+        });
+      let catalog = await readCatalog(this.prisma.forTenant(), items);
       const override = await loadOverride(
         this.prisma,
         { ...inv, items },
-        unitsByProduct,
+        catalog.unitsByProduct,
         actor,
         "request",
         this.entitlements,
@@ -2703,6 +2710,10 @@ export class InvoicesService {
           check: creditCheck,
           tenantId: edit.tenantId,
         });
+        // W-3647: the lines as they are now: another save may have landed since they were read
+        const items = gaveWay ? share.asSent(locked.storedRows) : dto.items!;
+        if (gaveWay) catalog = await readCatalog(tx, items);
+        const { productMap, categoryMap, unitsByProduct } = catalog;
         assertModeUnderLock(locked.invoice, mode, dto.expectedUpdatedAt); // r87: the mode re-checked under the lock
         assertSameOrderLink(locked.invoice, inv); // the pre-read order is the one we locked
         // SA-816: a NaN sibling refuses BEFORE any write; A's own surviving columns are guarded in buildEditedLines.

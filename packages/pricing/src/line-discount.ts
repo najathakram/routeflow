@@ -152,78 +152,48 @@ export function keptDiscounts(
   return roundMoney(lines.reduce((n, l) => n + Number(l.discount ?? 0) * perDollar(l), 0));
 }
 
-/** What an order line's other bills left of it, at the line's own price. With `billedQty` alone they were made in order. */
+/** What an order line's other bills left of it, at the line's own price. */
 export interface LineLeft {
-  /** The whole line's goods, before its discount. */
+  /** The whole line: before its discount, or its amount where `discountLeft` isn't set. */
   goods: number;
   billedQty: number;
-  freeGiven?: number;
-  /** What those bills are paid for; and the goods they leave, which the line's last bill gets where only cents differ. */
-  paidBefore?: number;
+  /** What no other bill gives of the line's discount. Not set: not known, the amount alone is shared, as before W-3647. */
+  discountLeft?: number;
+  /** The goods the other bills left: the line's last bill gets them where only cents differ. */
   goodsLeft?: number;
-  /** Set where the line's amount is its bills' at more than one price: `goodsLeft` goes over this paid quantity, still open. */
-  openPaid?: number;
-  /** The discount the bill being rebuilt has already, which it keeps; and its free units, while the line still gives them. */
-  own?: number | null;
-  freeKept?: number;
-  discountLeft: number;
-  /** The paid quantity that no bill with a discount of its own holds: what is left of the discount is shared over it. */
-  paidLeft?: number;
-  /** What of its discount the line gave way to the order's own discount, and no bill has yet. */
+  /** Those goods are at the price of a bill since voided, not the line's: a new bill takes its part of them. */
+  atVoided?: boolean;
+  /** What of its discount the line gave way to the order's own discount, and no other bill has. */
   gaveWayLeft?: number;
-  /** Is the discount of the line, and of each of its bills, known? Only then does this bill record its part. */
-  known?: boolean;
-  /** Nothing to share: `goods` is the line's amount, billed in order and in proportion, as before W-3647. */
-  plain?: boolean;
+  /** The discount the bill being rebuilt has already, which it keeps. */
+  own?: number | null;
 }
 
 /**
- * W-3647: one bill of an order line, for the invoice builder and the Split window. Its goods are its part of the line's, in
- * proportion to what is paid for, as with no discount; it takes that part of the discount left. `freeSize`: what one free
- * unit counts in `qty`.
+ * W-3647: one bill of an order line, for the invoice builder and the Split window: its part of the line in proportion, less
+ * its part of the discount left. `freeSize`: what one free unit counts in `qty`.
  */
 export function lineShare(
   line: { qty: number; freeUnits: number; freeSize: number },
   billQty: number,
-  left: LineLeft,
+  { goods, billedQty, discountLeft, goodsLeft = 0, atVoided, gaveWayLeft = 0, own }: LineLeft,
 ): { freeUnits: number; subtotal: number; discount: number; lineDiscount: number | null } {
-  const { goods, billedQty, gaveWayLeft = 0 } = left;
-  if (left.plain) {
-    const free = (q: number) =>
-      line.qty > 0 ? Math.min(line.freeUnits, Math.floor((line.freeUnits * q) / line.qty)) : 0;
-    return {
-      freeUnits: line.qty > 0 ? free(billedQty + billQty) - free(billedQty) : line.freeUnits,
-      ...{ discount: 0, lineDiscount: left.known ? 0 : null },
-      subtotal: prorateLineSubtotal(
-        ...([goods, billQty, line.qty, line.freeUnits, line.freeSize, billedQty] as const),
-      ),
-    };
-  }
-  const paidOf = (qty: number, free: number) => Math.max(0, qty - free * line.freeSize);
-  const basis = paidOf(line.qty, line.freeUnits) || line.qty;
-  const worthOf = (paid: number) => roundMoney((goods * Math.min(paid, basis)) / (basis || 1));
-  const freeThrough = (qty: number) =>
-    Math.min(line.freeUnits, Math.floor((line.freeUnits * qty) / (line.qty || 1) + 1e-9));
-  const given = left.freeGiven ?? freeThrough(billedQty);
-  const before = left.paidBefore ?? paidOf(billedQty, given);
-  const last = billedQty + billQty >= line.qty - 0.0005;
-  const due = Math.max(0, freeThrough(billedQty + billQty) - given);
-  const freeUnits = last
-    ? Math.max(0, line.freeUnits - given)
-    : (left.freeKept ?? Math.min(due, Math.floor(billQty / line.freeSize)));
-  const paid = paidOf(billQty, freeUnits);
-  const next = roundMoney((last ? goods : worthOf(before + paid)) - worthOf(before));
-  const { goodsLeft = next, openPaid } = left;
-  const mixed = openPaid != null;
-  const rest = last || (mixed && paid >= openPaid);
-  const share = mixed && !rest ? roundMoney((goodsLeft * paid) / openPaid) : next;
-  const worth = rest && (mixed || Math.abs(goodsLeft - next) < 0.05) ? goodsLeft : share;
-  const paidLeft = left.paidLeft ?? basis - before;
-  const ofRest = mixed ? paid / (paidLeft || 1) : worth / (worthOf(paidLeft) || 1);
-  const part = paid < paidLeft ? Math.min(1, ofRest) : 1;
-  const lineDiscount = left.own ?? roundMoney(left.discountLeft * part);
-  const taken = Math.min(lineDiscount, worth) - roundMoney(gaveWayLeft * part);
+  const { qty, freeUnits, freeSize } = line;
+  const free = (q: number) =>
+    qty > 0 ? Math.min(freeUnits, Math.floor((freeUnits * q) / qty)) : 0;
+  const bill = {
+    freeUnits: qty > 0 ? free(billedQty + billQty) - free(billedQty) : freeUnits,
+    subtotal: prorateLineSubtotal(goods, billQty, qty, freeUnits, freeSize, billedQty),
+  };
+  if (discountLeft == null) return { ...bill, discount: 0, lineDiscount: null };
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.015;
+  const part = Math.min(1, billQty / (qty - billedQty || 1));
+  if (atVoided || (part === 1 && near(goodsLeft, bill.subtotal)))
+    bill.subtotal = roundMoney(goodsLeft * part);
+  const share = roundMoney(discountLeft * part);
+  const all = discountLeft >= goodsLeft && near(share, bill.subtotal); // all of it off: to the cent
+  const lineDiscount = own ?? (all ? bill.subtotal : share);
+  const taken = Math.min(lineDiscount, bill.subtotal) - roundMoney(gaveWayLeft * part);
   const discount = Math.max(0, roundMoney(taken));
-  const recorded = left.own ?? (left.known === false ? null : lineDiscount);
-  return { freeUnits, subtotal: roundMoney(worth - discount), discount, lineDiscount: recorded };
+  return { ...bill, subtotal: roundMoney(bill.subtotal - discount), discount, lineDiscount };
 }

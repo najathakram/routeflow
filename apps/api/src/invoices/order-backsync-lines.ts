@@ -206,7 +206,13 @@ export async function repriceShortLine(
     prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
   if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
   const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
-  const money = lessDiscount(full, orderLineDiscount(line)); // W-3647
+  // W-3647: a line with free units takes the bill's money in proportion, as before
+  const money = Number(line.promoFreeUnits ?? 0)
+    ? {
+        subtotal: backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty),
+        lineDiscount: null,
+      }
+    : lessDiscount(full, orderLineDiscount(line));
   if (sameValue(line.unitPrice, unitPrice) && money.subtotal === Number(line.subtotal))
     return false;
   const data = { unitPrice, ...money, ...movedPriceLabel(line, agg, invoices) };
