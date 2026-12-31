@@ -431,6 +431,13 @@ export class InventoryController {
     return redactPurchaseOrder(cancelled, await this.inventoryService.costVisibleFor(user));
   }
 
+  /** W-3632: take back a close or a cancel; an order that is already open comes back as it is. */
+  @Post("purchase-orders/:id/reopen")
+  async reopenPO(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    const reopened = await this.inventoryService.reopenPurchaseOrder(id);
+    return redactPurchaseOrder(reopened, await this.inventoryService.costVisibleFor(user));
+  }
+
   // ── Forecasting ── gated on flag.forecasting; everything else on this controller is core inventory.
   @Get("forecasting")
   @UseGuards(PlanFlagGuard)

@@ -124,7 +124,7 @@ describe("lockStopOrdersAndFit runs the cover check after the fit (SA-1101)", ()
     const tx: any = {
       $queryRaw: jest.fn().mockResolvedValue([]),
       $executeRaw: jest.fn().mockResolvedValue(0),
-      order: { findMany: jest.fn().mockResolvedValue([]) },
+      order: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       orderItem: {
         findMany: jest.fn().mockImplementation(async () => {
           calls.push("orderItem.findMany");
