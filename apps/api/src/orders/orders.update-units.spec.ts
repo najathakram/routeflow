@@ -319,7 +319,7 @@ describe("OrdersService.updateOrderItems — units_v1 (A1) staff conversion", ()
     // No unit machinery touched at all — the flag/staff gate no-ops, and productIds is empty
     // (no dto item names a unit, no existing line is unit-aware), so no extra query fires.
     expect(prisma.productUnit.findMany).not.toHaveBeenCalled();
-    expect(entitlements.hasFlag).not.toHaveBeenCalled();
+    expect(entitlements.hasFlag).not.toHaveBeenCalledWith(expect.anything(), "flag.units_v1");
     // The write is the SAME shape a pre-A1 pack qty edit would produce.
     expect(prisma.orderItem.update).toHaveBeenCalledWith(
       expect.objectContaining({

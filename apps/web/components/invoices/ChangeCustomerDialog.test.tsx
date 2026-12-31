@@ -232,6 +232,7 @@ describe("ChangeCustomerDialog", () => {
     expect(mutate.mock.calls[0][0]).toMatchObject({ id: "inv-1", customerId: "c-new" });
     const t = toast.mock.calls[0][0];
     expect(t.title).toBe("Moved to Acme New.");
+    expect(t.description).toBeUndefined();
     t.action.onClick();
     expect(mutateAsync).toHaveBeenCalledWith({
       id: "inv-1",
@@ -240,6 +241,24 @@ describe("ChangeCustomerDialog", () => {
     });
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Back to Acme Old." })),
+    );
+  });
+
+  it("W-3620: a move or an Undo that takes the order off its run says it needs a new stop", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "2026-12-07T10:05:00.000Z", needsStop: true }),
+    );
+    mutateAsync.mockResolvedValue({ needsStop: true });
+    open();
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    const description = "This order needs a new stop.";
+    expect(toast.mock.calls[0][0]).toMatchObject({ title: "Moved to Acme New.", description });
+    toast.mock.calls[0][0].action.onClick();
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Back to Acme Old.", description }),
+      ),
     );
   });
 
@@ -566,6 +585,16 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Void this invoice" }));
     expect(onNextStep).toHaveBeenCalledWith("VOID_INVOICE");
+  });
+
+  it("W-3620: the driver is at the stop: says so and offers no step", async () => {
+    refused("ORDER_LINKED", { detail: "ORDER_STATUS", atStop: true });
+    openOn(withOrder, "order");
+    await submitMove();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The driver is at this stop now. Try again when they finish.",
+    );
+    expect(screen.queryByRole("link", { name: "Open the invoice" })).toBeNull();
   });
 
   it("from the invoice page the same route refusal says why and offers Void this invoice", async () => {
@@ -1354,6 +1383,19 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
       target: { value: "wrong account" },
     });
     expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+  });
+
+  it("W-3620: a sent invoice's result, which stays open, says the order needs a new stop", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "2026-12-07T10:05:00.000Z", needsStop: true }),
+    );
+    openSent(true);
+    await pickNew();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByText("This order needs a new stop.")).toBeInTheDocument();
   });
 
   it("W2: success stays open on the moved-and-returned sentence; Move back posts the old customer with the fresh token and toasts the after-Undo sentence", async () => {

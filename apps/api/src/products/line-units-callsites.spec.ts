@@ -213,6 +213,9 @@ const NON_WRITERS = new Set([
   // W-3300: the nightly check takes the live pack only as the `toPieces` fallback for a stored order line with no own
   // snapshot. Read-only piece count: no line, no write.
   "invoices/nightly-checks.ts",
+  // W-3743 N6: asks only whether a new product has a box size yet, for the note's words. It builds no line and derives no
+  // factor, quantity or price.
+  "products/family-join.service.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");

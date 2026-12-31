@@ -1,5 +1,6 @@
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { isOutOfStepRefusal } from "../invoices/invoice-order-match";
 import type { PrismaService } from "../prisma/prisma.service";
 import { entryTouchesLine } from "./delivered-line-lock";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
@@ -22,23 +23,34 @@ export const notesOnly = (dto: UpdateOrderItemsDto) => {
 const isNote = (i: UpdateOrderItemsDto["items"][number]) =>
   !!i.id && i.notes !== undefined && (i.name ?? i.overrideReason) === undefined;
 
+/** W-3683: notes and nothing else, not even a count or a price sent back as it was. */
+export const notesAlone = (dto: UpdateOrderItemsDto): boolean =>
+  !!notesOnly(dto)?.items.every((i) =>
+    Object.entries(i).every(
+      ([k, v]) => v === undefined || ["id", "notes"].includes(k) || v === "UPDATE",
+    ),
+  );
+
 export interface NotesEdit {
   orderId: string;
   sent: NonNullable<ReturnType<typeof notesOnly>>;
   user: JwtPayload;
   refusal: any;
+  /** W-3683: ONLY `askEditTotal`: called with the written order in the transaction, throws the answer. */
+  stop?: (tx: any) => Promise<never>;
 }
 
 /**
- * W-2783: money on the order's invoices refused a save that only writes notes. All of it was rolled back, so the notes
- * are saved on their own: no bill, stock or balance is read or moved. Any other refusal, or any changed line, stands.
+ * W-2783: money on the order's invoices refused a save that only writes notes, or (W-3683) invoices that can't follow
+ * the order, as when two bill one line. All of it was rolled back, so the notes are saved on their own: no bill, stock
+ * or balance is read or moved. Any other refusal, or any changed line, stands.
  */
 export async function saveNotesAlone(
   prisma: PrismaService,
-  { orderId, sent, user, refusal }: NotesEdit,
+  { orderId, sent, user, refusal, stop }: NotesEdit,
 ) {
   const paid = refusal?.response?.code === API_ERROR_CODES.ORDER_EDIT_INVOICE_HAS_PAYMENTS;
-  if (!paid && !isMoneyRefusal(refusal)) throw refusal;
+  if (!paid && !isMoneyRefusal(refusal) && !isOutOfStepRefusal(refusal)) throw refusal;
   const tenantId = prisma.getTenantId();
   await prisma.tenantTransaction(async (tx) => {
     await lockEditedOrder(tx, orderId, tenantId);
@@ -56,6 +68,7 @@ export async function saveNotesAlone(
         data: { notes: `${notes ?? ""}\n${sent.orderNotes}` },
       });
     }
+    await stop?.(tx);
     await appendStoredRevisionInTx(tx, tenantId, orderId, "EDIT", user, sent.orderNotes);
   });
   return readEditedOrder(prisma, orderId);

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { cn } from "@routeflow/ui/web";
-import { useListboxNav } from "@/lib/use-listbox-nav";
+import { revealOpenedList, useListboxNav } from "@/lib/use-listbox-nav";
 import { WriteButton } from "@/lib/read-only-gate";
 import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
 import { sellableHiddenText, type HeldMatches } from "@/lib/api/sellable-customers";
@@ -30,6 +30,8 @@ interface Props<C extends PickerCustomer> {
   onCreateNew?: (name: string) => void;
   error?: string;
   inputRef: React.Ref<HTMLInputElement>;
+  /** W-2975: the list pushes the content below it down, for a window that scrolls its body (it would clip a hanging list). */
+  listInFlow?: boolean;
 }
 
 /**
@@ -50,6 +52,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
   onCreateNew,
   error,
   inputRef,
+  listInFlow = false,
 }: Props<C>) {
   const show = listOpen && !!value && (results.length > 0 || searched);
   const nav = useListboxNav({
@@ -89,10 +92,14 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
       {error && <p className="mt-1 text-xs text-danger">{error}</p>}
       {show && (
         <ul
+          ref={listInFlow ? revealOpenedList : undefined}
           id={nav.listId}
           role="listbox"
           aria-label="Customers"
-          className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown"
+          className={cn(
+            !listInFlow && "absolute left-0 right-0 top-full z-10",
+            "mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown",
+          )}
         >
           {searched && held && (results.length === 0 || held.exactName) && (
             <li role="presentation">
@@ -125,7 +132,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
                 id={nav.optionId(i)}
                 aria-selected={i === nav.highlight}
                 onClick={() => onPick(c)}
-                onMouseEnter={() => nav.setHighlight(i)}
+                {...nav.rowMouse(i)}
                 className={cn(
                   "flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised",
                   i === nav.highlight && "bg-surface-raised",

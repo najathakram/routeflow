@@ -79,6 +79,11 @@ const EXEMPT: Record<string, { writes: number; reason: string }> = {
     writes: 1,
     reason: "a flavor's name after its family's; never category",
   },
+  "products/product-family-links.service.ts": {
+    writes: 1,
+    reason:
+      "joinNew: name, flavor, mark, kind and family of a product in no family; never category, and it keeps its own labels",
+  },
   "products/recipes.service.ts": { writes: 1, reason: "sets kind = RECIPE" },
   "products/product-reactivation-holders.ts": { writes: 1, reason: "sets isActive = false" },
   "products/product-portal-visibility.service.ts": { writes: 1, reason: "sets portalVisible" },

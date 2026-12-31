@@ -18,6 +18,7 @@ import {
   INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE,
   INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE,
   INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT,
+  INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE,
   INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT,
   INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES,
   INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE,
@@ -128,6 +129,7 @@ function refusalOf(
           orderLinked: body.orderLinked === true,
           orderStatus: body.orderStatus,
           onRoad: body.onRoad === true,
+          atStop: body.atStop === true,
           saleStep: body.saleStep,
           otherInvoice: body.otherInvoice,
         })
@@ -314,6 +316,7 @@ export function ChangeCustomerDialog({
       }),
       {
         onSuccess: (moved) => {
+          const note = moved.needsStop ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE : undefined;
           if (oneStep) {
             const mail = invoice.sendState;
             // Stays open on the result, with Move back and Done, no timer (apple-ux #4).
@@ -323,6 +326,7 @@ export function ChangeCustomerDialog({
               name: target.businessName,
               token: moved.updatedAt,
               moveId: moved.customerMoveId,
+              note,
               backId: invoice.customer?.id,
               backName: oldName,
               oneStep: true,
@@ -339,6 +343,7 @@ export function ChangeCustomerDialog({
               name: target.businessName,
               token: moved.updatedAt,
               moveId: moved.customerMoveId,
+              note,
               backId: invoice.customer?.id,
               backName: oldName,
             });
@@ -350,6 +355,7 @@ export function ChangeCustomerDialog({
           const back = invoice.customer?.id;
           toast({
             title: `Moved to ${target.businessName}.`,
+            description: note,
             variant: "success",
             duration: 8000,
             action: back
@@ -364,9 +370,15 @@ export function ChangeCustomerDialog({
                         expectedUpdatedAt: moved.updatedAt,
                         ...(moved.customerMoveId ? { undoOf: moved.customerMoveId } : {}),
                       })
-                      .then(() => {
+                      .then((undone) => {
                         onMoved?.(); // the page re-reads the invoice: its token moved again
-                        toast({ title: `Back to ${oldName}.`, variant: "success" });
+                        toast({
+                          title: `Back to ${oldName}.`,
+                          description: undone.needsStop
+                            ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE
+                            : undefined,
+                          variant: "success",
+                        });
                       })
                       .catch((e) =>
                         toast({
@@ -407,13 +419,14 @@ export function ChangeCustomerDialog({
         expectedUpdatedAt: token,
         ...(moveId ? { undoOf: moveId } : {}),
       })
-      .then(() => {
+      .then((undone) => {
         onMoved?.();
         onClose();
         toast({
           title: phase.oneStep
             ? invoiceCustomerMoveSentUndone(backName ?? oldName)
             : `Back to ${backName}.`,
+          description: undone.needsStop ? INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE : undefined,
           variant: "success",
         });
       })

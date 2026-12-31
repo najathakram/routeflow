@@ -25,6 +25,7 @@ import type {
   UpdateFromOrderInvoiceBlock,
   InvoiceOutOfStep,
   InvoiceRestated,
+  OrderEditTotal,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import type {
@@ -676,20 +677,32 @@ export type OrderItemsSave = {
   invoiceUpdate?: UpdateFromOrderInvoiceBlock;
 } & RestrictionAck;
 
-/** The one items PATCH: the save, and (W-3747) the same save asked only for its return's credit. */
-export function patchOrderItems<T = Order>({
-  id,
-  items,
-  withoutPriceRight,
-  ...rest
-}: OrderItemsSave & { previewReturn?: true }): Promise<T> {
+/** The one items PATCH: the save, and (W-3747) the same save asked only for its return's credit, or (`total`) its figures. */
+export function patchOrderItems<T = Order>(
+  { id, items, withoutPriceRight, ...rest }: OrderItemsSave & { previewReturn?: true },
+  total = false,
+): Promise<T> {
   const send = (lines: ItemUpdate[]) =>
-    apiClient.patch<T>(`/orders/${id}/items`, { items: lines, ...rest }).then((r) => r.data);
+    (total
+      ? apiClient.post<T>(
+          `/orders/${id}/items/total`,
+          { items: lines, ...rest },
+          { timeout: 10_000 },
+        )
+      : apiClient.patch<T>(`/orders/${id}/items`, { items: lines, ...rest })
+    ).then((r) => r.data);
   return send(items).catch((err) => {
     if (withoutPriceRight && isPriceEditRefusal(err)) return send(withoutPriceRight);
     throw err;
   });
 }
+
+/** W-3683: what the save of this edit would store. Nothing is kept, so the save itself still asks about a sent invoice. */
+export const askOrderEditTotal = (edit: OrderItemsSave) =>
+  patchOrderItems<OrderEditTotal>(
+    { ...edit, ackSentRevert: true, expectedRevisionNumber: undefined },
+    true,
+  );
 
 export function useUpdateOrderItems(
   options?: LocalErrorToastOption & { lineDeliveredToast?: boolean },

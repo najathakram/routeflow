@@ -166,3 +166,33 @@ it("Total quantity reads a bare line of a boxed product as boxes", async () => {
   const dt = await screen.findByText("Total quantity");
   expect(dt.parentElement!.textContent).toBe("Total quantity2 boxes");
 });
+
+// W-3683: a cancel marks every line CANCELLED and keeps the total, so the tax row stays; a line taken off earlier has qty 0.
+it("a cancelled order's rows add up to its total, without the line taken off before", async () => {
+  const gone = { ...order.lineItems[1], id: "li-3", qty: 0, subtotal: 0, categoryTaxAmount: 3 };
+  const lineItems = [
+    { ...order.lineItems[0], subtotal: 60, categoryTaxAmount: 7 },
+    { ...order.lineItems[1], subtotal: 40 },
+    gone,
+  ].map((l) => ({ ...l, status: "CANCELLED" }));
+  const figures = { subtotal: 100, discountAmount: 10, tax: 7.43, total: 104.43 };
+  const data = { ...order, ...figures, status: "CANCELLED", lineItems };
+  get.mockImplementation((url: string) => {
+    if (url === "/orders/o1") return Promise.resolve({ data });
+    if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons: [] } });
+    return Promise.resolve({ data: [] });
+  });
+  render(
+    <Providers>
+      <OrderDetailPage />
+    </Providers>,
+  );
+  const card = (await screen.findByText("Order total", { selector: "dt" })).closest("dl")!;
+  const row = (label: string) => {
+    const dt = [...card.querySelectorAll("dt")].find((el) => el.textContent === label);
+    return Number((dt?.nextElementSibling?.textContent ?? "0").replace(/[$,]/g, ""));
+  };
+  const rows = ["Subtotal", "Discount", "Tax", "Regulated tax", "Shipping"].map(row);
+  expect(rows).toEqual([100, -10, 7.43, 7, 0]);
+  expect(rows.reduce((n, r) => n + r, 0)).toBeCloseTo(row("Order total"), 2);
+});
