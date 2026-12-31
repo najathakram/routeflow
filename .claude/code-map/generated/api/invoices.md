@@ -188,7 +188,7 @@
 - `apps/api/src/invoices/out-of-step-report.job.ts`: `outOfStepReportMode()`, `interface OutOfStepRunResult`, `OutOfStepReportJob{runScheduled(), reportOutOfStep()}`
 - `apps/api/src/invoices/overdue-sweep.service.ts`: `OVERDUE_SWEEP_ENV`, `OVERDUE_SWEEP_MODES`, `type OverdueSweepMode`, `OVERDUE_SWEEP_DEFAULT`, `OVERDUE_SWEEP_FAIL_CLOSED`, `overdueSweepMode(env)`, `SWEPT_INVOICE_STATUSES`, `OverdueSweepService{runScheduled(), markOverdue(now, mode)}`, `markOverdueForTenant(prisma, tenantId, now, opts)`
 - `apps/api/src/invoices/own-credit.ts`: `useOwnCreditInTx(tx, ctx, invoiceId, raise)`
-- `apps/api/src/invoices/pack-at-sale.ts`: `packAtSaleByProduct(db, items)`, `priorUnitsPerBoxMap(items)`, `toSaleLedgerLines(items, packMap)`
+- `apps/api/src/invoices/pack-at-sale.ts`: `packAtSaleByProduct(db, items)`, `priorUnitsPerBoxMap(items, lines)`, `toSaleLedgerLines(items, packMap)`
 - `apps/api/src/invoices/paid-window-bounds.ts`: `tenantCalendarDayStart(dateStr, timeZone)`, `tenantCalendarDayEnd(dateStr, timeZone)`
 - `apps/api/src/invoices/paper-product-totals.ts`: `type PaperLine`, `paperLineProduct({…})`, `paperProductTotals(lines, picked)`
 - `apps/api/src/invoices/partial-invoice-cas.ts`: `assertPartialRequestShape(items)`, `INVOICE_LINE_CAS_FIELDS`, `bumpInvoicedQtyCas(tx, items, itemById)`

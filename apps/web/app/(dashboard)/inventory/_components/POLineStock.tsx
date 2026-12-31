@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { StockPositionItem } from "@routeflow/types";
 import { poLinePriceText, stockPositionLines } from "@routeflow/pricing";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 
 const TEXT = "mt-0.5 text-[10px] text-navy/50";
 
@@ -30,6 +31,7 @@ export function POLineStock({
   /** W-1479: this line's per-piece cost on the order being written (`resolvePOLine(line, pack).unitCost`). */
   thisCost?: number | null;
 }) {
+  const { shown } = useCostDisplay();
   if (item) {
     const parts = stockPositionLines(item, livePack, { reservedComplete });
     const tagged = parts.find((p) => p.key === "onHand") ?? parts.find((p) => p.key === "recipe");
@@ -56,7 +58,7 @@ export function POLineStock({
             </React.Fragment>
           ))}
         </p>
-        {cost && (
+        {cost && shown && (
           <p
             className={TEXT}
             data-testid="po-line-cost"

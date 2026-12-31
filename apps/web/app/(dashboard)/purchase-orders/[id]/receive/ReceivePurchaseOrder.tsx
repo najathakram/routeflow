@@ -13,6 +13,7 @@ import { usePageTitle } from "@/lib/page-title-context";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
+import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { getStoredUser, isAccountAdmin } from "@/lib/auth";
 import { unitsLabel } from "@/lib/stock-label";
 import { PurchaseOrderScanBar } from "../../../inventory/_components/PurchaseOrderScanBar";
@@ -323,7 +324,10 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     >
       {leave.dialog}
       <div>
-        <h2 className="text-lg font-semibold text-navy">Receive {po.poNumber}</h2>
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="text-lg font-semibold text-navy">Receive {po.poNumber}</h2>
+          {!costHidden(po) && <CostEye />}
+        </div>
         <p className="text-sm text-navy/70">
           <span className="break-words [overflow-wrap:anywhere]">
             {po.supplier?.name ? `${po.supplier.name}. ` : ""}
@@ -440,9 +444,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                     {st.accepted}
                   </span>{" "}
                   pcs
-                  {en.damaged > 0 && !st.hold && !costHidden(po)
-                    ? `. Damaged value ${formatMoney(st.damagedValue)}`
-                    : ""}
+                  {en.damaged > 0 && !st.hold && !costHidden(po) && (
+                    <>
+                      . Damaged value <Cost>{formatMoney(st.damagedValue)}</Cost>
+                    </>
+                  )}
                 </p>
                 {st.hold && (
                   <p role="alert" className="mt-1 text-xs font-medium text-danger">

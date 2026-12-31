@@ -159,6 +159,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
+import { InvoiceAddress } from "./_components/InvoiceAddress";
 import { InvoiceNotes } from "./_components/InvoiceNotes";
 import { useAuth } from "@/lib/auth-context";
 import { ReviewFlagNotice } from "@/components/ReviewFlagNotice";
@@ -499,6 +500,7 @@ export default function InvoiceDetailPage() {
   const [showOther, setShowOther] = React.useState(false);
   // IF-2.13: the history read needs FINANCE or ORDERS; with both off the row is not offered.
   const deniedGroups = useDeniedGroups();
+  const financeAllowed = !deniedGroups.includes("FINANCE");
   const revisionRowAllowed = !(deniedGroups.includes("FINANCE") && deniedGroups.includes("ORDERS"));
   const savedIssued = useSearchParams()?.get("saved") === "issued"; // IF-2.13: just saved an issued edit
   const { setTitle } = usePageTitle();
@@ -1777,11 +1779,13 @@ export default function InvoiceDetailPage() {
                 {invoice.customer?.contactName && (
                   <p className="text-sm text-navy/70">{invoice.customer.contactName}</p>
                 )}
-                {invoice.customer?.address && (
-                  <p className="mt-1 text-xs text-navy/70 whitespace-pre-line">
-                    {invoice.customer.address}
-                  </p>
-                )}
+                <InvoiceAddress invoice={invoice} kind="billTo" mayEdit={financeAllowed} />
+                <InvoiceAddress
+                  invoice={invoice}
+                  kind="shipTo"
+                  title="Ship To"
+                  mayEdit={financeAllowed}
+                />
               </div>
               <div className="text-right space-y-1">
                 <p className="eyebrow-label mb-1.5">Invoice Details</p>

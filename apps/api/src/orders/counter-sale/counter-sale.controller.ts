@@ -18,6 +18,7 @@ import { Roles } from "../../auth/decorators/roles.decorator";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { CostRead, redactQuickKeys } from "../../common/cost-fields";
 import { requireIdempotencyKey } from "./required-idempotency-key";
 import { COUNTER_SALE_METHODS, CounterSaleDto } from "./counter-sale.dto";
 import type { CounterPaymentMethod } from "./counter-sale-payment";
@@ -68,6 +69,7 @@ export class CounterSaleController {
    * OPERATOR (admits TENANT_ADMIN), read-only, tenant-scoped; a missing or unknown register is the default
    * ("main"). Two segments deep and declared before the parameterised by-key route, so no `:id` route can take it.
    */
+  @CostRead(redactQuickKeys)
   @Get("counter-sale/quick-keys")
   @UseGuards(RolesGuard, TillPermissionGuard)
   @Roles(UserRole.OPERATOR)

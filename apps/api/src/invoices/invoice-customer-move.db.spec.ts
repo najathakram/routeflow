@@ -187,6 +187,28 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     });
   });
 
+  it("W-3703: a move empties the invoice's own addresses, an exact Undo brings them back, a plain move back doesn't", async () => {
+    const s = await draft("addresses");
+    const other = await customerOf(s);
+    const own = {
+      billTo: { line1: "5 Office Ave", city: "Austin", state: "TX", zip: "78702" },
+      shipTo: { line1: "9 Dock Rd", city: "Waco", state: "TX", zip: "76701" },
+    };
+    const stored = async () => {
+      const { billTo, shipTo } = (await prisma.invoice.findUnique({ where: { id: s.inv.id } }))!;
+      return { billTo, shipTo };
+    };
+    const none = { billTo: null, shipTo: null };
+    await prisma.invoice.update({ where: { id: s.inv.id }, data: own });
+    const out: any = await move(s, other.id);
+    expect(await stored()).toEqual(none);
+    await move(s, s.customerId, { undoOf: out.customerMoveId });
+    expect(await stored()).toEqual(own);
+    await move(s, other.id);
+    await move(s, s.customerId);
+    expect(await stored()).toEqual(none);
+  });
+
   it("re-stamps each line's MSRP from the new customer, and never touches a billed column", async () => {
     const s = await draft("msrp");
     const b = await customerOf(s);

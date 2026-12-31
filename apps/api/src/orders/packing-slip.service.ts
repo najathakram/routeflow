@@ -17,6 +17,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
+import { InvoiceStatus } from "@prisma/client";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
@@ -86,6 +87,7 @@ export class PackingSlipService {
             shippingCarrier: true,
             shippingTrackingNumber: true,
             notes: true,
+            invoices: { where: { status: { not: InvoiceStatus.VOID } }, select: { shipTo: true } }, // W-3703
             customer: {
               select: {
                 businessName: true,
@@ -201,6 +203,7 @@ export class PackingSlipService {
         status: true,
         shippingCarrier: true,
         shippingTrackingNumber: true,
+        shipTo: true,
         order: { select: { fulfillPath: true, status: true, notes: true } },
         customer: {
           select: {

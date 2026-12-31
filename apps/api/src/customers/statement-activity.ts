@@ -97,6 +97,7 @@ export function activityEvents(
 
   for (const inv of invoices) {
     if (inv.status === WRITTEN_OFF && !inv.writtenOffAt) continue; // A3: out at every date
+    if (inv.total < 0) continue; // a credit-only document: the reader owes nothing on it (clamped at 0); W-1769
     let issueDay = calendarDateFromIso(inv.issueDate);
     if (issueDay > toDay) {
       // Dated after today on a period that ends today: the reader's today body owes it (no issue cut), so it lands on the last day.

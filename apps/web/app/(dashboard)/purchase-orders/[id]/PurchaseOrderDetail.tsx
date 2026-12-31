@@ -17,6 +17,7 @@ import { useProducts, useProductsByIds } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
 import {
   useCancelPurchaseOrder,
@@ -215,6 +216,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         action={
           <div className="flex flex-wrap items-center gap-2">
             {poStatusBadge(po.status)}
+            {!hidden && <CostEye />}
             {actions.edit && !editing && (
               <Button
                 size="sm"
@@ -308,7 +310,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         <div>
           <dt className="text-xs font-medium text-navy/70">Total</dt>
           <dd className="font-medium text-navy" data-testid="po-total">
-            {hidden ? <HiddenCost /> : formatMoney(poDisplayTotal(po))}
+            {hidden ? <HiddenCost /> : <Cost>{formatMoney(poDisplayTotal(po))}</Cost>}
           </dd>
         </div>
         <div>
@@ -402,7 +404,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         )}
       </section>
 
-      <PoReconciliation poId={po.id} nameById={catalogById} />
+      <PoReconciliation poId={po.id} nameById={catalogById} ownEye={hidden} />
 
       <LandedCharges po={po} />
 
@@ -440,7 +442,9 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                       ) : r.unitCost == null ? (
                         "—"
                       ) : (
-                        `$${r.unitCost.toFixed(boxedProductIds.has(r.productId) ? 4 : 2)}`
+                        <Cost>
+                          {`$${r.unitCost.toFixed(boxedProductIds.has(r.productId) ? 4 : 2)}`}
+                        </Cost>
                       )}
                     </td>
                     <td className="px-3 py-2 text-navy/70">{r.receivedBy?.username ?? "—"}</td>

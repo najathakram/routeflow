@@ -34,13 +34,18 @@ const PRODUCT = "id name sku unit unitsPerBox";
 const CUSTOMER = `id businessName displayName contactName salutation firstName lastName customerType phone mobile email
   fulfillPath isTaxExempt invoiceUnitDefault pricingTier defaultPaymentTerms isWalkIn createdAt updatedAt`;
 
+const address = only("id label line1 line2 city state zip isDefault addressType");
+const ADDRESSES = { billTo: address, shipTo: address };
+export const savedAddresses = only("id", ADDRESSES);
+
 export const invoice = only(
   `id invoiceNumber status issueDate dueDate createdAt updatedAt sentAt viewedAt customerId orderId subtotal taxAmount
   discount discountTaxBase shippingFee total notes terms paymentTermsLabel referenceNumber subject lineGrouping
   issueSaleOffered deliverLater pendingMirror sendLocked orderRevisionNumber leftAsDraft pdfVariant hideOriginalPrice
   hidePerPiece showCategorySummary editAction linesEditableBeforeDelivery isOverdue emailed`,
   {
-    customer: only(CUSTOMER),
+    ...ADDRESSES,
+    customer: only(CUSTOMER, { addresses: address }),
     order: only("orderNumber status"),
     sendState: only("state lastSentAt lastSentTo"),
     items: only(
@@ -61,7 +66,7 @@ export const invoice = only(
 export const sold = only("id", { sold: only("name headline") }); // W-3656: names and counts
 export const customer = only(CUSTOMER, {
   user: only("status"),
-  addresses: only("id label line1 line2 city state zip isDefault addressType"),
+  addresses: address,
   tagAssignments: only("", { tag: only("id name color") }),
 });
 export const createdCustomer = only("", { customer });
@@ -108,6 +113,7 @@ export const invoiceDetail: Answer = (row, who) => {
   const out = {
     ...withFigures(row, who),
     ...(who.access === "INVOICES_AND_PAYMENTS" ? only("", { payments })(row) : {}),
+    addressesEditable: who.editable || who.mayEdit,
     editableByMe: who.editable || (who.mayEdit && row.status === "DRAFT"),
   };
   return who.mayEdit ? { ...withReasons(out, row), ...editFields(row) } : out;
