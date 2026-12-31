@@ -28,15 +28,13 @@ import {
   type CreditMemoQuote,
 } from "@/lib/api/credit-memos";
 import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
-import { AnchoredList } from "@/components/AnchoredList";
+import { SearchPickList } from "@/components/SearchPickList";
 import { useCustomer, useCustomers } from "@/lib/api/customers";
 import { useInvoice, useInvoiceSettings, useInvoices } from "@/lib/api/invoices";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
 import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
-import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
-import { useListboxNav } from "@/lib/use-listbox-nav";
 import {
   InlineReturnSection,
   type InlineReturnSectionState,
@@ -151,8 +149,6 @@ export function CreditMemoForm({
   const [picked, setPicked] = React.useState<MemoCustomer | null>(customer ?? null);
   const [term, setTerm] = React.useState("");
   const [debounced, setDebounced] = React.useState("");
-  const [listOpen, setListOpen] = React.useState(false);
-  const customerAnchorRef = React.useRef<HTMLDivElement>(null);
   const [mode, setMode] = React.useState<"products" | "amount">("products");
   const [noProducts, setNoProducts] = React.useState<
     keyof typeof NO_PRODUCTS_WORDS | "unknown" | null
@@ -429,25 +425,7 @@ export function CreditMemoForm({
   }
 
   const openBalance = picked?.openBalance ?? fullCustomer?.openBalance;
-  const shown: MemoCustomer[] = (customersData?.data ?? []).slice(0, 8);
-  const customerList = listOpen && !!term && !!debounced;
-  const pickCustomer = (c: MemoCustomer) => {
-    setPicked(c);
-    setTerm("");
-    setDebounced("");
-  };
-  const nav = useListboxNav({
-    items: shown,
-    open: customerList,
-    onPick: pickCustomer,
-    onClose: () => setListOpen(false),
-    resetKey: term,
-    idPrefix: "memo-customer",
-  });
-  const leave = useDismissOnLeave(setListOpen);
-  React.useEffect(() => {
-    document.getElementById(nav.optionId(nav.highlight))?.scrollIntoView?.({ block: "nearest" });
-  }, [nav.highlight]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = customersData?.data ?? [];
   const modeButton = (value: "products" | "amount", label: string) => (
     <button
       type="button"
@@ -600,59 +578,31 @@ export function CreditMemoForm({
               )}
             </div>
           ) : (
-            <div ref={customerAnchorRef} className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
-              <input
-                type="search"
-                placeholder="Search by business name…"
-                value={term}
-                onChange={(e) => {
-                  setTerm(e.target.value);
-                  setListOpen(true);
-                }}
-                onClick={() => setListOpen(true)}
-                onBlur={leave.inputProps.onBlur}
-                onKeyDown={(e) => {
-                  leave.inputProps.onKeyDown(e); // Tab closes
-                  if (e.key === "ArrowDown") setListOpen(true);
-                  nav.onKeyDown(e);
-                }}
-                {...nav.inputProps}
-                className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy"
-              />
-              <AnchoredList anchorRef={customerAnchorRef} open={customerList} maxHeight={224}>
-                <div {...leave.listProps}>
-                  <ul id={nav.listId} role="listbox" aria-label="Customers">
-                    {shown.length === 0 && (
-                      <li role="status" className="px-3 py-2 text-sm text-navy/70">
-                        No customers found.
-                      </li>
-                    )}
-                    {shown.map((c, i) => (
-                      <li
-                        key={c.id}
-                        role="option"
-                        id={nav.optionId(i)}
-                        aria-selected={i === nav.highlight}
-                        className="aria-selected:bg-surface-raised"
-                      >
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
-                          onClick={() => pickCustomer(c)}
-                        >
-                          <span className="font-medium">{c.businessName}</span>
-                          {c.contactName && (
-                            <span className="text-xs text-navy/70">{c.contactName}</span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </AnchoredList>
-            </div>
+            <SearchPickList<MemoCustomer>
+              label="Customers"
+              icon={
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
+              }
+              placeholder="Search by business name…"
+              value={term}
+              onValueChange={setTerm}
+              items={shown.slice(0, 8)}
+              ready={!!term && !!debounced}
+              empty="No customers found."
+              onPick={(c) => {
+                setPicked(c);
+                setTerm("");
+                setDebounced("");
+              }}
+              className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy"
+              rowClassName="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
+              renderRow={(c) => (
+                <>
+                  <span className="font-medium">{c.businessName}</span>
+                  {c.contactName && <span className="text-xs text-navy/70">{c.contactName}</span>}
+                </>
+              )}
+            />
           )}
 
           {picked && (

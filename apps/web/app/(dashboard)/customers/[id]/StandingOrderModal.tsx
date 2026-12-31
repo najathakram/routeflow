@@ -3,7 +3,7 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Modal, Button, cn, useToast } from "@routeflow/ui/web";
-import { AnchoredList } from "@/components/AnchoredList";
+import { SearchPickList } from "@/components/SearchPickList";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
@@ -15,8 +15,6 @@ import {
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { closeListFirst, keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { newClientId } from "@/lib/new-client-id";
-import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
-import { useListboxNav } from "@/lib/use-listbox-nav";
 
 // ─── Day of week config ───────────────────────────────────────────────────────
 
@@ -83,8 +81,6 @@ export function StandingOrderModal({
   // Product search state
   const [productSearch, setProductSearch] = React.useState("");
   const [debouncedProductSearch, setDebouncedProductSearch] = React.useState("");
-  const [listOpen, setListOpen] = React.useState(false);
-  const productAnchorRef = React.useRef<HTMLDivElement>(null);
   const [lineItems, setLineItems] = React.useState<LineItem[]>([]);
   const [nameError, setNameError] = React.useState("");
   const [daysError, setDaysError] = React.useState("");
@@ -162,20 +158,6 @@ export function StandingOrderModal({
     setDebouncedProductSearch("");
     setItemsError("");
   };
-
-  const productList = listOpen && !!productSearch && filteredProducts.length > 0;
-  const nav = useListboxNav<any>({
-    items: filteredProducts,
-    open: productList,
-    onPick: addLineItem,
-    onClose: () => setListOpen(false),
-    resetKey: productSearch,
-    idPrefix: "standing-order-product",
-  });
-  const leave = useDismissOnLeave(setListOpen);
-  React.useEffect(() => {
-    document.getElementById(nav.optionId(nav.highlight))?.scrollIntoView?.({ block: "nearest" });
-  }, [nav.highlight]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const removeLineItem = (tempId: string) => {
     setLineItems((prev) => prev.filter((li) => li.tempId !== tempId));
@@ -363,60 +345,34 @@ export function StandingOrderModal({
               Products <span className="text-danger">*</span>
             </p>
 
-            <div ref={productAnchorRef}>
-              <input
-                type="search"
-                placeholder="Search products to add…"
-                value={productSearch}
-                onChange={(e) => {
-                  setProductSearch(e.target.value);
-                  setItemsError("");
-                  setListOpen(true);
-                }}
-                onClick={() => setListOpen(true)}
-                onBlur={leave.inputProps.onBlur}
-                onKeyDown={(e) => {
-                  leave.inputProps.onKeyDown(e); // Tab closes
-                  if (e.key === "ArrowDown") setListOpen(true);
-                  nav.onKeyDown(e);
-                }}
-                {...nav.inputProps}
-                className={cn(
-                  "h-10 w-full rounded border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:outline-none focus:ring-2 focus:ring-brand-500",
-                  itemsError && lineItems.length === 0 ? "border-danger" : "border-surface-border",
-                )}
-              />
-              <AnchoredList anchorRef={productAnchorRef} open={productList} maxHeight={360}>
-                <div {...leave.listProps}>
-                  <ul id={nav.listId} role="listbox" aria-label="Products">
-                    {filteredProducts.map((p: any, i: number) => (
-                      <li
-                        key={p.id}
-                        role="option"
-                        id={nav.optionId(i)}
-                        aria-selected={i === nav.highlight}
-                        className="aria-selected:bg-surface-raised"
-                      >
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          onClick={() => addLineItem(p)}
-                          className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
-                        >
-                          <div>
-                            <span className="font-medium">{displayProductName(p)}</span>
-                            <span className="ml-2 text-xs text-navy/70">{p.unit}</span>
-                          </div>
-                          <span className="text-xs font-medium text-navy/70">
-                            ${Number(p.pricePerUnit ?? 0).toFixed(2)}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </AnchoredList>
-            </div>
+            <SearchPickList<any>
+              label="Products"
+              placeholder="Search products to add…"
+              value={productSearch}
+              onValueChange={(v) => {
+                setProductSearch(v);
+                setItemsError("");
+              }}
+              items={filteredProducts}
+              ready={!!productSearch}
+              onPick={addLineItem}
+              className={cn(
+                "h-10 w-full rounded border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:outline-none focus:ring-2 focus:ring-brand-500",
+                itemsError && lineItems.length === 0 ? "border-danger" : "border-surface-border",
+              )}
+              rowClassName="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
+              renderRow={(p) => (
+                <>
+                  <div>
+                    <span className="font-medium">{displayProductName(p)}</span>
+                    <span className="ml-2 text-xs text-navy/70">{p.unit}</span>
+                  </div>
+                  <span className="text-xs font-medium text-navy/70">
+                    ${Number(p.pricePerUnit ?? 0).toFixed(2)}
+                  </span>
+                </>
+              )}
+            />
 
             {itemsError && lineItems.length === 0 && (
               <p className="text-xs text-danger">{itemsError}</p>
