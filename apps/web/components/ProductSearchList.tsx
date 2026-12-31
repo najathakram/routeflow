@@ -63,7 +63,7 @@ export interface ProductSearchListProps {
     listId: string;
     optionId: (i: number) => string;
     highlight: number;
-    setHighlight: (i: number) => void;
+    markByMouse: (i: number) => void;
   };
   expandedParentId: string | null;
   autoExpandedIds: ReadonlySet<string>;
@@ -137,7 +137,7 @@ export function ProductSearchList({
                 aria-selected={pi === nav.highlight}
                 tabIndex={keepInputFocus ? -1 : undefined}
                 onMouseDown={onMouseDown}
-                onMouseEnter={() => nav.setHighlight(pi)}
+                onMouseMove={() => nav.markByMouse(pi)}
                 onClick={() => {
                   // Already-added rows add one more (the same as a repeat scan of the code).
                   if (hasVariants) onToggleGroup(p, isExpanded);
@@ -192,7 +192,7 @@ export function ProductSearchList({
                       aria-selected={vi === nav.highlight}
                       tabIndex={keepInputFocus ? -1 : undefined}
                       onMouseDown={onMouseDown}
-                      onMouseEnter={() => nav.setHighlight(vi)}
+                      onMouseMove={() => nav.markByMouse(vi)}
                       onClick={() => onPick(attachParent(v, p))}
                       className={cn(
                         "flex w-full items-center justify-between pl-8 pr-3 py-2 text-left text-sm text-navy hover:bg-surface-raised",
@@ -225,7 +225,7 @@ export function ProductSearchList({
             aria-selected={index.createRowIndex === nav.highlight}
             tabIndex={keepInputFocus ? -1 : undefined}
             onMouseDown={onMouseDown}
-            onMouseEnter={() => nav.setHighlight(index.createRowIndex)}
+            onMouseMove={() => nav.markByMouse(index.createRowIndex)}
             className={cn(
               "flex w-full items-center gap-2 px-3 py-2.5 text-sm text-brand-500 hover:bg-surface-raised font-medium",
               index.createRowIndex === nav.highlight && "bg-surface-raised",

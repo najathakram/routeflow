@@ -23,8 +23,30 @@ export interface UseListboxNavOptions<T> {
   idPrefix: string;
 }
 
-/** `ref` of a list in the flow: on opening, its field goes to the top of the scroll part, then its first row wholly in view. */
+/**
+ * Did the last mouse event really move the mouse? A row that arrives under a still mouse gets a mouseenter, and after a
+ * scroll Safari sends a mousemove too, with movementX and movementY 0 (as for a real move): only the place tells.
+ */
+let mouseAt = "";
+let mouseMoved = false;
+if (typeof document !== "undefined") {
+  const track = (e: MouseEvent) => {
+    const at = `${e.clientX},${e.clientY}`;
+    mouseMoved = !!mouseAt && at !== mouseAt;
+    mouseAt = at;
+  };
+  document.addEventListener("mousemove", track, true);
+}
+
+/**
+ * `ref` of a list in the flow: if its first row opens out of view (or behind a phone keyboard), its field goes to the top
+ * of the scroll part, then the row wholly in view.
+ */
 export const revealOpenedList = (list: HTMLElement | null) => {
+  const row = list?.firstElementChild?.getBoundingClientRect();
+  const view = list?.closest(".overflow-y-auto")?.getBoundingClientRect();
+  const bottom = Math.min(view?.bottom ?? 0, window.visualViewport?.height ?? Infinity);
+  if (row && view && row.top >= view.top && row.bottom <= bottom) return;
   list?.parentElement?.scrollIntoView?.({ block: "start" });
   list?.firstElementChild?.scrollIntoView?.({ block: "nearest" });
 };
@@ -48,6 +70,11 @@ export function useListboxNav<T>({
 
   const optionId = (i: number) => `${idPrefix}-opt-${i}`;
   const listId = `${idPrefix}-list`;
+
+  /** For a row's onMouseMove: marks it only when the mouse really moved, so Enter never takes a row that slid under it. */
+  const markByMouse = (i: number) => {
+    if (mouseMoved) setHighlight(i);
+  };
 
   /** An arrow key's move: the row it marks is scrolled into view. A hover or new results never scroll. */
   const move = (to: (h: number) => number) => {
@@ -96,5 +123,5 @@ export function useListboxNav<T>({
     "aria-activedescendant": open && highlight >= 0 ? optionId(highlight) : undefined,
   };
 
-  return { highlight, setHighlight, onKeyDown, inputProps, optionId, listId };
+  return { highlight, setHighlight, markByMouse, onKeyDown, inputProps, optionId, listId };
 }

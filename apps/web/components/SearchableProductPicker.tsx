@@ -226,7 +226,6 @@ export function SearchableProductPicker({
     idPrefix: "product-picker",
   });
   const highlight = nav.highlight;
-  const setHighlight = nav.setHighlight;
 
   // Floating preview panel position, recomputed whenever the open/highlighted
   // option changes. `position: fixed` so it escapes the `overflow-y-auto`
@@ -444,7 +443,7 @@ export function SearchableProductPicker({
                     e.preventDefault();
                     handleSelect(p);
                   }}
-                  onMouseEnter={() => setHighlight(idx)}
+                  onMouseMove={() => nav.markByMouse(idx)}
                   className={cn(
                     "flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-sm transition-colors",
                     idx === highlight

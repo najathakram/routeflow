@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
 import { CreateOrderModal } from "./CreateOrderModal";
 import { CustomerSearchPicker } from "./CustomerSearchPicker";
 
@@ -14,6 +15,14 @@ window.HTMLElement.prototype.scrollIntoView = mockScroll;
 /** Every scroll asked for so far, in order: the element and where it should land. */
 const scrolls = () =>
   mockScroll.mock.calls.map(([o], i) => [mockScroll.mock.instances[i], o.block]);
+
+/** jsdom lays nothing out: where the first row sits in a middle 165 px high (a phone with its keyboard up). */
+const HIDDEN = { top: 161, bottom: 201 };
+let mockRow = HIDDEN;
+window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+  const place = this.matches("li") ? mockRow : { top: 0, bottom: 165 };
+  return { left: 0, right: 0, x: 0, y: place.top, width: 0, height: 0, ...place } as DOMRect;
+};
 
 const LONG =
   "Acme Extra Long Name for a Wholesale Market and Delicatessen on the Corner of Main Street";
@@ -64,6 +73,7 @@ async function openWindow() {
 beforeEach(() => {
   localStorage.clear();
   mockScroll.mockClear();
+  mockRow = HIDDEN;
   mockCustomers = [];
   mockHeld = [];
   mockProducts = [];
@@ -185,6 +195,60 @@ describe("Create Order window (W-2975)", () => {
       [field.parentElement, "start"],
       [row.parentElement, "nearest"],
     ]);
+  });
+
+  it.each(["Customers", "Products"])(
+    "%s list: opening with its first row in view scrolls nothing",
+    async (name) => {
+      mockRow = { top: 42, bottom: 82 };
+      mockCustomers = [customer("Acme A"), customer("Acme B")];
+      mockProducts = [product("Acme A")];
+      const { dialog } = await openWindow();
+      const field = name === "Customers" ? CUSTOMER_FIELD : PRODUCT_FIELD;
+      await userEvent.type(within(dialog).getByPlaceholderText(field), "Acme");
+      await within(dialog).findByRole("listbox", { name });
+      expect(scrolls()).toEqual([]);
+    },
+  );
+
+  /**
+   * The mouse events are sent by hand, as Chromium and WebKit were seen to send them. A row that arrives under a still
+   * mouse gets mouseenter, and after a scroll in WebKit also a mousemove at the old place; a real move has a new place.
+   */
+  it.each([
+    { name: "Customers", move: "still" },
+    { name: "Customers", move: "real" },
+    { name: "Products", move: "still" },
+    { name: "Products", move: "real" },
+  ])("$name list, $move mouse: only a real move marks a row for Enter", async ({ name, move }) => {
+    mockCustomers = [customer("Acme A"), customer("Acme B")];
+    mockProducts = [product("Acme A"), product("Acme B")];
+    (apiClient.get as jest.Mock).mockImplementation(async (url: string) => ({
+      data: url.startsWith("/products/barcode/") ? product("Acme Scanned") : { taxRate: 0 },
+    }));
+    const { dialog } = await openWindow();
+    const isCustomer = name === "Customers";
+    const field = within(dialog).getByPlaceholderText(isCustomer ? CUSTOMER_FIELD : PRODUCT_FIELD);
+    await userEvent.click(field);
+    fireEvent.mouseMove(field, { clientX: 100, clientY: 150 });
+    fireEvent.change(field, { target: { value: "S1" } });
+    const row = await within(dialog).findByRole("option", { name: /^Acme B/ });
+    fireEvent.mouseEnter(row, { clientX: 100, clientY: 150 });
+    fireEvent.mouseMove(row, { clientX: 100, clientY: move === "real" ? 152 : 150 });
+    expect(row).toHaveAttribute("aria-selected", String(move === "real"));
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    if (isCustomer && move === "still") {
+      expect(field).toHaveValue("S1"); // nobody picked
+    } else if (isCustomer) {
+      await waitFor(() => expect(field).not.toBeInTheDocument());
+      expect(within(dialog).getByText("Acme B")).toBeInTheDocument();
+    } else {
+      const [added, other] =
+        move === "real" ? ["Acme B", "Acme Scanned"] : ["Acme Scanned", "Acme B"];
+      expect(await within(dialog).findByText(added)).toBeInTheDocument();
+      expect(within(dialog).queryByText(other)).toBeNull();
+    }
   });
 
   it("arrow keys and Enter pick; Escape closes the list, not the window", async () => {
