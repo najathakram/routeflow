@@ -16,6 +16,7 @@ import { useInvoiceCreateAnswer } from "../invoice-create-answer";
 import { saleUndoAction } from "../sale-undo";
 import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { STAFF_ACCESS_COPY, useStaffAccess } from "@/lib/staff-access";
+import { DRAFT_WITH_RETURN_COPY, useSaleReturn } from "./SaleReturn";
 import {
   saleUnitPriceField,
   unitPayload,
@@ -102,6 +103,8 @@ interface SaleSubmitDeps {
   deliveredOn: string;
   setErrors: (errors: Record<string, string>) => void;
   setSaleUnknown: (unknown: UnknownSale | null) => void;
+  /** W-3736: the kept draft says that the sale held a return. */
+  setReturnTyped: (typed: boolean) => void;
   /** Where this person's unknown sale is kept, the form as it stands, and the way to fill it again. */
   heldKey: string | null;
   formRef: React.MutableRefObject<object | null>;
@@ -144,6 +147,7 @@ export function useSaleSubmit({
   deliveredOn,
   setErrors,
   setSaleUnknown,
+  setReturnTyped,
   heldKey,
   formRef,
   fillForm,
@@ -160,6 +164,8 @@ export function useSaleSubmit({
   // W-2616: a sale's invoice is edited as it stands, so the toast has no Undo (W-2604 brings a true one).
   const invoiceLed = useInvoiceLedSwitch() === true;
   const { limited } = useStaffAccess(); // W-3531: moving it back to a draft is the admin's
+  const sayBlocked = (title: string) => void toast({ title, variant: "error" });
+  const saleReturn = useSaleReturn(customer, sayBlocked, setReturnTyped);
   const lastSaleRef = React.useRef<{
     saleDto: SaleRequest;
     saleLines: LineItemState[];
@@ -176,6 +182,12 @@ export function useSaleSubmit({
       send: held.send,
     };
     fillForm(held.form);
+    const { customerId, inlineReturn } = held.saleDto as SaleRequest;
+    if (inlineReturn)
+      saleReturn.setSentReturn({
+        ...{ customerId, lines: inlineReturn },
+        credit: held.returnCredit ?? 0,
+      });
     setSaleUnknown(held.unknown);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per person, on opening
   }, [heldKey]);
@@ -257,11 +269,13 @@ export function useSaleSubmit({
     if (charge) errs.items = STAFF_ACCESS_COPY.noCharge(charge.description.trim());
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
-      toast({ title: errs.customer ?? errs.items, variant: "error" });
-      return;
+      return sayBlocked(errs.customer ?? errs.items);
     }
 
-    const saleDto = saleBodyOf(lines, send, asDraft);
+    if (asDraft && saleReturn.typed()) return sayBlocked(DRAFT_WITH_RETURN_COPY);
+    const inlineReturn = saleReturn.prepare();
+    if (inlineReturn === null) return;
+    const saleDto = { ...saleBodyOf(lines, send, asDraft), ...(inlineReturn && { inlineReturn }) };
     lastSaleRef.current = { saleDto, saleLines, send };
     postSale(saleDto, saleLines, send);
   }
@@ -291,6 +305,7 @@ export function useSaleSubmit({
           setSaleUnknown(null);
           keepHeldSale(heldKey, null);
           draft.clear(); // the sale exists now (ROW 447)
+          saleReturn.saved();
           // Read from the posted body: Try again resends it, whatever the form says by then.
           toast(
             body.asDraft
@@ -312,7 +327,10 @@ export function useSaleSubmit({
           const form = formRef.current as InvoiceDraftSnapshot;
           keepHeldSale(
             heldKey,
-            unknown && { saleKey: idempotencyKey, unknown, saleDto: body, send, form },
+            unknown && {
+              ...{ saleKey: idempotencyKey, unknown, saleDto: body, send, form },
+              returnCredit: saleReturn.credit,
+            },
           );
           if (unknown) {
             // SA ruling (train S2): the outcome is unknown, so the sale may be committed. Drop the local draft:
@@ -331,6 +349,7 @@ export function useSaleSubmit({
             return;
           }
           if (rw.handle(err, () => postSale(saleDto, saleLines, send))) return; // row 510
+          if (body.inlineReturn) saleReturn.refused(err);
           toast({
             title: "Could not create the sale",
             description:
@@ -345,5 +364,5 @@ export function useSaleSubmit({
     );
   }
 
-  return { saleBodyOf, handleSubmitSale, tryAgain, startNew };
+  return { saleBodyOf, handleSubmitSale, tryAgain, startNew, saleReturn };
 }

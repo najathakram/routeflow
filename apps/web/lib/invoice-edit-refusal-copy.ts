@@ -7,6 +7,7 @@ import {
 import { creditLimitSentence } from "./credit-limit-copy";
 import { creditedTotalCopy, ORDER_BELOW_CREDIT_UNCITED_COPY } from "./order-overpay";
 import { CODED_COPY, codedToastCopy } from "./generic-toast-copy";
+import { PRICE_RIGHTS_COPY } from "./price-rights-copy";
 
 /** W-2579: a credited line only goes up; taking more back starts from the invoice. */
 const UP_ONLY = "so it can go up, not down. To take more back, give a credit memo.";
@@ -176,6 +177,7 @@ export const CODE_REFUSALS: Record<string, ReviewRefusal> = {
     sentence: INVOICE_EDIT_REFUSAL_COPY.FILED,
     door: "invoice",
   },
+  [API_ERROR_CODES.PRICE_EDIT_NOT_PERMITTED]: { sentence: PRICE_RIGHTS_COPY, door: "back" },
   [API_ERROR_CODES.INSUFFICIENT_STOCK]: {
     sentence: "There isn't enough stock for this change. Lower the quantity and review it again.",
     door: "back",
