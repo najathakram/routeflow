@@ -294,6 +294,8 @@ export interface InvoiceSettingsDto {
   showAccountBalance?: boolean;
   /** IF-4b: `account` = the open balance block prints the statement's own figures, credit available and balance after credit included. Absent = `owed` (today). */
   accountBalanceMode?: "owed" | "account";
+  /** W-3739: where the open balance block prints on the PDF and the invoice pages. Absent = `due` (under Balance Due). */
+  accountBalancePlace?: "due" | "top" | "bottom";
   /** W-1486: true = the invoice PDF and email print no Due Date or Terms line. Absent/false = shown. */
   hideDueTerms?: boolean;
   /** W-1486: true = an invoice that still asks for payment prints the How to pay block on its PDF. Absent/false = off. */

@@ -116,6 +116,11 @@ export class UpdateInvoiceSettingsDto {
   @IsIn(["owed", "account"])
   accountBalanceMode?: "owed" | "account";
 
+  // W-3739: SystemConfig `invoice.accountBalancePlace`, where the open balance block prints; `due` = under Balance Due.
+  @IsOptional()
+  @IsIn(["due", "top", "bottom"])
+  accountBalancePlace?: "due" | "top" | "bottom";
+
   // W-2719: SystemConfig `invoice.productTotalsPlaces`, the places "Total by product" is on; [] = none.
   @IsOptionalNotNull()
   @IsArray()

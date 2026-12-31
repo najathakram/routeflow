@@ -35,6 +35,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
+import { EditDryRun } from "./edit-dry-run";
 import { countStanding } from "../invoices/resync-plan";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
@@ -284,7 +285,16 @@ export async function judgeEditTail(
   edit: EditTailInput,
 ): Promise<boolean> {
   const iu = edit.invoiceUpdate;
-  if (!iu?.block) return judgeOrLeaveSplit(deps, tx, orderId, edit);
+  if (!iu?.block)
+    return judgeOrLeaveSplit(deps, tx, orderId, edit).catch((e) => {
+      // W-3747: a preview goes on where the save stops to ask
+      const said = edit.preview && e instanceof ConflictException ? (e.getResponse() as any) : {};
+      // `refusalWithPlan` wrote what "Update invoice and save" will; no total = a choice or a payment is in the way
+      const written = said.invoicePreview?.newInvoiceTotal != null;
+      if (written) edit.markRestated?.(said.invoicePreview.invoiceId);
+      else if (said.code !== API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY) throw e;
+      return written || (edit.postDeliveryEdit && shouldSkipInPlaceResync(edit.heldItems));
+    });
   // B1659 C1b / SR-4 (1): the R-1 locks first, THEN the one builder writes the invoice on THIS tx; its back-sync is
   // `recomputeOrderFromInvoices(orderId, tx)`, which skips the advisory (no advisory or recompute lock in the edit tx).
   await withOrderBillingLock(tx, deps.tenantId, orderId);
@@ -373,13 +383,6 @@ export async function judgeEditTail(
   throw new EditDryRun({ dryRun: true, invoicePreview: done.preview, wouldRefuse });
 }
 
-/** The dry run's answer travels as this error: thrown at the tail, it rolls the edit back; the controller returns 200. */
-export class EditDryRun extends Error {
-  constructor(readonly result: UpdateFromOrderDryRunResult) {
-    super("order edit dry run");
-  }
-}
-
 /** B1659 C1b: what the edit hands the tail about "Update from order": the builder, the actor and the block, if any. */
 export interface EditInvoiceUpdate {
   svc: UpdateFromOrderService;
@@ -438,6 +441,7 @@ export type EditTailInput = {
   heldCounts?: HeldCounts;
   /** W-2846: `heldItems` with what the last saves still owe the invoice counted as billed (invoice-owed.ts). */
   asIfBilled?: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>;
+  preview?: boolean; // W-3747: the return's preview, rolled back
   noPriceFollow?: boolean; // W-2846: `judgeOrKeepInvoices`' second look
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
