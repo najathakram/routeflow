@@ -7,7 +7,7 @@ import { useLineScans } from "./use-line-scans";
 /**
  * W-3584: orders nobody thought of. Figures typed, scans, answers in any order, lines added, taken off and picked by
  * hand or made new, codes not found, lookups that fail, all at random from a fixed seed. After each step every line is
- * what `want` says; only a scan that stops after its zeros may change its figure, with a notice. At the end `pieces` compares each product on the bill with what the person did: one piece a scan.
+ * what `want` says; only a scan that stops after its first digits may change its figure, with a notice. At the end `pieces` compares each product on the bill with what the person did: one piece a scan.
  * Both know the person's acts only, no rule of the hook. jsdom has no "-" or "." in a number box; those ran in Chromium.
  */
 const SEED = 3584;
@@ -15,7 +15,9 @@ const SEQUENCES = 25;
 
 const NEW = "999000111222"; // not known until "Create product"
 const UPC = "733000000014"; // a real barcode, also sent with zeros before it
+const REST = "006381333931"; // of the real barcode 4006381333931, no code by itself
 const PRODUCTS: Record<string, string> = {
+  [`4${REST}`]: "Bag",
   [UPC]: "Bag",
   [`0${UPC}`]: "Bag",
   [`00${UPC}`]: "Bag",
@@ -43,7 +45,10 @@ jest.mock("./bill-scan", () => ({
         answer(
           PRODUCTS[code] && !down
             ? { product: product(PRODUCTS[code]), miss: "" }
-            : { miss: `${down ? "Lookup failed" : "Item not found"}: ${code}` },
+            : {
+                miss: `${down ? "Lookup failed" : "Item not found"}: ${code}`,
+                ...(!down && { matches: [] }),
+              },
         ),
       ),
     ),
@@ -272,20 +277,23 @@ async function sequence(n: number) {
     Object.assign(at!, { over: true, typed: false });
   };
 
-  /** The scanner stops after the zeros: the figure is as it was, or a notice names it. */
+  /** The scanner stops after the zeros or the 4: the figure is as it was, or a notice names it. */
   const cut = async () => {
-    const [zeros, stop] = [pick(["0", "00"]), from(100, 900)];
+    const [start, stop] = [pick(["0", "00", "4"]), from(100, 900)];
+    const rest = start === "4" ? REST : UPC;
     const row = want.find((r) => r.n === at!.n)!;
     const name = at!.box === "qty" ? "qty" : "unitCost";
     const el = document.activeElement as HTMLInputElement;
-    log.push(`<${zeros} ${stop} ms ${UPC}>`);
+    log.push(`<${start} ${stop} ms ${rest}>`);
     await wait(from(320, 900));
     scanned.push({ code: "", n: row.n, blank: !row.productId, counted: 0 });
     const before = mockToast.mock.calls.length;
-    for (const key of zeros) (await wait(5), press(key));
+    for (const key of start) (await wait(5), press(key));
     await wait(stop - 5);
-    for (const key of UPC) (await wait(5), press(key));
+    for (const key of rest) (await wait(5), press(key));
     press("Enter");
+    // The lookup decides about the 4; earlier scans answer and count before it.
+    while (start === "4" && mockOut.length) (mockOut.shift()!(), await wait(100));
     const named = mockToast.mock.calls
       .slice(before)
       .some(([{ title }]) => /^Check line/.test(title));

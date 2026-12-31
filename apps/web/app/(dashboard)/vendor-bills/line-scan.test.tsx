@@ -91,6 +91,7 @@ const FOUND: Record<string, object> = {
   "0733000000014": BAG, // as the server finds a UPC sent with zeros before it
   "00733000000014": BAG,
   "4006381333931": BAG, // cut after its first digit, the rest is no barcode
+  "4006381333900": COLA, // the same, the line's own
   "04006381333931": BAG, // as the server finds it with a zero before it
   "5733000000035": CRATE, // no right check digit, and in its last 12 is another product
   "33000000014": CRATE, // own code: with a 7 before it it is Acme Bag's
@@ -1015,7 +1016,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
 
     it.each([
       ["cost", "5", "4 |  | 5", "Qty is 4, it was 3."],
-      ["qty", "12", "12 |  | 9.99", "Qty is 4, it was 3."],
+      ["qty", "12", "12 |  | 9.99", "Qty is 12, it was 3."],
     ] as const)(
       "%s: %s typed after the lookup started: no figure moves under it, named",
       async (box, figure, line, words) => {
@@ -1030,6 +1031,56 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
         screen.getByText(words);
       },
     );
+
+    // R-5594: scans that count during the lookup are no change by a person.
+    it("its own code twice, slow lookups, the second one cut: 5, and the notice says so", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      await scan(qty, C);
+      await wait(800);
+      await cutScan(qty, ["", "4", 150, "006381333900", 2], 0);
+      await reply(1);
+      await reply();
+      await reply();
+      expect(shown()).toEqual(["Acme Cola | 5 |  | 9.99"]);
+      expect(said()).toEqual(["Check line 1: 4006381333900 may be one code."]);
+      screen.getByText("Qty is 5, it was 4.");
+    });
+
+    it("a cut code and a whole one after it, slow lookups: the digit goes", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      await cutScan(qty, ["", "4", 150, "006381333931", 2], 0);
+      await wait(800);
+      await type(qty, B, 2);
+      key(qty, "Enter");
+      await reply();
+      await reply();
+      expect(shown()).toEqual([COLA_3, "Acme Bag | 2 |  | 2.5"]);
+      screen.getByText("Qty is 3, it was 4.");
+    });
+
+    it.each([
+      ["the lookup fails", "006381333931", true],
+      ["on file nowhere", "006381333979", false],
+    ])("a digit before a cut code, %s: it stays, named", async (_, rest, failed) => {
+      await page.open();
+      down = failed;
+      await cutScan(boxes(0).qty, ["", "4", 150, rest, 2]);
+      expect(shown()).toEqual(["Acme Cola | 4 |  | 9.99"]);
+      expect(said()).toEqual([`Check line 1: 4${rest} may be one code.`]);
+      screen.getByText("Qty is 4, it was 3.");
+    });
+
+    it("the line above is removed during the lookup: the notice has the line's new number", async () => {
+      await page.open([["Acme Crate", "3"]]);
+      await cutScan(boxes(1).qty, ["", "4", 150, "006381333931", 2], 0);
+      removeLine(0);
+      await reply();
+      await reply();
+      expect(shown()[0]).toMatch(/^Acme Crate \| 3 /);
+      expect(said()).toEqual(["Check line 1: 4006381333931 may be one code."]);
+    });
 
     // The same keys as a person's figure: it stays, with a word.
     it.each([

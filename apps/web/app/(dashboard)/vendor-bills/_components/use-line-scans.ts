@@ -12,8 +12,8 @@ import type { useBillScans } from "./use-bill-scans";
 const QUICK_MS = 50; // nobody types six keys in a row this fast
 /** Goes along with a line's every change, so a late answer finds its line, or finds it gone. */
 const LINE = Symbol("line");
-/** `taken`: new with each scan taken out of the line; `waits`: scans without an answer from when it had no product. */
-type Mark = { taken?: object; waits?: Set<object> };
+/** `taken`: new with each scan taken out; `waits`: scans out since it had no product; `more`: scans counted on it. */
+type Mark = { taken?: object; waits?: Set<object>; more: number };
 type Line = {
   productId: string;
   description: string;
@@ -22,7 +22,7 @@ type Line = {
   packSize?: string | number | null;
   [LINE]?: Mark;
 };
-export const lineOf = (row: Line): Mark => (row[LINE] ??= {});
+export const lineOf = (row: Line): Mark => (row[LINE] ??= { more: 0 });
 const FIELDS = { qty: "Qty", packSize: "Pcs/case", unitCost: "Cost", description: "Description" };
 const digits = (text: string) => text.replace(/\D/g, "").length;
 const rowAt = (el?: Element) => Number(el?.closest("[data-line]")?.getAttribute("data-line") ?? -1);
@@ -171,23 +171,29 @@ export function useLineScans<Row extends Line>(
         was[k] !== other[k] &&
         (!was[k] || !other[k] || Number(was[k]) !== Number(other[k])), // blank is no 0
     );
-    const title = `Check line ${rowAt(el) + 1}: ${whole} may be one code.`;
-    const say = (is: Row, before = other!) => {
-      const figures = key && `is ${is[key] || "empty"}, it was ${before[key] || "empty"}`;
+    const say = (old = other!) => {
+      const at = newest.current.findIndex((r) => r[LINE] === line); // its number and figure as they are now
+      const figures =
+        key && `is ${newest.current[at]?.[key] || "empty"}, it was ${old[key] || "empty"}`;
       const hidden = key === "unitCost" && !costs.shown;
       const description = key && `${FIELDS[key]} ${hidden ? "has changed" : figures}.`;
-      toast({ title, description, variant: "warning" });
+      const title = `Check line ${at + 1}: ${whole} may be one code.`;
+      if (at >= 0) toast({ title, description, variant: "warning" });
     };
-    if (doubt && zeros && key) say(back);
+    if (doubt && zeros && key) say();
     const all = doubt && !zeros && resolveBillScan(whole, scans);
+    const had = line.more;
+    let note: Row | undefined; // what the line was, to say once the scan has counted
     const first = resolveBillScan(codes[0], scans).then(async (own) => {
       const found = all && (await all);
-      if (!found || !found.product) return own;
-      const go = goes && own.matches; // not on file by itself
+      if (!found || (!found.product && (own.product || !goes))) return own;
+      const go = goes && found.product && own.matches; // not on file by itself
       if (go) await scans.lines.current?.calm();
-      const same = go && newest.current.includes(back); // nobody has changed the line since
-      if (same) (put({ ...other!, [LINE]: line }), say(other!, back));
-      else say(back);
+      const plus = (r: Row, n = line.more - had) => ({ ...r, qty: n ? `${+r.qty + n}` : r.qty });
+      const now = Object.entries(newest.current.find((r) => r[LINE] === line) ?? {});
+      const same = go && now.length && now.every(([k, v]) => v === plus(back)[k as keyof Row]);
+      if (same) put({ ...plus(other!), [LINE]: line }); // only scans have changed the line since
+      note = same ? back : other;
       return go ? found : own;
     });
     for (const [i, code] of codes.entries()) {
@@ -196,7 +202,7 @@ export function useLineScans<Row extends Line>(
       const found = (product: ProductOption) => count(product, line, scan);
       void scans
         .place(code, i ? resolveBillScan(code, scans) : first, found, undefined, action)
-        .then(() => line.waits?.delete(scan)); // answered, found or not
+        .then(() => (line.waits?.delete(scan), !i && note && say(note))); // answered, found or not
     }
     return true;
   }
@@ -225,7 +231,10 @@ export function useLineScans<Row extends Line>(
       const other = prev.map((r) => (r === typed ? { ...r, productId: "", description: "-" } : r));
       return add(other, product, true).map((r, i) => (i === at ? typed : r));
     };
+    const before = newest.current;
     flushSync(() => setRows(next));
+    for (const { [LINE]: m, qty } of newest.current)
+      if (m && before.some((r) => r[LINE] === m && r.qty !== qty)) m.more++;
     if (!had && has()) line!.waits?.clear(); // the line took this scan: the next one counts
     if (at < 0 || !was) return;
     // A scan cut by a pause is coming in there: the line it goes back to has this product too.
