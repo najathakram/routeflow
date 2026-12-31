@@ -184,14 +184,24 @@ const textOf = (text: string): string =>
 const wordsOf = (text: string): string[] =>
   textOf(text).match(/\p{L}-\p{L}{2,}|[\p{L}\p{N}]+(?:[.,'’][\p{L}\p{N}]+)*[+"”]?/gu) ?? [];
 
+const hasPlainWord = (text: string): boolean =>
+  wordsOf(text).some((w) => !hasNumber(w) && !UNIT.test(w) && !KEEPS_APART.test(w));
+
+/** Never inside a bracket: behind it when a flavor follows, else before it. */
+function outsideBracket(name: string, cut: number): number {
+  const open = name.slice(0, cut).search(/[(\[][^)\]]*$/);
+  const close = name.slice(cut).search(/[)\]]/) + 1;
+  if (open < 0 || !close) return cut;
+  return hasPlainWord(name.slice(cut + close)) ? cut + close : open;
+}
+
 /** Where a name's flavor begins: at the last dash, else after the last number with a plain word behind it. */
 function flavorAt(name: string): number {
   const dash = LAST_DASH.exec(name);
   if (dash) return dash.index;
   const parts = name.replace(LAST_PACK, "").split(" ");
-  const isPlain = (w: string) => !hasNumber(w) && !UNIT.test(w) && !KEEPS_APART.test(w);
   let n = parts.length - 1;
-  while (n > 0 && !wordsOf(parts[n]).some(isPlain)) n--;
+  while (n > 0 && !hasPlainWord(parts[n])) n--;
   while (n > 0 && !hasNumber(parts[n - 1])) n--;
   while (n > 0 && UNIT.test(parts[n].toLowerCase())) n++;
   return parts.slice(0, n).join(" ").length;
@@ -212,8 +222,8 @@ function splitName(raw: string, country?: string) {
     .replace(/\s+/g, " ")
     .replace(/[\s:-]+$/, "")
     .trim();
-  const cut = flavorAt(name);
-  const start = name.slice(0, cut);
+  const cut = outsideBracket(name, flavorAt(name));
+  const start = name.slice(0, cut).trimEnd();
   const words = wordsOf(start);
   if (!words.some((w) => /^\p{L}{2}/u.test(w) && !UNIT.test(w))) return null;
   const flavor = name.slice(cut).replace(/^\s*[-–—|\uFFFD]?\s+/, "");
@@ -317,7 +327,7 @@ export function flavorGroups(
 
 /** What to check before a line is ticked; `odd`: the flavors that differ from most of the line. */
 export interface ProductLineDoubt {
-  why: "price" | "pack" | "word" | "words" | "turn" | "size" | "brand" | "two" | "families";
+  why: "price" | "pack" | "word" | "words" | "turn" | "size" | "brand" | "two" | "families" | "few";
   odd: string[];
 }
 
@@ -346,10 +356,11 @@ export function findProductLines<
         id,
         name: group.find(({ p }) => p.parentProductId === id)!.p.parent!.name,
       }));
-      // "Acme 7 Broom" and the family "Acme 7 Cola" begin the same: what its flavors say further on must be there too
+      // "Acme 7 Broom" and the family "Acme 7 Cola" begin the same: the words its flavors say further on must be there too
       const isIn = (m: Member<P>) => (f: { id: string; name: string }) => {
-        const more = same(flavorInName(f.name) ?? "");
-        const has = (one: Member<P>) => same(one.name).includes(more);
+        const words = (name: string) => ` ${wordsOf(name).join(" ")} `;
+        const more = words(flavorInName(f.name) ?? "");
+        const has = (one: Member<P>) => words(one.name).includes(more);
         return has(m) || !group.some((one) => one.p.parentProductId === f.id && has(one));
       };
       const families = near.filter((f) => group.some((m) => isNew(m) && isIn(m)(f)));
@@ -358,7 +369,8 @@ export function findProductLines<
             isNew(m) ? !families.length || families.some(isIn(m)) : families.length,
           )
         : group;
-      if (all.length < 2 || !all.some(isNew)) return [];
+      // the same flavor from two countries is no family
+      if (new Set(all.map((m) => textOf(m.flavor))).size < 2 || !all.some(isNew)) return [];
       const known =
         families[0]?.name ?? (all.every(isNew) ? undefined : lineByStart(picked).get(all[0].key));
       // a saved line is measured by what a person confirmed: many new products can't become the usual
@@ -390,6 +402,12 @@ export function findProductLines<
       if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
       else if (!known && isBrandOnly(name)) doubts.push({ why: "brand", odd: [] });
       if (!known && all.length < 3) doubts.push({ why: "two", odd: [] });
+      const [first] = families;
+      const inFirst = (of: ReadonlyArray<P>) =>
+        of.filter((p) => p.parentProductId === first?.id).length;
+      if (first && isBrandOnly(first.name)) doubts.push({ why: "brand", odd: [] });
+      else if (first && inFirst(group.map(({ p }) => p)) * 2 <= inFirst(catalog))
+        doubts.push({ why: "few", odd: [] });
       if (families.length > 1) doubts.push({ why: "families", odd: families.map((f) => f.name) });
       const products = fresh
         .map(({ p, text }) => ({ id: p.id, name: p.name, text }))

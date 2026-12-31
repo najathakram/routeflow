@@ -819,6 +819,29 @@ describe("findProductLines with families (W-3743)", () => {
     expect(find([...old, ...priced(["Acme 5000 - Grape"])])[0].families).toHaveLength(1);
   });
 
+  it.each([
+    ["Acme 7 Tea", ["- Tea Mint", "- Tea Lime"], "Acme 7 - Steak Knife"],
+    ["Acme 7 Cola", ["- Cola Zero", "- Cola Cherry"], "Acme 7 - Chocolate"],
+  ])("a part of a word is not the family's word: %s", (family, old, name) => {
+    const known = old.map((f) => inFamily(`Acme 7 ${f}`, "f", family));
+    expect(find([...known, ...priced([name])])).toEqual([]);
+  });
+
+  it("a family with only the brand's name, or most of whose flavors begin another way, is offered with a doubt", () => {
+    const why = (old: string[], family: string, name: string) =>
+      find([...old.map((f) => inFamily(f, "f", family)), ...priced([name])]).map((l) => [
+        l.families.length,
+        l.doubts.map((d) => d.why),
+      ]);
+    const brand = ["Acme - Mint", "Acme - Lime", "Acme - Kiwi"];
+    expect(why(brand, "Acme", "Acme - Lighter")).toEqual([[1, ["brand"]]]);
+    const mints = ["Acme Bar 15K - Mint", "Zed 9 - Mint"];
+    expect(why(mints, "All Mints", "Acme Bar 15K - Grape")).toEqual([[1, ["few"]]]);
+    expect(why(mints, "All Mints", "Zed 9 - Lemon")).toEqual([[1, ["few"]]]);
+    const most = [...mints, "Acme Bar 15K - Lime"];
+    expect(why(most, "All Mints", "Acme Bar 15K - Grape")).toEqual([[1, []]]);
+  });
+
   it("offers a new flavor to the family its line is in, by id", () => {
     const [found, ...more] = find([...three, ...grape]);
     expect(more).toEqual([]);
@@ -850,5 +873,26 @@ describe("findProductLines with families (W-3743)", () => {
     const [found] = find([other, ...three, ...grape]);
     expect(found.families.map((f) => f.id)).toEqual(["fam", "cn"]);
     expect(found.doubts).toEqual([{ why: "families", odd: [FAMILY, `${FAMILY} China`] }]);
+  });
+});
+
+describe("findProductLines: a country alone, and a bracket", () => {
+  it.each([
+    [["Acme 30K 5-CT China Assorted", "Acme 30K 5-CT Indonesia Assorted"], 0],
+    [["Acme 30K 5-CT - Assorted (China)", "Acme 30K 5-CT - Assorted (Indo)"], 0],
+    [["Acme 30K 5-CT INDONASIA Mint", "Acme 30K 5-CT Indonesia Mint"], 0],
+    [["Mint (China)", "Mint (Indo)", "Grape (China)"].map((f) => `Acme 30K 5-CT - ${f}`), 3],
+  ])("a country never makes a family: %j", (names, offered) => {
+    expect(findProductLines(priced(names), []).flatMap((l) => l.products)).toHaveLength(offered);
+  });
+
+  it.each([
+    ["Acme Premium 2CT (25 unit) @", "Acme Premium 2CT (25 unit)"],
+    ["Acme Cones ( 60 PK 4 CT) @", "Acme Cones ( 60 PK 4 CT)"],
+    ["Acme Bar 15K (@ Ice 5)", "Acme Bar 15K 5"],
+    ["Acme Bar 15K (5 @)", "Acme Bar 15K 5"],
+  ])("a name is never cut inside a bracket: %s", (name, line) => {
+    const names = ["Assorted", "Brown", "Mint"].map((f) => name.replace("@", f));
+    expect(findProductLines(priced(names), []).map((l) => l.name)).toEqual([line]);
   });
 });

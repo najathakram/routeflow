@@ -172,8 +172,6 @@ export interface FamilyLinkStep {
   /** The labels the family had when the link was made: an Undo takes these off again, and no other. */
   labelIds: string[];
   back?: { before: LinkState; after: LinkState };
-  /** RouteFlow linked it by itself (N6). */
-  via?: "auto";
   /** The family the page saw the product in (null = none). */
   seenParentId?: string | null;
 }

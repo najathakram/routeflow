@@ -205,7 +205,13 @@ function summarize(
 
 /** The toast after an apply: the counts, plus one fixed line when columns were skipped (SA-1193 K6). */
 function appliedDescription(result: ImportCsvResult): string {
-  const counts = summarize(result);
+  const joined = result.familyJoin?.joined ?? [];
+  const names = [...new Set(joined.map((p) => p.family.name))];
+  const more = names.length > 3 ? `, and ${names.length - 3} more` : "";
+  const families = joined.length
+    ? `. ${joined.length} product${joined.length === 1 ? "" : "s"} joined a family: ${names.slice(0, 3).join(", ")}${more}`
+    : "";
+  const counts = summarize(result) + families;
   return result.skippedColumns && result.skippedColumns.length > 0
     ? `${counts}. ${IMPORT_SKIPPED_COLUMNS_TOAST}`
     : counts;

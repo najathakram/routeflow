@@ -3194,7 +3194,7 @@ export class ImportService {
     opts?.onProgress?.(rawRows.length, rawRows.length, { created, updated, unchanged, skipped });
     const families = await finishRun(true);
     // W-3743: the new products without a Family cell, all at once
-    const familyJoin = await this.familyJoin?.join(aloneIds, { actorId: userId, actorName: null });
+    const familyJoin = await this.familyJoin?.join(aloneIds, { actorId: userId });
 
     // One bulk catalog-changed emission per file, never per row (SA-284 / cause-ruling.md §2.B).
     if (!dryRun && anyWrite) this.productsService.emitCatalogBulkChanged();

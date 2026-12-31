@@ -139,21 +139,18 @@ export class ProductsController {
       impersonatedBy: user.impersonatedBy ?? null,
     });
     // W-3743: a family picked by hand stays; else the new product joins the one its name fits
-    const familyJoin = dto.parentProductId ? undefined : await this.joined([product.id], user);
+    const familyJoin = dto.parentProductId
+      ? undefined
+      : await this.familyJoin?.join([product.id], { actorId: user.sub }, "auto");
     const view = redactProductCost(product, await this.productsService.costVisibleFor(user));
     return familyJoin ? { ...view, familyJoin } : view;
-  }
-
-  private joined(ids: string[], user: JwtPayload) {
-    return this.familyJoin?.join(ids, { actorId: user.sub, actorName: user.username ?? null });
   }
 
   // Must be declared before :id to avoid route collision
   @Post("import")
   @Roles(UserRole.TENANT_ADMIN)
-  async importFromZoho(@Body() dto: ImportProductsDto, @CurrentUser() user: JwtPayload) {
-    const { createdIds, ...result } = await this.productsService.importFromZoho(dto);
-    return { ...result, familyJoin: await this.joined(createdIds, user) };
+  importFromZoho(@Body() dto: ImportProductsDto) {
+    return this.productsService.importFromZoho(dto);
   }
 
   // Must be declared before :id to avoid route collision. The primary MSRP

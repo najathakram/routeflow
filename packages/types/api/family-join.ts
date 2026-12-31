@@ -13,7 +13,7 @@ export interface FamilyJoinDto {
     id: string;
     name: string;
     flavor: string;
-    why: "families" | "pack" | "name" | "failed";
+    why: "families" | "box" | "pack" | "name" | "failed";
     families: FamilyRef[];
   }>;
 }

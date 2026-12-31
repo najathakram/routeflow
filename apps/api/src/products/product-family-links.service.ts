@@ -11,10 +11,21 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
 import { effectiveCategoryIdsUnder } from "../product-labels/keep-labels-on-reparent";
+import type { FamilyRef } from "@routeflow/types";
 import type { BulkAssignParentDto, UndoFamilyLinkDto } from "./dto/bulk-assign-parent.dto";
 import type { CatalogTx } from "./product-catalog-sync";
 import { MAX_ROWS, ProductFamiliesService } from "./product-families.service";
-import { assertValidParent, isAsLinked, LINK_STATE_SELECT, type LinkState } from "./product-parent";
+import { lockFamilyRow } from "./family-price";
+import { assertNameFree } from "./product-name-rules";
+import {
+  assertValidParent,
+  isAsLinked,
+  LINK_STATE_SELECT,
+  linkState,
+  writeFamilyAssigned,
+  type LinkState,
+} from "./product-parent";
+import { variantNameSave } from "./product-variant-name";
 import { ProductsService } from "./products.service";
 
 type Actor = { actorId: string | null; actorName: string | null };
@@ -50,7 +61,7 @@ export class ProductFamilyLinksService {
   }
 
   /** POST /products/bulk-assign-parent. A body with neither a name nor a link id is the group window's, as ever. */
-  async link(dto: BulkAssignParentDto, actor: Actor, via?: "auto") {
+  async link(dto: BulkAssignParentDto, actor: Actor) {
     const { parentProductId, assignments } = dto;
     if (parentProductId && !dto.linkId) {
       return this.products.bulkAssignParent({ parentProductId, assignments }, actor);
@@ -61,12 +72,12 @@ export class ProductFamilyLinksService {
     this.products.assertFlavorNames(assignments); // before a heading is made for them
     const linkId = dto.linkId ?? randomUUID();
     const { made, labelIds, family } = await this.prisma.tenantTransaction((tx: CatalogTx) =>
-      this.open(tx, dto, linkId, actor.actorId, via),
+      this.open(tx, dto, linkId, actor.actorId),
     );
     const result = await this.products.bulkAssignParent(
       { parentProductId: family.id, assignments },
       actor,
-      { linkId, labelIds, via },
+      { linkId, labelIds },
     );
     if (made && result.succeeded.length === 0) await this.archiveIfEmpty(family.id);
     return { ...result, linkId, family };
@@ -114,7 +125,69 @@ export class ProductFamilyLinksService {
         meta,
       },
     });
-    return { family, made, labelIds: [...(labels ?? [])] };
+    return { family, kind, made, labelIds: [...(labels ?? [])] };
+  }
+
+  /**
+   * N6: new products join one family in one transaction: `link` sends each through update(), too slow for an import of
+   * hundreds. They are in no family, so they lose no label, and only the name can clash; no price, code, pack or stock is
+   * written. Answers who joined: not one changed meanwhile, or whose name the family has. `via` "auto": see `last`.
+   */
+  async joinNew(
+    { id: parentProductId, name: family }: FamilyRef,
+    flavors: ReadonlyArray<{ id: string; name: string; flavor: string }>,
+    linkId: string,
+    actorId: string | null,
+    via?: "auto",
+  ): Promise<string[]> {
+    const tenantId = this.tenant();
+    const work = async (tx: CatalogTx) => {
+      const assignments: Array<{ id: string; variantName: string }> = [];
+      // the names, then the family, then its new products: the lock order of update()
+      for (const { id, name, flavor } of [...flavors].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await assertNameFree(tx, { tenantId, parentProductId, name, family, excludeId: id });
+          assignments.push({ id, variantName: flavor });
+        } catch (err) {
+          if (!(err instanceof ConflictException)) throw err;
+        }
+      }
+      if (!assignments.length) return [];
+      await lockFamilyRow(tx, tenantId, parentProductId);
+      const dto = { parentProductId, assignments };
+      const { kind, labelIds } = await this.open(tx, dto, linkId, actorId, via);
+      const rows: Array<LinkState & { id: string }> = await tx.product.findMany({
+        where: { id: { in: assignments.map((a) => a.id) }, tenantId, variants: { none: {} } },
+        select: { id: true, ...LINK_STATE_SELECT },
+        orderBy: { id: "asc" },
+      });
+      const joined: string[] = [];
+      for (const { id: productId, ...now } of rows) {
+        const before = linkState(now);
+        const sent = { variantName: assignments.find((a) => a.id === productId)!.variantName };
+        const { names } = variantNameSave(before, family, sent, true);
+        const after = {
+          ...names,
+          kind: kind === "FAMILY" ? ("VARIANT" as const) : before.kind,
+          parentProductId,
+        };
+        // eslint-disable-next-line no-await-in-loop
+        const { count } = await tx.product.updateMany({
+          where: { id: productId, tenantId, isActive: true, parentProductId: null, name: now.name },
+          data: after,
+        });
+        if (!count) continue;
+        const { variantName } = names;
+        const move = { fromParentId: null, toParentId: parentProductId, via: "auto" as const };
+        const link = { linkId, labelIds, before, after };
+        // eslint-disable-next-line no-await-in-loop
+        await writeFamilyAssigned(tx, { tenantId, actorId, productId, variantName, ...move, link });
+        joined.push(productId);
+      }
+      return joined;
+    };
+    return this.prisma.tenantTransaction(work, { timeout: 60_000 });
   }
 
   /**
@@ -162,8 +235,8 @@ export class ProductFamilyLinksService {
   }
 
   /**
-   * GET /products/family-links/last: the newest press of this business with a product an Undo would still put back. Only a
-   * person's: a link RouteFlow made by itself (N6) has its own note and must not take the card's Undo away.
+   * GET /products/family-links/last: the newest press of this business with a product an Undo would still put back. A file
+   * import counts as one: its note goes with the page. A single new product (N6, "auto") must not take the card's Undo.
    */
   async last() {
     const tenantId = this.tenant();

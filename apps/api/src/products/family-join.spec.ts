@@ -11,6 +11,9 @@ const heading = {
   twin: "Acme Bars 15K 5CT",
   num: "Acme Nimbus 5000",
   cola: "Acme 7 Cola",
+  tea: "Acme 7 Tea",
+  brand: "Acme",
+  mints: "All Mints",
 };
 let n = 0;
 const flavor = (
@@ -43,18 +46,15 @@ function setup(rows: Row[], link = jest.fn()) {
     rows.map((r) => Object.fromEntries(Object.keys(select).map((k) => [k, r[k]]))),
   );
   if (!link.getMockImplementation()) {
-    link.mockImplementation(async (dto: { assignments: Row[] }) => ({
-      succeeded: dto.assignments.map((a) => a.id),
-      failed: [],
-    }));
+    link.mockImplementation(async (_family: unknown, all: Row[]) => all.map((p) => p.id));
   }
   const products = { emitCatalogBulkChanged: jest.fn(), failureReason: jest.fn() };
   const join = new FamilyJoinService(
-    ...([{ forTenant: () => ({ product: { findMany } }) }, { link }, products] as unknown as [
-      never,
-      never,
-      never,
-    ]),
+    ...([
+      { forTenant: () => ({ product: { findMany } }) },
+      { joinNew: link },
+      products,
+    ] as unknown as [never, never, never]),
   );
   const run = (...ids: string[]) => join.join(ids, actor);
   return { join, run, link, findMany, products };
@@ -62,7 +62,7 @@ function setup(rows: Row[], link = jest.fn()) {
 const BAR_REF = { id: "bar", name: BAR };
 
 describe("W-3743: a new flavor joins its family by itself", () => {
-  it("one family fits: joins it, flavor beside the name, under one Undo and as `auto`", async () => {
+  it("one family fits: joins it, flavor beside the name, under one Undo", async () => {
     const { run, link, findMany, products } = setup([...three(), fresh("n", `${BAR} - Grape`)]);
     const out = await run("n");
     expect(out).toEqual({
@@ -72,13 +72,11 @@ describe("W-3743: a new flavor joins its family by itself", () => {
     });
     expect(link.mock.calls).toEqual([
       [
-        {
-          parentProductId: "bar",
-          linkId: out!.linkId,
-          assignments: [{ id: "n", variantName: "Grape", seenParentId: null }],
-        },
-        actor,
-        "auto",
+        BAR_REF,
+        [{ id: "n", name: `${BAR} - Grape`, flavor: "Grape", families: [BAR_REF] }],
+        out!.linkId,
+        "u1",
+        undefined,
       ],
     ]);
     expect(findMany).toHaveBeenCalledTimes(1);
@@ -88,10 +86,10 @@ describe("W-3743: a new flavor joins its family by itself", () => {
   it.each([
     ["a country is read past", `${BAR} China - Grape`, {}, "Grape"],
     ["another price is its own business", `${BAR} - Grape`, { pricePerUnit: "99.00" }, "Grape"],
-  ])("%s", async (_c, name, over, variantName) => {
+  ])("%s", async (_c, name, over, said) => {
     const { run, link } = setup([...three(), fresh("n", name, over)]);
     expect((await run("n"))?.joined).toEqual([{ id: "n", name, family: BAR_REF }]);
-    expect(link.mock.calls[0][0].assignments[0].variantName).toBe(variantName);
+    expect(link.mock.calls[0][1][0].flavor).toBe(said);
   });
 
   it("two families fit: alone, both offered", async () => {
@@ -114,7 +112,7 @@ describe("W-3743: a new flavor joins its family by itself", () => {
 
   it.each([
     ["a box of 10 where the family has 5", `${BAR} - Grape`, { unitsPerBox: 10 }, "pack"],
-    ["no box size where the family has 5", `${BAR} - Grape`, { unitsPerBox: null }, "pack"],
+    ["no box size where the family has 5", `${BAR} - Grape`, { unitsPerBox: null }, "box"],
   ])("%s: alone, and says why", async (_c, name, over, why) => {
     const { run, link } = setup([...three(), fresh("n", name, over)]);
     expect((await run("n"))?.unsure).toMatchObject([{ id: "n", why, families: [BAR_REF] }]);
@@ -139,7 +137,7 @@ describe("W-3743: a new flavor joins its family by itself", () => {
           want[mix] =
             ((!families || kind === "bare") && "nothing") ||
             (families > 1 && "families") ||
-            (box !== 5 && "pack") ||
+            (box !== 5 && (box ? "pack" : "box")) ||
             "joined";
         }
       }
@@ -159,6 +157,49 @@ describe("W-3743: a new flavor joins its family by itself", () => {
     const colas = [fresh("n", "Acme 7 Broom"), fresh("m", `${heading.cola} Lime`)];
     const { run } = setup([...old, ...colas]);
     expect(await run("n", "m")).toMatchObject({ joined: [], unsure: [{ id: "m" }] });
+  });
+
+  it.each<[string, keyof typeof heading, string[], string, string]>([
+    [
+      "part of a word",
+      "tea",
+      ["Acme 7 - Tea Mint", "Acme 7 - Tea Lime"],
+      "Acme 7 - Steak Knife",
+      "",
+    ],
+    [
+      "part of a word",
+      "cola",
+      ["Acme 7 - Cola Zero", "Acme 7 - Cola Cherry"],
+      "Acme 7 - Chocolate",
+      "",
+    ],
+    [
+      "the brand alone",
+      "brand",
+      ["Acme - Mint", "Acme - Lime", "Acme - Kiwi"],
+      "Acme - Lighter",
+      "name",
+    ],
+    [
+      "one of two",
+      "mints",
+      ["Acme Bar 15K - Mint", "Zed 9 - Mint"],
+      "Acme Bar 15K - Grape",
+      "name",
+    ],
+    ["one of two", "mints", ["Acme Bar 15K - Mint", "Zed 9 - Mint"], "Zed 9 - Lemon", "name"],
+    [
+      "the whole beginning",
+      "tea",
+      ["Acme 7 Tea - Mint", "Acme 7 Tea - Lime"],
+      "Acme 7 Tea - Peach",
+      "joined",
+    ],
+  ])("only when sure, %s: %s %j, new %s", async (_c, family, old, name, want) => {
+    const { run } = setup([...old.map((o) => flavor(family, o)), fresh("n", name)]);
+    const out = await run("n");
+    expect(out?.joined.length ? "joined" : (out?.unsure[0].why ?? "")).toBe(want);
   });
 
   it("a brand with a number and the flavor behind a dash: joins", async () => {
@@ -187,12 +228,12 @@ describe("W-3743: a new flavor joins its family by itself", () => {
     );
     const { run, link } = setup([...three(), ...many]);
     expect((await run(...many.map((m) => m.id)))?.joined).toHaveLength(201);
-    expect(link.mock.calls.map(([d]) => d.assignments.length)).toEqual([200, 1]);
-    expect(new Set(link.mock.calls.map(([d]) => d.linkId)).size).toBe(1);
+    expect(link.mock.calls.map(([, all]) => all.length)).toEqual([200, 1]);
+    expect(new Set(link.mock.calls.map(([, , linkId]) => linkId)).size).toBe(1);
   });
 
   it.each([
-    ["is refused", jest.fn().mockResolvedValue({ succeeded: [], failed: [{ id: "n" }] })],
+    ["is refused", jest.fn().mockResolvedValue([])],
     ["throws", jest.fn().mockRejectedValue(new Error("db"))],
   ])("a link that %s: saved all the same, offered again", async (_c, link) => {
     const { run } = setup([...three(), fresh("n", `${BAR} - Grape`)], link);
@@ -213,9 +254,6 @@ describe("W-3743: a new flavor joins its family by itself", () => {
     const door = (familyJoin: unknown) => {
       const service = {
         create: jest.fn().mockResolvedValue({ id: "n", name: `${BAR} - Grape` }),
-        importFromZoho: jest
-          .fn()
-          .mockResolvedValue({ created: 1, createdIds: ["n"], skipped: 0, errors: [] }),
         costVisibleFor: jest.fn().mockResolvedValue(true),
       };
       const join = jest.fn().mockResolvedValue(familyJoin);
@@ -235,22 +273,11 @@ describe("W-3743: a new flavor joins its family by itself", () => {
         name: `${BAR} - Grape`,
         familyJoin: { linkId: "l" },
       });
-      expect(join.mock.calls).toEqual([[["n"], actor]]);
+      expect(join.mock.calls).toEqual([[["n"], { actorId: "u1" }, "auto"]]);
       expect(await c.create({ parentProductId: "p" } as never, user)).not.toHaveProperty(
         "familyJoin",
       );
       expect(join).toHaveBeenCalledTimes(1);
-    });
-
-    it("the Zoho list asks once, for what it made", async () => {
-      const { c, join } = door({ linkId: "l" });
-      expect(await c.importFromZoho({} as never, user)).toEqual({
-        created: 1,
-        skipped: 0,
-        errors: [],
-        familyJoin: { linkId: "l" },
-      });
-      expect(join.mock.calls).toEqual([[["n"], actor]]);
     });
 
     it("the module gives it to its own controller and to the import", () => {

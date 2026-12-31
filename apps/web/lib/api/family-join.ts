@@ -13,6 +13,7 @@ export type UnsureProduct = FamilyJoinDto["unsure"][number];
 export const whyAlone = ({ why, families }: UnsureProduct): string =>
   ({
     families: "More than one family fits.",
+    box: "It has no box size yet.",
     pack: `Its box size isn't the usual one in ${families[0].name}.`,
     name: `Its name doesn't clearly say it's a flavor of ${families[0].name}.`,
     failed: `It couldn't be added to ${families[0].name}.`,
@@ -22,58 +23,51 @@ export const whyAlone = ({ why, families }: UnsureProduct): string =>
 export function useFamilyJoin() {
   const qc = useQueryClient();
   const show = useOptionalToast()?.toast;
-  const toast = (data: Omit<ToastData, "id">) => show?.(data);
-  const fail = (err: unknown, title: string) =>
-    ownedErrorToast(toast, err, () => ({
-      variant: "error",
-      title,
-      description: genericToastCopy(err),
-    }));
-
-  /** Takes a whole link back, 200 products a call. True when it ran to the end. */
-  const undo = async (linkId: string): Promise<boolean> => {
-    const kept: Array<{ name: string; reason: string }> = [];
+  const toast = (data: Omit<ToastData, "id">) => show?.({ duration: LONG_TOAST_MS, ...data });
+  /** One request; what fails says so and can be pressed again. */
+  const send = async (title: string, run: () => Promise<void>): Promise<void> => {
     try {
-      let after: string | null = null;
-      do {
-        const { data }: { data: { kept: typeof kept; next: string | null } } = await apiClient.post(
-          "/products/family-links/undo",
-          { linkId, after: after ?? undefined },
-        );
-        kept.push(...data.kept);
-        after = data.next;
-      } while (after);
-      toast(
-        kept.length
-          ? {
-              variant: "warning",
-              title: `${kept.length} stayed in the family`,
-              description: kept.map((k) => `${k.name}: ${k.reason}`).join(" "),
-              duration: LONG_TOAST_MS,
-            }
-          : { variant: "success", title: "Taken out of the family" },
-      );
-      return true;
+      await run();
     } catch (err) {
-      fail(err, "Couldn't undo that");
-      return false;
+      ownedErrorToast(toast, err, () => ({
+        variant: "error",
+        title,
+        description: genericToastCopy(err),
+        action: { label: "Try again", onClick: () => void send(title, run) },
+      }));
     } finally {
       invalidateProductSet(qc);
     }
   };
 
-  const added = (family: FamilyRef, linkId: string) =>
-    toast({
-      variant: "success",
-      title: `Added to ${family.name}`,
-      duration: 8000,
-      action: { label: "Undo", onClick: () => void undo(linkId) },
+  /** One product: one call, so not the loop of a whole press (useFamilyLinks). */
+  const undo = (linkId: string, onOut?: () => void) =>
+    send("Couldn't undo that", async () => {
+      const { data } = await apiClient.post("/products/family-links/undo", { linkId });
+      const [stayed]: Array<{ name: string; reason: string }> = data.kept;
+      if (stayed) {
+        const title = `${stayed.name} stayed in the family`;
+        return void toast({ variant: "warning", title, description: stayed.reason });
+      }
+      onOut?.();
+      toast({ variant: "success", title: "Taken out of the family" });
     });
 
-  /** The family a person chose. True when the product is in it. */
-  const add = async ({ id, flavor }: UnsureProduct, family: FamilyRef): Promise<boolean> => {
+  const added = (family: FamilyRef, linkId: string, onOut?: () => void) =>
+    toast({
+      variant: "success",
+      title: `Added to the family ${family.name}`,
+      action: { label: "Undo", onClick: () => void undo(linkId, onOut) },
+    });
+
+  /** The family a person chose. `onMove` hears its name when the product is in it, and nothing after its Undo. */
+  const add = (
+    { id, flavor }: UnsureProduct,
+    family: FamilyRef,
+    onMove?: (name?: string) => void,
+  ): Promise<void> => {
     const linkId = newClientId();
-    try {
+    return send(`Couldn't add it to ${family.name}`, async () => {
       const { data } = await apiClient.post("/products/bulk-assign-parent", {
         parentProductId: family.id,
         linkId,
@@ -81,15 +75,12 @@ export function useFamilyJoin() {
       });
       const refused = data.failed[0]?.reason;
       if (refused) {
-        toast({ variant: "error", title: `Not added to ${family.name}`, description: refused });
-      } else added(family, linkId);
-      return !refused;
-    } catch (err) {
-      fail(err, `Couldn't add it to ${family.name}`);
-      return false;
-    } finally {
-      invalidateProductSet(qc);
-    }
+        const title = `Not added to ${family.name}`;
+        return void toast({ variant: "error", title, description: refused });
+      }
+      onMove?.(family.name);
+      added(family, linkId, onMove);
+    });
   };
 
   /** The note after one new product. */
@@ -100,7 +91,6 @@ export function useFamilyJoin() {
         variant: "info",
         title: `${p.name} is on its own`,
         description: whyAlone(p),
-        duration: LONG_TOAST_MS,
         actions: p.families.map((f) => ({
           label: `Add to ${f.name}`,
           onClick: () => void add(p, f),
@@ -108,5 +98,5 @@ export function useFamilyJoin() {
       }),
     );
   };
-  return { undo, add, note };
+  return { add, note };
 }

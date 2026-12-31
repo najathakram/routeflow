@@ -52,6 +52,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
   let prisma: PrismaService;
   let tenantCtx: TenantContextService;
   let importService: ImportService;
+  let links: ProductFamilyLinksService;
   let tenantId: string;
   let pricingMode = "off";
 
@@ -117,6 +118,7 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
       ],
     }).compile();
     importService = module.get(ImportService);
+    links = module.get(ProductFamilyLinksService);
   });
 
   afterAll(async () => {
@@ -292,6 +294,15 @@ describeDb("SA-823 PR-2: family import columns (real Postgres)", () => {
         where: { tenantId, entityType: "ProductLink" },
       });
       expect(presses.map((p) => p.entityId)).toEqual([out.familyJoin!.linkId]);
+      // the page was left: the settings card offers the same Undo
+      const { linkId } = out.familyJoin!;
+      const { last } = await tenantCtx.run(tenantId, () => links.last());
+      expect(last).toMatchObject({ linkId, products: 3, families: 1 });
+      const back = await tenantCtx.run(tenantId, () =>
+        links.undo({ linkId }, { actorId: null, actorName: null }),
+      );
+      expect([back.done.length, back.kept]).toEqual([3, []]);
+      expect(await shown(fam.id)).toHaveLength(2);
     });
 
     it("one row named as its family keeps its flavor in the name", async () => {

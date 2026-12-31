@@ -444,7 +444,7 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
         standardCost: "7.25",
       } as never),
     );
-    const out = await tenantCtx.run(t, () => join.join([grape.id], actor));
+    const out = await tenantCtx.run(t, () => join.join([grape.id], actor, "auto"));
     const read = async () => (await now([grape]))[0];
     const money = (p: Awaited<ReturnType<typeof read>>) =>
       [p.pricePerUnit, p.priceTier2, p.standardCost, p.unitsPerBox].map(String);

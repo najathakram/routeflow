@@ -153,11 +153,15 @@ export function useFamilyLinks(isOn: boolean) {
     return done;
   };
 
-  const undo = async ({ linkId, products }: LastLink): Promise<void> => {
+  const undo = async ({
+    linkId,
+    products,
+  }: Pick<LastLink, "linkId" | "products">): Promise<boolean> => {
     const left: FamilyOutcome["left"] = [];
     let back = 0;
     let none = "Nothing was left to undo.";
     let after: string | null = null;
+    let isWhole = true;
     setOutcome(undefined);
     pressed.current = linkId;
     try {
@@ -175,9 +179,11 @@ export function useFamilyLinks(isOn: boolean) {
     } catch (err) {
       fail(err, "Couldn't undo everything", "Press Undo again for the rest.");
       none = "";
+      isWhole = false;
     }
     const text = `${productCount(back)} ${back === 1 ? "is on its" : "are on their"} own again.`;
     finish({ text: back ? text : left.length ? "" : none, left });
+    return isWhole; // to its end, whatever stayed
   };
 
   const isLastUnread = last.isError && (!last.data || last.data.linkId !== pressed.current);

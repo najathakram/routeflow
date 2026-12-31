@@ -87,9 +87,9 @@ const ALLOWED: Record<string, string> = {
   "product-labels/product-labels.service.ts": "a select of variantName (read)",
   "products/dto/bulk-assign-parent.dto.ts": "the request DTO (validated, then handed to update())",
   "products/product-family-links.service.ts":
-    "W-3743: links through bulkAssignParent and undoes through ProductsService.update(), with the names update() stored; its own writes are the heading (createFamilyContainer) and an audit row",
+    "W-3743: links through bulkAssignParent and undoes through ProductsService.update(), with the names update() stored; its own writes are the heading (createFamilyContainer), an audit row, and joinNew: the names variantNameSave decides",
   "products/family-join.service.ts":
-    "W-3743 N6: hands a new product's flavor to the bulk link (ProductFamilyLinksService.link); writes no product row of its own",
+    "W-3743 N6: hands a new product's flavor to ProductFamilyLinksService.joinNew; writes no product row of its own",
   "products/product-parent.ts":
     "writeFamilyAssigned: variantName is AUDIT META on product.family_assigned (SA-823b); writes no product row",
   "import/product-family-import.service.ts":
@@ -209,6 +209,10 @@ const BLOCKS: Record<string, BlockPin> = {
       "updateVariants:update+": 1,
     },
     why: "the grid's variants (createFamily) and added and renamed rows (updateVariants); the variants this editor creates, in createFamily and as updateVariants' added rows, each write a product.family_assigned row (via family_editor, SA-823b) through writeFamilyAssigned: bareRowNames runs before each function builds its rows, and variantNameWrite gives name, flavor and mark (W-3743). createFamilyContainer is the ONE FAMILY writer: a bare container name, parentProductId null, never a variant label; its callers ran assertSafeProductNames and reserveFamilyName",
+  },
+  "src/products/product-family-links.service.ts": {
+    blocks: { "joinNew:updateMany+": 1 },
+    why: "W-3743 N6, joinNew: new products join a family: name, flavor and mark from variantNameSave, only for rows in no family",
   },
   "src/inventory/inventory.service.ts": {
     blocks: {

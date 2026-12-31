@@ -9,7 +9,7 @@ import { ProductFamilyLinksService } from "./product-family-links.service";
 import { ProductsService } from "./products.service";
 
 /**
- * W-3743 (N6): new products that are saved already join the one family their names fit, through the bulk link and its Undo.
+ * W-3743 (N6): new products that are saved already join the one family their names fit, in bulk, with the Undo of every link.
  * Only a family that has a flavor of that name is found; none is ever made here. Any doubt leaves the product on its own.
  */
 @Injectable()
@@ -22,10 +22,11 @@ export class FamilyJoinService {
     private readonly products: ProductsService,
   ) {}
 
-  /** Never throws: the products are saved. Undefined when no family fits any of them. */
+  /** Never throws: the products are saved. Undefined when no family fits any of them. `via`: see `joinNew`. */
   async join(
     ids: string[],
-    actor: { actorId: string | null; actorName: string | null },
+    actor: { actorId: string | null },
+    via?: "auto",
   ): Promise<FamilyJoinDto | undefined> {
     if (!ids.length) return undefined;
     try {
@@ -36,24 +37,19 @@ export class FamilyJoinService {
         const { id } = p.families[0];
         byFamily.set(id, [...(byFamily.get(id) ?? []), p]);
       }
-      for (const [parentProductId, all] of byFamily) {
+      for (const all of byFamily.values()) {
+        const [family] = all[0].families;
         for (let i = 0; i < all.length; i += MAX_ROWS) {
           const part = all.slice(i, i + MAX_ROWS);
-          const assignments = part.map(({ id, flavor }) => ({
-            id,
-            variantName: flavor,
-            seenParentId: null,
-          }));
-          // eslint-disable-next-line no-await-in-loop -- each product in its own transaction, as every bulk link
+          // eslint-disable-next-line no-await-in-loop -- one family after another, each in its own transaction
           const done = await this.links
-            .link({ parentProductId, linkId: out.linkId, assignments }, actor, "auto")
-            .then((r) => new Set(r.succeeded))
+            .joinNew(family, part, out.linkId, actor.actorId, via)
             .catch((err: unknown) => {
-              this.products.failureReason("family join", parentProductId, err);
-              return new Set<string>();
+              this.products.failureReason("family join", family.id, err);
+              return [] as string[];
             });
           for (const { families, ...p } of part) {
-            if (done.has(p.id)) out.joined.push({ id: p.id, name: p.name, family: families[0] });
+            if (done.includes(p.id)) out.joined.push({ id: p.id, name: p.name, family });
             else out.unsure.push({ ...p, why: "failed", families });
           }
         }
@@ -99,8 +95,13 @@ export class FamilyJoinService {
         const read = flavorInName(name) ?? "";
         const flavor = productNameViolation({ variantName: read }) ? "" : read;
         const p = { id, name, flavor, families };
-        const why = (["families", "pack"] as const).find((w) => doubts.includes(w));
-        if (doubts.length || !read) unsure.push({ ...p, why: why ?? "name" });
+        const pack = byId.get(id)!.unitsPerBox == null ? "box" : "pack";
+        const why = doubts.includes("families")
+          ? "families"
+          : doubts.includes("pack")
+            ? pack
+            : "name";
+        if (doubts.length || !read) unsure.push({ ...p, why });
         else fits.push(p);
       }
     }
