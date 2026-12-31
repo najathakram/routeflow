@@ -201,6 +201,44 @@ describe("W-3665 invoice list: drafts older than a week", () => {
     expect(line()).toBe("2 drafts older than a week");
   });
 
+  // jsdom has no layout: this pins the classes that hold the height and the width; the pixels are measured in a browser.
+  it.each([
+    ["waits", 2, null],
+    ["answers", 2, "2 drafts older than a week"],
+    ["answers", 0, null],
+    ["fails", 2, null],
+  ] as const)("the rows stay put: count %s, %i old", async (count, n, want) => {
+    mockRows = [...many(n), draft("new", SEVEN)];
+    mockCount = count;
+    open();
+    await settle();
+    const row = screen.getByRole("button", { name: "Status key" }).parentElement!;
+    expect(row).toHaveClass("min-h-[44px]", "md:min-h-7");
+    expect(row).not.toHaveClass("flex-wrap");
+    expect(row.parentElement).toHaveClass("md:min-w-[22rem]", "md:flex-1");
+    expect(row.textContent).toBe(want ? `Status key${want}Show them` : "Status key");
+    const first = screen.getAllByRole("button", { name: /^View invoice/ })[0];
+    expect(row.compareDocumentPosition(first)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // The open key stands under the row, not in it.
+    fireEvent.click(screen.getByRole("button", { name: "Status key" }));
+    expect(row.nextElementSibling).toBe(screen.getByRole("list", { name: "Invoice status key" }));
+  });
+
+  it("after Show them the focus is on Status key, without a scroll", async () => {
+    mockRows = many(2);
+    open();
+    await settle();
+    const key = screen.getByRole("button", { name: "Status key" });
+    const focus = jest.spyOn(key, "focus");
+    const show = screen.getByRole("button", { name: "Show them" });
+    show.focus();
+    fireEvent.click(show);
+    await settle();
+    expect(line()).toBeNull();
+    expect(key).toHaveFocus();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
   it("a draft deleted from the list lowers the number", async () => {
     mockRows = many(2);
     open();

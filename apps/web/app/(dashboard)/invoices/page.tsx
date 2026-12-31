@@ -379,6 +379,7 @@ export default function InvoicesPage() {
   // GET /settings is staff-only: a CUSTOMER on this list never asks for the tenant day (no 403 per visit).
   const tenantDay = useTenantToday(!isCustomer);
   const [statusKeyOpen, setStatusKeyOpen] = React.useState(false);
+  const statusKeyRef = React.useRef<HTMLButtonElement>(null);
   React.useEffect(() => {
     setTitle("Invoices");
   }, [setTitle]);
@@ -586,6 +587,7 @@ export default function InvoicesPage() {
   // W-3665: the newest invoice date older than a week, on the business's calendar.
   const oldDraftsTo = tenantDay && !limited ? addDaysIso(tenantDay, -8) : "";
   const showOldDrafts = () => {
+    statusKeyRef.current?.focus({ preventScroll: true }); // the pressed button goes away
     setSearch("");
     writeParams((params) => {
       for (const key of [...Object.keys(urlFilters), "search"]) params.delete(key);
@@ -969,24 +971,27 @@ export default function InvoicesPage() {
         </FiltersDisclosure>
         {/* R-356 F1: the staff legend; a CUSTOMER sees the list as on master, with no key */}
         {!isCustomer && (
-          <div className="mt-2">
-            <button
-              type="button"
-              aria-expanded={statusKeyOpen}
-              onClick={() => setStatusKeyOpen((v) => !v)}
-              className="text-xs font-medium text-navy/60 underline-offset-2 hover:underline"
-            >
-              Status key
-            </button>
+          <div className="mt-2 md:mt-1 md:min-w-[22rem] md:flex-1">
+            {/* W-3665: fixed height and width, so the list stays put when the old drafts arrive. */}
+            <div className="flex min-h-[44px] items-center gap-x-3 md:min-h-7">
+              <button
+                ref={statusKeyRef}
+                type="button"
+                aria-expanded={statusKeyOpen}
+                onClick={() => setStatusKeyOpen((v) => !v)}
+                className="shrink-0 text-xs font-medium text-navy/60 underline-offset-2 hover:underline"
+              >
+                Status key
+              </button>
+              {oldDraftsTo && !(statusFilter === "DRAFT" && dateTo === oldDraftsTo) && (
+                <OldDraftsLine dateTo={oldDraftsTo} onShow={showOldDrafts} />
+              )}
+            </div>
             {statusKeyOpen && <InvoiceStatusLegend className="mt-1.5" />}
           </div>
         )}
         {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
-
-      {!isCustomer && oldDraftsTo && !(statusFilter === "DRAFT" && dateTo === oldDraftsTo) && (
-        <OldDraftsLine dateTo={oldDraftsTo} onShow={showOldDrafts} />
-      )}
 
       {/* Phone cards — below md; the table below takes over from md up. Same balance helper and
           the same row actions as the table. While loading, on error or when empty, the table's own
