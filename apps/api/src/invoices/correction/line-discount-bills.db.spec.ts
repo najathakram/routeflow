@@ -720,6 +720,61 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       T,
     );
 
+    /** Each bill's amount, what it took of its discount and that in full; its total. */
+    const took = async (w: Bills) =>
+      (await w.list())
+        .map((i) => {
+          const r = i.items.find((it: any) => w.nameOf(it) === "A");
+          return [r.subtotal, r.discount, r.lineDiscount, i.total].map(money).join("/");
+        })
+        .join(" + ");
+
+    it(
+      "195.00 off the order, a bill of 10 voided, the order to 19.60, billed again: 1.00 of the 10.00 is taken, and all once the 195.00 is 20.00",
+      async () => {
+        const w = await billed({ lines: [A], off: 195 }, [[10]], led);
+        await w.voidAt(0);
+        await w.p.order.updateMany({ where: w.where, data: { status: "CONFIRMED" } });
+        await w.price.order(19.6);
+        await w.p.order.updateMany({ where: w.where, data: { status: "DELIVERED" } });
+        await w.bill(10);
+        expect(await took(w)).toBe("195.00/1.00/10.00/0.00");
+        await w.page(0);
+        expect(await took(w)).toBe("195.00/1.00/10.00/0.00");
+        const [inv] = await w.list();
+        const expectedOrderRevisionNumber = await latestEditRevisionNumber(w.p, inv.orderId);
+        const dto = { expectedUpdatedAt: inv.updatedAt.toISOString(), discount: 20 };
+        await w.run(() =>
+          all.h.invoicesService.update(
+            inv.id,
+            { ...dto, expectedOrderRevisionNumber },
+            w.users.TENANT_ADMIN,
+          ),
+        );
+        expect(await took(w)).toBe("186.00/10.00/10.00/166.00");
+      },
+      T,
+    );
+
+    it(
+      "195.00 off the order, bills of 5, the second to 19.00 gives way, voided and billed again: the bills still come to the order",
+      async () => {
+        const w = await billed({ lines: [A, OTHER], off: 195 }, [[5, 1], [5]], led);
+        await w.page(1, { unitPrice: 19 });
+        const was = await w.amounts();
+        await w.voidAt(1);
+        await w.bill(5);
+        expect(await twice(w)).toBe(was);
+        const sum = (await w.list()).reduce((n, i) => n + Number(i.total), 0);
+        expect([was, money(sum), money((await w.order()).total)]).toEqual([
+          "95.00 + 94.04",
+          "1.04",
+          "1.04",
+        ]);
+      },
+      T,
+    );
+
     it.each([
       [190, "0.00"],
       [185, "0.00"],

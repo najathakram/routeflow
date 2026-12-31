@@ -29,6 +29,12 @@ export interface LineDiscounts {
   typed: boolean;
 }
 
+/** What the line's amount lacks of its discount: all of it once its bills had two prices, a gap that isn't one giving way. */
+const lacks = (li: any, full: number) =>
+  new Set((li.invoiceItems ?? []).map((r: any) => Number(r.unitPrice))).size > 1
+    ? full
+    : takenDiscount(li, full);
+
 /**
  * What a line's other live bills left of it (`lineShare`). Where the discount of the line or of one of them isn't recorded,
  * and on a line with free units, its amount alone is shared, as before W-3647; an old line's one bill says what it gives.
@@ -43,11 +49,7 @@ export function leftOfLine(
   const sole = others.length || billedQty ? 0 : orderLineDiscount(li);
   if (!sole && !recordsDiscount(li, others)) return { goods: amount, billedQty };
   const full = sole || Number(li.lineDiscount);
-  // bills at two prices: their gap to the price the line shows is not a discount that gave way
-  const twoPrices = (li.invoiceItems ?? []).some(
-    (r: any) => Number(r.unitPrice) !== Number(li.unitPrice),
-  );
-  const taken = twoPrices ? full : takenDiscount(li, full);
+  const taken = lacks(li, full);
   const goods = roundMoney(amount + taken);
   // what a discount could take of an amount, less what it took
   const gaveWay = (all: number, off: number, took: number) => Math.min(off, all) - took;
@@ -145,10 +147,7 @@ export async function saveTyped(
     let rest = Math.max(0, full - was);
     if (led && invoice.status === "DRAFT" && liveRows(line).length === 1 && times > 1)
       rest = was ? (rest * now) / was : now * (times - 1);
-    const data = lessDiscount(
-      Number(line.subtotal) + takenDiscount(line, full),
-      roundMoney(rest + now),
-    );
+    const data = lessDiscount(Number(line.subtotal) + lacks(line, full), roundMoney(rest + now));
     await tx.orderItem.update({ where, data });
     const exempt = await customerIsTaxExempt(tx, invoice.customerId);
     await recomputeLineCategoryTaxes(tx, [{ ...line, ...data }], undefined, exempt);

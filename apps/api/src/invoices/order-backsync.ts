@@ -18,7 +18,7 @@ import {
 import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { isInvoiceLed } from "./invoice-led";
 import type { LineDiscounts } from "./line-discount-share";
-import { LINE_DISCOUNT_INCLUDE, orderLineDiscount } from "../orders/line-discounts";
+import { inParts, LINE_DISCOUNT_INCLUDE, orderLineDiscount } from "../orders/line-discounts";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import {
   movedPriceLabel,
@@ -138,7 +138,9 @@ export async function recomputeOrderFromInvoices(
     const lineSubtotal = roundMoney(agg.subtotal);
     const lineCategoryTax = roundMoney(agg.categoryTax);
     // W-3647: what its bills give; null: not known
-    const lineDiscount = agg.lineDiscount == null ? null : roundMoney(agg.lineDiscount);
+    const unknown =
+      agg.lineDiscount == null || (existing?.lineDiscount === null && inParts(existing));
+    const lineDiscount = unknown ? null : roundMoney(agg.lineDiscount!);
     // BUY_N_GET_M: mirror the BILLED free units back too, so the order line's
     // snapshot can never contradict the subtotal it just took from the invoice.
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);

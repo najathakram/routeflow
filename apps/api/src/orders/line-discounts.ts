@@ -57,9 +57,21 @@ export function paidQty(r: any): number {
 
 const freeUnits = (r: any) => Number(r.promoFreeUnits ?? 0) > 0;
 
-/** Billed on more than one live invoice, or with free units: an edit writes its amount as before W-3647, without a discount. */
+/** An order line saved before the column, whose newest bill isn't of all of it: nothing says what its other pieces give. */
+const oldPart = (line: HeldOrderLine): boolean => {
+  if (line.lineDiscount != null || line.discount != null || !line.invoiceItems?.length)
+    return false;
+  const at = (r: any) => Number(r.invoice?.createdAt ?? 0);
+  const [last] = [...line.invoiceItems].sort((a, b) => at(b) - at(a));
+  return Math.abs(Number(last.qty) - Number(line.qty)) > 0.0005;
+};
+
+/**
+ * Billed on more than one live invoice, with free units, or an old line billed in part: an edit writes its amount as before
+ * W-3647, without a discount.
+ */
 export const inParts = (line: HeldOrderLine): boolean =>
-  liveRows(line).length > 1 || [line, ...liveRows(line)].some(freeUnits);
+  liveRows(line).length > 1 || [line, ...liveRows(line)].some(freeUnits) || oldPart(line);
 
 /** Billed on one live invoice, without free units. */
 export const soleBill = (line: HeldOrderLine): boolean =>

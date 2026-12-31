@@ -90,7 +90,7 @@ describe("W-3856: lines billed in parts, and lines with free units, as before W-
           { do: "order", price: 20 },
           { do: "bill", units: 4 },
         ],
-        "120.00 [0] + 80.00 [0] = 200.00",
+        "120.00 [null] + 80.00 [null] = 200.00",
       ],
       [
         "one of two to 25.00, that price saved on the order (W-3856: 240.00)",

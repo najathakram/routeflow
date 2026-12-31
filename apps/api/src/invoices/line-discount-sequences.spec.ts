@@ -239,7 +239,7 @@ describe("W-3647: a line's discount through any two or three saves", () => {
         "114.00 [null] + 76.00 [null] = 190.00",
       ],
       [
-        "an old void bill, 6.00 typed on the live one, the order to 8",
+        "an old void bill, 6.00 typed on the live one of 6, the order to 8: as before the columns",
         { led: true, bills: [10] },
         [
           { do: "old" },
@@ -248,7 +248,7 @@ describe("W-3647: a line's discount through any two or three saves", () => {
           { do: "page", bill: 0, discount: 6 },
           { do: "order", qty: 8 },
         ],
-        "114.00 [6] + 36.00 to bill = 150.00",
+        "120.00 [null] + 40.00 to bill = 160.00",
       ],
       [
         "the same, 30.00 typed",
@@ -260,7 +260,7 @@ describe("W-3647: a line's discount through any two or three saves", () => {
           { do: "page", bill: 0, discount: 30 },
           { do: "order", qty: 8 },
         ],
-        "90.00 [30] + 20.00 to bill = 110.00",
+        "120.00 [null] + 40.00 to bill = 160.00",
       ],
       [
         "the same, 6.00 typed, the order's price to 18.00",
@@ -272,7 +272,7 @@ describe("W-3647: a line's discount through any two or three saves", () => {
           { do: "page", bill: 0, discount: 6 },
           { do: "order", price: 18 },
         ],
-        "102.00 [6] + 68.00 to bill = 170.00",
+        "108.00 [null] + 72.00 to bill = 180.00",
       ],
       [
         "one of two bills to 25.00, voided, billed again",
@@ -352,7 +352,7 @@ describe("W-3647: a line's discount through any two or three saves", () => {
         "138.00 [6] + 92.00 to bill = 230.00",
       ],
       [
-        "old, one to 25.00, one voided, 5.00 typed: no more than that comes off",
+        "old, one to 25.00, one voided, 5.00 typed: as before the columns",
         { bills: [3, 3, 4] },
         [
           { do: "old" },
@@ -360,7 +360,19 @@ describe("W-3647: a line's discount through any two or three saves", () => {
           { do: "void", bill: 0 },
           { do: "page", bill: 0, discount: 5 },
         ],
-        "55.00 [5] + 100.00 [0] + 60.00 to bill = 215.00",
+        "55.00 [5] + 100.00 [0] + 66.00 to bill = 220.00",
+      ],
+      [
+        "old, billed in part: what is left to bill is no further from right (95.00) than before the columns",
+        { less: 10, bills: [6] },
+        [
+          { do: "old" },
+          { do: "bill", units: 4 },
+          { do: "page", bill: 1, price: 25, discount: 5 },
+          { do: "void", bill: 1 },
+          { do: "page", bill: 0, discount: 3 },
+        ],
+        "117.00 [3] + 83.60 to bill = 209.00",
       ],
       [
         "one of two to 25.00, voided, billed again, no discount: as before",

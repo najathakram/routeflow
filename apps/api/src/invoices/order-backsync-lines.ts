@@ -1,4 +1,10 @@
-import { giveWay, lessDiscount, orderLineDiscount, takenDiscount } from "../orders/line-discounts";
+import {
+  giveWay,
+  inParts,
+  lessDiscount,
+  orderLineDiscount,
+  takenDiscount,
+} from "../orders/line-discounts";
 import {
   computeLineSubtotal,
   normalizeBoxesPieces,
@@ -206,8 +212,8 @@ export async function repriceShortLine(
     prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
   if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
   const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
-  // W-3647: a line with free units takes the bill's money in proportion, as before
-  const money = Number(line.promoFreeUnits ?? 0)
+  // W-3647: a line with free units, or an old one, takes the bill's money in proportion, as before
+  const money = inParts(line)
     ? {
         subtotal: backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty),
         lineDiscount: null,

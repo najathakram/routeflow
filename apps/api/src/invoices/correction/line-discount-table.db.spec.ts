@@ -136,8 +136,8 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
     const after = await t.seen();
     say("plain saves of every bill", after, before);
     const rows = await t.rows();
-    // a later bill of a line that recorded no discount: the amount as on master, and no discount recorded (null, never a number)
-    const unrecorded = t.old && how === "held" && split.length > 1;
+    // a later bill of an old line billed in part: the amount and the box (0.00) as on master, no discount recorded (null, never a number)
+    const unrecorded = t.old && split.length > 1;
     say(
       "rows add up",
       after.filter((s, i) => s.includes("ADD UP") && !(unrecorded && i > 0)),
@@ -147,15 +147,17 @@ describeDb("W-3647: a line's discount over units, splits and switches", () => {
     const o = await t.w.order();
     const line = o.lineItems[0];
     if (unrecorded) {
-      const amounts = split.map((n) => cents(((200 - less) * n) / 10));
-      say(
-        "each bill's amount",
-        rows.map((r) => cents(+r.subtotal)),
-        amounts,
-      );
+      const got = rows.map((r) => cents(+r.subtotal));
+      if (how === "held") {
+        const amounts = split.map((n) => cents(((200 - less) * n) / 10));
+        say("each bill's amount", got, amounts);
+      } else {
+        const typedOn = [cents(20 * first - box), cents(box)];
+        say("the bill typed on", [got[0], cents(+rows[0].lineDiscount)], typedOn);
+      }
       const later = rows.slice(1).map((r) => r.lineDiscount);
       say("the later bills' recorded discount", later, Array(later.length).fill(null));
-      say("the bills", sum("subtotal"), cents(200 - less));
+      say("the bills", sum("subtotal"), cents(200 - whole));
     } else say("the bills", [sum("subtotal"), sum("discount")], [cents(200 - whole), cents(whole)]);
     say(
       "the order's line and total",
