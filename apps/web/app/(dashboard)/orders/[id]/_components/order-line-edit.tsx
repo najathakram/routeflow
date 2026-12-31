@@ -281,6 +281,24 @@ function isPriceOverridden(it: { unitPrice: number; basePrice: number }): boolea
 const sendsPrice = (it: EditItemState, priceEditAllowed: boolean) =>
   (priceEditAllowed && !!it.priceEdited) || isPriceOverridden(it);
 
+/** W-3683: what a row shows of the server's answer. */
+type RowFigures = {
+  productId?: string | null;
+  unitPrice?: number;
+  subtotal: number;
+  freeUnits: number;
+};
+
+/** W-3683: the price a row shows: its own when this edit sends one, else the answered one. Never written into the edit. */
+function shownPrice(it: EditItemState, line: RowFigures | undefined, priceEditAllowed: boolean) {
+  const sent =
+    it.isNew || it.substituteProductId
+      ? sendsPrice(it, priceEditAllowed)
+      : Math.abs(it.unitPrice - Number(it.originalUnitPrice ?? it.unitPrice)) > 0.0001;
+  const same = (line?.productId || null) === (it.productId || null); // an older answer names the replaced product
+  return sent || !same ? it.unitPrice : (line?.unitPrice ?? it.unitPrice);
+}
+
 type PriceMove = Pick<
   EditItemState,
   "reasonBaselinePrice" | "originalUnitPrice" | "overrideReason" | "originalOverrideReason"
@@ -853,7 +871,7 @@ export function EditableLineItems({
   creditedLineIds?: string[];
   customerPrices?: unknown;
   /** W-3683: a row's money and free units; the order page passes the server's, and undefined shows a dash. */
-  figureOf?: (item: EditItemState) => { subtotal: number; freeUnits: number } | undefined;
+  figureOf?: (item: EditItemState) => RowFigures | undefined;
   figuresPending?: boolean;
   /** F08: edit opened from the keyboard - focus the first quantity instead of the scan bar. */
   focusFirstQty?: boolean;
@@ -1479,7 +1497,7 @@ export function EditableLineItems({
                 basePrice={item.basePrice}
                 ownPrice={item.reasonBaselinePrice}
                 listReference={lineFarFromListReference(item)}
-                unitPrice={item.unitPrice}
+                unitPrice={shownPrice(item, figureOf(item), canEditPrice)}
                 unitWord={priceFieldUnitWord(item)}
                 overrideReason={item.overrideReason}
                 showReason={offersReason(item)}

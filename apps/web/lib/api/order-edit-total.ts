@@ -1,21 +1,5 @@
 import * as React from "react";
-
-/** What `POST …/items/total` answers: the order as its save would store it. */
-export interface OrderEditFigures {
-  subtotal: number;
-  tax: number;
-  categoryTax: number;
-  shippingFee: number;
-  discount: number;
-  total: number;
-  lines: {
-    id: string;
-    productId: string | null;
-    qty: number;
-    freeUnits: number;
-    subtotal: number;
-  }[];
-}
+import type { OrderEditTotal } from "@routeflow/types";
 
 /**
  * W-3683: the server's figures for an edit that isn't saved. `body` is what the save would send, null when there is nothing
@@ -24,11 +8,11 @@ export interface OrderEditFigures {
  */
 export function useOrderEditTotal<B>(
   body: B | null,
-  ask: (body: B) => Promise<OrderEditFigures>,
+  ask: (body: B) => Promise<OrderEditTotal>,
   saving: boolean,
-): { figures?: OrderEditFigures | null; pending: boolean } {
+): { figures?: OrderEditTotal | null; pending: boolean } {
   const key = body && JSON.stringify(body);
-  const [answer, setAnswer] = React.useState<{ key: string; figures: OrderEditFigures | null }>();
+  const [answer, setAnswer] = React.useState<{ key: string; figures: OrderEditTotal | null }>();
   const [asking, setAsking] = React.useState(false);
   const wanted = React.useRef<string | null>(null);
   wanted.current = saving ? null : key;
@@ -37,7 +21,7 @@ export function useOrderEditTotal<B>(
     if (!body || !key || saving || asking || answer?.key === key) return;
     const timer = window.setTimeout(async () => {
       setAsking(true);
-      let figures: OrderEditFigures | null = null;
+      let figures: OrderEditTotal | null = null;
       try {
         const got = await ask(body);
         if (Array.isArray(got?.lines)) figures = got;
@@ -68,7 +52,7 @@ type Row = {
  * The answer's line for a row: by id, else (an added line; on the portal every line) by product and place. A row the save
  * leaves out, taken off or added with 0, takes no place. None when the numbers differ.
  */
-export function figuresLine(figures: OrderEditFigures | null, rows: Row[], row: Row) {
+export function figuresLine(figures: OrderEditTotal | null, rows: Row[], row: Row) {
   const own = figures?.lines.find((l) => l.id === row.id);
   if (own || !figures) return own;
   const rest = <T extends Row>(of: T[], other: Row[]) =>

@@ -984,6 +984,7 @@ export default function OrderDetailPage() {
     discount: Number(order.discountAmount ?? 0),
     lines: order.lineItems.map((li) => ({
       ...{ ...li, freeUnits: li.promoFreeUnits ?? 0, subtotal: Number(li.subtotal ?? 0) },
+      unitPrice: Number(li.unitPrice),
     })),
   };
   const figures = !edit ? null : asked.figures === undefined ? stored : asked.figures;
