@@ -309,16 +309,63 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
     ]);
   });
 
-  it("a sold product with the name becomes the parent, and a press nobody could join leaves no heading", async () => {
+  it("a product that is sold itself is no heading: that family is refused, another name works", async () => {
     const t = await seedTenant("sold");
-    const [mint] = await flavors(t, "Mint");
+    const rows = await flavors(t, "Mint", "Lime");
     const sold = await mk(t, FAMILY, { sku: `S-${RUN_SUFFIX}` });
-    const out = await link(t, [mint, sold], randomUUID());
-    expect([out.family.id, out.failed, out.succeeded.length]).toEqual([sold.id, [], 2]);
-    expect((await now([sold])).map(held)).toEqual([[FAMILY, null, false, "STANDARD", null]]);
-    const none = await link(t, [sold], randomUUID(), { familyName: "Acme None" }); // it has flavors of its own
+    const refused = `There is already a product called "${FAMILY}". Give the family another name.`;
+    const two = await Promise.allSettled([
+      link(t, [rows[0]], randomUUID()),
+      link(t, [rows[1]], randomUUID(), { familyName: undefined, parentProductId: sold.id }),
+    ]);
+    expect(two.map((r) => r.status === "rejected" && r.reason.message)).toEqual([refused, refused]);
+    expect((await now([...rows, sold])).map((p) => p.parentProductId)).toEqual([null, null, null]);
+    expect((await last(t)).last).toBeNull();
+    const out = await link(t, [...rows, sold], randomUUID(), { familyName: `${FAMILY} All` });
+    expect([out.failed, out.succeeded.length]).toEqual([[], 3]);
+  });
+
+  it("only archived flavors: a product that is sold itself stays no heading, a family still gets more", async () => {
+    const t = await seedTenant("old-flavors");
+    const rows = await flavors(t, "Mint", "Lime");
+    const sold = await mk(t, FAMILY);
+    const family = await mk(t, "Acme Old", { kind: "FAMILY" });
+    for (const { id } of [sold, family]) {
+      await mk(t, `Gone ${id}`, { parentProductId: id, kind: "VARIANT", isActive: false });
+    }
+    const before = await now([...rows, sold]);
+    const two = await Promise.allSettled([
+      link(t, [rows[0]], randomUUID()),
+      link(t, [rows[1]], randomUUID(), { familyName: undefined, parentProductId: sold.id }),
+    ]);
+    const refused = `There is already a product called "${FAMILY}". Give the family another name.`;
+    expect(two.map((r) => r.status === "rejected" && r.reason.message)).toEqual([refused, refused]);
+    expect(await now([...rows, sold])).toEqual(before);
+    expect(await prisma.auditLog.count({ where: { tenantId: t } })).toBe(0);
+    const out = await link(t, rows, randomUUID(), { familyName: family.name });
+    expect([out.family.id, out.succeeded.length, out.failed]).toEqual([family.id, 2, []]);
+  });
+
+  it("a parent that has flavors, sold or not, still gets more; a press nobody could join leaves no heading", async () => {
+    const t = await seedTenant("parent");
+    const [mint] = await flavors(t, "Mint");
+    const parent = await mk(t, FAMILY);
+    await mk(t, "Lime", { parentProductId: parent.id });
+    const out = await link(t, [mint], randomUUID());
+    expect([out.family.id, out.failed]).toEqual([parent.id, []]);
+    const none = await link(t, [parent], randomUUID(), { familyName: "Acme None" });
     expect([none.succeeded, none.failed.length]).toEqual([[], 1]);
     expect((await now([none.family]))[0].isActive).toBe(false);
+  });
+
+  it("a product archived since the page read it is listed, and the others are linked", async () => {
+    const t = await seedTenant("archived");
+    const [mint, lime] = await flavors(t, "Mint", "Lime");
+    await prisma.product.update({ where: { id: lime.id }, data: { isActive: false } });
+    const out = await link(t, [mint, lime], randomUUID());
+    expect(out.failed).toEqual([{ id: lime.id, reason: "It is archived." }]);
+    expect((await now([lime]))[0].parentProductId).toBeNull();
+    expect(out.succeeded).toEqual([mint.id]);
   });
 
   it("Undo pressed twice at once: both say all 4 are back, and each is written once", async () => {

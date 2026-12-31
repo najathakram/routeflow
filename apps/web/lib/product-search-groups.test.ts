@@ -119,6 +119,24 @@ describe("family guard and labels", () => {
   });
 });
 
+describe("two flavors with one label (W-3743)", () => {
+  it("a China Mint and a plain Mint in one family read as their whole names", () => {
+    const mint = (id: string, name: string) => ({
+      ...variant(id, "f1", "Acme Bar 15K 5CT", "Mint"),
+      name,
+      nameIsWhole: true,
+    });
+    const both = [
+      mint("v1", "Acme Bar 15K 5CT China - Mint"),
+      mint("v2", "Acme Bar 15K 5CT - Mint"),
+    ];
+    const [group] = groupSearchRows(both).rows;
+    expect(group.variants!.map((v) => pickerProductName(v, group))).toEqual(
+      both.map((v) => v.name),
+    );
+  });
+});
+
 describe("sellableFlat (typeahead lists, C7)", () => {
   it("lists a family's variants under the parent name and never the family", () => {
     const v1 = {

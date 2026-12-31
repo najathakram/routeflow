@@ -89,7 +89,11 @@ describe("OrdersService wiring", () => {
       },
     };
     const self: any = {
-      prisma: { forTenant: () => db, getTenantId: () => "t1" },
+      prisma: {
+        forTenant: () => db,
+        getTenantId: () => "t1",
+        tenantConfig: { findUnique: jest.fn().mockResolvedValue({ timezone: "America/Chicago" }) },
+      },
       featureConfig: cfg(mode),
       cancelImpact: jest.fn(),
     };
