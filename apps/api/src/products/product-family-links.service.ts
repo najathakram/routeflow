@@ -1,5 +1,12 @@
 import { randomUUID } from "crypto";
-import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
 import { effectiveCategoryIdsUnder } from "../product-labels/keep-labels-on-reparent";
@@ -79,10 +86,22 @@ export class ProductFamilyLinksService {
       ? { id: dto.parentProductId, made: false }
       : await this.families.findOrMakeFamily(tx, dto.familyName as string, productIds, actorId);
     await assertValidParent(tx, { tenantId, id: null, parentId: familyId });
-    const family = await tx.product.findFirstOrThrow({
+    const { kind, _count, ...family } = await tx.product.findFirstOrThrow({
       where: { id: familyId, tenantId },
-      select: { id: true, name: true },
+      select: {
+        id: true,
+        name: true,
+        kind: true,
+        _count: { select: { variants: { where: { isActive: true } } } },
+      },
     });
+    // as a heading it could not be picked on an order any more
+    if (kind !== "FAMILY" && !_count.variants) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.NAME_TAKEN,
+        message: `There is already a product called "${family.name}". Give the family another name.`,
+      });
+    }
     const labels = await effectiveCategoryIdsUnder(tx, tenantId, familyId, null);
     const meta: Press = { familyId, made, productIds };
     await tx.auditLog.create({

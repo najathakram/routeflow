@@ -88,7 +88,7 @@ export function ProductTotalsCard() {
           title: `Couldn't save ${what}`,
           description: outcomeUnknown(err)
             ? what === "Product lines" // a refresh would lose the ticks and names
-              ? "This may not have been saved. Your ticks and names are still here. Press Find product lines to see what was saved, then try again."
+              ? "This may not have been saved. Your ticks and names are still here. Search again to see what was saved, then try again."
               : genericToastCopy(err)
             : undefined,
         })),

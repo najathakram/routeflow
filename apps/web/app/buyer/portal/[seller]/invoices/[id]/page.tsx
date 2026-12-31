@@ -308,6 +308,26 @@ export default function BuyerInvoiceDetailPage() {
             value: fmt(Number(c.amount)),
             icon: FileText,
           })),
+          ...(Number(invoice.discount) > 0
+            ? [
+                {
+                  key: "discount",
+                  label: "Discount",
+                  value: `-${fmt(Number(invoice.discount))}`,
+                  icon: FileText,
+                },
+              ]
+            : []),
+          ...(Number(invoice.shippingFee) > 0
+            ? [
+                {
+                  key: "shipping",
+                  label: "Shipping",
+                  value: fmt(Number(invoice.shippingFee)),
+                  icon: FileText,
+                },
+              ]
+            : []),
           { key: "total", label: "Total", value: fmt(Number(invoice.total)), icon: DollarSign },
           {
             key: "balance",
@@ -317,7 +337,7 @@ export default function BuyerInvoiceDetailPage() {
           },
         ].map((card) => (
           <div
-            key={card.label}
+            key={card.key}
             className="min-w-0 rounded-xl border border-surface-border bg-white p-3 sm:p-4"
           >
             <div className="flex items-center gap-2 text-xs text-navy/70 mb-1">

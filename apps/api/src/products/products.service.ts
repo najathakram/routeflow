@@ -2379,7 +2379,8 @@ export class ProductsService {
 
   /**
    * W-3743, a bulk link: true when the product is in the family already (the same press sent twice), or is its parent.
-   * One that somebody else moved since the page read it (`seenParentId`) is refused with its family's name.
+   * One that somebody else moved since the page read it (`seenParentId`) is refused with its family's name, and so is
+   * one archived since.
    */
   private async isInFamily(
     { id, seenParentId }: BulkAssignParentDto["assignments"][number],
@@ -2387,17 +2388,15 @@ export class ProductsService {
   ): Promise<boolean> {
     const now = await this.prisma.forTenant().product.findFirst({
       where: { id },
-      select: { parentProductId: true, parent: { select: { name: true } } },
+      select: { parentProductId: true, isActive: true, parent: { select: { name: true } } },
     });
     if (id === parentId || now?.parentProductId === parentId) return true;
-    if (
-      now?.parentProductId &&
-      seenParentId !== undefined &&
-      now.parentProductId !== seenParentId
-    ) {
+    const isMoved =
+      now?.parentProductId && seenParentId !== undefined && now.parentProductId !== seenParentId;
+    if (isMoved || now?.isActive === false) {
       throw new ConflictException({
         code: API_ERROR_CODES.PRODUCT_CHANGED_CONCURRENTLY,
-        message: `It is already in the family "${now.parent?.name}".`,
+        message: isMoved ? `It is already in the family "${now.parent?.name}".` : "It is archived.",
       });
     }
     return false;
