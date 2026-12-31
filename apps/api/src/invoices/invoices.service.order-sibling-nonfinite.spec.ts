@@ -173,9 +173,9 @@ describe("SA-816: a NaN sibling invoice refuses an order-linked edit before anyt
     prisma.order.findUnique.mockResolvedValue({
       id: "ord-1",
       lineItems: [
-        { id: "oi-0", productId: "p-0", status: "PENDING" },
-        { id: "oi-00", productId: "p-00", status: "PENDING" },
-        { id: "oi-1", productId: "p-1", status: "PENDING" },
+        { id: "oi-0", productId: "p-0", qty: 1, status: "PENDING" },
+        { id: "oi-00", productId: "p-00", qty: 1, status: "PENDING" },
+        { id: "oi-1", productId: "p-1", qty: 1, status: "PENDING" },
       ],
     });
     // honours the preflight's `id: { not: edited }` filter, like the database does

@@ -19,6 +19,7 @@
  *      post-commit caller already treats as "deferred").
  * Nothing has been written when any of these refuses, so a client that gets the 409 can retry safely.
  */
+import { LINE_DISCOUNT_INCLUDE } from "./line-discounts";
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, ItemStatus, OrderStatus, Prisma } from "@prisma/client";
 import { tenantTodayDay } from "../common/calendar-date";
@@ -36,7 +37,9 @@ import * as unitAware from "./unit-aware-guard";
 import { ORDER_LINE_ORDER_BY } from "./line-position";
 
 export type MergeKind = "auto" | "force";
-export type MergeOrder = Prisma.OrderGetPayload<{ include: { lineItems: true } }>;
+export type MergeOrder = Prisma.OrderGetPayload<{
+  include: { lineItems: { include: typeof LINE_DISCOUNT_INCLUDE } };
+}>;
 
 /** Wait budget for the WRITE phase only; the acquisition itself never waits (NOWAIT). */
 export const MERGE_WRITE_LOCK_TIMEOUT = "3s";
@@ -143,6 +146,7 @@ export async function readMergeGroup(
         where: { status: { not: ItemStatus.CANCELLED } },
         // SA-124e(6): "the FIRST winner line in display order" needs a real order.
         orderBy: ORDER_LINE_ORDER_BY,
+        include: LINE_DISCOUNT_INCLUDE,
       },
     },
     orderBy: { updatedAt: "desc" },

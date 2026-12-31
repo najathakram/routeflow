@@ -82,6 +82,7 @@ import { EDIT_LINE_GRID, EDIT_LINE_GRID_SHORT } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
+import { DiscountUsed } from "@/components/DiscountUsed";
 import { editTotalsLines } from "./_components/edit-totals-lines";
 import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
@@ -422,7 +423,7 @@ function unchangedLine({ storedLine: row, ...it }: LineItemState) {
 function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
   // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
   const kept = storedUnitSplit(it, it.storedLine);
-  return {
+  const line = {
     unitPrice: Number(it.unitPrice),
     ...(kept ?? { qty: Number(it.qty), ...lineSplit(it) }),
     unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
@@ -433,6 +434,9 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
     isNsf: isNsfLine(it), // SA-1141 R1: a fee line is not goods
     ...unchangedLine(it),
   };
+  if (line.discount !== it.fullDiscount) return line; // a typed one is taken as typed
+  const worth = computeInvoiceLineTotal({ ...line, discount: 0 });
+  return { ...line, discount: Math.min(line.discount, worth) }; // W-3647: it gives way at 0.00, as the server saves it
 }
 
 /** Post-discount line total, boxed-aware, rounded — same basis the server stores. */
@@ -458,7 +462,11 @@ function createEmptyItem(): LineItemState {
 }
 
 /** One stored row as the form edits it. */
-function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolean): LineItemState {
+function hydrateLine(
+  stored: NonNullable<Invoice["items"]>[number],
+  sale: boolean,
+  keeps = sale,
+): LineItemState {
   // W-2583: a sent sale's unit line reads as a plain count of its unit (2 Cases = 2, never its pieces).
   const unitLabel = sale && isUnitLine(stored) ? stored.unitLabel!.trim() : undefined;
   const it = unitLabel
@@ -478,6 +486,8 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     it.unitsPerBox ?? packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ?? 0,
   );
   const locked = isBoxSplit && !(upb > 1);
+  const keepsDiscount = keeps && !!it.orderItemId; // W-3647
+  const discount = Number(it.lineDiscount ?? it.discount ?? 0);
   return {
     key: it.id,
     id: it.id,
@@ -498,7 +508,9 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     storedReason: it.overrideReason ?? undefined,
     // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
-    discount: Number(it.discount ?? 0),
+    discount,
+    keepsDiscount,
+    fullDiscount: it.orderItemId ? discount : undefined,
     unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
     storedPack: upb > 1 ? upb : undefined,
     notes: it.notes ?? undefined,
@@ -512,7 +524,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
 }
 
 /** The stored invoice as the form first shows it. */
-const hydrateForm = (invoice: Invoice, sale: boolean) => ({
+const hydrateForm = (invoice: Invoice, sale: boolean, keeps = sale) => ({
   header: {
     issueDate: invoice.issueDate
       ? invoice.issueDate.slice(0, 10)
@@ -526,7 +538,7 @@ const hydrateForm = (invoice: Invoice, sale: boolean) => ({
     referenceNumber: invoice.referenceNumber ?? "",
     subject: invoice.subject ?? "",
   },
-  lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale)),
+  lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale, keeps)),
 });
 
 const serverState = (invoice: Invoice): RebaseServer<LineItemState> => ({
@@ -847,7 +859,7 @@ export default function EditInvoicePage() {
       openedUpdatedAt.current = invoice.updatedAt;
       opened.current = serverState(invoice);
       setSeeded(mirrorState(invoice));
-      const form = hydrateForm(invoice, orderLines || unitLinesOpen(invoice));
+      const form = hydrateForm(invoice, orderLines || unitLinesOpen(invoice), orderLines);
       applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
@@ -1912,8 +1924,10 @@ export default function EditInvoicePage() {
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
-                            // W-3531: the old line's discount was the admin's; a new line of his has none
-                            ...(swapped && short ? { discount: 0 } : {}),
+                            // W-3531, W-3647: the discount goes with the old product
+                            ...(swapped && (short || item.keepsDiscount)
+                              ? { discount: 0, keepsDiscount: false }
+                              : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
                             ...(swapped
                               ? {
@@ -1977,11 +1991,11 @@ export default function EditInvoicePage() {
                               />
                             ),
                         )}
-                      {short &&
+                      {(short || orderLines) &&
                         !item.id &&
-                        Number(invoice.items?.find((l) => l.id === item.key)?.discount) > 0 && (
-                          <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>
-                        )}
+                        invoice.items?.some(
+                          (l) => l.id === item.key && hydrateLine(l, orderLines).discount > 0,
+                        ) && <ReadOnlyWhy>{STAFF_ACCESS_COPY.discountGone}</ReadOnlyWhy>}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
                           key={item.productId}
@@ -2144,6 +2158,10 @@ export default function EditInvoicePage() {
                               value={item.discount}
                               onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
                               className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                            />
+                            <DiscountUsed
+                              discount={item.discount === item.fullDiscount ? item.discount : 0}
+                              worth={lineTotal({ ...item, discount: 0 })}
                             />
                           </MobileField>
                         )}

@@ -182,8 +182,9 @@ describe("OrdersService.findOne — tier-price leak (SA-085f)", () => {
   it("selects priceTier2-5 for an OPERATOR read, but NEVER for a CUSTOMER read", async () => {
     prisma.order.findUnique.mockResolvedValue(MOCK_ORDER);
     await service.findOne("ord-1", operatorPayload);
-    const operatorSelect =
-      prisma.order.findUnique.mock.calls.at(-1)![0].include.lineItems.include.product.select;
+    const operatorSelect = prisma.order.findUnique.mock.calls.find(
+      ([a]: any) => a.include?.lineItems,
+    )![0].include.lineItems.include.product.select;
     expect(operatorSelect).toEqual(
       expect.objectContaining({
         priceTier2: true,

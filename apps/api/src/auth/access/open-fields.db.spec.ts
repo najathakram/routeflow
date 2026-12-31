@@ -288,6 +288,28 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     expect(credits.map((c) => Number(c.balance))).toEqual([30]);
   }, 120_000);
 
+  // where invoice edits don't move stock his page sends the line's box as it opens; else a sale's box is shown, never sent
+  it.each([true, false])("W-3647: a discount of 150.00 on 5 at 20.00 is served in full, passes a plain save, and is whole again at 10 (invoice edits move stock: %s)", async (led) => {
+    const t = await world(INVOICES_ONLY, !led);
+    const { id } = await t.draft();
+    h.switchOn.delete(t.tenantId);
+    if (!led) await h.prisma.tenantFeatureConfig.deleteMany({ where: { tenantId: t.tenantId } });
+    const zero = { subtotal: 0, taxAmount: 0, total: 0 };
+    const { orderId } = await h.prisma.invoice.update({ where: { id }, data: zero });
+    await h.prisma.invoiceItem.updateMany({ where: { invoiceId: id }, data: { discount: 100, lineDiscount: 150, subtotal: 0 } });
+    await h.prisma.orderItem.updateMany({ where: { orderId: orderId! }, data: { lineDiscount: 150, subtotal: 0 } });
+    await h.prisma.order.update({ where: { id: orderId! }, data: { subtotal: 0, tax: 0, total: 0, ...(led ? {} : { status: "DELIVERED" }) } });
+    const seen: any[] = [];
+    for (const qty of [5, 5, 10, 10]) {
+      const [line] = ((await t.read(id)) as any).items; // eslint-disable-line no-await-in-loop
+      const box = Number(line.lineDiscount ?? line.discount);
+      const row = { id: line.id, productId: t.product.id, description: line.description, qty, unitPrice: 20, taxRate: 0, ...(led ? {} : { discount: box }) };
+      const saved = await code(t.edit(id, { discount: 0, shippingFee: 0, items: [row] })); // eslint-disable-line no-await-in-loop
+      seen.push([box, saved, Number((await t.stored(id)).total)]); // eslint-disable-line no-await-in-loop
+    }
+    expect(seen).toEqual([[150, "saved", 0], [150, "saved", 0], [150, "saved", 50], [150, "saved", 50]]);
+  }, 120_000); // prettier-ignore
+
   it("own saved draft: 5 becomes 8 and saves again; what isn't his to change is refused and stays", async () => {
     const t = await world(INVOICES_ONLY);
     const mine = await t.draft();
