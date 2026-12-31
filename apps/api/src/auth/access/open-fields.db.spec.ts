@@ -1473,8 +1473,11 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
         const s = await make(); // eslint-disable-line no-await-in-loop
         await h.prisma.customer.update({ where: { id: s.t.customer.id }, data: { creditLimit } }); // eslint-disable-line no-await-in-loop
         const before = await left(s); // eslint-disable-line no-await-in-loop
-        const said = await code(s.t.edit(s.id, await change(s), s.t[who])); // eslint-disable-line no-await-in-loop
-        expect([who, creditLimit, said]).toEqual([who, creditLimit, refused.includes(creditLimit) ? no : "saved"]);
+        const body = await change(s); // eslint-disable-line no-await-in-loop
+        const { wouldRefuse } = (await s.t.preview(s.id, body, s.t[who])).saleEdit.byAnswer.KEPT; // eslint-disable-line no-await-in-loop
+        const said = await code(s.t.edit(s.id, body, s.t[who])); // eslint-disable-line no-await-in-loop
+        const [asked, answer] = refused.includes(creditLimit) ? ["CREDIT_LIMIT_EXCEEDED", no] : [null, "saved"];
+        expect([who, creditLimit, wouldRefuse, said]).toEqual([who, creditLimit, asked, answer]); // the review says what the save does
         if (said === "saved") expect((await s.figures())[1]).toBe(total); // eslint-disable-line no-await-in-loop
         else expect(await left(s)).toEqual(before); // eslint-disable-line no-await-in-loop
         await again(s, s.t[who]); // eslint-disable-line no-await-in-loop
@@ -1543,11 +1546,37 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     await onInvoiceOnly({ ...s, id: b.id });
     return memo ? byMemo(s, b.id, memo) : s;
   }; // prettier-ignore
-  const keptWithFee = async () => {
+  /** A sent 100.00, B paid 30.00, and a third invoice of the group, 20.00, still a draft. */
+  const paidAndDraft = async () => {
+    const s = await two(30);
+    const { items: _i, ...first } = await s.t.stored(s.id);
+    const b = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: s.orderId, unitPrice: 15 } });
+    const price = { qty: 2, unitPrice: 10, subtotal: 20 };
+    const { id: orderItemId } = await h.prisma.orderItem.create({ data: { ...b, id: undefined, ...price } as never });
+    await h.prisma.order.update({ where: { id: s.orderId }, data: { subtotal: 150, total: 150 } });
+    const c = await h.prisma.invoice.create({ data: { ...first, id: undefined, invoiceNumber: `${first.invoiceNumber}-C`, status: "DRAFT", sentAt: null, subtotal: 20, total: 20 } as never });
+    await h.prisma.invoiceItem.create({ data: { tenantId: s.t.tenantId, invoiceId: c.id, orderItemId, productId: b.productId, description: "C", ...price } as never });
+    return s;
+  }; // prettier-ignore
+  /** A paid 100.00, then cut to 90.00 (10.00 is the customer's credit); B 30.00 still a draft. */
+  const cutAfterPaid = async () => {
+    const s = await two();
+    await s.paid(100);
+    await s.t.edit(s.id, await s.body({}, { unitPrice: 18, ...x }), s.t.admin);
+    await h.prisma.invoice.updateMany({ where: { orderId: s.orderId, id: { not: s.id } }, data: { status: "DRAFT", sentAt: null } });
+    return s;
+  }; // prettier-ignore
+  const kept = async () => {
     const s = await totalled(KEPT_ORDER, kept3(2));
     await h.prisma.productUnit.create({ data: { productId: s.t.product.id, tenantId: s.t.tenantId, label: "Case", factorToBase: 5, price: 100 } });
-    return onInvoiceOnly(s);
+    return s;
   }; // prettier-ignore
+  const keptPaid = async () => {
+    const s = await kept();
+    await s.paid(290);
+    return s;
+  };
+  const keptWithFee = async () => onInvoiceOnly(await kept());
   const toB = (change: object) => (s: Sale) => s.body(change);
   const toA = (unitPrice: number) => (s: Sale) => s.body({}, { unitPrice, ...x });
   it.each<[string, () => Promise<Sale>, (s: Sale) => Promise<object>, number, number[], number[]]>([
@@ -1566,6 +1595,9 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     ["12 the second invoice with the fee, open, the first to 105.00", () => twoWithFee(), toA(21), 105, [170], [135, 169.99]],
     ["13 the second invoice with the fee, paid in full by a memo, the first to 105.00", () => twoWithFee(65), toA(21), 105, [105, 139], [104.99]],
     ["14 fee, loose pieces kept, B to 4", keptWithFee, toB({ qty: 4 }), 355, [295], [260, 294.99]],
+    ["15 the second paid, the third a draft, the first to 105.00", paidAndDraft, toA(21), 105, [125], [124.99]],
+    ["16 paid and cut to 90.00, back to 100.00 by its own credit, the second a draft", cutAfterPaid, toA(20), 100, [30], [29.99]],
+    ["18 paid 290.00, 60.00 of it loose pieces kept, B to 4: 30.00 owed, less the 60.00 kept", keptPaid, toB({ qty: 4 }), 320, [1], []],
   ])("I14 credit limit, case %s: a raise is judged on what the customer owes after it", (_n, make, change, total, saved, refused) =>
     limited(make, change, total, saved, refused),
   600_000); // prettier-ignore
@@ -1590,7 +1622,7 @@ describeDb("W-3531 B: a ready-made access on the real services", () => {
     ["at 7.77", 7.77, null],
     ["at 20.00, the order one short", 20, { subtotal: 80 }],
     ["at 7.77, the order one short", 7.77, { subtotal: 31.08 }],
-  ])("I14 credit limit, case 10: 8.25 % tax, one unit moved between two lines %s, the total the same to the cent: never refused", async (_n, unitPrice, short) => {
+  ])("I14 credit limit, case 17: 8.25 % tax, one unit moved between two lines %s, the total the same to the cent: never refused", async (_n, unitPrice, short) => {
     const config = (h.orders as any).systemConfig;
     const untaxed = config.get;
     config.get = async (key: string) => (/taxRate/.test(key) ? "8.25" : null);
