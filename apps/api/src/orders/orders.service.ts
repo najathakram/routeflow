@@ -3375,15 +3375,15 @@ export class OrdersService implements OnApplicationBootstrap {
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
         await stampDeliveredAfterEdit(tx, orderId, heldItems, lineIdentity, corrected); // SA-763r: DELIVERED only
-        // Revert a CONFIRMED order back to PENDING when items are edited so the office
-        // must re-confirm the updated pick list before dispatch. R1: scope this to a
+        // Revert a CONFIRMED order back to PENDING when an edit changes its goods or prices (W-3877), so the
+        // office must re-confirm the updated pick list before dispatch. R1: scope this to a
         // CONFIRMED order whose run has NOT dispatched — once the run is out (dispatched
         // / OUT_FOR_DELIVERY / DELIVERED) the edit is an in-place correction and a
         // revert to PENDING would rewind the delivery lifecycle. F10-002: a CUSTOMER
         // editing their own (pre-dispatch) CONFIRMED order still forces re-confirmation.
         // DRIVER edits never revert (drivers don't own the pick list).
-        const runDispatched = order.routeRun != null && order.routeRun.status !== "SCHEDULED";
-        const shouldRevert = confirmedEditReverts(order, runDispatched, user, postDeliveryEdit);
+        const goods = [heldItems, activeItems] as const;
+        const shouldRevert = confirmedEditReverts(order, user, postDeliveryEdit, goods);
         const revertNote = shouldRevert ? revertedLine() : undefined;
 
         await tx.order.update({

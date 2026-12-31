@@ -12,6 +12,7 @@ import {
   unitWords,
 } from "@routeflow/pricing";
 import { Cost, useCostDisplay } from "./cost/CostDisplay";
+import { HiddenCost } from "./HiddenCost";
 import { nameAfterSave } from "@/lib/name-after-save";
 import { nameInFamily } from "@/lib/product-display";
 import { NameAfterSave } from "./family/NameAfterSave";
@@ -540,7 +541,11 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                         {a.qty}
                       </td>
                       <td className="px-3 py-2 text-right font-mono tabular-nums text-navy">
-                        <Cost>${Number(a.unitCost).toFixed(4)}</Cost>
+                        {a.unitCost == null ? (
+                          <HiddenCost />
+                        ) : (
+                          <Cost>${Number(a.unitCost).toFixed(4)}</Cost>
+                        )}
                       </td>
                     </tr>
                   ))}

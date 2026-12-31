@@ -825,6 +825,7 @@ export async function invoiceStaffDetailFields(
   return {
     ...send,
     issuedEditOn,
+    addressesEditable: inv.status === InvoiceStatus.DRAFT || admin, // W-3703: what saveInvoiceAddresses asks
     voidSaleOffered: await voidSaleOffered,
     issueSaleOffered: await issueSaleOffered({ prisma, featureConfig }, actor, inv),
     deliverLater,

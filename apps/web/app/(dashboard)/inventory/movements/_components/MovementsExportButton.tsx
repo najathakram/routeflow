@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Download } from "lucide-react";
+import { noteNamesCost } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
@@ -9,7 +10,6 @@ import { csvFilename, downloadCsvBlob } from "@/lib/export";
 import { blobText, exportTailWarning } from "@/lib/csv-export-request";
 import { splitCsv } from "@/lib/parse-products-csv";
 import { useCostDisplay } from "@/components/cost/CostDisplay";
-import { noteNamesCost } from "../note-names-cost";
 
 export interface MovementsExportFilters {
   productId?: string;
