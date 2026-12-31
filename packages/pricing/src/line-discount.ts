@@ -1,5 +1,10 @@
 import { computeInvoiceLineTotal } from "./invoice-totals";
-import { computeLineSubtotal, lineAmbiguityDetail, roundMoney } from "./pricing";
+import {
+  computeLineSubtotal,
+  lineAmbiguityDetail,
+  prorateLineSubtotal,
+  roundMoney,
+} from "./pricing";
 import { showOriginalPrice } from "./show-original-price";
 
 /** The stored line facts a discount is read from (an invoice line as captured). */
@@ -157,6 +162,8 @@ export interface LineLeft {
   discountLeft: number;
   /** What of its discount the line gave way to the order's own discount, and no bill has yet. */
   gaveWayLeft?: number;
+  /** No facts to share by: `goods` is the line's amount, billed in order and in proportion. */
+  plain?: boolean;
 }
 
 /**
@@ -171,6 +178,17 @@ export function lineShare(
   own?: number,
 ) {
   const { goods, billedQty, gaveWayLeft = 0 } = left;
+  if (left.plain) {
+    const free = (q: number) =>
+      line.qty > 0 ? Math.min(line.freeUnits, Math.floor((line.freeUnits * q) / line.qty)) : 0;
+    return {
+      freeUnits: line.qty > 0 ? free(billedQty + billQty) - free(billedQty) : line.freeUnits,
+      ...{ discount: 0, lineDiscount: 0 },
+      subtotal: prorateLineSubtotal(
+        ...([goods, billQty, line.qty, line.freeUnits, line.freeSize, billedQty] as const),
+      ),
+    };
+  }
   const paidOf = (qty: number, free: number) => Math.max(0, qty - free * line.freeSize);
   const basis = paidOf(line.qty, line.freeUnits) || line.qty;
   const worthOf = (paid: number) => roundMoney((goods * Math.min(paid, basis)) / (basis || 1));

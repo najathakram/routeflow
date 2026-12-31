@@ -156,10 +156,14 @@ export async function planPartialPriceFollow(
   const billedBefore = new Map<string, number>(); // orderItemId -> qty billed by EARLIER live invoices
   const rowNow = new Map<string, any>(); // W-3647: a rebuilt row as this plan leaves it
   const billRows = invoices.flatMap((inv) => inv.items);
-  const othersOf = (it: any) =>
-    billRows
-      .filter((r) => r.orderItemId === it.orderItemId && r.id !== it.id)
-      .map((r) => rowNow.get(r.id) ?? r);
+  /** The line's other bills; where they hold more than the line, only those before this one. */
+  const othersOf = (it: any, qty: number) => {
+    const all = billRows.filter((r) => r.orderItemId === it.orderItemId);
+    const over = all.reduce((n, r) => n + Number(r.qty), 0) > qty + 0.0005;
+    return (over ? all.slice(0, all.indexOf(it)) : all.filter((r) => r !== it)).map(
+      (r) => rowNow.get(r.id) ?? r,
+    );
+  };
   const plan: FollowPlan = { drafts: [], issuedPartialsUnchanged: [], hand: new Map() };
   for (const inv of invoices) {
     const priorOf = (orderItemId: string) => billedBefore.get(orderItemId) ?? 0;
@@ -178,7 +182,7 @@ export async function planPartialPriceFollow(
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
           priorBilledQty: priorOf(it.orderItemId),
           own: it.lineDiscount == null ? undefined : Number(it.lineDiscount),
-          others: othersOf(it),
+          others: othersOf(it, Number(li.qty)),
           priorPack: it.unitsPerBox,
         });
       } catch (err) {

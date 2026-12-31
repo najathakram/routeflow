@@ -859,10 +859,11 @@ export class InvoicesService {
       freeUnits: Math.max(0, Math.trunc(Number(li.promoFreeUnits ?? 0) || 0)),
       freeSize: isBoxSplit && unitsPerBox > 0 ? unitsPerBox : 1,
     };
-    const bill = lineShare(line, billQty, share.leftForBill(li, opts), opts?.own);
+    const left = share.leftForBill(li, opts, billQty);
+    const bill = lineShare(line, billQty, left, opts?.own);
     const promoFreeUnits = bill.freeUnits;
     let { subtotal, discount } = bill;
-    let lineDiscount = share.discountKnown(li) ? bill.lineDiscount : null;
+    let lineDiscount = share.discountKnown(li, left) ? bill.lineDiscount : null;
     if (storedSubtotal == null || orderQty <= 0) {
       // Legacy/degenerate line with no stored money: fall back to the shared helper
       // using the STORED split (never a live re-split).

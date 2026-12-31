@@ -83,7 +83,8 @@ export async function orderToBill(
 
 /** W-3647: a tax of 0.00 on goods worth less than a cent of tax states no rate: the tenant's then, as the order page takes. */
 export async function statedTaxRate(db: any, order: any): Promise<any> {
-  if (order && !Number(order.tax)) {
+  // an old line (no discount recorded) keeps the order's 0.00
+  if (order && !Number(order.tax) && order.lineItems.every((l: any) => l.lineDiscount != null)) {
     const { tenantId } = order;
     const set = await db.systemConfig?.findFirst({ where: { tenantId, key: "settings.taxRate" } });
     const rate = taxRateFractionFrom(set?.value ?? null);

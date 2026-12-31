@@ -557,6 +557,68 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       );
     });
 
+    /** Made and typed before the columns: each bill's amount lacks its own discount, the line's all of them. */
+    describe("old part bills with a discount typed on each, one voided and billed again", () => {
+      it.each([
+        ["3 + 7 at 7.35, 10 percent", 7.35, [3, 7], [2.21, 5.15], "19.84 + 46.30"],
+        ["6 + 4 at 19.99, 10 percent", 19.99, [6, 4], [11.99, 8], "107.95 + 71.96"],
+        [
+          "3 + 3 + 4 at 7.35, 10 percent",
+          7.35,
+          [3, 3, 4],
+          [2.21, 2.21, 2.94],
+          "19.84 + 19.84 + 26.46",
+        ],
+        ["5 + 5 at 20.00, 10.00 and 4.00", 20, [5, 5], [10, 4], "90.00 + 96.00"],
+      ] as Array<[string, number, number[], number[], string]>)(
+        "%s",
+        async (_name, price, bills, typed, want) => {
+          const opt = { lines: [{ qty: 10, price, less: 0 }], unrecorded: true };
+          const w = await billed(
+            opt,
+            bills.map((n) => [n]),
+            led,
+          );
+          let subtotal = 0;
+          for (const [i, { id, items }] of (await w.list()).entries()) {
+            const amount = Number((Number(items[0].subtotal) - typed[i]).toFixed(2));
+            const row = { discount: typed[i], lineDiscount: null, subtotal: amount };
+            await w.p.invoiceItem.update({ where: { id: items[0].id }, data: row });
+            const totals = { subtotal: amount, total: amount };
+            await w.p.invoice.update({ where: { id }, data: totals });
+            subtotal = Number((subtotal + amount).toFixed(2));
+          }
+          await w.p.orderItem.updateMany({ where: w.where, data: { subtotal } });
+          await w.p.order.updateMany({ where: w.where, data: { subtotal, total: subtotal } });
+          const last = bills.length - 1;
+          await w.voidAt(last);
+          const window = await shown(w, bills[last]);
+          await w.bill(bills[last]);
+          expect(await twice(w)).toBe(want);
+          expect(window).toBe(want.split(" + ")[last]);
+        },
+        T,
+      );
+    });
+
+    it.each([
+      ["20.00", 20, "0.00 + 180.00"],
+      ["30.00", 30, "0.00 + 170.00"],
+    ])(
+      "an old line of 10 at 20.00 and 1 free, less %s nobody recorded, billed 10 + 1, the 10 voided and billed again",
+      async (_name, less, want) => {
+        const line = { qty: 11, price: 20, less, line: { promoFreeUnits: 1 } };
+        const w = await billed({ lines: [line] }, [[10], [1]], led);
+        await forget(w);
+        await w.voidAt(0);
+        const window = await shown(w, 10);
+        await w.bill(10);
+        expect(await twice(w)).toBe(want);
+        expect(window).toBe(want.split(" + ")[1]);
+      },
+      T,
+    );
+
     const oldBills = async (less: number, typed: number) => {
       const w = await billed({ lines: [{ ...A, less }, OTHER] }, [[5, 1], [5]], led);
       await forget(w);
@@ -639,6 +701,79 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
       T,
     );
   });
+
+  /** Old lines nobody recorded a discount of: never further from right than live. */
+  describe("an old line whose discount nobody recorded", () => {
+    const old = async (opt: Opt, bills: number[][]) => {
+      const w = await billed(opt, bills);
+      await w.p.orderItem.updateMany({ where: w.where, data: { lineDiscount: null } });
+      const none = { discount: 0, lineDiscount: null };
+      await w.p.invoiceItem.updateMany({ where: { tenantId: w.tenantId }, data: none });
+      return w;
+    };
+    it(
+      "10 at 20.00 and 1 free, less 30.00, billed 10 + 1, 20.00 typed on the order, the 10 voided and billed again: 180.00 as live",
+      async () => {
+        const line = { ...A, qty: 11, less: 30, line: { promoFreeUnits: 1 } };
+        const w = await old({ lines: [line] }, [[10], [1]]);
+        const status = (to: "CONFIRMED" | "DELIVERED") =>
+          w.p.order.updateMany({ where: w.where, data: { status: to } });
+        await status("CONFIRMED");
+        await w.price.order(20);
+        await status("DELIVERED");
+        await w.voidAt(0);
+        await w.bill(10);
+        const sum = async () =>
+          money((await w.list()).reduce((n, i) => n + Number(i.items[0].subtotal), 0));
+        expect(await sum()).toBe("180.00");
+        for (const i of [0, 1]) await w.page(i);
+        expect(await sum()).toBe("180.00");
+      },
+      T,
+    );
+    it.each([18, 19])(
+      "10 at 20.00 less 30.00, 170.00 off the order, tax 0.00 at a 10 percent business, voided and billed again, %s.00 on the invoice: no tax, as live",
+      async (unitPrice) => {
+        const lines = [{ ...A, less: 30 }];
+        const w = await old({ lines, off: 170, taxRate: "10" }, [[10]]);
+        await w.voidAt(0);
+        await w.bill(10);
+        expect(await w.total()).toBe("0.00");
+        await w.page(0, { unitPrice });
+        const left = money(unitPrice * 10 - 170);
+        expect(await w.total()).toBe(left);
+        await w.page(0);
+        expect(await w.total()).toBe(left);
+      },
+      T,
+    );
+  });
+
+  /** An order line lowered under what is billed: the first draft keeps its own quantity at the line's
+   * price, the next takes what the line has left (the save puts a sent one back to draft). The same after plain saves. */
+  it.each([
+    ["the 4 sent, no discount", 0, true, "120.00 + 40.00 of 160.00"],
+    ["the 4 sent, less 10.00", 10, true, "114.00 + 36.00 of 150.00"],
+    ["both drafts, no discount", 0, false, "120.00 + 40.00 of 160.00"],
+  ])(
+    "10 at 20.00 billed 6 + 4, %s, the order to 8",
+    async (_name, less, sent, want) => {
+      const w = await billed({ lines: [{ ...A, less }] }, [[6], [4]]);
+      await w.p.order.updateMany({ where: w.where, data: { status: "CONFIRMED" } });
+      if (sent) {
+        const { id } = (await w.list())[1];
+        await w.p.invoice.update({ where: { id }, data: { status: "SENT" } });
+      }
+      const seen: string[] = [];
+      for (const save of [() => w.edit({ A: { qty: 8 } }), () => w.page(0), () => w.page(0)]) {
+        await save();
+        await w.p.order.updateMany({ where: w.where, data: { status: "DELIVERED" } }); // a draft's page opens then
+        seen.push(`${await w.amounts()} of ${await w.line()}`);
+      }
+      expect(seen).toEqual([want, want, want]);
+    },
+    T,
+  );
 
   it(
     "10 percent tax, 190.00 off an order of 190.00, a bill of 6 to 21.00, then the other 4: 11.00 on both",

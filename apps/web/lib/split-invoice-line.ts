@@ -94,6 +94,7 @@ export function previewSplitLineTotal(line: SplitInvoiceLine, billQty: number): 
     goods: stored,
     billedQty: Math.max(0, line.invoicedQty),
     discountLeft: 0,
+    plain: true,
   };
   return lineShare({ qty: line.qty, freeUnits, freeSize: freeUnitSize }, billQty, left).subtotal;
 }

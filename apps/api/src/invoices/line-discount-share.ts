@@ -28,28 +28,55 @@ export interface LineDiscounts {
   typed: boolean;
 }
 
-/** What a line's other bills (`rows`) left of it: the goods, the discount and the free units (`lineShare`). */
-export function leftOfLine(li: any, rows: ReadonlyArray<any>, billedQty = 0): LineLeft {
+/** Is a line worth its own price? One that holds bills at two prices, or discounts nobody recorded, is not. */
+const atOwnPrice = (li: any, goods: number) =>
+  [
+    heldLineDiscount({ ...li, subtotal: 0 }, goods),
+    roundMoney(paidQty(li) * Number(li.unitPrice)),
+  ].some((own) => own <= 0 || Math.abs(roundMoney(own - goods)) <= 0.01);
+
+/** Does the line, and every bill it ever had, say what discount it holds? */
+const recorded = (li: any) => [li, ...(li.invoiceItems ?? [])].every((r) => r.lineDiscount != null);
+
+/**
+ * What a line's other bills (`rows`) left of it: the goods, the discount and the free units (`lineShare`). Only where all
+ * of them recorded theirs; any other line is billed by its amount.
+ */
+export function leftOfLine(
+  li: any,
+  rows: ReadonlyArray<any>,
+  billedQty = 0,
+  whole = false,
+): LineLeft {
   const full = orderLineDiscount(li);
+  if (!whole && !recorded(li)) {
+    const sum = (of: string) => rows.reduce((n, r) => n + Number(r[of] ?? 0), 0);
+    const left = { goods: Number(li.subtotal), billedQty, discountLeft: 0 };
+    // billed by the amounts where they are the line's: its own discount is known and they stand at its price, or it is
+    // not worth its price, so its amount is theirs added up
+    const atPrice = rows.every((r) => Number(r.unitPrice) === Number(li.unitPrice));
+    if (full ? !atPrice : atOwnPrice(li, left.goods)) return { ...left, plain: true };
+    const goodsLeft = Math.max(0, roundMoney(left.goods - sum("subtotal")));
+    return { ...left, billedQty: sum("qty"), goodsLeft, freeGiven: sum("promoFreeUnits") };
+  }
   const taken = full && takenDiscount(li, full);
   const goods = roundMoney(Number(li.subtotal) + taken);
   const gaveWay = roundMoney(Math.min(full, goods) - taken);
   if (!rows.length) return { goods, billedQty, discountLeft: full, gaveWayLeft: gaveWay };
   // a line that holds bills at two prices is not worth its own price: what those bills took counts as it is
-  const prices = [
-    heldLineDiscount({ ...li, subtotal: 0 }, goods),
-    roundMoney(paidQty(li) * Number(li.unitPrice)),
-  ];
-  const mixed = prices.every((own) => own > 0 && Math.abs(roundMoney(own - goods)) > 0.01);
+  const mixed = !atOwnPrice(li, goods);
   const bills = rows.map((r) => {
     const [amount, off, price] = [r.subtotal, r.discount, r.unitPrice].map((v) => Number(v ?? 0));
     const at = price && !mixed ? Number(li.unitPrice) / price : 1;
-    // an old bill whose amount lacks a discount nobody recorded, or one at 0.00: by what it is paid for
-    const unknown = !!full && r.lineDiscount == null && !off;
+    // a bill at 0.00: by what it is paid for
     const byPaid = roundMoney((goods * paidQty(r)) / (paidQty(li) || Number(li.qty) || 1));
-    const worth = unknown || !price ? byPaid : (amount + off) * at;
-    const own = unknown ? Math.max(0, worth - amount * at) : orderLineDiscount(r);
-    return { worth, own, gaveWay: unknown ? 0 : Math.min(own, amount + off) - off, r };
+    const own = Number(r.lineDiscount);
+    return {
+      worth: price ? (amount + off) * at : byPaid,
+      own,
+      gaveWay: Math.min(own, amount + off) - off,
+      r,
+    };
   });
   const less = (whole: number, of: (b: (typeof bills)[number]) => number) =>
     Math.max(0, roundMoney(bills.reduce((n, b) => n - of(b), whole)));
@@ -64,15 +91,16 @@ export function leftOfLine(li: any, rows: ReadonlyArray<any>, billedQty = 0): Li
 }
 
 /** The same for the next bill of a line, or for the one being rebuilt. */
-export const leftForBill = (li: any, { priorBilledQty = 0, others, invoiceId }: BillOpts = {}) =>
-  leftOfLine(
-    li,
-    others ?? (priorBilledQty ? liveRows(li).filter((r) => r.invoiceId !== invoiceId) : []),
-    priorBilledQty,
-  );
+export function leftForBill(li: any, opts: BillOpts = {}, billQty = 0): LineLeft {
+  const { priorBilledQty = 0, invoiceId } = opts;
+  const others =
+    opts.others ?? (priorBilledQty ? liveRows(li).filter((r) => r.invoiceId !== invoiceId) : []);
+  const whole = !others.length && !priorBilledQty && billQty >= Number(li.qty) - 0.0005;
+  return leftOfLine(li, others, priorBilledQty, whole);
+}
 
-/** An old line whose discount nobody recorded: not known on its bills either. */
-export const discountKnown = (li: any) => li.lineDiscount != null || orderLineDiscount(li) > 0;
+/** What a bill of it records: null where the line's own discount, or a bill's, is not known. */
+export const discountKnown = (li: any, left: LineLeft) => recorded(li) || left.discountLeft > 0;
 
 /**
  * A discount typed on a bill moves its order line's by the same difference. Where the invoice leads and this draft is the
