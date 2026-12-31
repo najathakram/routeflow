@@ -326,6 +326,7 @@ export function CreditAmountPane({
                       step="0.01"
                       min="0"
                       disabled={!checked}
+                      aria-label={`Amount for ${it.description}`}
                       aria-invalid={!!lineError}
                       value={lineAmt[it.id] ?? ""}
                       onChange={(e) => setLineAmt((a) => ({ ...a, [it.id]: e.target.value }))}
@@ -350,7 +351,9 @@ export function CreditAmountPane({
 
       {/* Amount — derived from selected lines, or a free lump sum when none are picked. */}
       <div>
-        <label className="mb-1.5 block text-sm font-medium text-navy/80">Amount ($)</label>
+        <label htmlFor="memo-amount" className="mb-1.5 block text-sm font-medium text-navy/80">
+          Amount ($)
+        </label>
         {hasLineSelection ? (
           <div className="flex h-10 w-full items-center justify-between rounded-lg border border-surface-border bg-surface-raised px-3 text-sm">
             <span className="text-navy/60">
@@ -360,6 +363,7 @@ export function CreditAmountPane({
           </div>
         ) : (
           <input
+            id="memo-amount"
             type="number"
             step="0.01"
             min="0.01"
@@ -375,8 +379,11 @@ export function CreditAmountPane({
 
       {/* Reason */}
       <div>
-        <label className="mb-1.5 block text-sm font-medium text-navy/80">Why?</label>
+        <label htmlFor="memo-reason" className="mb-1.5 block text-sm font-medium text-navy/80">
+          Why?
+        </label>
         <textarea
+          id="memo-reason"
           rows={3}
           placeholder="Reason for credit…"
           value={form.reason}
@@ -392,10 +399,11 @@ export function CreditAmountPane({
 
       {/* Expires (optional) */}
       <div>
-        <label className="mb-1.5 block text-sm font-medium text-navy/80">
+        <label htmlFor="memo-expires" className="mb-1.5 block text-sm font-medium text-navy/80">
           Expires <span className="text-navy/70">(optional)</span>
         </label>
         <input
+          id="memo-expires"
           type="date"
           min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
           value={form.expiresAt}

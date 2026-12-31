@@ -321,6 +321,16 @@ describe("windows on a phone with the keyboard open (W-2975)", () => {
             "center",
         );
 
+    it("every field the focus can land on has a name", async () => {
+      const { user } = await openPane();
+      expect(screen.getByRole("spinbutton", { name: "Amount ($)" })).toHaveValue(5);
+      expect(screen.getByRole("textbox", { name: "Why?" })).toBeInTheDocument();
+      // a date field has no ARIA role to ask by
+      expect(screen.getByLabelText("Expires (optional)")).toHaveAttribute("type", "date");
+      await user.click(screen.getAllByRole("checkbox")[1]);
+      expect(screen.getByRole("spinbutton", { name: "Amount for Acme line 2" })).toBeEnabled();
+    });
+
     it("Continue with no reason moves to Why?", async () => {
       const { user, cont, why } = await openPane();
       await user.click(screen.getAllByRole("checkbox")[0]);

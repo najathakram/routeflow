@@ -164,7 +164,7 @@ async function addProduct(
   fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: term } });
   fireEvent.click(await screen.findByRole("button", { name }));
   wait(DEBOUNCE);
-  const why = screen.queryByLabelText("Why?"); // a no-products quote moves to "Just an amount": no reason there
+  const why = screen.queryByRole("combobox", { name: "Why?" }); // a no-products quote moves to "Just an amount": no reason there
   if (reason && why) fireEvent.change(why, { target: { value: reason } });
 }
 const qtyInputs = () => screen.getAllByLabelText(/^pieces$/i) as HTMLInputElement[];
