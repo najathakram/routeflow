@@ -1,5 +1,5 @@
 import { ConflictException } from "@nestjs/common";
-import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
+import { InvoiceStatus, OrderStatus, UserRole, type OrderItem } from "@prisma/client";
 import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -1290,20 +1290,39 @@ async function assertInvoiceKeepsALine(
 }
 
 /**
- * B4: the Order's own status flip. A CONFIRMED order whose run has not dispatched goes back to PENDING on an edit, unless
- * the edit routes in place (a reopened order that holds a live delivered line, or one with the carrier), where a PENDING
- * flip would rewind a delivery the order still carries. A driver's edit never flips it.
+ * B4: the Order's own status flip. A CONFIRMED order whose run has not dispatched goes back to PENDING on an edit that
+ * changes a line's goods or price (W-3877: never for a note, a fee or a credit), unless the edit routes in place (a
+ * reopened order that holds a live delivered line, or one with the carrier), where a PENDING flip would rewind a delivery
+ * the order still carries. A driver's edit never flips it.
  */
 export function confirmedEditReverts(
-  order: { status: string },
-  runDispatched: boolean,
+  order: { status: string; routeRun?: { status: string } | null },
   user: { role?: string } | undefined,
   postDeliveryEdit: boolean,
+  [held, stored]: readonly [readonly PickLine[], readonly PickLine[]],
 ): boolean {
+  const runDispatched = order.routeRun != null && order.routeRun.status !== "SCHEDULED";
   return (
     order.status === OrderStatus.CONFIRMED &&
     !runDispatched &&
     user?.role !== UserRole.DRIVER &&
-    !postDeliveryEdit
+    !postDeliveryEdit &&
+    pickList(held) !== pickList(stored)
   );
 }
+
+type PickLine = Pick<
+  OrderItem,
+  "productId" | "name" | "unitLabel" | "boxes" | "qty" | "unitPrice" | "subtotal" | "status"
+>;
+
+/** The live lines' goods and money as stored, without ids: a customer's save re-creates its lines. */
+const pickList = (lines: readonly PickLine[]) =>
+  lines
+    .filter((l) => l.status !== "CANCELLED")
+    .map((l) => {
+      const figures = [l.qty, l.unitPrice, l.subtotal].map(Number);
+      return JSON.stringify([l.productId, l.name, l.unitLabel, l.boxes == null, ...figures]);
+    })
+    .sort()
+    .join();

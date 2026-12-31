@@ -769,9 +769,11 @@ describe("OrdersService — F06 guards (TP2)", () => {
           },
         ],
       });
-      prisma.orderItem.findMany.mockResolvedValue([
-        { id: "li-1", productId: "prod-1", qty: 3, unitPrice: 5, subtotal: 15, status: "PENDING" },
-      ]);
+      const line = { id: "li-1", productId: "prod-1", unitPrice: 5, status: "PENDING" };
+      // the held read (no status filter) sees 2, the read after the writes 3
+      prisma.orderItem.findMany.mockImplementation(async ({ where }: any = {}) =>
+        where?.status ? [{ ...line, qty: 3, subtotal: 15 }] : [{ ...line, qty: 2, subtotal: 10 }],
+      );
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", pricingTier: 1 });
       prisma.product.findMany.mockResolvedValue([
         {
