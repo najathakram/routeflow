@@ -135,6 +135,11 @@ export const OrderInlineReturnsSection = React.forwardRef<
     [],
   );
 
+  // a discarded return (or another customer's section) stops counting in the host's total at once
+  const totalRef = React.useRef(onQuoteTotalChange);
+  totalRef.current = onQuoteTotalChange;
+  React.useEffect(() => (expanded ? () => totalRef.current?.(0) : undefined), [expanded]);
+
   if (!hasInlineReturns) return null;
 
   return (

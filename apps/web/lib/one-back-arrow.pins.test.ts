@@ -15,7 +15,10 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "previous step of the create-invoice flow (onBack), same URL",
   },
-  "invoices/new/page.tsx": { count: 1, why: "back to the basis chooser step, same URL" },
+  "invoices/new/_components/InvoiceBasisChooser.tsx": {
+    count: 1,
+    why: "back to the basis chooser step, same URL",
+  },
   "products/[id]/CropModal.tsx": { count: 1, why: "'Back to crop' step inside a dialog" },
   "finance/statements/page.tsx": { count: 1, why: "'Scan another statement' resets the screen" },
   "finance/expenses/new/page.tsx": { count: 1, why: "'Back to single expense' toggles the form" },
