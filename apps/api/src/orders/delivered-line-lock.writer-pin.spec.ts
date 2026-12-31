@@ -53,6 +53,15 @@ const REGISTRY: Record<string, Entry> = {
     ],
     reason: "per-line substitute / unit rewrite of the edit",
   },
+  "orders/line-discounts.ts::refit": {
+    kind: "via-guarded",
+    callee: "refit",
+    callers: [
+      "orders/orders.service.ts::updateOrderItems",
+      "orders/orders.service.ts::approveChangeRequestAtStop",
+    ],
+    reason: "W-3647: the line amount its discount leaves, after the edit's own line writes",
+  },
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
     kind: "via-guarded",
     callee: "settleSplitFreeUnits",
@@ -252,9 +261,18 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "excluded: the invoice is the billing authority (SA-803/B663); B1050 keeps stock booked at max(qty, delivered)",
   },
+  "invoices/line-discount-share.ts::saveTyped": {
+    kind: "excluded",
+    reason:
+      "excluded: the line's discount and money only, never its quantity; typed on a draft invoice (W-3647)",
+  },
   "invoices/order-backsync-lines.ts::repriceShortLine": {
     kind: "excluded",
     reason: "excluded: the price and the line's money only, never its quantity (W-3234)",
+  },
+  "invoices/order-backsync-lines.ts::giveWayShort": {
+    kind: "excluded",
+    reason: "excluded: the line's money only, never its quantity (W-3647)",
   },
   "invoices/order-backsync-lines.ts::putBackRaise": {
     kind: "excluded",

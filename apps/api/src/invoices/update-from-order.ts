@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { keptDiscounts, roundMoney } from "@routeflow/pricing";
 import type {
   UpdateFromOrderApply,
   UpdateFromOrderChoice,
@@ -17,10 +17,10 @@ import { emailedByInvoice } from "./invoice-send-state";
 import { inOrderBillingTx } from "./order-billing-lock";
 import { findOutOfStepOrders } from "./out-of-step-finder";
 import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-by-line";
-import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { orderToBill } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
 import { editedItemsTotals } from "./invoice-edit-figures";
-import { moreGiven, orderDiscountShare, shiftDiscount } from "./order-discount-share";
+import { moreGiven, orderDiscountShare, paidByLine, shiftDiscount } from "./order-discount-share";
 import { loadResyncInputs } from "./resync-plan";
 import { creditByLineOf, creditRefusalOf } from "./invoice-edit-policy";
 import { stampFromOrder } from "./invoice-line-position";
@@ -35,6 +35,7 @@ import {
 } from "./invoice-line-relink";
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
+import type { BillOpts } from "./line-discount-share";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
 
 /**
@@ -51,7 +52,7 @@ type OrderEdit = {
 export interface UpdateFromOrderDeps {
   /** units_v1: the draft-invoice rewrite guard; the back-sync writes onto the order line that carries the unit. */
   assertRewriteAllowed(db: any, invoice: { id: string; orderId?: string | null }): Promise<void>;
-  build(li: any, qty: number, opts: { priorBilledQty: number; priorPack?: number | null }): any;
+  build(li: any, qty: number, opts: BillOpts): any;
   msrp(db: any, customerId: string, items: any[]): Promise<void>;
   ledger(invoiceId: string, orderId: string, items: any[], db: any): Promise<unknown>;
   backSync(orderId: string, tx: any, actor: string | null): Promise<unknown>;
@@ -202,14 +203,7 @@ export class UpdateFromOrderService {
     const outOfStep = orderId
       ? (await findOutOfStepOrders(tx, invoice.tenantId, { orderId })).found.length > 0
       : false;
-    const order = orderId
-      ? await tx.order.findUnique({
-          where: { id: orderId },
-          include: {
-            lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
-          },
-        })
-      : null;
+    const order = orderId ? await orderToBill(tx, { id: orderId }) : null;
     const siblings = orderId
       ? await tx.invoice.findMany({
           // discount-source: exempt (siblings bound quantities only; the mode comes from the order)
@@ -245,7 +239,11 @@ export class UpdateFromOrderService {
       if (qty > 0)
         built.set(
           li.id,
-          deps.build(li, qty, { priorBilledQty: prior, priorPack: priorPack.get(li.id) }),
+          deps.build(li, qty, {
+            priorBilledQty: prior,
+            priorPack: priorPack.get(li.id),
+            invoiceId: id,
+          }),
         );
       const b = built.get(li.id);
       return {
@@ -404,8 +402,7 @@ export class UpdateFromOrderService {
     const rows: any[] = [...keptData, ...create];
     const goodsOf = (its: any[]) => roundMoney(its.reduce((t, it) => t + num(it.subtotal), 0));
     const billed = rows.filter((it) => it.orderItemId);
-    const qty = new Map<string, number>();
-    for (const it of billed) qty.set(it.orderItemId, (qty.get(it.orderItemId) ?? 0) + num(it.qty));
+    const qty = paidByLine(billed);
     const goods = goodsOf(billed);
     const part = { id: invoice.id, goods, kept: roundMoney(goodsOf(rows) - goods), qty };
     const share = await orderDiscountShare(tx, order, [part], undefined, s.edit.unbilled); // W-3086
@@ -417,7 +414,10 @@ export class UpdateFromOrderService {
     );
     // W-2635: beside a credit memo tied to no line the total may not go down (a tied memo is CITED already)
     const given = moreGiven(invoice, totals.discount, totals.tax) ?? 0; // W-3086: the order's discount may
-    if (roundMoney(totals.total + given) < roundMoney(num(invoice.total))) {
+    if (
+      roundMoney(totals.total + given + keptDiscounts(rows, { isTaxExempt: exempt })) <
+      roundMoney(num(invoice.total))
+    ) {
       const credit = await creditByLineOf(
         tx,
         invoice.id,

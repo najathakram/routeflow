@@ -35,6 +35,7 @@ const CALLERS = [
   "orders/order-list.ts", // W-3435: imports only the type, to hand the switch to what "Bill an order" may offer (no stock write)
   "orders/replay-merge-reconcile.ts", // W-2846: the same rule for a cart sent again
   "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 1: the template list and detail ask the switch; W-2553: the run reads it strictly from the database (no stock write here)
+  "invoices/invoices.service.ts", // W-3647: whether the rest of a line follows a discount typed on its draft (no stock write)
   "invoices/invoice-led-change-guard.ts", // W-2589: imports only the key, to know which row the check is for
   "billing/feature-config.service.ts", // W-3162: imports only the second key, to write both switches together (no stock write)
   "billing/tenant-config-snapshot.service.ts", // W-3162: imports only the second key, so a restore holds both switches together

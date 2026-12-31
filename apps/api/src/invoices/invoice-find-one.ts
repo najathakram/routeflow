@@ -56,6 +56,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
         select: {
           id: true,
           isWalkIn: true, // SA-1197 C7: the account block fails closed without it
+          isTaxExempt: true, // W-3647: `keptDiscounts` on the page
           businessName: true,
           contactName: true,
           phone: true,

@@ -26,13 +26,13 @@ const PAIRS: ReadonlyArray<readonly [number, number, number]> = [
   [7, 1.005, 7.04],
 ];
 
-const customLine = (id: string, qty: number, unitPrice: number) => ({
+const customLine = (id: string, qty: number, unitPrice: number, subtotal: number) => ({
   id,
   productId: null,
   name: "Delivery fee",
   qty,
   unitPrice,
-  subtotal: 0,
+  subtotal, // W-3647: the merge moves the stored amount
   status: "PENDING",
   priceType: "STANDARD",
   originalPrice: null,
@@ -55,7 +55,7 @@ describe("OrdersService merges — unlisted loser line stores qty x unitPrice, c
         id: "l1",
         customerId: "cust-1",
         status: "PENDING",
-        lineItems: PAIRS.map(([qty, price], i) => customLine(`ll${i}`, qty, price)),
+        lineItems: PAIRS.map(([qty, price, sub], i) => customLine(`ll${i}`, qty, price, sub)),
       },
     ]);
   });

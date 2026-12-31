@@ -1,4 +1,11 @@
 import {
+  giveWay,
+  inParts,
+  lessDiscount,
+  orderLineDiscount,
+  takenDiscount,
+} from "../orders/line-discounts";
+import {
   computeLineSubtotal,
   normalizeBoxesPieces,
   prorateLineSubtotal,
@@ -185,8 +192,8 @@ export function movedPriceLabel(
 
 /**
  * W-3234: an order line its one draft bills short takes the price typed there, at its own quantity. Its money is the price's
- * own figure when a rebuild prorates that back to what the draft says, else the draft's money scaled up (a line discount, an
- * odd cent). Two invoice rows on it, or an issued one (SA-760): the order's price stands. True when it was written.
+ * own figure less the line's discount (W-3647). Two invoice rows on it, or an issued one (SA-760): the order's price
+ * stands. True when it was written.
  */
 export async function repriceShortLine(
   db: any,
@@ -205,13 +212,34 @@ export async function repriceShortLine(
     prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
   if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
   const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
-  const subtotal = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
-  const data = { unitPrice, subtotal, ...movedPriceLabel(line, agg, invoices) };
+  // W-3647: a line with free units, or an old one, takes the bill's money in proportion, as before
+  const money = inParts(line)
+    ? {
+        subtotal: backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty),
+        lineDiscount: null,
+      }
+    : lessDiscount(full, orderLineDiscount(line));
+  if (sameValue(line.unitPrice, unitPrice) && money.subtotal === Number(line.subtotal))
+    return false;
+  const data = { unitPrice, ...money, ...movedPriceLabel(line, agg, invoices) };
   Object.assign(line, data); // the caller sums the lines it was handed
   await db.orderItem.update({ where: { id: line.id }, data });
   const exempt = await customerIsTaxExempt(db, customerId);
   await recomputeLineCategoryTaxes(db, [line], undefined, exempt);
   return true;
+}
+
+/** W-3647: beside `off`, what the order's own discount is over its other lines, these give way as on an order save (`refit`). */
+export async function giveWayShort(db: any, customerId: string, lines: any[], off: number) {
+  const at = lines.map((l) => [Number(l.subtotal), takenDiscount(l)]);
+  const goods = at.map(([was, less]) => ({ was, full: 0, own: roundMoney(was + less) }));
+  const to = giveWay(goods, off, false);
+  const moved = lines.filter((l, i) => to[i] !== at[i][0] && Object.assign(l, { subtotal: to[i] }));
+  for (const { id, subtotal } of moved)
+    await db.orderItem.update({ where: { id }, data: { subtotal } });
+  if (!moved.length) return;
+  const exempt = await customerIsTaxExempt(db, customerId);
+  await recomputeLineCategoryTaxes(db, moved, undefined, exempt);
 }
 
 /**
@@ -231,9 +259,10 @@ export async function putBackRaise(
   if (!(qty < was - QTY_EPSILON)) return false;
   const { boxes, pieces, unitsPerBox } = orderLineShape(line, { ...agg, qty, n: 2 });
   const part = (sum: unknown) => roundMoney((Number(sum ?? 0) * qty) / was);
+  const off = orderLineDiscount(line); // W-3647: per piece before the discount, which stays
   const data = {
     ...{ qty, boxes, pieces, unitsPerBox },
-    subtotal: part(line.subtotal),
+    ...lessDiscount(part(Number(line.subtotal) + takenDiscount(line, off)), off),
     categoryTaxAmount: part(line.categoryTaxAmount),
   };
   Object.assign(line, data);

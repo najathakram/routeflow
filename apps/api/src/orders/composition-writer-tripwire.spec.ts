@@ -31,6 +31,10 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-3234: writes only OrderItem.unitPrice and subtotal of a line billed short - no qty, pack or composition column",
   },
+  "invoices/order-backsync-lines.ts::giveWayShort": {
+    kind: "exempt",
+    reason: "W-3647: writes only a line's subtotal - no qty, pack or composition column",
+  },
   "invoices/order-backsync-lines.ts::putBackRaise": {
     kind: "exempt",
     reason:
@@ -304,6 +308,14 @@ const REGISTRY: Record<string, Entry> = {
   "invoices/testing/issued-edit-db-harness.ts::issuedEditDbHarness": {
     kind: "exempt",
     reason: "DB-spec seed of issued-invoice lines for a qa-* tenant, never a production writer",
+  },
+  "orders/line-discounts.ts::refit": {
+    kind: "exempt",
+    reason: "subtotal and lineDiscount only (W-3647)",
+  },
+  "invoices/line-discount-share.ts::saveTyped": {
+    kind: "exempt",
+    reason: "subtotal and lineDiscount only (W-3647)",
   },
   "common/testing/copier-contract/copier-ast.ts::?": {
     kind: "exempt",

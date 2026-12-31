@@ -386,6 +386,8 @@ describeDb("W-946r quantity floor (SA-1149 D2), real Postgres", () => {
   it("D2-6 guard: boxes 0 pieces 3 on a plain line is ignored: nothing written, no 409", async () => {
     const p = await product("d26");
     const o = await delivered(p);
+    // W-3647: a line saved before the column has none, and its first save writes that it has no discount
+    await prisma.orderItem.update({ where: { id: o.lineItems[0].id }, data: { lineDiscount: 0 } });
     const before = await snapshot(o.id);
     await edit(o.id, { items: [{ id: o.lineItems[0].id, boxes: 0, pieces: 3 }] }).catch((e) => {
       throw new Error(`unexpected refusal ${e?.status} ${e?.response?.code}`);
