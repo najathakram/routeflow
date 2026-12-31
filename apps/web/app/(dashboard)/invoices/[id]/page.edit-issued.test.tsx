@@ -11,6 +11,7 @@ let mockSearch = "";
 const mockSend = jest.fn();
 let mockRevisions: unknown[] = [];
 let mockDenied: string[] = [];
+let mockLed = false;
 const mockReplace = jest.fn();
 const mockPush = jest.fn();
 
@@ -53,6 +54,10 @@ jest.mock("@/lib/api/invoices", () => {
   };
 });
 
+jest.mock("@/lib/invoice-first-business", () => ({
+  ...jest.requireActual("@/lib/invoice-first-business"),
+  useInvoiceLedSwitch: () => mockLed,
+}));
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   useDeniedGroups: () => mockDenied,
@@ -111,6 +116,7 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
     mockRole = "TENANT_ADMIN";
     mockRevisions = [];
     mockDenied = [];
+    mockLed = false;
     mockReplace.mockClear();
     mockSend.mockClear();
   });
@@ -134,6 +140,31 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
       "href",
       "/orders/o9?edit=invoice&invoice=INV-x",
     );
+  });
+
+  const menu = async (invoice: Record<string, unknown>) => {
+    mockInvoice = { ...base, ...invoice };
+    renderWithProviders(<InvoiceDetailPage />);
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    return user;
+  };
+
+  it("W-3773: an invoice with an order: Edit opens the invoice, the menu keeps Edit on order", async () => {
+    const user = await menu({ orderId: "o9" });
+    expect(document.querySelector('a[href="/invoices/inv-1/edit"]')).toHaveTextContent("Edit");
+    await user.click(screen.getByRole("menuitem", { name: "Edit on order" }));
+    expect(mockPush).toHaveBeenCalledWith("/orders/o9?edit=invoice&invoice=INV-x");
+  });
+
+  it.each<[string, Record<string, unknown>, () => void]>([
+    ["with no order", {}, () => {}],
+    ["for someone who can't open orders", { orderId: "o9" }, () => (mockDenied = ["ORDERS"])],
+    ["on an invoice-first business", { orderId: "o9" }, () => (mockLed = true)],
+  ])("W-3773: no Edit on order %s", async (_n, invoice, set) => {
+    set();
+    await menu(invoice);
+    expect(screen.queryByRole("menuitem", { name: "Edit on order" })).toBeNull();
   });
 
   it("user not allowed: no Edit, the editBlocked sentence in the menu", async () => {

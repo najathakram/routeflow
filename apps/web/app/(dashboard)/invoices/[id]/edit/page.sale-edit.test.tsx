@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
 import EditInvoicePage from "./page";
 
 /** W-2583: the edit page of a SENT sale invoice (server says so: order-linked and editAction EDIT). */
@@ -108,6 +109,9 @@ const invoice = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+const ORDER_HREF = "/orders/o1?edit=invoice&invoice=INV-x";
+const orderLink = () => screen.queryByRole("link", { name: "Edit on order" });
+
 const review = async () => {
   await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
   return previewMutate.mock.calls.at(-1)![0];
@@ -211,6 +215,90 @@ describe("W-2583 sent sale edit", () => {
       screen.getByText("Everything came back? Give a credit memo instead."),
     ).toBeInTheDocument();
     expect(screen.queryByText("Add at least one line item.")).toBeNull();
+    expect(orderLink()).toHaveAttribute("href", ORDER_HREF);
+  });
+
+  const refusedBoth = (cut: object) => ({
+    route: "through_order",
+    stockEffect: [],
+    resyncs: {},
+    totalBefore: 40,
+    paid: 0,
+    excess: 0,
+    creditedBefore: 0,
+    wouldRefuse: null,
+    statusBefore: "SENT",
+    taxBefore: 0,
+    stockOwner: "order",
+    orderId: "o1",
+    saleEdit: { shippedCuts: [], byAnswer: { KEPT: cut, CAME_BACK: cut } },
+  });
+
+  it("W-3773: the last line of a delivered sale: no way to the order, which refuses it too", async () => {
+    mockInvoice = invoice({ order: { status: "DELIVERED" } });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Remove line" }));
+    expect(orderLink()).toBeNull();
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["one of a split order's invoices", { invoiceGroupId: "g1" }],
+    ["part paid", { payments: [{ id: "pay1", amount: 10, status: "PAID" }] }],
+    ["a check on file", { payments: [{ id: "pay1", amount: 10, status: "PENDING" }] }],
+  ])("W-3773: %s: no way to an order that refuses it, last line or review", async (_n, more) => {
+    mockInvoice = invoice(more);
+    const cut = { route: "through_order", retryable: false, stock: [], wouldRefuse: "ORDER_EDIT_EMPTIES_INVOICE" }; // prettier-ignore
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(refusedBoth(cut)));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "3");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(orderLink()).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back to editing" }));
+    await user.click(screen.getByRole("button", { name: "Remove line" }));
+    expect(screen.getByText(/Everything came back\?/)).toBeInTheDocument();
+    expect(orderLink()).toBeNull();
+  });
+
+  it.each<[string, Record<string, unknown>, string | null]>([
+    ["ZERO_TOTAL", { wouldRefuse: "INVOICE_EDIT_REFUSED", reason: "ZERO_TOTAL" }, ORDER_HREF],
+    ["ORDER_EDIT_EMPTIES_INVOICE", { wouldRefuse: "ORDER_EDIT_EMPTIES_INVOICE" }, ORDER_HREF],
+    ["LINE_ALREADY_DELIVERED", { wouldRefuse: "LINE_ALREADY_DELIVERED" }, null],
+  ])(
+    "W-3773: refused with %s: the way to the order, what was typed stays",
+    async (_c, no, href) => {
+      const cut = { route: "through_order", retryable: false, stock: [], ...no };
+      previewMutate.mockImplementation((_d, o) => o.onSuccess(refusedBoth(cut)));
+      renderWithProviders(<EditInvoicePage />);
+      const user = userEvent.setup();
+      await user.clear(screen.getByLabelText("Qty"));
+      await user.type(screen.getByLabelText("Qty"), "3");
+      await user.type(screen.getByPlaceholderText(/add any notes/i), "gate code 4");
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(orderLink()?.getAttribute("href") ?? null).toBe(href);
+      await user.click(screen.getByRole("button", { name: "Back to editing" }));
+      expect(screen.getByLabelText("Qty")).toHaveValue("3");
+      expect(screen.getByPlaceholderText(/add any notes/i)).toHaveValue("gate code 4");
+      expect(updateMutate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("W-3773: a price typed without the right (PRICE_EDIT_NOT_PERMITTED) says so in the shared words, and the price stays typed", async () => {
+    const cut = { route: "through_order", retryable: false, stock: [], wouldRefuse: "PRICE_EDIT_NOT_PERMITTED" }; // prettier-ignore
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(refusedBoth(cut)));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Unit price"));
+    await user.type(screen.getByLabelText("Unit price"), "18");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(PRICE_RIGHTS_COPY);
+    expect(screen.queryByText(/change less/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back to editing" }));
+    expect(screen.getByLabelText("Unit price")).toHaveValue("18.00");
+    expect(updateMutate).not.toHaveBeenCalled();
   });
 });
 
