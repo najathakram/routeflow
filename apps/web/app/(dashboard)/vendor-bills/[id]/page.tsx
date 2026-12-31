@@ -1273,6 +1273,7 @@ export default function VendorBillDetailPage() {
       setCostRequired(true);
       return;
     }
+    const leftOut = editItems.filter((r) => r.description.trim() && !(parseFloat(r.qty) > 0));
     const items: CreateVendorBillItem[] = editItems
       .filter((row) => row.description.trim() && parseFloat(row.qty) > 0)
       .map((row) => {
@@ -1308,7 +1309,9 @@ export default function VendorBillDetailPage() {
       {
         onSuccess: () => {
           setEditing(false);
-          toast({ title: "Bill updated", variant: "success" });
+          const names = leftOut.map((row) => row.description.trim()).join(", ");
+          const description = names && `Left out, no quantity: ${names}`;
+          toast({ title: "Bill updated", description, variant: "success" });
         },
         onError: (err: any) => {
           if (getDuplicateVendorBillError(err)) return onNumberError(err);

@@ -143,7 +143,6 @@
 - `apps/api/src/orders/fulfil-path-restrictions.ts`: `interface FulfilPathSwitchOrder`, `assertFulfilPathAddress(order, target)`, `interface FulfilSwitch`, `judgeFulfilSwitch(self, order, toPath, user, assertSellable, ack)`
 - `apps/api/src/orders/handover-stamp.ts`: `HANDOVER_SOLD_BY_SELECT`, `seesHandOverStamp(user)`, `stampHandedOverBy(order, user)`
 - `apps/api/src/orders/held-short-counts.ts`: `interface LineBeforeEdit`, `heldCountsAfter(tx, orderId, before, {…})`, `writtenOrder(list, before, role)`, `carryBilledCounts(tx, orderId, billed)`, `invoiceLeftBehind(tx, orderId, asked)`
-- `apps/api/src/orders/invoice-draft-regulated.ts`: `assertSaleDraftNotRegulated(prisma, items)`
 - `apps/api/src/orders/invoice-first-origin.ts`: `recordInvoiceFirstDraft(tx, user, created, options?)`, `beganAsInvoiceFirstDraft(db, order, savedBy?, savedDraft?)`, `savedToDeliverLater(db, order)`, `notAnInvoiceFirstDraft()`
 - `apps/api/src/orders/invoice-first-sale-gate.ts`: `SALE_DOOR_DENIED_MESSAGE`, `assertInvoiceFirstSaleDoor(deps, user, finishingKey?)`, `plainSaleOptions(featureConfig, user, sale)`
 - `apps/api/src/orders/invoice-first-sale.ts`: `interface FinalizeAck`, `underKey(tenantId, key, run)`, `interface FinalizeInternal`, `draftInvoiceFirstSale(orders, dto, user, internal)`, `finalizeInvoiceFirstSale(orders, user, key, ack, internal)`
@@ -242,6 +241,7 @@
 - `apps/api/src/orders/pickup-line.ts`: `interface PickupAddress`, `pickupLineOf(address)`, `readPickupAddress(prisma, tenantId)`
 - `apps/api/src/orders/policy-oversell-reader.ts`: `PolicyOversellReader{read(args)}`
 - `apps/api/src/orders/product-free-units.ts`: `interface FreeUnitLine`, `interface FreeUnitBaseline`, `interface FreeUnitOptions`, `interface FreeUnitChange`, `reallocateFreeUnits(lines, opts)`
+- `apps/api/src/orders/promoted-sale-ledger.ts`: `bookPromotedSale(tx, ledger, order)`
 - `apps/api/src/orders/promotion-rules.ts`: `loadActivePromotionRules(promotionsService, role)`
 - `apps/api/src/orders/qty-split-consistency.ts`: `type QtySplitMode`, `interface QtySplitLine`, `interface QtySplitMismatch`, `qtySplitMismatch(line, unitsPerBox)`, `unpackableSplitMismatch(line, unitsPerBox)`, `interface CheckQtySplitArgs`, `splitModeFor(role)`, `checkQtySplitConsistency(args)`, `warnQtySplit(logger, tenantId, path, line, unitsPerBox)`
 - `apps/api/src/orders/ready-for-pickup.controller.ts`: `ReadyForPickupController{markReady(id, user, body?), getRecord(id, user)}`

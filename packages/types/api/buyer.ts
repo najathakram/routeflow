@@ -405,6 +405,7 @@ export interface BuyerOrderListItem {
   tax: DecimalWire;
   total: DecimalWire;
   discountAmount: DecimalWire;
+  shippingFee: DecimalWire;
   customer: { id: string; businessName: string };
   lineItems: BuyerOrderLine[];
 }
