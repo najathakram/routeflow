@@ -1,17 +1,12 @@
 import { InvoiceStatus } from "@prisma/client";
+// The API never value-imports `@routeflow/types` (no-runtime-workspace-imports.spec.ts): its words are pinned to the web's here.
+import * as shared from "@routeflow/types/payment-refusal-copy";
 import { bailOnWrittenOff, firstWrittenOff, writtenOffInvoiceOf } from "./written-off-rule";
 
 /**
  * B1607 follow-up (r2-b MINOR on #4938, plan-w1504 ruling A): the in-place rebuild's written-off bail leaves a trace.
  * The trace is a warn log with ids only (the order and the invoice), never the invoice number, a name or an amount.
  */
-// The API never value-imports `@routeflow/types` (no-runtime-workspace-imports.spec.ts): its words are pinned to the web's here.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const shared = require("@routeflow/types/payment-refusal-copy") as {
-  TAKE_BACK_WRITE_OFF_FIRST: string;
-  writtenOffDoorCopy: (door: string, invoiceNumber: string) => string;
-};
-
 describe("written-off-rule", () => {
   const dbWith = (rows: Array<{ id: string; status: string; invoiceNumber: string }>) => ({
     invoice: { findMany: jest.fn().mockResolvedValue(rows) },

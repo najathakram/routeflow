@@ -121,7 +121,7 @@ export function TakeBackWriteOffModal({
       {!done && !invoice.writtenOffAt && (
         <p className="mb-3 text-sm text-navy">
           {invoice.bookedLoss
-            ? `${fmt(invoice.bookedLoss)} of this write-off was counted as a loss here, before tax. Taking it back adds that to your profit today. The rest has no date and wasn't counted here.`
+            ? `${fmt(invoice.bookedLoss)} of this write-off was counted as a loss here, before tax. Taking it back adds that to your profit today. Any part without a date wasn't counted here.`
             : "This write-off has no date, so no profit report here counted it as a loss. Taking it back won't change your profit."}{" "}
           If your earlier books counted the loss, tell your accountant.
         </p>

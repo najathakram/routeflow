@@ -278,7 +278,13 @@ describe("invoices/[id]: Take write-off back (W-3625)", () => {
 
   it.each([
     ["no date", { bookedLoss: 0 }, ["This write-off has no date"]],
-    ["no date, grown by a returned check", { bookedLoss: 50 }, ["$50.00 of this write-off was"]],
+    [
+      "no date, grown by a returned check",
+      { bookedLoss: 50 },
+      [
+        "$50.00 of this write-off was counted as a loss here, before tax. Taking it back adds that to your profit today. Any part without a date wasn't counted here.",
+      ],
+    ],
     ["a date", { writtenOffAt: "2026-11-30T00:00:00.000Z", bookedLoss: 100 }, []],
   ])("a write-off with %s: what the dialog says about profit", async (_c, facts, starts) => {
     mockInvoice = { ...mockInvoice, ...facts };
