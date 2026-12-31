@@ -66,6 +66,7 @@ export const INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES = [
   "ORDER_STATUS",
   "OTHER_INVOICE",
   "ROUTE",
+  "STOP_SHARED",
   "DELIVERY_BATCH",
   "COUNTER_SALE",
   "RETURN",
@@ -362,6 +363,12 @@ const ORDER_DETAIL_COPY: Record<
     fact: (o) => `${cap(o)} went out on a route, so its customer can't change here.`,
     fix: "VOID",
   },
+  STOP_SHARED: {
+    fact: () =>
+      "This delivery stop also has other orders, so this order can't be moved on its own.",
+    fix: "VOID",
+    ask: "Void it and bill the right customer.",
+  },
   DELIVERY_BATCH: {
     fact: (o) => `${cap(o)} is part of a delivery stop, so its customer can't change here.`,
     fix: "VOID",
@@ -447,6 +454,8 @@ export const INVOICE_CUSTOMER_MOVE_AT_STOP_MESSAGE =
   "The driver is at this stop now. Try again when they finish.";
 /** W-3620: the move took the order off its run and the new customer has no waiting stop there. */
 export const INVOICE_CUSTOMER_MOVE_NEEDS_STOP_NOTE = "This order needs a new stop.";
+/** W-3620: the `skipReason` of a stop whose last order a move took away. Pinned equal to the API's copy. */
+export const INVOICE_CUSTOMER_MOVE_EMPTIED_SKIP_REASON = "Order moved to another customer";
 
 /** W-1913 PR-B S1: the order's stop is not finished. Pinned equal to the API's copy by the order-admission spec. */
 export const INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE =

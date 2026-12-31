@@ -25,6 +25,7 @@ import {
 import { useRoutesAccess, useDeliveryAccess } from "@/lib/api/addons";
 import { useTenantAddons } from "@/lib/api/tobacco";
 import { fmtCalendarDateWithWeekday } from "@/lib/calendar-date";
+import { NO_STOPS, runStopCounts } from "@/lib/run-stop-counts";
 import { runActionErrorCopy } from "@/lib/driver-stop-copy";
 import { StopSheet } from "./StopSheet";
 import { RunSettleFooter } from "./RunSettleFooter";
@@ -63,7 +64,7 @@ function CardShell({ title, children }: { title: string; children: React.ReactNo
 
 function RunRow({ run, driveMode }: { run: RouteRun; driveMode: boolean }) {
   const routeName = run.route?.name ?? "Route";
-  const total = run._count?.stops ?? run.stops?.length ?? 0;
+  const { total } = runStopCounts(run);
   // scheduledDate is a UTC-midnight CALENDAR date — render its UTC calendar
   // components directly (fmtCalendarDate's own convention), never the
   // viewer's local timezone, which shows the previous day west of UTC (B91).
@@ -304,8 +305,7 @@ function TodayRunHero({
   canAddOrder: boolean;
 }) {
   const stops = run.stops ?? [];
-  const total = run._count?.stops ?? stops.length;
-  const doneCount = stops.filter((s) => s.status === "COMPLETED").length;
+  const { total, completed: doneCount } = runStopCounts(run);
   const nextStop = stops.find((s) => s.status === "PENDING" || s.status === "IN_PROGRESS");
   // A run from an earlier day that is still open shows its date, so the driver knows why it leads the page (A-3, finding 7).
   const fromEarlier = !!run.scheduledDate && run.scheduledDate.slice(0, 10) < todayLocalISO();
@@ -331,7 +331,7 @@ function TodayRunHero({
       <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-3">
         <StatCard
           label="Progress"
-          value={total > 0 ? `${doneCount} / ${total}` : "—"}
+          value={total > 0 ? `${doneCount} / ${total}` : NO_STOPS}
           trendLabel={total > 0 ? "stops" : undefined}
         />
         <StatCard label="Next stop" value={nextStop?.customer?.businessName ?? "—"} />

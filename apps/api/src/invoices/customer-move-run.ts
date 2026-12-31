@@ -15,6 +15,17 @@ export const EMPTIED_BY_MOVE_SKIP_REASON = "Order moved to another customer";
 /** Where the order was, kept on the move's History row so an exact Undo can put it back. */
 export type RunPlace = { runId: string; stopId: string | null; status: string };
 
+/**
+ * The two questions about the OTHER orders on this one's stop. `liveOthers`: does the driver still have someone to serve
+ * there? (a waiting stop is emptied at 0). `others`, cancelled ones too: is the finished stop, its proof included, this
+ * order's alone? (it moves with its order at 0, else STOP_SHARED).
+ */
+export async function othersOnStop(db: any, stopId: string, orderId: string) {
+  const where = { routeRunStopId: stopId, id: { not: orderId } };
+  const liveOthers = await db.order.count({ where: { ...where, status: { not: "CANCELLED" } } });
+  return { others: Number(await db.order.count({ where })), liveOthers: Number(liveOthers) };
+}
+
 /** Orders by id, then the run's stops by id: the house order (SA-706f). Call it before any other row lock. */
 export async function lockMoveRun(
   tx: any,
@@ -39,7 +50,7 @@ export async function moveOnRun(
     fulfillPath?: string;
     routeRunId: string | null;
     routeRunStopId: string | null;
-    stop?: { status: string; orderCount: number } | null;
+    stop?: { status: string; liveOthers: number } | null;
   },
   customerId: string,
   runId: string,
@@ -76,7 +87,7 @@ export async function moveOnRun(
     where: { id: order.id },
     data: { routeRunId: to ? runId : null, routeRunStopId: to?.id ?? null, status: next },
   });
-  if (stopId && stopId !== to?.id && stop?.status === "PENDING" && stop.orderCount === 1 && !back)
+  if (stopId && stopId !== to?.id && stop?.status === "PENDING" && stop.liveOthers === 0 && !back)
     await claimStopStatusChange(tx, stopId, {
       status: "SKIPPED",
       skipReason: EMPTIED_BY_MOVE_SKIP_REASON,

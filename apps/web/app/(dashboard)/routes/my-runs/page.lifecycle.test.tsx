@@ -585,6 +585,37 @@ describe("MyRunsPage: A-3 live run on top, earlier open runs, no Undo on a relea
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
+  it.each([[[]], [[{ id: "o9", orderNumber: "9", status: "CANCELLED" }]]])(
+    "W-3620: Start on a stop the office emptied meanwhile: the list loads again, the order moved, no Undo, no count (left: %j)",
+    async (orders) => {
+      let emptied = false;
+      const gone = {
+        ...stop("a", "SKIPPED"),
+        skipReason: "Order moved to another customer",
+        orders,
+      };
+      serveList(() => [
+        run({ status: "IN_PROGRESS", stops: [emptied ? gone : withOrder("a", "PENDING", 1)] }),
+      ]);
+      const user = userEvent.setup();
+      renderWithProviders(<MyRunsPage />);
+      await user.click(await screen.findByRole("button", { name: /Shop a/ }));
+      emptied = true;
+      patch.mockRejectedValueOnce({ response: { status: 409, data: { code: "STOP_SKIPPED" } } });
+      await user.click(await screen.findByRole("button", { name: "Start stop" }));
+
+      expect(
+        await screen.findByText(
+          "This order was moved to another customer. Nothing to deliver here.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(SKIPPED_LINE)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Start stop" })).toBeDisabled();
+      expect(screen.getByText("No stops")).toBeInTheDocument();
+    },
+  );
+
   it("D-51 (guard): a delivered stop on the held run keeps Undo, and the held line reads as ruled", async () => {
     const user = userEvent.setup();
     await skipAThenDeliverB(user);

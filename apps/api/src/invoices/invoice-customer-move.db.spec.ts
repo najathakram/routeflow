@@ -921,6 +921,29 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
             }),
         ],
         [
+          "shared-batch",
+          async (s) => {
+            const batch = await prisma.deliveryBatch.create({
+              data: { tenantId: s.tenantId, customerId: s.customerId },
+            });
+            await prisma.invoice.update({
+              where: { id: s.inv.id },
+              data: { deliveryBatchId: batch.id },
+            });
+            await prisma.invoice.create({
+              data: {
+                tenantId: s.tenantId,
+                customerId: s.customerId,
+                invoiceNumber: `INV-B-${s.tenantId}`,
+                status: "VOID",
+                subtotal: 1,
+                total: 1,
+                deliveryBatchId: batch.id,
+              },
+            });
+          },
+        ],
+        [
           "return-rejected",
           (s) =>
             prisma.return.create({

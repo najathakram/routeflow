@@ -58,7 +58,13 @@ import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-s
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { lastCustomerMove } from "./invoice-moved-from";
 import { movedLines } from "./moved-prices";
-import { lockMoveRun, moveOnRun, NOT_STARTED, type RunPlace } from "./customer-move-run";
+import {
+  lockMoveRun,
+  moveOnRun,
+  NOT_STARTED,
+  othersOnStop,
+  type RunPlace,
+} from "./customer-move-run";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 
 /**
@@ -278,13 +284,13 @@ export interface MoveOrderFacts {
   transactions: number;
   /** PENDING change requests plus unresolved review flags. */
   openReviews: number;
-  /** This invoice's delivery batch, when it has one: one tied to another route stop is refused, one shared with another invoice is split. */
+  /** This invoice's delivery batch, when it has one: one tied to another route stop or shared with another invoice is refused. */
   batch: { routeRunStopId: string | null; otherInvoices: number } | null;
   /**
-   * W-1913 PR-B: the order's route stop, read for a route order. `orderCount` is every order on the stop (a delivered
-   * order's move takes the stop only when this order is its only one; else the stop stays with the others).
+   * W-1913 PR-B: the order's route stop, read for a route order. The counts are `othersOnStop`'s; a finished stop
+   * moves with its order only when no other order is on it.
    */
-  stop?: { status: string; runId: string; orderCount: number } | null;
+  stop?: { status: string; runId: string; others: number; liveOthers: number } | null;
 }
 
 /** W-1913 PR-B S1: an order whose stop has begun and isn't finished, or that was delivered in part. */
@@ -323,8 +329,13 @@ export function orderRefusalDetail(
     // W-1913 PR-B: a delivered order on a finished stop moves with its stop; no stop facts = ROUTE.
     if (!o.stop || o.routeRunStopId == null) return "ROUTE";
     if (o.stop.status !== "COMPLETED") return "ORDER_STATUS";
+    if (o.stop.others !== 0) return "STOP_SHARED"; // the proof is the other orders' too (W-3896)
   }
-  if (o.batch?.routeRunStopId != null && o.batch.routeRunStopId !== o.routeRunStopId)
+  if (
+    o.batch != null &&
+    ((o.batch.routeRunStopId != null && !(routed && o.batch.routeRunStopId === o.routeRunStopId)) ||
+      o.batch.otherInvoices !== 0)
+  )
     return "DELIVERY_BATCH";
   if (o.counterSale) return "COUNTER_SALE";
   if (o.returns !== 0) return "RETURN";
@@ -722,11 +733,7 @@ async function readOrderFacts(
       ? {
           status: stop.status as string,
           runId: stop.routeRunId as string,
-          orderCount: n(
-            await db.order.count({
-              where: { routeRunStopId: o.routeRunStopId, status: { not: "CANCELLED" } },
-            }),
-          ),
+          ...(await othersOnStop(db, o.routeRunStopId, orderId)),
         }
       : null,
     otherLiveInvoices: n(
@@ -1191,24 +1198,6 @@ export class InvoiceCustomerMove {
       const undoOf = now.facts.undoOf ?? now.facts.undoExempt;
       const { billTo, shipTo } =
         undoOf && undone?.addresses ? JSON.parse(undone.addresses) : { billTo: null, shipTo: null };
-      let deliveryBatchId = now.inv.deliveryBatchId;
-      if (now.inv.orderId && now.inv.deliveryBatchId) {
-        const batch = { id: now.inv.deliveryBatchId };
-        if (now.facts.order?.batch?.otherInvoices) {
-          // W-3620: the other invoices keep their batch as it was; this order's part becomes its own.
-          const { id: _shared, ...same } = await tx.deliveryBatch.findUniqueOrThrow({
-            where: batch,
-          });
-          const own = await tx.deliveryBatch.create({
-            data: { ...same, customerId: now.targetId },
-          });
-          await tx.deliveryMutation.updateMany({
-            where: { orderId: now.inv.orderId, deliveryBatchId: batch.id },
-            data: { deliveryBatchId: own.id },
-          });
-          deliveryBatchId = own.id;
-        } else await tx.deliveryBatch.update({ where: batch, data: { customerId: now.targetId } });
-      }
       const moved = await tx.invoice.update({
         where: {
           id,
@@ -1216,7 +1205,6 @@ export class InvoiceCustomerMove {
         },
         data: {
           customerId: now.targetId,
-          deliveryBatchId,
           pdfUrl: null,
           viewedAt: null,
           billTo: billTo ?? Prisma.DbNull,
@@ -1224,6 +1212,12 @@ export class InvoiceCustomerMove {
         },
         include: { customer: { select: { id: true, businessName: true } } },
       });
+      if (now.inv.orderId && now.inv.deliveryBatchId) {
+        await tx.deliveryBatch.update({
+          where: { id: now.inv.deliveryBatchId },
+          data: { customerId: now.targetId },
+        });
+      }
       // W-1909 D3: a VOID invoice's lines hold stamps judged for the OLD customer, and unvoid counts held stamps as coverage
       // (sticky). Cleared here, so only the mover's own acknowledgement below survives and unvoid judges the rest live.
       if (now.inv.status === InvoiceStatus.VOID || undelivered) {
@@ -1309,8 +1303,7 @@ export class InvoiceCustomerMove {
   }
 
   /**
-   * W-1913 PR-B S2/S4: the run's stop follows its only order (a no-op for an order with no stop, and for a stop with
-   * other orders: it stays theirs, W-3620). Nothing captured at the
+   * W-1913 PR-B S2/S4: the run's stop follows its only order (a no-op for an order with no stop). Nothing captured at the
    * door is written, and the recurring RouteStop never is. The audit row is what the stop writers read (moved-stop-guard.ts).
    */
   private async moveStop(
@@ -1324,7 +1317,6 @@ export class InvoiceCustomerMove {
     const stopId = now.facts.order?.routeRunStopId ?? null;
     if (!now.inv.orderId || !stopId) return;
     if (moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
-    if (now.facts.order?.stop?.orderCount !== 1) return;
     await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
     await writeAuditEvent(tx, {
       tenantId,

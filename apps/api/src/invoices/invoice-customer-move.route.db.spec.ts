@@ -71,7 +71,7 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
     expect(stop.customerId).toBe(s.rows[0].customerId);
   });
 
-  it("TB2: a stop with another order stays its customer's; a sole-order stop leaves address, POD and RouteStop alone", async () => {
+  it("TB2: a stop with another order refuses STOP_SHARED; a sole-order stop leaves address, POD and RouteStop alone", async () => {
     const shared = await seed("tb2s", 1, 1);
     await h.prisma.order.updateMany({
       where: { routeRunStopId: shared.rows[0].stopId },
@@ -82,7 +82,9 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
       data: { status: "COMPLETED" },
     });
     await finishRun(shared);
-    await move(shared);
+    await expect(move(shared)).rejects.toMatchObject({
+      response: { reason: "ORDER_LINKED", detail: "STOP_SHARED" },
+    });
     expect(
       (await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: shared.rows[0].stopId } }))
         .customerId,

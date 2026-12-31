@@ -576,6 +576,17 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     expect(screen.queryByRole("link", { name: "Open the invoice" })).toBeNull();
   });
 
+  it("W-1913 PR-B: a stop shared with other orders says so and points to Void this invoice", async () => {
+    refused("ORDER_LINKED", { detail: "STOP_SHARED" });
+    const onNextStep = openOn(withOrder);
+    await submitMove();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This delivery stop also has other orders, so this order can't be moved on its own. Void it and bill the right customer.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Void this invoice" }));
+    expect(onNextStep).toHaveBeenCalledWith("VOID_INVOICE");
+  });
+
   it("W-3620: the driver is at the stop: says so and offers no step", async () => {
     refused("ORDER_LINKED", { detail: "ORDER_STATUS", atStop: true });
     openOn(withOrder, "order");
