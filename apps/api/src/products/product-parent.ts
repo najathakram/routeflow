@@ -1,4 +1,5 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
+import type { ProductKind } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import type { VariantName } from "./product-variant-name";
@@ -137,7 +138,54 @@ export function tenantSafeParentView<T extends { tenantId?: string | null }>(
  * SA-823 R11: which door moved a product under (or out of) a family; recorded as `via` on the
  * `product.family_assigned` audit row. A fifth source is one union member.
  */
-export type FamilyAssignVia = "editor" | "bulk_assign" | "import" | "inventory" | "family_editor";
+export type FamilyAssignVia =
+  "editor" | "bulk_assign" | "import" | "inventory" | "family_editor" | "undo";
+
+/** W-3743: what a link may change on a product, and what its Undo puts back. No price, cost or stock. */
+export interface LinkState extends VariantName {
+  kind: ProductKind;
+  parentProductId: string | null;
+}
+export const LINK_STATE_SELECT = {
+  name: true,
+  variantName: true,
+  nameIsWhole: true,
+  kind: true,
+  parentProductId: true,
+} as const;
+export const linkState = (p: LinkState): LinkState => ({
+  name: p.name,
+  variantName: p.variantName ?? null,
+  nameIsWhole: p.nameIsWhole,
+  kind: p.kind,
+  parentProductId: p.parentProductId ?? null,
+});
+/** The product still holds what the link wrote. `kind` follows the parent, so it isn't asked. */
+export const isAsLinked = (now: LinkState, after: LinkState): boolean =>
+  (["name", "variantName", "nameIsWhole", "parentProductId"] as const).every(
+    (k) => (now[k] ?? null) === after[k],
+  );
+
+/** W-3743: one product's part of a bulk link, or of its Undo (`back`). */
+export interface FamilyLinkStep {
+  linkId: string;
+  /** The labels the family had when the link was made: an Undo takes these off again, and no other. */
+  labelIds: string[];
+  back?: { before: LinkState; after: LinkState };
+  /** The family the page saw the product in (null = none). */
+  seenParentId?: string | null;
+}
+
+/** Under the row lock: neither a link nor its Undo takes back what somebody changed since. */
+export function assertAsLinked(now: LinkState | null, link?: FamilyLinkStep): void {
+  const { back, seenParentId: seen } = link ?? {};
+  const isMoved = seen !== undefined && now?.parentProductId && now.parentProductId !== seen;
+  if (!isMoved && (!back || (now && isAsLinked(now, back.after)))) return;
+  throw new ConflictException({
+    code: API_ERROR_CODES.PRODUCT_CHANGED_CONCURRENTLY,
+    message: "It was changed after it joined the family, so it stays as it is.",
+  });
+}
 
 /**
  * SA-823b: the ONLY writer of `product.family_assigned`. Call it on the caller's transaction so the row rolls back with
@@ -153,6 +201,10 @@ export async function writeFamilyAssigned(
     toParentId: string | null;
     variantName: string | null;
     via: FamilyAssignVia;
+    /** W-3743: the press this belongs to and the values around it, or the press it takes back. */
+    link?:
+      | { undoOf: string }
+      | { linkId: string; labelIds: string[]; before: LinkState; after: LinkState };
   },
 ): Promise<void> {
   if (!input.tenantId) throw new Error("writeFamilyAssigned requires a tenantId");
@@ -169,6 +221,7 @@ export async function writeFamilyAssigned(
         toParentId: input.toParentId,
         variantName: input.variantName,
         via: input.via,
+        ...input.link,
       },
     },
   });
@@ -189,4 +242,6 @@ export interface ReparentOptions {
   extraChanges?: Record<string, unknown>;
   /** W-3743: the names the import's plan already decided (and previewed), stored as they are. */
   names?: VariantName;
+  /** W-3743: the bulk link this move belongs to. */
+  link?: FamilyLinkStep;
 }
