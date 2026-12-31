@@ -238,6 +238,8 @@ function substituteDtoUpdate(it: EditItemState, priceEditAllowed: boolean): Item
     substituteProductId: it.substituteProductId,
     qty: it.qty,
     ...boxedDtoFields(it),
+    // W-3829: a line sold by the Case must name its unit (409 otherwise); null is the new product's own pack.
+    ...(it.originalUnitLabel ? { unitLabel: null } : {}),
     ...(sendsPrice(it, priceEditAllowed)
       ? { unitPrice: it.unitPrice, overrideReason: it.overrideReason }
       : {}),

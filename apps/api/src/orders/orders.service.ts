@@ -3041,6 +3041,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   pieces: split?.pieces ?? null,
                   // Re-snapshot the substitute's box size on box-split lines.
                   unitsPerBox: split ? upb : null,
+                  unitLabel: null, // W-3829: the replaced product's Case is not this product's
                   // The product changed — a BOGO discount computed for the REPLACED
                   // product doesn't carry to a different one (this branch never
                   // re-runs applyBestPromotion; B13 non-staff-price posture above).

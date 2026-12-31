@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { Providers } from "@/app/providers";
 import { seedSession } from "@/test-utils/session";
 import OrderDetailPage from "./page";
+import SWAPS from "./unit-line-swap.bodies.json";
 
 /**
  * W-2801 / W-2816: a delivery that came up short leaves a line of 3 Cases + 8 pcs (44 pieces at 24.00 a Case, 88.00). The
@@ -258,7 +259,34 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
       await swapFor(product);
       expect(shown()).toMatchObject({ amount, loose: null });
       const substituteProductId = { Tray: "p-2", Crate: "p-3", Carton: "p-4" }[product];
-      expect(await saved()).toEqual([{ id: "li-1", substituteProductId, ...quantity }]);
+      const label = line.unitLabel ? { unitLabel: null } : {}; // names the new product's own pack, not the Case
+      expect(await saved()).toEqual([{ id: "li-1", substituteProductId, ...label, ...quantity }]);
+    });
+
+    // The database test sends these same bodies (invoice-led-unit-line.db.spec.ts), so page and server can't drift apart.
+    describe.each(SWAPS)("$what", (swap) => {
+      const lines: Record<string, object> = { WHOLE, PART, EACH, BOXED, SINGLE };
+      const product = swap.to === "Crate" ? CRATE : OTHER;
+      const amount = `$${swap.stored.subtotal}.00`;
+
+      it("sends the body the server is tested with", async () => {
+        await open(lines[swap.line]!);
+        await swapFor(swap.to);
+        if (swap.price) price(swap.price);
+        expect(shown()).toEqual(all(amount));
+        const [{ overrideReason: _reason, ...entry }] = await saved();
+        expect(entry).toEqual({ id: "li-1", substituteProductId: product.id, ...swap.body });
+      });
+
+      it("reopens as stored; a note then sends the stored quantity and no unit", async () => {
+        const held = { ...PART, ...swap.stored, unitLabel: null, productId: product.id, product };
+        await open({ ...held, originalPrice: product.pricePerUnit });
+        expect(shown()).toEqual(all(amount));
+        const note = within(row()).getByPlaceholderText(/Note for this line/);
+        fireEvent.change(note, { target: { value: "Top shelf" } });
+        const [entry] = await saved();
+        expect(entry).toEqual({ id: "li-1", action: "UPDATE", notes: "Top shelf", ...swap.again });
+      });
     });
 
     it("Undo gives the line back whole, and a second product takes the 44 again", async () => {
