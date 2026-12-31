@@ -43,7 +43,11 @@ export function leftOfLine(
   const sole = others.length || billedQty ? 0 : orderLineDiscount(li);
   if (!sole && !recordsDiscount(li, others)) return { goods: amount, billedQty };
   const full = sole || Number(li.lineDiscount);
-  const taken = takenDiscount(li, full);
+  // bills at two prices: their gap to the price the line shows is not a discount that gave way
+  const twoPrices = (li.invoiceItems ?? []).some(
+    (r: any) => Number(r.unitPrice) !== Number(li.unitPrice),
+  );
+  const taken = twoPrices ? full : takenDiscount(li, full);
   const goods = roundMoney(amount + taken);
   // what a discount could take of an amount, less what it took
   const gaveWay = (all: number, off: number, took: number) => Math.min(off, all) - took;
@@ -55,7 +59,7 @@ export function leftOfLine(
   const each = goodsLeft / open;
   const voided = (li.invoiceItems ?? []).filter((r: any) => r.invoice?.status === "VOID");
   const uneven = full > 0 && Math.abs(each * Number(li.qty) - goods) > 0.05;
-  const rates = voided.map((r: any) => worth(r) / r.qty);
+  const rates = [...voided, ...others].map((r: any) => worth(r) / r.qty);
   let atVoided = uneven && each > Math.min(...rates) - 0.005 && each < Math.max(...rates) + 0.005;
   // a live bill's price was changed since: the open pieces go at what they were last billed for
   const [last] = voided.sort((a: any, b: any) => b.invoice.createdAt - a.invoice.createdAt);

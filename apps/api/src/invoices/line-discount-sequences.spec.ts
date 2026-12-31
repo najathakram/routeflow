@@ -383,6 +383,76 @@ describe("W-3647: a line's discount through any two or three saves", () => {
         ],
         "190.00 [10] + 40.00 [0] = 230.00",
       ],
+      [
+        "less 10.00, one of two to 18.00 less 8.00, voided, billed again",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 18, discount: 8 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 5 },
+        ],
+        "95.00 [5] + 82.00 [8] = 177.00",
+      ],
+      [
+        "less 10.00, one of two to 19.00 less 8.00, voided, billed again",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 19, discount: 8 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 5 },
+        ],
+        "95.00 [5] + 87.00 [8] = 182.00",
+      ],
+      [
+        "less 30.00, one of two to 18.00 less 8.00, voided, billed again",
+        { less: 30, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 18, discount: 8 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 5 },
+        ],
+        "85.00 [15] + 82.00 [8] = 167.00",
+      ],
+      [
+        "less 30.00, one of two to 19.00 less 8.00, voided, billed again",
+        { less: 30, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 19, discount: 8 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 5 },
+        ],
+        "85.00 [15] + 87.00 [8] = 172.00",
+      ],
+      [
+        "less 10.00, one of two to 19.00 alone, voided, billed again",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 19 },
+          { do: "void", bill: 1 },
+          { do: "bill", units: 5 },
+        ],
+        "95.00 [5] + 90.00 [5] = 185.00",
+      ],
+      [
+        "the 4 to 18.00 less 0.00, later cut to 1, the last 3 billed",
+        { less: 10, bills: [6, 4] },
+        [
+          { do: "page", bill: 1, price: 18, discount: 0 },
+          { do: "page", bill: 1, qty: 1 },
+          { do: "bill", units: 3 },
+        ],
+        "114.00 [6] + 18.00 [0] + 54.00 [0] = 186.00",
+      ],
+      [
+        "one of two to 25.00, later cut to 3, the last 2 billed",
+        { less: 10, bills: [5, 5] },
+        [
+          { do: "page", bill: 1, price: 25 },
+          { do: "page", bill: 1, qty: 3 },
+          { do: "bill", units: 2 },
+        ],
+        "95.00 [5] + 70.00 [5] + 50.00 [0] = 215.00",
+      ],
     ];
   it.each(PARTS)("%s", async (_name, line, steps, want) => {
     expect(await billsAfter(fns, line, steps)).toBe(want);

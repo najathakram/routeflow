@@ -682,6 +682,45 @@ describeDb("W-3647: a line's discount, bill by bill", () => {
     );
 
     it.each([
+      [
+        "less 10.00, the second to 18.00 less 8.00",
+        10,
+        { unitPrice: 18, discount: 8 },
+        "95.00 + 82.00",
+      ],
+      [
+        "less 30.00, the second to 19.00 less 8.00",
+        30,
+        { unitPrice: 19, discount: 8 },
+        "85.00 + 87.00",
+      ],
+      ["less 10.00, the second to 19.00", 10, { unitPrice: 19 }, "95.00 + 90.00"],
+    ])(
+      "bills of 5, %s, voided and billed again: as it was",
+      async (_name, less, change, want) => {
+        const w = await billed({ lines: [{ ...A, less }] }, [[5], [5]], led);
+        await w.page(1, change);
+        expect(await w.amounts()).toBe(want);
+        await w.voidAt(1);
+        await w.bill(5);
+        expect(await twice(w)).toBe(want);
+      },
+      T,
+    );
+
+    it(
+      "bills of 6 and 4, the 4 to 18.00 less 0.00, later cut to 1, the last 3 billed: 54.00",
+      async () => {
+        const w = await billed(ONE, [[6], [4]], led);
+        await w.page(1, { unitPrice: 18, discount: 0 });
+        await w.page(1, { qty: 1 });
+        await w.bill(3);
+        expect(await twice(w)).toBe("114.00 + 18.00 + 54.00");
+      },
+      T,
+    );
+
+    it.each([
       [190, "0.00"],
       [185, "0.00"],
     ])(
