@@ -4,19 +4,40 @@ import { apiClient } from "@/lib/api-client";
 import { genericToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 
-type Named = Array<{ name: string }>;
-type Page = { kept: Named; next: string | null };
+/** Set to 0 by the spec. */
+export const rateLimit = { waitMs: 10_000 };
+/** 90 small families in a minute can meet the server's rate limit, which writes nothing: wait and send it again. */
+export async function post<T>(url: string, body: unknown): Promise<T> {
+  for (let left = 7; ; left--) {
+    try {
+      // the same request again
+      return (await apiClient.post<T>(url, body)).data;
+    } catch (err) {
+      const status = (err as { response?: { status?: number } } | null)?.response?.status;
+      if (status !== 429 || !left) throw err;
+      await new Promise((go) => setTimeout(go, rateLimit.waitMs));
+    }
+  }
+}
 
-/** The one Undo loop for a press on product families: to its end, 200 products a call (POST /products/family-links/undo). */
-export async function undoFamilyPress(linkId: string, after?: string): Promise<Named> {
-  const body = { linkId, after };
-  const { data } = await apiClient.post<Page>("/products/family-links/undo", body);
-  return data.next ? [...data.kept, ...(await undoFamilyPress(linkId, data.next))] : data.kept;
+type Kept = Array<{ id: string; name: string; reason: string }>;
+
+/** The one Undo loop for a press on product families, 200 products a call: each part as it is done, and what stayed. */
+export async function* undoFamilyPress(linkId: string) {
+  let after: string | null = null;
+  do {
+    const part: { done: string[]; kept: Kept; next: string | null } = await post(
+      "/products/family-links/undo",
+      { linkId, ...(after && { after }) },
+    );
+    yield part;
+    after = part.next;
+  } while (after);
 }
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** The first 5; the family's page lists every flavor. */
-const list = (of: Named) => {
+const list = (of: Array<{ name: string }>) => {
   const first = of.slice(0, 5).map((p) => p.name);
   return `${first.join(", ")}${of.length > 5 ? `, and ${of.length - 5} more on the family's page` : ""}.`;
 };
@@ -28,7 +49,8 @@ export function useFamilyRenameNote(refresh: () => void) {
 
   const undo = async (linkId: string) => {
     try {
-      const stayed = await undoFamilyPress(linkId);
+      const stayed: Kept = [];
+      for await (const { kept } of undoFamilyPress(linkId)) stayed.push(...kept);
       if (!stayed.length) return toast({ variant: "success", title: "The old names are back" });
       toast({
         variant: "warning",

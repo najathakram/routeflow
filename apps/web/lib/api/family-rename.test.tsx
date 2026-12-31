@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@routeflow/ui/web";
 import type { FamilyRenameDto } from "@routeflow/types";
+import { rateLimit } from "./family-rename";
 import { useUpdateProduct } from "./products";
 
 const mockPost = jest.fn();
@@ -70,6 +71,17 @@ describe("the note after a family's rename (W-3743)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.getByText("The old names are back")).toBeInTheDocument());
+  });
+
+  it("Undo waits out the server's rate limit", async () => {
+    rateLimit.waitMs = 0;
+    mockPost
+      .mockRejectedValueOnce({ response: { status: 429 } })
+      .mockResolvedValueOnce({ data: { kept: [], next: null } });
+    await renamed({ linkId: "L1", changed: 3, kept: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("The old names are back")).toBeInTheDocument();
+    expect(mockPost).toHaveBeenCalledTimes(2);
   });
 
   it("nothing changed: the first 5 that stayed, no Undo", async () => {
