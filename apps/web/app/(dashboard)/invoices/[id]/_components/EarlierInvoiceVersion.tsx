@@ -14,17 +14,16 @@ import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { PRINT_SHEET_CLASS, usePrintOnlySheet } from "@/lib/print-sheet";
 
 export interface InvoiceVersion {
-  name: string;
   figures: InvoiceRevisionFigures;
-  /** When the next save replaced it; null for the last one. */
-  until: string | null;
+  /** Which version, and the save it comes from. Never "now": a terms or draft edit leaves no revision. */
+  saved: string;
   opener: HTMLElement;
 }
 
 /** W-3738: one stored version of an invoice, to read and print. Every amount is the stored one; nothing is worked out. */
 export function EarlierInvoiceVersion({
   invoiceId,
-  version: { name, figures: f, until, opener },
+  version: { figures: f, saved, opener },
   onClose,
 }: {
   invoiceId: string;
@@ -35,9 +34,6 @@ export function EarlierInvoiceVersion({
   const unnamed = f.lines.flatMap((l) => (l.description || !l.productId ? [] : [l.productId]));
   const products = useProductsByIds(unnamed);
   usePrintOnlySheet(true);
-  // Some writers leave no revision (a draft rebuilt from its order), so the last one is "now" only while the total agrees.
-  const isNow = !until && Number(invoice?.total) === f.total;
-
   const nameOf = (l: InvoiceRevisionLine) => {
     if (l.description) return l.description;
     const product = products.data.find((p) => p.id === l.productId);
@@ -63,7 +59,7 @@ export function EarlierInvoiceVersion({
     <Modal
       open
       onClose={onClose}
-      title={`${isNow ? "Invoice" : "Earlier version of invoice"} ${invoice?.invoiceNumber ?? ""}`}
+      title={`Saved version of invoice ${invoice?.invoiceNumber ?? ""}`}
       className={PRINT_SHEET_CLASS}
       closeClassName={TAP_TARGET}
       // focus goes back to the "Open" that opened it
@@ -78,22 +74,14 @@ export function EarlierInvoiceVersion({
       }
     >
       <div className="space-y-3 print:text-black">
-        {!isNow && (
-          <p className="hidden font-semibold print:block">
-            Earlier version, not the current invoice
-          </p>
-        )}
-        <p>
-          {name} ·{" "}
-          {until
-            ? `stood until ${new Date(until).toLocaleString()}`
-            : isNow
-              ? "This is the version now"
-              : "the invoice changed later without a saved version"}
+        <p className="hidden font-semibold print:block">
+          A saved earlier version, not the invoice itself
         </p>
+        {invoice?.status === "VOID" && <p className="font-semibold">This invoice is Void</p>}
+        <p>{saved}</p>
         <p>
           Customer now: {invoice?.customer?.businessName ?? "—"}
-          {!isNow && <span className="block">Addresses are not kept with earlier versions.</span>}
+          <span className="block">Addresses are not kept with earlier versions.</span>
         </p>
         <ul className="divide-y divide-surface-border border-y border-surface-border">
           {f.lines.map((l) => (

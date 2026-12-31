@@ -92,39 +92,48 @@ describe("an invoice's earlier versions (W-3738): each entry opens its own store
     ];
   });
 
-  it("first version: before of revision 1, until revision 1 was saved", () => {
+  it("first version: before of revision 1", () => {
     show();
     expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("First version");
     const w = openVersion("first version");
-    expect(w).toHaveTextContent("Earlier version of invoice INV-7");
-    expect(w).toHaveTextContent(`First version · stood until ${when(1)}`);
+    expect(w).toHaveTextContent("Saved version of invoice INV-7");
+    expect(w).toHaveTextContent(`First version, before the change of ${when(1)}`);
     expect(w).toHaveTextContent("Total$100.00");
     expect(w).toHaveTextContent("Customer now: Acme Deli");
     expect(w).toHaveTextContent("Addresses are not kept with earlier versions.");
   });
 
-  it("a middle, figure-free save: its own after, until the next one", () => {
+  it("a middle, figure-free save: its own after", () => {
     show();
     const w = openVersion("revision 2");
-    expect(w).toHaveTextContent(`Revision 2 · stood until ${when(3)}`);
+    expect(w).toHaveTextContent(`Revision 2, as saved on ${when(2)}`);
     expect(w).toHaveTextContent("Back door");
   });
 
-  it("the last one is the version now, never called earlier", () => {
+  // A terms edit, a draft edit and a void leave no revision, so the last one never claims to be the invoice as it is.
+  it.each([
+    ["nothing changed since", {}, false],
+    ["same total, another due date", { dueDate: "2027-01-14T00:00:00.000Z" }, false],
+    ["same total, another line", { items: [{ id: "l1", productId: "p9" }] }, false],
+    ["another total", { total: "80.00" }, false],
+    ["void", { status: "VOID" }, true],
+  ])("the last one, %s: the last saved version, on screen and on paper", (_name, now, isVoid) => {
+    mockInvoice = { ...mockInvoice, ...now };
     show();
     const w = openVersion("revision 3");
-    expect(w).toHaveTextContent("This is the version now");
+    expect(w).toHaveTextContent(`Last saved version, as saved on ${when(3)}`);
     expect(w).toHaveTextContent("Total$90.00");
-    expect(w).not.toHaveTextContent(/earlier version/i);
+    expect(w).toHaveTextContent("A saved earlier version, not the invoice itself");
+    expect(w).not.toHaveTextContent(/version now|stood until/);
+    expect(!!within(w).queryByText("This invoice is Void")).toBe(isVoid);
   });
 
-  it("the last one, when the invoice's total has moved since with no saved version", () => {
-    mockInvoice = { ...mockInvoice, total: "80.00" };
+  it("a row with lines and no total has no Open, never $0.00", () => {
+    const old = { lines: [line()], discount: 0 } as unknown as Figures;
+    mockRevisions = [entry(1, old, old, { totalBefore: 100, totalAfter: 90 })];
     show();
-    const w = openVersion("revision 3");
-    expect(w).toHaveTextContent("Earlier version of invoice INV-7");
-    expect(w).toHaveTextContent("the invoice changed later without a saved version");
-    expect(w).not.toHaveTextContent("This is the version now");
+    expect(screen.queryAllByRole("button", { name: /^Open / })).toHaveLength(0);
+    expect(screen.getByText(/Total 100\.00 → 90\.00/)).toBeInTheDocument();
   });
 
   it("an old row with no figures has no Open and says why", () => {
@@ -209,7 +218,7 @@ describe("printing and closing (W-3738)", () => {
     const w = openFirst({});
     expect(document.body).toHaveClass("z-report-open");
     expect(w).toHaveClass("z-report-print-root");
-    expect(within(w).getByText("Earlier version, not the current invoice")).toHaveClass(
+    expect(within(w).getByText("A saved earlier version, not the invoice itself")).toHaveClass(
       "hidden",
       "print:block",
     );

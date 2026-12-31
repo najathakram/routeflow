@@ -30,14 +30,15 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
   const openButton = (
     name: string,
     figures: InvoiceRevisionFigures | null | undefined,
-    until: string | null,
+    saved: string,
   ) =>
-    figures?.lines ? (
+    // rows of 2026-11-27 to 12-02 hold lines but no total
+    typeof figures?.total === "number" ? (
       <button
         type="button"
         className="min-h-[44px] px-2 font-medium text-brand-600 hover:underline"
         aria-label={`Open ${name.toLowerCase()}`}
-        onClick={(e) => setVersion({ name, figures, until, opener: e.currentTarget })}
+        onClick={(e) => setVersion({ figures, saved, opener: e.currentTarget })}
       >
         Open
       </button>
@@ -54,14 +55,22 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
           {entries[0] && (
             <li className="flex flex-wrap items-center justify-between gap-x-3">
               <span className="font-medium">First version</span>
-              {openButton("First version", entries[0].before, entries[0].at)}
+              {openButton(
+                "First version",
+                entries[0].before,
+                `First version, before the change of ${new Date(entries[0].at).toLocaleString()}`,
+              )}
             </li>
           )}
           {entries.map((e, i) => (
             <li key={e.number}>
               <div className="flex flex-wrap items-center justify-between gap-x-3">
                 <div className="font-medium">Revision {e.number}</div>
-                {openButton(`Revision ${e.number}`, e.after, entries[i + 1]?.at ?? null)}
+                {openButton(
+                  `Revision ${e.number}`,
+                  e.after,
+                  `${entries[i + 1] ? `Revision ${e.number}` : "Last saved version"}, as saved on ${new Date(e.at).toLocaleString()}`,
+                )}
               </div>
               <div className="text-navy/70">
                 {revisionAuthor(e)} · {new Date(e.at).toLocaleString()}
