@@ -11,6 +11,7 @@ import { AuthorizationGuardService } from "../authorizations/authorization-guard
 import { NotificationsService } from "../notifications/notifications.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { AuditService } from "../audit/audit.service";
+import { notesWithoutStatusLines } from "../orders/order-status-lines";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 
@@ -96,12 +97,16 @@ describe("OrderTemplatesService — pricing via the shared resolver, PATCH item 
     prisma.order.create.mockImplementation((a: any) => Promise.resolve({ id: "o1", ...a.data }));
   });
 
-  function setTemplate(items: Array<{ productId: string; qty: number; notes?: string | null }>) {
+  function setTemplate(
+    items: Array<{ productId: string; qty: number; notes?: string | null }>,
+    notes: string | null = null,
+  ) {
     prisma.orderTemplate.findUnique.mockResolvedValue({
       id: "t1",
       customerId: "c1",
       name: "Weekly",
       isActive: true,
+      notes,
       items,
     });
   }
@@ -109,6 +114,51 @@ describe("OrderTemplatesService — pricing via the shared resolver, PATCH item 
   function createdLine(index = 0) {
     return prisma.order.create.mock.calls[0][0].data.lineItems.create[index];
   }
+
+  it.each([
+    ["  Gate code 42\nLeave at the back  ", "Gate code 42\nLeave at the back"],
+    ["Ring <b>twice</b>", "Ring twice"],
+    ["   \n ", null],
+    [null, null],
+  ])("W-3787: the standing order's note %j reaches the order it makes", async (note, kept) => {
+    prisma.product.findMany.mockResolvedValue([
+      { id: "p1", pricePerUnit: 10, unitsPerBox: null, category: null, trackedCategoryId: null },
+    ]);
+    setTemplate([{ productId: "p1", qty: 1, notes: null }], note);
+
+    await service.generateOrder("t1");
+
+    const { notes } = prisma.order.create.mock.calls[0][0].data;
+    const first = "Auto-generated from standing order: Weekly";
+    expect(notes).toBe(kept ? `${first}\n${kept}` : first);
+    // the status line still leaves the customer's copy, and only that line
+    expect(notesWithoutStatusLines(notes)).toBe(kept);
+  });
+
+  it("W-3787: the scheduled run's order carries the note, loaded with every template column", async () => {
+    prisma.tenant.findMany.mockResolvedValue([{ id: "tn-1" }] as any);
+    prisma.orderTemplate.findMany.mockResolvedValue([
+      {
+        id: "t1",
+        customerId: "c1",
+        name: "Weekly",
+        notes: "Gate code 42",
+        items: [{ productId: "p1", qty: 1 }],
+      },
+    ] as any);
+    prisma.orderTemplate.count.mockResolvedValue(0);
+    prisma.product.findMany.mockResolvedValue([
+      { id: "p1", pricePerUnit: 10, unitsPerBox: null, category: null, trackedCategoryId: null },
+    ]);
+
+    await service.generateDailyOrders();
+
+    expect(prisma.order.create.mock.calls[0][0].data.notes).toBe(
+      "Auto-generated from standing order: Weekly\nGate code 42",
+    );
+    // an `include` loads every column of the template; a `select` here could drop the note
+    expect(prisma.orderTemplate.findMany.mock.calls[0][0]).not.toHaveProperty("select");
+  });
 
   it("REG-B48 prices a template line via the tier ladder (tier 2 -> priceTier2) and computes the subtotal (T9)", async () => {
     prisma.customer.findUnique.mockResolvedValue({ id: "c1", pricingTier: 2 });

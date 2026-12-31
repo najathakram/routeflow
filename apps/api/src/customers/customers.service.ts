@@ -72,6 +72,7 @@ import {
 import { collectedDateOf, sumConfirmed } from "../invoices/payment-predicates";
 import { settledInPeriodFilter } from "../invoices/settled-date-filter";
 import { collectedDayOf, tenantPeriod, tenantTodayDay } from "../common/calendar-date";
+import { withoutBilledPurchases } from "../common/purchase-once";
 import { loadMoneyReceived } from "../invoices/money-received";
 import { CREDIT_NOT_APPLICABLE } from "../invoices/invoice-status-sets";
 import { assertPayable } from "../invoices/invoice-send-guard";
@@ -252,12 +253,14 @@ export class CustomersService {
     };
     if (query.search) {
       const q = query.search;
+      const id = q.replace(/^#/, ""); // W-3739: the customer ID (imported "Customer ID"), typed with or without "#"
       where.OR = [
         { businessName: { contains: q, mode: "insensitive" } },
         { contactName: { contains: q, mode: "insensitive" } },
         { phone: { contains: q, mode: "insensitive" } },
         { email: { contains: q, mode: "insensitive" } },
         { displayName: { contains: q, mode: "insensitive" } },
+        ...(id ? [{ zohoContactId: { contains: id, mode: "insensitive" } }] : []),
       ];
     }
     // W-1934: an exact business-name lookup (trim, case-fold), so "is this name taken" never depends on the page size.
@@ -1618,15 +1621,19 @@ export class CustomersService {
       select: { id: true, status: true, amount: true, paidAt: true, settledAt: true },
     });
 
-    // Get all expenses for this customer in the last 6 months
-    const expenses = await this.prisma.forTenant().expense.findMany({
-      where: {
-        customerId,
-        date: period.days,
-        deletedAt: null,
-      },
-      select: { amount: true, date: true },
-    });
+    // This customer's expenses in the last 6 months, as the expenses-by-customer report counts them (W-3675)
+    const expenses = await withoutBilledPurchases(
+      this.prisma.forTenant(),
+      this.prisma.getTenantId()!,
+      await this.prisma.forTenant().expense.findMany({
+        where: {
+          customerId,
+          date: period.days,
+          deletedAt: null,
+        },
+        select: { amount: true, date: true, vendorBillId: true },
+      }),
+    );
 
     return months.map((start) => {
       const key = dayOf(start).slice(0, 7);

@@ -192,7 +192,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceMoreMenu.tsx`: `{InvoiceReturns} from ./InvoiceReturns`, `InvoiceMoreMenu({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoicePreviewToggle.tsx`: `InvoicePreviewToggle({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceReturns.tsx`: `useSaleReturns(orderId?)`, `alreadyReturned(returns, fresh)`, `InvoiceReturns({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/InvoiceTotalsSummary.tsx`: `interface InvoiceTotalsSummaryProps`, `InvoiceTotalsSummary({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/InvoiceTotalsSummary.tsx`: `interface InvoiceTotalsSummaryProps`, `InvoiceTotalsSummary({…})`, `StaffAccountRows({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/IssueDraftSale.tsx`: `useIssueDraftSale(invoice, {…})`
 - `apps/web/app/(dashboard)/invoices/[id]/IssueInvoiceAction.tsx`: `canIssueDraft(invoice, sale)`, `IssueInvoiceAction({…})`, `useFocusAfterIssue(status)`
 - `apps/web/app/(dashboard)/invoices/[id]/MarkBouncedModal.tsx`: `MarkBouncedModal({…})`

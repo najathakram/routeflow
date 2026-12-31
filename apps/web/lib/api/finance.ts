@@ -482,6 +482,7 @@ export function useUpdateExpense() {
 export function useDeleteExpense() {
   const qc = useQueryClient();
   return useMutation<void, Error, string>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: (id) => apiClient.post(`/bookkeeping/expenses/${id}/delete`).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["expenses"] });
@@ -499,6 +500,7 @@ export function useBatchUpdateExpenseStatus() {
     Error,
     { ids: string[]; status: ExpenseStatus }
   >({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: (body) =>
       apiClient.post("/bookkeeping/expenses/batch-status", body).then((r) => r.data),
     onSuccess: () => {
@@ -511,6 +513,7 @@ export function useBatchUpdateExpenseStatus() {
 export function useUploadExpenseReceipt() {
   const qc = useQueryClient();
   return useMutation<{ url: string }, Error, { id: string; file: File }>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: ({ id, file }) => {
       const form = new FormData();
       form.append("file", file);
@@ -527,13 +530,15 @@ export function useUploadExpenseReceipt() {
 export function useDeleteExpenseReceipt() {
   const qc = useQueryClient();
   return useMutation<{ success: boolean }, Error, string>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: (id) => apiClient.delete(`/bookkeeping/expenses/${id}/receipt`).then((r) => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["expenses"] }),
   });
 }
 
-export function useGetExpenseReceiptUrl() {
+export function useGetExpenseReceiptUrl(options?: LocalErrorToastOption) {
   return useMutation<{ url: string }, Error, string>({
+    meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: (id) => apiClient.get(`/bookkeeping/expenses/${id}/receipt`).then((r) => r.data),
   });
 }
@@ -541,6 +546,7 @@ export function useGetExpenseReceiptUrl() {
 export function useExtractExpenseItems() {
   const qc = useQueryClient();
   return useMutation<Expense, Error, string>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: (id) =>
       apiClient.post(`/bookkeeping/expenses/${id}/extract-items`).then((r) => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["expenses"] }),

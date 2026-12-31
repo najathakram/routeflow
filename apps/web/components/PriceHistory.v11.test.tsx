@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders, screen, waitFor, within, fireEvent } from "@/test-utils/render";
 import { LineItemRow, type LineItemRowItem, type LineItemRowProps } from "./LineItemRow";
 import { PriceChips, PriceHistoryButton } from "./PriceHistory";
+import { CostPage } from "@/test-utils/cost-page";
 import type {
   PriceHistoryResponse,
   PriceHistoryRow,
@@ -76,7 +77,7 @@ const base = (over: Partial<PriceHistoryResponse> = {}): PriceHistoryResponse =>
 const onUse = jest.fn();
 const renderBtn = () =>
   renderWithProviders(
-    <div>
+    <CostPage>
       <input aria-label="price input" />
       <PriceHistoryButton
         customerId="c1"
@@ -86,7 +87,7 @@ const renderBtn = () =>
         unitHint="case"
         onUsePrice={onUse}
       />
-    </div>,
+    </CostPage>,
   );
 
 beforeEach(() => {
@@ -308,7 +309,6 @@ describe("inline last-3 chips (real onTapPrice configuration)", () => {
     item,
     marginFloor: 0,
     floorAcked: false,
-    costRevealed: false,
     onQtyDelta: jest.fn(),
     onSetBoxes: jest.fn(),
     onSetPieces: jest.fn(),
@@ -317,7 +317,6 @@ describe("inline last-3 chips (real onTapPrice configuration)", () => {
     onSetDiscountedPrice: jest.fn(),
     onSetToFloor: jest.fn(),
     onAckFloor: jest.fn(),
-    onToggleCostRevealed: jest.fn(),
     onToggleNoteOpen: jest.fn(),
     onSetNote: jest.fn(),
     onUpdateUnlistedName: jest.fn(),

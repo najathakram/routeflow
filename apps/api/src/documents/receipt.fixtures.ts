@@ -41,7 +41,13 @@ export function orderFixture(over: Partial<ReceiptOrderInput> = {}): ReceiptOrde
         unitsPerBox: null,
         boxes: null,
         pieces: null,
-        product: { name: "Cola", variantName: null, parentProductId: null, parent: null },
+        product: {
+          name: "Cola",
+          variantName: null,
+          nameIsWhole: false,
+          parentProductId: null,
+          parent: null,
+        },
       },
       {
         id: "li-2",
@@ -52,7 +58,13 @@ export function orderFixture(over: Partial<ReceiptOrderInput> = {}): ReceiptOrde
         unitsPerBox: 12,
         boxes: 1,
         pieces: 3,
-        product: { name: "Chips", variantName: null, parentProductId: null, parent: null },
+        product: {
+          name: "Chips",
+          variantName: null,
+          nameIsWhole: false,
+          parentProductId: null,
+          parent: null,
+        },
       },
       {
         id: "li-3",

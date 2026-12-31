@@ -14,7 +14,7 @@ import { ChangeRequestsService } from "./change-requests.service";
 import { OrderBatchShipService } from "./order-batch-ship";
 import { PackingSlipService } from "./packing-slip.service";
 import { StockAvailabilityService } from "./stock-availability.service";
-import { EditDryRun } from "./edit-overpay-judge";
+import { EditDryRun } from "./edit-dry-run";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { registerGlobalExceptionFilters } from "../common/global-exception-filters";

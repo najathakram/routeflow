@@ -80,6 +80,7 @@ import { useAuth } from "@/lib/auth-context";
 import { isAccountAdmin } from "@/lib/auth";
 import { buildVendorBillPayload } from "@/lib/scan-bill-payload";
 import { RaisePoToggle } from "./RaisePoToggle";
+import { nameInFamily, type DisplayProductLike } from "@/lib/product-display";
 import { apiClient } from "@/lib/api-client";
 import { RECORDS_FAILED_COPY } from "@/lib/reason-copy";
 import { ScanSavedTry, SecondBillLine } from "./SavedTryNotice";
@@ -102,6 +103,17 @@ type CreateMode = "bill" | "expense" | "both";
  */
 type ArchivedScanResult = ScanResult & ScanArchive;
 
+type SiblingProduct = DisplayProductLike & { id: string };
+
+/** What the split needs of a product; W-3743: with its mark, or a complete name reads as its flavor. */
+const toSibling = (p: SiblingProduct): SiblingProduct => ({
+  id: p.id,
+  name: p.name,
+  variantName: p.variantName ?? null,
+  nameIsWhole: p.nameIsWhole,
+  parentProductId: p.parentProductId ?? null,
+});
+
 interface VarietySplit {
   productId: string;
   qty: string;
@@ -110,6 +122,7 @@ interface VarietySplit {
    *  picker's onChange product object. */
   name?: string;
   variantName?: string | null;
+  nameIsWhole?: boolean;
 }
 
 export interface ReviewItem {
@@ -527,12 +540,6 @@ export function ScanInvoiceModal({
   const { data: suppliersData } = useSuppliers();
   const suppliers = (suppliersData as { id: string; name: string }[] | undefined) ?? [];
 
-  type SiblingProduct = {
-    id: string;
-    name: string;
-    variantName?: string | null;
-    parentProductId?: string | null;
-  };
   // Cache of already-fetched sibling families, keyed by the matched row's
   // productId — avoids re-fetching when the operator re-opens the split
   // panel or navigates between rows/invoices sharing the same product.
@@ -556,12 +563,7 @@ export function ScanInvoiceModal({
           : await apiClient.get(`/products/${familyRootId}`).then((r) => r.data);
       // Mirror the old semantics: the family set is the root's CHILDREN (variants);
       // the matched product itself is re-added first in the merge below.
-      const parentSiblings: SiblingProduct[] = (root?.variants ?? []).map((v: any) => ({
-        id: v.id,
-        name: v.name,
-        variantName: v.variantName ?? null,
-        parentProductId: v.parentProductId ?? null,
-      }));
+      const parentSiblings: SiblingProduct[] = (root?.variants ?? []).map(toSibling);
       // Path 2 — name-prefix grouping for flavors entered as standalone products.
       const SEPARATORS = [" - ", " — ", ": "];
       const sep = SEPARATORS.find((s) => matched.name.includes(s));
@@ -575,20 +577,10 @@ export function ScanInvoiceModal({
             .then((r) => r.data);
           prefixSiblings = ((res?.data ?? []) as any[])
             .filter((p) => p.name.toLowerCase().startsWith(needle))
-            .map((p) => ({
-              id: p.id,
-              name: p.name,
-              variantName: p.variantName ?? null,
-              parentProductId: p.parentProductId ?? null,
-            }));
+            .map(toSibling);
         }
       }
-      const matchedSibling: SiblingProduct = {
-        id: detail.id,
-        name: detail.name,
-        variantName: detail.variantName ?? null,
-        parentProductId: detail.parentProductId ?? null,
-      };
+      const matchedSibling = toSibling(detail);
       const seen = new Set<string>();
       const merged: SiblingProduct[] = [];
       for (const p of [matchedSibling, ...parentSiblings, ...prefixSiblings]) {
@@ -599,7 +591,7 @@ export function ScanInvoiceModal({
       return merged.sort((a, b) => {
         if (a.id === matched.id) return -1;
         if (b.id === matched.id) return 1;
-        return (a.variantName ?? a.name).localeCompare(b.variantName ?? b.name);
+        return nameInFamily(a).localeCompare(nameInFamily(b));
       });
     },
     [],
@@ -1084,6 +1076,7 @@ export function ScanInvoiceModal({
       qty: s.id === item.productId ? item.qty : "0",
       name: s.name,
       variantName: s.variantName ?? null,
+      nameIsWhole: s.nameIsWhole,
     }));
     updateItem(i, { splits });
   };
@@ -1109,11 +1102,7 @@ export function ScanInvoiceModal({
    * from the async picker's onChange second argument — always present on a
    * real pick, so the split entry is self-describing from the start.
    */
-  const addSplitVariant = (
-    rowIdx: number,
-    productId: string,
-    product?: { name: string; variantName?: string | null },
-  ) => {
+  const addSplitVariant = (rowIdx: number, productId: string, product?: DisplayProductLike) => {
     if (!productId) return;
     setReviewItems((prev) =>
       prev.map((row, idx) => {
@@ -1129,6 +1118,7 @@ export function ScanInvoiceModal({
               qty: "0",
               name: product?.name,
               variantName: product?.variantName ?? null,
+              nameIsWhole: product?.nameIsWhole,
             },
           ],
         };
@@ -2570,12 +2560,13 @@ export function ScanInvoiceModal({
                                                       className="flex items-center gap-2 rounded border border-surface-border bg-surface-raised/40 px-2.5 py-1.5"
                                                     >
                                                       <span
-                                                        className="flex-1 truncate text-xs text-navy"
+                                                        className="min-w-0 flex-1 break-words text-xs text-navy"
                                                         title={split.name}
                                                       >
-                                                        {split.variantName ??
-                                                          split.name ??
-                                                          "Unknown variant"}
+                                                        {nameInFamily({
+                                                          ...split,
+                                                          name: split.name ?? "Unknown variant",
+                                                        })}
                                                       </span>
                                                       <input
                                                         type="number"

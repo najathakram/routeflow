@@ -18,6 +18,7 @@
 //   Reverts (head subject `Revert "...` AND a `revert-*` head branch, as GitHub's Revert button makes)
 //   pass with a notice; a `Revert "` subject on any other branch is checked as normal. Dependabot is skipped.
 //   Beta rows (W-2526, evaluateBetaBody): an invalid beta-captures block, or a screen PR with none, is an ERROR.
+//   Title (W-2038): every item id in the title (W-12, B1424, I-191) must be in the body: a WARNING until TITLE_ID_MODE flips.
 //   Size: warn above 400 changed lines (lockfiles and generated files excluded).
 // gh and the environment are injected so the self-test needs neither the network nor a token.
 
@@ -38,6 +39,10 @@ export const DESIGN_GATE_MODE = "warn";
 // "warn" | "error": what a PR that changes an exported symbol without a graph radius line gets.
 // TODO(2026-12-12): flip to "error" (owner: warn for one day, then enforce).
 export const GRAPH_LINE_MODE = "warn";
+
+// "warn" | "error": what a PR whose title names an id its body lacks gets. A warning for a day first.
+export const TITLE_ID_MODE = "warn";
+const ITEM_ID_RE = /\b(?:W-\d+|I-\d+|B\d{2,})\b/g;
 
 // The trailer rule (which commits, and a plain line match, never git's %(trailers) parser) lives in one place,
 // shared with stop.mjs Gates 2/3: scripts/lib/bookkeeping-trailer.mjs.
@@ -99,6 +104,8 @@ export function evaluatePrForm({
   body,
   headRef,
   actor,
+  title = "",
+  titleIdMode = TITLE_ID_MODE,
   designGateMode = DESIGN_GATE_MODE,
   graphLineMode = GRAPH_LINE_MODE,
   checkGate = checkGateBody,
@@ -108,6 +115,14 @@ export function evaluatePrForm({
   if (/^dependabot\[bot\]$/.test(actor || "")) return { errors, warnings, skipped: "dependabot" };
   if (REVERT_RE.test(headMessage || "") && /^revert-/.test(headRef || ""))
     return { errors, warnings, skipped: "revert" };
+  const unnamed = [...new Set(title.match(ITEM_ID_RE))].filter(
+    (id) => !new RegExp(`\\b${id}\\b`).test(body || ""),
+  );
+  if (unnamed.length) {
+    (titleIdMode === "error" ? errors : warnings).push(
+      `the PR title names ${unnamed.join(", ")} but the body does not: say in the body what the PR does for each, or take it out of the title.`,
+    );
+  }
   const names = files.map((f) => f.filename);
   const codeChanged = names.some(isCodeFile);
   // the hand-written map only: generated/** and _meta.json are the fleet job's (bookkeeping-trailer.mjs)
@@ -219,6 +234,7 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
     body: pr.body ?? "",
     headRef: pr.head?.ref ?? "",
     actor: pr.user?.login ?? "",
+    title: pr.title ?? "",
   });
   if (!skipped) errors.push(...evaluateBetaBody({ files, body: pr.body ?? "" }));
   if (skipped) log.log(annotation("notice", `skipped (${skipped})`));

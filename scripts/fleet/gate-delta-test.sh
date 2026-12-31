@@ -68,7 +68,13 @@ sha("a") as $A | sha("b") as $B | sha("c") as $C | sha("d") as $D
     "#7 \($B[0:10]) open= red=0 v=0 beta=0"),
   want("15 an older SUCCESS under a newer FAILURE of the same check is red";
     pr(7; $B; []) + {statusCheckRollup: [run("FAILURE"; "t2"), run("SUCCESS"; "t1")]} | gate;
-    "#7 \($B[0:10]) open= red=1 v=0 beta=0")
+    "#7 \($B[0:10]) open= red=1 v=0 beta=0"),
+  want("16 the same check name in two workflows is two checks: an older red in one stays red";
+    pr(7; $B; []) + {statusCheckRollup: [run("SUCCESS"; "t2") + {workflowName: "CI"}, run("FAILURE"; "t1") + {workflowName: "Replay"}]} | gate;
+    "#7 \($B[0:10]) open= red=1 v=0 beta=0"),
+  want("17 status checks (no workflow name) still group by context: an older red under a newer green is not red";
+    pr(7; $B; []) + {statusCheckRollup: [{context: "deploy", state: "SUCCESS", createdAt: "t2"}, {context: "deploy", state: "FAILURE", createdAt: "t1"}]} | gate;
+    "#7 \($B[0:10]) open= red=0 v=0 beta=0")
 ] | .[]
 JQ
 )

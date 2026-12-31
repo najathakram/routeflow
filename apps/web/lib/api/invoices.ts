@@ -363,6 +363,8 @@ export interface Invoice extends Pick<
   pendingAmount?: number;
   /** SA-1197: the server's account rows (open balance on the statement's basis); printed as given, never summed. */
   accountBlock?: InvoiceAccountRow[];
+  /** W-3739: where those rows print; absent = under Balance Due. */
+  accountPlace?: "due" | "top" | "bottom";
   /**
    * Server-computed (SA-770): an open (SENT/VIEWED/PARTIAL/OVERDUE) invoice that still owes AND whose due day
    * has ended in the tenant's zone. The one overdue rule, so a client never re-derives it from `status`.
@@ -824,13 +826,17 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
           .post(`/invoices/${shown.id}/send-email`, {
             variant,
             expectedUpdatedAt,
+            // W-3664: the last email the person was shown, so the server can tell a repeat from a wanted second email
+            shownLastSentAt: shown.sendState ? shown.sendState.lastSentAt : undefined,
             // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
             ...(ccRemove?.length ? { ccRemove } : {}),
           })
           .then((r) => r.data),
       ),
-    onSuccess: (_, { shown }) => {
+    onSuccess: async (res, { shown }) => {
       invalidateInvoiceMoney(qc, shown.id);
+      // W-3664: busy until the email they did not know of is read, so the next press is a wanted second one
+      if (res.alreadyEmailed) await qc.prefetchQuery({ ...invoiceQuery(shown.id), staleTime: 0 });
     },
   });
 }
@@ -1143,9 +1149,10 @@ export function useDeleteInvoicePayment() {
  * payments anchor on the group id server-side, so uploading against any
  * allocation row's paymentId makes the image visible from all of them.
  */
-export function useUploadPaymentImage() {
+export function useUploadPaymentImage(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
   return useMutation<{ url: string }, Error, { paymentId: string; file: File }>({
+    meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: ({ paymentId, file }) => {
       const form = new FormData();
       form.append("file", file);
@@ -1297,6 +1304,7 @@ export function useSetCheckStatus() {
 
 export function useExportPayments() {
   return useMutation<void, Error, PaymentListParams>({
+    meta: { localErrorToast: true }, // the page says it
     mutationFn: async (params) => {
       const response = await apiClient.get("/invoices/payments/export", {
         params,

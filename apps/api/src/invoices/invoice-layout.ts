@@ -4,6 +4,7 @@ import {
   type ProductLine,
   type ProductTotalsPlace,
 } from "@routeflow/pricing";
+import type { InvoiceAccountPlace } from "@routeflow/types";
 
 /**
  * The ONE reader of the tenant's invoice display switches (SystemConfig, Settings > Invoicing > Invoice layout).
@@ -59,6 +60,9 @@ export const LINE_GROUPING_SEED_KEY = "invoice.showCategorySections";
 export const ACCOUNT_BALANCE_MODE_KEY = "invoice.accountBalanceMode";
 export type AccountBalanceMode = "owed" | "account";
 
+/** W-3739: where the block prints. A string key like the mode; only the exact strings "top" / "bottom" move it. */
+export const ACCOUNT_BALANCE_PLACE_KEY = "invoice.accountBalancePlace";
+
 /**
  * W-2719: where "Total by product" shows, a JSON list of the places that are ON
  * (`parseProductTotalsPlaces`: never saved = the three screens; a saved [] = none).
@@ -69,11 +73,15 @@ export const PRODUCT_LINES_KEY = "invoice.productLines";
 
 export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean } & {
   accountBalanceMode: AccountBalanceMode;
+  accountBalancePlace: InvoiceAccountPlace;
   /** W-1486: trimmed; "" = nothing printed. */
   footerText: string;
   productTotalsPlaces: ProductTotalsPlace[];
   productLines: ProductLine[];
 };
+
+const parsePlace = (v: string | null | undefined): InvoiceAccountPlace =>
+  v === "top" || v === "bottom" ? v : "due";
 
 export function parseInvoiceLayout(
   raw: Readonly<Record<string, string | null | undefined>>,
@@ -92,6 +100,7 @@ export function parseInvoiceLayout(
     footerText: (raw[INVOICE_TEXT_KEYS.footerText] ?? "").trim(),
     showCategorySummary: on("showCategorySummary"),
     accountBalanceMode: raw[ACCOUNT_BALANCE_MODE_KEY] === "account" ? "account" : "owed",
+    accountBalancePlace: parsePlace(raw[ACCOUNT_BALANCE_PLACE_KEY]),
     productTotalsPlaces: parseProductTotalsPlaces(raw[PRODUCT_TOTALS_PLACES_KEY]),
     productLines: parseProductLines(raw[PRODUCT_LINES_KEY]),
   };

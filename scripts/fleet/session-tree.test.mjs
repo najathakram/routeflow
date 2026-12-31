@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import * as session from "./session-tree.mjs";
 import { MARKER, main } from "./session-tree.mjs";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 
@@ -404,4 +405,36 @@ test("I-249: other roles, and a builder with nothing stale, print no stale-branc
   const g = fixture();
   const none = await run(g, ["b2", "--branch", "fix/b2", "--role", "builder", "--no-install"]);
   assert.doesNotMatch(none.out, /local branches are already merged/);
+});
+
+// W-1928: a builder starts a new branch at a PR head (a stacked change); everyone else keeps the refusal.
+test("--at with --branch --role builder: a new branch at that commit, installed by default", async () => {
+  const f = fixture();
+  const sha = prHead(f);
+  const r = await run(f, ["stack", "--at", sha, "--branch", "fix/stack", "--role", "builder"]);
+  assert.equal(r.code, 0, r.out);
+  const tree = path.join(f.wt, "stack");
+  assert.equal(git(tree, "rev-parse", "--abbrev-ref", "HEAD"), "fix/stack");
+  assert.equal(git(tree, "rev-parse", "HEAD"), sha);
+  assert.ok(fs.existsSync(path.join(tree, "node_modules", "ran.txt")), "installed");
+});
+
+test("--at with --branch is still refused for every other role", async () => {
+  const f = fixture();
+  const sha = git(f.home, "rev-parse", "origin/master");
+  const r = await run(f, ["x", "--at", sha, "--branch", "fix/x", "--role", "reviewer"]);
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /--role builder/);
+  assert.ok(!fs.existsSync(f.wt));
+});
+
+// W-2276: a slow disk outruns the 120 s every other git call gets; killing `worktree add` leaves git's children writing.
+test("`worktree add` gets 15 minutes, and running out says not to reuse the name", async () => {
+  assert.equal(session.WORKTREE_ADD_TIMEOUT_MS, 15 * 60_000);
+  const f = fixture();
+  const r = await run(f, ["slow", "--no-install"], { deps: { addTimeoutMs: 1 } });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /`git worktree add` did not finish/);
+  assert.match(r.out, /may still be writing/);
+  assert.match(r.out, /do not reuse the name "slow"/);
 });

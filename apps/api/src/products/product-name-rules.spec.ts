@@ -46,7 +46,7 @@ describe("assertNameFree", () => {
       isActive: true,
       name: { equals: "Apple", mode: "insensitive" },
       parentProductId: "fam",
-      id: { not: "me" },
+      id: { notIn: ["me"] },
     });
   });
 

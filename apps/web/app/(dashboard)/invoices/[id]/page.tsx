@@ -5,6 +5,8 @@ import {
   isSendOutOfStep,
   sendFailedCopy,
   sendOutOfStepToast,
+  emailedNotRecordedToast,
+  isEmailedNotRecorded,
   useSendErrorClaim,
 } from "@/lib/invoice-send-refusal";
 import * as React from "react";
@@ -134,7 +136,7 @@ import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayR
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
 import { unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
-import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
+import { InvoiceTotalsSummary, StaffAccountRows } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
@@ -204,7 +206,7 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { LineNote } from "@/components/LineNote";
-import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
+import { alreadyEmailedToast, withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { CONTACT_NOT_RECORDED } from "@/lib/recent-contact";
 
@@ -794,6 +796,7 @@ export default function InvoiceDetailPage() {
       {
         onSettled: () => (sending.current = false),
         onSuccess: (res) => {
+          if (res.alreadyEmailed) return toast(alreadyEmailedToast(res.sentTo));
           // Resend rescued a tenant-SMTP failure — this is still a success (the
           // invoice went out), but the operator needs to know their OWN mail is
           // broken and that the From address silently changed. Distinct from the
@@ -824,6 +827,7 @@ export default function InvoiceDetailPage() {
           if (credit.caught(e)) return;
           if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
           if (isInvoiceStale(e)) return toast(SEND_STOPPED_TOAST);
+          if (isEmailedNotRecorded(e)) return toast(emailedNotRecordedToast(e, status === "DRAFT"));
           // R5: the API refuses to claim "sent" when email isn't set up or the send failed.
           const code = e?.response?.data?.code;
           if (code === "EMAIL_NOT_CONFIGURED") {
@@ -1295,6 +1299,14 @@ export default function InvoiceDetailPage() {
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
   const reloadNotice = <FailedReloadNotice query={query} />;
+
+  const accountRows = (
+    <StaffAccountRows
+      rows={invoice.accountBlock}
+      isDraft={status === "DRAFT"}
+      customerId={invoice.customerId}
+    />
+  );
 
   return (
     <div className="space-y-4 p-6">
@@ -1820,6 +1832,11 @@ export default function InvoiceDetailPage() {
               </div>
             </div>
 
+            {/* W-3739: the business may print the open balance top right or bottom left instead. */}
+            {invoice.accountPlace === "top" && (
+              <div className="mb-3 ml-auto max-w-72 text-sm">{accountRows}</div>
+            )}
+
             {/* Line items table — Ledger surface header */}
             <div className="-mx-4 overflow-x-auto sm:-mx-8">
               <table className="w-full text-sm">
@@ -1970,7 +1987,10 @@ export default function InvoiceDetailPage() {
             <CategorySummary invoice={invoice} />
 
             {/* Totals footer */}
-            <div className="mt-4 flex justify-end">
+            <div className="mt-4 flex flex-wrap items-end justify-end gap-4">
+              {invoice.accountPlace === "bottom" && (
+                <div className="mr-auto w-72 text-sm">{accountRows}</div>
+              )}
               <InvoiceTotalsSummary
                 subtotal={Number(invoice.subtotal)}
                 discount={discount}
@@ -1983,7 +2003,7 @@ export default function InvoiceDetailPage() {
                 balanceDue={balanceDue}
                 isDraft={status === "DRAFT"}
                 itemCount={formatInvoiceLineCounts(invoice.items ?? [])}
-                accountBlock={invoice.accountBlock}
+                accountBlock={(invoice.accountPlace ?? "due") === "due" ? invoice.accountBlock : []}
                 customerId={invoice.customerId}
               />
             </div>

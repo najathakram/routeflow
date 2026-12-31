@@ -35,7 +35,7 @@ export function useToastInset(px: number) {
   }, [px]);
 }
 
-/** `useBarHeight` plus the drafts-dock inset (W-1861) while `active`; one callback ref for the bar. */
+/** `useBarHeight` plus the room messages leave for the bar (W-2425) while `active`; one callback ref for the bar. */
 export function useBarHeightWithInset(active: boolean): [number, (el: HTMLElement | null) => void] {
   const [height, setEl] = useBarHeight();
   return [height, useInsetBarRef(setEl, active)];

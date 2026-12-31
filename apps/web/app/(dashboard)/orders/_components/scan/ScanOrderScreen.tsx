@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { AlertTriangle, Keyboard, Undo2, X, Zap, ZapOff } from "lucide-react";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { Button, cn } from "@routeflow/ui/web";
 import {
   cueForOutcome,
@@ -93,7 +94,9 @@ export interface ScanOrderScreenProps<
  * `fixed` child would be positioned against the dialog box, not the viewport) and its focus trap
  * would fight the qty/note inputs. The modal therefore closes its Dialog while this is open.
  */
-export function ScanOrderScreen<T extends SummaryLine & { tempId: string; priceType?: string }>({
+export function ScanOrderScreen<
+  T extends SummaryLine & { tempId: string; priceType?: string; unitCost?: number },
+>({
   open,
   paused = false,
   onClose,
@@ -806,6 +809,11 @@ export function ScanOrderScreen<T extends SummaryLine & { tempId: string; priceT
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+        {lines.some((l) => l.unitCost != null) && (
+          <div className="flex justify-end">
+            <CostEye />
           </div>
         )}
         {lines.length > 0 ? (

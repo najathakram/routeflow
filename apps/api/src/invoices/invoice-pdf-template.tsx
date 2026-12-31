@@ -112,6 +112,8 @@ export interface InvoicePdfData {
   howToPay?: HowToPayRow[];
   /** SA-1197: the server's account rows (accountBlockRows), printed as given under Balance Due; absent = none. */
   accountRows?: InvoiceAccountRow[];
+  /** W-3739: where those rows print; absent = under Balance Due. */
+  accountPlace?: "due" | "top" | "bottom";
   /** Tenant's "hide original/pre-promo price" setting (F03/R9) — same source as
    *  the invoice detail endpoint's `hideOriginalPrice` field. */
   hideOriginalPrice?: boolean | null;
@@ -628,6 +630,17 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   const generatedAt = invoice.generatedAt ?? new Date();
   const titlePrefix = variant === "draft" ? "DRAFT " : "";
 
+  // W-3739: one block, printed once, at the place the business chose.
+  const accountPlace = invoice.accountPlace ?? "due";
+  const accountRows = (invoice.accountRows ?? []).map((row) => (
+    <View key={row.kind} style={styles.accountRow}>
+      <Text style={row.amount == null ? styles.accountHeading : styles.accountLabel}>
+        {row.label}
+      </Text>
+      {row.amount == null ? null : <Text style={styles.accountValue}>{fmt(row.amount)}</Text>}
+    </View>
+  ));
+
   return (
     <Document
       title={`${titlePrefix}Invoice ${invoice.invoiceNumber}`}
@@ -697,6 +710,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               {show.statusBadge ? (
                 <StatusBadge status={invoice.status} badge={badge} styles={styles} />
               ) : null}
+              {accountPlace === "top" ? <View style={styles.totalsBox}>{accountRows}</View> : null}
             </View>
           </View>
 
@@ -962,6 +976,11 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
 
           {/* Totals */}
           <View style={styles.totalsWrapper} wrap={false}>
+            {accountPlace === "bottom" ? (
+              <View style={[styles.totalsBox, { marginRight: "auto", justifyContent: "flex-end" }]}>
+                {accountRows}
+              </View>
+            ) : null}
             <View style={styles.totalsBox}>
               {/* W-1185: the item count opens the totals box. */}
               <View style={styles.totalRow}>
@@ -1064,16 +1083,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                   </Text>
                 </View>
               ) : null}
-              {(invoice.accountRows ?? []).map((row) => (
-                <View key={row.kind} style={styles.accountRow}>
-                  <Text style={row.amount == null ? styles.accountHeading : styles.accountLabel}>
-                    {row.label}
-                  </Text>
-                  {row.amount == null ? null : (
-                    <Text style={styles.accountValue}>{fmt(row.amount)}</Text>
-                  )}
-                </View>
-              ))}
+              {accountPlace === "due" ? accountRows : null}
             </View>
           </View>
 

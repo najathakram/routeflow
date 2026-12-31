@@ -258,6 +258,27 @@ describe("validateRows — the row rules alone (family detail edit has no family
   });
 });
 
+describe("two flavors of one label (W-3743)", () => {
+  const stored = (name: string, nameIsWhole = true) => ({
+    name,
+    variantName: "Mint",
+    nameIsWhole,
+    parentProductId: "fam",
+  });
+  const rows = [
+    row({ key: "a", id: "a", name: "Mint", stored: stored("Acme Bar - China - Mint") }),
+    row({ key: "b", id: "b", name: "Mint", stored: stored("Acme Bar - Mint") }),
+  ];
+  it("are no duplicates when their complete names differ", () => {
+    expect(validateRows(rows, { family: "Acme Bar" }).valid).toBe(true);
+  });
+  it("still are when the names people see are equal", () => {
+    const short = row({ key: "c", id: "c", name: "Mint", stored: stored("Mint", false) });
+    const v = validateRows([...rows, short], { family: "Acme Bar" });
+    expect(Object.keys(v.rows)).toEqual(["1", "2"]);
+  });
+});
+
 describe("requestRowCount — the server caps add + update + deactivate, not the grid", () => {
   it("counts every row the PATCH carries", () => {
     expect(requestRowCount({})).toBe(0);

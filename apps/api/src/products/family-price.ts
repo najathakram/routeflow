@@ -251,7 +251,16 @@ const hasOwnOrderUnit = (ref: string | null | undefined): boolean => !!ref && re
 export async function loadVariantLadders(
   db: Pick<CatalogTx, "product" | "productTierUnit">,
   input: { tenantId: string; familyId: string; ids?: readonly string[] },
-): Promise<Array<VariantLadderRow & { id: string; name: string; variantName: string | null }>> {
+): Promise<
+  Array<
+    VariantLadderRow & {
+      id: string;
+      name: string;
+      variantName: string | null;
+      nameIsWhole: boolean;
+    }
+  >
+> {
   const { tenantId, familyId, ids } = input;
   if (!tenantId || !familyId) throw new Error("loadVariantLadders: tenant and family are required");
   const rows: Array<
@@ -259,6 +268,7 @@ export async function loadVariantLadders(
       id: string;
       name: string;
       variantName: string | null;
+      nameIsWhole: boolean;
       orderUnitRef: string | null;
       packAuto: number | null;
     }
@@ -274,6 +284,7 @@ export async function loadVariantLadders(
       id: true,
       name: true,
       variantName: true,
+      nameIsWhole: true,
       orderUnitRef: true,
       packAuto: true,
     },

@@ -19,6 +19,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast, Badge } from "@routeflow/ui/web";
+import { displayProductName } from "@/lib/product-display";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
@@ -56,6 +57,7 @@ import { isOverdue, shownBillStatus } from "../bill-due";
 import { useBillScans } from "../_components/use-bill-scans";
 import { useLineScans } from "../_components/use-line-scans";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
+import { BillDetailsForm } from "../_components/BillDetailsForm";
 import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
@@ -74,6 +76,7 @@ import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
+import { useMayReviewPrices } from "../_components/ReviewPrices";
 import {
   CasePackHint,
   tappedPackLeaves,
@@ -561,8 +564,8 @@ function ReceiveBillModal({
               return (
                 <li key={item.id} className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm text-navy">
-                      {item.product?.name ?? item.description}
+                    <p className="break-words text-sm text-navy">
+                      {item.product ? displayProductName(item.product) : item.description}
                     </p>
                     <p className="text-xs text-navy/60">
                       {received > 0 && `${received} of ${item.qty} already received · `}
@@ -584,7 +587,7 @@ function ReceiveBillModal({
                       "h-9 w-24 shrink-0 rounded border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500",
                       invalid ? "border-red-400" : "border-surface-border",
                     )}
-                    aria-label={`Quantity to receive for ${item.product?.name ?? item.description}`}
+                    aria-label={`Quantity to receive for ${item.product ? displayProductName(item.product) : item.description}`}
                   />
                 </li>
               );
@@ -600,6 +603,15 @@ function ReceiveBillModal({
       </div>
     </Modal>
   );
+}
+
+/** W-3628: the bill stopped being a draft under an open draft form. Names the revert only where the server takes it. */
+function closedWhileEditing({ status, receivedDate, payments }: VendorBill) {
+  const cash = payments?.some(isMovableBillPayment);
+  if ((status === "RECEIVED" || status === "PARTIAL") && receivedDate && !cash)
+    return "This bill was received while you were editing. Your changes aren't saved. Revert the bill to draft to save them, or press Cancel to see the bill as it is now.";
+  const what = status === "VOID" ? "This bill was voided" : "A payment was recorded";
+  return `${what} while you were editing. Your changes can't be saved. Press Cancel to see the bill.`;
 }
 
 // ─── Revert to Draft Confirm Modal ────────────────────────────────────────────
@@ -913,6 +925,7 @@ export default function VendorBillDetailPage() {
   const tenantToday = useTenantToday(); // SA-964 §4
   const { data: bill, isLoading, error: readError } = useVendorBill(id);
   const receiveBill = useReceiveVendorBill(true);
+  const mayReview = useMayReviewPrices(bill); // W-3739
   const onPage = React.useRef(true); // after it is left: toasts, no dialogs, the bill named
   React.useEffect(() => {
     onPage.current = true;
@@ -961,9 +974,10 @@ export default function VendorBillDetailPage() {
   const [editBillDate, setEditBillDate] = React.useState("");
   const [editDueDate, setEditDueDate] = React.useState("");
   const [editNotes, setEditNotes] = React.useState("");
-  // W-2214: the supplier's invoice no. — edited with the rest on a DRAFT, on its own once posted.
   const [editInvoiceNo, setEditInvoiceNo] = React.useState("");
-  const [isEditingNumber, setIsEditingNumber] = React.useState(false);
+  // W-3628: null = never opened; false = just closed, so the focus goes back to its Edit button.
+  const [detailsOpen, setDetailsOpen] = React.useState<boolean | null>(null);
+  const dueDateBox = React.useRef<HTMLInputElement>(null);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
   const scans = useBillScans(true); // W-3341: Save waits for the scans that are still being looked up
@@ -990,6 +1004,7 @@ export default function VendorBillDetailPage() {
   // Initialise edit form from bill data
   const startEditing = React.useCallback(() => {
     if (!bill) return;
+    setDetailsOpen(null); // or it comes back with old text when the bill is received again
     setEditSupplierId(bill.supplierId);
     setEditBillDate(bill.billDate ? bill.billDate.slice(0, 10) : "");
     setEditDueDate(bill.dueDate ? bill.dueDate.slice(0, 10) : "");
@@ -1043,12 +1058,18 @@ export default function VendorBillDetailPage() {
   const balance = Math.max(0, total - amountPaid);
   const payments: VendorBillPayment[] = bill.payments ?? [];
   const status = bill.status;
+  const isPosted = status !== "DRAFT" && status !== "VOID";
 
   const overdue = isOverdue(bill, tenantToday);
   const shown = shownBillStatus(bill);
 
   // Lines not linked to a product don't update stock or average costs when received.
   const billItems = bill.items ?? [];
+  // W-3739: one product opens from the header; several open from their own line (the list can't show just those).
+  const soleProductId =
+    new Set(billItems.flatMap((i) => i.productId ?? [])).size === 1
+      ? billItems.find((i) => i.productId)?.productId
+      : undefined;
   const unlinkedCount = billItems.filter((i) => !i.productId).length;
 
   // Receive affordance: DRAFT bills, paid-first bills that were never received
@@ -1243,35 +1264,9 @@ export default function VendorBillDetailPage() {
     }));
   };
 
-  const handleSaveNumber = (allowDuplicate = false) => {
-    const typed = editInvoiceNo.trim();
-    // Nothing changed: close without a request or a "saved" toast.
-    if (typed === (bill.supplierInvoiceNumber ?? "")) {
-      setIsEditingNumber(false);
-      setDuplicate(null);
-      return;
-    }
-    updateBill.mutate(
-      {
-        id: bill.id,
-        supplierInvoiceNumber: editInvoiceNo.trim(),
-        ...(allowDuplicate ? { allowDuplicate: true } : {}),
-      },
-      {
-        onSuccess: (saved) => {
-          setIsEditingNumber(false);
-          setDuplicate(null);
-          // A number that only lives in Notes can't be cleared here: the bill still shows it, so say nothing.
-          if ((saved?.supplierInvoiceNumber ?? "") === typed.toUpperCase().replace(/\s+/g, "")) {
-            toast({ title: "Supplier's invoice no. saved", variant: "success" });
-          }
-        },
-        onError: onNumberError,
-      },
-    );
-  };
-
   const handleSaveEdit = (allowDuplicate = false) => {
+    // A half-typed date reads as empty: the field says so itself, and nothing is sent.
+    if (!dueDateBox.current?.reportValidity()) return;
     if (scans.waits(allowDuplicate)) return;
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
     if (editItems.some(costMissing)) {
@@ -1303,8 +1298,8 @@ export default function VendorBillDetailPage() {
         id: bill.id,
         supplierId: editSupplierId,
         billDate: editBillDate || undefined,
-        dueDate: editDueDate || undefined,
-        notes: editNotes.trim() || undefined,
+        dueDate: editDueDate,
+        notes: editNotes.trim(),
         supplierInvoiceNumber: editInvoiceNo.trim(),
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
         // B292: a header-only bill with no added line leaves `items` out (an empty list is refused).
@@ -1431,26 +1426,37 @@ export default function VendorBillDetailPage() {
             </>
           )}
 
+          {isEditing && (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<X className="h-4 w-4" />}
+              onClick={() => setEditing(false)}
+              disabled={updateBill.isPending}
+            >
+              Cancel
+            </Button>
+          )}
           {status === "DRAFT" && isEditing && (
-            <>
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<X className="h-4 w-4" />}
-                onClick={() => setEditing(false)}
-                disabled={updateBill.isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                leftIcon={<Save className="h-4 w-4" />}
-                onClick={() => handleSaveEdit()}
-                loading={updateBill.isPending || scans.waiting}
-              >
-                Save changes
-              </Button>
-            </>
+            <Button
+              size="sm"
+              leftIcon={<Save className="h-4 w-4" />}
+              onClick={() => handleSaveEdit()}
+              loading={updateBill.isPending || scans.waiting}
+            >
+              Save changes
+            </Button>
+          )}
+
+          {mayReview && soleProductId && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="min-h-[44px] sm:min-h-0"
+              href={`/products/${soleProductId}`}
+            >
+              Review selling prices
+            </Button>
           )}
 
           {(status === "RECEIVED" || status === "PARTIAL") && (
@@ -1537,14 +1543,22 @@ export default function VendorBillDetailPage() {
         {/* ── Bill detail (2/3) ── */}
         <div className="space-y-5 lg:col-span-2">
           <Card>
-            {duplicate && (
+            {isEditing && status !== "DRAFT" && (
+              <p
+                role="status"
+                className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              >
+                {closedWhileEditing(bill)}
+              </p>
+            )}
+            {isEditing && status === "DRAFT" && duplicate && (
               <div className="mb-4">
                 <DuplicateBillBanner
                   duplicate={duplicate}
                   disabled={updateBill.isPending}
                   invoiceNumber={editInvoiceNo}
                   actionLabel="Save anyway"
-                  onCreateAnyway={() => (isEditing ? handleSaveEdit(true) : handleSaveNumber(true))}
+                  onCreateAnyway={() => handleSaveEdit(true)}
                 />
               </div>
             )}
@@ -1604,6 +1618,7 @@ export default function VendorBillDetailPage() {
                         Due date
                       </label>
                       <input
+                        ref={dueDateBox}
                         type="date"
                         value={editDueDate}
                         onChange={(e) => setEditDueDate(e.target.value)}
@@ -1625,6 +1640,8 @@ export default function VendorBillDetailPage() {
                   />
                 </div>
               </div>
+            ) : detailsOpen ? (
+              <BillDetailsForm bill={bill} onClose={() => setDetailsOpen(false)} />
             ) : (
               <div className="mb-6 grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
@@ -1651,65 +1668,28 @@ export default function VendorBillDetailPage() {
                       {bill.supplier.address}
                     </p>
                   )}
-                  {/* W-2214: the number printed on the supplier's invoice; editable on its own once posted. */}
-                  {isEditingNumber ? (
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <label htmlFor="bill-number-inline" className="sr-only">
-                        Supplier&apos;s invoice no.
-                      </label>
-                      <input
-                        id="bill-number-inline"
-                        type="text"
-                        value={editInvoiceNo}
-                        onChange={(e) => {
-                          setEditInvoiceNo(e.target.value);
-                          setDuplicate(null);
-                        }}
-                        className="h-9 w-44 rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                      />
-                      <Button
-                        size="sm"
-                        onClick={() => handleSaveNumber()}
-                        loading={updateBill.isPending}
-                      >
-                        Save
-                      </Button>
+                  <p className="mt-3 text-sm text-navy/70">
+                    <span className="font-medium text-navy">Supplier&apos;s invoice no.:</span>{" "}
+                    {bill.supplierInvoiceNumber || "—"}
+                  </p>
+                </div>
+                <div>
+                  <div className="mb-1 flex items-center gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
+                      Bill Details
+                    </p>
+                    {isPosted && (
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={updateBill.isPending}
-                        onClick={() => {
-                          setIsEditingNumber(false);
-                          setDuplicate(null);
-                        }}
+                        className="max-sm:min-h-11"
+                        autoFocus={detailsOpen === false}
+                        onClick={() => setDetailsOpen(true)}
                       >
-                        Cancel
+                        Edit
                       </Button>
-                    </div>
-                  ) : (
-                    <p className="mt-3 text-sm text-navy/70">
-                      <span className="font-medium text-navy">Supplier&apos;s invoice no.:</span>{" "}
-                      {bill.supplierInvoiceNumber || "—"}
-                      {status !== "DRAFT" && status !== "VOID" && (
-                        <button
-                          type="button"
-                          className="ml-2 text-xs font-medium text-brand-600 hover:underline"
-                          onClick={() => {
-                            setEditInvoiceNo(bill.supplierInvoiceNumber ?? "");
-                            setDuplicate(null);
-                            setIsEditingNumber(true);
-                          }}
-                        >
-                          Edit
-                        </button>
-                      )}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-navy/70">
-                    Bill Details
-                  </p>
+                    )}
+                  </div>
                   <p className="text-sm text-navy/70">
                     <span className="font-medium text-navy">Bill #:</span> {bill.billNumber}
                   </p>
@@ -1732,6 +1712,10 @@ export default function VendorBillDetailPage() {
                     <span className="font-medium text-navy">Due date:</span>{" "}
                     {fmtCalendarDate(bill.dueDate)}
                     {overdue && " (Overdue)"}
+                  </p>
+                  <p className="text-sm text-navy/70">
+                    <span className="font-medium text-navy">Terms:</span>{" "}
+                    <span>{bill.termsLabel || "—"}</span>
                   </p>
                 </div>
               </div>
@@ -1824,7 +1808,17 @@ export default function VendorBillDetailPage() {
                                 <div className="space-y-1">
                                   <span className="inline-flex items-center gap-1.5 text-navy">
                                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
-                                    {item.product.name}
+                                    {mayReview ? (
+                                      <Link
+                                        href={`/products/${item.productId}`}
+                                        title="Review selling prices"
+                                        className="inline-flex min-h-[44px] items-center text-brand-600 underline sm:min-h-0"
+                                      >
+                                        {displayProductName(item.product)}
+                                      </Link>
+                                    ) : (
+                                      displayProductName(item.product)
+                                    )}
                                   </span>
                                   {showVariantHint && (
                                     <button
@@ -1926,7 +1920,7 @@ export default function VendorBillDetailPage() {
             )}
 
             {/* Notes */}
-            {!isEditing && bill.notes && (
+            {!isEditing && !detailsOpen && bill.notes && (
               <div className="mt-4 border-t border-surface-border pt-4">
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-navy/70">
                   Notes

@@ -125,12 +125,32 @@ function dateLines({ before, after }: AuditHistoryEntry): string[] {
     });
 }
 
+/** W-3628: a posted supplier bill's edited fields, in words. */
+const BILL_DETAILS: Record<string, string> = {
+  supplierInvoiceNumber: "Supplier's invoice no.",
+  termsLabel: "Terms",
+  dueDate: "Due date",
+  notes: "Note",
+};
+
+function billDetailLines({ before, after }: AuditHistoryEntry): string[] {
+  const text = (key: string, v: unknown) =>
+    !v ? "empty" : key === "dueDate" ? fmtCalendarDate(String(v)) : String(v);
+  return Object.keys(BILL_DETAILS)
+    .filter((key) => after && key in after)
+    .map(
+      (key) =>
+        `${BILL_DETAILS[key]} changed from ${text(key, before?.[key])} to ${text(key, after?.[key])}`,
+    );
+}
+
 function valueLines(entry: AuditHistoryEntry, hideMoney = false): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
   // before the legacy check: the price table's rows are older-shaped rows with added values
   if (isPriceLine(entry.action)) return priceLines(entry);
   if (entry.action === "invoice.revised") return dateLines(entry);
+  if (entry.action === "supplier-bill.details-edited") return billDetailLines(entry);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};

@@ -60,7 +60,13 @@ describe("ProductsService: a parent change writes one product.family_assigned ro
     barcodes: [],
     images: [],
   };
-  const FAMILY = { id: "fam", isActive: true, kind: "FAMILY", parentProductId: null };
+  const FAMILY = {
+    id: "fam",
+    tenantId: TENANT,
+    isActive: true,
+    kind: "FAMILY",
+    parentProductId: null,
+  };
 
   beforeEach(async () => {
     featureMode = jest.fn().mockResolvedValue("off");
@@ -265,6 +271,176 @@ describe("ProductsService: a parent change writes one product.family_assigned ro
     featureMode.mockResolvedValueOnce("off").mockResolvedValue("off");
     await service.assignToParent("prod-1", "fam", "Mint", { via: "bulk_assign" });
     expect(committed).toBe(true);
+  });
+
+  describe("W-3743: a product keeps its complete name when it joins a family", () => {
+    const HOUSE = "Acme Bar 15K 5CT";
+    const link = async (
+      name: string,
+      flavor: string,
+      siblings: Array<{ id: string; name: string; variantName: string; nameIsWhole: boolean }> = [],
+      page?: { stored: string; name?: string },
+    ) => {
+      seed(null);
+      prisma.product.findUnique.mockResolvedValue({
+        ...PRODUCT,
+        name,
+        variantName: page?.stored ?? null,
+        nameIsWhole: false,
+      });
+      // a small catalog: the name check's own `where` is evaluated against the siblings
+      const is = (row: any, w: any): boolean =>
+        Object.entries(w).every(([k, v]: [string, any]) => {
+          if (k === "OR") return v.some((o: any) => is(row, o));
+          if (k !== "name" && k !== "variantName" && k !== "nameIsWhole") return true;
+          return typeof v === "object"
+            ? (row[k] ?? "").toLowerCase() === v.equals.toLowerCase()
+            : row[k] === v;
+        });
+      prisma.product.findFirst.mockImplementation(async ({ where }: any) => {
+        if (where?.id === "prod-1") return { parentProductId: null, category: "Produce" };
+        if (where?.id === "fam") return { ...FAMILY, name: HOUSE };
+        return where?.name || where?.OR ? (siblings.find((s) => is(s, where)) ?? null) : null;
+      });
+      if (page)
+        return service.update(
+          "prod-1",
+          { name: page.name, variantName: flavor, parentProductId: "fam" } as never,
+          { reparentVia: "editor", packPrecondition: "client" },
+        );
+      return service.bulkAssignParent({
+        parentProductId: "fam",
+        assignments: [{ id: "prod-1", variantName: flavor }],
+      } as never);
+    };
+    const written = () => prisma.product.update.mock.calls[0]?.[0].data as Record<string, unknown>;
+    /** What the row holds after the write (a column the write leaves out keeps its value). */
+    const after = async () => ({
+      ...(await prisma.product.findUnique({ where: { id: "prod-1" } })),
+      ...written(),
+    });
+
+    it("linking leaves the name as it is, stores the flavor and marks the name whole", async () => {
+      await link(`${HOUSE} - Mint`, "Mint");
+      expect(await after()).toMatchObject({
+        name: `${HOUSE} - Mint`,
+        variantName: "Mint",
+        nameIsWhole: true,
+      });
+    });
+
+    it("a product whose whole name is the flavor is stored as before and not marked", async () => {
+      await link("Mint", "Mint");
+      expect(await after()).toMatchObject({
+        name: "Mint",
+        variantName: "Mint",
+        nameIsWhole: false,
+      });
+    });
+
+    it("the China and the plain product of one flavor both join one family", async () => {
+      const china = { id: "p2", name: `${HOUSE} China - Mint`, variantName: "Mint" };
+      const out = await link(`${HOUSE} - Mint`, "Mint", [{ ...china, nameIsWhole: true }]);
+      expect(out).toMatchObject({ succeeded: ["prod-1"], failed: [] });
+    });
+
+    it("a name typed in the linking save is stored as typed, also beside the old flavor's product", async () => {
+      const zest = { id: "p2", name: `${HOUSE} - Zest`, variantName: "Zest", nameIsWhole: true };
+      for (const siblings of [[], [zest]]) {
+        prisma.product.update.mockClear();
+        const page = { stored: "Zest", name: `${HOUSE} - Special` };
+        await link(`${HOUSE} - 12 pack`, "", siblings, page);
+        expect(await after()).toMatchObject({ name: `${HOUSE} - Special`, nameIsWhole: true });
+      }
+    });
+
+    it("a name nobody typed still takes its new flavor", async () => {
+      await link(`${HOUSE} - 12 pack`, "Cola", [], { stored: "Zest" });
+      expect(await after()).toMatchObject({ name: `${HOUSE} - Cola`, variantName: "Cola" });
+    });
+
+    it("two products that would show one name are still refused with the same words", async () => {
+      const short = { id: "p2", name: "Mint", variantName: "Mint", nameIsWhole: false };
+      const out = await link(`${HOUSE} - Mint`, "Mint", [short]);
+      expect(out.failed).toEqual([
+        { id: "prod-1", reason: 'A variant named "Mint" already exists for this product' },
+      ]);
+    });
+
+    describe("an existing member", () => {
+      const member = (row: Record<string, unknown>) => {
+        seed("fam", null);
+        prisma.product.findUnique.mockResolvedValue({
+          ...PRODUCT,
+          kind: "VARIANT",
+          parentProductId: "fam",
+          parent: { ...FAMILY, name: HOUSE },
+          ...row,
+        });
+        prisma.product.findFirst.mockImplementation(async ({ where }: any) =>
+          where?.id === "fam"
+            ? { ...FAMILY, name: HOUSE }
+            : where?.id === "prod-1"
+              ? { parentProductId: "fam", category: "Produce" }
+              : null,
+        );
+      };
+      const whole = { name: `${HOUSE} China - Mint`, variantName: "Mint", nameIsWhole: true };
+      const save = (dto: Record<string, unknown>) =>
+        service.update("prod-1", dto as never, {
+          packPrecondition: "internal",
+          reparentVia: "editor",
+        });
+
+      it("an old tab that saves the flavor as the name does not lose the whole name", async () => {
+        member(whole);
+        await save({ name: "Mint", variantName: "Mint", parentProductId: "fam" });
+        expect(written()).not.toHaveProperty("name"); // a name another save typed meanwhile stays
+        expect(written().nameIsWhole).not.toBe(false);
+      });
+
+      it("the mark is never taken from the request", async () => {
+        member({ name: "Mint", variantName: "Mint", nameIsWhole: false });
+        await save({ name: "Berry", nameIsWhole: true });
+        expect(written()).toMatchObject({ name: "Berry", variantName: "Berry" });
+        expect(written().nameIsWhole).not.toBe(true);
+      });
+
+      it.each([
+        ["stays", { variantName: "Berry" }, `${HOUSE} China - Berry`],
+        ["leaves", { parentProductId: null }, whole.name],
+      ])("a blank name counts as not sent when it %s", async (_, sent, name) => {
+        member(whole);
+        await save({ name: "  ", ...sent });
+        expect(written().name ?? whole.name).toBe(name);
+      });
+
+      it("unlinking a short row gives it the name people saw", async () => {
+        member({ name: "Mint", variantName: "Mint", nameIsWhole: false });
+        await service.unlinkFromParent("prod-1", { via: "editor" });
+        expect(written()).toMatchObject({ name: `${HOUSE} - Mint`, parentProductId: null });
+      });
+
+      it("the page's own unlink, which sends the short name back, does the same", async () => {
+        member({ name: "Mint", variantName: "Mint", nameIsWhole: false });
+        await save({ name: "Mint", parentProductId: null });
+        expect(written()).toMatchObject({ name: `${HOUSE} - Mint`, parentProductId: null });
+      });
+
+      it.each([
+        ["a short row", { name: "Mint", variantName: "Mint", nameIsWhole: false }],
+        ["a whole name", { name: `${HOUSE} - Mint`, variantName: "Mint", nameIsWhole: true }],
+      ])("unlinking when another product has that name: %s gets the short name", async (_, row) => {
+        member(row);
+        const base = prisma.product.findFirst.getMockImplementation()!;
+        prisma.product.findFirst.mockImplementation(async (a: any) =>
+          a.where?.name?.equals === `${HOUSE} - Mint` ? { id: "other" } : base(a),
+        );
+        const out = await service.unlinkFromParent("prod-1", { via: "editor" });
+        expect(written().name ?? "Mint").toBe("Mint");
+        expect(out).toMatchObject({ keptShortName: true });
+      });
+    });
   });
 
   it("T16: update() throws a plain Error when parentProductId changes without reparentVia, and writes no row", async () => {

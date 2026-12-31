@@ -86,7 +86,8 @@ import {
   resolveReceiptKey,
   writeReceipt,
 } from "./po-receipt-writer";
-import { bareVariantLabel } from "../products/product-variant-name";
+import { bareVariantLabel, variantNameWrite } from "../products/product-variant-name";
+import { nameHolder } from "../products/product-name-rules";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
 import { writeStockAdjusted, writeStockCounted } from "./stock-audit";
@@ -343,6 +344,7 @@ export class InventoryService {
         name: true,
         kind: true,
         variantName: true,
+        nameIsWhole: true,
         parentProductId: true,
         parent: { select: { name: true, tenantId: true } },
         _count: {
@@ -406,6 +408,7 @@ export class InventoryService {
               sku: true,
               unit: true,
               variantName: true,
+              nameIsWhole: true,
               parentProductId: true,
               parent: { select: { name: true, tenantId: true } },
             },
@@ -967,12 +970,12 @@ export class InventoryService {
             priceTier4: parent.priceTier4,
             priceTier5: parent.priceTier5,
           };
-    // B1: the stock split's new variant stores its BARE label in both columns (display composes the parent).
+    // B1: the label is stripped of the parent's name first.
+    // W-3743: it gets its complete name, with the flavor beside it.
     const bareName = bareVariantLabel(variantName, parent.name);
     const created = await tx.product.create({
       data: {
-        name: bareName,
-        variantName: bareName,
+        ...variantNameWrite(null, parent.name, { variantName: bareName }),
         parentProductId: parent.id,
         sku: this.generateVariantSku(bareName),
         unit: parent.unit,
@@ -1178,8 +1181,7 @@ export class InventoryService {
               // Two rows asking for the same new name would both clear the
               // collision check (nothing is created yet at check time) and land
               // two identically-named siblings.
-              // B1: judged on the BARE label (what is stored); a legacy row of this writer stored the composed
-              // "<parent> - <label>" in `name`, so that spelling still counts as taken.
+              // B1: judged on the BARE label; against the ACTIVE variants, by the name people see (W-3743).
               const bare = bareVariantLabel(input.newVariant.name, parent.name);
               const nameKey = bare.trim().toLowerCase();
               if (seenNewVariantNames.has(nameKey)) {
@@ -1188,17 +1190,14 @@ export class InventoryService {
                 );
               }
               seenNewVariantNames.add(nameKey);
-              const nameTaken = await tx.product.findFirst({
-                where: {
-                  parentProductId: parent.id,
-                  OR: [
-                    { name: { equals: bare, mode: "insensitive" } },
-                    { name: { equals: `${parent.name} - ${bare}`, mode: "insensitive" } },
-                    { variantName: { equals: bare, mode: "insensitive" } },
-                  ],
-                },
-                select: { id: true },
-              });
+              // a product with this flavor holds it here, as it always did, whatever its name says
+              const inFamily = { tenantId: parent.tenantId, parentProductId: parent.id };
+              const variantName = { equals: bare, mode: "insensitive" as const };
+              const shows = { ...inFamily, isActive: true, variantName };
+              const named = { ...inFamily, name: `${parent.name} - ${bare}`, family: parent.name };
+              const nameTaken =
+                (await tx.product.findFirst({ where: shows, select: { id: true } })) ??
+                (await nameHolder(tx, named));
               if (nameTaken) {
                 throw new BadRequestException(
                   `A variant named "${input.newVariant.name}" already exists for this product`,
@@ -1929,6 +1928,7 @@ export class InventoryService {
                 currentStock: true,
                 parentProductId: true,
                 variantName: true,
+                nameIsWhole: true,
                 // tenantId is selected only for tenantSafeParentView's comparison, then removed.
                 parent: { select: { tenantId: true, name: true } },
               },
@@ -3680,6 +3680,7 @@ export class InventoryService {
           id: true,
           name: true,
           variantName: true,
+          nameIsWhole: true,
           parentProductId: true,
           parent: { select: { name: true, tenantId: true } },
           sku: true,

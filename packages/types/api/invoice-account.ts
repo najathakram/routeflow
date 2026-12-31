@@ -20,6 +20,9 @@ export const INVOICE_ACCOUNT_LABELS = {
   afterCredit: "Balance after credit",
 } as const;
 
+/** W-3739: where the block prints. `due` (default) = under Balance Due; `top` = top right; `bottom` = bottom left. */
+export type InvoiceAccountPlace = "due" | "top" | "bottom";
+
 export type InvoiceAccountRowKind = keyof typeof INVOICE_ACCOUNT_LABELS;
 
 /** One printed row. `amount` is null on the heading only. */
