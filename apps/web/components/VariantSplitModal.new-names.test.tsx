@@ -47,6 +47,20 @@ beforeEach(() => {
   mockChildren = [];
 });
 
+it("a split whose costs the server withheld shows a dash, never $0.0000 (W-3821)", async () => {
+  mutateAsync.mockResolvedValue({
+    assignments: [{ productId: "v1", variantName: "Red", qty: 10, unitCost: null, created: true }],
+    parentRemaining: 90,
+    reference: "r",
+  });
+  const user = userEvent.setup();
+  renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
+  await fill(user, 0, "Red", "10");
+  await user.click(screen.getByRole("button", { name: /^Assign 10/ }));
+  expect(await screen.findByText("Cost hidden")).toBeInTheDocument();
+  expect(screen.queryByText("$0.0000")).toBeNull();
+});
+
 describe("W-2482 several new variant names in one split", () => {
   it("submits two new names as two newVariant assignments", async () => {
     mutateAsync.mockResolvedValue({ assignments: [], parentRemaining: 0, reference: "r" });

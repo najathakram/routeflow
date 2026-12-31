@@ -14,6 +14,11 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 
 let mockCost: { averageCost: number | null; unitCostOverride: number | null };
+/** What the server adds when it withholds the costs, and lines before this one. */
+let mockWithheld: { session: object; line: object; before: object[] } | null = null;
+beforeEach(() => {
+  mockWithheld = null;
+});
 jest.mock("@/lib/api/stock-count", () => ({
   ...jest.requireActual("@/lib/api/stock-count"),
   useStockCountSession: () => ({
@@ -24,7 +29,9 @@ jest.mock("@/lib/api/stock-count", () => ({
       status: "REVIEW",
       startedAt: "2026-09-05T15:00:00.000Z",
       startedById: "u1",
+      ...mockWithheld?.session,
       lines: [
+        ...(mockWithheld?.before ?? []),
         {
           id: "l1",
           productId: "p1",
@@ -35,6 +42,7 @@ jest.mock("@/lib/api/stock-count", () => ({
           countedById: "u1",
           updatedAt: "2026-09-05T15:00:00.000Z",
           product: { id: "p1", name: "Acme Cola", unit: "each", averageCost: mockCost.averageCost },
+          ...mockWithheld?.line,
         },
       ],
     },
@@ -118,6 +126,24 @@ describe.each(table)("stock count %s, cost %s", (where, cost) => {
     expect(screen.queryByRole("button", { name: /^(show|hide) cost/i })).toBeNull();
     for (const f of [...figures, "17.43"]) expect(html.innerHTML).not.toContain(f);
   });
+});
+
+it("withheld by the server: dashes, a stored cost reads hidden, the biggest quantity change first (W-3821)", () => {
+  mockCost = { averageCost: null, unitCostOverride: null };
+  const lime = {
+    ...{ id: "l2", productId: "p2", mode: "REPLACE", countedQty: 11, expectedQty: 10 },
+    ...{ unitCostOverride: null, unitCostSet: false, countedById: "u1", updatedAt: "" },
+    product: { id: "p2", name: "Acme Lime", unit: "each", averageCost: null },
+  };
+  mockWithheld = { session: { costVisible: false }, line: { unitCostSet: true }, before: [lime] };
+  // The page still thinks costs may show: the right was taken away a moment ago
+  const html = draw("page", { start: "shown" });
+  expect(html.textContent).not.toMatch(/\$0\.00|NaN/);
+  const rows = screen.getAllByRole("row").slice(1);
+  expect(rows[0]).toHaveTextContent("Acme Cola");
+  expect(rows[1]).toHaveTextContent("Acme Lime");
+  const unitCost = rows.map((r) => r.querySelectorAll("td")[6]!.textContent);
+  expect(unitCost).toEqual(["—Cost hidden", "—"]);
 });
 
 it("a cost can be typed while costs are hidden, and stays open; the count can be committed", async () => {
