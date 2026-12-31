@@ -161,7 +161,7 @@ export const COPIERS: Copier[] = [
     target: "InvoiceItem",
     anchor: { via: "return" },
     carried:
-      "productId qty unitPrice subtotal boxes pieces unitsPerBox unitLabel promoFreeUnits originalPrice priceType notes categoryTaxAmount orderItemId trackedCategoryId trackedSubcategoryId " +
+      "productId qty unitPrice boxes pieces unitsPerBox unitLabel promoFreeUnits originalPrice priceType notes categoryTaxAmount orderItemId trackedCategoryId trackedSubcategoryId " +
       "categoryTaxType categoryTaxRate categoryPriceIncludesTax " + // B297: the order line's own trio, verbatim
       "overrideReason overriddenBy " + // H3b: the staff override reason + author, verbatim (staff-only reads)
       R510_STAMP, // row 510: order -> invoice carries the staff override (no re-warn), split included
@@ -170,7 +170,7 @@ export const COPIERS: Copier[] = [
     // W-1485: productCategoryLabel is the heading the line was created under, read from the order line's product at THIS build
     // (productCategoryLabelOf); the restatement rebuilds carry the stored label by orderItemId (invoice-line-grouping.ts).
     rederived:
-      "description msrp taxRate discount lineDiscount compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal; discount, lineDiscount: this bill's part of the order line's (W-3647)
+      "description msrp taxRate subtotal discount lineDiscount compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal; subtotal, discount, lineDiscount: this bill's part of the order line's (W-3647)
     components: "carried",
     reset: INVOICE_UNIT_RESET,
     // #2169 (SA-395): built from a request line, never a copy of a system-stamped source line.
