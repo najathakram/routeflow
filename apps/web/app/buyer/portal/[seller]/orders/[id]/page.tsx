@@ -31,10 +31,13 @@ import {
   useBuyerCancelOrder,
   useBuyerUpdateOrderItems,
   useBuyerProducts,
+  useBuyerPromotions,
   useBuyerCreateChangeRequest,
+  toPromotionRules,
   type BuyerOrder,
 } from "@/lib/api/buyer";
 import {
+  applyBestPromotion,
   billedChargeLines,
   computeLineSubtotal,
   editRowCount,
@@ -43,11 +46,13 @@ import {
   invoiceLineQtyText,
   normalizeBoxesPieces,
   packFromOwnSplit,
+  promotionMatchesProduct,
   roundMoney,
   seedEditRowUnit,
   setEditRowCount,
   type EditRow,
   type EditRowUnit,
+  type PromotionRule,
 } from "@routeflow/pricing";
 import { lineDisplayPack } from "@/lib/line-own-pack";
 import { buyerEditPayloadItems } from "@/lib/buyer-edit-payload";
@@ -95,6 +100,7 @@ const STATUS_STEPS = [
 interface BuyerEditLine {
   /** B297 row 352: the stored line this row edits (unset on a row added in this session). */
   orderItemId?: string;
+  productId: string;
   unitPrice: number;
   qty: number;
   unitsPerBox?: number | null;
@@ -104,6 +110,10 @@ interface BuyerEditLine {
   /** BUY_N_GET_M snapshot on the loaded line + the whole-unit count it was earned at. */
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
+  /** W-3129: the save may put today's deal on this row: no agreed or reduced price, and no Case line. */
+  earnsDeal?: boolean;
+  /** Known only on a row added in this session: the order read sends no category. */
+  category?: string | null;
   /** W-2968: a stored Case line: its own pack, the loose pieces the count carries, and the two saved prices. */
   unitLine?: {
     label: string;
@@ -163,18 +173,36 @@ function buyerLineSplit(item: BuyerEditLine): { boxes: number | null; pieces: nu
 }
 
 /**
- * BUY_N_GET_M free units for the edit preview, rescaled when the buyer changes
- * the qty: the snapshot was earned at `promoBaseUnits` whole selling units, so a
- * shrunk line earns proportionally fewer and a grown one never earns MORE than
- * was agreed (mirrors the order engine's `rescaleBogoFreeUnits` fallback and the
- * invoice edit form). Capped at units − 1 — the buyer always pays the N in every
- * (N + M), so no line is ever entirely free.
+ * BUY_N_GET_M free units for the edit preview, as the save counts them
+ * (buyer-replace-keep.ts). A changed count earns what the deal running today
+ * gives it (W-3129). An unchanged count keeps the stored ones. With no deal that
+ * is known to cover the product, the snapshot earned at `promoBaseUnits` whole
+ * selling units is scaled: a shrunk line earns fewer, a grown one never MORE than
+ * was agreed. Capped at units − 1: no line is ever entirely free.
  */
-function buyerLineFreeUnits(item: BuyerEditLine, boxes: number | null): number {
-  const stored = Math.max(0, Math.trunc(Number(item.promoFreeUnits ?? 0) || 0));
-  if (stored <= 0) return 0;
+function buyerLineFreeUnits(
+  item: BuyerEditLine,
+  boxes: number | null,
+  deals: PromotionRule[],
+): number {
   const units = Math.trunc(Number(boxes != null ? boxes : item.qty) || 0);
   if (units <= 0) return 0;
+  if (item.earnsDeal && units !== item.promoBaseUnits) {
+    const line = {
+      productId: item.productId,
+      category: item.category,
+      qtyPieces: units,
+      qtyUnits: units,
+    };
+    const running = deals.filter(
+      (d) => d.type === "BUY_N_GET_M" && promotionMatchesProduct(d, line),
+    );
+    if (running.length > 0) {
+      return Math.min(units - 1, applyBestPromotion(item.unitPrice, running, line).freeUnits);
+    }
+  }
+  const stored = Math.max(0, Math.trunc(Number(item.promoFreeUnits ?? 0) || 0));
+  if (stored <= 0) return 0;
   const base = Math.max(0, Math.trunc(Number(item.promoBaseUnits ?? units) || 0));
   const earned = base > 0 ? Math.floor((stored * units) / base) : stored;
   return Math.min(stored, earned, units - 1);
@@ -207,8 +235,8 @@ function splitProgressText(
 }
 
 /** The free whole units `buyerLineAmount` nets off this line — also the label. */
-function buyerLineAmountFreeUnits(item: BuyerEditLine): number {
-  return buyerLineFreeUnits(item, buyerLineSplit(item).boxes);
+function buyerLineAmountFreeUnits(item: BuyerEditLine, deals: PromotionRule[]): number {
+  return buyerLineFreeUnits(item, buyerLineSplit(item).boxes, deals);
 }
 
 /**
@@ -217,7 +245,7 @@ function buyerLineAmountFreeUnits(item: BuyerEditLine): number {
  * `unitPrice * (boxes + pieces / unitsPerBox)`. Matches the server on save; a
  * plain unitPrice*qty over-shows boxed lines by unitsPerBox.
  */
-function buyerLineAmount(item: BuyerEditLine): number {
+function buyerLineAmount(item: BuyerEditLine, deals: PromotionRule[]): number {
   const upb = Number(item.unitsPerBox ?? 0);
   const split = buyerLineSplit(item);
   return computeLineSubtotal({
@@ -228,7 +256,7 @@ function buyerLineAmount(item: BuyerEditLine): number {
     unitsPerBox: upb,
     // BUY_N_GET_M: free whole units come off before pricing, exactly like the
     // server — without this a 12-box line with 2 free previews at full price.
-    freeUnits: buyerLineFreeUnits(item, split.boxes),
+    freeUnits: buyerLineFreeUnits(item, split.boxes, deals),
   });
 }
 
@@ -688,6 +716,8 @@ export default function BuyerOrderDetailPage() {
   const timelineView = travel === "loading" && order?.fulfillPath !== "SHIP" ? "route" : travel;
   const cancelOrder = useBuyerCancelOrder();
   const updateItems = useBuyerUpdateOrderItems();
+  // Loading or failed = no deals: the row keeps the scaled snapshot and Save stays free.
+  const deals = toPromotionRules(useBuyerPromotions().data);
 
   const [editMode, setEditMode] = React.useState(false);
   // Row 380: the revision the editor LOADED when edit mode opened; a background refetch never moves it.
@@ -698,7 +728,6 @@ export default function BuyerOrderDetailPage() {
   const [editItems, setEditItems] = React.useState<
     Array<
       BuyerEditLine & {
-        productId: string;
         name: string;
         unit: string;
       }
@@ -787,16 +816,20 @@ export default function BuyerOrderDetailPage() {
         // BUY_N_GET_M snapshot + the whole-unit count it was earned at, so the
         // preview keeps the reduced subtotal the read-only row already shows.
         promoFreeUnits: li.promoFreeUnits ?? null,
-        promoBaseUnits: li.promoFreeUnits
-          ? Math.trunc(Number(li.boxes != null ? li.boxes : li.qty) || 0)
-          : null,
+        promoBaseUnits: Math.trunc(Number(li.boxes != null ? li.boxes : li.qty) || 0),
+        // SPECIAL can be staff's own price, which the save puts no deal on; the read does not say which it is.
+        // Nor does it mark an above-list price (it reads STANDARD): the save gives that one no free units.
+        earnsDeal:
+          !li.unitLabel &&
+          li.originalPrice == null &&
+          (li.priceType === "STANDARD" || li.priceType === "PROMO"),
       })),
     );
     setEditMode(true);
   };
 
   /** B1395: set a row's count in its OWN unit (a box on a box line); the qty sent stays pieces. Never below 1. */
-  const setRowCount = (item: BuyerEditLine & { productId: string }, count: number) => {
+  const setRowCount = (item: BuyerEditLine, count: number) => {
     // W-2968: a "0 Cases + 8 pcs" line may stay at 0, so "-" never adds a Case to it.
     const floor = item.unitLine?.qty === item.unitLine?.loose && item.unitLine ? 0 : 1;
     const n = Math.max(floor, Math.trunc(Number(count)) || floor);
@@ -1140,7 +1173,10 @@ export default function BuyerOrderDetailPage() {
           enabled={lineOrder.canMove}
         >
           <div className="overflow-x-auto">
-            <table className="w-full sm:min-w-[640px]">
+            {/* W-3066: at 390 px the edit row's subtotal must fit beside its 44 px steppers. */}
+            <table
+              className={`w-full sm:min-w-[640px] ${editMode ? "max-sm:[&_td]:px-2 max-sm:[&_th]:w-auto max-sm:[&_th]:px-2" : ""}`}
+            >
               <thead>
                 <tr className="border-b border-surface-border text-xs text-navy/70 uppercase tracking-wider">
                   <th className="px-4 py-2.5 text-left">Product</th>
@@ -1178,17 +1214,24 @@ export default function BuyerOrderDetailPage() {
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                            <span className="text-sm font-medium text-navy">{item.name}</span>
-                            {/* BUY_N_GET_M: the preview subtotal already nets these off. */}
-                            {buyerLineAmountFreeUnits(item) > 0 && (
-                              <span className="inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
-                                {buyerLineAmountFreeUnits(item)} free
-                              </span>
-                            )}
+                            <div className="max-sm:[overflow-wrap:anywhere]">
+                              <span className="text-sm font-medium text-navy">{item.name}</span>
+                              {/* BUY_N_GET_M: the preview subtotal already nets these off. */}
+                              {buyerLineAmountFreeUnits(item, deals) > 0 && (
+                                <span className="ml-2 inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
+                                  {buyerLineAmountFreeUnits(item, deals)} free
+                                </span>
+                              )}
+                              {!!item.unitPrice && (
+                                <p className="text-xs text-navy/70 sm:hidden">
+                                  {fmt(item.unitPrice)} each
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1">
+                          <div className="flex items-center justify-end gap-1 max-sm:gap-0">
                             <button
                               onClick={() => setRowCount(item, editRowCount(editRowOf(item)) - 1)}
                               disabled={stale}
@@ -1204,7 +1247,7 @@ export default function BuyerOrderDetailPage() {
                               value={editRowCount(editRowOf(item))}
                               onChange={(e) => setRowCount(item, Number(e.target.value))}
                               disabled={stale}
-                              className="w-14 rounded border border-surface-border bg-white px-2 py-1 text-center text-sm text-navy max-lg:h-11 disabled:opacity-40"
+                              className="w-14 rounded border border-surface-border bg-white px-2 py-1 text-center text-sm text-navy max-lg:h-11 max-sm:w-12 max-sm:px-1 disabled:opacity-40"
                             />
                             <button
                               onClick={() => setRowCount(item, editRowCount(editRowOf(item)) + 1)}
@@ -1233,7 +1276,7 @@ export default function BuyerOrderDetailPage() {
                           {item.unitPrice ? fmt(item.unitPrice) : "—"}
                         </td>
                         <td className="px-4 py-3 text-right text-sm font-medium text-navy">
-                          {item.unitPrice ? fmt(buyerLineAmount(item)) : "—"}
+                          {item.unitPrice ? fmt(buyerLineAmount(item, deals)) : "—"}
                         </td>
                       </tr>
                     ))
@@ -1356,6 +1399,8 @@ export default function BuyerOrderDetailPage() {
                             // a new row counts packs (SA-601); the pack bounds it. Money is unchanged: no split, so qty x price.
                             unitsPerBox: p.unitsPerBox ?? null,
                             editUnit: "PACK",
+                            earnsDeal: true,
+                            category: p.category,
                           },
                         ]);
                         setAddSearch("");
