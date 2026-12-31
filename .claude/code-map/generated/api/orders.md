@@ -173,7 +173,7 @@
 - `apps/api/src/orders/merge-restriction-warning.ts`: `interface BannedMergedLine`, `interface MergeWarnOpts`, `type MergeWinner`, `type MergeLosers`, `type MergePush`, `warnBannedMergedLines(deps, p)`
 - `apps/api/src/orders/merge-split-promo.ts`: `interface SplitPromoOptions`, `allocateSplitFreeUnits(writes, winnerLines, opts)`
 - `apps/api/src/orders/merge-unlisted-lines.ts`: `interface UnlistedMergeItem`, `collectUnlistedLoserItems(losers, ranks)`, `createUnlistedLoserLine(tx, winnerId, data, position)`
-- `apps/api/src/orders/note-alone.ts`: `notesOnly(dto)`, `interface NotesEdit`, `saveNotesAlone(prisma, {…})`
+- `apps/api/src/orders/note-alone.ts`: `notesOnly(dto)`, `notesAlone(dto)`, `interface NotesEdit`, `saveNotesAlone(prisma, {…})`
 - `apps/api/src/orders/office-delivered-route-stop.ts`: `ORDER_DELIVERED_ON_ROUTE_STOP_COPY`, `assertStopDoneForOfficeDelivered(prisma, order, to)`
 - `apps/api/src/orders/office-evidence-completion.ts`: `OFFICE_MARKED_NOTE`, `interface OfficeCompletionActor`, `interface OfficeCompletedLine`, `completeOfficeEvidencedLines(tx, orderId, actor, only?)`
 - `apps/api/src/orders/offline/offline-create.ts`: `OFFLINE_GATE_FINDING_CODES`, `type OfflineGateFindingCode`, `interface GateFinding`, `interface OfflineRequest`, `resolveOfflineRequest(dto, user)`, `offlineCreateOptions(orders, dto, user, req)`, `interface FlagContext`, `OfflineCreate{blocked(), gate(call), underHold(run), judgeDrift(items, priced, total), orderData(), rows(ctx), writeFlags(tx, order, items, priced)}`, `offlineCreate(opt)`
