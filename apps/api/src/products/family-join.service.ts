@@ -88,18 +88,15 @@ export class FamilyJoinService {
       if (!near.length) continue;
       const linked = rows.filter((r) => near.some((f) => f.id === r.parentProductId));
       for (const { id, name } of products) {
-        const read = flavorInName(name) ?? "";
-        // "Acme 7 Broom" and the family "Acme 7 Cola" begin the same: what the family says further on must be there too
-        const families = near.filter((f) =>
-          name.toLowerCase().includes((flavorInName(f.name) ?? "").toLowerCase()),
-        );
-        if (!families.length) continue;
         // a big import must not hold up everybody else's requests
         // eslint-disable-next-line no-await-in-loop
         await new Promise(setImmediate);
         // each on its own: the others of an import must not make its doubts
-        const own = linked.filter((r) => families.some((f) => f.id === r.parentProductId));
-        const doubts = find([...own, byId.get(id)!])[0].doubts.map((d) => d.why);
+        const [own] = find([...linked, byId.get(id)!]);
+        if (!own?.families.length) continue;
+        const { families } = own;
+        const doubts = own.doubts.map((d) => d.why);
+        const read = flavorInName(name) ?? "";
         const flavor = productNameViolation({ variantName: read }) ? "" : read;
         const p = { id, name, flavor, families };
         const why = (["families", "pack"] as const).find((w) => doubts.includes(w));

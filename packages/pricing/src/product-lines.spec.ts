@@ -803,6 +803,22 @@ describe("findProductLines with families (W-3743)", () => {
   const find = (catalog: Parameters<typeof findProductLines>[0]) =>
     findProductLines(catalog, [], { families: true });
 
+  it.each([
+    ["another product of a brand with a number is not offered its family", "Acme 7 Broom", []],
+    ["a flavor of such a brand is", "Acme 7 Cola Lime", ["Acme 7 Cola"]],
+  ])("%s", (_c, name, families) => {
+    const colas = ["Zero", "Cherry"].map((f) => inFamily(`Acme 7 Cola ${f}`, "c", "Acme 7 Cola"));
+    const found = find([...colas, ...priced([name])]);
+    expect(found.flatMap((l) => l.families.map((f) => f.name))).toEqual(families);
+  });
+
+  it("a family a person gave a longer name than its flavors have still gets new ones", () => {
+    const old = ["Mint", "Lime"].map((f) =>
+      inFamily(`Acme 5000 - ${f}`, "p", "Acme 5000 Puff Bars"),
+    );
+    expect(find([...old, ...priced(["Acme 5000 - Grape"])])[0].families).toHaveLength(1);
+  });
+
   it("offers a new flavor to the family its line is in, by id", () => {
     const [found, ...more] = find([...three, ...grape]);
     expect(more).toEqual([]);

@@ -339,11 +339,26 @@ export function findProductLines<
   const isNew = ({ p }: Member<P>) => !p.parentProductId && !lineOf.has(same(p.name));
   const read = (name: string) => splitName(...withoutCountry(name));
   return [...groupByStart(catalog, read, withFamilies).values()]
-    .flatMap((all) => {
+    .flatMap((group) => {
+      const near = mostFirst(
+        group.flatMap(({ p }) => (p.parentProductId && p.parent ? [p.parentProductId] : [])),
+      ).map((id) => ({
+        id,
+        name: group.find(({ p }) => p.parentProductId === id)!.p.parent!.name,
+      }));
+      // "Acme 7 Broom" and the family "Acme 7 Cola" begin the same: what its flavors say further on must be there too
+      const isIn = (m: Member<P>) => (f: { id: string; name: string }) => {
+        const more = same(flavorInName(f.name) ?? "");
+        const has = (one: Member<P>) => same(one.name).includes(more);
+        return has(m) || !group.some((one) => one.p.parentProductId === f.id && has(one));
+      };
+      const families = near.filter((f) => group.some((m) => isNew(m) && isIn(m)(f)));
+      const all = near.length
+        ? group.filter((m) =>
+            isNew(m) ? !families.length || families.some(isIn(m)) : families.length,
+          )
+        : group;
       if (all.length < 2 || !all.some(isNew)) return [];
-      const families = mostFirst(
-        all.flatMap(({ p }) => (p.parentProductId && p.parent ? [p.parentProductId] : [])),
-      ).map((id) => ({ id, name: all.find(({ p }) => p.parentProductId === id)!.p.parent!.name }));
       const known =
         families[0]?.name ?? (all.every(isNew) ? undefined : lineByStart(picked).get(all[0].key));
       // a saved line is measured by what a person confirmed: many new products can't become the usual
