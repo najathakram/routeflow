@@ -34,6 +34,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { RegulatedScopeTabs } from "@/components/RegulatedScopeTabs";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { StockCountTab } from "@/components/inventory/StockCountTab";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { SetCostModal } from "@/components/SetCostModal";
 import { BulkSetCostModal } from "@/components/BulkSetCostModal";
 import { VariantSplitModal } from "@/components/VariantSplitModal";
@@ -1008,6 +1009,9 @@ export default function InventoryPage() {
     valuation != null || (stockItems as StockItem[]).some((item) => item.totalValue != null);
   const kpis = stockKpis(stockItems as StockItem[]);
   const totalInventoryValue = valuation?.totalValue ?? kpis.stockValue;
+  // The hint gives the zero away, so it follows the eye like the figure (W-3786)
+  const { shown: costShown } = useCostDisplay();
+  const stockValueZero = costShown && stockValueKnown && totalInventoryValue === 0;
   const missingCostCount = valuation?.missingCostCount ?? 0;
   const outOfStockCount = kpis.outOfStock;
 
@@ -1092,6 +1096,7 @@ export default function InventoryPage() {
             Stock levels, cost basis, purchasing, and forecasting across your catalog.
           </p>
         </div>
+        <CostEye className="max-md:order-last" />
         {activeTab === "stock" && (
           <InventoryPhoneActions
             onRestock={() => setShowPurchaseModal(true)}
@@ -1148,7 +1153,7 @@ export default function InventoryPage() {
             >
               Stock Value (cost)
             </p>
-            {stockValueKnown && totalInventoryValue === 0 && (
+            {stockValueZero && (
               <span
                 title="Value is calculated from average cost per unit. Record purchase receipts in the Supplier Bills tab to populate costs."
                 className="cursor-help"
@@ -1158,7 +1163,7 @@ export default function InventoryPage() {
             )}
           </div>
           <p className="mt-1.5 font-mono text-lg font-semibold tabular-nums tracking-[-0.01em] text-navy md:text-2xl">
-            {stockValueKnown ? formatMoney(totalInventoryValue) : "—"}
+            {stockValueKnown ? <Cost>{formatMoney(totalInventoryValue)}</Cost> : "—"}
           </p>
           {missingCostCount > 0 ? (
             <button
@@ -1175,8 +1180,7 @@ export default function InventoryPage() {
               {missingCostCount} missing cost{missingCostOnly ? " ✕" : ""}
             </button>
           ) : (
-            stockValueKnown &&
-            totalInventoryValue === 0 && (
+            stockValueZero && (
               <p className="mt-0.5 text-[10px] text-navy/70">
                 Based on average cost — record purchases to update
               </p>

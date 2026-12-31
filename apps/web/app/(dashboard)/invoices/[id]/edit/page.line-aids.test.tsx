@@ -471,6 +471,26 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
     }
   });
 
+  it("E5e: only unit lines, which show no cost: no eye that does nothing (W-3786)", async () => {
+    mockInvoice = draft({
+      items: [
+        {
+          ...{ id: "li-1", productId: "p-cola", description: "Acme Cola 12oz", unitLabel: "Case" },
+          ...{ qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12, unitPrice: 9.6 },
+          ...{ taxRate: 0, discount: 0 },
+        },
+      ],
+    });
+    renderWithProviders(
+      <CostPage>
+        <EditInvoicePage />
+      </CostPage>,
+    );
+    await screen.findByText(/^Edit invoice/);
+    expect(unitPriceInputs()[0]!.value).toMatch(/^9\.6/);
+    expect(screen.queryByRole("button", { name: /(show|hide) cost/i })).toBeNull();
+  });
+
   it("E5b: no right to see cost: no eye and no figure", async () => {
     renderWithProviders(
       <CostPage mayShow={false}>
