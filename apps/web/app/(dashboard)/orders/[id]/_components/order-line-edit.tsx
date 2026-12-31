@@ -1556,8 +1556,11 @@ export function EditableLineItems({
                 const upb = p.unitsPerBox == null ? null : Number(p.unitsPerBox);
                 const lineUpb = Number(item.unitsPerBox ?? 0);
                 // A box-split line's qty is already in pieces; a boxed line
-                // without a split counts SELLING UNITS (boxes).
-                const pieces = item.boxSplit || lineUpb <= 1 ? item.qty : item.qty * lineUpb;
+                // without a split counts SELLING UNITS (boxes), and W-3829:
+                // "3 Cases + 8 pcs" takes its loose pieces along (44, not 36).
+                const pieces =
+                  storedUnitSplit(item, item.storedLine)?.qty ??
+                  (item.boxSplit || lineUpb <= 1 ? item.qty : item.qty * lineUpb);
                 const split = normalizeBoxesPieces({ qty: pieces, unitsPerBox: upb });
                 update(item.id, {
                   substituteProductId: p.id,
