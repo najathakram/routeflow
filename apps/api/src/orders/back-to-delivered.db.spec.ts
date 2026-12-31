@@ -481,6 +481,79 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
     60_000,
   );
 
+  /** W-3828: 10 with the carrier since DAY; `bill` is the status of the invoice made before it left, or null for none. */
+  const parcel = async (bill: string | null) => {
+    const s = await sell({ delivered: false });
+    if (bill)
+      await prisma.invoice.updateMany({ where: { orderId: s.orderId }, data: { status: bill } });
+    else {
+      await prisma.invoice.deleteMany({ where: { orderId: s.orderId } });
+      await prisma.orderItem.update({ where: { id: s.lineId }, data: { invoicedQty: 0 } });
+    }
+    await prisma.order.update({
+      where: { id: s.orderId },
+      data: { status: "OUT_FOR_DELIVERY", fulfillPath: "SHIP", shippedAt: DAY },
+    });
+    return s;
+  };
+  const dates = (s: Sale) =>
+    prisma.invoice.findMany({
+      where: { orderId: s.orderId },
+      select: { issueDate: true, dueDate: true, sentAt: true, paidAt: true },
+    });
+
+  it.each([["SENT"], ["PAID"], [null]])(
+    "W-3828: a parcel delivered on an earlier day, invoice %s: that day, no message, the books of Mark delivered",
+    async (bill) => {
+      const [s, twin] = [await parcel(bill), await parcel(bill)];
+      const [before, datesBefore] = [await books(s), await dates(s)];
+      await twin.markDelivered();
+      quiet();
+      const pressed = await Promise.all([1, 2].map(() => s.back({ deliveredOn: "2026-12-10" })));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(pressed.map((o: any) => o.status)).toEqual(["DELIVERED", "DELIVERED"]);
+      expect({ day: await day(s), messages: messages() }).toEqual({
+        ...{ day: "2026-12-10T00:00:00.000Z", messages: 0 },
+      });
+      const after = await books(s);
+      expect(after).toEqual(await books(twin));
+      expect({ shelf: after.shelf, moves: after.moves }).toEqual({
+        ...{ shelf: before.shelf, moves: before.moves },
+      });
+      expect(after.invoices).toHaveLength(1);
+      if (bill) expect([after.invoices, await dates(s)]).toEqual([before.invoices, datesBefore]);
+    },
+    90_000,
+  );
+
+  it("W-3828: reopened with no record, its line taken off and a new one added: offered, no goods move", async () => {
+    const s = await sell();
+    await s.reopen();
+    await s.forget();
+    // As older orders hold it: struck off with its delivered count kept (a take-off today sets that count to 0).
+    await prisma.orderItem.update({
+      where: { id: s.lineId },
+      data: { status: "CANCELLED", qty: 0, subtotal: 0 },
+    });
+    await s.inRun(() =>
+      orders.updateOrderItems(
+        s.orderId,
+        { items: [{ productId: s.a, qty: 10, unitPrice: 50 }], replaceAll: false },
+        s.admin,
+      ),
+    );
+    const before = await books(s);
+    expect(await s.offer()).toMatchObject({ day: "2026-12-01", basis: "orderDate" });
+    quiet();
+    await s.back({ deliveredOn: "2026-12-02" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect({ day: await day(s), messages: messages() }).toEqual({
+      ...{ day: "2026-12-02T00:00:00.000Z", messages: 0 },
+    });
+    const { shelf, moves } = await books(s);
+    expect({ shelf, moves }).toEqual({ shelf: before.shelf, moves: before.moves });
+  }, 60_000);
+
   it("a buyer gets the refusal they always got", async () => {
     const s = await sell();
     await s.reopen();

@@ -2,9 +2,10 @@
  * W-3761: a reopened order goes back to Delivered as it was: on its old day, with no customer message and no credit check
  * (the goods left long ago). The way there is `changeStatus` itself, so stock, invoice, credit settle, roles and the
  * compare-and-set are those of "Mark delivered". Whether the order was delivered, and when, is read here, never sent.
+ * W-3828: a parcel the carrier delivered on an earlier day takes the same way, on the day the person picks.
  */
 import { BadRequestException, ConflictException } from "@nestjs/common";
-import { type Order, OrderStatus, UserRole } from "@prisma/client";
+import { FulfillPath, type Order, OrderStatus, UserRole } from "@prisma/client";
 import type { BackToDeliveredView } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -19,30 +20,54 @@ import type { OrdersService } from "./orders.service";
 
 type ReopenedOrder = Pick<
   Order,
-  "id" | "tenantId" | "status" | "routeRunStopId" | "orderDate" | "createdAt"
+  | "id"
+  | "tenantId"
+  | "status"
+  | "routeRunStopId"
+  | "orderDate"
+  | "createdAt"
+  | "fulfillPath"
+  | "shippedAt"
 >;
 
 /**
  * An order reopened before the reopen wrote its day down: only a DELIVERED write stamps a line that has no delivery
  * record of its own, and an order whose every line is fully delivered was delivered too. A partly delivered one is neither.
+ * W-3828: when no line that is left was delivered, the stamp on a taken-off line is the proof. Its qty is 0, so only the stamp counts.
  */
 async function leftInFull(db: ReturnType<PrismaService["forTenant"]>, orderId: string) {
-  const lines = await db.orderItem.findMany({
-    where: { orderId, status: { not: "CANCELLED" } },
-    select: { id: true, qty: true, deliveredQty: true },
+  const all = await db.orderItem.findMany({
+    where: { orderId },
+    select: { id: true, qty: true, deliveredQty: true, status: true },
   });
-  const gone = lines.filter((l) => Number(l.deliveredQty) > 0);
-  if (gone.length === 0) return false;
+  const lines = all.filter((l) => l.status !== "CANCELLED");
+  const left = lines.filter((l) => Number(l.deliveredQty) > 0);
+  const gone = left.length ? left : all.filter((l) => Number(l.deliveredQty) > 0);
+  if (lines.length === 0 || gone.length === 0) return false;
   if (lines.every((l) => Number(l.deliveredQty) >= Math.max(Number(l.qty), 0.001))) return true;
   const basis = await deliveredBasisByLine(db, orderId);
   return gone.some((l) => !hasDeliveryEvidence(basis, l.id));
 }
 
-/** Where a CONFIRMED order goes back to, or null when it was never delivered (a route delivery reopens at its stop). */
+/** W-3828: the days a shipped parcel can have arrived on, or null when it left today or did not go by carrier. */
+async function parcelDays(prisma: PrismaService, order: ReopenedOrder) {
+  if (order.fulfillPath !== FulfillPath.SHIP || order.routeRunStopId) return null;
+  const zone = await tenantTimeZone(prisma, { tenantId: order.tenantId });
+  const max = tenantTodayDay(zone);
+  const min = collectedDayOf(order.shippedAt ?? order.createdAt, zone);
+  const view = { day: "", basis: "shipped" as const, min, max };
+  return min < max ? { at: null, view } : null;
+}
+
+/**
+ * Where a CONFIRMED order goes back to, or null when it was never delivered (a route delivery reopens at its stop).
+ * `at` is null when only the person can say the day.
+ */
 export async function wayBack(
   prisma: PrismaService,
   order: ReopenedOrder,
-): Promise<{ at: Date; view: BackToDeliveredView } | null> {
+): Promise<{ at: Date | null; view: BackToDeliveredView } | null> {
+  if (order.status === OrderStatus.OUT_FOR_DELIVERY) return parcelDays(prisma, order);
   if (order.status !== OrderStatus.CONFIRMED || order.routeRunStopId) return null;
   const db = prisma.forTenant();
   // A cancel after the delivery ends it: the order starts afresh.
@@ -100,12 +125,12 @@ export async function backToDelivered(
   const order = await orders.findOneOrThrow(id);
   if (order.status === OrderStatus.DELIVERED) return order;
   const back = await wayBack(orders.prisma, order);
-  if (!back)
+  if (!back || (!back.at && !dto.deliveredOn))
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
       message: "This order has changed. Reload the page and check it.",
     });
-  let deliveredAt = back.at;
+  let deliveredAt = back.at ?? undefined;
   const { basis, min, max } = back.view;
   if (dto.deliveredOn && basis !== "recorded") {
     const picked = dto.deliveredOn.slice(0, 10);

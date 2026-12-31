@@ -145,3 +145,54 @@ it("a refusal reads the order again", async () => {
   fireEvent.click(button()!);
   await waitFor(() => expect(reads()).toBeGreaterThan(before));
 });
+
+describe("W-3828: a parcel still with the carrier", () => {
+  const parcel = (more: object = {}) =>
+    open(back("shipped", { day: "", ...more }), "OUT_FOR_DELIVERY", { fulfillPath: "SHIP" });
+  const markDelivered = () => screen.queryByRole("button", { name: "Mark delivered" });
+  const earlier = () => screen.getByLabelText("Delivered on an earlier day?");
+
+  it("no day picked: Mark delivered is there and sends what it always sent", async () => {
+    await parcel();
+    expect(earlier()).toHaveValue("");
+    expect(screen.queryByText("The customer gets no message.")).toBeNull();
+    fireEvent.click(markDelivered()!);
+    await waitFor(() =>
+      expect(sent()).toEqual([["/orders/o1/status", { status: "DELIVERED", reason: undefined }]]),
+    );
+  });
+
+  it("a picked day takes that button's place, says no message goes out, and is sent", async () => {
+    await parcel();
+    fireEvent.change(earlier(), { target: { value: "2026-12-05" } });
+    expect(markDelivered()).toBeNull();
+    expect(screen.getByText("The customer gets no message.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delivered on Dec 5, 2026" }));
+    await waitFor(() =>
+      expect(sent()[0][1]).toEqual({
+        ...{ status: "DELIVERED", reason: undefined },
+        ...{ backToDelivered: true, deliveredOn: "2026-12-05" },
+      }),
+    );
+  });
+
+  it("a day outside the two ends comes back inside; cleared, Mark delivered is back", async () => {
+    await parcel();
+    for (const [typed, kept] of [
+      ["2027-05-01", "2026-12-30"],
+      ["2026-11-01", "2026-12-01"],
+      ["", ""],
+    ]) {
+      fireEvent.change(earlier(), { target: { value: typed } });
+      fireEvent.blur(earlier());
+      expect(earlier()).toHaveValue(kept);
+    }
+    expect(markDelivered()).toBeInTheDocument();
+  });
+
+  it("nothing offered (a route order, shipped today): only Mark delivered", async () => {
+    await open(null, "OUT_FOR_DELIVERY", { fulfillPath: "SHIP" });
+    expect(markDelivered()).toBeInTheDocument();
+    expect(screen.queryByLabelText("Delivered on an earlier day?")).toBeNull();
+  });
+});
