@@ -22,12 +22,7 @@ type Line = {
   [LINE]?: Mark;
 };
 export const lineOf = (row: Line): Mark => (row[LINE] ??= {});
-const FIELDS = [
-  ["qty", "Qty"],
-  ["packSize", "Pcs/case"],
-  ["unitCost", "Cost"],
-  ["description", "Description"],
-] as const;
+const FIELDS = { qty: "Qty", packSize: "Pcs/case", unitCost: "Cost", description: "Description" };
 const digits = (text: string) => text.replace(/\D/g, "").length;
 const rowAt = (el?: Element) => Number(el?.closest("[data-line]")?.getAttribute("data-line") ?? -1);
 /** Keys less than 0.1 s apart. `was`: the line before the first one; ms before it: `gap` since a key, `since` a scan. */
@@ -128,15 +123,6 @@ export function useLineScans<Row extends Line>(
       ({ was, gap: stop } = code[0]);
       pieces.splice(-code.length);
     }
-    // The keys since the last rest that no code took: a person's figure, or the start of the code. It never stays unsaid.
-    const rest = pieces.findLastIndex((p) => p.gap > REST_MS);
-    const start = pieces.slice(Math.max(rest, 0));
-    const [left, first = ""] = [textOf(start), codes[0]];
-    const zeros = /^0+$/.test(left);
-    const whole = left && first && left.slice(first.length - 14) + first;
-    const before = start[0]?.was;
-    if (stop <= REST_MS && gtin(whole) && (zeros || (left.length < 2 && !gtin(first))))
-      [codes[0], was, start.length] = [whole, before, 0]; // a short stop: surely one code
     const row = newest.current[rowAt(el)];
     if (!was && resting && el.type === "number" && /\d{8}/.test(el.value))
       toast({
@@ -144,6 +130,18 @@ export function useLineScans<Row extends Line>(
         variant: "error",
       });
     if (!was || !row) return false;
+    // The digits since the last rest that no code took: a person's figure, or the start of this code. No key tells.
+    const rest = pieces.findLastIndex((p) => p.gap > REST_MS);
+    const start = pieces.slice(Math.max(rest, 0));
+    const left = textOf(start);
+    const zeros = /^00?$/.test(left);
+    const whole = left.slice(codes[0].length - 14) + codes[0];
+    // Not 100 before a whole barcode: no code is that long, and "00" of it is no start.
+    const doubt = left && (zeros || whole[0] !== "0") && (gtin(whole) || !gtin(codes[0]));
+    let other = start[0]?.was; // the line without them
+    // They stay. Only after a short stop, with nothing else typed, does the start of a real barcode go with it.
+    if (doubt && stop <= REST_MS && rest <= 0 && gtin(whole) && (zeros || left.length < 2))
+      [was, other, codes[0]] = [other, was, whole];
     clear();
     live.end = live.last;
     const [line, shown] = [lineOf(row), el.value];
@@ -160,17 +158,17 @@ export function useLineScans<Row extends Line>(
       setRows((prev) => prev.map((r) => (r[LINE] === line ? { ...r, ...typed } : r)));
     };
     const action = shown ? { label: "Put it back", onClick } : undefined;
-    // Left in the field, 17 or 00 can also be the start of this code. Zeros are no product's: say so without asking.
-    const [key, field] = FIELDS.find(([k]) => start.length && was[k] !== before[k]) ?? [];
-    if (start.length && (zeros ? key : gtin(whole))) {
-      const title = `Check line ${rowAt(el) + 1}: ${whole} may be one code.`;
-      const description =
-        key &&
-        `${field} is ${was[key] || "empty"}, it was ${before[key] || "empty"} before the scan.`;
-      const say = () => toast({ title, description, variant: "error" });
-      if (zeros) say();
-      else void resolveBillScan(whole, scans).then(({ product }) => product && say());
-    }
+    // Either way a word: always for zeros that change the figure, for other digits when the whole is a product.
+    const key = (Object.keys(FIELDS) as Array<keyof typeof FIELDS>).find(
+      (k) => other && was[k] !== other[k] && Number(was[k]) !== Number(other[k]),
+    );
+    const title = `Check line ${rowAt(el) + 1}: ${whole} may be one code.`;
+    const description =
+      key && `${FIELDS[key]} is ${was[key] || "empty"}, it was ${other[key] || "empty"}.`;
+    const say = () => toast({ title, description, variant: "warning" });
+    if (doubt && zeros) key && say();
+    else if (doubt && whole !== codes[0])
+      void resolveBillScan(whole, scans).then(({ product }) => product && say());
     for (const code of codes) {
       const scan = {};
       if (!was.productId && !was.description) (line.waits ??= new Set()).add(scan);
