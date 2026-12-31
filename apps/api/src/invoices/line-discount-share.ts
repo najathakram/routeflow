@@ -62,10 +62,11 @@ export function leftOfLine(
   const voided = (li.invoiceItems ?? []).filter((r: any) => r.invoice?.status === "VOID");
   const uneven = full > 0 && Math.abs(each * Number(li.qty) - goods) > 0.05;
   const rates = [...voided, ...others].map((r: any) => worth(r) / r.qty);
-  let atVoided = uneven && each > Math.min(...rates) - 0.005 && each < Math.max(...rates) + 0.005;
+  const mixed = Math.abs(heldLineDiscount({ ...li, subtotal: 0 }, goods) - goods) > 0.05;
+  let atVoided =
+    mixed && uneven && each > Math.min(...rates) - 0.005 && each < Math.max(...rates) + 0.005;
   // a live bill's price was changed since: the open pieces go at what they were last billed for
   const [last] = voided.sort((a: any, b: any) => b.invoice.createdAt - a.invoice.createdAt);
-  const mixed = Math.abs(heldLineDiscount({ ...li, subtotal: 0 }, goods) - goods) > 0.05;
   const byHand = !atVoided && mixed && own == null && (uneven || voided.length === 1);
   if (byHand && others.length && last?.qty >= open)
     [atVoided, goodsLeft] = [true, roundMoney((worth(last) / last.qty) * open)];

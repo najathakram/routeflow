@@ -375,6 +375,39 @@ describe("W-3647: a line's discount through any two or three saves", () => {
         "117.00 [3] + 83.60 to bill = 209.00",
       ],
       [
+        "one bill at a time: 30.00 less 5.00, voided, 3 billed, cut to 2 at 18.00: 8 at 20.00 less 3.50",
+        { bills: [5] },
+        [
+          { do: "page", bill: 0, price: 30, qty: 2, discount: 5 },
+          { do: "void", bill: 0 },
+          { do: "bill", units: 3 },
+          { do: "page", bill: 0, price: 18, qty: 2, discount: 0 },
+        ],
+        "36.00 [0] + 156.50 to bill = 196.50",
+      ],
+      [
+        "one bill at a time: voided, 5 billed, the order to 22.00, cut to 3 at 25.00: 7 at 22.00 less 5.00",
+        { less: 10, bills: [10] },
+        [
+          { do: "void", bill: 0 },
+          { do: "bill", units: 5 },
+          { do: "order", price: 22 },
+          { do: "page", bill: 0, price: 25, qty: 3, discount: 0 },
+        ],
+        "75.00 [0] + 149.00 to bill = 215.00",
+      ],
+      [
+        "one bill at a time: 30.00 less 4.00, voided, 4 billed, to 18.00: 6 at 20.00 less 4.80",
+        { less: 10, bills: [6] },
+        [
+          { do: "page", bill: 0, price: 30, discount: 4 },
+          { do: "void", bill: 0 },
+          { do: "bill", units: 4 },
+          { do: "page", bill: 0, price: 18 },
+        ],
+        "68.80 [3.2] + 115.20 to bill = 192.00",
+      ],
+      [
         "one of two to 25.00, voided, billed again, no discount: as before",
         { bills: [5, 5] },
         [
