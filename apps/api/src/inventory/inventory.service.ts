@@ -3947,8 +3947,13 @@ export class InventoryService {
   async upsertStockCountLine(
     sessionId: string,
     dto: UpsertStockCountLineDto,
-    user: { sub: string },
+    user: { sub: string } & Partial<PermissionPrincipal>,
   ) {
+    // W-3821: a null from a page that was given no cost is not a cleared cost, so the stored one stays.
+    const keepCost =
+      dto.unitCostOverride === null &&
+      !dto.clearUnitCost &&
+      !(await this.costVisibleFor(user as PermissionPrincipal));
     const line = await this.prisma.tenantTransaction(async (tx) => {
       // The shared `stock-count` lock, then the status / movements checks (SA-767 L-2.4 B).
       await this.enterSessionEdit(tx, sessionId);
@@ -3988,7 +3993,7 @@ export class InventoryService {
         boxes: fromSplit ? fromSplit.boxes : (dto.boxes ?? existing?.boxes ?? null),
         pieces: fromSplit ? fromSplit.pieces : (dto.pieces ?? existing?.pieces ?? null),
         countedById: user.sub,
-        ...(dto.unitCostOverride !== undefined
+        ...(dto.unitCostOverride !== undefined && !keepCost
           ? {
               unitCostOverride:
                 dto.unitCostOverride === null ? null : costDecimal(dto.unitCostOverride),

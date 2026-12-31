@@ -160,7 +160,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderLinesTable.tsx`: `type CatalogProduct`, `PurchaseOrderLinesTable({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderReadOnlyLines.tsx`: `PurchaseOrderReadOnlyLines({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderScanBar.tsx`: `PurchaseOrderScanBar({…})`
-- `apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersCreateModal.tsx`: `CreatePOModal({…})`
+- `apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersCreateModal.tsx`: `CreatePOModal(props)`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersEditModal.tsx`: `PurchaseOrdersEditModal({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersTab.tsx`: `poStatusBadge(status)`, `PurchaseOrdersTab({…})`
 - `apps/web/app/(dashboard)/inventory/_components/QuickRestockModal.tsx`: `QuickRestockModal({…})`
@@ -280,7 +280,7 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/LineUnitControl.tsx`: `LineUnitControl({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/NewSaleBarMore.tsx`: `interface BarAction`, `NewSaleBarMore({…})`, `newSaleBarActions(isSale, s)`
 - `apps/web/app/(dashboard)/invoices/new/_components/ProductSearchInput.tsx`: `ProductSearchInput({…})`
-- `apps/web/app/(dashboard)/invoices/new/_components/SaleBarActions.tsx`: `SALE_DRAFT_HINT_ID`, `saleDraftBlocked(items, categoryOf, deliveredOn, saleToday)`, `SaleBarActions({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/SaleBarActions.tsx`: `SALE_DRAFT_HINT_ID`, `saleDraftBlocked(deliveredOn, saleToday)`, `SaleBarActions({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleReturn.tsx`: `DRAFT_WITH_RETURN_COPY`, `useSaleReturn(customer, onBlocked, onTyped)`, `SaleReturnSection({…})`, `SaleTotal({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleUnknownPanel.tsx`: `SaleUnknownPanel({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `isCharge(it)`, `saleLineIssue(it)`, `saleLineMessage(it, canAddCharge)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
@@ -307,6 +307,7 @@
 - `apps/web/app/(dashboard)/invoices/new/use-scan-lines.ts`: `useScanLines(o)`, `lineHeld(it)`, `failedPick(failed, it)`, `draftLines(items, waiting)`, `scanAgainWith(o)`
 - `apps/web/app/(dashboard)/invoices/new/use-scan-slip.tsx`: `useScanSlip(items)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
+- `apps/web/app/(dashboard)/invoices/old-drafts-line.tsx`: `OldDraftsLine({…})`
 - `apps/web/app/(dashboard)/invoices/page.tsx`: `InvoicesPage()`
 - `apps/web/app/(dashboard)/invoices/payments/page.tsx`: `InvoicePaymentsRedirect()`
 - `apps/web/app/(dashboard)/invoices/recurring/[id]/edit/page.tsx`: `EditRecurringInvoicePage()`
@@ -661,4 +662,3 @@
 - `apps/web/app/(dashboard)/settings/_components/ListDefaultPageSizeCard.tsx`: `ListDefaultPageSizeCard()`
 - `apps/web/app/(dashboard)/settings/_components/LowStockDigestToggle.tsx`: `LowStockDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/MailboxCard.tsx`: `EMAIL_CONNECTED_MAILBOX_ADDON`, `CONNECT_SECRET_STORAGE_KEY`, `MailboxCard()`
-- `apps/web/app/(dashboard)/settings/_components/MiniSwitch.tsx`: `MiniSwitch({…})`
