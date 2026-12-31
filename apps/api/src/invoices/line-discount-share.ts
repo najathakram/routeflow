@@ -20,9 +20,10 @@ export interface LineDiscounts {
 export async function gaveWayLines(
   db: any,
   inv: any,
-  discount: unknown,
+  { items, discount }: { items?: unknown; discount?: unknown },
 ): Promise<any[] | undefined> {
-  if (!inv.orderId || discount == null || Number(discount) === Number(inv.discount)) return;
+  if (items || !inv.orderId || discount == null || Number(discount) === Number(inv.discount))
+    return;
   const rows: any[] = await db.invoiceItem.findMany({ where: { invoiceId: inv.id } });
   if (!rows.some((r) => Number(r.lineDiscount ?? 0) > Number(r.discount ?? 0))) return;
   return asSent(rows);

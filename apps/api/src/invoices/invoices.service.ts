@@ -9,7 +9,7 @@ import {
 import { sendAfterCommit } from "./send-after-commit";
 import * as share from "./line-discount-share";
 import type { LineDiscounts } from "./line-discount-share";
-import { billShare, endedDiscount, type BillOpts } from "../orders/line-discounts";
+import { billShare, billedLine, type BillOpts } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -1597,10 +1597,7 @@ export class InvoicesService {
     for (const ol of allLines) {
       await db.orderItem.update({
         where: { id: ol.id },
-        data: {
-          invoicedQty: billMap.get(ol.id) ?? 0,
-          lineDiscount: endedDiscount(itemsData, ol.id),
-        },
+        data: billedLine(itemsData, billMap, ol.id),
       });
     }
 
@@ -2038,10 +2035,7 @@ export class InvoicesService {
       for (const li of pd.lines) {
         await db.orderItem.update({
           where: { id: li.id },
-          data: {
-            invoicedQty: billMap.get(li.id) ?? 0,
-            lineDiscount: endedDiscount(pd.itemsData, li.id),
-          },
+          data: billedLine(pd.itemsData, billMap, li.id),
         });
       }
     }
@@ -2185,11 +2179,8 @@ export class InvoicesService {
       planned?: ReadonlyArray<PlannedInvoice>;
     } = {},
   ): Promise<any[]> {
-    const order = await orderToBill(
-      this.prisma,
-      { id: orderId, ...(tenantId ? { tenantId } : {}) },
-      "findFirst",
-    );
+    const where = { id: orderId, ...(tenantId ? { tenantId } : {}) };
+    const order = await orderToBill(this.prisma, where, "findFirst");
     if (!order) throw new NotFoundException("Order not found");
 
     const held = await readRouteHeldBasis(this.prisma, orderId, tenantId, opts.handOver);
@@ -2666,9 +2657,7 @@ export class InvoicesService {
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
     assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3), after the sale edit; the IF-2p preview asks it too
     // W-3647: a discount sent without the lines moves a line that gave way to it
-    const gaveWay = dto.items
-      ? undefined
-      : await share.gaveWayLines(this.prisma.forTenant(), inv, dto.discount);
+    const gaveWay = await share.gaveWayLines(this.prisma.forTenant(), inv, dto);
     if (gaveWay) dto = { ...dto, items: gaveWay };
     // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).
     const mayEdit =
@@ -2729,13 +2718,8 @@ export class InvoicesService {
       });
       await assertOrderItemIdsBelongToOrder(this.prisma.forTenant(), inv.orderId, items); // SA-093a rd6
       // Products (pack + regulated snapshot) and section tax config for the edited lines (mirrors create()).
-      const readCatalog = (db: any, lines: typeof items) =>
-        loadEditCatalog(db, lines, {
-          isStaff: true,
-          prisma: this.prisma,
-          entitlements: this.entitlements,
-        });
-      let catalog = await readCatalog(this.prisma.forTenant(), items);
+      const staff = { isStaff: true, prisma: this.prisma, entitlements: this.entitlements };
+      let catalog = await loadEditCatalog(this.prisma.forTenant(), items, staff);
       const override = await loadOverride(
         this.prisma,
         { ...inv, items },
@@ -2759,7 +2743,7 @@ export class InvoicesService {
         });
         // W-3647: the lines as they are now: another save may have landed since they were read
         const items = gaveWay ? share.asSent(locked.storedRows) : dto.items!;
-        if (gaveWay) catalog = await readCatalog(tx, items);
+        if (gaveWay) catalog = await loadEditCatalog(tx, items, staff);
         const { productMap, categoryMap, unitsByProduct } = catalog;
         assertModeUnderLock(locked.invoice, mode, dto.expectedUpdatedAt); // r87: the mode re-checked under the lock
         assertSameOrderLink(locked.invoice, inv); // the pre-read order is the one we locked
@@ -4224,10 +4208,7 @@ export class InvoicesService {
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
     // W-2012: the "from" date left this invoice out while others matched; the panel says so.
-    return {
-      ...result,
-      ...(notice && { notice }),
-      ...(sourceInScope ? {} : { bulkSourceNotChanged: true }),
-    };
+    const left = sourceInScope ? {} : { bulkSourceNotChanged: true };
+    return { ...result, ...(notice && { notice }), ...left };
   }
 }
