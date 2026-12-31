@@ -1311,13 +1311,13 @@ export function confirmedEditReverts(
   );
 }
 
-type PickLine = Pick<
+export type PickLine = Pick<
   OrderItem,
   "productId" | "name" | "unitLabel" | "boxes" | "qty" | "unitPrice" | "subtotal" | "status"
 >;
 
 /** The live lines' goods and money as stored, without ids: a customer's save re-creates its lines. */
-const pickList = (lines: readonly PickLine[]) =>
+export const pickList = (lines: readonly PickLine[]) =>
   lines
     .filter((l) => l.status !== "CANCELLED")
     .map((l) => {
