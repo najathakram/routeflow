@@ -168,6 +168,9 @@ model Customer {
   phone                 String?
   notes                 String?
   zohoContactId         String?     @unique
+  // W-3827: the short number staff use ("1001", "A-104"), unique inside one business. Stored trimmed, upper case and
+  // without "#" (customers/customer-number.ts). Null = none: the walk-in account, supplier-only contacts, or cleared.
+  customerNumber        String?
   // Set only for Customer rows on the routeflow-hq house tenant: the platform Tenant this
   // row represents. Null for every ordinary tenant's own customers. Written by
   // TenantMirrorService (see tenant-mirror.service.ts); no writer exists before Phase 0's
@@ -286,6 +289,7 @@ model Customer {
   // SA-1552 PR0: refunds paid to this customer (CustomerRefund).
   refunds CustomerRefund[]
 
+  @@unique([tenantId, customerNumber])
   @@index([zohoContactId])
   @@index([businessName])
   @@index([customerType])

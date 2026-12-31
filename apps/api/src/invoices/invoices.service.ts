@@ -407,7 +407,7 @@ export class InvoicesService {
     private readonly numbering: NumberingService,
     private readonly sellingRestrictions: SellingRestrictionsService,
     // #2198/SA-397: flag.msrp asks the same evaluation point as the route guard.
-    private readonly authority: EntitlementAuthority,
+    readonly authority: EntitlementAuthority,
     @Optional() private readonly featureConfig?: FeatureConfigService,
     @Optional() private readonly idempotency?: IdempotencyService, // IF-1a: POST /invoices replay
     @Optional() private readonly policies?: PolicyService, // W-1963: credit.limitMode (absent in a spec = unset)
@@ -1427,8 +1427,8 @@ export class InvoicesService {
     orderId: string,
     opts: drafts.DraftReconcileOpts & { tx: any },
   ) {
-    const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const db = opts.tx;
+    const tz = await tenantTimeZone(db, { tenantId: this.prisma.getTenantId() }); // SA-495a: the tenant's due day, once per call
     const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
@@ -1853,8 +1853,8 @@ export class InvoicesService {
       held?: HeldCounts;
     },
   ): Promise<any[]> {
-    const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const tenantId = this.prisma.getTenantId();
+    const tz = await tenantTimeZone(db, { tenantId }); // SA-495a: the tenant's due day, once per call
     const customer = await db.customer.findFirst({
       where: { id: order.customerId },
       select: { isTaxExempt: true },

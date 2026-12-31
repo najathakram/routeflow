@@ -2,6 +2,8 @@ import { ConflictException } from "@nestjs/common";
 import { Prisma, RouteRunStopStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { chunks } from "../common/id-chunks";
+import { EMPTIED_BY_MOVE_SKIP_REASON } from "../invoices/customer-move-run";
+import { COMPLETED_AT_COUNTER_SKIP_REASON } from "../orders/counter-sale/complete-at-counter-run";
 import { lockRunOrdersForTerminalStatus } from "./delivery-lines.util";
 
 /**
@@ -34,16 +36,20 @@ export function deliveryEvidenceRefusal(): ConflictException {
   });
 }
 
-/** A RouteRunStop that recorded anything the driver did or captured. Any status past PENDING counts (over-refusal is recoverable). */
+/** The office took the stop's last order off the run: the skip is not something the driver did (W-3620). */
+const OFFICE_SKIPS = [EMPTIED_BY_MOVE_SKIP_REASON, COMPLETED_AT_COUNTER_SKIP_REASON];
+
+/** A RouteRunStop that recorded anything the driver did or captured. Any other status past PENDING counts (over-refusal is recoverable). */
 const STOP_EVIDENCE = [
-  { status: { not: RouteRunStopStatus.PENDING } },
+  { status: { notIn: [RouteRunStopStatus.PENDING, RouteRunStopStatus.SKIPPED] } },
+  { status: RouteRunStopStatus.SKIPPED, skipReason: null },
   { arrivedAt: { not: null } },
   { completedAt: { not: null } },
   { podPhotoUrls: { isEmpty: false } },
   { signatureUrl: { not: null } },
   { podHistory: { not: Prisma.AnyNull } },
   { driverNote: { not: null } },
-  { skipReason: { not: null } },
+  { skipReason: { notIn: OFFICE_SKIPS } }, // null is not "not in" (SQL)
   { ageVerified: true },
   { identityVerified: true },
   { identityType: { not: null } },

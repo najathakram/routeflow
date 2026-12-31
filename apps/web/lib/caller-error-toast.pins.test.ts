@@ -20,6 +20,11 @@ const PAIRS: [string, string, string][] = [
     "inventory",
     "app/(dashboard)/purchase-orders/[id]/PurchaseOrderDetail.tsx",
   ],
+  [
+    "useReopenPurchaseOrder",
+    "inventory",
+    "app/(dashboard)/purchase-orders/[id]/PurchaseOrderDetail.tsx",
+  ],
   ["useLockRegulatedFiling", "tracked-categories", "components/RegulatedFilingsTable.tsx"],
   ["useApplyCreditNote", "credit-notes", "app/(dashboard)/credit-notes/[id]/page.tsx"],
   [

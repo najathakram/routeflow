@@ -104,7 +104,7 @@ describe("every Postgres connection in production source goes through utcPoolCon
     expect(importers).toEqual([...PG_IMPORTERS].sort());
   });
 
-  it("each `new Pool(` takes utcPoolConfig(...), exactly two sites, and no bare Client / PrismaPg(url)", () => {
+  it("each `new Pool(` takes utcPoolConfig(...), exactly three sites, and no bare Client / PrismaPg(url)", () => {
     let wrapped = 0;
     const offenders: string[] = [];
     for (const f of prod) {
@@ -120,6 +120,6 @@ describe("every Postgres connection in production source goes through utcPoolCon
       }
     }
     expect(offenders).toEqual([]);
-    expect(wrapped).toBe(2); // PrismaService and db-locks
+    expect(wrapped).toBe(3); // PrismaService (its pool and the W-3880 one beside it) and db-locks
   });
 });

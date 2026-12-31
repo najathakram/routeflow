@@ -349,6 +349,12 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
     expect(a.send).toHaveBeenCalledTimes(1);
   });
 
+  it("W-3827: the mailed statement reads the customer number", async () => {
+    const a = arrange();
+    await sendCustomerStatementEmail(a.deps, "cust-1");
+    expect(a.findFirst.mock.calls[0][0].select).toMatchObject({ customerNumber: true });
+  });
+
   it("a customer the tenant does not have is a 404 before anything else", async () => {
     const a = arrange({ customer: null });
     await expect(sendCustomerStatementEmail(a.deps, "nope")).rejects.toBeInstanceOf(

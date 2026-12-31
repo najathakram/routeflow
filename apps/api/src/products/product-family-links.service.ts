@@ -6,26 +6,33 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
 import { effectiveCategoryIdsUnder } from "../product-labels/keep-labels-on-reparent";
+import type { FamilyRef } from "@routeflow/types";
 import type { BulkAssignParentDto, UndoFamilyLinkDto } from "./dto/bulk-assign-parent.dto";
 import type { CatalogTx } from "./product-catalog-sync";
 import { MAX_ROWS, ProductFamiliesService } from "./product-families.service";
+import { lockFamilyRow } from "./family-price";
+import { assertNameFree } from "./product-name-rules";
 import { RENAME_ENTITY } from "./family-rename";
 import {
   assertValidParent,
   isAsLinked,
   LINK_STATE_SELECT,
+  linkState,
+  writeFamilyAssigned,
   type HeldState,
   type LinkState,
 } from "./product-parent";
+import { variantNameSave } from "./product-variant-name";
 import { ProductsService } from "./products.service";
 
 type Actor = { actorId: string | null; actorName: string | null };
 /** One request of a press, as its history row keeps it. */
-type Press = { familyId: string; made: boolean; productIds: string[] };
+type Press = { familyId: string; made: boolean; productIds: string[]; via?: "auto" };
 type Linked = {
   id: string;
   labelIds: string[];
@@ -85,6 +92,7 @@ export class ProductFamilyLinksService {
     dto: BulkAssignParentDto,
     linkId: string,
     actorId: string | null,
+    via?: "auto",
   ) {
     const tenantId = this.tenant();
     const productIds = dto.assignments.map((a) => a.id);
@@ -109,7 +117,7 @@ export class ProductFamilyLinksService {
       });
     }
     const labels = await effectiveCategoryIdsUnder(tx, tenantId, familyId, null);
-    const meta: Press = { familyId, made, productIds };
+    const meta: Press = { familyId, made, productIds, ...(via && { via }) };
     await tx.auditLog.create({
       data: {
         tenantId,
@@ -120,7 +128,70 @@ export class ProductFamilyLinksService {
         meta,
       },
     });
-    return { family, made, labelIds: [...(labels ?? [])] };
+    return { family, kind, made, labelIds: [...(labels ?? [])] };
+  }
+
+  /**
+   * N6: new products join one family in one transaction: `link` sends each through update(), too slow for an import of
+   * hundreds. They are in no family, so they lose no label, and only the name can clash; no price, code, pack or stock is
+   * written. Answers who joined: not one changed meanwhile, or whose name the family has. `via` "auto": see `last`.
+   */
+  async joinNew(
+    { id: parentProductId, name: family }: FamilyRef,
+    flavors: ReadonlyArray<{ id: string; name: string; flavor: string }>,
+    linkId: string,
+    actorId: string | null,
+    via?: "auto",
+  ): Promise<string[]> {
+    const tenantId = this.tenant();
+    const work = async (tx: CatalogTx) => {
+      const assignments: Array<{ id: string; variantName: string }> = [];
+      // the names, then the family, then its new products: the lock order of update()
+      for (const { id, name, flavor } of [...flavors].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await assertNameFree(tx, { tenantId, parentProductId, name, family, excludeId: id });
+          assignments.push({ id, variantName: flavor });
+        } catch (err) {
+          if (!(err instanceof ConflictException)) throw err;
+        }
+      }
+      if (!assignments.length) return [];
+      await lockFamilyRow(tx, tenantId, parentProductId);
+      const dto = { parentProductId, assignments };
+      const { kind, labelIds } = await this.open(tx, dto, linkId, actorId, via);
+      const rows: Array<LinkState & { id: string }> = await tx.product.findMany({
+        where: { id: { in: assignments.map((a) => a.id) }, tenantId, variants: { none: {} } },
+        select: { id: true, ...LINK_STATE_SELECT },
+        orderBy: { id: "asc" },
+      });
+      const joined: string[] = [];
+      for (const { id: productId, ...now } of rows) {
+        const before = linkState(now);
+        const sent = { variantName: assignments.find((a) => a.id === productId)!.variantName };
+        const { name, variantName, nameIsWhole } = variantNameSave(
+          before,
+          family,
+          sent,
+          true,
+        ).names;
+        const kindNow = kind === "FAMILY" ? "VARIANT" : before.kind;
+        // eslint-disable-next-line no-await-in-loop
+        const { count } = await tx.product.updateMany({
+          where: { id: productId, tenantId, isActive: true, parentProductId: null, name: now.name },
+          data: { name, variantName, nameIsWhole, kind: kindNow, parentProductId },
+        });
+        if (!count) continue;
+        const move = { fromParentId: null, toParentId: parentProductId, via: "auto" as const };
+        const after = { name, variantName, nameIsWhole, kind: kindNow, parentProductId };
+        const link = { linkId, labelIds, before, after };
+        // eslint-disable-next-line no-await-in-loop
+        await writeFamilyAssigned(tx, { tenantId, actorId, productId, variantName, ...move, link });
+        joined.push(productId);
+      }
+      return joined;
+    };
+    return this.prisma.tenantTransaction(work, { timeout: 60_000 });
   }
 
   /**
@@ -167,14 +238,22 @@ export class ProductFamilyLinksService {
     return { done, kept, left, next: left > 0 ? part[part.length - 1].id : null };
   }
 
-  /** GET /products/family-links/last: the newest press of this business with a product an Undo would still put back. */
+  /**
+   * GET /products/family-links/last: the newest press of this business with a product an Undo would still put back. A file
+   * import counts as one: its note goes with the page. A single new product (N6, "auto") must not take the card's Undo.
+   */
   async last() {
     const tenantId = this.tenant();
     const seen: string[] = [];
     while (seen.length < 20) {
       // eslint-disable-next-line no-await-in-loop -- nearly always the first one
       const press = await this.prisma.forTenant().auditLog.findFirst({
-        where: { tenantId, entityType: "ProductLink", entityId: { notIn: seen } },
+        where: {
+          tenantId,
+          entityType: "ProductLink",
+          entityId: { notIn: seen },
+          meta: { path: ["via"], equals: Prisma.DbNull },
+        },
         orderBy: { createdAt: "desc" },
         select: { entityId: true, createdAt: true },
       });

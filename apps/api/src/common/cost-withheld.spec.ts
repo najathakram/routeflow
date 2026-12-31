@@ -3,7 +3,7 @@ import * as shared from "@routeflow/types";
 import { ResolutionController } from "../import/resolution.controller";
 import { InventoryController } from "../inventory/inventory.controller";
 import { CounterSaleController } from "../orders/counter-sale/counter-sale.controller";
-import { noteNamesCost, redactMovementsPage } from "./cost-fields";
+import { noteNamesCost, redactMovementsPage, redactProductCost } from "./cost-fields";
 import { principal, prismaDenying, readBody } from "./testing/cost-read-harness";
 
 /**
@@ -12,6 +12,8 @@ import { principal, prismaDenying, readBody } from "./testing/cost-read-harness"
  */
 const costs = { averageCost: "4.1000", standardCost: "3.9000" };
 const noCosts = { averageCost: null, standardCost: null };
+// The withheld row itself also says whether a standard cost is stored; parents and variants do not.
+const hiddenRow = { ...noCosts, hasStandardCost: true };
 const product = (c: object) => ({
   id: "p1",
   name: "Acme Cola",
@@ -19,7 +21,11 @@ const product = (c: object) => ({
   currentStock: 7,
   ...c,
 });
-const family = (c: object) => ({ ...product(c), parent: product(c), variants: [product(c)] });
+const family = (c: object, own = c) => ({
+  ...product(own),
+  parent: product(c),
+  variants: [product(c)],
+});
 const line = (o: { cost: string | null; avg: string | null }, extra: object = {}) => ({
   id: "l1",
   countedQty: "7",
@@ -74,24 +80,24 @@ const table: [string, never, string, object, object][] = [
     InventoryController as never,
     "setReorderPoint",
     product(costs),
-    product(noCosts),
+    product(hiddenRow),
   ],
   ...["createVariant", "createBrandNew", "complete"].map(
     (m) =>
-      [`setup ${m}`, ResolutionController, m, family(costs), family(noCosts)] as unknown as [
-        string,
-        never,
-        string,
-        object,
-        object,
-      ],
+      [
+        `setup ${m}`,
+        ResolutionController,
+        m,
+        family(costs),
+        family(noCosts, hiddenRow),
+      ] as unknown as [string, never, string, object, object],
   ),
   [
     "setup queue",
     ResolutionController as never,
     "listIncomplete",
     [product({ standardCost: "3.9" })],
-    [product({ standardCost: null })],
+    [product({ standardCost: null, hasStandardCost: true })],
   ],
   [
     "quick keys",
@@ -104,7 +110,7 @@ const table: [string, never, string, object, object][] = [
     },
     {
       register: "main",
-      keys: [{ productId: "p1", pinned: true, product: family(noCosts) }],
+      keys: [{ productId: "p1", pinned: true, product: family(noCosts, hiddenRow) }],
       cap: 12,
     },
   ],
@@ -125,6 +131,23 @@ describe.each(table)("%s", (_name, controller, method, body, hidden) => {
     await expect(read(UserRole.TENANT_ADMIN, prismaDenying([]))).resolves.toEqual(body);
     await expect(read(UserRole.OPERATOR, prismaDenying([]))).resolves.toEqual(body);
   });
+});
+
+it.each([
+  ["stored", "3.9000", true],
+  ["zero", "0.0000", false],
+  ["none", null, false],
+])("a withheld row, standard cost %s (%s): hasStandardCost %s", (_w, standardCost, has) => {
+  expect(redactProductCost({ id: "p1", standardCost }, false)).toEqual({
+    id: "p1",
+    standardCost: null,
+    hasStandardCost: has,
+  });
+});
+
+it("says nothing about a standard cost that was never read, or to a person who sees costs", () => {
+  expect(redactProductCost({ id: "p1" }, false)).toEqual({ id: "p1" });
+  expect(redactProductCost({ standardCost: "3.9" }, true)).toEqual({ standardCost: "3.9" });
 });
 
 const COUNT_NOTE = "Stock count STOCK_COUNT-3f2b8c1e-5d47-4a90-9c6e-7b1d2e8f4a05";

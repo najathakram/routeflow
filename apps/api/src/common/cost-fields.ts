@@ -116,12 +116,15 @@ export const redactMovementsPage = <T extends { data: object[] }>(page: T, costV
 
 /**
  * W-2207: product reads (list, detail, barcode) follow the shared cost rule. A caller `maySeeCost` refuses gets `null`
- * `averageCost` and `standardCost` on the row, its parent and its variants; prices and pack size stay.
+ * `averageCost` and `standardCost` on the row, its parent and its variants; prices and pack size stay. The row also
+ * says `hasStandardCost` (stored and above 0), so the costing method picker offers Standard without the figure.
  */
 export function redactProductCost<T extends object>(product: T, costVisible: boolean): T {
   if (costVisible) return product;
   const keys = ["averageCost", "standardCost"] as const;
   const row = nullKeys(product as Row, keys);
+  const { standardCost } = product as Row;
+  if (standardCost !== undefined) row.hasStandardCost = Number(standardCost) > 0;
   if (row.parent && typeof row.parent === "object") row.parent = nullKeys(row.parent as Row, keys);
   if ("variants" in row) row.variants = mapRows(row.variants, keys);
   return row as T;

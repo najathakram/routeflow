@@ -21,7 +21,7 @@ export const APP_SESSION_TIME_ZONE_SQL = "SET TIME ZONE 'UTC'";
  *    pooling, so this changes nothing there.)
  *
  * Every `new Pool(` in production source is built from `utcPoolConfig(...)` (pinned by `pg-session.spec.ts`):
- * the Prisma adapter's pool (`PrismaService`) and the advisory-lock pools (`db-locks.ts`).
+ * the Prisma adapter's pools (`PrismaService`) and the advisory-lock pools (`db-locks.ts`).
  */
 export function utcPoolConfig<C extends PoolConfig>(
   config: C,
