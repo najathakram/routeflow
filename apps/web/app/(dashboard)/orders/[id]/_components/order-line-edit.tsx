@@ -66,6 +66,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { newProductPrefill, type PrefillDoor } from "@/lib/product-prefill";
 import { resolveProductByCode } from "@/lib/barcode-resolve";
 import * as scan from "../scan-level-line";
+import { Figure } from "./OrderEditTotalBox";
 import { OrderEditTotals } from "./OrderEditTotals";
 import { storedPackBasis } from "../stored-pack-basis";
 import { lineDisplayPack, lineOwnPack } from "@/lib/line-own-pack";
@@ -844,11 +845,16 @@ export function EditableLineItems({
   savedLines,
   creditedLineIds,
   customerPrices,
+  figureOf = (it) => ({ subtotal: editLineSubtotal(it), freeUnits: editLineFreeUnits(it) }),
+  figuresPending = false,
 }: {
   /** W-3138: the stored lines this edit is judged against, those with a credit or a return, and the customer's own rows. */
   savedLines?: OrderItem[];
   creditedLineIds?: string[];
   customerPrices?: unknown;
+  /** W-3683: a row's money and free units; the order page passes the server's, and undefined shows a dash. */
+  figureOf?: (item: EditItemState) => { subtotal: number; freeUnits: number } | undefined;
+  figuresPending?: boolean;
   /** F08: edit opened from the keyboard - focus the first quantity instead of the scan bar. */
   focusFirstQty?: boolean;
   items: EditItemState[];
@@ -1345,16 +1351,16 @@ export function EditableLineItems({
               )}
 
             {/* BUY_N_GET_M: name the units the live total below nets off. */}
-            {!item.cancelled && editLineFreeUnits(item) > 0 && (
+            {!item.cancelled && !!figureOf(item)?.freeUnits && (
               <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">
-                {editLineFreeUnits(item)} free
+                {figureOf(item)?.freeUnits} free
               </span>
             )}
 
             {/* Live line total */}
             {!item.cancelled && (
               <span className="money w-20 shrink-0 text-right text-sm font-semibold text-navy">
-                {formatMoney(editLineSubtotal(item))}
+                <Figure value={figureOf(item)?.subtotal} pending={figuresPending} />
               </span>
             )}
 
