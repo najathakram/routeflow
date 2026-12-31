@@ -93,6 +93,11 @@
     "search": "E2E-FIX-ORD-OVERDUE",
     "field": "orderNumber"
   },
+  "order.parcel": {
+    "path": "/orders",
+    "search": "E2E-FIX-ORD-PARCEL",
+    "field": "orderNumber"
+  },
   "order.pending": {
     "path": "/orders",
     "search": "E2E-FIX-ORD-PENDINV",

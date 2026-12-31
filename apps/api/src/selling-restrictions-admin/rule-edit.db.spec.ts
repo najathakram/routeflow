@@ -296,7 +296,7 @@ describeDb("row 509 PR3: edit a rule in place, with history — real Postgres", 
     expect((await preview(rule.id, { effectiveFrom: "2025-06-01T00:00:00.000Z" })).changes).toEqual(
       [{ field: "window", direction: "TIGHTENS" }],
     );
-    expect((await preview(rule.id, { effectiveTo: "2027-01-01T00:00:00.000Z" })).changes).toEqual([
+    expect((await preview(rule.id, { effectiveTo: "2099-01-01T00:00:00.000Z" })).changes).toEqual([
       { field: "window", direction: "LOOSENS" },
     ]);
   });

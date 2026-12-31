@@ -5,7 +5,7 @@ import {
   OrderInlineReturnsSection,
   type OrderInlineReturnsSectionHandle,
 } from "./OrderInlineReturnsSection";
-import { netOfReturn } from "./useCounterInlineReturn";
+import { netOfReturn } from "./net-of-return";
 import { RETURN_SAVE_BLOCKED, useOrderInlineReturnSave } from "./use-order-inline-return-save";
 import type { InlineReturnQuoteResponse } from "@routeflow/types";
 import type { OrderItemsSave } from "@/lib/api/orders";

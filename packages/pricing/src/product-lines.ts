@@ -1,5 +1,6 @@
 import { summarizeByFamily, type CountableLine, type FamilyRow } from "./line-counts";
 import { productFamily, wrapBetween, type FamilyProduct } from "./product-totals";
+import { PRODUCT_NAME_SEPARATOR, stripParentPrefix } from "./product-variant-name";
 
 /** W-2719: a product line a person confirmed: its name, and the whole names of the products in it. */
 export interface ProductLine {
@@ -244,25 +245,33 @@ export const flavorInName = (name: string): string | null =>
 const wordsAfterNumbers = (name: string): string =>
   [...joinUnits(name).matchAll(NUMBER_AND_WORD)].map((m) => m[1]).join(" ");
 
-/** The value most of them have; the first one of two that are even. */
-function mostUsed<T>(values: T[]): T {
+/** Each value once, the one most of them have first; of two that are even, the first one. */
+function mostFirst<T>(values: T[]): T[] {
   const counts = new Map<T, number>();
   for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1])[0][0];
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([v]) => v);
 }
+export const mostUsed = <T>(values: T[]): T => mostFirst(values)[0];
 
 type Member<P> = NonNullable<ReturnType<typeof splitName>> & { p: P; line: string };
 
-/** The products of no linked family, by what their names say without the flavor. */
+/** The products of no linked family (or, `withFamilies`, those too), by what their names say without the flavor. */
 function groupByStart<P extends FamilyProduct>(
   products: Iterable<P>,
   read: (name: string) => ReturnType<typeof splitName>,
+  withFamilies = false,
 ): Map<string, Member<P>[]> {
   const all = [...products];
   const parents = new Set(all.map((p) => p.parentProductId));
   const groups = new Map<string, Member<P>[]>();
   for (const p of all) {
-    const split = p.parentProductId || parents.has(p.id) ? null : read(p.name);
+    const isOut = parents.has(p.id) || (withFamilies ? p.kind === "FAMILY" : p.parentProductId);
+    // an old short row says only its flavor: with its family's name in front it says its line too
+    const family = p.nameIsWhole || !p.parentProductId ? undefined : p.parent?.name;
+    const name = family
+      ? family + PRODUCT_NAME_SEPARATOR + stripParentPrefix(p.name, family)
+      : p.name;
+    const split = isOut ? null : read(name);
     if (!split) continue;
     const line = [split.start, ...split.more.map((w) => w.toUpperCase())].join(" ");
     const group = groups.get(split.key) ?? [];
@@ -308,7 +317,7 @@ export function flavorGroups(
 
 /** What to check before a line is ticked; `odd`: the flavors that differ from most of the line. */
 export interface ProductLineDoubt {
-  why: "price" | "pack" | "word" | "words" | "turn" | "size" | "brand" | "two";
+  why: "price" | "pack" | "word" | "words" | "turn" | "size" | "brand" | "two" | "families";
   odd: string[];
 }
 
@@ -316,16 +325,27 @@ export interface ProductLineDoubt {
  * The lines worth offering, the biggest first: two or more names that are the same without their flavor, at
  * least one of them in no line yet. `products` are the new ones, `known` that a person confirmed the line before.
  * `text` is what the card shows: the flavor, or the whole name when its beginning is typed another way.
+ * `families` (W-3743): linked products are known members too, so a new flavor is offered to the family they are in.
+ * Then `families` of a line names it, the one with most of them first; a second one is a doubt.
  */
 export function findProductLines<
   P extends FamilyProduct & { pricePerUnit?: unknown; unitsPerBox?: unknown },
->(catalog: ReadonlyArray<P>, picked: ReadonlyArray<ProductLine>) {
+>(
+  catalog: ReadonlyArray<P>,
+  picked: ReadonlyArray<ProductLine>,
+  { families: withFamilies = false }: { families?: boolean } = {},
+) {
   const lineOf = lineByProduct(picked);
-  const isNew = ({ p }: Member<P>) => !lineOf.has(same(p.name));
-  return [...groupByStart(catalog, (name) => splitName(...withoutCountry(name))).values()]
+  const isNew = ({ p }: Member<P>) => !p.parentProductId && !lineOf.has(same(p.name));
+  const read = (name: string) => splitName(...withoutCountry(name));
+  return [...groupByStart(catalog, read, withFamilies).values()]
     .flatMap((all) => {
       if (all.length < 2 || !all.some(isNew)) return [];
-      const known = all.every(isNew) ? undefined : lineByStart(picked).get(all[0].key);
+      const families = mostFirst(
+        all.flatMap(({ p }) => (p.parentProductId && p.parent ? [p.parentProductId] : [])),
+      ).map((id) => ({ id, name: all.find(({ p }) => p.parentProductId === id)!.p.parent!.name }));
+      const known =
+        families[0]?.name ?? (all.every(isNew) ? undefined : lineByStart(picked).get(all[0].key));
       // a saved line is measured by what a person confirmed: many new products can't become the usual
       const base = known ? all.filter((m) => !isNew(m)) : all;
       const { name, flavorOf } = titleOf(base);
@@ -355,10 +375,11 @@ export function findProductLines<
       if (!known && !hasNumber(name)) doubts.push({ why: "size", odd: [] });
       else if (!known && isBrandOnly(name)) doubts.push({ why: "brand", odd: [] });
       if (!known && all.length < 3) doubts.push({ why: "two", odd: [] });
+      if (families.length > 1) doubts.push({ why: "families", odd: families.map((f) => f.name) });
       const products = fresh
-        .map(({ p, text }) => ({ name: p.name, text }))
+        .map(({ p, text }) => ({ id: p.id, name: p.name, text }))
         .sort((a, b) => a.text.localeCompare(b.text));
-      return [{ name: known ?? name, known: !!known, products, doubts }];
+      return [{ name: known ?? name, known: !!known, families, products, doubts }];
     })
     .sort((a, b) => b.products.length - a.products.length);
 }

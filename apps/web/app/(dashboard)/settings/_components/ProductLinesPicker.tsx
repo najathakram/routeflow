@@ -6,6 +6,7 @@ import {
   changeProductLines,
   findProductLines,
   lineNameKey,
+  mostUsed,
   parseProductLines,
   type FamilyProduct,
   type ProductLine,
@@ -13,6 +14,9 @@ import {
 } from "@routeflow/pricing";
 import { useCatalogWhenOpen } from "@/lib/api/catalog-when-open";
 import type { InvoiceSettingsUpdate } from "@/lib/api/invoices";
+import { useDeniedGroupsState, usePermissionsReadFailed } from "@/lib/api/my-permissions";
+import { familyCount, productCount, useFamilyLinks } from "@/lib/api/product-family-links";
+import { formatDateTime } from "@/lib/format";
 
 const countOf = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
 const WHY: Record<ProductLineDoubt["why"], string> = {
@@ -24,11 +28,17 @@ const WHY: Record<ProductLineDoubt["why"], string> = {
   size: "No size in the name",
   brand: "Only a brand and a pack count in the name",
   two: "Only two products",
+  families: "More than one family fits",
 };
-const reasonOf = ({ why, odd }: ProductLineDoubt): string =>
+const NO_LINES: ProductLine[] = [];
+const reasonOf = ({ why, odd }: ProductLineDoubt, families: boolean): string =>
   WHY[why] +
   (odd.length ? `: ${odd.join(", ")}` : "") +
-  (why === "turn" ? ". You can rename a line after you add it" : "");
+  (why !== "turn"
+    ? ""
+    : families
+      ? ". Tick it to change its name"
+      : ". You can rename a line after you add it");
 
 /** What a line holds, always in view: an unknown word may be a size, and only the reader can tell (W-2719). */
 const Names = ({ of }: { of: string[] }) => (
@@ -48,6 +58,7 @@ type Undo = { title: string; change: InvoiceSettingsUpdate };
 /**
  * W-2719: RouteFlow finds product lines and shows every product in them; what the business adds is what
  * "Total by product" adds up. The whole catalog is read only after the button is pressed.
+ * W-3743: who may change products makes real families of them instead, and names saved before are offered as families.
  */
 export function ProductLinesPicker({
   picked,
@@ -64,6 +75,16 @@ export function ProductLinesPicker({
   save: (change: InvoiceSettingsUpdate, what: string, done?: Done, undo?: Undo) => void;
   box: (label: string, on: boolean, tick: (on: boolean) => void, note?: string) => React.ReactNode;
 }) {
+  const { denied, pending } = useDeniedGroupsState();
+  const isUnread = usePermissionsReadFailed();
+  const families = !pending && !isUnread && !denied.includes("CATALOG");
+  const links = useFamilyLinks(families);
+  const { last, running, outcome } = links;
+  const what = families ? "families" : "lines";
+  const busy = !!saving || !!running;
+  const result = React.useRef<HTMLDivElement>(null);
+  /** The products left out of a ticked line, by product id. */
+  const [out, setOut] = React.useState<string[]>([]);
   const [asked, setAsked] = React.useState(false);
   const catalog = useCatalogWhenOpen(asked, { isActive: true });
   /** The ticked lines, by `id`. RouteFlow ticks none by itself. */
@@ -80,19 +101,31 @@ export function ProductLinesPicker({
   const [refused, setRefused] = React.useState<Record<string, string>>({}); // why, by line
   const products = catalog.data?.data;
   const found = React.useMemo(
-    () => findProductLines<FamilyProduct>(products ?? [], picked),
-    [products, picked],
+    () =>
+      findProductLines<FamilyProduct & { nameIsWhole?: boolean; kind?: string | null }>(
+        products ?? [],
+        families ? NO_LINES : picked,
+        { families },
+      ),
+    [products, picked, families],
   );
+  const lineOf = new Map(picked.flatMap((l) => l.products.map((p) => [p, l.name])));
   const saved = new Set(picked.map((l) => lineNameKey(l.name)));
   const lines = found.map((line) => {
     // a tick is for these products and notes: with another one, the line is a new offer
     const id = JSON.stringify([line.name, line.doubts, line.products.map((p) => p.name)]);
     // a saved line has this name (two offers never share one): only then a person types one before Add
-    const twin = !line.known && saved.has(lineNameKey(line.name));
-    const final = (twin && typed[id]?.trim()) || line.name;
-    return { ...line, id, twin, final, why: line.doubts.map(reasonOf), on: ticks.includes(id) };
+    const twin = !families && !line.known && saved.has(lineNameKey(line.name));
+    // a family is offered under the name a person gave these products before
+    const given =
+      !families || line.known ? [] : line.products.flatMap((p) => lineOf.get(p.name) ?? []);
+    const name = mostUsed(given) || line.name;
+    const final = ((twin || (families && !line.known)) && typed[id]?.trim()) || name;
+    const take = line.products.filter((p) => !out.includes(p.id));
+    const why = line.doubts.map((d) => reasonOf(d, families));
+    return { ...line, id, name, twin, final, take, why, on: ticks.includes(id) };
   });
-  const chosen = lines.filter((line) => line.on);
+  const chosen = lines.filter((line) => line.on && line.take.length);
   const unsure = lines.filter((line) => line.doubts.length);
   const plain = lines.filter((line) => !line.doubts.length);
   const isAllOn = plain.every((line) => line.on);
@@ -101,11 +134,10 @@ export function ProductLinesPicker({
   /** Names that put two lines in one total. New products of a saved line belong there. */
   const joined = add.flatMap(({ name }) => {
     const rows = chosen.filter((l) => lineNameKey(l.final) === lineNameKey(name));
-    const isTwo = saved.has(lineNameKey(name)) || rows.length > 1;
+    const isTwo = (!families && saved.has(lineNameKey(name))) || rows.length > 1;
     return isTwo && rows.some((l) => !l.known) ? [name] : [];
   });
 
-  const lineOf = new Map(picked.flatMap((l) => l.products.map((p) => [p, l.name])));
   const isIn = (p: string, name: string) => lineNameKey(lineOf.get(p) ?? "") === lineNameKey(name);
   /** The part of it that stands in its lines now: Undo takes back that, and nothing saved elsewhere or before. */
   const undoable = tapped
@@ -121,7 +153,7 @@ export function ProductLinesPicker({
 
   const say = (what: string, of: string[]) => (of.length ? `${what}: ${of.join("; ")}.` : "");
   const notice = chosen.length
-    ? say("These lines have the same name and become one total", joined)
+    ? say(`These ${what} have the same name and become one${families ? "" : " total"}`, joined)
     : `${say("Already saved in another line, so they stay there", stayed)} ${say("Already saved before you pressed Add, so Undo leaves them", old)}`.trim();
 
   const change = (names: InvoiceSettingsUpdate, row = -1, done?: Done, undo?: Undo) => {
@@ -155,13 +187,46 @@ export function ProductLinesPicker({
     (boxes[row] ?? boxes.at(-1) ?? heading.current)?.focus({ preventScroll: true });
   }, [picked]);
 
-  const offer = ({ id, name, known, twin, products: inLine, why, on }: (typeof lines)[number]) => {
-    const count = countOf(inLine.length, known ? "new product" : "product");
-    const note = [count, ...why].join(". ") + (why.length ? "." : "");
+  React.useEffect(() => {
+    // the button that was pressed can be far below, or gone: go to what it did
+    const at = document.activeElement;
+    if (outcome && (at === document.body || heading.current?.parentElement?.contains(at)))
+      result.current?.focus();
+  }, [outcome]);
+  const makeFamilies = async () => {
+    const orders = chosen.map((l) => ({
+      id: l.id,
+      name: l.final,
+      familyId: l.families[0]?.id,
+      products: l.take,
+    }));
+    const done = await links.make(orders);
+    setTicks((now) => now.filter((id) => !done.includes(id)));
+  };
+  const keysOf = (of: typeof lines) => new Set(of.map((l) => lineNameKey(l.final))).size;
+  const made = keysOf(chosen.filter((l) => !l.known));
+  const grown = keysOf(chosen.filter((l) => l.known));
+  const makeLabel =
+    [
+      made && `Make ${familyCount(made)}`,
+      grown && (made ? `add to ${grown}` : `Add to ${familyCount(grown)}`),
+    ]
+      .filter(Boolean)
+      .join(" and ") || "Make families";
+
+  const offer = (line: (typeof lines)[number]) => {
+    const { id, name, known, twin, products: inLine, take, why, on } = line;
+    const all = countOf(inLine.length, known ? "new product" : "product");
+    const isPart = families && take.length < inLine.length;
+    const count = isPart ? `${take.length} of ${all}` : all;
+    const flavors = `${countOf(inLine.length, "new flavor")} for ${name}`;
+    const note =
+      [...(families && known && !isPart ? [] : [count]), ...why].join(". ") +
+      (why.length ? "." : "");
     const tick = (now: boolean) => setTicks(now ? [...ticks, id] : ticks.filter((t) => t !== id));
     return (
       <div key={id}>
-        {box(name, on, tick, note)}
+        {box(families && known ? flavors : name, on, tick, note)}
         <Names of={inLine.map((p) => p.text)} />
         {on && twin && (
           <div className="ml-7 pb-3">
@@ -175,6 +240,29 @@ export function ProductLinesPicker({
             />
           </div>
         )}
+        {on && families && (
+          <details className="ml-7 pb-3">
+            <summary className="cursor-pointer py-3 text-sm text-navy">
+              {known ? "Leave products out" : "Change the name or leave products out"}
+              <span className="sr-only"> of {name}</span>
+            </summary>
+            {!known && (
+              <Input
+                label={`Family name for ${name}`}
+                maxLength={200}
+                value={typed[id] ?? name}
+                onChange={(e) => setTyped({ ...typed, [id]: e.target.value })}
+              />
+            )}
+            {inLine.map((p) => (
+              <React.Fragment key={p.id}>
+                {box(p.name, !out.includes(p.id), (now) =>
+                  setOut(now ? out.filter((o) => o !== p.id) : [...out, p.id]),
+                )}
+              </React.Fragment>
+            ))}
+          </details>
+        )}
       </div>
     );
   };
@@ -182,7 +270,35 @@ export function ProductLinesPicker({
   /** Above the lines and below them: ticked, the list can be 25 phone screens long. */
   const buttons = (margin = "") => (
     <>
-      {lines.length > 0 && (
+      {families && lines.length > 0 && (
+        <Button
+          size="sm"
+          className={`${margin} min-h-[44px] aria-disabled:opacity-50`}
+          aria-disabled={busy || !chosen.length}
+          onClick={() => !busy && chosen.length && void makeFamilies()}
+        >
+          {running?.what === "make" ? running.text : makeLabel}
+        </Button>
+      )}
+      {families && last && (
+        <>
+          <Button
+            variant="secondary"
+            size="sm"
+            className={`${margin} min-h-[44px] aria-disabled:opacity-50`}
+            aria-disabled={busy || links.isReadingLast}
+            onClick={() => !busy && !links.isReadingLast && void links.undo(last)}
+          >
+            {running?.what === "undo"
+              ? running.text
+              : `Undo grouping ${productCount(last.products)}`}
+          </Button>
+          <p className="w-full text-xs text-navy/70">
+            {`Grouped last: ${productCount(last.products)} in ${familyCount(last.families)}, ${formatDateTime(last.at)}.`}
+          </p>
+        </>
+      )}
+      {!families && lines.length > 0 && (
         <Button
           size="sm"
           className={`${margin} aria-disabled:opacity-50`}
@@ -216,10 +332,12 @@ export function ProductLinesPicker({
   return (
     <section aria-labelledby="product-lines" className="mt-4 border-t border-surface-border pt-4">
       <h4 id="product-lines" ref={heading} tabIndex={-1} className="text-sm font-medium text-navy">
-        Product lines
+        Product {what}
       </h4>
       <p className="mb-3 text-xs text-navy/70">
-        RouteFlow suggests lines by the names of your products. You choose the ones to add up.
+        {families
+          ? "RouteFlow suggests families by the names of your products. Each product keeps its name, price and stock. The family is only a heading, and Undo takes it back."
+          : "RouteFlow suggests lines by the names of your products. You choose the ones to add up."}
       </p>
       <Button
         variant="secondary"
@@ -232,22 +350,51 @@ export function ProductLinesPicker({
           setAsked(true);
         }}
       >
-        Find product lines
+        Find product {what}
       </Button>
       <p role="status" className="mt-2 text-xs text-navy/70">
-        {catalog.isFetching
-          ? "Reading your products…"
-          : catalog.isError
-            ? "Couldn't read your products."
-            : products && !lines.length && "No new product lines found."}
+        {running
+          ? "Keep this page open. If you leave, what is done stays, and you can press again for the rest."
+          : catalog.isFetching
+            ? "Reading your products…"
+            : catalog.isError
+              ? "Couldn't read your products."
+              : products && !lines.length && `No new product ${what} found.`}
       </p>
-      {(plain.length > 0 || (lines.length > 0 && (undoable.length > 0 || notice))) && (
+      <div ref={result} tabIndex={-1} className="text-sm text-navy">
+        {outcome?.text && <p className="mt-2">{outcome.text}</p>}
+        {!!outcome?.left.length && (
+          <>
+            <p className="mt-2 font-medium">These stayed as they were:</p>
+            <ul className="list-disc pl-5">
+              {outcome.left.map(({ name, reason }, i) => (
+                <li key={i} className="break-words">{`${name}: ${reason}`}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+      {families && links.isLastUnread && (
+        <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-navy">
+          Couldn&apos;t read what was grouped last, so Undo isn&apos;t shown.
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-[44px] aria-disabled:opacity-50"
+            aria-disabled={links.isReadingLast}
+            onClick={() => !links.isReadingLast && links.readLast()}
+          >
+            Try again
+          </Button>
+        </div>
+      )}
+      {(plain.length > 0 || (lines.length > 0 && (families || undoable.length > 0 || notice))) && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           {plain.length > 0 && (
             <Button
               variant="secondary"
               size="sm"
-              className="aria-disabled:opacity-50"
+              className={`${families ? "min-h-[44px] " : ""}aria-disabled:opacity-50`}
               aria-disabled={!!saving}
               aria-describedby="tick-all-note"
               onClick={() =>
@@ -261,8 +408,8 @@ export function ProductLinesPicker({
           {notice && <p className="w-full break-words text-sm text-navy">{notice}</p>}
           {plain.length > 0 && (
             <p id="tick-all-note" className="min-w-0 flex-1 basis-60 text-xs text-navy/70">
-              Read the names under each line first: each ticked line becomes one total. Lines under
-              Check these first are ticked by hand.
+              Read the names under each line first: each ticked line becomes one{" "}
+              {families ? "family" : "total"}. Lines under Check these first are ticked by hand.
             </p>
           )}
         </div>
@@ -284,7 +431,9 @@ export function ProductLinesPicker({
             {`${countOf(picked.length, "product line")} added`}
           </summary>
           <p className="text-xs text-navy/70">
-            Products grouped as variants count with their group instead.
+            {families
+              ? "Products in a family count with their family instead."
+              : "Products grouped as variants count with their group instead."}
           </p>
           {picked.map(({ name, products: inLine }, row) => (
             <div key={name}>

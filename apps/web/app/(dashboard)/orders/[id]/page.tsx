@@ -1317,13 +1317,15 @@ export default function OrderDetailPage() {
           {/* OUT_FOR_DELIVERY actions */}
           {access.staff && localStatus === "OUT_FOR_DELIVERY" && (
             <>
-              <OutForDeliveryPrimary
-                fulfillPath={order.fulfillPath}
-                handOverLabel={isPos ? "Hand over" : undefined}
-                onHandOver={() => setPickupOpen(true)}
-                onDeliver={handleDeliver}
-                pending={updateStatus.isPending}
-              />
+              <BackToDeliveredTier order={order} onDelivered={() => setLocalStatus("DELIVERED")}>
+                <OutForDeliveryPrimary
+                  fulfillPath={order.fulfillPath}
+                  handOverLabel={isPos ? "Hand over" : undefined}
+                  onHandOver={() => setPickupOpen(true)}
+                  onDeliver={handleDeliver}
+                  pending={updateStatus.isPending}
+                />
+              </BackToDeliveredTier>
               <CompleteAtCounterAction order={order} status={localStatus} onOpen={openComplete} />
               {!phone && (
                 <ActionTier tier="secondary">
