@@ -3016,9 +3016,8 @@ export class RoutesService {
         // 4. Reset stop (incl. Phase 4 W7b regulated POD capture so a re-completion
         // must re-capture the age/ID checks; requirement flags are re-derived then).
         // B120: the audit row above is the who/when trail; `podHistory` is the
-        // stop-local, append-only pointer archive the F01 schema batch added for
-        // exactly this write (schema.prisma RouteRunStop.podHistory), so a stop
-        // read surface can recover displaced evidence without an AuditLog query.
+        // stop-local, append-only pointer archive for exactly this write (F01), so a
+        // stop read can recover displaced evidence without an AuditLog query.
         // Prisma has no `push` for Json, so prior entries are re-spread; nothing
         // is appended when the reopen displaces no pointers (a SKIPPED stop).
         const displaced =
@@ -3040,6 +3039,7 @@ export class RoutesService {
           where: { id: stopId },
           data: {
             status: "PENDING",
+            skipReason: null,
             completedAt: null,
             arrivedAt: null,
             driverNote: null,
