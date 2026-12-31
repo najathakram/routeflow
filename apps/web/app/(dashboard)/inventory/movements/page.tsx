@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { MovementsExportButton } from "./_components/MovementsExportButton";
+import { noteNamesCost } from "./note-names-cost";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Badge, Button, ScrollShadow, cn, badgeStatusLabel } from "@routeflow/ui/web";
@@ -13,6 +14,7 @@ import {
 } from "@routeflow/types";
 import { usePageTitle } from "@/lib/page-title-context";
 import { costHidden } from "@routeflow/types";
+import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useStockMovements } from "@/lib/api/inventory";
 import { useProducts } from "@/lib/api/products";
@@ -132,7 +134,8 @@ export default function MovementsPage() {
     <div className="space-y-5 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-2xl font-bold text-navy">Stock Movements</h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <CostEye />
           <MovementsExportButton
             total={meta?.total ?? movements.length}
             loading={isLoading}
@@ -301,18 +304,18 @@ export default function MovementsPage() {
                     </td>
                     <td className="px-4 py-3 text-navy/70">
                       {m.unitCost != null ? (
-                        `$${Number(m.unitCost).toFixed(4)}`
+                        <Cost>{`$${Number(m.unitCost).toFixed(4)}`}</Cost>
                       ) : costHidden(data) ? (
                         <HiddenCost />
                       ) : m.type === "LANDED_COST" && m.costValue != null ? (
-                        <>
+                        <Cost>
                           {formatMoney(Math.abs(Number(m.costValue)))}
                           <span className="block text-xs text-navy/70">
                             {Number(m.costValue) < 0
                               ? "taken off stock value"
                               : "added to stock value"}
                           </span>
-                        </>
+                        </Cost>
                       ) : (
                         "—"
                       )}
@@ -331,7 +334,13 @@ export default function MovementsPage() {
                     </td>
                     <td className="px-4 py-3 font-mono text-navy/70">{m.reference ?? "—"}</td>
                     <td className="px-4 py-3 text-navy/70">{movementReason(m)}</td>
-                    <td className="px-4 py-3 text-navy/70">{movementNoteLabel(m.notes)}</td>
+                    <td className="px-4 py-3 text-navy/70">
+                      {noteNamesCost(m.type, m.notes) ? (
+                        <Cost>{movementNoteLabel(m.notes)}</Cost>
+                      ) : (
+                        movementNoteLabel(m.notes)
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-navy/70">{m.performedBy?.username ?? "—"}</td>
                   </tr>
                 );

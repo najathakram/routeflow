@@ -79,15 +79,10 @@ import {
 import { fmt, fmtCalendarDate, fmtDate, displayEmail } from "@/lib/formatting";
 import { orderDateColumn, orderStatusColumn } from "@/lib/order-list-columns";
 import { statementMoney } from "@/lib/customer-statement-display";
-import {
-  isSpecialTier,
-  getTierPrice,
-  customerLinePrice,
-  computeMarginFraction,
-  classifyMargin,
-} from "@routeflow/pricing";
+import { isSpecialTier, getTierPrice, customerLinePrice } from "@routeflow/pricing";
 import { paymentSourceLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
-import { useMarginConfig } from "@/lib/api/margin";
+import { CostEye } from "@/components/cost/CostDisplay";
+import { TierMargin } from "./tier-margin";
 import { useTierLabels } from "@/lib/api/tier-labels";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { tierLabel } from "@/lib/tier-label";
@@ -912,9 +907,6 @@ function SpecialPricesTab({ customerId }: { customerId: string }) {
   const deletePrice = useDeleteCustomerPrice();
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
   const { data: tierLabels } = useTierLabels();
-  // Their price vs cost now — the Price Memory margin column (pos-cost-roles §1).
-  const { data: marginConfig } = useMarginConfig();
-  const marginFloor = marginConfig?.defaultMarginFloor ?? 0.15;
 
   const [isModalOpen, setIsModalOpen] = React.useState(false);
   const [editingPrice, setEditingPrice] = React.useState<CustomerPrice | null>(null);
@@ -1150,9 +1142,12 @@ function SpecialPricesTab({ customerId }: { customerId: string }) {
                 : "Pick a different pricing tier for specific products. These take precedence over the customer's default tier."}
             </p>
           </div>
-          <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openAdd}>
-            Add tier override
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {priceList.some((cp) => cp.product?.averageCost != null) && <CostEye />}
+            <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openAdd}>
+              Add tier override
+            </Button>
+          </div>
         </div>
 
         {isLoading ? (
@@ -1272,23 +1267,10 @@ function SpecialPricesTab({ customerId }: { customerId: string }) {
                           )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs">
-                        {(() => {
-                          const margin = computeMarginFraction(
-                            tierPrice,
-                            cp.product?.averageCost != null ? Number(cp.product.averageCost) : null,
-                            cp.product?.unitsPerBox,
-                          );
-                          if (margin == null || priceUnconfirmed)
-                            return <span className="text-navy/30">{"\u2014"}</span>;
-                          const cls = classifyMargin(margin, marginFloor);
-                          const color =
-                            cls === "belowFloor" || cls === "belowCost"
-                              ? "text-danger"
-                              : cls === "warn"
-                                ? "text-amber-600"
-                                : "text-success";
-                          return <span className={color}>{(margin * 100).toFixed(1)}%</span>;
-                        })()}
+                        <TierMargin
+                          price={priceUnconfirmed ? null : tierPrice}
+                          product={cp.product}
+                        />
                       </td>
                       <td className="px-4 py-3 text-sm text-navy/70">{cp.notes ?? "\u2014"}</td>
                       <td className="px-6 py-3 text-right">

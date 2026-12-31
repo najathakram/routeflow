@@ -5,8 +5,11 @@ import { Download } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import { csvFilename, downloadCsvBlob } from "@/lib/export";
-import { exportTailWarning } from "@/lib/csv-export-request";
+import { csvFilename, downloadCsv, downloadCsvBlob } from "@/lib/export";
+import { blobText, exportTailWarning } from "@/lib/csv-export-request";
+import { splitCsv } from "@/lib/parse-products-csv";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
+import { noteNamesCost } from "../note-names-cost";
 
 export interface MovementsExportFilters {
   productId?: string;
@@ -17,6 +20,16 @@ export interface MovementsExportFilters {
 }
 
 const EMPTY_TIP = "Nothing to export — no movements match these filters";
+
+/** Costs are hidden on the page: the same file with its cost cells empty. Without a known cost column there is no file. */
+async function saveWithoutCosts(filename: string, blob: Blob) {
+  const [header = [], ...rows] = splitCsv(await blobText(blob));
+  const [type, cost, notes] = ["Type", "Unit cost", "Notes"].map((h) => header.indexOf(h));
+  if (type < 0 || cost < 0 || notes < 0) throw new Error("unknown export columns");
+  const blank = (row: string[]) =>
+    row.map((c, i) => (i === cost || (i === notes && noteNamesCost(row[type], c)) ? "" : c));
+  downloadCsv(filename, header, rows.map(blank));
+}
 
 /**
  * "Export" for the stock-movements list — `GET /inventory/movements/export.csv` with the list's own
@@ -36,6 +49,7 @@ export function MovementsExportButton({
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { shown: costShown } = useCostDisplay();
   const [busy, setBusy] = React.useState(false);
 
   if (user?.role !== "OPERATOR" && user?.role !== "TENANT_ADMIN") return null;
@@ -56,7 +70,9 @@ export function MovementsExportButton({
         },
         responseType: "blob",
       });
-      downloadCsvBlob(csvFilename("inventory-movements", filters.from, filters.to), res.data);
+      const filename = csvFilename("inventory-movements", filters.from, filters.to);
+      if (costShown) downloadCsvBlob(filename, res.data);
+      else await saveWithoutCosts(filename, res.data);
       if (await exportTailWarning(res.data)) {
         toast({
           title: "Export may be incomplete",
