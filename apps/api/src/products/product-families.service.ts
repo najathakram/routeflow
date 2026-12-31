@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { FamilyRowConflict } from "@routeflow/types";
-import { roundMoney, roundUnitCost, type FamilyLadderRow } from "@routeflow/pricing";
+import { mostUsed, roundMoney, roundUnitCost, type FamilyLadderRow } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertSafeProductNames } from "../common/text-cell-guards";
 import { AuditService } from "../audit/audit.service";
@@ -73,7 +73,7 @@ import { blankToUndefined } from "./dto/family.dto";
  * is a 409 FAMILY_ROWS_CONFLICT listing EVERY conflicting row. The cap is 200 rows per call.
  */
 const CODE_FIELDS: readonly CodeField[] = ["sku", "barcode", "unitSku"];
-const MAX_ROWS = 200;
+export const MAX_ROWS = 200;
 
 /**
  * B998: a formula-led VARIANT name is refused with the same TEXT_CELL_FORMULA_LEAD body as ever, plus WHICH row: the 0-based
@@ -265,6 +265,26 @@ export class ProductFamiliesService {
       actor: { id: input.actorId ?? null, name: null },
     });
     return family;
+  }
+
+  /**
+   * W-3743: the product with this name, or a new heading at the price most of `ids` have. Under the name's lock:
+   * whoever comes second finds the first one's heading. A sold product can be it too.
+   */
+  async findOrMakeFamily(tx: CatalogTx, name: string, ids: string[], actorId: string | null) {
+    assertSafeProductNames({ name });
+    const tenantId = this.tenant();
+    const [taken] = await this.reserveFamilyName(tx, tenantId, name);
+    if (taken?.conflictProductId) return { id: taken.conflictProductId, made: false };
+    const prices = await tx.product.findMany({
+      where: { tenantId, id: { in: ids } },
+      orderBy: { name: "asc" },
+      select: { pricePerUnit: true },
+    });
+    if (prices.length === 0) throw new NotFoundException("Products not found");
+    const pricePerUnit = mostUsed<string>(prices.map((p) => String(p.pricePerUnit)));
+    const { id } = await this.createFamilyContainer(tx, { name, pricePerUnit, actorId });
+    return { id, made: true };
   }
 
   /**

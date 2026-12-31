@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { asBilled } from "./delivered-line-lock";
 import { latestEditRevisionNumber } from "./order-revisions";
 import { loadUnitLadders, requestsUnit } from "./unit-line-build";
 import type { UnitEditContext } from "./unit-line-edit";
@@ -119,7 +120,7 @@ export async function assertLockedEditLines(
       }>
     | undefined,
 ): Promise<ReadonlyMap<string, any>> {
-  const heldById = new Map<string, any>(heldItems.map((h) => [h.id as string, h]));
+  const heldById = new Map<string, any>(heldItems.map((h) => [h.id as string, asBilled(h)]));
   assertPayloadLinesHeld(items, heldById, unitCtx.existingById);
   await loadMissingUnitProducts(tx, unitCtx, heldItems, heldById, items ?? []);
   return heldById;

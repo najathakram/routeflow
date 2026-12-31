@@ -81,6 +81,7 @@
 - `apps/web/app/(dashboard)/vendor-bills/_components/bill-scan.ts`: `resolveBillScan(code, opts?)`, `withScanned(rows, product, toRow)`
 - `apps/web/app/(dashboard)/vendor-bills/_components/kept-bill.tsx`: `billDraftKey(tenant?, userId?)`, `interface KeptBill`, `BILL_DRAFT`, `keptDates(was, preset, today)`, `useBillDraft(on, standardSupplierId, {…}, open)`, `withOrders(orders, extra)`, `KeptBillNotice({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/use-bill-scans.ts`: `useBillScans(holds)`
+- `apps/web/app/(dashboard)/vendor-bills/_components/use-line-scans.ts`: `lineOf(row)`, `useLineScans(scans, rows, setRows, add, fill, busy?)`
 - `apps/web/app/(dashboard)/vendor-bills/bill-due.ts`: `isOverdue(bill, today)`, `billBalance(bill)`, `shownBillStatus(bill)`, `dueThisWeek(bill, today)`
 - `apps/web/app/(dashboard)/vendor-bills/page.tsx`: `ExpensesPage()`
 - `apps/web/app/(dashboard)/vendor-bills/po-ledger-total.ts`: `type POLedgerItem`, `interface PORow`, `poTotal(po)`

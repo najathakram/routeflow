@@ -129,10 +129,14 @@ export async function keepLabelsOnReparent(
      * 409 LabelLockTimeoutError, never a label lock taken after a row lock (the setLabel deadlock, 40P01).
      */
     lockedCategoryIds?: ReadonlySet<string>;
+    /** W-3743, the Undo of a link: the labels that link brought. They leave with it, any later one stays. */
+    dropCategoryIds?: readonly string[];
   },
 ): Promise<{ keptLabels: string[] }> {
   const { tenantId, productId, fromParentId, toParentId, lockedCategoryIds } = args;
-  const lost = await planReparentLabels(tx, { tenantId, productId, fromParentId, toParentId });
+  const lost = (
+    await planReparentLabels(tx, { tenantId, productId, fromParentId, toParentId })
+  ).filter((id) => !args.dropCategoryIds?.includes(id));
   if (lockedCategoryIds && lost.some((id) => !lockedCategoryIds.has(id))) {
     throw new LabelLockTimeoutError();
   }
