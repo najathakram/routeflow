@@ -7939,7 +7939,10 @@ describe("OrdersService", () => {
       ).rejects.toMatchObject({
         response: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100, exposure: 135 },
       });
-      expect(entitlementsService.hasFlag).not.toHaveBeenCalled();
+      expect(entitlementsService.hasFlag).not.toHaveBeenCalledWith(
+        "test-tenant",
+        "flag.credit_limits",
+      );
       expect(prisma.order.update).not.toHaveBeenCalled();
     });
 

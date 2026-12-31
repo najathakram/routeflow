@@ -1,0 +1,638 @@
+{
+  "_": "W-3832, W-3683: one table of what the order edit page sends. note-only-line.test.tsx in apps/web/app/(dashboard)/orders/[id] proves that its question and its Save carry `sends` (null = nothing); order-edit-total.db.spec.ts asks with it, saves it and reads the money back; note-only-line.spec.ts proves what is written. `does` is what the person does, `shows` the row's amount, `total` the order's where a tax or a fee is on it (`order`: what the order stores, `taxRate`: the sales tax). `refuses` and `counted`: what the server says to the line with its unit and count on it, which the page must not send.",
+  "lines": {
+    "split": {
+      "qty": 40,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "subtotal": 80
+    },
+    "loose": {
+      "qty": 44,
+      "boxes": 3,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "subtotal": 88
+    },
+    "eight": {
+      "qty": 8,
+      "boxes": 0,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 24,
+      "subtotal": 16
+    },
+    "adjusted": {
+      "qty": 44,
+      "boxes": 3,
+      "pieces": 8,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 23,
+      "subtotal": 84.33
+    },
+    "adjustedWhole": {
+      "qty": 36,
+      "boxes": 3,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 23,
+      "subtotal": 69
+    },
+    "oneCase": {
+      "qty": 12,
+      "boxes": 1,
+      "pieces": 0,
+      "unitsPerBox": 12,
+      "unitLabel": "Case",
+      "unitPrice": 12,
+      "subtotal": 12
+    },
+    "plain": {
+      "qty": 5,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitLabel": null,
+      "unitPrice": 5,
+      "subtotal": 25
+    },
+    "unlisted": {
+      "productId": null,
+      "name": "Pallet fee",
+      "qty": 5,
+      "boxes": null,
+      "pieces": null,
+      "unitsPerBox": null,
+      "unitLabel": null,
+      "unitPrice": 5,
+      "subtotal": 20
+    }
+  },
+  "rows": [
+    {
+      "name": "a split that disagrees with its count",
+      "line": "split",
+      "does": [["note", "Top shelf"]],
+      "shows": "$80.00",
+      "sends": { "notes": "Top shelf" },
+      "counted": {
+        "sends": { "qty": 3, "unitLabel": "Case", "productId": "p-1", "notes": "Top shelf" },
+        "shows": "$72.00"
+      }
+    },
+    {
+      "name": "a split that agrees",
+      "line": "loose",
+      "does": [["note", "Top shelf"]],
+      "shows": "$88.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a plain line",
+      "line": "plain",
+      "does": [["note", "Top shelf"]],
+      "shows": "$25.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "loose pieces only",
+      "line": "eight",
+      "does": [["note", "Top shelf"]],
+      "shows": "$16.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a discount of its own (5.00 off)",
+      "line": "plain",
+      "over": { "subtotal": 20 },
+      "does": [["note", "Top shelf"]],
+      "shows": "$20.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a free unit",
+      "line": "plain",
+      "over": { "promoFreeUnits": 1, "subtotal": 20 },
+      "does": [["note", "Top shelf"]],
+      "shows": "$20.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a category tax",
+      "line": "split",
+      "over": { "categoryTaxAmount": 4.4 },
+      "does": [["note", "Top shelf"]],
+      "shows": "$80.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a delivered line",
+      "line": "split",
+      "over": { "status": "DELIVERED", "deliveredQty": 40, "lineEditMode": "CORRECT" },
+      "does": [["note", "Top shelf"]],
+      "shows": "$80.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "one of two lines of a product",
+      "line": "split",
+      "twice": true,
+      "does": [["note", "Top shelf"]],
+      "shows": "$80.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a charge typed by name",
+      "line": "unlisted",
+      "does": [["note", "Top shelf"]],
+      "shows": "$20.00",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "a price typed and typed back",
+      "line": "split",
+      "does": [
+        ["price", "30"],
+        ["price", "24"]
+      ],
+      "shows": "$80.00",
+      "sends": null
+    },
+    {
+      "name": "a quantity changed and put back",
+      "line": "split",
+      "does": [
+        ["count", "4"],
+        ["count", "3"]
+      ],
+      "shows": "$80.00",
+      "sends": null
+    },
+    {
+      "name": "a note and a quantity",
+      "line": "split",
+      "does": [
+        ["note", "Top shelf"],
+        ["count", "4"]
+      ],
+      "shows": "$96.00",
+      "sends": { "qty": 4, "unitLabel": "Case", "productId": "p-1", "notes": "Top shelf" },
+      "stores": { "qty": 48, "unitPrice": 24, "subtotal": 96 }
+    },
+    {
+      "name": "price adjusted to 23.00, list 24.00: opened and saved",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [],
+      "shows": "$84.33",
+      "sends": null
+    },
+    {
+      "name": "price adjusted, no loose pieces: opened and saved",
+      "line": "adjustedWhole",
+      "ladder": true,
+      "does": [],
+      "shows": "$69.00",
+      "sends": null
+    },
+    {
+      "name": "price adjusted: a note",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [["note", "Top shelf"]],
+      "shows": "$84.33",
+      "sends": { "notes": "Top shelf" }
+    },
+    {
+      "name": "price adjusted: a quantity is at the line's own price",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [["count", "4"]],
+      "shows": "$92.00",
+      "sends": { "qty": 4, "unitLabel": "Case", "productId": "p-1" },
+      "stores": { "qty": 48, "unitPrice": 23, "subtotal": 92 }
+    },
+    {
+      "name": "price adjusted: another unit and back, same count",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["unit", "Case"],
+        ["count", "3"]
+      ],
+      "shows": "$84.33",
+      "sends": null
+    },
+    {
+      "name": "price adjusted: another unit takes that unit's price",
+      "line": "adjusted",
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "unitPrice": 12 },
+      "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "1 Case at 12.00 to a Pack, also 12.00: only the unit differs",
+      "line": "oneCase",
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1" },
+      "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "1 Case at 12.00 to a Pack, also 12.00: the reason of its old price goes too",
+      "line": "oneCase",
+      "over": { "overrideReason": "Deal" },
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "overrideReason": "" },
+      "stores": { "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "a delivered Case to a larger Crate at the same price",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "LOCKED" },
+      "ladder": true,
+      "does": [["unit", "Crate"]],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Crate", "productId": "p-1" },
+      "stores": { "unitLabel": "Crate", "qty": 24, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "a delivered Case to a larger Crate, and a note: both are stored",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "LOCKED" },
+      "ladder": true,
+      "does": [
+        ["unit", "Crate"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Crate", "productId": "p-1", "notes": "Top shelf" },
+      "stores": { "unitLabel": "Crate", "qty": 24, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "a delivered Case to a smaller Pack: the unit stays",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "LOCKED" },
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": null,
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case."
+    },
+    {
+      "name": "a delivered Case to a smaller Pack, and a note: the note alone",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "LOCKED" },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case.",
+      "refuses": {
+        "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+        "says": "less than what was delivered"
+      }
+    },
+    {
+      "name": "a line an admin may correct, to a larger Crate, and a note: the note alone",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 12, "lineEditMode": "CORRECT" },
+      "ladder": true,
+      "does": [
+        ["unit", "Crate"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Crate. It stays in Case.",
+      "refuses": {
+        "sends": { "unitLabel": "Crate", "productId": "p-1", "notes": "Top shelf" },
+        "says": "To swap this item, take it off and add the right one."
+      }
+    },
+    {
+      "name": "a delivered Case with a price reason, to a Pack: the reason stays",
+      "line": "oneCase",
+      "over": {
+        "status": "DELIVERED",
+        "deliveredQty": 12,
+        "lineEditMode": "LOCKED",
+        "overrideReason": "Deal"
+      },
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": null,
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case."
+    },
+    {
+      "name": "a delivered Case with a price reason, to a Pack, and a note: the reason stays",
+      "line": "oneCase",
+      "over": {
+        "status": "DELIVERED",
+        "deliveredQty": 12,
+        "lineEditMode": "LOCKED",
+        "overrideReason": "Deal"
+      },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case.",
+      "refuses": {
+        "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+        "says": "less than what was delivered"
+      }
+    },
+    {
+      "name": "an old delivered order with no count, a Case to a smaller Pack: the unit stays",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 0, "lineEditMode": "EDIT" },
+      "ladder": true,
+      "does": [["unit", "Pack"]],
+      "shows": "$12.00",
+      "sends": null,
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case."
+    },
+    {
+      "name": "an old delivered order with no count, to a smaller Pack, and a note: the note alone",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 0, "lineEditMode": "EDIT" },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case.",
+      "stores": { "unitLabel": "Case", "qty": 12, "unitPrice": 12, "subtotal": 12 },
+      "refuses": {
+        "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+        "says": "less than what was delivered"
+      }
+    },
+    {
+      "name": "a delivered order that counts 6 of 12, to a Pack of 6, and a note: the note alone",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 6, "lineEditMode": "LOCKED" },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case.",
+      "stores": { "unitLabel": "Case", "qty": 12, "unitPrice": 12, "subtotal": 12 },
+      "refuses": {
+        "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+        "says": "less than what was delivered"
+      }
+    },
+    {
+      "name": "an old delivered order with no count, to a larger Crate, and a note: both are stored",
+      "line": "oneCase",
+      "over": { "status": "DELIVERED", "deliveredQty": 0, "lineEditMode": "EDIT" },
+      "ladder": true,
+      "does": [
+        ["unit", "Crate"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Crate", "productId": "p-1", "notes": "Top shelf" },
+      "stores": { "unitLabel": "Crate", "qty": 24, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "an undelivered line of a delivered route order, to a smaller Pack, and a note: both are stored",
+      "line": "oneCase",
+      "over": {
+        "status": "DELIVERED",
+        "deliveredQty": 0,
+        "lineEditMode": "EDIT",
+        "routeRunStopId": "stop-1"
+      },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+      "stores": { "unitLabel": "Pack", "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "an undelivered line of a part delivered order, to a smaller Pack, and a note: both are stored",
+      "line": "oneCase",
+      "over": { "status": "PARTIALLY_DELIVERED", "deliveredQty": 0, "lineEditMode": "EDIT" },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+      "stores": { "unitLabel": "Pack", "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "an order not yet delivered, to a smaller Pack, and a note: both are stored",
+      "line": "oneCase",
+      "over": { "status": "CONFIRMED", "deliveredQty": 0, "lineEditMode": "EDIT" },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+      "stores": { "unitLabel": "Pack", "qty": 6, "unitPrice": 12, "subtotal": 12 }
+    },
+    {
+      "name": "a product swapped for another, and a note",
+      "line": "plain",
+      "does": [
+        ["swap", "Gadget"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$15.00",
+      "sends": { "substituteProductId": "p-2", "qty": 5, "notes": "Top shelf" },
+      "stores": { "qty": 5, "unitPrice": 3, "subtotal": 15 }
+    },
+    {
+      "name": "a delivered Case with 0.10 a piece on it, to a smaller Pack, and a note: the note alone",
+      "line": "oneCase",
+      "over": {
+        "status": "DELIVERED",
+        "deliveredQty": 12,
+        "lineEditMode": "LOCKED",
+        "categoryTaxType": "EXCISE_PER_UNIT",
+        "categoryTaxRate": 0.1,
+        "categoryPriceIncludesTax": false,
+        "categoryTaxAmount": 1.2
+      },
+      "order": { "total": 13.2 },
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["note", "Top shelf"]
+      ],
+      "shows": "$12.00",
+      "total": "$13.20",
+      "sends": { "notes": "Top shelf" },
+      "stays": "This line was delivered, so it can't change to Pack. It stays in Case.",
+      "refuses": {
+        "sends": { "qty": 1, "unitLabel": "Pack", "productId": "p-1", "notes": "Top shelf" },
+        "says": "less than what was delivered"
+      }
+    },
+    {
+      "name": "3 Cases + 8 pcs: a new price of 30.00",
+      "line": "loose",
+      "does": [["price", "30"]],
+      "shows": "$110.00",
+      "sends": { "qty": 3, "unitLabel": "Case", "productId": "p-1", "unitPrice": 30 },
+      "stores": { "qty": 44, "unitPrice": 30, "subtotal": 110 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: a new price of 20.00",
+      "line": "loose",
+      "does": [["price", "20"]],
+      "shows": "$73.33",
+      "sends": { "qty": 3, "unitLabel": "Case", "productId": "p-1", "unitPrice": 20 },
+      "stores": { "qty": 44, "unitPrice": 20, "subtotal": 73.33 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: 4 Cases",
+      "line": "loose",
+      "does": [["count", "4"]],
+      "shows": "$96.00",
+      "sends": { "qty": 4, "unitLabel": "Case", "productId": "p-1" },
+      "stores": { "qty": 48, "unitPrice": 24, "subtotal": 96 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: 2 Cases",
+      "line": "loose",
+      "does": [["count", "2"]],
+      "shows": "$48.00",
+      "sends": { "qty": 2, "unitLabel": "Case", "productId": "p-1" },
+      "stores": { "qty": 24, "unitPrice": 24, "subtotal": 48 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: 4 Cases at 30.00",
+      "line": "loose",
+      "does": [
+        ["price", "30"],
+        ["count", "4"]
+      ],
+      "shows": "$120.00",
+      "sends": { "qty": 4, "unitLabel": "Case", "productId": "p-1", "unitPrice": 30 },
+      "stores": { "qty": 48, "unitPrice": 30, "subtotal": 120 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: 3 Packs",
+      "line": "loose",
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["count", "3"]
+      ],
+      "shows": "$36.00",
+      "sends": { "qty": 3, "unitLabel": "Pack", "productId": "p-1", "unitPrice": 12 },
+      "stores": { "qty": 18, "unitPrice": 12, "subtotal": 36 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: to a Pack and back is 1 Case",
+      "line": "loose",
+      "ladder": true,
+      "does": [
+        ["unit", "Pack"],
+        ["unit", "Case"]
+      ],
+      "shows": "$24.00",
+      "sends": { "qty": 1, "unitLabel": "Case", "productId": "p-1" },
+      "stores": { "qty": 12, "unitPrice": 24, "subtotal": 24 }
+    },
+    {
+      "name": "3 Cases + 8 pcs with 10 % sales tax: a new price of 30.00",
+      "line": "loose",
+      "order": { "tax": 8.8, "total": 96.8 },
+      "taxRate": "10",
+      "total": "$121.00",
+      "does": [["price", "30"]],
+      "shows": "$110.00",
+      "sends": { "qty": 3, "unitLabel": "Case", "productId": "p-1", "unitPrice": 30 },
+      "stores": { "qty": 44, "unitPrice": 30, "subtotal": 110 }
+    },
+    {
+      "name": "3 Cases + 8 pcs with a fee of 5.00: a new price of 30.00",
+      "line": "loose",
+      "order": { "shippingFee": 5, "total": 93 },
+      "total": "$115.00",
+      "does": [["price", "30"]],
+      "shows": "$110.00",
+      "sends": { "qty": 3, "unitLabel": "Case", "productId": "p-1", "unitPrice": 30 },
+      "stores": { "qty": 44, "unitPrice": 30, "subtotal": 110 }
+    },
+    {
+      "name": "3 Cases + 8 pcs with 0.10 a piece: a new price of 30.00",
+      "line": "loose",
+      "over": { "categoryTaxAmount": 4.4 },
+      "order": { "total": 92.4 },
+      "total": "$114.40",
+      "does": [["price", "30"]],
+      "shows": "$110.00",
+      "sends": { "qty": 3, "unitLabel": "Case", "productId": "p-1", "unitPrice": 30 },
+      "stores": { "qty": 44, "unitPrice": 30, "subtotal": 110 }
+    },
+    {
+      "name": "0 Cases + 8 pcs: a new price of 30.00 with its own split",
+      "line": "eight",
+      "does": [["price", "30"]],
+      "shows": "$20.00",
+      "sends": {
+        "boxes": 0,
+        "pieces": 8,
+        "unitLabel": "Case",
+        "productId": "p-1",
+        "unitPrice": 30
+      },
+      "stores": { "qty": 8, "unitPrice": 30, "subtotal": 20 }
+    },
+    {
+      "name": "a plain line: another quantity",
+      "line": "plain",
+      "does": [["count", "6"]],
+      "shows": "$30.00",
+      "sends": { "qty": 6 },
+      "stores": { "qty": 6, "unitPrice": 5, "subtotal": 30 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: another product takes all 44 pieces",
+      "line": "loose",
+      "does": [["swap", "Gadget"]],
+      "shows": "$132.00",
+      "sends": { "substituteProductId": "p-2", "unitLabel": null, "qty": 44 },
+      "stores": { "qty": 44, "unitPrice": 3, "subtotal": 132 }
+    }
+  ]
+}

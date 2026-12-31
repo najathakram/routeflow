@@ -15,3 +15,9 @@ export function keepScreenFillingWindow(event: Event) {
     event.preventDefault();
   }
 }
+
+/** A Modal's `onEscapeKeyDown`: Escape in a search field with its list open closes that list (the field does it), not the window. */
+export function closeListFirst(event: KeyboardEvent) {
+  const field = event.target instanceof Element ? event.target : null;
+  if (field?.matches('[role="combobox"][aria-expanded="true"]')) event.preventDefault();
+}

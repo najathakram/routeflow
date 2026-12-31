@@ -644,8 +644,9 @@ export interface ItemUpdate {
   /** units_v1: sell this line by a named unit (Case, Pallet, Piece…) instead of the pack.
    *  Absent on an existing unit-aware line's edit is REFUSED server-side (409
    *  UNIT_AWARE_LINE), never interpreted as pieces — see unit-line-edit.ts
-   *  assertUnitLabelNamed. Send `productId` alongside it (see above). */
-  unitLabel?: string;
+   *  assertUnitLabelNamed. Send `productId` alongside it (see above).
+   *  null, on a substitution only: the new product's own pack. */
+  unitLabel?: string | null;
   unitPrice?: number; // one-time per-line price override (DRAFT only, operator)
   overrideReason?: string; // optional note explaining the override
 }
@@ -683,7 +684,11 @@ export function patchOrderItems<T = Order>(
 ): Promise<T> {
   const send = (lines: ItemUpdate[]) =>
     (total
-      ? apiClient.post<T>(`/orders/${id}/items/total`, { items: lines, ...rest })
+      ? apiClient.post<T>(
+          `/orders/${id}/items/total`,
+          { items: lines, ...rest },
+          { timeout: 10_000 },
+        )
       : apiClient.patch<T>(`/orders/${id}/items`, { items: lines, ...rest })
     ).then((r) => r.data);
   return send(items).catch((err) => {

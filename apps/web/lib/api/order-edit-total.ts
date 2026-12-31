@@ -4,7 +4,8 @@ import type { OrderEditTotal } from "@routeflow/types";
 /**
  * W-3683: the server's figures for an edit that isn't saved. `body` is what the save would send, null when there is nothing
  * to ask. After 350 ms of quiet one request goes, one at a time; an answer for an older body, or one that comes back while
- * `saving` or after the edit has ended, is dropped. While `pending`, `figures` are the last ones; null when none came back.
+ * `saving` or after the edit has ended, is dropped. A busy server (429, 503) is asked once more after 2 s, unless the body
+ * has changed. While `pending`, `figures` are the last ones; null when none came back.
  */
 export function useOrderEditTotal<B>(
   body: B | null,
@@ -14,23 +15,30 @@ export function useOrderEditTotal<B>(
   const key = body && JSON.stringify(body);
   const [answer, setAnswer] = React.useState<{ key: string; figures: OrderEditTotal | null }>();
   const [asking, setAsking] = React.useState(false);
+  const [busyKey, setBusyKey] = React.useState<string>();
   const wanted = React.useRef<string | null>(null);
   wanted.current = saving ? null : key;
   React.useEffect(() => {
     if (!key) setAnswer(undefined);
     if (!body || !key || saving || asking || answer?.key === key) return;
+    const again = busyKey === key;
+    const wait = again ? 2_000 : 350;
     const timer = window.setTimeout(async () => {
       setAsking(true);
+      let busy = false;
       let figures: OrderEditTotal | null = null;
       try {
         const got = await ask(body);
         if (Array.isArray(got?.lines)) figures = got;
-      } catch {
+      } catch (err) {
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        busy = !again && (status === 429 || status === 503);
         // refused or failed: a dash, and the save is still there to say why
       }
-      if (wanted.current === key) setAnswer({ key, figures });
+      setBusyKey(busy ? key : undefined);
+      if (!busy && wanted.current === key) setAnswer({ key, figures });
       setAsking(false);
-    }, 350);
+    }, wait);
     return () => window.clearTimeout(timer);
     // keyed on the body's text: it is built anew on every render
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -27,7 +27,6 @@ import { OrdersService } from "./orders.service";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
 import { assertInvoiceFirstSaleDoor, plainSaleOptions } from "./invoice-first-sale-gate";
-import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
 import { assertCreditCustomerNotWalkIn } from "../credit-notes/walk-in-credit-guard";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-dry-run"; // B1659 C1b
@@ -593,7 +592,6 @@ export class OrdersController {
           user,
           ...(await plainSaleOptions(this.ordersService.featureConfig, user, sale)),
         );
-      await assertSaleDraftNotRegulated(this.ordersService.prisma, dto.items); // W-2627: before any write
       return draftInvoiceFirstSale(this.ordersService, sale, user);
     });
   }
