@@ -93,6 +93,7 @@ const FOUND: Record<string, object> = {
   "4006381333931": BAG, // cut after its first digit, the rest is no barcode
   "04006381333931": BAG, // as the server finds it with a zero before it
   "5733000000035": CRATE, // no right check digit, and in its last 12 is another product
+  "33000000014": CRATE, // own code: with a 7 before it it is Acme Bag's
   "00AB-00012345": BAG,
   "1042": BAG,
   "CRATE-1": BAG,
@@ -963,6 +964,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
     const cutScan = async (
       el: HTMLInputElement,
       [figure, start, stop, rest, gap]: readonly [string, string, number, string, number],
+      replies = 2,
     ) => {
       if (figure) (await typeOver(el, figure, 70), await wait(500));
       else (focus(el), (marked = el));
@@ -970,8 +972,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       await wait(stop);
       await type(el, rest, gap);
       key(el, "Enter");
-      await reply();
-      await reply();
+      for (let n = 0; n < replies; n++) await reply();
     };
     const said = () => screen.queryAllByText(/^Check line/).map((t) => t.textContent);
     // Nothing else typed, a short stop: the digits go with the code. Zeros can be a person's too: a word.
@@ -980,8 +981,7 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       ["0", 290, UPC, 2, "Qty is 3, it was 0."],
       ["00", 150, UPC, 70, "Qty is 3, it was 00."],
       ["00", 500, UPC, 110, ""], // a slow scanner's keys are a code by themselves
-      ["4", 150, "006381333931", 2, ""],
-      ["7", 150, "33000000014", 2, ""],
+      ["4", 150, "006381333931", 2, "Qty is 3, it was 4."],
     ] as const)(
       "a code cut after %s for %s ms (%s, %s ms a key): one code, the count stays (%s)",
       async (start, stop, rest, gap, words) => {
@@ -991,6 +991,43 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
         expect(said()).toEqual(words ? [`Check line 1: ${start}${rest} may be one code.`] : []);
         if (words) screen.getByText(words);
         expect(screen.queryAllByText(/not found/)).toHaveLength(0);
+      },
+    );
+
+    // R-5569: the code is on file without the digit in front of it, so the digit is a person's.
+    it.each([
+      ["qty", "3", "7", "33000000014", CRATE_1, "Qty is 7, it was 3."],
+      ["cost", "3", "7", "33000000014", CRATE_1, "Cost is 7, it was 9.99."],
+      ["qty", "24", "3", B, BAG_1, ""],
+    ] as const)(
+      "%s: %s on the bill, %s typed, own code %s 0.2 s later: both count",
+      async (box, before, digit, code, added, words) => {
+        await page.open();
+        set(boxes(0).qty, before);
+        await cutScan(boxes(0)[box], ["", digit, 200, code, 2]);
+        const line = box === "qty" ? `${digit} |  | 9.99` : `${before} |  | ${digit}`;
+        expect(shown()).toEqual([`Acme Cola | ${line}`, added]);
+        expect(said()).toEqual(words ? [`Check line 1: ${digit}${code} may be one code.`] : []);
+        if (words) screen.getByText(words);
+        expect(screen.queryAllByText(/not found/)).toHaveLength(0);
+      },
+    );
+
+    it.each([
+      ["cost", "5", "4 |  | 5", "Qty is 4, it was 3."],
+      ["qty", "12", "12 |  | 9.99", "Qty is 4, it was 3."],
+    ] as const)(
+      "%s: %s typed after the lookup started: no figure moves under it, named",
+      async (box, figure, line, words) => {
+        await page.open();
+        const { qty } = boxes(0);
+        await cutScan(qty, ["", "4", 150, "006381333931", 2], 0);
+        await typeOver(boxes(0)[box], figure);
+        await wait(400);
+        await reply();
+        await reply();
+        expect(shown()).toEqual([`Acme Cola | ${line}`, BAG_1]);
+        screen.getByText(words);
       },
     );
 
@@ -1010,10 +1047,27 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       async (box, figure, start, stop, rest, gap, words) => {
         await page.open();
         await cutScan(boxes(0)[box], [figure, start, stop, rest, gap]);
+        const [qty, cost] = box === "qty" ? [figure + start, 9.99] : [3, Number(figure + start)];
+        const bag = rest in FOUND ? [BAG_1] : []; // the end of a cut code can be no product
+        expect(shown()).toEqual([`Acme Cola | ${qty} |  | ${cost}`, ...bag]);
         expect(said()).toEqual([`Check line 1: ${start}${rest} may be one code.`]);
         screen.getByText(words);
       },
     );
+
+    // R-5570: blank is no 0. Blank stops Save, 0 is a free product.
+    it.each([
+      [500, "0", "Cost is 0, it was empty."],
+      [250, "", "Cost is empty, it was 0."],
+    ] as const)("a blank cost, 0, a scan %s ms later: '%s', named", async (stop, cost, words) => {
+      await page.open();
+      set(boxes(0).cost, "");
+      await cutScan(boxes(0).cost, ["", "0", stop, UPC, 2]);
+      expect(boxes(0).cost.value).toBe(cost);
+      expect(shown()).toEqual(["Acme Cola | 3 |  | ", BAG_1]);
+      expect(said()).toEqual([`Check line 1: 0${UPC} may be one code.`]);
+      screen.getByText(words);
+    });
 
     it.each([
       ["qty", "10", 350, 250, "10 |  | 9.99", "Qty is 10, it was 1."],
@@ -1622,6 +1676,27 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, a hidden cos
     await wait(0);
     press("Show cost");
     expect(numbers().at(-1)!.value).toBe("12345678");
+  });
+});
+
+describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s, a hidden cost", (name) => {
+  afterEach(() => (mockCosts = undefined));
+  it("a notice on it names the box, not the figures", async () => {
+    mockCosts = "shown";
+    await pages[name].open();
+    press("Hide cost");
+    press(/^add item$/i);
+    const cost = numbers().at(-1)!;
+    await typeOver(cost, "24");
+    await wait(500);
+    await type(cost, "0", 2);
+    await wait(500);
+    await type(cost, "733000000014", 2);
+    key(cost, "Enter");
+    await reply();
+    screen.getByText("Check line 2: 0733000000014 may be one code.");
+    screen.getByText("Cost has changed.");
+    expect(screen.queryByText(/240/)).toBeNull();
   });
 });
 

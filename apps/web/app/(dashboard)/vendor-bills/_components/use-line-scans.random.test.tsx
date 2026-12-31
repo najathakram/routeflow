@@ -7,14 +7,21 @@ import { useLineScans } from "./use-line-scans";
 /**
  * W-3584: orders nobody thought of. Figures typed, scans, answers in any order, lines added, taken off and picked by
  * hand or made new, codes not found, lookups that fail, all at random from a fixed seed. After each step every line is
- * what `want` says. At the end `pieces` compares each product on the bill with what the person did: one piece a scan.
+ * what `want` says; only a scan that stops after its zeros may change its figure, with a notice. At the end `pieces` compares each product on the bill with what the person did: one piece a scan.
  * Both know the person's acts only, no rule of the hook. jsdom has no "-" or "." in a number box; those ran in Chromium.
  */
 const SEED = 3584;
 const SEQUENCES = 25;
 
 const NEW = "999000111222"; // not known until "Create product"
+const UPC = "733000000014"; // a real barcode, also sent with zeros before it
 const PRODUCTS: Record<string, string> = {
+  [UPC]: "Bag",
+  [`0${UPC}`]: "Bag",
+  [`00${UPC}`]: "Bag",
+  "33000000014": "Mug", // own codes without a right check digit; a digit before one can make a real barcode
+  "1234567": "Mug",
+  "4006381333932": "Mug",
   "733000000035": "Bag",
   "733000000011": "Cola",
   "00AB-00012345": "Bag",
@@ -243,11 +250,59 @@ async function sequence(n: number) {
     Object.assign(at!, { over: true, typed: false });
   };
 
+  /** A digit over the figure, then at once a code that is on file by itself: the digit is the figure. */
+  const digit = async () => {
+    const [one, code] = [
+      String(from(1, 9)),
+      pick(CODES.filter((c) => /^\d{7,}$/.test(c) && c !== NEW)),
+    ];
+    const row = want.find((r) => r.n === at!.n)!;
+    const name = at!.box === "qty" ? "qty" : "unitCost";
+    log.push(`${one}<${code}>`);
+    await wait(from(1_100, 1_500));
+    act(() => (document.activeElement as HTMLInputElement).select());
+    press(one);
+    if (name === "qty") piece(row.productId, Number(one) - Number(row.qty));
+    else row.own = true;
+    row[name] = one;
+    await wait(from(110, 290));
+    scanned.push({ code: "", n: row.n, blank: !row.productId, counted: 0 });
+    for (const key of code) (press(key), await wait(5));
+    press("Enter");
+    Object.assign(at!, { over: true, typed: false });
+  };
+
+  /** The scanner stops after the zeros: the figure is as it was, or a notice names it. */
+  const cut = async () => {
+    const [zeros, stop] = [pick(["0", "00"]), from(100, 900)];
+    const row = want.find((r) => r.n === at!.n)!;
+    const name = at!.box === "qty" ? "qty" : "unitCost";
+    const el = document.activeElement as HTMLInputElement;
+    log.push(`<${zeros} ${stop} ms ${UPC}>`);
+    await wait(from(320, 900));
+    scanned.push({ code: "", n: row.n, blank: !row.productId, counted: 0 });
+    const before = mockToast.mock.calls.length;
+    for (const key of zeros) (await wait(5), press(key));
+    await wait(stop - 5);
+    for (const key of UPC) (await wait(5), press(key));
+    press("Enter");
+    const named = mockToast.mock.calls
+      .slice(before)
+      .some(([{ title }]) => /^Check line/.test(title));
+    expect([log.join(" "), named || el.value]).toEqual([log.join(" "), named || row[name]]);
+    if (name === "qty") piece(row.productId, Number(el.value) - Number(row.qty));
+    else if (el.value !== row.unitCost) row.own = true;
+    row[name] = el.value;
+    Object.assign(at!, { over: true, typed: false });
+  };
+
   for (let step = from(5, 12); step > 0; step--) {
     const what = next();
     const line = from(0, want.length - 1);
     if (!at || what < 0.2) {
       go(line, pick(["name", "qty", "qty", "cost"]));
+    } else if (what < 0.35 && at.box !== "name") {
+      await (what < 0.27 ? cut() : digit());
     } else if (what < 0.6) {
       await scan(pick(CODES));
     } else if (what < 0.8 && at.box !== "name" && !at.typed) {

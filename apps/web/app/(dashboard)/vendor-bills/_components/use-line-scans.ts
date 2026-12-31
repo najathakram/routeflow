@@ -2,6 +2,7 @@ import * as React from "react";
 import { flushSync } from "react-dom";
 import { useToast } from "@routeflow/ui/web";
 import { SCAN_STALL_MAX_MS } from "@/components/BarcodeScannerButton";
+import { useCostDisplay } from "@/components/cost/CostDisplay";
 import { PIECE_GAP_MS, REST_MS } from "@/lib/scan-rest";
 import { restoreValue } from "@/lib/use-grid-nav";
 import { resolveBillScan } from "./bill-scan";
@@ -46,6 +47,7 @@ export function useLineScans<Row extends Line>(
   busy?: boolean,
 ) {
   const { toast } = useToast();
+  const costs = useCostDisplay();
   const newest = React.useRef(rows);
   newest.current = rows;
   /** The open keys and their timer; `end`: the last key of the last scan; `keyed`: this text was read from its key. */
@@ -139,17 +141,21 @@ export function useLineScans<Row extends Line>(
     // Not 100 before a whole barcode: no code is that long, and "00" of it is no start.
     const doubt = left && (zeros || whole[0] !== "0") && (gtin(whole) || !gtin(codes[0]));
     let other = start[0]?.was; // the line without them
-    // They stay. Only after a short stop, with nothing else typed, does the start of a real barcode go with it.
-    if (doubt && stop <= REST_MS && rest <= 0 && gtin(whole) && (zeros || left.length < 2))
-      [was, other, codes[0]] = [other, was, whole];
+    // They stay. Only after a short stop, with nothing else typed, does the start of a real barcode go with it:
+    // zeros now, a digit when the lookup knows the code only with it.
+    const goes = doubt && stop <= REST_MS && rest <= 0 && gtin(whole) && (zeros || left.length < 2);
+    if (goes && zeros) [was, other, codes[0]] = [other, was, whole];
     clear();
     live.end = live.last;
     const [line, shown] = [lineOf(row), el.value];
     if (!shown) el.value = ""; // "00-12" is no value, but a number box still shows it
-    line.taken = {};
+    const put = (to: Row) => {
+      line.taken = {};
+      flushSync(() => setRows((prev) => prev.map((r) => (r[LINE] === line ? to : r))));
+      if (el.type === "number" && document.activeElement === el) highlight(el);
+    };
     const back = { ...was, [LINE]: line };
-    flushSync(() => setRows((prev) => prev.map((r) => (r[LINE] === line ? back : r))));
-    if (el.type === "number" && document.activeElement === el) highlight(el);
+    put(back);
     const changed = Object.entries(row).filter(([k, v]) => v !== was[k as keyof Row]);
     const onClick = () => {
       if (newest.current[rowAt(el)]?.[LINE] === line) return (el.focus(), restoreValue(el, shown));
@@ -160,21 +166,36 @@ export function useLineScans<Row extends Line>(
     const action = shown ? { label: "Put it back", onClick } : undefined;
     // Either way a word: always for zeros that change the figure, for other digits when the whole is a product.
     const key = (Object.keys(FIELDS) as Array<keyof typeof FIELDS>).find(
-      (k) => other && was[k] !== other[k] && Number(was[k]) !== Number(other[k]),
+      (k) =>
+        other &&
+        was[k] !== other[k] &&
+        (!was[k] || !other[k] || Number(was[k]) !== Number(other[k])), // blank is no 0
     );
     const title = `Check line ${rowAt(el) + 1}: ${whole} may be one code.`;
-    const description =
-      key && `${FIELDS[key]} is ${was[key] || "empty"}, it was ${other[key] || "empty"}.`;
-    const say = () => toast({ title, description, variant: "warning" });
-    if (doubt && zeros) key && say();
-    else if (doubt && whole !== codes[0])
-      void resolveBillScan(whole, scans).then(({ product }) => product && say());
-    for (const code of codes) {
+    const say = (is: Row, before = other!) => {
+      const figures = key && `is ${is[key] || "empty"}, it was ${before[key] || "empty"}`;
+      const hidden = key === "unitCost" && !costs.shown;
+      const description = key && `${FIELDS[key]} ${hidden ? "has changed" : figures}.`;
+      toast({ title, description, variant: "warning" });
+    };
+    if (doubt && zeros && key) say(back);
+    const all = doubt && !zeros && resolveBillScan(whole, scans);
+    const first = resolveBillScan(codes[0], scans).then(async (own) => {
+      const found = all && (await all);
+      if (!found || !found.product) return own;
+      const go = goes && own.matches; // not on file by itself
+      if (go) await scans.lines.current?.calm();
+      const same = go && newest.current.includes(back); // nobody has changed the line since
+      if (same) (put({ ...other!, [LINE]: line }), say(other!, back));
+      else say(back);
+      return go ? found : own;
+    });
+    for (const [i, code] of codes.entries()) {
       const scan = {};
       if (!was.productId && !was.description) (line.waits ??= new Set()).add(scan);
       const found = (product: ProductOption) => count(product, line, scan);
       void scans
-        .place(code, resolveBillScan(code, scans), found, undefined, action)
+        .place(code, i ? resolveBillScan(code, scans) : first, found, undefined, action)
         .then(() => line.waits?.delete(scan)); // answered, found or not
     }
     return true;
