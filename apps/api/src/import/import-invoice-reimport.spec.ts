@@ -211,6 +211,9 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       const [pay] = writesOf("payment");
       expect(upd?.tx).not.toBeNull();
       expect(pay?.tx).toBe(upd?.tx);
+      // The notes on the invoice, private or not, are never touched by a second import.
+      const [{ data }] = prisma.invoice.update.mock.lastCall;
+      expect(Object.keys(data).sort()).toEqual(["dueDate", "paidAt", "status"]);
     });
   });
 

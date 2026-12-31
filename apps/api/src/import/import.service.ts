@@ -63,7 +63,7 @@ import {
 } from "./import-payment-status";
 import { parseImportMoney, parseImportNumber, unreadableCell } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
-import { ImportEntityType, type Invoice, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
+import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
 import {
   normalizeExpenseRef,
   pairExpenseDuplicates,
@@ -1569,7 +1569,7 @@ export class ImportService {
       let priorMismatch = false;
       try {
         // The invoice this row re-imports: by its source number, else by the CSV's own "Invoice ID".
-        let existing: Omit<Invoice, "staffNote"> | null = numbered;
+        let existing: Omit<NonNullable<typeof numbered>, "customer"> | null = numbered;
         if (!numberFromSource) {
           // No source number: this row is a live mint, not a preserved import.
           // Re-import idempotency therefore keys on the CSV's own "Invoice ID"

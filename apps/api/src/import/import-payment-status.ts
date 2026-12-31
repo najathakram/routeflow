@@ -1,4 +1,5 @@
 import { InvoiceStatus } from "@prisma/client";
+import { roundMoney } from "@routeflow/pricing";
 import { isOverdue } from "../common/calendar-date";
 import { confirmedBalance } from "../invoices/invoice-balance-classify";
 import { CONFIRMED_STATUS, sumConfirmed } from "../invoices/payment-predicates";
@@ -63,7 +64,7 @@ export function importSettlement(
     : "Record the payment on the invoice";
   return {
     writePayment: false,
-    refusal: `${owed.toFixed(2)} is owed on it here, but the file says ${file.paid.toFixed(2)} of ${file.total.toFixed(2)} was paid. Nothing was changed. ${next}`,
+    refusal: `${roundMoney(owed).toFixed(2)} is owed on it here, but the file says ${roundMoney(file.paid).toFixed(2)} of ${roundMoney(file.total).toFixed(2)} was paid. Nothing was changed. ${next}`,
   };
 }
 

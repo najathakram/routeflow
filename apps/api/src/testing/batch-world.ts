@@ -18,7 +18,7 @@ function keys() {
       const before = tails.get(hash) ?? Promise.resolve();
       let release!: () => void;
       tails.set(hash, new Promise<void>((r) => (release = r)));
-      tx.locks.push(release);
+      tx.locks = [...tx.locks, release];
       await before;
     },
   };
