@@ -103,6 +103,8 @@ interface SaleSubmitDeps {
   deliveredOn: string;
   setErrors: (errors: Record<string, string>) => void;
   setSaleUnknown: (unknown: UnknownSale | null) => void;
+  /** W-3736: the kept draft says that a return was typed. */
+  setReturnTyped: (typed: boolean) => void;
   /** Where this person's unknown sale is kept, the form as it stands, and the way to fill it again. */
   heldKey: string | null;
   formRef: React.MutableRefObject<object | null>;
@@ -145,6 +147,7 @@ export function useSaleSubmit({
   deliveredOn,
   setErrors,
   setSaleUnknown,
+  setReturnTyped,
   heldKey,
   formRef,
   fillForm,
@@ -162,7 +165,7 @@ export function useSaleSubmit({
   const invoiceLed = useInvoiceLedSwitch() === true;
   const { limited } = useStaffAccess(); // W-3531: moving it back to a draft is the admin's
   const sayBlocked = (title: string) => void toast({ title, variant: "error" });
-  const saleReturn = useSaleReturn(customer, sayBlocked);
+  const saleReturn = useSaleReturn(customer, sayBlocked, setReturnTyped);
   const lastSaleRef = React.useRef<{
     saleDto: SaleRequest;
     saleLines: LineItemState[];

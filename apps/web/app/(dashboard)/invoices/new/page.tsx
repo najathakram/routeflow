@@ -6,7 +6,7 @@ import { PriceReason } from "@/components/PriceReason";
 import { avgCostText } from "@/components/CostPerBox";
 import { CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
-import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
@@ -64,6 +64,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { fmt } from "@/lib/formatting";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import {
+  ChangeBasisButton,
   InvoiceBasisChooser,
   useHandedOverOnly,
   useInvoiceStartBasis,
@@ -664,6 +665,7 @@ export default function NewInvoicePage() {
   // Inputs only (never a total): the footer totals below are recomputed from the lines on every render, including
   // right after a restore. Offered, never applied silently; this page has no URL prefill to collide with.
   const draftKey = invoiceDraftKey(authUser?.tenantSlug ?? getTenantCookie(), authUser?.id);
+  const [returnTyped, setReturnTyped] = React.useState(false);
   const depositCleared = depositPayload().depositPercent === null;
   const notesCleared = notesWire() === "";
   const termsCleared = termsWire() === "";
@@ -697,6 +699,7 @@ export default function NewInvoicePage() {
             notesCleared,
             termsCleared,
             adjustment,
+            returnTyped,
             lines: draftLines(items, unpriced.current),
           }
         : null,
@@ -720,6 +723,7 @@ export default function NewInvoicePage() {
       notesCleared,
       termsCleared,
       adjustment,
+      returnTyped,
       items,
     ],
   );
@@ -792,6 +796,7 @@ export default function NewInvoicePage() {
           r.pricesUpdated,
           r.unitsDropped,
           r.pricesUnchecked,
+          r.snapshot.returnTyped,
         ),
       );
       setDraftRestored(true);
@@ -881,6 +886,7 @@ export default function NewInvoicePage() {
     deliveredOn,
     setErrors,
     setSaleUnknown,
+    setReturnTyped,
     heldKey: draftKey,
     formRef: draftFormRef,
     fillForm,
@@ -968,6 +974,7 @@ export default function NewInvoicePage() {
   });
 
   function pickCustomer(c: Customer | null) {
+    if (c?.id !== customer?.id) saleReturn.customerChanged();
     setCustomer(c);
     if (c && items[0]) focusRowInputNextFrame(rowRefs, items[0].key);
     else if (!c) focusSkipTargetNextFrame(); // Remove customer: focus the search
@@ -1718,19 +1725,12 @@ export default function NewInvoicePage() {
       >
         {draftBanner}
         {sellAgain}
-        {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
         {!limited && (
-          <button
-            onClick={() => setBasis(null)}
-            className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            {!(saleStart && isSale)
-              ? "Change"
-              : invoiceFirst
-                ? "Fee or correction"
-                : "Bill an order / Fee or correction"}
-          </button>
+          <ChangeBasisButton
+            onClick={() => saleReturn.leaving(() => setBasis(null))}
+            startsOnSale={saleStart && isSale}
+            invoiceFirst={invoiceFirst}
+          />
         )}
 
         <h1 tabIndex={-1} data-page-heading className="text-2xl font-bold text-navy outline-none">
@@ -2616,7 +2616,7 @@ export default function NewInvoicePage() {
                     </dd>
                   </div>
                 )}
-                <SaleTotal total={total} credit={isSale ? saleReturn.credit : 0} />
+                <SaleTotal total={total} ret={isSale ? saleReturn : undefined} />
               </dl>
             </Card>
           </div>
@@ -2773,7 +2773,7 @@ export default function NewInvoicePage() {
             <NewSaleBarMore actions={barActions} menuRef={moreMenuRef} />
           </div>
           {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
-          <SaleTotal bar total={total} credit={isSale ? saleReturn.credit : 0} />
+          <SaleTotal bar total={total} ret={isSale ? saleReturn : undefined} />
         </div>
       </div>
 

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { API_ERROR_CODES, type InlineReturnLinesRequest } from "@routeflow/types";
 import type { Customer } from "@/lib/api/customers";
+import { useInvoiceSettings } from "@/lib/api/invoices";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
 import { useStaffAccess } from "@/lib/staff-access";
@@ -10,6 +11,7 @@ import {
   OrderInlineReturnsSection,
   type OrderInlineReturnsSectionHandle,
 } from "../../../orders/_components/OrderInlineReturnsSection";
+import { RETURN_NOT_KEPT_COPY } from "../InvoiceDraftBanner";
 import { netOfReturn } from "../../../orders/_components/net-of-return";
 import {
   isGuardHandledRefusal,
@@ -26,7 +28,13 @@ interface SentReturn {
 }
 
 /** W-3736: goods taken back in New sale. The section, its keys and its credit are Create Order's own. */
-export function useSaleReturn(customer: Customer | null, onBlocked: (message: string) => void) {
+export function useSaleReturn(
+  customer: Customer | null,
+  onBlocked: (message: string) => void,
+  onTyped: (typed: boolean) => void,
+) {
+  // The server uses older open credits when it issues the invoice, unless the business has that off.
+  const openCreditMayApply = useInvoiceSettings().data?.creditAutoApplyOnSend !== false;
   const { limited } = useStaffAccess();
   const mayTakeBack = !useDeniedGroups().includes("ORDERS") && !limited;
   const customerId = mayTakeBack && customer?.isWalkIn !== true ? customer?.id : undefined;
@@ -35,12 +43,28 @@ export function useSaleReturn(customer: Customer | null, onBlocked: (message: st
   const [quoted, setQuoted] = React.useState(0);
   const [sentReturn, setSentReturn] = React.useState<SentReturn | null>(null);
   const sent = sentReturn?.customerId === customer?.id ? sentReturn : null;
+  const sayNotKept = () => void (ref.current?.getDraft() && onBlocked(RETURN_NOT_KEPT_COPY));
   return {
     ref,
     customerId,
     sent,
     setSentReturn,
-    setQuoted,
+    openCreditMayApply,
+    onQuoteTotalChange(total: number) {
+      setQuoted(total);
+      onTyped(!!ref.current?.getDraft());
+    },
+    /** The form is left for the basis chooser: what is typed in the section goes with it. */
+    leaving(go: () => void) {
+      sayNotKept();
+      go();
+    },
+    /** The return belongs to the customer it was typed for. */
+    customerChanged() {
+      if (sent) onBlocked(RETURN_NOT_KEPT_COPY);
+      else sayNotKept();
+      setSentReturn(null);
+    },
     credit: sent ? sent.credit : quoted,
     refusalMessage: save.refusalMessage,
     refusalReturn: save.refusalReturn,
@@ -85,14 +109,14 @@ export function SaleReturnSection({ ret }: { ret: SaleReturn }) {
       customerId={ret.customerId}
       refusalMessage={ret.refusalMessage}
       refusalReturn={ret.refusalReturn}
-      onQuoteTotalChange={ret.setQuoted}
+      onQuoteTotalChange={ret.onQuoteTotalChange}
     />
   );
 }
 
 /** The sale's Total and, with a return on it, what the return takes off: the summary card's rows, or the bottom bar's. */
-export function SaleTotal({ total, credit, bar }: { total: number; credit: number; bar?: true }) {
-  const { payTotal, storeCredit, returned } = netOfReturn(total, credit);
+export function SaleTotal({ total, ret, bar }: { total: number; ret?: SaleReturn; bar?: true }) {
+  const { payTotal, storeCredit, returned } = netOfReturn(total, ret?.credit ?? 0);
   const back = returned > 0;
   const rows = [
     ...(back ? [["Total", fmt(total)] as const, ["Return", `−${fmt(returned)}`] as const] : []),
@@ -100,6 +124,9 @@ export function SaleTotal({ total, credit, bar }: { total: number; credit: numbe
     ...(storeCredit > 0 ? [["Credit left", fmt(storeCredit)] as const] : []),
   ];
   const main = back ? 2 : 0;
+  const lessCredit = back && payTotal > 0 && ret?.openCreditMayApply && (
+    <span className="block text-xs font-normal text-navy/70">less any open credit applied</span>
+  );
   if (bar)
     return (
       <div className="shrink-0 text-right xl:hidden">
@@ -108,6 +135,7 @@ export function SaleTotal({ total, credit, bar }: { total: number; credit: numbe
             <React.Fragment key={label}>
               <p className={`text-xs text-navy/70 ${back ? "" : "max-[480px]:sr-only"}`}>{label}</p>
               <p className="text-lg font-bold text-navy max-[480px]:text-base">{amount}</p>
+              {lessCredit}
             </React.Fragment>
           ) : (
             <p key={label} className="text-xs text-navy/70">{`${label} ${amount}`}</p>
@@ -121,8 +149,13 @@ export function SaleTotal({ total, credit, bar }: { total: number; credit: numbe
       className={`flex justify-between ${i === 0 || i === main ? "border-t border-surface-border pt-2" : ""}`}
     >
       <dt className={i === main ? "font-semibold text-navy" : "text-navy/70"}>{label}</dt>
-      <dd className={i === main ? "text-base font-bold text-navy" : "font-medium text-navy"}>
+      <dd
+        className={
+          i === main ? "text-right text-base font-bold text-navy" : "font-medium text-navy"
+        }
+      >
         {amount}
+        {i === main && lessCredit}
       </dd>
     </div>
   ));

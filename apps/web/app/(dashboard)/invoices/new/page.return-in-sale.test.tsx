@@ -46,12 +46,13 @@ jest.mock("@/lib/api/products", () => ({
   }),
   useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
+let mockAutoApply = false;
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreateInvoice: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
   useUpdateInvoice: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
   useCreateInvoiceFromOrder: () => ({ mutate: jest.fn(), isPending: false }),
-  useInvoiceSettings: () => ({ data: undefined }),
+  useInvoiceSettings: () => ({ data: { creditAutoApplyOnSend: mockAutoApply } }),
 }));
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
@@ -128,6 +129,7 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 
 type User = ReturnType<typeof userEvent.setup>;
+const NOT_KEPT = "The return was not kept. Enter it again.";
 const DRAFT_COPY = "Save the sale to record the return.";
 const refusal = (status: number, data: object) => ({ response: { status, data } });
 const bar = () => screen.getByTestId("invoice-action-bar");
@@ -167,6 +169,7 @@ beforeEach(() => {
   mockDenied = [];
   mockAddon = true;
   mockCredit = 4;
+  mockAutoApply = false;
   mockSettings = {};
   mockPost.mockResolvedValue({ data: { id: "inv-1", status: "SENT" } });
 });
@@ -224,13 +227,70 @@ describe("W-3736: a return typed in New sale", () => {
     await user.click(
       screen.getByRole("button", { name: /remove customer|change customer|clear/i }),
     );
+    expect(mockToast).toHaveBeenCalledWith({ title: NOT_KEPT, variant: "error" });
     await pick(user, "Acme Two");
+    expect(mockToast).toHaveBeenCalledTimes(1);
     expect(bar()).toHaveTextContent("Total amount$10.00");
     await issue(user);
     await sends(1);
     expect(body(0)).toMatchObject({ customerId: "cust-2" });
     expect(body(0)).not.toHaveProperty("inlineReturn");
   });
+
+  it("Change and back: says the return was not kept; without a return it says nothing", async () => {
+    const user = await ring();
+    const thereAndBack = async () => {
+      await user.click(screen.getByRole("button", { name: "Change" }));
+      await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+      await screen.findByDisplayValue("Widget");
+    };
+    await thereAndBack();
+    expect(mockToast).not.toHaveBeenCalled();
+    await takeBack(user);
+    await thereAndBack();
+    expect(mockToast).toHaveBeenCalledWith({ title: NOT_KEPT, variant: "error" });
+    expect(bar()).toHaveTextContent("Total amount$10.00");
+  });
+
+  it.each([
+    ["with a return typed, even one worth nothing yet", true],
+    ["with the return discarded", false],
+  ])("a reload and Restore %s: says it was not kept = %#", async (_l, kept) => {
+    let user = await ring();
+    await takeBack(user);
+    if (kept) {
+      mockCredit = 0;
+      await user.type(screen.getByLabelText(/^pieces$/i), "0");
+    } else {
+      await user.click(screen.getByRole("button", { name: "Returns" }));
+      await user.click(screen.getByRole("button", { name: "Discard return" }));
+    }
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    cleanup();
+    user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    await screen.findByText("Draft restored.");
+    expect(!!screen.queryByText(NOT_KEPT)).toBe(kept);
+  });
+
+  it.each([
+    ["on", true, 4, true],
+    ["off", false, 4, false],
+    ["on, nothing due", true, 12, false],
+    ["not known", undefined, 4, true],
+  ])(
+    "older credits used automatically %s: the amount due says so = %#",
+    async (_l, on, credit, said) => {
+      mockAutoApply = on as boolean;
+      mockCredit = credit;
+      const user = await ring();
+      expect(bar()).not.toHaveTextContent("less any open credit applied");
+      await takeBack(user);
+      for (const place of [bar(), screen.getByTestId("invoice-summary")])
+        expect(/less any open credit applied/.test(place.textContent ?? "")).toBe(said);
+    },
+  );
 
   it("a lost answer: Try again sends the same return, also after a reload, which shows it", async () => {
     mockPost.mockRejectedValue(new Error("Network Error"));

@@ -119,6 +119,8 @@ export interface InvoiceDraftSnapshot {
   depositPercent: number | null;
   depositDueDate: string;
   adjustment: number;
+  /** W-3736: goods taken back were typed too. They are not kept: a restore says so. */
+  returnTyped?: boolean;
   lines: InvoiceDraftLine[];
   /** W-2762: the create's Idempotency-Key, so a reload + Restore resends it. */
   submitKey?: string;
@@ -269,6 +271,7 @@ export function sanitizeSnapshot(raw: unknown): InvoiceDraftSnapshot | null {
   return {
     ...(submitKey ? { submitKey } : {}),
     ...(staffNote ? { staffNote } : {}),
+    ...(raw.returnTyped === true ? { returnTyped: true } : {}),
     ...(raw.depositCleared === true ? { depositCleared: true } : {}),
     ...(raw.notesCleared === true ? { notesCleared: true } : {}),
     ...(raw.termsCleared === true ? { termsCleared: true } : {}),
