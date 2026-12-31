@@ -86,11 +86,16 @@ export function useLineScans<Row extends Line>(
     /** The last pieces of one kind, when they are a code together. */
     const run = (kind: RegExp) => {
       const same = pieces.slice(pieces.findLastIndex((p) => !kind.test(p.text)) + 1);
-      // 1 to 4 digits, a rest, then a whole code: a person's figure, unless a scanner stopped in one real barcode.
-      const [first, ...rest] = same;
-      const alone = /^[1-9]\d{0,3}$/.test(first?.text ?? "") && first.since > SCAN_STALL_MAX_MS;
-      if (alone && rest[0]?.gap > REST_MS && digits(textOf(rest)) >= 12)
-        if (!gtin(textOf(same)) || gtin(textOf(rest))) return rest;
+      // A figure, in one group of digits or more, a rest, then a whole code: the figure is a person's.
+      const from = (i: number) => textOf(same.slice(i));
+      const mayBegin = (p: Piece<Row>) => p.quick || p.text.length > 4; // a few slow digits don't begin a code
+      let at = same.findLastIndex(
+        (p, i) => i && p.gap > REST_MS && mayBegin(p) && digits(from(i)) >= 12,
+      );
+      if (same[at - 1]?.quick && gtin(from(at - 1)) && !gtin(from(at))) at--; // one real barcode, cut by a stop
+      const figure = same.slice(0, Math.max(at, 0));
+      if (figure[0]?.since > SCAN_STALL_MAX_MS && /^[1-9]/.test(figure[0].text))
+        if (figure.every((p) => /^\d{1,4}$/.test(p.text))) return same.slice(at);
       // Slow keys before a scan are a person's figure and stay: the scan is quicker, or a whole code by itself.
       const slow = same.slice(0, -1).findLastIndex((p) => !p.quick || p.text.length < 2);
       const scan = same.slice(slow + 1);
@@ -132,6 +137,13 @@ export function useLineScans<Row extends Line>(
       setRows((prev) => prev.map((r) => (r[LINE] === line ? { ...r, ...typed } : r)));
     };
     const action = shown ? { label: "Put it back", onClick } : undefined;
+    // 17 before a whole code can also be one carton's code, cut by a stop: say so when that is a product.
+    const both = pieces.length ? pieces.at(-1)!.text + codes[0] : "";
+    if (/^[1-9]\d{13}$/.test(both) && gtin(both))
+      void resolveBillScan(both, scans).then(({ product }) => {
+        const title = `Check line ${rowAt(el) + 1}: ${both} may be one code.`;
+        if (product) toast({ title, variant: "error" });
+      });
     for (const code of codes) {
       const scan = {};
       if (!was.productId && !was.description) (line.waits ??= new Set()).add(scan);

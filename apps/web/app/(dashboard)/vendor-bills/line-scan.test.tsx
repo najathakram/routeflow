@@ -87,6 +87,7 @@ const FOUND: Record<string, object> = {
   [K]: { ...CRATE, scanMatch: { code: K, levels: ["BOX"] } },
   "733000000014": BAG, // a right check digit
   "10733000000059": BAG, // here too, but not in its last 12
+  "17733000000014": CRATE, // here too, and in its last 12
   "00AB-00012345": BAG,
   "1042": BAG,
   "CRATE-1": BAG,
@@ -882,6 +883,56 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       key(cost, "Enter");
       await reply();
       expect(shown()).toEqual(["Acme Cola | 3 |  | 24", BAG_1]);
+    });
+
+    it.each([
+      ["qty", "00", 70, B, "1200 |  | 9.99"],
+      ["qty", "00", 30, B, "1200 |  | 9.99"],
+      ["cost", "50", 70, B, "3 |  | 1250"],
+      ["qty", "0012", 70, "00AB-00012345", "120012 |  | 9.99"],
+    ] as const)(
+      "%s: 12, a rest, %s typed %s ms a key, a rest, a scan of %s: both stay",
+      async (box, more, gap, code, line) => {
+        await page.open();
+        const el = boxes(0)[box];
+        await typeOver(el, "12", gap);
+        await wait(500);
+        await type(el, more, gap);
+        await wait(500);
+        await type(el, code, 2);
+        key(el, "Enter");
+        await reply();
+        expect(shown()).toEqual([`Acme Cola | ${line}`, BAG_1]);
+      },
+    );
+
+    it("24, a rest, a carton's code whose scanner stopped after 2 digits: both stay", async () => {
+      await page.open();
+      const { qty } = boxes(0);
+      await typeOver(qty, "24", 70);
+      for (const part of ["10", "733000000059"]) {
+        await wait(500);
+        await type(qty, part, 2);
+      }
+      key(qty, "Enter");
+      await reply();
+      expect(shown()).toEqual(["Acme Cola | 24 |  | 9.99", BAG_1]);
+    });
+
+    it.each([
+      ["17", 1], // 17733000000014 is a product
+      ["24", 0], // 24733000000014 is none
+    ])("%s, a rest, a whole code: named when both can be one carton's", async (figure, notices) => {
+      await page.open();
+      const { qty } = boxes(0);
+      await type(qty, figure, 2);
+      await wait(500);
+      await type(qty, "733000000014", 2);
+      key(qty, "Enter");
+      await reply();
+      await reply();
+      const title = `Check line 1: ${figure}733000000014 may be one code.`;
+      expect(screen.queryAllByText(title)).toHaveLength(notices);
     });
 
     it("a carton's code whose scanner stopped after 2 digits is one code", async () => {
