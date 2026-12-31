@@ -236,6 +236,7 @@ import {
   type PlannedInvoice,
 } from "./order-discount-share";
 import {
+  RESYNC_ITEM_SELECT,
   deliveryKeptRows,
   handFeeIds,
   loadResyncInputs,
@@ -1443,9 +1444,8 @@ export class InvoicesService {
       where: { invoiceId: draft.id },
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
       select: {
-        ...REVISION_SELECT.line, // IF-2b: the mirror's revision row `before` (with qty, subtotal)
+        ...REVISION_SELECT.line, // IF-2b: the mirror's revision row `before` (with productId, qty, subtotal)
         orderItemId: true,
-        productId: true, // W-1485: the carry matches on the product too
         productCategoryLabel: true, // W-1485: carried onto the rebuilt lines
         unitsPerBox: true,
         trackedCategoryId: true,
@@ -1454,7 +1454,6 @@ export class InvoicesService {
         categoryTaxAmount: true,
       },
     });
-    const priorPackByLine = priorUnitsPerBoxMap(priorItems);
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
@@ -1462,6 +1461,7 @@ export class InvoicesService {
       },
     });
     if (!order) return null;
+    const priorPackByLine = priorUnitsPerBoxMap(priorItems, order.lineItems);
     const tenantId = this.prisma.getTenantId();
     let { held } = opts;
     if (opts.shortDraftIsPartial && draftBillsLessThanOrder(priorItems, order.lineItems)) {
@@ -1659,7 +1659,7 @@ export class InvoicesService {
         deliveryBatchId: true,
         discount: true,
         shippingFee: true,
-        items: { select: { orderItemId: true, unitsPerBox: true, trackedCategoryId: true } },
+        items: { select: { ...RESYNC_ITEM_SELECT, productId: true, trackedCategoryId: true } },
       },
     });
     const drafts = invoices.filter(
@@ -1881,7 +1881,7 @@ export class InvoicesService {
 
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     const perDraft = pairs.map(({ draft, lines, feeIds }) => {
-      const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
+      const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? [], lines);
       const billable = lines
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
         .filter((x: any) => x.billQty > 0.001);
