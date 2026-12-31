@@ -12,7 +12,6 @@ import * as ts from "typescript";
  * all web code, and the loose line type (`LooseLineProduct.nameIsWhole` is optional: left out, it reads as "no mark").
  */
 const EXCEPTIONS: Record<string, string> = {
-  "products/family-price.ts": "labels a flavor inside its own family, by the flavor alone",
   "products/product-families.service.ts":
     "compares the stored text with the text sent, shows no name",
   "products/products-export.service.ts":

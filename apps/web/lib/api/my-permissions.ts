@@ -63,6 +63,16 @@ export function usePermissionsReadFailed(): boolean {
 }
 
 /**
+ * May the signed-in user see costs (the server's `maySeeCost`)? A pending or failed read counts as no: the server
+ * withholds a cost as null, so a screen may only call a null "no cost" for a person who may see one (W-3821).
+ */
+export function useMaySeeCost(): boolean {
+  const { denied, pending } = useDeniedGroupsState();
+  const failed = usePermissionsReadFailed();
+  return !pending && !failed && !denied.includes("PRICING");
+}
+
+/**
  * W-1170 F6: may the signed-in user save or undo a price on the product page? The server refuses
  * `POST /products/:id/prices` and `/prices/undo` for an OPERATOR whose PRICING group is off, so every v2 price-edit entry
  * (Edit, Change prices, a price cell, Undo) reads this one answer. Admins, a pending read and a failed read are

@@ -329,7 +329,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/EditScanBar.tsx`: `EditScanBar({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/EditTaxLabel.tsx`: `EditTaxLabel({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/FulfillPathMoveConfirm.tsx`: `FulfillPathMoveConfirm({…})`
-- `apps/web/app/(dashboard)/orders/[id]/_components/HeaderInvoiceButton.tsx`: `HeaderInvoiceButton({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/HeaderInvoiceButton.tsx`: `canGenerateInvoice(order)`, `HeaderInvoiceButton({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicedEditNotice.tsx`: `interface InvoicedEditNoticeInvoice`, `liveInvoices(invoices?)`, `InvoicedEditNotice({…})`, `EditItemsLockedNote({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicesNeedReviewBadge.tsx`: `newestDraftId(invoices?)`, `flaggedAtStopLine(review?)`, `InvoicesNeedReviewBadge({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderDateLine.tsx`: `OrderDateHeader(props)`, `OrderDateRow(props)`
@@ -513,6 +513,7 @@
 - `apps/web/app/(dashboard)/products/[id]/ProductLabelsCard.tsx`: `ProductLabelsCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductLowerColumns.tsx`: `ProductLowerColumns({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductMerchandising.tsx`: `type MerchFlag`, `ProductMerchandising({…})`
+- `apps/web/app/(dashboard)/products/[id]/ProductNameField.tsx`: `ProductNameField({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductPortalVisibilityCard.tsx`: `PORTAL_ADMIN_ONLY_HINT`, `ProductPortalVisibilityCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductPricesGrid.tsx`: `type GridLayout`, `type GridDensity`, `FIELD_BORDER`, `FRAME_BORDER`, `ROW_RULE`, `CONTAINS_MIN_WIDTH`, `useContainsColumn()`, `PricesTitle({…})`, `ProductPricesGrid({…})`
 - `apps/web/app/(dashboard)/products/[id]/ProductPricingV2.tsx`: `ProductPricingV2({…})`, `CustomerViewSlot({…})`, `PriceSaveStatus({…})`
@@ -662,5 +663,3 @@
 - `apps/web/app/(dashboard)/settings/_components/PackingSlipCard.tsx`: `PACKING_SLIP_COPY`, `PackingSlipCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/PaymentMethodsCard.tsx`: `PAYMENT_METHODS_COPY`, `PaymentMethodsCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/ProductLinesPicker.tsx`: `ProductLinesPicker({…}, note?)`
-- `apps/web/app/(dashboard)/settings/_components/ProductTotalsCard.tsx`: `ProductTotalsCard()`
-- `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`

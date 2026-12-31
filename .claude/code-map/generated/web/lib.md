@@ -167,7 +167,7 @@
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
 - `apps/web/lib/keep-screen-filling-window.ts`: `keepScreenFillingWindow(event)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`, `recordedSale(err)`, `keptSale(err)`
-- `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
+- `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `interface MoveResult`, `moveNote(data, family?)`, `keptLabelsNoteForBulk(kept)`, `groupNote(result)`
 - `apps/web/lib/kpi-tile.ts`: `KPI_TILE`
 - `apps/web/lib/last-known-routes-access.ts`: `lastKnownRoutesKey(tenantSlug, userId)`, `useLastKnownRoutesAccess(user, routes)`
 - `apps/web/lib/last-workspace.ts`: `isWorkspaceId(text)`, `rememberLastWorkspace(slug)`, `readLastWorkspace()`
@@ -184,6 +184,7 @@
 - `apps/web/lib/marketing-routes.ts`: `MARKETING_PAGE_PATHS`
 - `apps/web/lib/moved-prices.ts`: `priceDiffers(a, b)`, `offerOf(m, now, before)`, `movedWords`
 - `apps/web/lib/mutation-error-toast.ts`: `HANDLED_CODES`, `handleMutationError(error, mutation, toast, router, readOnlyState?)`
+- `apps/web/lib/name-after-save.ts`: `interface StoredProductName`, `interface NameBody`, `nameIsBuilt(product, parentId)`, `nameBody(product, parentId, flavorField, typedName?)`, `activeInFamily(products, familyId)`, `nameAfterSave(stored, family, body, moves, members)`
 - `apps/web/lib/natural-date.ts`: `type DayOrder`, `interface NaturalDateOptions`, `parseNaturalDate(input, today, opts)`, `dayLabel(day, today)`, `weekdayShort(day)`, `relativeDaysLabel(day, today)`, `longDay(day)`, `monthYearLabel(key)`, `fullDayName(day)`, `looksLikeScanCode(text)`
 - `apps/web/lib/nav-shortcuts.ts`: `isEditableElement(el)`, `interface NavShortcutDeps`, `createNavShortcutHandler(deps)`
 - `apps/web/lib/new-client-id.ts`: `newClientId()`
@@ -231,7 +232,7 @@
 - `apps/web/lib/print-pdf-blob.ts`: `printPdfBlob(blob)`
 - `apps/web/lib/product-count-error.ts`: `COUNT_FRACTIONAL_PACK_COPY`, `countErrorText(err)`
 - `apps/web/lib/product-count.ts`: `interface CountUnitOption`, `COUNT_WHOLE_NUMBER_COPY`, `type CountMode`, `interface CountForm`, `interface CountLadderRow`, `countUnitOptions(product, ladder?)`, `formatStockQty(n)`, `baseWord(options)`, `stockWithWord(n, options)`, `countParts(form, options)`, `resultingStock(form, options, currentStock)`, `previewLines(form, options, currentStock)`, `rowProblem(option, text, options)`, `reasonHint(form)`, `noteHint(form)`, `belowZeroWarning(form, options, currentStock)`, `validateCount(form, options)`, `buildCountRequest(form, options)`, `todayISO(now)`
-- `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
+- `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `nameInFamily(product)`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
 - `apps/web/lib/product-edit-unit.ts`: `packWordToSend(draftUnit, unitWhenEditStarted)`, `expectedPackFor(sent, opened)`
 - `apps/web/lib/product-family-cascade.ts`: `interface FamilyCascadePrompt`, `getFamilyCascadePrompt(err, action)`
 - `apps/web/lib/product-portal-visibility-ui.ts`: `interface PortalVisibilityRow`, `type PortalBadge`, `portalBadge(row)`, `HIDDEN_FROM_CUSTOMERS_LABEL`, `HIDDEN_FROM_CUSTOMERS_HELP`, `PORTAL_BADGE_LABEL`, `portalVisibleFilterParam(hiddenOnly)`, `canBulkSetPortalVisibility(role, selectedCount)`, `BULK_PORTAL_MAX`, `bulkPortalTooMany(selectedCount)`, `bulkPortalPayload(selected, portalVisible)`

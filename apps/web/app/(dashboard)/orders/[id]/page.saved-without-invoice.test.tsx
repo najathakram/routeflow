@@ -104,8 +104,12 @@ it("Mark delivered: one message, the order read again, the invoice button focuse
   expect(screen.queryByRole("button", { name: "Mark as Delivered" })).toBeNull();
 });
 
-// Only dead invoices: the api answers "unchecked", and the page draws no Generate button to point at.
-it.each(["VOID", "WRITTEN_OFF"])("with only a %s invoice: no button named or sought", async (s) => {
+// Only dead invoices: the api answers "unchecked", so the toast names no button. Beside a void one the page
+// still offers Generate (W-3788: header and card); a written-off one counts as billed.
+it.each([
+  ["VOID", 2],
+  ["WRITTEN_OFF", 0],
+])("with only a %s invoice: no button named or sought", async (s, buttons) => {
   const dead = { ...order, invoices: [{ id: "i1", invoiceNumber: "INV-1", status: s, total: 20 }] };
   get.mockImplementation((url: string) =>
     Promise.resolve({ data: url === "/orders/o1" ? dead : [] }),
@@ -119,7 +123,7 @@ it.each(["VOID", "WRITTEN_OFF"])("with only a %s invoice: no button named or sou
   expect(toast.mock.calls[0][0].title).toBe(
     "Order ORD-7 is delivered. Check the order for its invoice.",
   );
-  expect(screen.queryByRole("button", { name: /generate invoice/i })).toBeNull();
+  expect(screen.queryAllByRole("button", { name: /generate invoice/i })).toHaveLength(buttons);
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
 });
 

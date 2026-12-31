@@ -2898,9 +2898,12 @@ export class VendorBillsService {
               select: {
                 id: true,
                 name: true,
+                variantName: true,
+                nameIsWhole: true,
                 sku: true,
                 unit: true,
                 parentProductId: true,
+                parent: { select: { name: true, tenantId: true } },
                 // ACTIVE children only: the badge invites a split, and stock
                 // can only ever be assigned to an active variant — counting
                 // deactivated ones would offer the affordance on a generic
@@ -2913,6 +2916,11 @@ export class VendorBillsService {
       },
     });
     if (!bill) throw new NotFoundException("Vendor bill not found");
+    // B1211: another business's family never lends its name.
+    const tenantId = this.prisma.getTenantId();
+    for (const { product } of bill.items ?? [])
+      if (product)
+        (product as { parent: unknown }).parent = tenantSafeParentView(product.parent, tenantId);
     return markTakenOut(withSupplierNumber(bill), await takenOutOfStock(this.prisma, [bill]));
   }
 

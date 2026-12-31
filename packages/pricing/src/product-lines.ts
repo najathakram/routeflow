@@ -237,6 +237,10 @@ function splitName(raw: string, country?: string) {
   return { key: textOf([start, ...more].join(" ")), name, start, more, flavor, country };
 }
 
+/** The flavor a whole product name ends with ("Acme Bar 15K China - Mint" is "Mint"). Null = no idea. */
+export const flavorInName = (name: string): string | null =>
+  splitName(...withoutCountry(name))?.flavor || null;
+
 const wordsAfterNumbers = (name: string): string =>
   [...joinUnits(name).matchAll(NUMBER_AND_WORD)].map((m) => m[1]).join(" ");
 

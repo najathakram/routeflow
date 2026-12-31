@@ -4,6 +4,9 @@ import SuppliersPage from "./page";
 
 /** OB-12 (F121 F122 F128 F129 F131 F133 F141 F142 F143 F144 F148 F149): the suppliers list reads plainly. */
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/suppliers",

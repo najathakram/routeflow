@@ -164,6 +164,20 @@ describe("products list: the business's columns", () => {
     expect(bodyRow()).not.toHaveTextContent("No cost set");
   });
 
+  it.each([
+    ["an admin", "TENANT_ADMIN", [], true],
+    ["staff with pricing", "OPERATOR", ["PRICING"], true],
+    ["staff without pricing", "OPERATOR", ["CATALOG"], false],
+  ])("Avg cost column, no cost in the answer: %s", async (_who, role, groups, maySee) => {
+    mockRole = role;
+    mockGroups = groups;
+    await table();
+    await waitFor(() =>
+      expect(bodyRow()).toHaveTextContent(maySee ? "No cost set" : "Cost hidden"),
+    );
+    expect(bodyRow()).not.toHaveTextContent(maySee ? "Cost hidden" : "No cost set");
+  });
+
   it('an operator who holds pricing keeps "No cost set" beside the name', async () => {
     mockRole = "OPERATOR";
     mockGroups = ["PRICING"];

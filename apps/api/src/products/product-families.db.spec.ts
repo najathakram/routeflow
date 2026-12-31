@@ -443,7 +443,7 @@ describeDb("WS8 families API — real Postgres", () => {
       ),
     );
     const byName = async (name: string) =>
-      prisma.product.findFirstOrThrow({ where: { tenantId, name } });
+      prisma.product.findFirstOrThrow({ where: { tenantId, variantName: name } });
     const inherits = await byName("Inherits");
     const own = await byName("Own");
     expect(Number(inherits.standardCost)).toBeCloseTo(2.0001, 4);

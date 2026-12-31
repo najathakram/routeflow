@@ -6,10 +6,14 @@ import CreditNotesPage from "./page";
 
 let mockSwitch = { enabled: false, loading: false };
 jest.mock("@/components/list-kit/switch", () => ({ useListKitEnabled: () => mockSwitch }));
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("./_components/CreditNotesKitList", () => ({
   __esModule: true,
   default: () => <div data-testid="kit-list" />,
+  CREDIT_NOTE_KIT_COLUMNS: [],
 }));
 jest.mock("./_components/CreditMemoForm", () => ({
   useCreditMemoModes: () => ({ products: false, amount: false }),

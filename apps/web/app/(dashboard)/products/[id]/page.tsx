@@ -79,6 +79,10 @@ import { ProductStockCostCard } from "./ProductStockCostCard";
 import { CostingMethodCard } from "./CostingMethodCard";
 import { CountAdjustModal } from "./CountAdjustModal";
 import { FamilyVariantsEditor } from "@/components/family/FamilyVariantsEditor";
+import { NameAfterSave } from "@/components/family/NameAfterSave";
+import { displayProductName, nameInFamily } from "@/lib/product-display";
+import { activeInFamily, nameAfterSave, nameBody, nameIsBuilt } from "@/lib/name-after-save";
+import { ProductNameField } from "./ProductNameField";
 import { useReactivateFlow } from "./useReactivateFlow";
 import { ProductHeaderControls } from "./ProductHeaderControls";
 import { ProductHeaderLine } from "./ProductHeaderLine";
@@ -117,7 +121,7 @@ import {
   detailsPricePatch,
   type PriceDraftKey,
 } from "@/lib/product-tier-patch";
-import { keptLabelsNote } from "@/lib/kept-labels-copy";
+import { moveNote, type MoveResult } from "@/lib/kept-labels-copy";
 import { isStaffRole } from "@/lib/default-unit-line";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { familyMoveToast, useFamilyMoveAsk } from "@/components/family/FamilyMoveAsk";
@@ -418,6 +422,31 @@ export default function ProductDetailPage() {
   const msrpBelowWholesale =
     msrpNumber != null && wholesalePerPiece > 0 && msrpNumber < wholesalePerPiece;
 
+  // W-3743: the family chosen in the form, and the name only when someone typed another one.
+  const draftFamily: string | null = editDraft.parentProductId
+    ? (allProducts.find((p: any) => p.id === editDraft.parentProductId)?.name ??
+      (editDraft.parentProductId === product.parentProductId ? product.parent?.name : null) ??
+      null)
+    : null;
+  // An emptied field counts as not typed: the stored name stays.
+  const typedName =
+    editDraft.name === editDraft.nameWas || !(editDraft.name as string | undefined)?.trim()
+      ? undefined
+      : (editDraft.name as string);
+  // One body: the lines above and below the fields show what Save sends.
+  const draftParentId = (editDraft.parentProductId as string) || undefined;
+  const draftFlavor = (editDraft.variantName as string) ?? "";
+  const draftNames = nameBody(product, draftParentId, draftFlavor, typedName);
+  const draftMoves = draftParentId !== product.parentProductId;
+  const draftMembers = activeInFamily(allProducts, draftParentId);
+  const draftShownName = nameAfterSave(
+    product,
+    draftFamily ?? "",
+    draftNames,
+    draftMoves,
+    draftMembers,
+  );
+
   const startEdit = () => {
     packWhenEditStartedRef.current = {
       unit: product.unit,
@@ -434,7 +463,8 @@ export default function ProductDetailPage() {
     pricesWhenEditStartedRef.current = seededPrices;
     lastTierCommitRef.current = {};
     setEditDraft({
-      name: product.name,
+      name: displayProductName(product),
+      nameWas: displayProductName(product),
       sku: product.sku ?? "",
       barcode: product.barcode ?? "",
       unitSku: product.unitSku ?? "",
@@ -489,16 +519,6 @@ export default function ProductDetailPage() {
     // No double submit: the Save button is disabled while pending, this covers Enter / a fast second tap.
     if (updateProduct.isPending) return;
     const draft = editDraft as Record<string, string>;
-    const selectedParent = draft.parentProductId
-      ? allProducts.find((p: any) => p.id === draft.parentProductId)
-      : null;
-    // B1: a variant stores ONLY its own label (the display name is composed at read time); sending the
-    // "<parent> - <label>" composition made every edit re-prefix it.
-    const bareName =
-      selectedParent && draft.variantName?.trim()
-        ? draft.variantName.trim()
-        : (draft.name as string);
-
     // Build the PATCH explicitly — spreading the raw draft used to send
     // parentProductId: "" for every standalone product, which @IsUUID rejects,
     // so saving from this form (tier prices included) silently 400'd.
@@ -516,7 +536,7 @@ export default function ProductDetailPage() {
     packSave.mutate(
       {
         id: id,
-        name: bareName,
+        name: draft.parentProductId ? draftNames.name : typedName,
         unit: unitToSend,
         // SA-797a: every save carries unitsPerBox, so every save sends the pack the form opened with.
         ...expectedPackFor(
@@ -556,7 +576,7 @@ export default function ProductDetailPage() {
         ...(draft.parentProductId
           ? {
               parentProductId: draft.parentProductId,
-              variantName: draft.variantName?.trim() || undefined,
+              variantName: draftNames.variantName,
             }
           : product.parentProductId
             ? // "Variant of: None" on a linked product unlinks it: the same write as the Unlink button (audit 2026-10-14).
@@ -569,8 +589,8 @@ export default function ProductDetailPage() {
       {
         // Close edit mode ONLY once the PATCH lands. A 409/500 keeps the form open with the typed draft
         // (startEdit re-seeds the draft, so closing early threw the operator's edits away).
-        onSuccess: (data: { keptLabels?: string[]; movedVariants?: number }) => {
-          const kept = keptLabelsNote(data?.keptLabels);
+        onSuccess: (data: MoveResult & { movedVariants?: number }) => {
+          const kept = moveNote(data, draftFamily);
           toast(
             kept
               ? { title: "Product moved", description: kept, variant: "success" }
@@ -743,7 +763,8 @@ export default function ProductDetailPage() {
   };
 
   const handleVariantSubmit = () => {
-    if (!variantForm.variantName.trim()) {
+    // W-3743: a product without a flavor is saved without one.
+    if (!variantForm.variantName.trim() && !(editingVariant && !editingVariant.variantName)) {
       toast({ title: "Variant name is required", variant: "error" });
       return;
     }
@@ -765,7 +786,7 @@ export default function ProductDetailPage() {
       updateProduct.mutate(
         {
           id: editingVariant.id,
-          variantName: variantForm.variantName,
+          ...nameBody(editingVariant, editingVariant.parentProductId, variantForm.variantName),
           sku: variantForm.sku || undefined,
           unitSku: variantForm.unitSku || undefined,
           // Only a price the operator changed is sent (never the variant row the parent's cache embeds); untouched
@@ -833,9 +854,9 @@ export default function ProductDetailPage() {
 
   const handleToggleVariantActive = (variant: ApiProduct) => {
     if (variant.isActive) {
-      reactivateFlow.askDeactivate(variant.id, variant.variantName ?? variant.name, "variant");
+      reactivateFlow.askDeactivate(variant.id, nameInFamily(variant), "variant");
     } else {
-      reactivateFlow.start(variant.id, "variant", variant.variantName ?? variant.name);
+      reactivateFlow.start(variant.id, "variant", nameInFamily(variant));
     }
   };
 
@@ -879,7 +900,6 @@ export default function ProductDetailPage() {
       return;
     }
     const parentProduct = allProducts.find((p: any) => p.id === makeVariantParentId) as any;
-    const newName = makeVariantName.trim(); // B1: bare — never "<parent> - <label>"
 
     // If the parent has no variantName yet, assign it one first
     const parentNeedsName =
@@ -890,13 +910,12 @@ export default function ProductDetailPage() {
           id: id,
           parentProductId: makeVariantParentId,
           variantName: makeVariantName.trim(),
-          name: newName,
         },
         {
-          onSuccess: (data: { keptLabels?: string[] }) => {
+          onSuccess: (data: MoveResult) => {
             toast({
               title: "Product linked as variant",
-              description: keptLabelsNote(data?.keptLabels) ?? undefined,
+              description: moveNote(data, parentProduct?.name) ?? undefined,
               variant: "success",
             });
             setMakeVariantOpen(false);
@@ -956,7 +975,6 @@ export default function ProductDetailPage() {
       toast({ title: "Flavor / variety name is required", variant: "error" });
       return;
     }
-    const bareName = linkExistingVariantName.trim(); // B1: bare — never "<parent> - <label>"
 
     // Link the selected product as a child variant
     const doLinkChild = () =>
@@ -965,13 +983,12 @@ export default function ProductDetailPage() {
           id: linkExistingProductId,
           parentProductId: product.id,
           variantName: linkExistingVariantName.trim(),
-          name: bareName,
         },
         {
-          onSuccess: (data: { keptLabels?: string[] }) => {
+          onSuccess: (data: MoveResult) => {
             toast({
               title: "Product linked as variant",
-              description: keptLabelsNote(data?.keptLabels) ?? undefined,
+              description: moveNote(data, product.name) ?? undefined,
               variant: "success",
             });
             setLinkExistingOpen(false);
@@ -1008,10 +1025,10 @@ export default function ProductDetailPage() {
       // H2: the name and variantName stay (never sent as null); the labels it carried are kept by the API.
       { id: id, parentProductId: null },
       {
-        onSuccess: (data: { keptLabels?: string[] }) =>
+        onSuccess: (data: MoveResult) =>
           toast({
             title: "Product unlinked — now standalone",
-            description: keptLabelsNote(data?.keptLabels) ?? undefined,
+            description: moveNote(data) ?? undefined,
             variant: "success",
           }),
         onError: () => toast({ title: "Failed to unlink", variant: "error" }),
@@ -1401,36 +1418,13 @@ export default function ProductDetailPage() {
                 {/* Edit-mode name field — view mode shows the name in the page header */}
                 {isEditing && (
                   <div className="mb-4">
-                    {(() => {
-                      const editParent = (editDraft.parentProductId as string)
-                        ? allProducts.find((p: any) => p.id === editDraft.parentProductId)
-                        : null;
-                      const previewName =
-                        editParent && (editDraft.variantName as string)?.trim()
-                          ? `${(editParent as any).name} - ${(editDraft.variantName as string).trim()}`
-                          : null;
-                      return editParent ? (
-                        <div>
-                          <p className="w-full rounded border border-surface-border bg-surface-raised px-2 py-1 text-lg font-bold text-navy/70 select-none">
-                            {previewName ?? (
-                              <span className="text-navy/30 italic text-sm font-normal">
-                                auto-composed from parent + flavor
-                              </span>
-                            )}
-                          </p>
-                          <p className="mt-0.5 text-xs text-navy/70 italic">
-                            Name auto-composed from parent + flavor
-                          </p>
-                        </div>
-                      ) : (
-                        <input
-                          aria-label="Product name"
-                          value={(editDraft.name as string) ?? ""}
-                          onChange={(e) => setEditDraft((d) => ({ ...d, name: e.target.value }))}
-                          className="w-full rounded border border-surface-border px-2 py-1 text-lg font-bold text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                        />
-                      );
-                    })()}
+                    <ProductNameField
+                      product={product}
+                      parentId={editDraft.parentProductId as string}
+                      builtName={draftShownName}
+                      value={(editDraft.name as string) ?? ""}
+                      onChange={(name) => setEditDraft((d) => ({ ...d, name }))}
+                    />
                   </div>
                 )}
 
@@ -1652,20 +1646,18 @@ export default function ProductDetailPage() {
                                 setEditDraft((d) => ({ ...d, variantName: e.target.value }))
                               }
                               placeholder="e.g. Large, Strawberry, Red…"
-                              className="w-full rounded border border-surface-border px-2 py-1 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                              className="max-sm:min-h-11 w-full rounded border border-surface-border px-2 py-1 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                             />
-                            {(editDraft.variantName as string)?.trim() &&
-                              (() => {
-                                const p = allProducts.find(
-                                  (x: any) => x.id === editDraft.parentProductId,
-                                ) as any;
-                                return p ? (
-                                  <p className="mt-1 text-xs text-navy/70 italic">
-                                    Name will be: &ldquo;{p.name} -{" "}
-                                    {(editDraft.variantName as string).trim()}&rdquo;
-                                  </p>
-                                ) : null;
-                              })()}
+                            <NameAfterSave
+                              stored={product}
+                              family={draftFamily}
+                              typedName={typedName}
+                              flavor={draftFlavor}
+                              body={draftNames}
+                              canType={!nameIsBuilt(product, draftParentId)}
+                              enters={draftMoves}
+                              members={draftMembers}
+                            />
                           </div>
                         }
                       />
@@ -1679,22 +1671,15 @@ export default function ProductDetailPage() {
                     nothing at all for a piece-priced unit. */}
                 {isEditing &&
                   (() => {
-                    const editParent = (editDraft.parentProductId as string)
-                      ? allProducts.find((p: any) => p.id === editDraft.parentProductId)
-                      : null;
                     // A variant's own stored `name` is just the flavour (e.g.
                     // "Strawberry") — a count that lives in the PARENT's name
                     // (e.g. "Acme Widgets 24ct") would never reach the parser
-                    // from the bare name alone. Compose the same
-                    // parent + flavor string the name-field preview above
-                    // shows so a parent-borne count is still offered — the
+                    // from the bare name alone. Take the same name the
+                    // preview line above shows so a parent-borne count is still offered — the
                     // AMBIGUOUS refusal below still fires untouched if the
                     // two names disagree on the count.
-                    const trimmedVariantName = ((editDraft.variantName as string) ?? "").trim();
-                    const classifyName = editParent
-                      ? trimmedVariantName
-                        ? `${(editParent as any).name} - ${trimmedVariantName}`
-                        : (editParent as any).name
+                    const classifyName = draftFamily
+                      ? draftShownName
                       : ((editDraft.name as string) ?? product.name);
                     return (
                       <PackSizePrompt
@@ -1810,7 +1795,11 @@ export default function ProductDetailPage() {
               </div>
             </div>
             {product.kind === "FAMILY" && (
-              <FamilyVariantsEditor familyId={product.id} variants={product.variants ?? []} />
+              <FamilyVariantsEditor
+                familyId={product.id}
+                variants={product.variants ?? []}
+                familyName={product.name}
+              />
             )}
             {isFamily && merchandising}
           </div>
@@ -2449,7 +2438,7 @@ export default function ProductDetailPage() {
                                     href={`/products/${variant.id}`}
                                     className="font-medium text-brand-600 hover:underline"
                                   >
-                                    {variant.variantName || variant.name}
+                                    {nameInFamily(variant)}
                                   </Link>
                                 </td>
                                 <td className="px-3 py-2.5 font-mono text-xs text-navy/70">
@@ -2543,6 +2532,11 @@ export default function ProductDetailPage() {
               onChange={(e) => setVariantForm((f) => ({ ...f, variantName: e.target.value }))}
               placeholder='e.g. "Chocolate", "Large", "500ml"'
               className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
+            <NameAfterSave
+              stored={editingVariant}
+              family={product.name}
+              flavor={variantForm.variantName}
             />
           </div>
 
@@ -2666,7 +2660,7 @@ export default function ProductDetailPage() {
         <div className="space-y-4">
           <p className="text-sm text-navy/70">
             Link <span className="font-medium text-navy">{product.name}</span> as a variant (flavor,
-            size, etc.) of another product. The product name will be updated to match the parent.
+            size, etc.) of another product. The product keeps its name, price and stock.
           </p>
 
           {/* Parent selection */}
@@ -2744,12 +2738,12 @@ export default function ProductDetailPage() {
               const parent = allProducts.find((p: any) => p.id === makeVariantParentId) as any;
               return parent ? (
                 <div className="rounded bg-surface-raised px-3 py-2 text-xs text-navy/70 space-y-0.5">
-                  <p>
-                    This product:{" "}
-                    <span className="font-medium text-navy">
-                      {parent.name} - {makeVariantName.trim()}
-                    </span>
-                  </p>
+                  <NameAfterSave
+                    stored={product}
+                    family={parent.name}
+                    flavor={makeVariantName}
+                    members={activeInFamily(allProducts, parent.id)}
+                  />
                   {makeVariantParentOwnName.trim() && !parent.variantName && (
                     <p>
                       {parent.name} variant name:{" "}
@@ -2861,12 +2855,12 @@ export default function ProductDetailPage() {
           {/* Name preview */}
           {linkExistingProductId && linkExistingVariantName.trim() && (
             <div className="rounded bg-surface-raised px-3 py-2 text-xs text-navy/70 space-y-0.5">
-              <p>
-                Selected product:{" "}
-                <span className="font-medium text-navy">
-                  {product.name} - {linkExistingVariantName.trim()}
-                </span>
-              </p>
+              <NameAfterSave
+                stored={linkCandidates.find((p: any) => p.id === linkExistingProductId)}
+                family={product.name}
+                flavor={linkExistingVariantName}
+                members={activeInFamily(allProducts, product.id)}
+              />
               {linkExistingParentVariantName.trim() && !product.variantName && (
                 <p>
                   {product.name} variant name:{" "}

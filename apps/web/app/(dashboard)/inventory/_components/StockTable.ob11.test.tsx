@@ -3,6 +3,11 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { StockTable, type StockItem } from "./StockTable";
 import { visibleStockRows } from "./stock-kpis";
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useMaySeeCost: () => true,
+}));
+
 const push = jest.fn();
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push }),

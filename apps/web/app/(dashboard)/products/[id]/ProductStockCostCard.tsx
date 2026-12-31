@@ -5,6 +5,8 @@ import { Button } from "@routeflow/ui/web";
 import { unitsLabel } from "@/lib/stock-label";
 import { CostPerBox } from "@/components/CostPerBox";
 import { Cost } from "@/components/cost/CostDisplay";
+import { HiddenCost } from "@/components/HiddenCost";
+import { useMaySeeCost } from "@/lib/api/my-permissions";
 
 /**
  * The On hand figure. UX audit 2026-11-24 F56: a count below zero read "-4 bag" here while the page header said
@@ -42,6 +44,7 @@ export function ProductStockCostCard({
   onCount?: () => void;
   pricesV2?: boolean;
 }) {
+  const seesCost = useMaySeeCost();
   // J9: on a generic with variants, On hand IS its own not-yet-split stock (no second row).
   const isSplitParent = !product.parentProductId && (product.variants?.length ?? 0) > 0;
   return (
@@ -106,6 +109,8 @@ export function ProductStockCostCard({
                 className="text-right font-mono font-medium tabular-nums text-navy"
               />
             </Cost>
+          ) : !seesCost ? (
+            <HiddenCost />
           ) : (
             <button
               type="button"
