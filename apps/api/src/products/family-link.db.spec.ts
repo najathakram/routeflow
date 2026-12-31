@@ -481,6 +481,16 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
     });
     expect((await make("Grape")).parentProductId).toBeNull();
     expect((await make(`${FAMILY} - Mint`)).parentProductId).toBeNull(); // a person linked that one
+    // a rename gives it a name it never had alone: free
+    const heading = out!.joined[0].family.id;
+    const { familyRename } = (await tenantCtx.run(t, () =>
+      products.update(heading, { name: "Acme Bar 20K 5CT" } as never, {
+        packPrecondition: "internal",
+      }),
+    )) as { familyRename?: { linkId: string } };
+    expect((await now([grape]))[0].name).toBe("Acme Bar 20K 5CT - Grape");
+    expect((await make("Acme Bar 20K 5CT - Grape")).parentProductId).toBeNull();
+    await undo(t, familyRename!.linkId);
     // out again, and back in by a person: now it is their choice
     await undo(t, out!.linkId);
     expect((await link(t, [grape], randomUUID())).failed).toEqual([]);

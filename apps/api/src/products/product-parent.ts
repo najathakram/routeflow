@@ -231,7 +231,7 @@ export async function writeFamilyAssigned(
   });
 }
 
-/** W-3743: which of these flavors joined their family by themselves, with no person moving them since. */
+/** W-3743: which of these flavors joined their family by themselves, and no person moved them or renamed them with it since. */
 export async function selfJoined(
   tx: CatalogTx,
   tenantId: string,
@@ -242,11 +242,13 @@ export async function selfJoined(
     await tx.auditLog.findMany({
       where: {
         tenantId,
-        action: AUDIT_ACTIONS.PRODUCT_FAMILY_ASSIGNED,
+        action: {
+          in: [AUDIT_ACTIONS.PRODUCT_FAMILY_ASSIGNED, AUDIT_ACTIONS.PRODUCT_FAMILY_RENAMED],
+        },
         entityType: "Product",
         entityId: { in: ids },
       },
-      orderBy: { createdAt: "asc" }, // the newest one of each wins
+      orderBy: { createdAt: "asc" }, // the newest one of each wins; a rename has no `via`
       select: { entityId: true, meta: true },
     });
   const via = new Map(rows.map((r) => [r.entityId, r.meta?.via]));
