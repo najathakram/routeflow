@@ -10,17 +10,33 @@ import { CustomerSearchPicker } from "./CustomerSearchPicker";
  * keyboard is open. Its two search lists sit in the flow (an absolute list hangs out of a scroll body) and stay next
  * to their field, so Tab still walks from the field through the rows.
  */
-const mockScroll = jest.fn();
-window.HTMLElement.prototype.scrollIntoView = mockScroll;
+const mockScroll = jest.fn(function (this: HTMLElement, { block }: { block: string }) {
+  const { top, bottom } = this.getBoundingClientRect();
+  if (block === "nearest") mockScrolled += Math.max(0, bottom - MIDDLE.bottom);
+  if (block !== "nearest" || top < MIDDLE.top) mockScrolled += top - MIDDLE.top;
+});
+window.HTMLElement.prototype.scrollIntoView =
+  mockScroll as unknown as typeof HTMLElement.prototype.scrollIntoView;
 /** Every scroll asked for so far, in order: the element and where it should land. */
 const scrolls = () =>
   mockScroll.mock.calls.map(([o], i) => [mockScroll.mock.instances[i], o.block]);
 
-/** jsdom lays nothing out: where the first row sits in a middle 165 px high (a phone with its keyboard up). */
-const HIDDEN = { top: 161, bottom: 201 };
-let mockRow = HIDDEN;
+/**
+ * jsdom lays nothing out. These are the boxes of the window at 390x420: the middle, in it a taller form (which has
+ * `overflow-y-auto` too, but no height limit), in the form the rows, 40 px each. The first one opens behind the footer.
+ */
+const MIDDLE = { top: 129, bottom: 294 };
+const BEHIND_FOOTER = 298;
+let mockFirstRow = BEHIND_FOOTER;
+let mockScrolled = 0;
 window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-  const place = this.matches("li") ? mockRow : { top: 0, bottom: 165 };
+  const li = this.closest("li");
+  const box = (top: number, height: number) => ({ top, bottom: top + height });
+  const place = li
+    ? box(mockFirstRow + 40 * [...li.parentElement!.children].indexOf(li) - mockScrolled, 40)
+    : this.closest("form")
+      ? box(MIDDLE.top - mockScrolled, 1200)
+      : MIDDLE;
   return { left: 0, right: 0, x: 0, y: place.top, width: 0, height: 0, ...place } as DOMRect;
 };
 
@@ -73,7 +89,8 @@ async function openWindow() {
 beforeEach(() => {
   localStorage.clear();
   mockScroll.mockClear();
-  mockRow = HIDDEN;
+  mockFirstRow = BEHIND_FOOTER;
+  mockScrolled = 0;
   mockCustomers = [];
   mockHeld = [];
   mockProducts = [];
@@ -144,9 +161,8 @@ describe("Create Order window (W-2975)", () => {
     expect(first).toHaveFocus();
   });
 
-  // jsdom lays nothing out: this pins what is asked for and in which order, not the pixels.
   it.each(["Customers", "Products"])(
-    "%s list: opening shows its field and first row, an arrow key the marked row, new results nothing",
+    "%s list: opening scrolls its first row out from behind the footer, an arrow key the marked row, new results nothing",
     async (name) => {
       const isCustomer = name === "Customers";
       const answer = (names: string[]) => {
@@ -162,11 +178,8 @@ describe("Create Order window (W-2975)", () => {
       await user.type(field, "Acme");
       const list = await within(dialog).findByRole("listbox", { name });
       const rows = within(list).getAllByRole("option");
-      // the row comes last: where both do not fit, it is the row that stays whole
-      const opened = [
-        [field.parentElement, "start"],
-        [rows[0].parentElement, "nearest"],
-      ];
+      expect(rows[0].getBoundingClientRect().bottom).toBe(MIDDLE.bottom);
+      const opened = [[rows[0].parentElement, "nearest"]];
       expect(scrolls()).toEqual(opened);
 
       await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
@@ -176,7 +189,7 @@ describe("Create Order window (W-2975)", () => {
       answer(["Acme B", "Acme D"]);
       await user.type(field, " ");
       await within(list).findByRole("option", { name: /^Acme D/ });
-      expect(scrolls()).toHaveLength(5);
+      expect(scrolls()).toHaveLength(4);
       expect(field).toHaveFocus();
     },
   );
@@ -187,27 +200,24 @@ describe("Create Order window (W-2975)", () => {
     const field = within(dialog).getByPlaceholderText(PRODUCT_FIELD);
     await user.type(field, "Acme");
     await within(dialog).findByText("No products found.");
-    mockScroll.mockClear();
+    mockScrolled = 0;
     mockProducts = [product("Acme A")];
     await user.type(field, " ");
     const row = await within(dialog).findByRole("option", { name: /^Acme A/ });
-    expect(scrolls()).toEqual([
-      [field.parentElement, "start"],
-      [row.parentElement, "nearest"],
-    ]);
+    expect(row.getBoundingClientRect().bottom).toBe(MIDDLE.bottom);
   });
 
   it.each(["Customers", "Products"])(
-    "%s list: opening with its first row in view scrolls nothing",
+    "%s list: opening with its first row in view moves nothing",
     async (name) => {
-      mockRow = { top: 42, bottom: 82 };
+      mockFirstRow = 254; // its last pixel is the middle's last
       mockCustomers = [customer("Acme A"), customer("Acme B")];
       mockProducts = [product("Acme A")];
       const { dialog } = await openWindow();
       const field = name === "Customers" ? CUSTOMER_FIELD : PRODUCT_FIELD;
       await userEvent.type(within(dialog).getByPlaceholderText(field), "Acme");
       await within(dialog).findByRole("listbox", { name });
-      expect(scrolls()).toEqual([]);
+      expect(mockScrolled).toBe(0);
     },
   );
 
@@ -263,6 +273,27 @@ describe("Create Order window (W-2975)", () => {
       expect(within(dialog).queryByText(other)).toBeNull();
     }
   });
+
+  it.each(["Customers", "Products"])(
+    "%s list, wheel then an arrow key: the mark goes on from the row under the mouse, and Enter takes it",
+    async (name) => {
+      mockCustomers = ["Acme A", "Acme B", "Acme C"].map(customer);
+      mockProducts = ["Acme A", "Acme B", "Acme C"].map(product);
+      const { dialog } = await openWindow();
+      const field = within(dialog).getByPlaceholderText(
+        name === "Customers" ? CUSTOMER_FIELD : PRODUCT_FIELD,
+      );
+      await userEvent.type(field, "Acme");
+      const row = (n: RegExp) => within(dialog).findByRole("option", { name: n });
+      fireEvent.wheel(await row(/^Acme B/));
+      fireEvent.mouseEnter(await row(/^Acme B/));
+      fireEvent.keyDown(field, { key: "ArrowDown" });
+      expect(await row(/^Acme C/)).toHaveAttribute("aria-selected", "true");
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(await within(dialog).findByText("Acme C")).toBeInTheDocument();
+      expect(within(dialog).queryByText("Acme B")).toBeNull();
+    },
+  );
 
   it("arrow keys and Enter pick; Escape closes the list, not the window", async () => {
     mockCustomers = [customer("Acme Foods"), customer("Acme Deli")];

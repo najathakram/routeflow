@@ -45,18 +45,9 @@ if (typeof document !== "undefined") {
   }
 }
 
-/**
- * `ref` of a list in the flow: if its first row opens out of view (or behind a phone keyboard), its field goes to the top
- * of the scroll part, then the row wholly in view.
- */
-export const revealOpenedList = (list: HTMLElement | null) => {
-  const row = list?.firstElementChild?.getBoundingClientRect();
-  const view = list?.closest(".overflow-y-auto")?.getBoundingClientRect();
-  const bottom = Math.min(view?.bottom ?? 0, window.visualViewport?.height ?? Infinity);
-  if (row && view && row.top >= view.top && row.bottom <= bottom) return;
-  list?.parentElement?.scrollIntoView?.({ block: "start" });
+/** `ref` of a list in the flow: brings its first row wholly into view; a row that is in view already moves nothing. */
+export const revealOpenedList = (list: HTMLElement | null) =>
   list?.firstElementChild?.scrollIntoView?.({ block: "nearest" });
-};
 
 export function useListboxNav<T>({
   items,
