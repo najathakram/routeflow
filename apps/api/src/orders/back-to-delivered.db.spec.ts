@@ -22,6 +22,7 @@ import {
 } from "../invoices/correction/testing/invoice-led-db-harness";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { InvoiceCustomerMove } from "../invoices/invoice-customer-move";
+import { PickupCompleteService } from "./counter-sale/pickup-complete.service";
 import { OrdersController } from "./orders.controller";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -68,8 +69,10 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
   }, 120_000);
 
   /** 10 of A at 50.00, 1000 on the shelf before it: handed over on DAY, or only confirmed. */
-  async function sell(o: { delivered?: boolean; orderDate?: string | null } = {}) {
-    const { delivered = true, orderDate = "2026-12-01" } = o;
+  async function sell(
+    o: { delivered?: boolean; orderDate?: string | null; pickup?: boolean } = {},
+  ) {
+    const { delivered = true, orderDate = "2026-12-01", pickup = false } = o;
     const slug = assertTestTenant(
       `qa-w3761-${run}-${tenantIds.length + 1}`,
       "back-to-delivered.db.spec.ts",
@@ -104,6 +107,7 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
           ...{ deliveredNow: delivered, ...(orderDate ? { orderDate } : {}) },
         },
         admin,
+        pickup ? { fulfillPath: "PICKUP" } : {},
       ),
     );
     const orderId = invoice.orderId as string;
@@ -526,33 +530,121 @@ describeDb("W-3761: a reopened order goes back to Delivered as it was", () => {
     90_000,
   );
 
-  it("W-3828: reopened with no record, its line taken off and a new one added: offered, no goods move", async () => {
-    const s = await sell();
-    await s.reopen();
-    await s.forget();
-    // As older orders hold it: struck off with its delivered count kept (a take-off today sets that count to 0).
-    await prisma.orderItem.update({
-      where: { id: s.lineId },
-      data: { status: "CANCELLED", qty: 0, subtotal: 0 },
-    });
-    await s.inRun(() =>
-      orders.updateOrderItems(
-        s.orderId,
-        { items: [{ productId: s.a, qty: 10, unitPrice: 50 }], replaceAll: false },
-        s.admin,
-      ),
-    );
+  /** W-3828: a pickup sale of 10 and 4 made on 2026-12-01 with no order date; nothing handed over yet. */
+  const pickup = async () => {
+    const s = await sell({ delivered: false, orderDate: null, pickup: true });
+    const make = (name: string) =>
+      prisma.product.create({
+        data: {
+          ...{ name, sku: randomUUID().slice(0, 8), unit: "Each", tenantId: s.tenantId },
+          ...{ pricePerUnit: 50, currentStock: 1000 },
+        },
+      });
+    const [b, c] = [await make("Acme Tea"), await make("Acme Water")];
+    const edit = (...items: object[]) =>
+      s.inRun(() => orders.updateOrderItems(s.orderId, { items, replaceAll: false }, s.admin));
+    const lines = (): Promise<any[]> =>
+      prisma.orderItem.findMany({ where: { orderId: s.orderId }, orderBy: { position: "asc" } });
+    await edit({ productId: b.id, qty: 4 });
+    if ((await order(s)).status !== "CONFIRMED") await s.press({ status: "CONFIRMED" });
+    // The one thing the door can't do: the order is weeks old.
+    const createdAt = new Date("2026-12-01T15:00:00.000Z");
+    await prisma.order.update({ where: { id: s.orderId }, data: { createdAt } });
+    /** The hand-over at the counter. */
+    const handOver = () =>
+      s.inRun(() =>
+        new PickupCompleteService(
+          orders,
+          h.invoicesService as any,
+          prisma,
+          { get: async () => ({ methods: ["PICKUP"], counter: "off" }) } as never,
+          { emitRouteProgress: jest.fn() } as never,
+        ).complete(s.orderId, {} as never, s.admin as never, `key-${s.orderId}`),
+      );
+    /** Reopened as before the reopen wrote the day down: a reopen today writes that record, so only that row is removed. */
+    const reopenOld = async () => {
+      await s.reopen();
+      await s.forget();
+    };
+    const takeOff = async () =>
+      (await lines()).map((l) => ({ id: l.id, action: "CANCEL", deliveredTo: 0 }));
+    return { ...s, b, c, edit, lines, handOver, reopenOld, takeOff };
+  };
+  const counts = (lines: any[]) =>
+    lines.map((l) => [l.status === "CANCELLED", Number(l.qty), Number(l.deliveredQty)]);
+  const offered = { day: "2026-12-01", basis: "none", min: "2026-12-01" };
+
+  /** Pressed on 2026-12-05: that day, no message, no goods moved, the books of an ordinary Mark delivered. */
+  const pressQuietly = async (s: Sale, twin: Sale) => {
     const before = await books(s);
-    expect(await s.offer()).toMatchObject({ day: "2026-12-01", basis: "orderDate" });
+    await twin.markDelivered();
     quiet();
-    await s.back({ deliveredOn: "2026-12-02" });
+    await s.back({ deliveredOn: "2026-12-05" });
+    await s.back({ deliveredOn: "2026-12-06" }); // a second press changes nothing
     await new Promise((r) => setTimeout(r, 50));
     expect({ day: await day(s), messages: messages() }).toEqual({
-      ...{ day: "2026-12-02T00:00:00.000Z", messages: 0 },
+      ...{ day: "2026-12-05T00:00:00.000Z", messages: 0 },
     });
-    const { shelf, moves } = await books(s);
-    expect({ shelf, moves }).toEqual({ shelf: before.shelf, moves: before.moves });
-  }, 60_000);
+    const after = await books(s);
+    expect(after).toEqual(await books(twin));
+    expect([after.shelf, after.moves]).toEqual([before.shelf, before.moves]);
+    return after;
+  };
+
+  it("W-3828: a pickup handed over, reopened, every line taken off and a new one added: offered, back quietly", async () => {
+    const made = async () => {
+      const s = await pickup();
+      await s.handOver();
+      await s.reopenOld();
+      await s.edit(...(await s.takeOff()), { productId: s.c.id, qty: 6 });
+      return s;
+    };
+    const [s, twin] = [await made(), await made()];
+    expect(counts(await s.lines())).toEqual([
+      [true, 0, 0],
+      [true, 0, 0],
+      [false, 6, 0],
+    ]);
+    expect(await s.offer()).toEqual({ ...offered, max: today() });
+    const { invoices } = await pressQuietly(s, twin);
+    expect(invoices.map((i: any) => i.total)).toEqual([300]);
+  }, 120_000);
+
+  it("W-3828: the same, but only part was handed over: not offered, not taken", async () => {
+    const s = await pickup();
+    const [a, b] = await s.lines();
+    const deliveries = [
+      { orderItemId: a.id, quantityDelivered: 4 },
+      { orderItemId: b.id, quantityDelivered: 4 },
+    ];
+    await s.press({ status: "OUT_FOR_DELIVERY" });
+    await s.press({ status: "PARTIALLY_DELIVERED", deliveries });
+    await s.press({ status: "DELIVERED" });
+    await s.reopenOld();
+    await s.edit(...(await s.takeOff()), { productId: s.c.id, qty: 6 });
+    expect(await s.offer()).toBeNull();
+    await expect(s.back({ deliveredOn: "2026-12-05" })).rejects.toMatchObject({
+      response: { code: "ORDER_CHANGED_DURING_EDIT" },
+    });
+  }, 90_000);
+
+  it("W-3828: the lines swapped on the invoice while still Delivered: the new line carries the count, so it is offered", async () => {
+    const s = await pickup();
+    await s.markDelivered();
+    const bill = await prisma.invoice.findFirstOrThrow({ where: { orderId: s.orderId } });
+    const swap = [
+      { productId: s.c.id, description: "Acme Water", qty: 6, unitPrice: 50, discount: 0 },
+    ];
+    await s.inRun(() => h.invoicesService.update(bill.id, { items: swap } as any, s.admin as any));
+    await s.reopenOld();
+    // The one writer that leaves a count on a taken-off line; it stamps the line that took its place too.
+    expect(counts(await s.lines())).toEqual([
+      [true, 0, 10],
+      [true, 0, 4],
+      [false, 6, 6],
+    ]);
+    expect(await s.offer()).toEqual({ ...offered, max: today() });
+  }, 90_000);
 
   it("a buyer gets the refusal they always got", async () => {
     const s = await sell();

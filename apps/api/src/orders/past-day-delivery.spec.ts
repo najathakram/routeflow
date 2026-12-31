@@ -25,6 +25,7 @@ async function setUp(
   zone = "America/Chicago",
   lines: Row[] = [],
   evidence: Row[] = [],
+  corrections: Row[] = [],
 ) {
   const h = await buildOrdersService();
   const p = h.prisma as any;
@@ -37,6 +38,7 @@ async function setUp(
     lines.filter((l) => !where?.status?.not || l.status !== where.status.not),
   );
   p.deliveryMutation.findMany.mockResolvedValue(evidence);
+  p.auditLog.findMany.mockResolvedValue(corrections.map((meta) => ({ meta })));
   const s = h.service as any;
   jest.spyOn(s, "creditGate").mockResolvedValue(undefined);
   const door = Object.assign(Object.create(OrdersController.prototype), { ordersService: s });
@@ -140,30 +142,83 @@ describe("W-3828: a reopened order with no record, its lines replaced", () => {
   const line = (id: string, status: string, qty: number, deliveredQty: number) => ({
     ...{ id, status, qty, deliveredQty },
   });
-  const struck = line("old", "CANCELLED", 0, 10); // a taken-off line keeps its delivered count and has qty 0
+  const struck = line("old", "CANCELLED", 0, 0); // a take-off leaves qty 0 and a delivered count of 0
   const fresh = line("new", "PENDING", 10, 0);
   const row = (orderItemId: string, type: string, quantityDelivered: number) => ({
     ...{ orderItemId, type, quantityDelivered, note: null, qty: null },
   });
-  it.each<[string, Row[], Row[], boolean]>([
-    ["every old line taken off, one was delivered", [struck, fresh], [], true],
-    ["no delivered count anywhere", [line("old", "CANCELLED", 0, 0), fresh], [], false],
-    ["a part delivery on the taken-off line", [struck, fresh], [row("old", "PARTIAL", 10)], false],
-    ["nothing left on the order", [struck], [], false],
-    ["a line that is left was delivered in full", [line("a", "PENDING", 5, 5)], [], true],
+  /** What the order's history says of one corrected line (writeCorrectionAudit). */
+  const fixed = (before: number, after: number, more: Row = {}): Row => ({
+    ...{ taken_off: true, deliveredQty: { before, after }, evidenceRows: [], ...more },
+  });
+  const counted = { evidenceRows: [{ id: "m-1", before: 4, after: 0 }] };
+  const kept = { taken_off: false };
+  it.each<[string, Row[], Row[], Row[], boolean]>([
+    [
+      "every line taken off, one was delivered",
+      [struck, fresh],
+      [],
+      [fixed(0, 0), fixed(10, 0)],
+      true,
+    ],
+    ["a count lowered to 0, the line typed up again", [fresh], [], [fixed(10, 0, kept)], true],
+    ["nothing in the history", [struck, fresh], [], [], false],
+    ["a line taken off that was never delivered", [struck, fresh], [], [fixed(0, 0)], false],
+    [
+      "a part delivery: its count was on record",
+      [struck, fresh],
+      [],
+      [fixed(4, 0, counted)],
+      false,
+    ],
+    [
+      "one line with a count on record, one without",
+      [struck, fresh],
+      [],
+      [fixed(10, 0), fixed(4, 0, counted)],
+      false,
+    ],
+    [
+      "only a price or a part of the count corrected",
+      [struck, fresh],
+      [],
+      [fixed(10, 10, kept), fixed(10, 4, kept)],
+      false,
+    ],
+    [
+      "staff said the goods never left",
+      [fresh],
+      [],
+      [fixed(10, 0, { ...kept, stampedAnswer: "NEVER_LEFT" })],
+      false,
+    ],
+    ["nothing left on the order", [struck], [], [fixed(10, 0)], false],
+    ["a line that is left was delivered in full", [line("a", "PENDING", 5, 5)], [], [], true],
     [
       "a line that is left was part delivered: the taken-off one adds nothing",
       [struck, line("a", "PENDING", 5, 2)],
       [row("a", "PARTIAL", 2)],
+      [fixed(10, 0)],
       false,
     ],
-  ])("%s", async (_name, lines, evidence, offered) => {
+  ])("%s", async (_name, lines, evidence, corrections, offered) => {
     const order = parcel({ status: "CONFIRMED", fulfillPath: "ROUTE", ...ORDERED });
-    const t = await setUp(order, undefined, lines, evidence);
+    const t = await setUp(order, undefined, lines, evidence, corrections);
     expect((await t.offer())?.day ?? null).toBe(offered ? "2026-11-25" : null);
+    const live = lines.filter((l) => l.status !== "CANCELLED");
+    const reads = live.length > 0 && live.every((l) => l.deliveredQty === 0) ? 1 : 0;
+    expect(t.p.auditLog.findMany).toHaveBeenCalledTimes(reads); // read only when no line that is left was delivered
     await t.press(on("2026-12-05"));
     expect(t.state()).toEqual(
       offered ? quiet("2026-12-05") : { ...untouched, status: "CONFIRMED" },
     );
+  });
+
+  it("a cancel after the history was written: starts afresh, the history is not read", async () => {
+    const order = parcel({ status: "CONFIRMED", fulfillPath: "PICKUP" });
+    const t = await setUp(order, undefined, [struck, fresh], [], [fixed(10, 0)]);
+    t.p.auditLog.findFirst.mockResolvedValue({ action: "order.cancelled", createdAt: NOW });
+    expect(await t.offer()).toBeNull();
+    expect(t.p.auditLog.findMany).not.toHaveBeenCalled();
   });
 });

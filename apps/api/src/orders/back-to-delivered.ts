@@ -33,21 +33,42 @@ type ReopenedOrder = Pick<
 /**
  * An order reopened before the reopen wrote its day down: only a DELIVERED write stamps a line that has no delivery
  * record of its own, and an order whose every line is fully delivered was delivered too. A partly delivered one is neither.
- * W-3828: when no line that is left was delivered, the stamp on a taken-off line is the proof. Its qty is 0, so only the stamp counts.
+ * W-3828: when no line that is left was delivered, the order's history may still say one was (`correctedAway`).
  */
 async function leftInFull(db: ReturnType<PrismaService["forTenant"]>, orderId: string) {
-  const all = await db.orderItem.findMany({
-    where: { orderId },
-    select: { id: true, qty: true, deliveredQty: true, status: true },
+  const lines = await db.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    select: { id: true, qty: true, deliveredQty: true },
   });
-  const lines = all.filter((l) => l.status !== "CANCELLED");
-  const left = lines.filter((l) => Number(l.deliveredQty) > 0);
-  const gone = left.length ? left : all.filter((l) => Number(l.deliveredQty) > 0);
-  if (lines.length === 0 || gone.length === 0) return false;
+  const gone = lines.filter((l) => Number(l.deliveredQty) > 0);
+  if (gone.length === 0) return lines.length > 0 && correctedAway(db, orderId);
   if (lines.every((l) => Number(l.deliveredQty) >= Math.max(Number(l.qty), 0.001))) return true;
   const basis = await deliveredBasisByLine(db, orderId);
   return gone.some((l) => !hasDeliveryEvidence(basis, l.id));
 }
+
+/**
+ * W-3828: a delivered line that was taken off holds a count of 0; the count it had is in the audit row of that correction.
+ * A row that lowered counted deliveries (`evidenceRows`) means a part delivery: then the whole order stays as it is.
+ * "Never left us" (`stampedAnswer`) says the goods were not delivered.
+ */
+async function correctedAway(db: ReturnType<PrismaService["forTenant"]>, orderId: string) {
+  const rows = await db.auditLog.findMany({
+    where: { entityType: "Order", entityId: orderId, action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED },
+    select: { meta: true },
+  });
+  const fixes = rows.map((r) => r.meta as unknown as LineCorrection);
+  return (
+    fixes.every((f) => f.evidenceRows.length === 0) &&
+    fixes.some((f) => !f.stampedAnswer && f.deliveredQty.before > 0 && f.deliveredQty.after === 0)
+  );
+}
+/** What `writeCorrectionAudit` (delivered-line-correction.ts) wrote of one line. */
+type LineCorrection = {
+  deliveredQty: { before: number; after: number };
+  evidenceRows: unknown[];
+  stampedAnswer?: string;
+};
 
 /** W-3828: the days a shipped parcel can have arrived on, or null when it left today or did not go by carrier. */
 async function parcelDays(prisma: PrismaService, order: ReopenedOrder) {
