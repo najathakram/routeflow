@@ -302,6 +302,19 @@ describe.each([
     }
   });
 
+  it("Clear on a half typed day draws a new field, and the keyboard is in it", async () => {
+    await show();
+    key("", true);
+    const typed = field(); // Safari keeps the typed parts in this one, whatever is written to it
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(typed).not.toBeInTheDocument();
+    expect(field()).toHaveFocus();
+    expect(field()).toHaveAttribute("id", typed.id);
+    expect(field()).toHaveAttribute("min", "2026-12-01");
+    expect(field()).toHaveAttribute("max", "2026-12-30");
+    asOffered();
+  });
+
   it("Tab goes from the field to the button", async () => {
     await show();
     key("2026-12-05");

@@ -28,8 +28,7 @@ export function BackToDeliveredTier({
   const back = order.backToDelivered;
   /** The field as the person left it: undefined = as offered, "" = a day that is not whole yet. */
   const [picked, setPicked] = React.useState<string>();
-  const row = React.useRef<HTMLDivElement>(null);
-  const field = React.useRef<HTMLInputElement>(null);
+  const [clears, setClears] = React.useState(0);
   const dayId = React.useId();
   const qc = useQueryClient();
   const invoiceMissing = useInvoiceMissing();
@@ -48,9 +47,8 @@ export function BackToDeliveredTier({
   };
   // An iPhone's own Reset goes back to the day the field had when it was opened, so a phone needs this one.
   const clear = () => {
-    if (field.current) field.current.value = ""; // half typed: React sees "" already and would leave it
     setPicked(undefined);
-    row.current?.focus(); // not the field: that opens the phone's calendar
+    setClears(clears + 1); // a new field: Safari keeps a half typed day in the old one, even when "" is written to it
   };
   const press = () =>
     update.mutate(
@@ -73,10 +71,8 @@ export function BackToDeliveredTier({
     <>
       {picked === undefined && !ready && children}
       <div
-        ref={row}
-        tabIndex={-1}
         data-tier={ready ? "primary" : "secondary"}
-        className={`flex basis-full flex-wrap items-center gap-x-3 gap-y-2 text-sm text-navy/70 focus:outline-none ${shipped ? "order-2" : "order-first"}`}
+        className={`flex basis-full flex-wrap items-center gap-x-3 gap-y-2 text-sm text-navy/70 ${shipped ? "order-2" : "order-first"}`}
       >
         {back.basis !== "recorded" && (
           <div className="flex flex-wrap items-center gap-2">
@@ -85,7 +81,8 @@ export function BackToDeliveredTier({
               {shipped ? "Delivered on an earlier day?" : "Delivered on"}
             </label>
             <input
-              ref={field}
+              key={clears}
+              autoFocus={clears > 0}
               id={dayId}
               type="date"
               min={back.min}
