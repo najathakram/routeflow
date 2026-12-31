@@ -124,7 +124,11 @@ import {
   type DeliveredRefusal,
 } from "./_components/DeliveredLineRefusal";
 import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
-import { EditTaxLabel } from "./_components/EditTaxLabel";
+import {
+  moneyOrDash,
+  OrderEditTotalBox,
+  useOrderEditTotals,
+} from "./_components/OrderEditTotalBox";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
 import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
 import { findLockedUnitLineEdit, lockedUnitLineRefusal } from "./_components/unit-line-lock";
@@ -152,7 +156,6 @@ import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PriceLayerNotice, pricesUnconfirmed } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
-import { MoneyInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { boxesIfUnclear, formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
 import { isEditDirty, useOrderEditLeaveGuard } from "./edit-leave-guard";
@@ -170,7 +173,6 @@ import {
   type EditItemState,
   buildEditItemFromLine,
   buildItemUpdates,
-  editLineSubtotal,
   CommissionEditModal,
   EditableLineItems,
   refusedAmountOffTitle,
@@ -407,6 +409,12 @@ export default function OrderDetailPage() {
       },
       { items: editItems, pendingDeletes, shippingFee: editShippingFee, creditsTouched },
     );
+  const newTotals = useOrderEditTotals(order, {
+    items: isEditing ? editItems : [],
+    stored: stale.baseLines(),
+    shipping: editShippingFee,
+    isTaxExempt: customerDetail && !!customerDetail.isTaxExempt,
+  });
   const leaveGuard = useOrderEditLeaveGuard(editDirty, cancelEditMode, router);
   // #2406: an inline return started in edit mode, folded into the SAME updateOrderItems write.
   const returnsRef = React.useRef<OrderInlineReturnsSectionHandle>(null);
@@ -953,26 +961,14 @@ export default function OrderDetailPage() {
       })
     : [];
 
-  // ── Estimated totals in edit mode ──────────────────────────────────────────
-
-  const editSubtotal = isEditing
-    ? roundMoney(
-        editItems.filter((it) => !it.cancelled).reduce((s, it) => s + editLineSubtotal(it), 0),
-      )
-    : Number(order.subtotal);
-
-  const taxRate = order.subtotal > 0 ? Number(order.tax) / Number(order.subtotal) : 0;
-  const editTax = isEditing ? editSubtotal * taxRate : Number(order.tax);
   // RF-4: regulated (category) tax the server folded into order.total — the Σ of the
   // non-cancelled lines' snapshotted per-line amounts. Surface it so the displayed
-  // Subtotal + Tax + Regulated tax reconciles to the server total. In edit mode this
-  // is a best-effort estimate (stored snapshots; the server re-derives it on save).
+  // Subtotal + Tax + Regulated tax reconciles to the server total.
   const orderCategoryTax = roundMoney(
     order.lineItems
       .filter((li) => li.status !== "CANCELLED")
       .reduce((s, li) => s + Number(li.categoryTaxAmount ?? 0), 0),
   );
-  const editTotal = editSubtotal + editTax + orderCategoryTax + editShippingFee;
   // what Save refuses is not built here: a locked line's edit would throw while the page draws
   const edit =
     isEditing &&
@@ -980,6 +976,11 @@ export default function OrderDetailPage() {
     !refusedAmountOffTitle(editItems)
       ? pendingEdit()
       : null;
+  // W-3683: nothing to save shows the order as stored
+  const editTotals =
+    edit?.changed === false
+      ? { ...order, regularTax: order.tax, categoryTax: orderCategoryTax }
+      : newTotals;
 
   // B64: cancelling an order now marks every surviving line CANCELLED, so the
   // usual "active lines" filter would report "Line items 0 / Total quantity 0"
@@ -1497,39 +1498,12 @@ export default function OrderDetailPage() {
                 />
 
                 {/* Live total preview */}
-                <div className="ml-auto w-full max-w-xs rounded-lg border border-surface-border bg-surface-raised px-4 py-3">
-                  <div className="flex justify-between text-sm text-navy/70">
-                    <span>Subtotal</span>
-                    <span className="money text-navy/70">{formatMoney(editSubtotal)}</span>
-                  </div>
-                  <div className="flex justify-between text-sm text-navy/70 mt-1">
-                    <EditTaxLabel order={order} />
-                    <span className="money text-navy/70">{formatMoney(editTax)}</span>
-                  </div>
-                  {orderCategoryTax > 0 && (
-                    <div className="flex justify-between text-sm text-navy/70 mt-1">
-                      <span>Regulated tax</span>
-                      <span className="money text-navy/70">{formatMoney(orderCategoryTax)}</span>
-                    </div>
-                  )}
-                  {/* Staff-editable shipping fee — never taxed, added after tax. */}
-                  <div className="flex items-center justify-between text-sm text-navy/70 mt-1">
-                    <label className="flex items-center gap-2">
-                      Shipping fee
-                      <MoneyInput
-                        min={0}
-                        placeholder="0.00"
-                        value={editShippingFee}
-                        onChange={(v) => setEditShippingFee(Math.max(0, v ?? 0))}
-                        className="w-20 rounded border border-surface-border bg-white px-2 py-0.5 text-xs text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                      />
-                    </label>
-                  </div>
-                  <div className="flex justify-between text-base font-semibold text-navy border-t border-surface-border mt-2 pt-2">
-                    <span>New total</span>
-                    <span className="money text-[15px] text-navy">{formatMoney(editTotal)}</span>
-                  </div>
-                </div>
+                <OrderEditTotalBox
+                  order={order}
+                  totals={editTotals}
+                  shippingFee={editShippingFee}
+                  onShippingFee={setEditShippingFee}
+                />
 
                 {/* Credit notes — same picker as create; initialized from the order's
                     stored intents. Sent on save ONLY when touched (undefined on the
@@ -1541,7 +1515,7 @@ export default function OrderDetailPage() {
                     setEditCredits(next);
                     setCreditsTouched(true);
                   }}
-                  estimatedOrderTotal={editTotal}
+                  estimatedOrderTotal={editTotals.total ?? undefined}
                   appliedOnOrder={appliedOnOrderRows(order)}
                 />
 
@@ -1556,7 +1530,7 @@ export default function OrderDetailPage() {
                   refusalReturn={returnSave.refusalReturn}
                 />
 
-                <StickyEditBar total={formatMoney(editTotal)}>
+                <StickyEditBar total={moneyOrDash(editTotals.total)}>
                   <PriceLayerNotice
                     layer={gateNoticeLayer(pricingGate, priceLayer, retryCustomerPricing)}
                     unconfirmed={layerBlocked || !pricingReady}
@@ -1908,6 +1882,12 @@ export default function OrderDetailPage() {
                 <dt className="text-navy/70">Subtotal</dt>
                 <dd className="money text-navy">{formatMoney(order.subtotal)}</dd>
               </div>
+              {Number(order.discountAmount ?? 0) > 0 && (
+                <div className="flex items-center justify-between gap-3 text-success">
+                  <dt>Discount</dt>
+                  <dd className="money">-{formatMoney(order.discountAmount)}</dd>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-navy/70">Tax</dt>
                 <dd className="money text-navy">{formatMoney(order.tax)}</dd>
