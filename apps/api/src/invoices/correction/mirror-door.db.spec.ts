@@ -965,8 +965,6 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     ["on a run that has left", { status: "CONFIRMED", path: "ROUTE", run: "IN_PROGRESS" }],
     ["a carrier order", { status: "CONFIRMED", path: "SHIP" }],
     ["a delivered line held", { status: "CONFIRMED", path: "ROUTE", deliveredB: true }],
-    ["no mode row", { mode: null }],
-    ["the mode row off", { mode: "off" }],
     ["a product row that names no order line", { loose: "unlinked" }],
     ["a draft that bills less than its order", { loose: "short" }],
   ])(
@@ -981,6 +979,30 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       });
       expect(await everything(s)).toEqual(before);
       expect(await offered(s)).toBe(false);
+    },
+    60_000,
+  );
+
+  it.each<[string, Shape]>([
+    ["no mode row", { mode: null }],
+    ["the mode row off", { mode: "off" }],
+  ])(
+    "%s (W-3773): the admin's cut is the order's own, an operator the policy leaves out gets today's 400",
+    async (_n, shape) => {
+      const [s, order] = [await seed(shape), await seed(shape)];
+      const operator = s.principal("OPERATOR");
+      const dto = await bodyOf(s, { a: { qty: 8 } });
+      const before = await everything(s);
+      expect(await outcome(save(s, dto, operator))).toMatchObject({
+        status: 400,
+        message: expect.stringMatching(LOCKED_400),
+      });
+      expect(await offered(s, operator)).toBe(false);
+      expect(await everything(s)).toEqual(before);
+      expect(await offered(s)).toBe(true);
+      expect(await outcome(save(s, dto))).toBe("saved");
+      await byOrder(order, { a: { qty: 8 } });
+      expect(await book(s)).toEqual(await book(order));
     },
     60_000,
   );

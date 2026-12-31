@@ -1965,12 +1965,12 @@ const WORKS: Story[] = [
     out: 144,
   },
   {
-    name: "draft invoice, not delivered, switch off: the page is told to edit the order, nothing moves",
+    name: "draft invoice, not delivered, switch off, lowered by the admin (W-3773)",
     run: async (s) => {
       await openInvoice(s, 144);
-      await refused(s.invoiceSave([48]), "INVOICE_SENDS_AFTER_DELIVERY");
+      await s.invoiceSave([48]);
     },
-    out: 144,
+    out: 48,
   },
   {
     name: "invoice of an open order voided: the order still holds the goods",

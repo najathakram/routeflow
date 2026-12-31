@@ -3270,7 +3270,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
 
         if (!(user?.role === UserRole.CUSTOMER && !isDiffPayload))
-          await settleSplitFreeUnits(tx, orderId, heldItems, settlePromos);
+          await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
         const activeItems = await tx.orderItem.findMany({
@@ -3354,9 +3354,10 @@ export class OrdersService implements OnApplicationBootstrap {
                 // computeLineSubtotal results + regular tax + category tax, cents-
                 // rounded, less the order's discount (W-762).
                 projectedTotal: total,
-                storedTotal: priorOrderTotal,
+                written: !!opts?.sale, // W-3802
+                storedTotal: () => dl.totalBefore(tx, priorOrderTotal, total),
                 refusalTotal: () =>
-                  unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, order, {
+                  unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], order, {
                     taxRate,
                     isTaxExempt,
                     shipping: shippingFee,
@@ -3368,7 +3369,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 principal: user,
               },
             );
-          if (!inlineRet?.preview) await creditGate();
+          if (!inlineRet?.preview && !opts?.sale) await creditGate();
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
@@ -3419,7 +3420,8 @@ export class OrdersService implements OnApplicationBootstrap {
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
-        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, inlineRet); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
+        const follows = postDeliveryEdit && !skipInPlaceResync;
+        await dl.restateInvoices(tx, corrected, follows, inlineRet, opts?.sale && creditGate); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
         if (opts?.idempotency) {

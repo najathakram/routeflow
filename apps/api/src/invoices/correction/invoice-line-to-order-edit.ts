@@ -9,7 +9,7 @@ import { roundMoney } from "@routeflow/pricing";
 import type { ExcessHold, OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
-import { accessMayEditSale, mayEditIssuedInvoice } from "../issued-edit-permission";
+import { mayEditIssuedInvoice, mayEditSaleOnInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { heldWithCounts } from "../../orders/old-delivered-count";
 import { keptLooseSplit, requestsUnit } from "../../orders/unit-line-build";
@@ -32,9 +32,9 @@ import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
 import { stripHtml } from "../../common/transforms/strip-html.transform";
 import { assertSaleLinesNotReturnedCheck } from "../nsf-line-tax-guard";
 import { loadResyncInputs, planResyncPairs } from "../resync-plan";
-import { assertMirrorTokens, billsWholeOrder, mirrorDoorOpen } from "./mirror-door";
+import { assertMirrorTokens, mirrorDoorOpen } from "./mirror-door";
 import { loadUnitChanges, type UnitChanges } from "./line-unit-change";
-import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
+import { billsWholeOrder, liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { underSaleLock } from "./saved-draft-lock";
 import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
@@ -64,7 +64,7 @@ import { takesReason } from "../../orders/staff-override";
  *
  * This file holds no transaction, takes no row lock and never names the Order lock (order-lock-callers.guard.spec.ts):
  * its reads are plain and unlocked, and the engine re-judges everything under its own locks. With the switch off it
- * answers `null` and the save gets today's 409 ORDER_LINKED, except to a person who may edit any invoice (`isSaleEdit`).
+ * answers `null` and the save gets today's 409 ORDER_LINKED, unless `mayEditSaleOnInvoice` lets the person in (`isSaleEdit`).
  */
 
 const EPS = 0.0005;
@@ -449,8 +449,8 @@ interface SaleEditReads {
 
 /**
  * The translator's checks and reads, shared by the save and the preview (one body: the preview is a dry run of the save).
- * `null`: not a sale correction (no order, a draft the mirror door doesn't take, or the switch off for anyone but a person
- * whose access may edit any invoice, W-3734): today's answer.
+ * `null`: not a sale correction (no order, a draft the mirror door doesn't take, or the switch off and the sale not open to
+ * this person on its invoice, `mayEditSaleOnInvoice`): today's answer.
  * `preview` skips the token checks (the preview is advisory; the save re-judges the token under the invoice lock), except
  * when a sent line id is gone.
  */
@@ -464,8 +464,8 @@ async function readSaleEdit(
   const tenantId = deps.prisma.getTenantId();
   // not a sale edit (`isSaleEdit`): today's answer (409 ORDER_LINKED for an issued sale invoice)
   const mirror = !!dto.items && (await mirrorDoorOpen(deps, tenantId, inv, actor));
-  const byAccess = () => accessMayEditSale(deps.prisma, actor, tenantId, inv.orderId);
-  if (!mirror && !(await isSaleEdit(deps.featureConfig, tenantId, inv, byAccess))) return null;
+  const mayEdit = () => mayEditSaleOnInvoice(deps.prisma, actor, tenantId, inv);
+  if (!mirror && !(await isSaleEdit(deps.featureConfig, tenantId, inv, mayEdit))) return null;
   const orderId: string = inv.orderId;
   // VOID, WRITTEN_OFF and NOT_ADMIN refuse as today; ORDER_LINKED does not. B1593 (R3): status, PAID, FILED and
   // ZERO_TOTAL are judged at the write seam under the lock (`SaleRevision.assertEditable`), never on this read.
