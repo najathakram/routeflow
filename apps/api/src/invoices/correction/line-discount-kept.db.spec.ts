@@ -382,6 +382,30 @@ describeDb("W-3647: a line keeps its discount at every door", () => {
     );
   });
 
+  describe("an order that differs from its sent invoice (W-3802)", () => {
+    it.each([
+      ["a note on the line", { A: { notes: "hello" } }, "A 10x20 less 10 = 190", 190],
+      ["its price to 19.00", { A: { unitPrice: 19 } }, "A 10x19 less 10 = 180", 180],
+    ])(
+      "the order's line at 18.00, %s: the line follows its invoice and keeps its 10.00",
+      async (_name, change: any, line, total) => {
+        const w = await world("SENT", ONE);
+        const { id } = (await w.order()).lineItems[0];
+        await w.p.orderItem.update({ where: { id }, data: { unitPrice: 18, subtotal: 170 } });
+        await w.save(change);
+        const shown = await w.show();
+        expect(shown).toMatchObject({
+          total,
+          invoice: [line],
+          order: [line.replace(/ less \d+/, "")],
+        });
+        expect(shown.orderTotal).toBe(total);
+        expect(Number((await w.order()).lineItems[0].lineDiscount)).toBe(10);
+      },
+      T,
+    );
+  });
+
   describe("a line nobody discounted, after bills at two prices", () => {
     const plain = (qty: number, price: number) => ({
       lines: [{ qty, price, less: 0 }],
