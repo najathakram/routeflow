@@ -67,7 +67,7 @@ const boxes = (n: number, unitPrice: number, over: Row = {}): Row => ({
 });
 
 /** The order page's own entries; its tests (page.edit-total, note-only-line) prove that its question and its Save send them. */
-const table = (path: string): { lines: Record<string, Row>; rows: Row[] } =>
+const table = (path: string): { products?: Row; lines: Record<string, Row>; rows: Row[] } =>
   JSON.parse(readFileSync(join(__dirname, path), "utf8"));
 const PRICE_ALONE = table("price-alone.table.json");
 const PAGE = table("note-only-line.table.json");
@@ -892,7 +892,6 @@ describeDb("W-3683: the answer is what the Save stores", () => {
         const trackedCategoryId = category ? category.id : null;
         const listed = line.productId !== null;
         const p1 = listed ? await product({ pricePerUnit: 2, trackedCategoryId }) : null;
-        const p2 = await product({ pricePerUnit: 3 });
         if (p1) await levels(p1, { Case: [12, 24], Pack: [6, 12], Crate: [24, 12] });
         const row = { ...line, productId: p1, trackedCategoryId };
         if (own.deliveredQty) row.status = "DELIVERED";
@@ -902,7 +901,12 @@ describeDb("W-3683: the answer is what the Save stores", () => {
           { mode, led: mode === "CORRECT" },
         );
         if (routeRunStopId) await onRoute(o);
-        const real: Row = { "p-1": p1, "p-2": p2 };
+        const real: Row = { "p-1": p1 };
+        const other = r.sends.substituteProductId;
+        if (other) {
+          const { name: _name, ...fields } = PAGE.products![other]; // a name is unique in the tenant
+          real[other] = await product(fields);
+        }
         const body = (sends: Row) => {
           const { productId, substituteProductId: swap } = sends;
           return {
