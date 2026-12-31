@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { variantNameSave } from "@routeflow/pricing";
 import ProductDetailPage from "./page";
@@ -34,6 +34,7 @@ jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: (...a: unknown[]) => toast(...a) }),
+  useOptionalToast: () => ({ toast: (...a: unknown[]) => toast(...a) }),
 }));
 jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { role: "OPERATOR" } }),
@@ -91,7 +92,9 @@ const edit = (product: Record<string, unknown>) => {
 const field = (label: string) =>
   label === "Variant of"
     ? screen.getByText("None (standalone product)").closest("select")!
-    : screen.getByLabelText(label);
+    : label === "Description"
+      ? screen.getByText(label).parentElement!.querySelector("textarea")!
+      : screen.getByLabelText(label);
 const type = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } });
 const saved = () => {
@@ -348,15 +351,113 @@ it("the variants list tells two flavors of one label apart", () => {
     expect(screen.getByRole("link", { name })).toBeInTheDocument();
 });
 
-it("says in one sentence what a product is called when linking or unlinking changed its name", () => {
-  jest.spyOn(window, "confirm").mockReturnValue(true);
-  mutate.mockImplementation((_p: unknown, opts: { onSuccess: (d: unknown) => void }) =>
-    opts.onSuccess({ name: "Lime", keptShortName: true }),
-  );
-  current = SHORT;
-  mount();
-  fireEvent.click(screen.getAllByRole("button", { name: /unlink/i })[0]);
-  expect(toast.mock.calls[0][0].description).toBe('This product is now called "Lime".');
+describe("W-3607: take it out of its family", () => {
+  const api = jest.requireMock("@/lib/api-client").apiClient as Record<string, jest.Mock>;
+  const family = (parentProductId: string | null) =>
+    api.get.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: /^\/products\/v\d$/.test(url) ? { ...SHORT, parentProductId } : [],
+      }),
+    );
+  const takeOut = () =>
+    act(
+      async () => void fireEvent.click(screen.getByRole("button", { name: "Take out of family" })),
+    );
+  beforeEach(() => api.patch.mockReset());
+  afterEach(() => api.get.mockReset().mockResolvedValue({ data: [] }));
+
+  it("one write and no question; the note says a changed name and its Undo puts it back", async () => {
+    const confirm = jest.spyOn(window, "confirm");
+    api.patch.mockResolvedValue({ data: { name: "Lime", keptShortName: true } });
+    family("p1");
+    current = SHORT;
+    mount();
+    expect(screen.getByText(/^In the family/)).toHaveTextContent("In the family Acme Bar 20K");
+    await takeOut();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.patch.mock.calls).toEqual([["/products/v2", { parentProductId: null }]]);
+    const note = toast.mock.calls[0][0];
+    expect(note).toMatchObject({
+      title: "Acme Bar 20K - Lime was taken out of the family Acme Bar 20K",
+      description: 'This product is now called "Lime".',
+      action: { label: "Undo" },
+    });
+    family(null);
+    cleanup(); // the page is left before Undo
+    await act(async () => note.action.onClick());
+    expect(api.patch.mock.calls[1]).toEqual(["/products/v2", { parentProductId: "p1" }]);
+  });
+
+  /** The page of `product` with its edit form open, while the product becomes `next` behind it. */
+  const editWhile = (product: Record<string, unknown>, next: Record<string, unknown>) => {
+    current = product;
+    const { rerender } = mount();
+    fireEvent.click(screen.getAllByTitle("Edit product")[0]);
+    current = next;
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProductDetailPage />
+      </QueryClientProvider>,
+    );
+  };
+  const OUT = { ...MARKED, parentProductId: null, parent: null };
+
+  it("Undo beside an open edit: its Save leaves the product in the family", () => {
+    editWhile(OUT, MARKED);
+    expect(field("Variant of")).toHaveValue("p1");
+    expect(saved().parentProductId).toBeUndefined();
+  });
+
+  it("the other way round: a product taken out meanwhile stays out", () => {
+    editWhile(MARKED, OUT);
+    expect(field("Variant of")).toHaveValue("");
+    expect(saved().parentProductId).toBeUndefined();
+  });
+
+  it("'Variant of' chosen in the form is sent: None, and another family", () => {
+    edit(MARKED);
+    type("Variant of", "");
+    expect(saved().parentProductId).toBeNull();
+    cleanup();
+    mutate.mockReset();
+    edit(ALONE);
+    type("Variant of", "p1");
+    expect(saved().parentProductId).toBe("p1");
+  });
+
+  it("a changed flavor or name goes with the family it was typed for, and nothing else sends it", () => {
+    const savedWith = (label: string, value: string) => {
+      cleanup();
+      mutate.mockReset();
+      edit(MARKED);
+      type(label, value);
+      return saved();
+    };
+    expect(savedWith("Flavor / variety", "Lime")).toMatchObject({
+      name: "Lime",
+      variantName: "Lime",
+      parentProductId: "p1",
+    });
+    expect(savedWith("Product name", "Acme Mint Bar 15K")).toMatchObject({
+      name: "Acme Mint Bar 15K",
+      parentProductId: "p1",
+    });
+    const emptied = savedWith("Flavor / variety", " ");
+    expect([emptied.name, emptied.variantName, emptied.parentProductId]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    const other = savedWith("Description", "Sold by the box");
+    expect(other.description).toBe("Sold by the box");
+    expect([other.name, other.parentProductId]).toEqual([undefined, undefined]);
+  });
+
+  it("not beside an open edit, whose Save would put it back: 'Variant of' is there", () => {
+    edit(SHORT);
+    expect(screen.queryByRole("button", { name: "Take out of family" })).toBeNull();
+    expect(field("Variant of")).toHaveValue("p1");
+  });
 });
 
 // K14 FE1: the page waits for the units v2 flag; these tests are flag-off, so it is known.

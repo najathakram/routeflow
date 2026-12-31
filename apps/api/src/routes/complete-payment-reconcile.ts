@@ -1,7 +1,7 @@
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { roundMoney, STOP_QTY_EPS } from "@routeflow/pricing";
 import { lockOrderRows } from "../credit-notes/credit-note-locks";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertDeliveriesFitStop } from "./delivery-lines.util";
 import { deliveredSoFarForLine, fetchEvidenceByLine, lineRemaining } from "./delivered-so-far";
@@ -37,8 +37,36 @@ export async function lockStopOrdersAndFit(
     null,
     stopOrders.map((o) => o.id),
   );
+  await assertStopOrdersAsRead(tx, stopId, stopOrders);
   await assertDeliveriesFitStop(tx, stopId, stopOrders, deliveries);
   await assertEveryOpenLineCovered(tx, stopId, stopOrders, deliveries);
+}
+
+/**
+ * W-3620: `stopOrders` was read before the transaction. The office may have moved an order off this stop, or onto it, since
+ * (a customer change): closing on the old list would hand one customer's goods to another, or strand the new order.
+ */
+async function assertStopOrdersAsRead(
+  tx: any,
+  stopId: string,
+  stopOrders: ReadonlyArray<{ id: string }>,
+): Promise<void> {
+  await tx.$executeRaw`SELECT id FROM "RouteRunStop" WHERE id = ${stopId} FOR UPDATE`;
+  const ids = stopOrders.map((o) => o.id);
+  const changed: number = await tx.order.count({
+    where: {
+      OR: [
+        { routeRunStopId: stopId, id: { notIn: ids } },
+        { id: { in: ids }, routeRunStopId: null },
+        { id: { in: ids }, routeRunStopId: { not: stopId } },
+      ],
+    },
+  });
+  if (!changed) return;
+  throw new ConflictException({
+    code: API_ERROR_CODES.ORDER_RUN_LINK_CHANGED,
+    message: "The orders on this stop just changed. Reload and try again.",
+  });
 }
 
 /**

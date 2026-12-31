@@ -136,6 +136,7 @@ const TIGHT_SMALL_BELOW_SM = {
 interface Customer {
   id: string;
   businessName: string;
+  customerNumber?: string | null;
   contactName: string;
   phone?: string;
   email?: string;
@@ -696,6 +697,13 @@ export default function CustomersPage() {
             </div>
           );
         },
+      },
+      {
+        accessorKey: "customerNumber",
+        header: "Customer number",
+        enableSorting: false,
+        meta: HIDE_BELOW_SM,
+        cell: ({ row }) => row.original.customerNumber ?? "—",
       },
       {
         accessorKey: "email",
@@ -1379,7 +1387,12 @@ export default function CustomersPage() {
                     amountLabel={showBalance ? "Open balance" : undefined}
                     amountTone={balance != null && balance > 0 ? "danger" : "default"}
                     subtitle={
-                      c.businessName && c.businessName !== name ? c.businessName : undefined
+                      [
+                        c.businessName !== name && c.businessName,
+                        show("customerNumber") && c.customerNumber && `#${c.customerNumber}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || undefined
                     }
                     badges={
                       <>

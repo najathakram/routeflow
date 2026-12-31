@@ -7,6 +7,7 @@ import { Clock, ChevronRight } from "lucide-react";
 import { PageHeader, Badge, Button } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useRouteRuns, type RouteRun } from "@/lib/api/routes";
+import { NO_STOPS, runStopCounts } from "@/lib/run-stop-counts";
 import { useDrivers, type Driver } from "@/lib/api/drivers";
 import { useRoutesAccess, useDeliveryAccess } from "@/lib/api/addons";
 // `scheduledDate` is a CALENDAR date stored at UTC midnight, so it must be
@@ -44,13 +45,6 @@ function elapsedSince(iso: string): string {
   if (hrs < 24) return remMins ? `${hrs}h ${remMins}m` : `${hrs}h`;
   const days = Math.floor(hrs / 24);
   return `${days}d`;
-}
-
-function stopProgress(run: RouteRun): { done: number; total: number } {
-  const total = run._count?.stops ?? run.stops?.length ?? 0;
-  const done =
-    run.stops?.filter((s) => s.status === "COMPLETED" || s.status === "SKIPPED").length ?? 0;
-  return { done, total };
 }
 
 function CardShell({ title, children }: { title: string; children: React.ReactNode }) {
@@ -91,7 +85,7 @@ function ActiveNowCard({ bothFeatures }: { bothFeatures: boolean }) {
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
           {runs.map((run) => {
-            const { done, total } = stopProgress(run);
+            const { done, total } = runStopCounts(run);
             const driverName = run.driver?.contactName ?? "Unassigned";
             const routeName = run.route?.name ?? "Route";
             const elapsed = run.startedAt ? elapsedSince(run.startedAt) : null;
@@ -115,9 +109,7 @@ function ActiveNowCard({ bothFeatures }: { bothFeatures: boolean }) {
                   {statusBadge(run.status)}
                 </div>
                 <div className="flex items-center justify-between text-xs text-navy/70">
-                  <span>
-                    {done} / {total} completed
-                  </span>
+                  <span>{total ? `${done} / ${total} completed` : NO_STOPS}</span>
                   {elapsed && (
                     <span className="flex items-center gap-1 text-navy/70">
                       <Clock className="h-3.5 w-3.5" />

@@ -48,6 +48,7 @@
 - `apps/web/app/(dashboard)/customers/[id]/_components/AdvanceCreditLines.tsx`: `AdvanceCreditLines({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/AssignedRoutesCard.tsx`: `AssignedRoutesCard({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/BounceAdvanceAction.tsx`: `AdvanceRowActions({…})`, `BounceAdvanceAction({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/CustomerHeading.tsx`: `CustomerHeading({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx`: `CustomerInvoiceHistory({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerReturnsTab.tsx`: `useReturnsAllowed()`, `CustomerReturnsTabTrigger({…})`, `CustomerReturnsTabContent(props)`
@@ -661,4 +662,3 @@
 - `apps/web/app/(dashboard)/settings/_components/InvoicingPolicyCards.tsx`: `InvoicingPolicyCards({…})`
 - `apps/web/app/(dashboard)/settings/_components/ListDefaultPageSizeCard.tsx`: `ListDefaultPageSizeCard()`
 - `apps/web/app/(dashboard)/settings/_components/LowStockDigestToggle.tsx`: `LowStockDigestToggle()`
-- `apps/web/app/(dashboard)/settings/_components/MailboxCard.tsx`: `EMAIL_CONNECTED_MAILBOX_ADDON`, `CONNECT_SECRET_STORAGE_KEY`, `MailboxCard()`

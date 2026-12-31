@@ -28,6 +28,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { calendarStampFromInput, startOfCalendarDay, undatedDay } from "../common/calendar-date";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { CustomersService } from "../customers/customers.service";
+import { nextCustomerNumber } from "../customers/customer-number";
 import { customerNameViolation } from "../customers/customer-name-guard";
 import { excludeWalkIn } from "../customers/walk-in-protected";
 import {
@@ -157,7 +158,7 @@ import {
 } from "./invoice-import-preconditions";
 import { withImportPackReading } from "./import-pack-reading";
 import * as IN from "./import-notes";
-import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
+import { ensureWriteOffEvent, writeOffTakenBack } from "../invoices/invoice-write-off";
 import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
@@ -608,6 +609,7 @@ export class ImportService {
       .customer.findFirst({ where: { isWalkIn: true, deletedAt: null } });
     const claimedCustomerIds = new Map<string, number>();
     let rowNumber = 0;
+    let lastNumber: string | null = null; // W-3827: the number the previous new customer got
 
     for (const row of rows) {
       rowNumber++;
@@ -1060,9 +1062,11 @@ export class ImportService {
                 currency,
                 notes: notes || null,
                 zohoContactId: zohoContactId || null,
+                customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
             newCustomerId = customer.id;
+            lastNumber = customer.customerNumber;
 
             // Billing address
             if (hasBilling) {
@@ -1249,6 +1253,7 @@ export class ImportService {
     // No pre-check here — the soft cap blocks only a deliberate new-customer create,
     // never a finance import.
     let autoCreatedCustomers = false;
+    let lastNumber: string | null = null; // W-3827: the number the previous new customer got
     const errors: string[] = [];
 
     // Group by Invoice ID
@@ -1399,8 +1404,10 @@ export class ImportService {
                 businessName: customerName,
                 contactName: customerName,
                 phone: phone || null,
+                customerNumber: await nextCustomerNumber(tx, this.prisma.getTenantId(), lastNumber),
               },
             });
+            lastNumber = customer!.customerNumber;
             if (street || city) {
               await tx.customerAddress.create({
                 data: {
@@ -1562,6 +1569,9 @@ export class ImportService {
               if (!needsUpdate) return false;
               const refused = locked ? importPaymentRefusal(locked.status) : null;
               if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+                return false;
               // SA-1130: an order-linked invoice with an open price review is not moved past it by a file.
               if (
                 locked?.orderId &&
@@ -1657,6 +1667,9 @@ export class ImportService {
               if (!needsUpdate) return false;
               const refused = locked ? importPaymentRefusal(locked.status) : null;
               if (refused) throw new ImportRowRefused(`${refused} — re-import skipped`);
+              // W-3625: the file is older than the take-back of this write-off: a silent skip, as when it stood.
+              if (status === InvoiceStatus.WRITTEN_OFF && (await writeOffTakenBack(tx, cur.id)))
+                return false;
               // SA-1130: as the source-number branch above (this one also writes the synthetic payment below).
               if (
                 locked?.orderId &&
@@ -2465,7 +2478,7 @@ export class ImportService {
     const ids = toMark.map((c) => c.id);
     await this.prisma.forTenant().customer.updateMany({
       where: { id: { in: ids } },
-      data: { supplierOnly: true },
+      data: { supplierOnly: true, customerNumber: null }, // W-3827: a contact in no list holds no number
     });
 
     return { marked: toMark.length, alreadyMarked: 0 };

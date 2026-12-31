@@ -573,6 +573,20 @@ export function useClosePurchaseOrder() {
   });
 }
 
+/** W-3632: take back a close or a cancel. */
+export function useReopenPurchaseOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { localErrorToast: true }, // its one caller words the error
+    mutationFn: (id: string) =>
+      apiClient.post(`/inventory/purchase-orders/${id}/reopen`).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
+    },
+  });
+}
+
 /** W-1477 S2b: cancel a DRAFT or SENT PO with nothing received and no live bill (the server says why if not). */
 export function useCancelPurchaseOrder() {
   const qc = useQueryClient();

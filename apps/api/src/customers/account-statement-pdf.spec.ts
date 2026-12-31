@@ -155,6 +155,12 @@ describe("PD1: every figure on the page is the read's, to the cent", () => {
     expect(m.foot.value).toBe(`$${s.openBalance.toFixed(2)}`);
   });
 
+  it("W-3827: prints the customer number after the name", () => {
+    const s = statement();
+    s.customer.customerNumber = "1001";
+    expect(buildAccountStatementPdfModel(s).customerName).toBe(`${s.customer.businessName} #1001`);
+  });
+
   it("says '1 day late' in the singular", () => {
     const m = buildAccountStatementPdfModel(
       statement({ openInvoices: [invoice(1, { daysLate: 1 })] }),
@@ -346,6 +352,15 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
     expect(props.statement.openBalance).toBe(160.5);
     // the customer's read: no staff-only keys on the page
     expect(mockBuild.mock.calls[0][2]).toEqual({ staff: false, now: expect.any(Date) });
+  });
+
+  it("W-3827: the printed statement reads the customer number", async () => {
+    mockBuild.mockResolvedValue(statement());
+    const { service, prisma } = setup();
+    await service.generateCurrent("c1");
+    expect(prisma.customer.findFirst.mock.calls[0][0].select).toMatchObject({
+      customerNumber: true,
+    });
   });
 
   it("PB4: generateCurrent hands the view to the page, which is drawn from it", async () => {
@@ -741,7 +756,7 @@ describe("W-1989: the activity page", () => {
         charges: 50,
         payments: 50,
         credits: 0,
-        adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 0 },
+        adjustments: { returnedPayments: 0, writtenOff: 0, writeOffsTakenBack: 0, overpaid: 0 },
         closing: 100,
         lines: [
           line({}),
@@ -791,6 +806,7 @@ describe("W-1989: the activity page", () => {
       line({ kind: "credit", method: "CREDIT_NOTE", signed: -10 }),
       line({ kind: "returned_payment", signed: 10 }),
       line({ kind: "written_off", signed: -5 }),
+      line({ kind: "write_off_taken_back", signed: 5 }),
       line({ kind: "marked_paid", signed: -4 }),
       line({ kind: "overpaid", signed: 3 }),
     ];
@@ -799,6 +815,7 @@ describe("W-1989: the activity page", () => {
       "Credit applied · INV-1001",
       "Returned payment · INV-1001",
       "Written off · INV-1001",
+      "Write-off taken back · INV-1001",
       "Marked paid · INV-1001",
       "Overpaid on INV-1001",
     ]);

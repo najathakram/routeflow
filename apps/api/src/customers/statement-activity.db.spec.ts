@@ -230,6 +230,7 @@ describeDb("activity statement (W-1989), real Postgres", () => {
       cents(l.credits) +
       cents(l.adjustments.returnedPayments) -
       cents(l.adjustments.writtenOff) +
+      cents(l.adjustments.writeOffsTakenBack) +
       cents(l.adjustments.overpaid) ===
     cents(l.closing);
 
