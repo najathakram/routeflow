@@ -96,7 +96,7 @@ export function Cost({ children }: { children: React.ReactNode }) {
 
 /**
  * A field a person types a cost into. A cost already in it hides like any other; an empty field, and one this person has
- * typed in, stay open so entering costs works without the eye.
+ * typed in or is in now, stay open so entering costs works without the eye.
  */
 export function CostField({
   value,
@@ -111,11 +111,21 @@ export function CostField({
   const { shown, canToggle, toggle } = useCostDisplay();
   // What was typed here, not just that something was: when a line above is removed, this field gets the next line's cost
   const [typed, setTyped] = React.useState<string | null>(null);
+  // While the person is in it the field stays, also when a scan puts another value there: the next scan needs its focus
+  const [inside, setInside] = React.useState(false);
+  const wrap = React.useRef<HTMLDivElement>(null);
   const current = value == null ? "" : String(value);
-  if (shown || current.trim() === "" || typed === current) {
+  if (shown || inside || current.trim() === "" || typed === current) {
     // display:contents: the wrapper only listens, it never changes the field's layout
     return (
-      <div className="contents" onChange={(e) => setTyped((e.target as HTMLInputElement).value)}>
+      <div
+        ref={wrap}
+        className="contents"
+        onChange={(e) => setTyped((e.target as HTMLInputElement).value)}
+        onFocus={() => setInside(true)}
+        // Once the cursor has landed: a field that goes while it is on its way lets a window take it (W-3584)
+        onBlur={() => setTimeout(() => setInside(!!wrap.current?.contains(document.activeElement)))}
+      >
         {children}
       </div>
     );

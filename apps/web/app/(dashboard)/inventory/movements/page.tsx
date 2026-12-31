@@ -16,6 +16,7 @@ import { costHidden } from "@routeflow/types";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useStockMovements } from "@/lib/api/inventory";
 import { useProducts } from "@/lib/api/products";
+import { isFamilyProduct } from "@/lib/product-search-groups";
 import { displayProductName } from "@/lib/product-display";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { fmtMovementDate } from "@/lib/formatting";
@@ -107,7 +108,10 @@ export default function MovementsPage() {
   const [page, setPage] = useUrlPage();
 
   const { data: productsData } = useProducts();
-  const products = productsData?.data ?? [];
+  // B1216: a family heading holds no stock; the one a link came with stays, so the filter shows what it filters
+  const products = (productsData?.data ?? []).filter(
+    (p: any) => !isFamilyProduct(p) || p.id === initialProduct,
+  );
 
   const { data, isLoading } = useStockMovements({
     productId: filters.productId || undefined,

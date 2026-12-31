@@ -1139,6 +1139,8 @@ interface RevisionRow {
   why: string;
   /** COVERED only: the BUMPS writer whose tx this one runs in. */
   via?: string;
+  /** COVERED only: the step of `via` that calls this one, when `via` does not call it itself. */
+  step?: string;
   /** STATUS_ONLY only, REQUIRED when the row writes line `status`: why it cannot revive a CANCELLED line. */
   lineStatus?: string;
 }
@@ -1219,6 +1221,12 @@ const REVISIONS: Record<string, RevisionRow> = {
     UPDATE_ITEMS,
     "line qty/price written by the edit",
   ),
+  "invoices/correction/follow-invoice-lines.ts::followInvoiceLines": {
+    kind: "COVERED",
+    via: UPDATE_ITEMS,
+    step: "orders/delivered-line-correction.ts::deliveredLineEdit",
+    why: "W-3802: the order's lines take what their invoice stores, first in the edit's tx, whose own EDIT revision covers it",
+  },
   "orders/unit-line-edit.ts::createUnitLine": covered(
     UPDATE_ITEMS,
     "unit-aware line created by the edit",
@@ -1473,11 +1481,14 @@ describe("every order-lines writer moves the order revision or is classified (ro
         bad.push(`${k}: via ${r.via} is not a BUMPS writer`);
         continue;
       }
-      const viaFile = r.via!.split("::")[0];
-      const viaNode = namedUnits(viaFile, sourceFiles.get(viaFile)!).get(r.via!)!;
-      const name = k.split("::")[1].split(".").pop()!;
-      if (!references(viaNode, name, { callOnly: false }))
-        bad.push(`${k}: ${r.via} never references ${name}`);
+      const chain = [r.via!, ...(r.step ? [r.step] : []), k]; // each one references the next
+      for (const [i, next] of chain.slice(1).entries()) {
+        const file = chain[i].split("::")[0];
+        const node = namedUnits(file, sourceFiles.get(file)!).get(chain[i])!;
+        const name = next.split("::")[1].split(".").pop()!;
+        if (!references(node, name, { callOnly: false }))
+          bad.push(`${k}: ${chain[i]} never references ${name}`);
+      }
     }
     expect(bad).toEqual([]);
   });

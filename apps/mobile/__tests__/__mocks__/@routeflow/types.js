@@ -85,6 +85,7 @@ module.exports = {
     suppliersView: "list.suppliers.view",
     productsPageSize: "list.products.pageSize",
     customerInvoicesPageSize: "list.customerInvoices.pageSize",
+    customerInvoicesSort: "list.customerInvoices.sort",
   },
   // Subset of INVOICE_STATUS_VALUES, not a Prisma enum: pinned to the shared array by
   // apps/api/src/invoices/open-invoice-statuses-pin.spec.ts (enum-parity's sweep skips it).
@@ -431,6 +432,7 @@ module.exports = {
     ESTIMATE_SEND_IN_PROGRESS: "ESTIMATE_SEND_IN_PROGRESS",
     CREDIT_MEMO_SEND_IN_PROGRESS: "CREDIT_MEMO_SEND_IN_PROGRESS",
     INVOICE_SEND_AFTER_CREATE_FAILED: "INVOICE_SEND_AFTER_CREATE_FAILED",
+    SALE_DRAFT_HAS_RETURN: "SALE_DRAFT_HAS_RETURN",
     SALE_INVOICE_CREATE_FAILED: "SALE_INVOICE_CREATE_FAILED",
     ADDON_DEFAULT_GRANTED: "ADDON_DEFAULT_GRANTED",
     EXPIRES_AT_MUST_BE_FUTURE: "EXPIRES_AT_MUST_BE_FUTURE",

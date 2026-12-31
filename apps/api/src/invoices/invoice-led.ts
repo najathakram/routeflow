@@ -59,7 +59,7 @@ export async function readModeStrict(
 /**
  * B1593 (P2): is an admin's line save of this invoice a sale correction (the translator's test before its first refusal)?
  * Also the detail read's, so the Edit button and the PATCH answer alike. No lock, no transaction. W-3734: with the switch
- * off, also for a person whose own access may edit any invoice (`personMayEdit`, asked only then).
+ * off, also for a person who may change this sale on its invoice (`personMayEdit`, asked only then).
  */
 export async function isSaleEdit(
   featureConfig: InvoiceLedConfig,

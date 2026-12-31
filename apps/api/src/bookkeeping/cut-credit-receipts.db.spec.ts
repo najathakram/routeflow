@@ -322,6 +322,22 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
     ).rows.find((r) => r.customerId === customerId);
 
   it("an October 100.00 CASH receipt cut to 80.00 in December still reads 100.00 in October, credit held 20.00", async () => {
+    // the dashboard reads "this year", so the day is fixed: the December of the October receipt
+    jest.useFakeTimers({
+      now: new Date("2026-12-15T12:00:00Z"),
+      doNotFake: [
+        "nextTick",
+        "setImmediate",
+        "clearImmediate",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "queueMicrotask",
+        "hrtime",
+        "performance",
+      ],
+    });
     const base = await oct(); // the tenant is shared by the tests: every figure is a delta
     const yearReceipts = async () =>
       Number(
@@ -339,6 +355,7 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
     expect(await heldOf(w.customerId)).toMatchObject({ advances: 20 });
     expect((await thisMonth()) - monthBase).toBe(0); // the cut adds nothing to the month it was made in
     expect((await yearReceipts()) - dashBase).toBe(100); // the dashboard reads the same rule
+    jest.useRealTimers();
   }, 60_000);
 
   it("spending the 20.00 adds nothing: an advance applied in January reads 0.00 there", async () => {

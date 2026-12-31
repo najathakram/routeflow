@@ -5,6 +5,8 @@ import {
   type LineEditModeFields,
   type LineLockedReason,
 } from "@routeflow/types";
+import { invoiceLineQtyText, normalizeBoxesPieces, packFromOwnSplit } from "@routeflow/pricing";
+import { lineDisplayPack, type OwnPackLine } from "@/lib/line-own-pack";
 
 /**
  * SA-1506 PR-1a: what the edit builder does with a DELIVERED line is the SERVER's answer, carried on every staff line read
@@ -25,6 +27,25 @@ export const DELIVERED_LINE_LOCK_HINT =
 /** SA-1408 item 1 (SA-1415): the note on a line an admin may correct. */
 export const correctableLineNote = (qty: number | string, unit?: string | null): string =>
   `Delivered: ${qty}${unit ? ` ${unit}` : ""}. Changing this corrects what was delivered. Stock and the invoice update. If goods came back, use Return.`;
+
+/**
+ * W-3685: what was delivered, for that note. `deliveredQty` is in pieces on a split or unit line, so it is worded at the
+ * line's OWN pack ("2 boxes", "3 Cases + 8 pcs"). A plain line, or one whose pack is not known, keeps its number.
+ */
+export function deliveredNoteQty(
+  li: OwnPackLine & { deliveredQty?: number | string | null },
+): number | string {
+  const qty = Number(li.deliveredQty ?? 0);
+  const boxes = li.boxes == null ? null : Number(li.boxes);
+  const pieces = li.pieces == null ? null : Number(li.pieces);
+  if (!li.unitLabel && boxes == null && pieces == null) return qty;
+  const pack = li.unitLabel
+    ? Number(li.unitsPerBox ?? packFromOwnSplit({ qty: Number(li.qty), boxes, pieces }))
+    : lineDisplayPack(li);
+  if (!pack || !Number.isInteger(qty)) return qty;
+  const split = normalizeBoxesPieces({ qty, unitsPerBox: pack });
+  return invoiceLineQtyText({ ...split, unitLabel: li.unitLabel });
+}
 
 /** SA-1408 item 2 (SA-1415): the take-off confirm. */
 export const takeOffTitle = (item: string): string =>

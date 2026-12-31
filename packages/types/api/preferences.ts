@@ -33,6 +33,8 @@ export const PREF = {
   /** IF-9b PR 2: Products (10, 20, 50, 100, 200) and a customer's invoice history (10, 20, 50, 100). */
   productsPageSize: "list.products.pageSize",
   customerInvoicesPageSize: "list.customerInvoices.pageSize",
+  /** W-3824: the sort on a customer's Invoices tab, "<column>:<asc|desc>"; its own key, so it never re-sorts the Invoices list. */
+  customerInvoicesSort: "list.customerInvoices.sort",
 } as const;
 
 type ListPrefKey = `list.${(typeof LIST_SCREEN_IDS)[number]}`;
@@ -55,6 +57,7 @@ export const PREFERENCE_KEYS = [
   PREF.suppliersView,
   PREF.productsPageSize,
   PREF.customerInvoicesPageSize,
+  PREF.customerInvoicesSort,
   /** W-1374 P-61c: `list.<screenId>` holds that list's JSON `ListPrefV1` (checkListPrefWrite), one key per kit screen. */
   ...(LIST_SCREEN_IDS.map(listPrefKey) as ListPrefKey[]),
 ] as const;

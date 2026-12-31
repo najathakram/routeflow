@@ -119,6 +119,8 @@ export interface InvoiceDraftSnapshot {
   depositPercent: number | null;
   depositDueDate: string;
   adjustment: number;
+  /** W-3736: the sale held a return too. Its lines are not kept: a restore says so. */
+  returnTyped?: boolean;
   lines: InvoiceDraftLine[];
   /** W-2762: the create's Idempotency-Key, so a reload + Restore resends it. */
   submitKey?: string;
@@ -269,6 +271,7 @@ export function sanitizeSnapshot(raw: unknown): InvoiceDraftSnapshot | null {
   return {
     ...(submitKey ? { submitKey } : {}),
     ...(staffNote ? { staffNote } : {}),
+    ...(raw.returnTyped === true ? { returnTyped: true } : {}),
     ...(raw.depositCleared === true ? { depositCleared: true } : {}),
     ...(raw.notesCleared === true ? { notesCleared: true } : {}),
     ...(raw.termsCleared === true ? { termsCleared: true } : {}),
@@ -441,6 +444,8 @@ export interface HeldSale {
   saleDto: object;
   send: boolean;
   form: InvoiceDraftSnapshot;
+  /** W-3736: what the return inside `saleDto` was quoted at. */
+  returnCredit?: number;
 }
 
 /** Kept per tab, as the till's held attempt (counter-sale.ts): leaving the page must not make the sale twice. */

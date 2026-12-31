@@ -195,7 +195,7 @@
 - `apps/web/lib/order-date-copy.ts`: `type OrderDateNoun`, `interface OrderDateCopy`, `ORDER_DATE_COPY`
 - `apps/web/lib/order-edit-saved-toast.ts`: `INVOICE_NOT_UPDATED_TITLE`, `OTHER_INVOICE_KEPT_TITLE`, `INVOICE_RESTATED_TITLE`, `INVOICE_FOLLOWS_TITLE`, `DRAFT_FOLLOWS_TITLE`, `orderEditSavedToast(title, saved, router, order?)`
 - `apps/web/lib/order-error-text.ts`: `orderErrorText(err)`, `DEMOTE_HAS_RETURN_COPY`, `DEMOTE_WALK_IN_PAID_COPY`, `DEMOTE_ON_ROUTE_RUN_COPY`, `isDemoteRefusal(err)`, `demoteErrorText(err)`, `bulkDeleteResultTitle(deleted, kept)`, `markSentErrorText(err)`, `sendEmailErrorText(err)`
-- `apps/web/lib/order-line-lock.ts`: `DELIVERED_LINE_LOCK_HINT`, `correctableLineNote(qty, unit?)`, `takeOffTitle(item)`, `TAKE_OFF_BODY`, `CORRECTED_SAVED_TITLE`, `isLineDeliveredLocked(orderStatus, line)`, `isLineCorrectable(line)`, `takeOffFields(line)`, `correctedQtyFields(line, qtyChanged)`, `deleteUpdates(lines, ids)`, `deliveredLockedLineIds(orderStatus, lines)`, `lockedLineHint(line, itemName?)`, `savedTitle(order, items, pendingDeletes)`
+- `apps/web/lib/order-line-lock.ts`: `DELIVERED_LINE_LOCK_HINT`, `correctableLineNote(qty, unit?)`, `deliveredNoteQty(li)`, `takeOffTitle(item)`, `TAKE_OFF_BODY`, `CORRECTED_SAVED_TITLE`, `isLineDeliveredLocked(orderStatus, line)`, `isLineCorrectable(line)`, `takeOffFields(line)`, `correctedQtyFields(line, qtyChanged)`, `deleteUpdates(lines, ids)`, `deliveredLockedLineIds(orderStatus, lines)`, `lockedLineHint(line, itemName?)`, `savedTitle(order, items, pendingDeletes)`
 - `apps/web/lib/order-line-unit.ts`: `interface PackBase`, `interface UnitLine`, `applyLineUnit(li, option, ctx)`, `customerLineSpecial(lp, keep?)`, `interface LayerFrom`, `interface LayerPricedLine`, `masterLayerFrom(tierPrices, tier)`, `repriceLineFromLayer(li, ctx)`, `unitPickerValueOf(li)`, `ladderProductOf(li)`, `unitLabelPayload(li)`, `sameProductUnit(a, b)`, `mergeSameLine(into, add)`, `lineIsSpecialAt(i)`, `isLayerManualLine(line, layer?)`
 - `apps/web/lib/order-list-columns.tsx`: `orderStatusColumn()`, `orderDateColumn()`
 - `apps/web/lib/order-overpay.ts`: `interface OrderOverpayInfo`, `parseOrderEditWouldOverpay(err)`, `orderOverpayCopy(info, canRecordReturn)`, `ORDER_OVERPAY_GENERIC_COPY`, `creditedTotalCopy(total)`, `parseOrderEditBelowCredit(err)`, `ORDER_BELOW_CREDIT_UNCITED_COPY`
@@ -230,6 +230,7 @@
 - `apps/web/lib/price-qty-hint.ts`: `priceQtyHint(args)`
 - `apps/web/lib/price-rights-copy.ts`: `PRICE_RIGHTS_COPY`, `isPriceEditRefusal(err)`, `priceRightsRefusalCopy(err)`
 - `apps/web/lib/print-pdf-blob.ts`: `printPdfBlob(blob)`
+- `apps/web/lib/print-sheet.ts`: `PRINT_SHEET_CLASS`, `usePrintOnlySheet(open)`
 - `apps/web/lib/product-count-error.ts`: `COUNT_FRACTIONAL_PACK_COPY`, `countErrorText(err)`
 - `apps/web/lib/product-count.ts`: `interface CountUnitOption`, `COUNT_WHOLE_NUMBER_COPY`, `type CountMode`, `interface CountForm`, `interface CountLadderRow`, `countUnitOptions(product, ladder?)`, `formatStockQty(n)`, `baseWord(options)`, `stockWithWord(n, options)`, `countParts(form, options)`, `resultingStock(form, options, currentStock)`, `previewLines(form, options, currentStock)`, `rowProblem(option, text, options)`, `reasonHint(form)`, `noteHint(form)`, `belowZeroWarning(form, options, currentStock)`, `validateCount(form, options)`, `buildCountRequest(form, options)`, `todayISO(now)`
 - `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `nameInFamily(product)`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
@@ -291,7 +292,7 @@
 - `apps/web/lib/scan-line-units.ts`: `type ScanLineUnit`, `interface PieceSnapshot`, `interface BillLineDenomination`, `toBillLine(snap, unit, piecesPerBox, catalogUnitsPerBox?)`
 - `apps/web/lib/scan-mode-store.ts`: `readScanMode()`, `writeScanMode(mode)`
 - `apps/web/lib/scan-po-lock.ts`: `type ScanPoAccess`, `scanPoAccess(flag)`, `SCAN_LOCK_TITLE`, `SCAN_LOCK_BODY`, `isScanPlanLock(err)`
-- `apps/web/lib/scan-rest.ts`: `PRESS_ENTER`, `PRESS_ALL`, `codeLike(text)`, `type Piece`, `createScanRest(onRest)`, `askRest(run, find, timeout?)`
+- `apps/web/lib/scan-rest.ts`: `PIECE_GAP_MS`, `REST_MS`, `PRESS_ENTER`, `PRESS_ALL`, `codeLike(text)`, `type Piece`, `createScanRest(onRest)`, `askRest(run, find, timeout?)`
 - `apps/web/lib/scan-run.ts`: `isScanKey(e)`, `startsScanRun(e, focused)`, `handScanKeyTo(field, e)`, `createFieldScanRun()`
 - `apps/web/lib/scroll-top.ts`: `scrollPageToTop()`
 - `apps/web/lib/seller-unavailable.ts`: `sellerUnavailableCopy(sellerName)`, `isSellerUnavailableRefusal(err)`
@@ -343,7 +344,7 @@
 - `apps/web/lib/use-duplicate-invoice-action.ts`: `useDuplicateInvoiceAction()`
 - `apps/web/lib/use-escape-closes-inner.ts`: `useEscapeClosesInner(isOpen, closeRef)`
 - `apps/web/lib/use-generate-template-order-action.tsx`: `useGenerateTemplateOrderAction()`
-- `apps/web/lib/use-grid-nav.ts`: `interface GridCell`, `interface GridKey`, `interface GridShape`, `type GridKeyAction`, `gridKeyTarget(k, at, grid)`, `gridCell(row, col)`, `interface GridNavProps`, `useGridNav()`
+- `apps/web/lib/use-grid-nav.ts`: `interface GridCell`, `interface GridKey`, `interface GridShape`, `type GridKeyAction`, `gridKeyTarget(k, at, grid)`, `gridCell(row, col)`, `restoreValue(el, value)`, `interface GridNavProps`, `useGridNav()`
 - `apps/web/lib/use-guarded-router.ts`: `useGuardedRouter()`
 - `apps/web/lib/use-invoice-tax-split.ts`: `useInvoiceTaxSplit(invoice, enabled)`, `useOrderCharges(lines, enabled)`
 - `apps/web/lib/use-listbox-nav.ts`: `interface UseListboxNavOptions`, `useListboxNav({…})`

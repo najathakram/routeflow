@@ -12,7 +12,8 @@ import {
   Plus,
   Printer,
 } from "lucide-react";
-import { Card, useToast } from "@routeflow/ui/web";
+import { PREF } from "@routeflow/types";
+import { Card, cn, useToast } from "@routeflow/ui/web";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
@@ -22,6 +23,7 @@ import {
   useInvoices,
   type Invoice,
 } from "@/lib/api/invoices";
+import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import type { CustomerStatement } from "@/lib/api/customers";
 import {
   HISTORY_CSV_HEADERS,
@@ -43,6 +45,7 @@ import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { WriteLink } from "@/lib/read-only-gate";
 import { useInvoicesSold } from "@/lib/api/invoices-sold";
 import { InvoiceSoldCell } from "@/components/InvoiceSoldCell";
+import { InvoiceNoteCell } from "@/components/InvoiceNote";
 import { MovedFromLabel } from "@/components/invoices/MovedFromLabel";
 import { INVOICE_COLUMNS } from "../../../invoices/invoice-columns";
 import { renderInvoiceStatus } from "../invoice-status-badge";
@@ -72,13 +75,20 @@ export function CustomerInvoiceHistory({
   const [filter, setFilter] = React.useState<HistoryFilter>("all");
   const [searchText, setSearchText] = React.useState("");
   const [search, setSearch] = React.useState("");
-  const [sortBy, setSortBy] = React.useState<HistorySortKey>("issueDate");
-  const [sortOrder, setSortOrder] = React.useState<"asc" | "desc">("desc");
+  // W-3824: the person's saved sort, on any device; anything this tab can't sort by is newest first.
+  const savePrefs = useSavePreferences();
+  const saved = usePreferences().data?.[PREF.customerInvoicesSort];
+  const [picked, setPicked] = React.useState<string>();
+  const [savedKey, savedOrder] = (picked ?? saved ?? "").split(":");
+  const savedColumn = SORTABLE.find((c) => c.key === savedKey)?.key;
+  const sortBy = savedColumn ?? "issueDate";
+  const sortOrder = savedColumn && savedOrder === "asc" ? "asc" : "desc";
   const [page, setPage] = React.useState(1);
   const pageSize = useListPageSize("customerInvoices");
   const limit = pageSize.limit;
   const columns = useBusinessColumns("invoices", INVOICE_COLUMNS);
   const showSold = columns.show("sold"); // W-3656: off in the invoices list = off here
+  const showNote = columns.show("note"); // the invoices list's own rule, so hidden there is hidden here
   const printInvoice = usePrintInvoice();
   const [printingIds, setPrintingIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const downloadPdf = useDownloadInvoicePdf();
@@ -126,11 +136,9 @@ export function CustomerInvoiceHistory({
     setPage(1);
   };
   const toggleSort = (key: HistorySortKey) => {
-    if (key === sortBy) setSortOrder((o) => (o === "desc" ? "asc" : "desc"));
-    else {
-      setSortBy(key);
-      setSortOrder("desc");
-    }
+    const next = `${key}:${key === sortBy && sortOrder === "desc" ? "asc" : "desc"}`;
+    setPicked(next);
+    savePrefs.mutate({ [PREF.customerInvoicesSort]: next });
     setPage(1);
   };
   const printRow = async (id: string) => {
@@ -363,7 +371,9 @@ export function CustomerInvoiceHistory({
                   <th className="px-4 py-3 text-right">Paid</th>
                   <th className="px-4 py-3 text-right">Balance Due</th>
                   <th className="px-4 py-3 text-right">Days overdue</th>
-                  {showSold && <th className="px-4 py-3">What was sold</th>}
+                  {(showSold || showNote) && (
+                    <th className="px-4 py-3">{showSold ? "What was sold" : "Note"}</th>
+                  )}
                   <th className="px-6 py-3">Status</th>
                   <th className="w-20 px-3 py-3">
                     <span className="sr-only">Actions</span>
@@ -416,9 +426,17 @@ export function CustomerInvoiceHistory({
                       >
                         {daysOverdue ? `${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}` : "—"}
                       </td>
-                      {showSold && (
-                        <td className="min-w-[14rem] max-w-[16rem] px-4 py-3">
-                          <InvoiceSoldCell sold={soldOf(inv.id)} of={inv.invoiceNumber} />
+                      {(showSold || showNote) && (
+                        <td
+                          className={cn(
+                            "max-w-[16rem] px-4 py-3",
+                            showSold ? "min-w-[14rem]" : "min-w-[9rem]",
+                          )}
+                        >
+                          {showSold && (
+                            <InvoiceSoldCell sold={soldOf(inv.id)} of={inv.invoiceNumber} />
+                          )}
+                          {showNote && <InvoiceNoteCell inv={inv} />}
                         </td>
                       )}
                       <td className="px-6 py-3">
