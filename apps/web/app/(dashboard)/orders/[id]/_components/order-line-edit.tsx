@@ -452,11 +452,11 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
   };
 }
 
-/** W-3832: at the same count and price, a unit the server refuses on this delivered line: the rest is saved, and the row says so. */
-function staysInItsUnit(it: EditItemState, orig?: OrderItem): boolean {
+/** W-3832: at the same count and price, a unit the server refuses on this delivered line: the rest is saved, and the row says so. `allLeft`: a delivered order off a route counts as delivered in full (`heldAtBookedFloor`). */
+function staysInItsUnit(it: EditItemState, orig?: OrderItem, allLeft = false): boolean {
   if (!orig || !it.unitLabel || it.unitLabel === orig.unitLabel || it.priceEdited) return false;
   if (it.substituteProductId || it.cancelled || it.qty !== it.originalQty) return false;
-  const delivered = Math.min(Number(orig.deliveredQty ?? 0), Number(orig.qty));
+  const delivered = Math.min(allLeft ? Infinity : Number(orig.deliveredQty ?? 0), Number(orig.qty));
   const refused = isLineCorrectable(orig) || it.qty * Number(it.unitsPerBox) < delivered;
   return refused && it.unitPrice === Number(orig.unitPrice);
 }
@@ -480,6 +480,7 @@ export function buildItemUpdates(
   items: EditItemState[],
   original: OrderItem[],
   priceEditAllowed = true,
+  allLeft = false,
 ): ItemUpdate[] {
   const updates: ItemUpdate[] = [];
 
@@ -527,7 +528,7 @@ export function buildItemUpdates(
       Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
       // the stored price was for another unit, so the same figure typed here is a new price
       (priceEditAllowed && !!edited.priceEdited && !sameUnit);
-    const keepsUnit = sameUnit || staysInItsUnit(edited, orig);
+    const keepsUnit = sameUnit || staysInItsUnit(edited, orig, allLeft);
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
@@ -853,6 +854,7 @@ export function EditableLineItems({
   orderId,
   lockedLineIds,
   orderStatus,
+  allLeft,
   focusFirstQty = false,
   savedLines,
   creditedLineIds,
@@ -897,6 +899,7 @@ export function EditableLineItems({
   lockedLineIds?: ReadonlySet<string>;
   /** SA-1086: a DRAFT holds no stock, so the live stock note counts its saved lines whole. */
   orderStatus?: string;
+  allLeft?: boolean;
 }) {
   const isLocked = (id: string) => lockedLineIds?.has(id) === true;
   // SA-1415: a delivered line is taken off only after "Take off" is confirmed (its stock and invoice move).
@@ -1530,7 +1533,7 @@ export function EditableLineItems({
           {item.correctable && !item.cancelled && (
             <CorrectableLineNote qty={item.deliveredNote ?? 0} unit={item.unit} />
           )}
-          {staysInItsUnit(item, savedLine(item.id)) && (
+          {staysInItsUnit(item, savedLine(item.id), allLeft) && (
             <DeliveredLockedHint
               text={`This line was delivered, so it can't change to ${item.unitLabel}. It stays in ${item.originalUnitLabel ?? "its own unit"}.`}
             />

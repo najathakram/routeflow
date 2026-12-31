@@ -620,10 +620,11 @@ export default function OrderDetailPage() {
     return true;
   }
 
+  const allLeft = order?.status === "DELIVERED" && !order.routeRunStopId;
   /** What Save and Publish send: a hard delete (or CANCEL) for each removed line, then the edits. */
   const lineUpdates = (mayPrice: boolean): ItemUpdate[] => [
     ...deleteUpdates(stale.baseLines() ?? order!.lineItems, pendingDeletes),
-    ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice),
+    ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice, allLeft),
   ];
 
   /** W-3747: the change as Save, Publish and the return's credit send it. */
@@ -1490,6 +1491,7 @@ export default function OrderDetailPage() {
                   customer={{ id: order.customerId, name: order.customer?.businessName }}
                   orderId={order.id}
                   orderStatus={order.status}
+                  allLeft={allLeft}
                   lockedLineIds={deliveredLockedLineIds(order.status, order.lineItems)}
                   savedLines={stale.baseLines() ?? order.lineItems}
                   creditedLineIds={order.creditedLineIds}

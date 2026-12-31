@@ -70,6 +70,7 @@ async function open(r: Row) {
   const order = {
     ...{ id: "o1", orderNumber: "ORD-1", customerId: "c-1", fulfillPath: "ROUTE" },
     status: own.status ?? "PENDING",
+    routeRunStopId: own.routeRunStopId ?? null,
     customer: { id: "c-1", businessName: "Acme Retail" },
     ...{ editWindow: { editable: true }, cancelBlockedReason: null, urgent: false },
     ...{ subtotal: own.subtotal, tax: 0, total: own.subtotal },

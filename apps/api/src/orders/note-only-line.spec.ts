@@ -51,6 +51,9 @@ async function store(r: Row, sends: Fields) {
     ...{ source: "APP", urgent: false, subtotal: line.subtotal, tax: 0, total: line.subtotal },
     ...{ customer: { businessName: "Acme Retail" }, routeRun: null, lineItems: [line] },
   });
+  // the floor's own two reads: is the order delivered, and off a route; no delivery record
+  const { status, routeRunStopId = null } = line;
+  prisma.order.findFirst.mockResolvedValue({ id: "ord-1", status, routeRunStopId });
   prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", pricingTier: 1 });
   prisma.customerPrice.findMany.mockResolvedValue([]);
   prisma.product.findFirst.mockResolvedValue(PRODUCT);
