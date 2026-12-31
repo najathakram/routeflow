@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import type { InvoiceRevisionFigures } from "@routeflow/types";
 import { useInvoiceRevisions } from "@/lib/api/invoice-issued-edit";
+import { EarlierInvoiceVersion, type InvoiceVersion } from "./EarlierInvoiceVersion";
 
 const SOURCE: Record<string, string> = {
   "invoice-edit": "Invoice edit",
@@ -21,8 +23,27 @@ export const revisionAuthor = (e: {
 /** IF-2.13: the revision list, fetched only when opened. Names come from the server; a removed user reads as such. */
 export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string; count: number }) {
   const [open, setOpen] = useState(false);
+  const [version, setVersion] = useState<InvoiceVersion | null>(null);
   const q = useInvoiceRevisions(invoiceId, open);
   if (!(count > 0)) return null;
+  const entries = q.data ?? [];
+  const openButton = (
+    name: string,
+    figures: InvoiceRevisionFigures | null | undefined,
+    until: string | null,
+  ) =>
+    figures?.lines ? (
+      <button
+        type="button"
+        className="min-h-[44px] px-2 font-medium text-brand-600 hover:underline"
+        aria-label={`Open ${name.toLowerCase()}`}
+        onClick={(e) => setVersion({ name, figures, until, opener: e.currentTarget })}
+      >
+        Open
+      </button>
+    ) : (
+      <span className="text-navy/70">Only the totals were kept for this one.</span>
+    );
   return (
     <div className="rounded-md border border-navy/10 p-3 text-sm">
       <button type="button" className="font-medium text-navy" onClick={() => setOpen((v) => !v)}>
@@ -30,9 +51,18 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
       </button>
       {open && (
         <ul className="mt-2 flex flex-col gap-2">
-          {(q.data ?? []).map((e) => (
+          {entries[0] && (
+            <li className="flex flex-wrap items-center justify-between gap-x-3">
+              <span className="font-medium">First version</span>
+              {openButton("First version", entries[0].before, entries[0].at)}
+            </li>
+          )}
+          {entries.map((e, i) => (
             <li key={e.number}>
-              <div className="font-medium">Revision {e.number}</div>
+              <div className="flex flex-wrap items-center justify-between gap-x-3">
+                <div className="font-medium">Revision {e.number}</div>
+                {openButton(`Revision ${e.number}`, e.after, entries[i + 1]?.at ?? null)}
+              </div>
               <div className="text-navy/70">
                 {revisionAuthor(e)} · {new Date(e.at).toLocaleString()}
               </div>
@@ -46,6 +76,13 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
             </li>
           ))}
         </ul>
+      )}
+      {version && (
+        <EarlierInvoiceVersion
+          invoiceId={invoiceId}
+          version={version}
+          onClose={() => setVersion(null)}
+        />
       )}
     </div>
   );
