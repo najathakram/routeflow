@@ -6,6 +6,7 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import type { Invoice } from "@/lib/api/invoices";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { useKeepTyped } from "@/lib/hooks/useKeepTyped";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 
@@ -33,26 +34,20 @@ export function EditTermsModal({
   /** W-1487 item 22: may this caller change the due date and payment terms (an admin, or any editor on a DRAFT)? */
   canChangeTerms?: boolean;
 }) {
-  const [dueDate, setDueDate] = React.useState("");
-  const [paymentTermsLabel, setPaymentTermsLabel] = React.useState("");
-  const [referenceNumber, setReferenceNumber] = React.useState("");
-  const [subject, setSubject] = React.useState("");
+  const storedDueDate = invoice.dueDate ? invoice.dueDate.slice(0, 10) : "";
+  const storedLabel = invoice.paymentTermsLabel ?? "";
+  const [{ dueDate, paymentTermsLabel, referenceNumber, subject }, change] = useKeepTyped(isOpen, {
+    dueDate: storedDueDate,
+    paymentTermsLabel: storedLabel,
+    referenceNumber: invoice.referenceNumber ?? "",
+    subject: invoice.subject ?? "",
+  });
   // R-345d N5: a custom days box showing an error holds Save (the create and edit forms do the same).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!isOpen) return;
-    setDueDate(invoice.dueDate ? invoice.dueDate.slice(0, 10) : "");
-    setPaymentTermsLabel(invoice.paymentTermsLabel ?? "");
-    setReferenceNumber(invoice.referenceNumber ?? "");
-    setSubject(invoice.subject ?? "");
-  }, [isOpen, invoice]);
 
   // W-1487 item 22: the due date and terms are sent only when they changed, and only by a caller who may change them
   // (the API refuses the others with 403). An unchanged stored label is never re-sent, so it is never re-validated.
   const termsHeld = canChangeTerms === false;
-  const storedDueDate = invoice.dueDate ? invoice.dueDate.slice(0, 10) : "";
-  const storedLabel = invoice.paymentTermsLabel ?? "";
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -100,7 +95,7 @@ export function EditTermsModal({
               aria-label="Due date"
               disabled={termsHeld}
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+              onChange={(e) => change({ dueDate: e.target.value })}
               className={inputCls}
             />
           </div>
@@ -113,14 +108,14 @@ export function EditTermsModal({
               emptyLabel="Select terms…"
               onInvalidChange={setTermsInvalid}
               onChange={(label) => {
-                setPaymentTermsLabel(label);
+                change({ paymentTermsLabel: label });
                 // The client-reported bug: changing the term used to leave the old due
                 // date in place, persisting "Net 60" over Net-30 arithmetic. A known term
                 // recomputes from the ISSUE date (the anchor the server itself uses);
                 // picking "Select terms…" leaves the date alone for a manual correction.
                 const days = getDaysForTerms(label);
                 if (days != null && invoice.issueDate) {
-                  setDueDate(addDaysIso(String(invoice.issueDate).slice(0, 10), days));
+                  change({ dueDate: addDaysIso(String(invoice.issueDate).slice(0, 10), days) });
                 }
               }}
               className={inputCls}
@@ -147,7 +142,7 @@ export function EditTermsModal({
           <input
             type="text"
             value={referenceNumber}
-            onChange={(e) => setReferenceNumber(e.target.value)}
+            onChange={(e) => change({ referenceNumber: e.target.value })}
             className={inputCls}
           />
         </div>
@@ -156,7 +151,7 @@ export function EditTermsModal({
           <input
             type="text"
             value={subject}
-            onChange={(e) => setSubject(e.target.value)}
+            onChange={(e) => change({ subject: e.target.value })}
             className={inputCls}
           />
         </div>
