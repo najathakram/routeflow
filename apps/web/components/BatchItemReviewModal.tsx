@@ -24,6 +24,10 @@ const fmt = (n: number | null | undefined) =>
     ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n)
     : "—";
 
+/** No price read (none or 0): nothing to hide, and "Cost hidden" would pass it off as known. */
+const LineCost = ({ value }: { value: number | null | undefined }) =>
+  value ? <Cost>{fmt(value)}</Cost> : <>{fmt(value)}</>;
+
 interface Props {
   batchId: string;
   item: ImportQueueItem;
@@ -187,7 +191,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                         {line.matchedProductName ?? line.extractedName ?? "Custom line"}
                       </span>
                       <span className="shrink-0 text-navy/70">
-                        {line.qty} × <Cost>{fmt(line.unitCost)}</Cost>
+                        {line.qty} × <LineCost value={line.unitCost} />
                       </span>
                     </div>
                   );
@@ -204,7 +208,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                     >
                       {line.extractedName ?? "Unnamed line"}
                       <span className="ml-2 font-normal text-navy/70">
-                        {line.qty} × <Cost>{fmt(line.unitCost)}</Cost>
+                        {line.qty} × <LineCost value={line.unitCost} />
                       </span>
                     </p>
                     {line.matchedProductId && !picks[i] && !customized[i] && (

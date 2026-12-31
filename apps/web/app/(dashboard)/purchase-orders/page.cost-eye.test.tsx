@@ -10,7 +10,7 @@ jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: jest.fn() }),
 }));
-const mockPo = {
+const mockPo: Record<string, any> = {
   ...{ id: "po1", poNumber: "PO-0001", status: "DRAFT", totalAmount: "173.80" },
   supplier: { id: "s1", name: "Acme Supply", isActive: true },
   items: [
@@ -50,6 +50,10 @@ const open = (page: { start?: "hidden" | "shown"; mayShow?: boolean } = {}) =>
       <PurchaseOrdersPage />
     </CostPage>,
   );
+afterEach(() => {
+  delete mockPo.costVisible;
+  mockPo.items[1].unitCost = "0";
+});
 const press = (name: string | RegExp, i = 0) =>
   fireEvent.click(screen.getAllByRole("button", { name })[i]!);
 const expand = () => press("View details for PO-0001");
@@ -78,8 +82,9 @@ it("edit window: cost, stock line and totals hide; the window has the eye", () =
   open();
   press("Edit PO-0001");
   expect(html()).not.toMatch(COSTS);
-  // a cost of zero is a cost too
-  expect(screen.getAllByRole("button", { name: /^Cost, line \d: hidden/ })).toHaveLength(2);
+  // a stored 0 is no cost: it stays open, so nobody takes it for one
+  expect(screen.getAllByRole("button", { name: /^Cost, line \d: hidden/ })).toHaveLength(1);
+  expect(screen.getByLabelText(/^Cost per/)).toHaveValue(0);
   press("Show cost", 1);
   expect(screen.getByDisplayValue("17.38")).toBeInTheDocument();
   expect(html()).toMatch(/16\.21/);
@@ -110,6 +115,25 @@ it("new order window: a filled-in cost hides, a cost can be typed; totals stay h
   fireEvent.change(dialog.getByLabelText(/^Cost per/), { target: { value: "17.38" } });
   expect(dialog.getByLabelText(/^Cost per/)).toHaveValue(17.38);
   expect(html()).not.toMatch(/173\.80|16\.21|15\.94/);
+  fireEvent.click(dialog.getByRole("button", { name: "Show cost" }));
+  expect(dialog.getAllByText("$173.80")).toHaveLength(2);
+});
+
+it("the server sent no cost: no eye that does nothing on the list; a new order still has one", () => {
+  mockPo.costVisible = false;
+  open();
+  expect(screen.queryByRole("button", { name: /(show|hide) cost/i })).toBeNull();
+  press("New purchase order");
+  expect(screen.getByRole("button", { name: "Show cost" })).toBeVisible();
+});
+
+it("new order window opened on a page without an eye has its own", () => {
+  open({ mayShow: false });
+  press("New purchase order");
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Quantity, line 1"), { target: { value: "10" } });
+  fireEvent.change(dialog.getByLabelText(/^Cost per/), { target: { value: "17.38" } });
+  expect(html()).not.toContain("173.80");
   fireEvent.click(dialog.getByRole("button", { name: "Show cost" }));
   expect(dialog.getAllByText("$173.80")).toHaveLength(2);
 });

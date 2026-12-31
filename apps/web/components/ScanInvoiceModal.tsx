@@ -65,7 +65,7 @@ import {
   skippedNote,
 } from "./ScanInvoiceSameLines";
 import { useCreateExpense, useExpenseCategories } from "@/lib/api/finance";
-import { Cost, CostEye, CostField, useCostDisplay } from "./cost/CostDisplay";
+import { Cost, CostEye, CostField, OwnCosts, useCostDisplay } from "./cost/CostDisplay";
 import { ScanLineTotal } from "./ScanLineTotal";
 import { ScanLineUnitToggle } from "./ScanLineUnitToggle";
 import { SupplierSelect } from "./SupplierSelect";
@@ -413,7 +413,15 @@ interface Props {
   onPurchaseOrderCreated?: (po: { id: string; poNumber?: string }) => void;
 }
 
-export function ScanInvoiceModal({
+export function ScanInvoiceModal(props: Props) {
+  return (
+    <OwnCosts>
+      <ScanInvoiceWindow {...props} />
+    </OwnCosts>
+  );
+}
+
+function ScanInvoiceWindow({
   open,
   onClose,
   onCreated,
@@ -2474,7 +2482,8 @@ export function ScanInvoiceModal({
                                         </td>
                                         <td className="px-2 py-3">
                                           <CostField
-                                            value={item.unitCost}
+                                            // 0 is no price read: a cover would pass it off as known
+                                            value={Number(item.unitCost) ? item.unitCost : ""}
                                             label={`Unit price, line ${i + 1}`}
                                           >
                                             <div className="relative">
@@ -2531,7 +2540,9 @@ export function ScanInvoiceModal({
                                                   <Layers className="h-3.5 w-3.5 text-brand-500" />
                                                   Split across {item.splits!.length} varieties
                                                   <span className="font-normal text-navy/70">
-                                                    — same unit price (<Cost>{fmt(cost)}</Cost> ea)
+                                                    — same unit price (
+                                                    {cost ? <Cost>{fmt(cost)}</Cost> : fmt(cost)}{" "}
+                                                    ea)
                                                   </span>
                                                 </div>
                                                 {unitToggle}

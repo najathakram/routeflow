@@ -9,7 +9,7 @@ import {
   type PurchaseOrderChargeBasisValue,
 } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
-import { Cost, useCostDisplay } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import type { ChargeRow } from "@routeflow/types";
 import { useAddPoCharge, usePoChargeAction } from "@/lib/api/inventory";
 import { getStoredUser, isAccountAdmin } from "@/lib/auth";
@@ -298,7 +298,9 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
         description={`Add ${costShown ? formatMoney(posting?.amount ?? 0) : "this charge"} from bill ${posting?.vendorBillNumber ?? "this bill"} to the cost of the stock it covers. Stock cost changes now. Invoices dated today use the new cost.`}
         confirmLabel="Post charge"
         variant="warning"
-      />
+      >
+        <CostEye />
+      </ConfirmDialog>
       <ConfirmDialog
         open={voiding !== null}
         onClose={() => setVoiding(null)}

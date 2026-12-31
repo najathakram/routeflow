@@ -325,7 +325,10 @@ export function PurchaseOrderLinesTable({
                   <span aria-hidden="true" className={CELL_LABEL}>
                     Cost per {isBoxed ? UW.pack.lower : UW.base.lower}
                   </span>
-                  <CostField value={line.unitCost} label={`Cost, line ${i + 1}`}>
+                  <CostField
+                    value={Number(line.unitCost) ? line.unitCost : ""}
+                    label={`Cost, line ${i + 1}`}
+                  >
                     <input
                       type="number"
                       min={0}

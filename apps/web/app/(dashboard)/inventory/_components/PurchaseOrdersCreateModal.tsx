@@ -4,7 +4,7 @@ import * as React from "react";
 import { Plus, X } from "lucide-react";
 import { Button, Modal, ScrollShadow, useToast } from "@routeflow/ui/web";
 import { formatMoney } from "@/lib/format";
-import { Cost, CostEye, CostField } from "@/components/cost/CostDisplay";
+import { Cost, CostEye, CostField, OwnCosts } from "@/components/cost/CostDisplay";
 import { useCreatePurchaseOrder, useStockPositions } from "@/lib/api/inventory";
 import { POLineStock } from "./POLineStock";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
@@ -28,7 +28,15 @@ const UW = unitWords();
 /** A line field's form name ("boxes-0"): names the control for autofill and tests. */
 const fieldName = (key: string, i: number) => `${key}-${i}`;
 
-export function CreatePOModal({
+export function CreatePOModal(props: React.ComponentProps<typeof CreatePOWindow>) {
+  return (
+    <OwnCosts>
+      <CreatePOWindow {...props} />
+    </OwnCosts>
+  );
+}
+
+function CreatePOWindow({
   suppliers,
   products,
   onClose,

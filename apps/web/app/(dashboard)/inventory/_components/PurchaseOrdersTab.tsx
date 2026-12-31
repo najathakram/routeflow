@@ -13,7 +13,7 @@ import {
   useToast,
 } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
-import { Cost } from "@/components/cost/CostDisplay";
+import { Cost, CostEye } from "@/components/cost/CostDisplay";
 import { HiddenCost } from "@/components/HiddenCost";
 import {
   costHidden,
@@ -213,6 +213,8 @@ export function PurchaseOrdersTab({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-base font-semibold text-navy">All purchase orders</h3>
         <div className="flex flex-wrap items-center gap-2">
+          {/* No figure sent, no eye that does nothing */}
+          {orders.some((po) => !costHidden(po)) && <CostEye />}
           {headerExtra}
           <Button
             size="sm"

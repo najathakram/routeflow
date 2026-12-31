@@ -61,7 +61,13 @@ describe("Purchase orders tab follows the shared cost rule", () => {
         items: [{ qtyOrdered: "24", unitCost: null, totalCost: null }],
       }),
     ];
-    renderWithProviders(<ExpensesPage />);
+    renderWithProviders(
+      <CostPage>
+        <ExpensesPage />
+      </CostPage>,
+    );
+    // no figure was sent, so no eye that does nothing
+    expect(screen.queryByRole("button", { name: /(show|hide) cost/i })).toBeNull();
     const cell = screen.getByText("PO-7").closest("tr")!.lastElementChild as HTMLElement;
     expect(within(cell).getByText("Cost hidden")).toBeInTheDocument();
     expect(cell.textContent).not.toMatch(/\$/);
@@ -85,7 +91,7 @@ describe("Purchase orders tab follows the shared cost rule", () => {
   it.each([
     ["starts hidden", {}, false, "Show cost"],
     ["starts shown", { start: "shown" as const }, true, "Hide cost"],
-    ["no right to see costs", { mayShow: false }, false, null],
+    ["no eye on the page", { mayShow: false }, false, null],
   ])("cost eye: %s", (_, page, seen, eye) => {
     mockPoList = [row({}), row({ id: "po3", poNumber: "PO-9", totalAmount: "0.00", items: [] })];
     renderWithProviders(

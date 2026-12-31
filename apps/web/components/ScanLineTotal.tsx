@@ -15,7 +15,9 @@ export function ScanLineTotal({
   if (total == null) return <span className="text-navy/30">—</span>;
   const off =
     invoiceTotal != null && calculated != null && Math.abs(calculated - invoiceTotal) > 0.01;
-  if (!off) return shown ? <span className="text-navy">{fmt(total)}</span> : <HiddenCost />;
+  // 0 is no price read: a dash would pass it off as known
+  if (!off)
+    return shown || total === 0 ? <span className="text-navy">{fmt(total)}</span> : <HiddenCost />;
   if (!shown) return <span className="text-amber-600">Doesn&apos;t add up</span>;
   return (
     <span

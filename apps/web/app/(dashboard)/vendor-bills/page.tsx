@@ -1596,7 +1596,7 @@ function PurchaseOrdersTab() {
             {f.label}
           </button>
         ))}
-        <CostEye className="ml-auto" />
+        {orders.some((po) => poTotal(po) != null) && <CostEye className="ml-auto" />}
       </div>
 
       {/* Table */}

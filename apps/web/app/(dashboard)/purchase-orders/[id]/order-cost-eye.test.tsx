@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { CostPage } from "@/test-utils/cost-page";
 import { PurchaseOrderDetail } from "./PurchaseOrderDetail";
 
@@ -138,6 +138,9 @@ it("posting a charge asks without the amount while hidden", () => {
   fireEvent.click(screen.getByRole("button", { name: "Post" }));
   expect(screen.getByText(/^Add this charge from bill FRT-1/)).toBeInTheDocument();
   expect(seen()).toEqual([]);
+  // The window covers the page's eye, so it has it too: nobody posts an amount they can't check
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Show cost" }));
+  expect(screen.getByText(/^Add \$12\.57 from bill FRT-1/)).toBeInTheDocument();
 });
 
 it("editing on the page keeps the page's one eye", () => {

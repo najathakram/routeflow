@@ -92,7 +92,12 @@ export function ScanLineUnitToggle({
       )}
       {unit === "boxes" && item.preConvert && (
         <span className="text-[10px] text-navy/50">
-          from {item.preConvert.qtyPieces} pcs @ <Cost>{fmt(item.preConvert.costPerPiece)}</Cost>
+          from {item.preConvert.qtyPieces} pcs @{" "}
+          {item.preConvert.costPerPiece ? (
+            <Cost>{fmt(item.preConvert.costPerPiece)}</Cost>
+          ) : (
+            fmt(item.preConvert.costPerPiece)
+          )}
         </span>
       )}
       {item.unitWarning === "NOT_DIVISIBLE" && (

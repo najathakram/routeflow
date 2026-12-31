@@ -1,5 +1,6 @@
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { renderWithProviders as render } from "@/test-utils/render";
 import { CostPage } from "@/test-utils/cost-page";
 import { ScanInvoiceModal } from "./ScanInvoiceModal";
 import { SameLinesBanner } from "./ScanInvoiceSameLines";
@@ -11,7 +12,10 @@ jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: jest.fn() }),
 }));
-jest.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { role: "OWNER" } }) }));
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({ user: { role: "OWNER" } }),
+}));
 jest.mock("@/lib/api/invoice-scan", () => ({
   ...jest.requireActual("@/lib/api/invoice-scan"),
   scanInvoice: (...a: unknown[]) => mockScan(...a),
@@ -36,12 +40,23 @@ jest.mock("@/lib/api/vendor-bills", () => ({
   }),
 }));
 const mockProducts = { data: [], isLoading: false, isError: false };
-jest.mock("@/lib/api/products", () => ({ useProductsByIds: () => mockProducts }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => mockProducts,
+  useProducts: () => ({ data: { data: [] } }),
+  useCreateProduct: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  uploadProductImages: jest.fn(),
+}));
+jest.mock("@/lib/api/tracked-categories", () => ({
+  useTrackedCategories: () => ({ data: [] }),
+  useRegulatedTemplates: () => ({ data: [] }),
+}));
+jest.mock("./CategoryCombobox", () => ({ CategoryCombobox: () => null }));
+jest.mock("./SubcategoryCombobox", () => ({ SubcategoryCombobox: () => null }));
+jest.mock("./BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(async () => ({ data: {} })) } }));
 jest.mock("@/lib/scan-invoice-tenant-dates", () => ({ useFillTenantDates: () => undefined }));
 jest.mock("./SupplierSelect", () => ({ SupplierSelect: () => null }));
 jest.mock("./SearchableProductPicker", () => ({ SearchableProductPicker: () => null }));
-jest.mock("./ProductCreateModal", () => ({ ProductCreateModal: () => null }));
 jest.mock("@/components/PdfPreview", () => ({
   PDF_PREVIEW_UNAVAILABLE: "x",
   PdfPreview: () => null,
@@ -92,17 +107,52 @@ it("hidden: no price or total, quantities stay, a line that does not add up stil
 
 it.each([
   ["starts shown", { start: "shown" as const }, COSTS],
-  ["no right to see costs", { mayShow: false }, []],
+  // What the paper says was in reach of this person before the eye, so it still is, one press away
+  ["no eye on the page: the window has its own", { mayShow: false }, []],
 ])("%s", async (_, page, expected) => {
   await open(page);
   expect(seen()).toEqual(expected);
-  expect(eyes()).toHaveLength(expected.length ? 1 : 0);
+  expect(eyes()).toHaveLength(1);
+  fireEvent.click(eyes()[0]!);
+  expect(seen()).toEqual(expected.length ? [] : COSTS);
 });
 
-it("one price can be opened and corrected without the right to see costs", async () => {
-  await open({ mayShow: false });
+it.each([null, 0])("a price the scan did not read (%s) is not covered", async (unitCost) => {
+  mockScan.mockResolvedValue({
+    ...{ supplier: "Acme Supply", invoiceNumber: "A-1", invoiceDate: "2026-12-01" },
+    items: [
+      { extractedName: "Acme Cola", qty: 3, unitCost, lineTotal: null, confidence: "high" },
+      { extractedName: "Acme Lime", qty: 2, unitCost, lineTotal: 38.95, confidence: "high" },
+      { extractedName: "Acme Tea", qty: 2, unitCost, lineTotal: 0, confidence: "high" },
+    ],
+  });
+  await open();
+  expect(screen.queryByRole("button", { name: /^Unit price, line/ })).toBeNull();
+  expect(screen.getAllByDisplayValue("0")).toHaveLength(3);
+  expect(
+    within(screen.getByDisplayValue("Acme Tea").closest("tr")!).getByText("$0.00"),
+  ).toBeVisible();
+  expect(document.body.innerHTML).not.toContain("38.95");
+});
+
+it("Add as new product: the cost it carries is hidden until the eye", async () => {
+  await open();
+  fireEvent.click(screen.getAllByTitle("Add as new product")[0]!);
+  const form = screen.getByRole("dialog");
+  fireEvent.change(within(form).getByDisplayValue(/average/i), { target: { value: "STANDARD" } });
+  expect(form.innerHTML).not.toContain("17.38");
+  expect(within(form).getByText(/Suggested from the invoice/)).toBeInTheDocument();
+  fireEvent.click(within(form).getByRole("button", { name: /^Standard cost: hidden/ }));
+  expect(form.innerHTML).toContain("$17.38");
+});
+
+it("a hidden price can be opened and corrected", async () => {
+  await open();
   fireEvent.click(screen.getByRole("button", { name: /^Unit price, line 1: hidden/ }));
   fireEvent.change(screen.getByDisplayValue("17.38"), { target: { value: "17.5" } });
+  expect(screen.getByDisplayValue("17.5")).toBeInTheDocument();
+  expect(document.body.innerHTML).toContain("AI: $");
+  fireEvent.click(eyes()[0]!);
   expect(screen.getByDisplayValue("17.5")).toBeInTheDocument();
   expect(document.body.innerHTML).not.toMatch(/19\.41|AI: \$/);
 });
