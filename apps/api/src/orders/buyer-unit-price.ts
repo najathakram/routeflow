@@ -1,40 +1,14 @@
+/**
+ * W-2968: the price a buyer's Case line gets if its count changes, worked out by the writer that saves it
+ * (`buildUnitLine`, one unit, the line's own unit and pack). Read-only; only this one number is added.
+ */
 import { Logger } from "@nestjs/common";
 import { resolveLineUnits } from "../products/line-units";
-import { isStoredOverride } from "./buyer-replace-keep";
 import { isUnitAwareLine } from "./unit-aware-guard";
 import { buildUnitLine, categoryTaxForLine, loadUnitLadders } from "./unit-line-build";
 import { customerPricing } from "./units-prices-v2";
 import type { OrdersService } from "./orders.service";
 
-/**
- * W-3129: whether the customer's save may put a deal on each line, by the save's own rule (`isStoredOverride`), and the
- * product's category, which a deal can name. Only the yes/no leaves: never the reason, who set the price or the list price.
- */
-export async function addDealFacts<T extends object>(svc: OrdersService, order: T): Promise<T> {
-  const lines = (order as { lineItems?: any[] }).lineItems ?? [];
-  if (!lines.length) return order;
-  try {
-    const stored = await svc.prisma.forTenant().orderItem.findMany({
-      where: { id: { in: lines.map((l) => l.id) } },
-      include: { product: { select: { category: true } } },
-    });
-    for (const line of lines) {
-      const held = stored.find((s) => s.id === line.id);
-      if (!held) continue;
-      line.earnsDeals = !line.unitLabel && !isStoredOverride(held);
-      line.category = held.product?.category ?? null;
-    }
-  } catch (e) {
-    // the order must still load; the page then keeps the free units already earned
-    new Logger("buyerDealFacts").warn(`could not read the deal facts: ${(e as Error).message}`);
-  }
-  return order;
-}
-
-/**
- * W-2968: the price a buyer's Case line gets if its count changes, worked out by the writer that saves it
- * (`buildUnitLine`, one unit, the line's own unit and pack). Read-only; only this one number is added.
- */
 export async function addChangedUnitPrices<T extends object>(
   svc: OrdersService,
   customerId: string,

@@ -323,3 +323,8 @@ describe("W-2871: typing 0 does not take a 0 Cases + 8 pcs line off", () => {
     expect(await saved()).toEqual([{ productId: "p-1", qty: 36, orderItemId: "li-1" }]);
   });
 });
+
+it("W-3066: on a phone the edit row says the price each under the name", () => {
+  open([boxLine()]);
+  expect(within(controls().row).getByText("$18.00 each")).toHaveClass("sm:hidden");
+});

@@ -384,9 +384,6 @@ export interface BuyerOrderLine {
   unitsPerBox?: number | null;
   /** W-2968, detail only, Case lines: the price this line gets if its count changes. */
   changedUnitPrice?: number;
-  /** W-3129, detail only: whether a deal may apply when the count changes, and the category a deal can name. */
-  earnsDeals?: boolean;
-  category?: string | null;
   /** Per-line note, buyer-visible. */
   notes: string | null;
   /** #2717 M3: frozen components of a composed line; absent on a plain line. */
