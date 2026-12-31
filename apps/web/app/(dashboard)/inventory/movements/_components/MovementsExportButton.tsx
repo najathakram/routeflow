@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import { csvFilename, downloadCsv, downloadCsvBlob } from "@/lib/export";
+import { csvFilename, downloadCsvBlob } from "@/lib/export";
 import { blobText, exportTailWarning } from "@/lib/csv-export-request";
 import { splitCsv } from "@/lib/parse-products-csv";
 import { useCostDisplay } from "@/components/cost/CostDisplay";
@@ -28,7 +28,11 @@ async function saveWithoutCosts(filename: string, blob: Blob) {
   if (type < 0 || cost < 0 || notes < 0) throw new Error("unknown export columns");
   const blank = (row: string[]) =>
     row.map((c, i) => (i === cost || (i === notes && noteNamesCost(row[type], c)) ? "" : c));
-  downloadCsv(filename, header, rows.map(blank));
+  // Quoted as the server does it; the server already guarded the text, so no second guard (`downloadCsv` adds one)
+  const line = (row: string[]) =>
+    row.map((c) => (/[",\r\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",") + "\r\n";
+  const lines = [header, ...rows.map(blank)].map(line);
+  downloadCsvBlob(filename, new Blob(["\uFEFF", ...lines], { type: "text/csv;charset=utf-8;" }));
 }
 
 /**

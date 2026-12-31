@@ -874,10 +874,10 @@ function RecomputeModal({ fullName, onClose }: { fullName: FullName; onClose: ()
                         {fullName(r.productId, r.name)}
                       </td>
                       <td className="px-3 py-1.5 text-right tabular-nums text-navy/70">
-                        {r.oldAvgCost != null ? <Cost>{`$${r.oldAvgCost.toFixed(4)}`}</Cost> : "—"}
+                        {r.oldAvgCost != null ? `$${r.oldAvgCost.toFixed(4)}` : "—"}
                       </td>
                       <td className="px-3 py-1.5 text-right font-medium tabular-nums text-navy">
-                        {r.newAvgCost != null ? <Cost>{`$${r.newAvgCost.toFixed(4)}`}</Cost> : "—"}
+                        {r.newAvgCost != null ? `$${r.newAvgCost.toFixed(4)}` : "—"}
                       </td>
                     </tr>
                   ))}

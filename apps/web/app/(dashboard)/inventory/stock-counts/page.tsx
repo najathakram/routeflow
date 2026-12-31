@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Badge, type BadgeVariant, Button, PageHeader } from "@routeflow/ui/web";
+import { Cost, CostEye, useCostDisplay } from "@/components/cost/CostDisplay";
 import { usePageTitle } from "@/lib/page-title-context";
 import { fmt, fmtDate } from "@/lib/formatting";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
@@ -36,6 +37,7 @@ export default function StockCountsHistoryPage() {
 
   const [status, setStatus] = React.useState<StockCountStatus | "">("");
   const [page, setPage] = useUrlPage();
+  const { shown: costShown } = useCostDisplay();
 
   const { data, isLoading } = useStockCountSessions({
     status: status || undefined,
@@ -51,7 +53,12 @@ export default function StockCountsHistoryPage() {
       <PageHeader
         title="Stock counts"
         subtitle="History of every stock-count session — who counted what, and what it changed."
-        action={<Button href={START_COUNT_HREF}>Start a count</Button>}
+        action={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <CostEye />
+            <Button href={START_COUNT_HREF}>Start a count</Button>
+          </div>
+        }
       />
 
       <div className="flex flex-wrap gap-2">
@@ -111,11 +118,17 @@ export default function StockCountsHistoryPage() {
                     <td className="px-4 py-3 text-navy/70">{s._count?.lines ?? 0}</td>
                     <td
                       className={`px-4 py-3 font-mono font-medium ${
-                        net > 0 ? "text-success" : net < 0 ? "text-danger" : "text-navy/70"
+                        !costShown || net === 0
+                          ? "text-navy/70"
+                          : net > 0
+                            ? "text-success"
+                            : "text-danger"
                       }`}
                     >
-                      {net > 0 ? "+" : net < 0 ? "−" : ""}
-                      {fmt(Math.abs(net))}
+                      <Cost>
+                        {net > 0 ? "+" : net < 0 ? "−" : ""}
+                        {fmt(Math.abs(net))}
+                      </Cost>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <Link

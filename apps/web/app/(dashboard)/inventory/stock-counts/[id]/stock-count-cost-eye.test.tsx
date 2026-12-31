@@ -129,6 +129,10 @@ it("a cost can be typed while costs are hidden, and stays open; the count can be
   expect(field).toBeInTheDocument();
   expect(field).toHaveValue("1.50");
   expect(onCost).toHaveBeenLastCalledWith(1.5);
+  // Leaving the field keeps it open: 1.50 and the saved 1.5 are the same cost
+  await userEvent.tab();
+  await new Promise((r) => setTimeout(r));
+  expect(screen.getByPlaceholderText("0.0000")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Commit 1 change" })).toBeEnabled();
   expect(screen.getByText("Adjust 1 product; 4 uncounted products unchanged.")).toBeInTheDocument();
 });

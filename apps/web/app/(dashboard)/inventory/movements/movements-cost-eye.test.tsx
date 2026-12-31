@@ -47,7 +47,11 @@ const FILE =
   "\uFEFFDate,Type,Product,SKU,Unit,Quantity,Unit cost,Stock after,Supplier,Reference,Performed by,Notes\r\n" +
   '2026-09-05,PURCHASE,"Acme ""Soda"", 12oz",SODA-1,case,-3,17.4321,9,,,pat,"3 on\nthe dock"\r\n' +
   "2026-09-05,COST_BASIS,Acme Soda,SODA-1,case,0,4.1,9,,,pat,5.23 -> 4.1\r\n" +
-  "# truncated at 2 rows\r\n";
+  // Text the server's own guard leaves as it is, or has already guarded
+  "2026-09-05,PURCHASE,Acme Soda,-100-20,case,1,2.5,9,+1 555 123 4567,-5 (3),+ 5,\r\n" +
+  "2026-09-05,PURCHASE,Acme Soda,'=1+1,case,1,,9,,,pat,\r\n" +
+  "# truncated at 4 rows\r\n";
+const mockFile = new Blob([FILE]);
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: (...a: unknown[]) => mockGet(...a) },
@@ -71,7 +75,7 @@ const saved: Blob[] = [];
 beforeEach(() => {
   saved.length = 0;
   mockGet.mockImplementation((url: string) =>
-    Promise.resolve({ data: url.endsWith("export.csv") ? new Blob([FILE]) : {} }),
+    Promise.resolve({ data: url.endsWith("export.csv") ? mockFile : {} }),
   );
   URL.createObjectURL = jest.fn((b: Blob) => (saved.push(b), "blob:x")) as never;
   URL.revokeObjectURL = jest.fn();
@@ -102,12 +106,13 @@ it("the file follows the eye: hidden blanks the cost cells and changes nothing e
   open({ start: "hidden" });
   fireEvent.click(screen.getByTestId("movements-export-button"));
   await waitFor(() => expect(saved).toHaveLength(1));
-  expect((await readBlob(saved[0])).replace(/^\uFEFF/, "").trimEnd()).toBe(
-    FILE.slice(1)
+  expect(saved[0]).not.toBe(mockFile);
+  expect(await readBlob(saved[0])).toBe(
+    (await readBlob(mockFile))
       .replace("17.4321", "")
       .replace("0,4.1,9", "0,,9")
       .replace("5.23 -> 4.1", "")
-      .trimEnd(),
+      .replace("1,2.5,9", "1,,9"),
   );
 });
 
@@ -115,5 +120,5 @@ it("the file follows the eye: shown is the server's own file", async () => {
   open({ start: "shown" });
   fireEvent.click(screen.getByTestId("movements-export-button"));
   await waitFor(() => expect(saved).toHaveLength(1));
-  expect(await readBlob(saved[0])).toContain("17.4321");
+  expect(saved[0]).toBe(mockFile);
 });
