@@ -88,6 +88,9 @@ const FOUND: Record<string, object> = {
   "733000000014": BAG, // a right check digit
   "10733000000059": BAG, // here too, but not in its last 12
   "17733000000014": CRATE, // here too, and in its last 12
+  "0733000000014": BAG, // as the server finds a UPC sent with zeros before it
+  "00733000000014": BAG,
+  "4006381333931": BAG, // cut after its first digit, the rest is no barcode
   "00AB-00012345": BAG,
   "1042": BAG,
   "CRATE-1": BAG,
@@ -953,6 +956,76 @@ describe.each(Object.keys(pages) as Array<keyof typeof pages>)("%s", (name) => {
       screen.getByText("Check line 1: 17733000000014 may be one code.");
     });
 
+    // R-5500: `figure` typed (or none), 0.5 s, `start` of the code, a stop, the rest of it.
+    const UPC = "733000000014";
+    const cutScan = async (
+      el: HTMLInputElement,
+      [figure, start, stop, rest, gap]: readonly [string, string, number, string, number],
+    ) => {
+      if (figure) (await typeOver(el, figure, 70), await wait(500));
+      else (focus(el), (marked = el));
+      await type(el, start, gap);
+      await wait(stop);
+      await type(el, rest, gap);
+      key(el, "Enter");
+      await reply();
+      await reply();
+    };
+    it.each([
+      ["", "0", 150, UPC, 2, "3"],
+      ["24", "0", 150, UPC, 2, "24"],
+      ["24", "0", 290, UPC, 2, "24"],
+      ["", "00", 150, UPC, 70, "3"],
+      ["", "00", 500, UPC, 110, "3"],
+      ["24", "4", 150, "006381333931", 2, "24"],
+      ["24", "7", 150, "33000000014", 2, "24"],
+    ] as const)(
+      "%s before a code cut after %s for %s ms (%s, %s ms a key): one code, Qty %s, no notice",
+      async (figure, start, stop, rest, gap, qty) => {
+        await page.open();
+        await cutScan(boxes(0).qty, [figure, start, stop, rest, gap]);
+        expect(shown()).toEqual([`Acme Cola | ${qty} |  | 9.99`, BAG_1]);
+        expect(screen.queryAllByText(/Check line|not found/)).toHaveLength(0);
+      },
+    );
+
+    it.each([
+      ["qty", "", "0", 500, 2, "Qty is 0, it was 3 before the scan."],
+      ["qty", "24", "0", 500, 2, "Qty is 240, it was 24 before the scan."],
+      ["qty", "24", "00", 500, 2, "Qty is 2400, it was 24 before the scan."],
+      ["qty", "24", "00", 500, 70, "Qty is 2400, it was 24 before the scan."],
+      ["qty", "", "00", 500, 70, "Qty is 00, it was 3 before the scan."],
+      ["cost", "24", "0", 900, 2, "Cost is 240, it was 24 before the scan."],
+    ] as const)(
+      "%s: %s, then %s of a code, a stop of %s ms (%s ms a key): named",
+      async (box, figure, start, stop, gap, words) => {
+        await page.open();
+        await cutScan(boxes(0)[box], [figure, start, stop, UPC, gap]);
+        expect(shown()[1]).toBe(BAG_1);
+        screen.getByText(`Check line 1: ${start}${UPC} may be one code.`);
+        screen.getByText(words);
+      },
+    );
+
+    it.each([
+      ["240", 150, 500],
+      ["240", 40, 500],
+      ["10", 200, 700],
+      ["5", 70, 500],
+      ["0", 70, 1200],
+    ])("%s typed %s ms a key, a clean scan %s ms later: no notice", async (figure, gap, pause) => {
+      await page.open();
+      const { qty } = boxes(0);
+      await typeOver(qty, figure, gap);
+      await wait(pause);
+      await type(qty, UPC, 2);
+      key(qty, "Enter");
+      await reply();
+      await reply();
+      expect(shown()).toEqual([`Acme Cola | ${figure} |  | 9.99`, BAG_1]);
+      expect(screen.queryAllByText(/Check line/)).toHaveLength(0);
+    });
+
     it("a carton's code whose scanner stopped after 2 digits is one code", async () => {
       await page.open();
       const { qty } = boxes(0);
@@ -1599,4 +1672,13 @@ describe("text over a product's name (part C)", () => {
       expect(sent()).toEqual([["cola 3 x 9.99", `${NONE} 1 x 2`]]);
     },
   );
+});
+
+it("a saved draft names the line that Save leaves out for its quantity of 0", async () => {
+  await pages["saved draft"].open([["Acme Bag", "2"]]);
+  set(boxes(0).qty, "0");
+  press(/save changes/i);
+  await wait(0);
+  expect(sent()).toEqual([["bag 2 x 9.99"]]);
+  screen.getByText("Left out, no quantity: Acme Cola");
 });

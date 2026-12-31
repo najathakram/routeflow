@@ -13,8 +13,21 @@ const QUICK_MS = 50; // nobody types six keys in a row this fast
 const LINE = Symbol("line");
 /** `taken`: new with each scan taken out of the line; `waits`: scans without an answer from when it had no product. */
 type Mark = { taken?: object; waits?: Set<object> };
-type Line = { productId: string; description: string; qty: string; [LINE]?: Mark };
+type Line = {
+  productId: string;
+  description: string;
+  qty: string;
+  unitCost: string;
+  packSize?: string | number | null;
+  [LINE]?: Mark;
+};
 export const lineOf = (row: Line): Mark => (row[LINE] ??= {});
+const FIELDS = [
+  ["qty", "Qty"],
+  ["packSize", "Pcs/case"],
+  ["unitCost", "Cost"],
+  ["description", "Description"],
+] as const;
 const digits = (text: string) => text.replace(/\D/g, "").length;
 const rowAt = (el?: Element) => Number(el?.closest("[data-line]")?.getAttribute("data-line") ?? -1);
 /** Keys less than 0.1 s apart. `was`: the line before the first one; ms before it: `gap` since a key, `since` a scan. */
@@ -104,6 +117,7 @@ export function useLineScans<Row extends Line>(
     };
     const codes: string[] = [];
     let was: Row | undefined;
+    let stop = 0; // before the first key of the scan
     // From the last one back: a person's keys may stand before a scan.
     while (pieces.length) {
       const one = isScan(pieces.at(-1)!) ? pieces.slice(-1) : undefined;
@@ -111,9 +125,18 @@ export function useLineScans<Row extends Line>(
       const code = run(/^[^\s.]{2,}$/) ?? one ?? (el.type === "number" && run(/^\d{1,3}$/));
       if (!code) break;
       codes.unshift(textOf(code));
-      was = code[0].was;
+      ({ was, gap: stop } = code[0]);
       pieces.splice(-code.length);
     }
+    // The keys since the last rest that no code took: a person's figure, or the start of the code. It never stays unsaid.
+    const rest = pieces.findLastIndex((p) => p.gap > REST_MS);
+    const start = pieces.slice(Math.max(rest, 0));
+    const [left, first = ""] = [textOf(start), codes[0]];
+    const zeros = /^0+$/.test(left);
+    const whole = left && first && left.slice(first.length - 14) + first;
+    const before = start[0]?.was;
+    if (stop <= REST_MS && gtin(whole) && (zeros || (left.length < 2 && !gtin(first))))
+      [codes[0], was, start.length] = [whole, before, 0]; // a short stop: surely one code
     const row = newest.current[rowAt(el)];
     if (!was && resting && el.type === "number" && /\d{8}/.test(el.value))
       toast({
@@ -137,13 +160,17 @@ export function useLineScans<Row extends Line>(
       setRows((prev) => prev.map((r) => (r[LINE] === line ? { ...r, ...typed } : r)));
     };
     const action = shown ? { label: "Put it back", onClick } : undefined;
-    // 17 before a whole code can also be one carton's code, cut by a stop: say so when that is a product.
-    const both = pieces.length ? textOf(pieces).slice(codes[0].length - 14) + codes[0] : "";
-    if (/^[1-9]\d{13}$/.test(both) && gtin(both))
-      void resolveBillScan(both, scans).then(({ product }) => {
-        const title = `Check line ${rowAt(el) + 1}: ${both} may be one code.`;
-        if (product) toast({ title, variant: "error" });
-      });
+    // Left in the field, 17 or 00 can also be the start of this code. Zeros are no product's: say so without asking.
+    const [key, field] = FIELDS.find(([k]) => start.length && was[k] !== before[k]) ?? [];
+    if (start.length && (zeros ? key : gtin(whole))) {
+      const title = `Check line ${rowAt(el) + 1}: ${whole} may be one code.`;
+      const description =
+        key &&
+        `${field} is ${was[key] || "empty"}, it was ${before[key] || "empty"} before the scan.`;
+      const say = () => toast({ title, description, variant: "error" });
+      if (zeros) say();
+      else void resolveBillScan(whole, scans).then(({ product }) => product && say());
+    }
     for (const code of codes) {
       const scan = {};
       if (!was.productId && !was.description) (line.waits ??= new Set()).add(scan);
