@@ -2,7 +2,13 @@ import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import { OrderInvoiceStatusLine } from "./OrderInvoiceStatusLine";
 
-jest.mock("@/lib/tenant-timezone", () => ({ useTenantToday: () => "2026-12-18" }));
+jest.mock("@/lib/tenant-timezone", () => ({
+  ...jest.requireActual("@/lib/tenant-timezone"),
+  useTenantToday: () => "2026-12-18",
+  useTenantTimeZone: () => "America/Los_Angeles",
+}));
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => mockDenied }));
 
 /**
  * W-1470 PR-2, R-356 F4: the order page's invoice card says the invoice status in the shared staff tone for staff (Sent is
@@ -92,5 +98,45 @@ describe("OrderInvoiceStatusLine", () => {
       />,
     );
     expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent("Sent");
+  });
+
+  describe("W-3704: changed after it was emailed", () => {
+    // 03:00Z on Dec 29 is still Dec 28 for this business.
+    const facts = { id: "i1", changedSinceEmailedAt: "2026-12-29T03:00:00.000Z" };
+    const show = (status = "SENT", staff = true, over = {}) =>
+      render(
+        <OrderInvoiceStatusLine status={status} staff={staff} facts={{ ...facts, ...over }} />,
+      );
+    const SENTENCE = "Changed since you emailed it on Dec 28, 2026.";
+    const link = () => screen.queryByRole("link", { name: "Email it again" });
+    beforeEach(() => {
+      mockDenied = [];
+    });
+
+    it("says so on the business's day, with the way to email it again", () => {
+      show();
+      expect(screen.getByText(SENTENCE)).toBeInTheDocument();
+      expect(link()).toHaveAttribute("href", "/invoices/i1");
+    });
+
+    it("a person who may not open invoices reads the sentence without the link", () => {
+      mockDenied = ["FINANCE"];
+      show();
+      expect(screen.getByText(SENTENCE)).toBeInTheDocument();
+      expect(link()).toBeNull();
+    });
+
+    it("a written-off invoice has no Email button, so no link", () => {
+      show("WRITTEN_OFF");
+      expect(screen.getByText(SENTENCE)).toBeInTheDocument();
+      expect(link()).toBeNull();
+    });
+
+    it("nothing without the field, and nothing for a customer", () => {
+      show("SENT", true, { changedSinceEmailedAt: undefined });
+      show("SENT", false);
+      expect(screen.queryByText(/Changed since/)).toBeNull();
+      expect(link()).toBeNull();
+    });
   });
 });

@@ -65,6 +65,16 @@ describe("changedSinceSentNumbers (B1372 K2, N1)", () => {
     expect(await changedSinceSentNumbers(p, ["inv-1"])).toEqual(["INV-1"]);
   });
 
+  it("a payment after the email still names the invoice here, as before (W-3704)", async () => {
+    const at = new Date("2026-11-02T10:00:00Z");
+    const payments = [{ amount: 20, method: "CASH", status: "PAID", paidAt: at, createdAt: at }];
+    const p = prismaWith({
+      lastFp: { "inv-1": fp(sent, "final") },
+      invoices: { "inv-1": { ...sent, payments } },
+    });
+    expect(await changedSinceSentNumbers(p, ["inv-1"])).toEqual(["INV-1"]);
+  });
+
   it("emailed final before and unchanged: no line", async () => {
     const p = prismaWith({ lastFp: { "inv-1": fp(sent, "final") }, invoices: { "inv-1": sent } });
     expect(await changedSinceSentNumbers(p, ["inv-1"])).toEqual([]);
