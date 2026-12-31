@@ -390,6 +390,9 @@ model InvoiceItem {
   qty                        Decimal                 @db.Decimal(10, 3)
   unitPrice                  Decimal                 @db.Decimal(10, 2)
   discount                   Decimal                 @default(0) @db.Decimal(10, 2)
+  // W-3647: this bill's own discount on the line, also when the goods are worth less; `discount` is what was really taken
+  // off. 0 = none, null = not known (an old row).
+  lineDiscount               Decimal?                @db.Decimal(10, 2)
   originalPrice              Decimal?                @db.Decimal(10, 2)
   // MSRP snapshot taken at line-creation time (customer override, else product default —
   // see common/msrp.ts resolveMsrp). Display-only, never money math. An issued invoice

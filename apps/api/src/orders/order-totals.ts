@@ -1,5 +1,6 @@
 import {
   sumInvoiceTotals,
+  taxRateBaseOf,
   type DiscountTaxBase,
   type MoneyLike,
   type SummedInvoiceTotals,
@@ -65,6 +66,12 @@ export function orderTotalsOfSums(
     isTaxExempt: opts.isTaxExempt === true,
   });
 }
+
+/** What an order's goods are taxed on, in its own mode. */
+export const taxedGoods = (
+  order: { subtotal?: unknown; discountAmount?: unknown } & DiscountModeDoc,
+) =>
+  taxRateBaseOf(Number(order.subtotal), Number(order.discountAmount ?? 0), discountModeOf(order));
 
 /** The customer's tax-exempt flag, read on the caller's own handle (a tx or the tenant client). Unknown = taxed. */
 export async function customerIsTaxExempt(

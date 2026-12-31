@@ -17,12 +17,15 @@ import {
 } from "./finalize-order-recompute";
 import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { isInvoiceLed } from "./invoice-led";
+import type { LineDiscounts } from "./line-discount-share";
+import { inParts, LINE_DISCOUNT_INCLUDE, orderLineDiscount } from "../orders/line-discounts";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import {
   movedPriceLabel,
   orderLineShape,
   orderLineUnchanged,
   putBackRaise,
+  giveWayShort,
   repriceShortLine,
   SALE_NEUTRAL_COLUMNS,
 } from "./order-backsync-lines";
@@ -57,18 +60,19 @@ export async function recomputeOrderFromInvoices(
   orderId: string,
   tx?: any,
   actorId?: string | null,
+  lines?: LineDiscounts,
 ) {
   // SA-093 (#1185 round 5, item B) -- see withOrderRecomputeLock's own doc for the deadlock analysis.
   if (!tx) {
     return withOrderRecomputeLock(host.prisma, orderId, (innerTx) =>
-      recomputeOrderFromInvoices(host, orderId, innerTx, actorId),
+      recomputeOrderFromInvoices(host, orderId, innerTx, actorId, lines),
     );
   }
   const db = tx;
   await lockOrderRow(db, host.prisma.getTenantId(), orderId); // row 372 MF2: serialize with edits' revisions
   const order = await db.order.findUnique({
     where: { id: orderId },
-    include: { lineItems: true },
+    include: { lineItems: { include: LINE_DISCOUNT_INCLUDE } },
   });
   if (!order) return null;
 
@@ -76,6 +80,7 @@ export async function recomputeOrderFromInvoices(
     // discount-source: exempt (back-sync reads no mode)
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     include: { items: true },
+    orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
   });
   if (invoices.length === 0) return null;
 
@@ -105,12 +110,14 @@ export async function recomputeOrderFromInvoices(
   const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates
   const partly = !coverage.fullyCovered;
   const led = await isInvoiceLed(host.featureConfig, tenantId);
+  let follows = true;
   if (!coverage.fullyCovered) {
     await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
     // W-3234: where the invoice leads, the next order save rebuilds the invoices from the order, so what was typed beside a
     // line billed short must be on it. A line two order lines could mean: nothing is guessed, as today.
-    const follows = coverage.skippedAmbiguousLineIds.length === 0 && led;
-    if (!follows) {
+    follows = coverage.skippedAmbiguousLineIds.length === 0 && led;
+    // W-3647: a discount typed on a part bill moved its order line; there only the order's totals follow
+    if (!follows && !lines?.typed) {
       await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
       return coverage.totals;
     }
@@ -119,16 +126,21 @@ export async function recomputeOrderFromInvoices(
   const held = (order.lineItems as any[]).map((li) => ({ ...li })); // what stock holds, before any line is rewritten
   let subtotal = 0;
   let categoryTaxSum = 0;
-  for (const [key, agg] of byTarget) {
+  const short: any[] = []; // billed short, and their price just moved
+  for (const [key, agg] of follows ? byTarget : []) {
     const existing = agg.line;
     if (partly && existing && (await putBackRaise(db, agg, deliveredBasis))) touched.lines = true;
     if (partly && existing && agg.qty < Number(existing.qty) - QTY_EPSILON) {
       // billed short on purpose: the order keeps its quantity and takes a new price; its money is summed below
-      if (await repriceShortLine(db, order.customerId, agg, invoices)) touched.lines = true;
+      if (await repriceShortLine(db, order.customerId, agg, invoices)) short.push(existing);
       continue;
     }
     const lineSubtotal = roundMoney(agg.subtotal);
     const lineCategoryTax = roundMoney(agg.categoryTax);
+    // W-3647: what its bills give; null: not known
+    const unknown =
+      agg.lineDiscount == null || (existing?.lineDiscount === null && inParts(existing));
+    const lineDiscount = unknown ? null : roundMoney(agg.lineDiscount!);
     // BUY_N_GET_M: mirror the BILLED free units back too, so the order line's
     // snapshot can never contradict the subtotal it just took from the invoice.
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
@@ -137,7 +149,11 @@ export async function recomputeOrderFromInvoices(
     const shape = orderLineShape(existing, agg);
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.
-      if (!orderLineUnchanged(existing, shape, agg)) {
+      if (
+        !orderLineUnchanged(existing, shape, agg) ||
+        lineDiscount !==
+          (lineDiscount == null ? existing.lineDiscount : orderLineDiscount(existing))
+      ) {
         // invoicedQty / levy-only normalisation is bookkeeping, not a change to the sale (row 372 MF2)
         if (!orderLineUnchanged(existing, shape, agg, SALE_NEUTRAL_COLUMNS)) touched.lines = true;
         await db.orderItem.update({
@@ -151,6 +167,7 @@ export async function recomputeOrderFromInvoices(
             unitPrice: agg.unitPrice,
             ...movedPriceLabel(existing, agg, invoices),
             subtotal: lineSubtotal,
+            lineDiscount,
             // RF-4: mirror the billed category tax back onto the order line.
             categoryTaxAmount: lineCategoryTax,
             promoFreeUnits: lineFreeUnits > 0 ? lineFreeUnits : null,
@@ -174,6 +191,7 @@ export async function recomputeOrderFromInvoices(
           ...(shape.unitLabel !== undefined ? { unitLabel: shape.unitLabel } : {}),
           unitPrice: agg.unitPrice,
           subtotal: lineSubtotal,
+          lineDiscount,
           // RF-4: mirror the billed category tax back onto the new order line.
           categoryTaxAmount: lineCategoryTax,
           // B297 row 373: ...and the category, subcategory and rate trio it was billed under: the source
@@ -199,13 +217,16 @@ export async function recomputeOrderFromInvoices(
     }
   }
 
+  touched.lines ||= short.length > 0;
   // a line billed short, or not at all, stays on the order at its own money
-  for (const li of partly ? [...existingById.values()] : []) {
-    if (li.status === "CANCELLED") continue;
+  const stay = [...(partly ? existingById.values() : [])].filter((l) => l.status !== "CANCELLED");
+  const others = stay.reduce((n, l) => n + (short.includes(l) ? 0 : Number(l.subtotal)), subtotal);
+  await giveWayShort(db, order.customerId, short, Number(order.discountAmount ?? 0) - others);
+  for (const li of stay) {
     subtotal += Number(li.subtotal);
     categoryTaxSum += Number(li.categoryTaxAmount ?? 0);
   }
-  await syncOrderLineCompositions(db, orderId, tenantId, host.featureConfig);
+  if (follows) await syncOrderLineCompositions(db, orderId, tenantId, host.featureConfig);
   // B667: cancelling an orphan and rewriting the order's totals — coverage was already
   // confirmed above, before this loop ran.
   const totals = await finalizeOrderRecompute({
@@ -223,7 +244,8 @@ export async function recomputeOrderFromInvoices(
   const deps = { logger: host.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
   if (touched.lines) await settleBackSyncStock(db, deps, order, held, actorId, { partly, led });
   // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
-  if (partly) touched.lines = false; // W-3234: beside a short line a page opened before it still saves, as today
+  // W-3234: beside a short line a page opened before it still saves, as today; W-3647: a typed discount is already on its line
+  touched.lines = !partly && (touched.lines || !!lines?.typed);
   await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
   return totals;
 }

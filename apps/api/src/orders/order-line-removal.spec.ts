@@ -24,6 +24,7 @@ describe("writeLineRemoval (#2563)", () => {
         status: "CANCELLED",
         qty: 0,
         subtotal: 0,
+        lineDiscount: 0, // W-3647
         boxes: null,
         pieces: null,
         promoFreeUnits: null,

@@ -107,10 +107,11 @@ import { seesStaffControls } from "@/lib/default-unit-line";
 import { EditTermsModal, editTermsErrorCopy, type EditTermsFields } from "./EditTermsModal";
 import {
   basePriceText,
-  editPaymentCap,
   baseUnitSuffix,
   formatPerBaseUnitPrice,
+  keptDiscounts,
   resolveConfirmedAmounts,
+  roundMoney,
   formatInvoiceLineCounts,
 } from "@routeflow/pricing";
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
@@ -1269,16 +1270,7 @@ export default function InvoiceDetailPage() {
     );
   };
 
-  // PR-2 / W-769: mirrors the server guard (invoices.service updatePayment -> assertEditFits) through the ONE pricing
-  // helper: a PAID edit is real money, capped on CONFIRMED siblings only; an unconfirmed edit stays on capacity (a DRAFT
-  // sibling reserves it). So the modal refuses exactly what the API would refuse.
-  const editPaymentMax = editingPayment
-    ? editPaymentCap(
-        total,
-        payments.filter((p) => p.id !== editingPayment.id),
-        editingPayment.status,
-      )
-    : 0;
+  const keptOff = keptDiscounts(invoice.items ?? [], invoice.customer); // W-3647
 
   // W-1870 V8: one place decides what Edit is, what Adjust prices needs and which button leads (A3: one primary).
   const barEdit =
@@ -1292,8 +1284,11 @@ export default function InvoiceDetailPage() {
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
     !(invoiceFirst || hideReopen) && canRecordPayment && status !== "PARTIAL" && !payments.length;
-  const showAdjust =
-    status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
+  // W-3647: paid only because its lines keep their discounts: still open to a new price, as on the server
+  const openAgain =
+    keptOff > 0 && roundMoney(total + keptOff) > amountPaid + creditApplied + advanceApplied;
+  const settled = status === "PAID" && !openAgain;
+  const showAdjust = status !== "VOID" && status !== "WRITTEN_OFF" && !settled && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
   const issueAgain = mayIssueAgain(invoice); // W-3620: beside a saved sale's Mark delivered too
   const canIssue = canIssueDraft(invoice, saleUi);
@@ -2379,7 +2374,7 @@ export default function InvoiceDetailPage() {
         onSave={handleSavePayment}
         payment={payments.find((p) => p.id === editingPayment?.id) ?? editingPayment}
         notice={reloadNotice}
-        maxAmount={editPaymentMax}
+        money={{ total, kept: keptOff, payments }}
         isPending={updatePayment.isPending}
       />
 

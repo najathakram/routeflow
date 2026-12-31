@@ -29,6 +29,7 @@ import { InlineReturnsService } from "../returns/inline-returns.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { EditDryRun } from "./edit-dry-run";
+import { pricesMoved } from "./edit-return-price";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
@@ -448,6 +449,61 @@ describeDb(
         shelf: Number(x.currentStock),
       };
     }
+
+    /** W-3647: X at 50.00 less 20.00, and less 600.00 that gave way at 500.00; the invoice records its own part. */
+    describe.each([
+      ["less 20.00", 45, 20, 20, 86],
+      ["less 20.00", 55, 20, 20, 106],
+      ["less 520.00, not all of it used at 50.00", 55, 520, 500, 6],
+      ["less 520.00, all of it off at 45.00", 45, 520, 500, 0],
+    ])(
+      "W-3647: 10 at 50.00 %s become %s.00 and 2 come back",
+      (_name, unitPrice, full, taken, credit) => {
+        const discounted = async (tag: string) => {
+          const f = await delivered(`w3647-${tag}-${unitPrice}-${full}`);
+          const subtotal = 500 - taken;
+          const sums = { subtotal: subtotal + 50, total: subtotal + 50 };
+          await raw.orderItem.update({
+            where: { id: f.lineX },
+            data: { subtotal, lineDiscount: full },
+          });
+          await raw.order.update({ where: { id: f.orderId }, data: sums });
+          await raw.invoiceItem.updateMany({ where: { orderItemId: f.lineX }, data: { subtotal, discount: taken, lineDiscount: full } }); // prettier-ignore
+          await raw.invoice.update({ where: { id: f.invoiceId }, data: sums });
+          return f;
+        };
+        const total = Math.max(0, 10 * unitPrice - full) + 50;
+        const right = { order: total, invoiced: total, credit, owes: total - credit, shelf: 1002 };
+        it("in one save: 2 of 10 of what the goods now cost, and the screen says so", async () => {
+          const f = await discounted("one");
+          const items = [{ id: f.lineX, unitPrice }];
+          if (credit) expect(await preview(f, items)).toBe(credit);
+          const saved = save(f, { items, inlineReturn: twoBack(f) });
+          await saved;
+          expect(await figures(f)).toEqual(right);
+        }, 120_000);
+        it("the price first, then the return: the same", async () => {
+          const f = await discounted("two");
+          await save(f, { items: [{ id: f.lineX, unitPrice }] });
+          const back = save(f, { items: [], inlineReturn: twoBack(f) });
+          await back;
+          expect(await figures(f)).toEqual(right);
+        }, 120_000);
+      },
+    );
+    it("W-3647: a new quantity alone moves no price: 10 at 50.00 less 20.00 to 8 is not a new price", async () => {
+      const f = await delivered("w3647-qty");
+      const was = await raw.orderItem.update({ where: { id: f.lineX }, data: { subtotal: 480, lineDiscount: 20 } }); // prettier-ignore
+      await raw.orderItem.update({ where: { id: f.lineX }, data: { qty: 8, subtotal: 380 } });
+      expect(await pricesMoved(raw, f.orderId, [was])).toBe(false);
+      for (const data of [
+        { lineDiscount: 10, subtotal: 390 },
+        { subtotal: 340, lineDiscount: 20 },
+      ]) {
+        await raw.orderItem.update({ where: { id: f.lineX }, data });
+        expect(await pricesMoved(raw, f.orderId, [was])).toBe(true);
+      }
+    }, 120_000);
 
     describe.each([
       [45, { order: 500, invoiced: 500, credit: 90, owes: 410, shelf: 1002 }],
