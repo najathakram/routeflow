@@ -25,17 +25,24 @@ export interface UseListboxNavOptions<T> {
 
 /**
  * Did the last mouse event really move the mouse? A row that arrives under a still mouse gets a mouseenter, and after a
- * scroll Safari sends a mousemove too, with movementX and movementY 0 (as for a real move): only the place tells.
+ * scroll WebKit sends a mousemove too, with movementX and movementY 0 (as for a real move): only the place tells.
+ * `wheeled`: the wheel was the last thing used, so the row it brings under the mouse is meant (Chromium: mouseenter only).
  */
 let mouseAt = "";
 let mouseMoved = false;
+let wheeled = false;
 if (typeof document !== "undefined") {
   const track = (e: MouseEvent) => {
     const at = `${e.clientX},${e.clientY}`;
     mouseMoved = !!mouseAt && at !== mouseAt;
     mouseAt = at;
+    if (mouseMoved) wheeled = false;
   };
   document.addEventListener("mousemove", track, true);
+  for (const type of ["wheel", "keydown", "mousedown"]) {
+    const note = () => void (wheeled = type === "wheel");
+    document.addEventListener(type, note, { capture: true, passive: true });
+  }
 }
 
 /**
@@ -64,6 +71,7 @@ export function useListboxNav<T>({
 
   React.useEffect(() => {
     setHighlight(initial);
+    wheeled = false; // turned before these results were there
     // Keyed on the result COUNT, not the array identity: callers re-derive `items` every render, and
     // an identity key would drop the highlight on each one.
   }, [resetKey, open, initial, items.length]);
@@ -71,10 +79,11 @@ export function useListboxNav<T>({
   const optionId = (i: number) => `${idPrefix}-opt-${i}`;
   const listId = `${idPrefix}-list`;
 
-  /** For a row's onMouseMove: marks it only when the mouse really moved, so Enter never takes a row that slid under it. */
-  const markByMouse = (i: number) => {
-    if (mouseMoved) setHighlight(i);
-  };
+  /** Spread on a row: the mouse marks it by a real move or the wheel, so Enter never takes a row that slid under it. */
+  const rowMouse = (i: number) => ({
+    onMouseMove: () => void ((mouseMoved || wheeled) && setHighlight(i)),
+    onMouseEnter: () => void (wheeled && setHighlight(i)),
+  });
 
   /** An arrow key's move: the row it marks is scrolled into view. A hover or new results never scroll. */
   const move = (to: (h: number) => number) => {
@@ -123,5 +132,5 @@ export function useListboxNav<T>({
     "aria-activedescendant": open && highlight >= 0 ? optionId(highlight) : undefined,
   };
 
-  return { highlight, setHighlight, markByMouse, onKeyDown, inputProps, optionId, listId };
+  return { highlight, setHighlight, rowMouse, onKeyDown, inputProps, optionId, listId };
 }

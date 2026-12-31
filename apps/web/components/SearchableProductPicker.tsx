@@ -443,7 +443,7 @@ export function SearchableProductPicker({
                     e.preventDefault();
                     handleSelect(p);
                   }}
-                  onMouseMove={() => nav.markByMouse(idx)}
+                  {...nav.rowMouse(idx)}
                   className={cn(
                     "flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-sm transition-colors",
                     idx === highlight

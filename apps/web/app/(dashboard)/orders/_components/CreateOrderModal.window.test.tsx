@@ -214,13 +214,18 @@ describe("Create Order window (W-2975)", () => {
   /**
    * The mouse events are sent by hand, as Chromium and WebKit were seen to send them. A row that arrives under a still
    * mouse gets mouseenter, and after a scroll in WebKit also a mousemove at the old place; a real move has a new place.
+   * After a turn of the wheel Chromium sends the new row mouseenter only.
    */
-  it.each([
-    { name: "Customers", move: "still" },
-    { name: "Customers", move: "real" },
-    { name: "Products", move: "still" },
-    { name: "Products", move: "real" },
-  ])("$name list, $move mouse: only a real move marks a row for Enter", async ({ name, move }) => {
+  it.each(
+    ["Customers", "Products"].flatMap((name) => [
+      { name, mouse: "still", marks: false },
+      { name, mouse: "moved onto the row", marks: true },
+      { name, mouse: "wheel turned over the list", marks: true },
+      { name, mouse: "nudged before the list opens", marks: false },
+      { name, mouse: "wheel turned, then typed", marks: false },
+      { name, mouse: "typed, then wheel turned before the list opens", marks: false },
+    ]),
+  )("$name list, mouse $mouse: marks a row for Enter: $marks", async ({ name, mouse, marks }) => {
     mockCustomers = [customer("Acme A"), customer("Acme B")];
     mockProducts = [product("Acme A"), product("Acme B")];
     (apiClient.get as jest.Mock).mockImplementation(async (url: string) => ({
@@ -231,21 +236,29 @@ describe("Create Order window (W-2975)", () => {
     const field = within(dialog).getByPlaceholderText(isCustomer ? CUSTOMER_FIELD : PRODUCT_FIELD);
     await userEvent.click(field);
     fireEvent.mouseMove(field, { clientX: 100, clientY: 150 });
+    if (mouse === "wheel turned, then typed") fireEvent.wheel(field);
+    fireEvent.keyDown(field, { key: "1" });
     fireEvent.change(field, { target: { value: "S1" } });
+    let clientY = 150;
+    if (mouse === "nudged before the list opens")
+      fireEvent.mouseMove(field, { clientX: 100, clientY: (clientY = 152) });
+    if (mouse.startsWith("typed, then wheel")) fireEvent.wheel(field);
+    expect(within(dialog).queryByRole("option")).toBeNull(); // the list is not open yet
     const row = await within(dialog).findByRole("option", { name: /^Acme B/ });
-    fireEvent.mouseEnter(row, { clientX: 100, clientY: 150 });
-    fireEvent.mouseMove(row, { clientX: 100, clientY: move === "real" ? 152 : 150 });
-    expect(row).toHaveAttribute("aria-selected", String(move === "real"));
+    if (mouse === "wheel turned over the list") fireEvent.wheel(row);
+    fireEvent.mouseEnter(row, { clientX: 100, clientY });
+    if (mouse === "moved onto the row") clientY = 152;
+    if (mouse !== "wheel turned over the list") fireEvent.mouseMove(row, { clientX: 100, clientY });
+    expect(row).toHaveAttribute("aria-selected", String(marks));
 
     fireEvent.keyDown(field, { key: "Enter" });
-    if (isCustomer && move === "still") {
+    if (isCustomer && !marks) {
       expect(field).toHaveValue("S1"); // nobody picked
     } else if (isCustomer) {
       await waitFor(() => expect(field).not.toBeInTheDocument());
       expect(within(dialog).getByText("Acme B")).toBeInTheDocument();
     } else {
-      const [added, other] =
-        move === "real" ? ["Acme B", "Acme Scanned"] : ["Acme Scanned", "Acme B"];
+      const [added, other] = marks ? ["Acme B", "Acme Scanned"] : ["Acme Scanned", "Acme B"];
       expect(await within(dialog).findByText(added)).toBeInTheDocument();
       expect(within(dialog).queryByText(other)).toBeNull();
     }

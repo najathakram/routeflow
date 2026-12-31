@@ -132,7 +132,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
                 id={nav.optionId(i)}
                 aria-selected={i === nav.highlight}
                 onClick={() => onPick(c)}
-                onMouseMove={() => nav.markByMouse(i)}
+                {...nav.rowMouse(i)}
                 className={cn(
                   "flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised",
                   i === nav.highlight && "bg-surface-raised",
