@@ -135,7 +135,7 @@ import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
-import { unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
+import { API_ERROR_CODES, unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary, StaffAccountRows } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
@@ -1210,7 +1210,7 @@ export default function InvoiceDetailPage() {
           toast({
             title: "Failed to remove credit",
             description:
-              err?.response?.data?.code === "CREDIT_NOTE_SOURCE_GONE"
+              err?.response?.data?.code === API_ERROR_CODES.CREDIT_NOTE_SOURCE_GONE
                 ? `Credit memo ${cnInfo.creditNoteNumber} came from a deleted invoice. Void that credit memo first, then try again.`
                 : genericToastCopy(
                     err,
