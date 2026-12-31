@@ -31,7 +31,8 @@ import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
 import { PdfProductTotals } from "./pdf-product-totals";
 import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
-import type { InvoiceAccountRow } from "@routeflow/types";
+import { addressText, type InvoiceAccountRow } from "@routeflow/types";
+import { invoiceAddresses } from "./invoice-bill-to";
 import { methodWords } from "../customers/account-statement-pdf-model";
 
 type DecimalLike = { toNumber(): number } | number | string;
@@ -133,12 +134,17 @@ export interface InvoicePdfData {
     phone?: string | null;
     addresses?: Array<{
       line1: string;
+      line2?: string | null;
       city: string;
       state: string;
       zip: string;
       isDefault: boolean;
+      addressType?: string | null;
     }>;
   };
+  /** W-3703: the addresses stored on the invoice (Json; null = the customer's own). */
+  billTo?: unknown;
+  shipTo?: unknown;
   items: Array<{
     id: string;
     description: string;
@@ -603,8 +609,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
     terms.showDueAndTerms && invoice.depositPercent != null && invoice.depositAmount != null;
   const depositAmount = invoice.depositAmount ?? 0;
   const remainderAmount = total - depositAmount;
-  const addr =
-    invoice.customer.addresses?.find((a) => a.isDefault) ?? invoice.customer.addresses?.[0];
+  const where = invoiceAddresses(invoice);
+  const billTo = addressText(where.billTo);
+  const shipTo = addressText(where.shipTo);
 
   const tenant = invoice.tenant ?? null;
   const hasTenant = !!tenant?.businessName;
@@ -725,12 +732,15 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               {invoice.customer.phone ? (
                 <Text style={styles.billSub}>{invoice.customer.phone}</Text>
               ) : null}
-              {addr ? (
-                <Text style={styles.billSub}>
-                  {addr.line1}, {addr.city}, {addr.state} {addr.zip}
-                </Text>
-              ) : null}
+              {billTo ? <Text style={styles.billSub}>{billTo}</Text> : null}
             </View>
+            {shipTo && shipTo !== billTo ? (
+              <View style={styles.billSection}>
+                <Text style={styles.billLabel}>Ship To</Text>
+                <Text style={styles.billValue}>{invoice.customer.businessName}</Text>
+                <Text style={styles.billSub}>{shipTo}</Text>
+              </View>
+            ) : null}
             <View style={{ flex: 1, alignItems: "flex-end" }}>
               <Text style={styles.billLabel}>Invoice Details</Text>
               <Text style={styles.billSub}>Invoice Date: {fmtDate(invoice.issueDate)}</Text>

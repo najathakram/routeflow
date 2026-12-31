@@ -14,7 +14,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { EmailKind } from "../email/email-kinds";
 import type { PrismaService } from "../prisma/prisma.service";
 import { resolvePendingMirror } from "./pending-mirror";
-import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
+import { BILL_TO_ADDRESS_ORDER, invoiceAddresses, storedAddress } from "./invoice-bill-to";
 import { invoiceItemCode } from "./invoice-item-code";
 import { CUSTOMER_MOVE_ACTION } from "./invoice-moved-from";
 import { issuedBefore, resolveInvoiceVariant } from "./invoice-stage";
@@ -105,6 +105,9 @@ export interface FingerprintSource {
   depositDueDate?: Date | string | null;
   shippingCarrier?: string | null;
   shippingTrackingNumber?: string | null;
+  /** W-3703: the addresses stored on the invoice (Json; null = the customer's own). */
+  billTo?: unknown;
+  shipTo?: unknown;
   customer?: {
     businessName?: string | null;
     contactName?: string | null;
@@ -161,7 +164,10 @@ export function fingerprintContent(src: FingerprintSource): unknown {
   // W-1485 / SA-1308: a grouped invoice also hashes its mode and each line's frozen label; an ungrouped (null) one
   // adds nothing, so its JSON (and hash) is byte-for-byte what it was before the columns existed.
   const grouped = !!src.lineGrouping;
-  const addr = src.customer?.addresses?.[0];
+  const parts = (a: ReturnType<typeof invoiceAddresses>["billTo"]) =>
+    a ? [text(a.line1), text(a.line2), text(a.city), text(a.state), text(a.zip)] : null;
+  // W-3703: hashed only when stored, so an invoice without one keeps the hash it was sent with
+  const shipTo = storedAddress(src.shipTo);
   const listed = src.payments ?? [];
   const paid = splitConfirmed(listed.filter((p) => p.status === CONFIRMED_PAYMENT.status) as never);
   const content = {
@@ -183,10 +189,9 @@ export function fingerprintContent(src: FingerprintSource): unknown {
       text(src.customer?.businessName),
       text(src.customer?.contactName),
       text(src.customer?.phone),
-      addr
-        ? [text(addr.line1), text(addr.line2), text(addr.city), text(addr.state), text(addr.zip)]
-        : null,
+      parts(invoiceAddresses(src).billTo),
     ],
+    ...(shipTo ? { shipTo: parts(shipTo) } : {}),
     paid: [money(paid.cash), money(paid.creditApplied), money(paid.advanceApplied)],
     // the PDF's Payment History lists every non-VOID row, a DRAFT one as "pending confirmation"
     payments: listed.map((p) => [

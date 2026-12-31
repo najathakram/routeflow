@@ -31,6 +31,8 @@ const VALUE_FIELDS: { key: string; label: string; money: boolean }[] = [
   { key: "amount", label: "Amount", money: true },
   { key: "remaining", label: "Remaining", money: true },
   { key: "amountUsed", label: "Amount used", money: true },
+  { key: "billTo", label: "Bill to", money: false },
+  { key: "shipTo", label: "Ship to", money: false },
   { key: "agent", label: "Sales agent", money: false },
   { key: "ratePct", label: "Commission rate", money: false },
 ];

@@ -27,6 +27,7 @@ jest.mock("./own-draft", () => ({
 /** The two rules that refuse an empty request get one they take. */
 const REQUESTS: Record<string, object> = {
   "InvoicesController.update": { params: { id: "mine" }, body: {} },
+  "InvoicesController.saveAddresses": { params: { id: "mine" }, body: {} },
   "InvoicesController.recordStandalonePayment": {
     body: {
       totalAmount: 130,
@@ -83,6 +84,7 @@ const invoice = full("Invoice", {
   ],
   order: full("Order"),
   payments,
+  billTo: { line1: "1 Main St", aColumnOfTomorrow: 1 },
   balanceDue: 30,
   overpaidBy: 1,
   paidAmount: 40,
@@ -128,6 +130,7 @@ const ANSWERS: Record<string, unknown> = {
   ],
   "InvoicesController.send": invoice,
   "InvoicesController.update": invoice,
+  "InvoicesController.saveAddresses": { id: "i1", billTo: invoice.billTo, shipTo: null },
   "InvoicesController.sendEmail": { success: true, sentTo: "a@b.c", ccTo: ["cc@acme.test"] },
   "InvoiceIssueSaleController.issueSale": invoice,
   "OrdersController.sell": invoice,
@@ -341,6 +344,24 @@ describe("the open answers of a ready-made access, scanned at any depth", () => 
     },
   );
 
+  it("W-3703: the addresses, and changing them on his own draft or with the switch", async () => {
+    const one = await as([INVOICES_ONLY], "InvoicesController.findOne", invoice);
+    expect(one).toMatchObject({ billTo: { line1: "1 Main St" }, addressesEditable: false });
+    expect(one.customer.addresses).toEqual([expect.objectContaining({ city: "CustomerAddress.city" })]); // prettier-ignore
+    const save = (id: string, granted: string[] = []) =>
+      runAs(
+        { user: { findFirst: async () => ({ deniedCapabilities: [INVOICES_ONLY], grantedCapabilities: granted }) } },
+        USER,
+        "InvoicesController.saveAddresses",
+        { params: { id }, body: {} },
+        () => ({ id, shipTo: { line1: "9 Dock Rd", tenantId: "t1" } }),
+      ); // prettier-ignore
+    const saved = { shipTo: { line1: "9 Dock Rd" } };
+    expect(await save("mine")).toEqual({ id: "mine", ...saved });
+    expect(await save("i1", SWITCH)).toEqual({ id: "i1", ...saved });
+    await expect(save("i1")).rejects.toMatchObject({ response: { code: "ACCESS_FIELD_NOT_INCLUDED" } }); // prettier-ignore
+  });
+
   it("the page still gets what it shows", async () => {
     const one = await as([INVOICES_ONLY], "InvoicesController.findOne", invoice);
     expect(one).toMatchObject({
@@ -442,11 +463,11 @@ describe("errors", () => {
       }; // prettier-ignore
       const key = "InvoicesController.findOne";
       expect(await as([access], key, row, SWITCH)).toEqual({
-        id: "i1", status: "SENT", editableByMe: false, issuedEditOn: true, creditedLineIds: ["l1"],
+        id: "i1", status: "SENT", editableByMe: false, addressesEditable: true, issuedEditOn: true, creditedLineIds: ["l1"],
         movedPrices: [{ id: "l1", was: 20, reason: null, price: 18 }],
         editBlocked: { reason: "CREDIT" }, items: [{ id: "l1", overrideReason: "Deal" }],
       }); // prettier-ignore
-      expect(await as([access], key, row)).toEqual({ id: "i1", status: "SENT", editableByMe: false, items: [{ id: "l1" }] }); // prettier-ignore
+      expect(await as([access], key, row)).toEqual({ id: "i1", status: "SENT", editableByMe: false, addressesEditable: false, items: [{ id: "l1" }] }); // prettier-ignore
       const save = "InvoicesController.update";
       const saved = {
         ...row,
@@ -462,7 +483,11 @@ describe("errors", () => {
       for (const invoicesRestated of [[other], [], undefined])
         expect(await as([access], save, { ...saved, invoicesRestated }, SWITCH)).toEqual(told); // eslint-disable-line no-await-in-loop
       const draft = { id: "i1", status: "DRAFT" };
-      expect(await as([access], key, draft, SWITCH)).toEqual({ ...draft, editableByMe: true });
+      expect(await as([access], key, draft, SWITCH)).toEqual({
+        ...draft,
+        editableByMe: true,
+        addressesEditable: true,
+      });
     });
   });
 

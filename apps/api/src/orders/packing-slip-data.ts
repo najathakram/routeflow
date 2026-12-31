@@ -6,6 +6,7 @@
  */
 import { invoiceLineQtyText, type FamilyRow, type ProductLine } from "@routeflow/pricing";
 import { FulfillPath, OrderStatus } from "@prisma/client";
+import { addressLines } from "@routeflow/types";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";
@@ -17,6 +18,7 @@ import {
   lineDisplayName,
   type LooseLineProduct,
 } from "../invoices/invoice-line-name";
+import { invoiceAddresses } from "../invoices/invoice-bill-to";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
 import { paperProductTotals, type PaperLine } from "../invoices/paper-product-totals";
 import type { InvoiceLineOrderFacts } from "../invoices/invoice-line-order";
@@ -110,6 +112,8 @@ export interface PackingSlipInvoiceLike {
   status: string;
   shippingCarrier: string | null;
   shippingTrackingNumber: string | null;
+  /** W-3703: the ship-to stored on this invoice, before the customer's. */
+  shipTo?: unknown;
   customer: PackingSlipOrderLike["customer"];
   /** The linked order's path decides SHIP-only; an order-less invoice has no path and always prints. */
   order: { fulfillPath: FulfillPath; status?: OrderStatus; notes?: string | null } | null;
@@ -302,25 +306,14 @@ export function packLinesFor(
     }));
 }
 
-function shipToLines(customer: PackingSlipOrderLike["customer"]): string[] {
-  // Ship-to: the customer's SHIPPING/DELIVERY address first (a billing default must not win), then
-  // the default, then the first one.
-  const isShipping = (a: { addressType?: string | null }) =>
-    ["SHIPPING", "DELIVERY"].includes((a.addressType ?? "").trim().toUpperCase());
-  const addr = [...customer.addresses].sort(
-    (a, b) =>
-      Number(isShipping(b)) - Number(isShipping(a)) ||
-      Number(!!b.isDefault) - Number(!!a.isDefault),
-  )[0];
-  return [
-    customer.businessName,
-    customer.contactName,
-    addr?.line1,
-    addr?.line2,
-    addr
-      ? [addr.city, [addr.state, addr.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")
-      : null,
-  ].filter((s): s is string => !!s && s.trim() !== "");
+function shipToLines(doc: {
+  shipTo?: unknown;
+  customer: PackingSlipOrderLike["customer"];
+}): string[] {
+  const { businessName, contactName } = doc.customer;
+  return [businessName, contactName, ...addressLines(invoiceAddresses(doc).shipTo)].filter(
+    (s): s is string => !!s && s.trim() !== "",
+  );
 }
 
 /** One page per document, in the order given. */
@@ -357,7 +350,7 @@ export function buildSlipPages(
       orderId: src.id,
       orderNumber: number,
       seller,
-      shipTo: shipToLines(src.customer),
+      shipTo: shipToLines(src),
       carrier: src.shippingCarrier
         ? carrierLabel(src.shippingCarrier) || src.shippingCarrier
         : null,
