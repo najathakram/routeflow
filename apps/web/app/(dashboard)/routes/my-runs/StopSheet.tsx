@@ -29,6 +29,7 @@ import {
   stopUndoErrorCopy,
   type StopErrorCopy,
 } from "@/lib/driver-stop-copy";
+import { isEmptiedByMove } from "@/lib/run-stop-counts";
 import { releaseStopKey } from "@/lib/stop-completion-key";
 
 /** Apple Maps on iOS/iPadOS, Google Maps everywhere else — mirrors the native
@@ -359,8 +360,10 @@ export function StopSheet({
   const done = stop?.status === "COMPLETED" || stop?.status === "SKIPPED";
   // SA-1098 A-3 (D-49..D-51): the server frees a skipped stop's orders when its run ends and refuses to reopen it on a finished run,
   // so the button could only lead to an office sentence. A skipped stop on a run that is not open, or with no orders left, has no Undo.
+  const movedAway =
+    !!stop && isEmptiedByMove(stop) && orders.every((o) => o.status === "CANCELLED");
   const releasedSkip =
-    stop?.status === "SKIPPED" && (runStatus !== "IN_PROGRESS" || orders.length === 0);
+    stop?.status === "SKIPPED" && (runStatus !== "IN_PROGRESS" || orders.length === 0 || movedAway);
 
   return (
     <Modal
@@ -429,7 +432,9 @@ export function StopSheet({
           )}
           {releasedSkip && (
             <p className="text-sm text-navy/70">
-              Skipped. Anything not delivered went back to your office.
+              {movedAway
+                ? "This order was moved to another customer. Nothing to deliver here."
+                : "Skipped. Anything not delivered went back to your office."}
             </p>
           )}
           <div className="grid grid-cols-2 gap-2">

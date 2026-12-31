@@ -136,7 +136,7 @@ describe("demoteErrorText (B1280): the other two Reopen order refusals read thei
 
   it("an order delivered on a route run points to the stop, and says what that does", () => {
     expect(demoteErrorText(onRun)).toBe(
-      "This order was delivered on a route run. Undo its stop on the run, which also reverses stock and payments.",
+      "This order was delivered on a route run. While the run is open, its driver can undo the stop on My Routes. If the customer was changed after the delivery, change it back first.",
     );
   });
 

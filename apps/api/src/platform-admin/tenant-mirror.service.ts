@@ -3,6 +3,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { TenantClass, UserRole } from "@prisma/client";
 import * as bcrypt from "bcrypt"; // match the hasher import used at customers.service.ts:484-509
 import * as crypto from "crypto";
+import { nextCustomerNumber } from "../customers/customer-number";
 import { LeaderCron } from "../common/cron-lock";
 import { withAdvisoryLock } from "../common/db-locks";
 import { PrismaService } from "../prisma/prisma.service";
@@ -210,6 +211,7 @@ export class TenantMirrorService {
               ? firstAdmin.username
               : tenant.name,
           representsTenantId: tenantId,
+          customerNumber: await nextCustomerNumber(tx, houseTenantId),
         },
       });
       return created.id;

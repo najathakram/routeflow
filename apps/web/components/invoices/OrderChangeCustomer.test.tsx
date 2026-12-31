@@ -75,8 +75,6 @@ describe("OrderChangeCustomer (W-1854)", () => {
       }),
     ],
     ["a part-delivered order", order({ status: "PARTIALLY_DELIVERED" })],
-    ["an undelivered order on a run", order({ status: "CONFIRMED", routeRunId: "run-1" })],
-    ["an undelivered order on a stop", order({ status: "CONFIRMED", routeRunStopId: "stop-1" })],
     ["a counter sale", order({ counterSale: true })],
   ])("is hidden for %s", (_label, o) => {
     renderWithProviders(<OrderChangeCustomer order={o} />);
@@ -120,6 +118,16 @@ describe("OrderChangeCustomer (W-1854)", () => {
       "/invoices/inv-1",
     );
     expect(screen.queryByRole("link", { name: "Open the order" })).toBeNull();
+  });
+
+  it("W-3620: an admin sees it for an undelivered order on a stop", () => {
+    mockRole = "TENANT_ADMIN";
+    renderWithProviders(
+      <OrderChangeCustomer
+        order={order({ status: "OUT_FOR_DELIVERY", routeRunStopId: "stop-1" })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Change customer" })).toBeInTheDocument();
   });
 
   it("W-1913 PR-B: a route order's entry is for admins only; an operator never sees it, an admin does and must give a reason", () => {

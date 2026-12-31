@@ -76,6 +76,7 @@ const WITHOUT_COST_READ: Readonly<Record<string, string>> = {
   "InventoryController.voidPoCharge": IN_HANDLER,
   "InventoryController.closePO": IN_HANDLER,
   "InventoryController.cancelPO": IN_HANDLER,
+  "InventoryController.reopenPO": IN_HANDLER,
   "InventoryController.getForecasting": NO_COST,
   "ResolutionController.matchExisting": NO_COST,
 };

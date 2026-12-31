@@ -61,6 +61,7 @@ export type StatementCustomer = {
   businessName: string;
   tenantId: string | null;
   email?: string | null;
+  customerNumber?: string | null;
 };
 
 /** Local midnight of the tenant's day 30 back, as a real instant, so the window holds across a clock change. */
@@ -272,7 +273,11 @@ export async function buildAccountStatement(
 
   return {
     asOf: tenantDay,
-    customer: { id: customer.id, businessName: customer.businessName },
+    customer: {
+      id: customer.id,
+      businessName: customer.businessName,
+      ...(customer.customerNumber ? { customerNumber: customer.customerNumber } : {}),
+    },
     ...(opts.staff
       ? { emailOnFile: isInternalEmail(customer.email) ? null : (customer.email ?? null) }
       : {}),
