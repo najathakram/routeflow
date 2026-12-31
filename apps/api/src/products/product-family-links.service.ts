@@ -86,7 +86,12 @@ export class ProductFamilyLinksService {
     await assertValidParent(tx, { tenantId, id: null, parentId: familyId });
     const { kind, _count, ...family } = await tx.product.findFirstOrThrow({
       where: { id: familyId, tenantId },
-      select: { id: true, name: true, kind: true, _count: { select: { variants: true } } },
+      select: {
+        id: true,
+        name: true,
+        kind: true,
+        _count: { select: { variants: { where: { isActive: true } } } },
+      },
     });
     // as a heading it could not be picked on an order any more
     if (kind !== "FAMILY" && !_count.variants) {

@@ -325,6 +325,27 @@ describeDb("W-3743: families in bulk, and one Undo (real Postgres)", () => {
     expect([out.failed, out.succeeded.length]).toEqual([[], 3]);
   });
 
+  it("only archived flavors: a product that is sold itself stays no heading, a family still gets more", async () => {
+    const t = await seedTenant("old-flavors");
+    const rows = await flavors(t, "Mint", "Lime");
+    const sold = await mk(t, FAMILY);
+    const family = await mk(t, "Acme Old", { kind: "FAMILY" });
+    for (const { id } of [sold, family]) {
+      await mk(t, `Gone ${id}`, { parentProductId: id, kind: "VARIANT", isActive: false });
+    }
+    const before = await now([...rows, sold]);
+    const two = await Promise.allSettled([
+      link(t, [rows[0]], randomUUID()),
+      link(t, [rows[1]], randomUUID(), { familyName: undefined, parentProductId: sold.id }),
+    ]);
+    const refused = `There is already a product called "${FAMILY}". Give the family another name.`;
+    expect(two.map((r) => r.status === "rejected" && r.reason.message)).toEqual([refused, refused]);
+    expect(await now([...rows, sold])).toEqual(before);
+    expect(await prisma.auditLog.count({ where: { tenantId: t } })).toBe(0);
+    const out = await link(t, rows, randomUUID(), { familyName: family.name });
+    expect([out.family.id, out.succeeded.length, out.failed]).toEqual([family.id, 2, []]);
+  });
+
   it("a parent that has flavors, sold or not, still gets more; a press nobody could join leaves no heading", async () => {
     const t = await seedTenant("parent");
     const [mint] = await flavors(t, "Mint");
