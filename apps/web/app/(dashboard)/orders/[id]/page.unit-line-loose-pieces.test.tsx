@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import * as React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Providers } from "@/app/providers";
@@ -60,6 +62,8 @@ const BOXED = {
 };
 const SINGLE = { ...EACH, unitLabel: null, unitsPerBox: null };
 const OTHER = { id: "p-2", name: "Tray", unit: "ea", unitsPerBox: null, pricePerUnit: "5.00" };
+const CRATE = { id: "p-3", name: "Crate", unit: "Box", unitsPerBox: 6, pricePerUnit: "24.00" };
+const CARTON = { ...CRATE, id: "p-4", name: "Carton", unitsPerBox: 12, pricePerUnit: "30.00" };
 
 /** The page in edit mode. A draft opens in it; any other order by its Edit Items button. */
 async function open(line: object, over: Record<string, unknown> = {}) {
@@ -73,7 +77,7 @@ async function open(line: object, over: Record<string, unknown> = {}) {
   };
   get.mockImplementation((url: string) => {
     if (url === "/orders/o1") return Promise.resolve({ data: order });
-    return Promise.resolve({ data: url === "/products" ? { data: [OTHER] } : [] });
+    return Promise.resolve({ data: url === "/products" ? { data: [OTHER, CRATE, CARTON] } : [] });
   });
   patch.mockResolvedValue({ data: order });
   render(
@@ -100,6 +104,13 @@ const sellBy = async (unit: string) => {
   await waitFor(() => expect(picker).toBeEnabled()); // the customer's prices are in
   fireEvent.change(picker, { target: { value: unit } });
 };
+const swapFor = async (name: string) => {
+  const substitute = within(row()).getByRole("button", { name: "Substitute" });
+  await waitFor(() => expect(substitute).toBeEnabled()); // the customer's prices are in
+  fireEvent.click(substitute);
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(name) }));
+};
+const undo = () => fireEvent.click(within(row()).getByRole("button", { name: "Undo" }));
 async function saved() {
   fireEvent.click(screen.getByRole("button", { name: /^Save (draft|changes)$/i }));
   await waitFor(() => expect(patch).toHaveBeenCalled());
@@ -223,15 +234,118 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
     await says(all("$88.00", LOOSE), null);
   });
 
-  it("another product carries whole Cases as today, and Undo brings the pieces back", async () => {
+  it("another product carries all 44 pieces, and Undo brings the pieces back", async () => {
     await open(PART);
     const substitute = within(row()).getByRole("button", { name: "Substitute" });
     await waitFor(() => expect(substitute).toBeEnabled()); // the customer's prices are in
     fireEvent.click(substitute);
     fireEvent.click(await screen.findByRole("button", { name: /Tray/ }));
-    await says(all("$180.00"), { substituteProductId: "p-2", qty: 36 }); // 36 at 5.00
+    await says(all("$220.00"), { substituteProductId: "p-2", unitLabel: null, qty: 44 }); // 44 at 5.00
     fireEvent.click(within(row()).getByRole("button", { name: "Undo" }));
     await says(all("$88.00", LOOSE), null);
+  });
+
+  describe("W-3829: another product takes every piece the line holds, split at its own pack", () => {
+    const four = () => count(4);
+    const fourAndBack = () => [4, 3].forEach(count);
+    const toPack = () => sellBy("Pack");
+    const toPackAndBack = async () => {
+      await sellBy("Pack");
+      await sellBy("Case");
+      count(3);
+    };
+    const asIs = () => undefined;
+    const split = (qty: number, boxes: number, pieces: number) => ({ qty, boxes, pieces });
+
+    it.each([
+      ["3 Cases + 8 pcs, no pack", PART, asIs, "Tray", "$220.00", { qty: 44 }],
+      ["3 Cases + 8 pcs, a pack of 6", PART, asIs, "Crate", "$176.00", split(44, 7, 2)],
+      ["3 Cases + 8 pcs, a pack of 12", PART, asIs, "Carton", "$110.00", split(44, 3, 8)],
+      ["4 typed", PART, four, "Tray", "$240.00", { qty: 48 }],
+      ["4 typed, a pack of 6", PART, four, "Crate", "$192.00", split(48, 8, 0)],
+      ["4 typed, then 3", PART, fourAndBack, "Tray", "$220.00", { qty: 44 }],
+      ["sold by the Pack", PART, toPack, "Tray", "$30.00", { qty: 6 }],
+      ["Pack, then 3 Cases", PART, toPackAndBack, "Crate", "$176.00", split(44, 7, 2)],
+      ["3 whole Cases", WHOLE, asIs, "Tray", "$180.00", { qty: 36 }],
+      ["5 Each", EACH, asIs, "Tray", "$25.00", { qty: 5 }],
+      ["3 boxes + 8 pcs", BOXED, asIs, "Crate", "$176.00", split(44, 7, 2)],
+      ["a single line of 5", SINGLE, asIs, "Tray", "$25.00", { qty: 5 }],
+      [
+        "a split that isn't its quantity",
+        { ...PART, qty: 40 },
+        asIs,
+        "Tray",
+        "$180.00",
+        { qty: 36 },
+      ],
+    ])("%s", async (_what, line, before, product, amount, quantity) => {
+      units = [level("Case", 12, "24.00"), level("Pack", 6, "12.00")];
+      await open(line);
+      await before();
+      await swapFor(product);
+      const substituteProductId = { Tray: "p-2", Crate: "p-3", Carton: "p-4" }[product];
+      const label = line.unitLabel ? { unitLabel: null } : {}; // names the new product's own pack, not the Case
+      const entry = { substituteProductId, ...label, ...quantity };
+      await says(all(amount), entry);
+      expect(await saved()).toEqual([{ id: "li-1", ...entry }]);
+    });
+
+    // The database test sends these same bodies (invoice-led-unit-line.db.spec.ts), so page and server can't drift apart.
+    // Read, never imported: the web image has no apps/api, and its build type checks this file.
+    type Swap = { what: string; line: string; to: string; price?: string; body: object } & {
+      stored: { subtotal: number };
+    };
+    const bodies = join(__dirname, "../../../../../api/src/orders/unit-line-swap.bodies.json");
+    const swaps: Swap[] = JSON.parse(readFileSync(bodies, "utf8"));
+    describe.each(swaps)("$what", (swap) => {
+      const lines: Record<string, object> = { WHOLE, PART, EACH, BOXED, SINGLE };
+      const product = swap.to === "Crate" ? CRATE : OTHER;
+      const amount = `$${swap.stored.subtotal}.00`;
+
+      it("sends the body the server is tested with", async () => {
+        await open(lines[swap.line]!);
+        await swapFor(swap.to);
+        if (swap.price) price(swap.price);
+        await says(all(amount), { substituteProductId: product.id, ...swap.body });
+        const [{ overrideReason: _reason, ...entry }] = await saved();
+        expect(entry).toEqual({ id: "li-1", substituteProductId: product.id, ...swap.body });
+      });
+
+      it("reopens as stored; a note then goes alone", async () => {
+        const held = { ...PART, ...swap.stored, unitLabel: null, productId: product.id, product };
+        await open({ ...held, originalPrice: product.pricePerUnit });
+        expect(shown()).toEqual(all(amount));
+        const note = within(row()).getByPlaceholderText(/Note for this line/);
+        fireEvent.change(note, { target: { value: "Top shelf" } });
+        const [entry] = await saved();
+        expect(entry).toEqual({ id: "li-1", action: "UPDATE", notes: "Top shelf" });
+      });
+    });
+
+    it("Undo gives the line back whole, and a second product takes the 44 again", async () => {
+      await open(PART);
+      await swapFor("Tray");
+      undo();
+      await says(all("$88.00", LOOSE), null);
+      await swapFor("Crate");
+      await says(all("$176.00"), {
+        substituteProductId: "p-3",
+        unitLabel: null,
+        ...split(44, 7, 2),
+      });
+      undo();
+      price("30");
+      await says(all("$110.00", LOOSE), by("Case", { qty: 3, unitPrice: 30 }));
+      const [entry] = await saved();
+      expect(entry).toMatchObject({ id: "li-1", qty: 3, unitLabel: "Case", unitPrice: 30 });
+      for (const key of ["substituteProductId", "boxes", "pieces"])
+        expect(entry).not.toHaveProperty(key);
+    });
+
+    it("0 Cases + 8 pcs offers no Substitute, as today", async () => {
+      await open({ ...PART, qty: 8, boxes: 0, subtotal: 16 });
+      expect(within(row()).queryByRole("button", { name: "Substitute" })).toBeNull();
+    });
   });
 
   it("the total by product counts the loose pieces while the line keeps them", async () => {

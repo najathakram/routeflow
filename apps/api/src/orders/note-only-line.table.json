@@ -625,6 +625,14 @@
       "shows": "$30.00",
       "sends": { "qty": 6 },
       "stores": { "qty": 6, "unitPrice": 5, "subtotal": 30 }
+    },
+    {
+      "name": "3 Cases + 8 pcs: another product takes all 44 pieces",
+      "line": "loose",
+      "does": [["swap", "Gadget"]],
+      "shows": "$132.00",
+      "sends": { "substituteProductId": "p-2", "unitLabel": null, "qty": 44 },
+      "stores": { "qty": 44, "unitPrice": 3, "subtotal": 132 }
     }
   ]
 }
