@@ -308,3 +308,11 @@ export function computeQtyVariance(row: {
 }): number {
   return computeCountedAfter(row) - row.expectedQty;
 }
+
+/** Biggest amount first; without the costs every amount is 0, so the size of the quantity change decides. */
+export const byVarianceSize = (
+  a: { dollarVariance: number; qtyVariance: number },
+  b: { dollarVariance: number; qtyVariance: number },
+): number =>
+  Math.abs(b.dollarVariance) - Math.abs(a.dollarVariance) ||
+  Math.abs(b.qtyVariance) - Math.abs(a.qtyVariance);

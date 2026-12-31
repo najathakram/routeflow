@@ -12,6 +12,7 @@ import { fmt, fmtDate } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
 import { costHidden } from "@routeflow/types";
 import {
+  byVarianceSize,
   computeCountedAfter,
   computeQtyVariance,
   useStockCountSession,
@@ -49,12 +50,7 @@ export default function StockCountDetailPage() {
       const dollarVariance = roundMoney(qtyVariance * avgCost);
       return { line: l, after, qtyVariance, dollarVariance };
     })
-    // Without the costs every amount is 0, so the size of the quantity change decides
-    .sort(
-      (a, b) =>
-        Math.abs(b.dollarVariance) - Math.abs(a.dollarVariance) ||
-        Math.abs(b.qtyVariance) - Math.abs(a.qtyVariance),
-    );
+    .sort(byVarianceSize);
 
   const changed = previews.filter((p) => p.qtyVariance !== 0);
   const netVariance = roundMoney(changed.reduce((s, p) => s + p.dollarVariance, 0));

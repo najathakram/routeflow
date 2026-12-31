@@ -8,6 +8,7 @@ import { DecimalInput } from "@/components/MoneyInput";
 import { fmt } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
 import {
+  byVarianceSize,
   computeCountedAfter,
   computeQtyVariance,
   type StockCountLocalRow,
@@ -86,12 +87,7 @@ export function StockCountReviewModal({
       const dollarVariance = roundMoney(qtyVariance * (row.averageCost ?? 0));
       return { row, after, qtyVariance, dollarVariance };
     })
-    // Without the costs every amount is 0, so the size of the quantity change decides
-    .sort(
-      (a, b) =>
-        Math.abs(b.dollarVariance) - Math.abs(a.dollarVariance) ||
-        Math.abs(b.qtyVariance) - Math.abs(a.qtyVariance),
-    );
+    .sort(byVarianceSize);
 
   const changed = previews.filter((p) => p.qtyVariance !== 0);
   const matched = previews.filter((p) => p.qtyVariance === 0);
