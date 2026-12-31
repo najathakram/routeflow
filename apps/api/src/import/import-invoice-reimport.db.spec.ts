@@ -27,6 +27,8 @@ import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { waitUntilBlockedBy } from "../common/testing/blocked-wait";
+import { fetchAccrualNetSales, fetchBadDebtTotals } from "../common/invoiced-sales";
+import { buildWrittenOffWorld } from "../../test/written-off-db-harness";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -42,6 +44,7 @@ describeDb(
     let prisma: PrismaService;
     let tenantCtx: TenantContextService;
     let importService: ImportService;
+    let world: Awaited<ReturnType<typeof buildWrittenOffWorld>>;
     const tenantIds: string[] = [];
 
     beforeAll(async () => {
@@ -90,10 +93,14 @@ describeDb(
         ],
       }).compile();
       importService = module.get(ImportService);
+      world = await buildWrittenOffWorld("import-invoice-reimport.db.spec.ts");
     });
 
     afterAll(async () => {
+      await world?.cleanup();
       for (const tenantId of tenantIds) {
+        await prisma.invoiceWriteOffEvent.deleteMany({ where: { tenantId } }).catch(() => {});
+        await prisma.auditLog.deleteMany({ where: { tenantId } }).catch(() => {});
         await prisma.importExternalRef.deleteMany({ where: { tenantId } }).catch(() => {});
         await prisma.invoicePayment
           .deleteMany({ where: { invoice: { tenantId } } })
@@ -389,5 +396,56 @@ describeDb(
         expect(await state(inv.id)).toEqual({ status: InvoiceStatus.VOID, payments: 0 });
       }, 30_000);
     });
+
+    // W-3625: the file still says "Written off" after staff took the write-off back and recorded the late payment.
+    it.each([
+      [
+        "Invoice Number",
+        numberedCsv(`INV-${YEAR}-8501`, "Written Off").replace(",100,0,", ",107,107,"),
+      ],
+      [
+        "Invoice ID",
+        numberlessCsv(`zoho-${RUN}-back`, "107", "Written Off").replace(",100,", ",107,"),
+      ],
+    ])(
+      "the same file (%s) imported again leaves a write-off taken back alone: still part paid, two ledger rows",
+      async (_key, csv) => {
+        const { tenantId, customerId } = await seed("back");
+        const inTenant = <T>(fn: () => Promise<T>) => world.tenantCtx.run(tenantId, fn);
+        const pay = () =>
+          world.invoices.recordPayment(
+            inv.id,
+            { amount: 53.5, method: "CASH" } as any,
+            { by: TEST_RECORDER } as any,
+          );
+        expect((await importInvoices(tenantId, csv)).errors).toEqual([]);
+        const inv = await prisma.invoice.findFirstOrThrow({ where: { tenantId, customerId } });
+        expect(inv.status).toBe(InvoiceStatus.WRITTEN_OFF);
+        await inTenant(() => world.invoices.reinstate(inv.id, { reason: "paid after all" }, null));
+        await inTenant(pay);
+        for (let run = 0; run < 2; run++) {
+          const r = await importInvoices(tenantId, csv);
+          expect(r.errors).toEqual([]);
+          expect({ imported: r.imported, updated: r.updated }).toEqual({ imported: 0, updated: 0 });
+          expect(await state(inv.id)).toEqual({ status: InvoiceStatus.PARTIAL, payments: 1 });
+        }
+        const rows = await prisma.invoiceWriteOffEvent.findMany({
+          where: { invoiceId: inv.id },
+          orderBy: { createdAt: "asc" },
+        });
+        expect(rows.map((e) => [e.kind, Number(e.amount)])).toEqual([
+          ["WRITE_OFF", 107],
+          ["REINSTATE", -107],
+        ]);
+        // paid in full: sold once for 107.00, and an expense no month ever carried is not given back
+        await inTenant(pay);
+        expect((await state(inv.id)).status).toBe(InvoiceStatus.PAID);
+        const ever = { gte: new Date("2020-01-01"), lte: new Date("2035-12-31") };
+        const sold = await inTenant(() => fetchAccrualNetSales(prisma as any, tenantId, ever));
+        const lost = await inTenant(() => fetchBadDebtTotals(prisma as any, tenantId, ever));
+        expect([sold.net, lost.net, lost.preTax]).toEqual([107, 0, 0]);
+      },
+      60_000,
+    );
   },
 );

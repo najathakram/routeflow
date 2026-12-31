@@ -68,6 +68,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { newProductPrefill, type PrefillDoor } from "@/lib/product-prefill";
 import { resolveProductByCode } from "@/lib/barcode-resolve";
 import * as scan from "../scan-level-line";
+import { Figure } from "./OrderEditTotalBox";
 import { OrderEditTotals } from "./OrderEditTotals";
 import { storedPackBasis } from "../stored-pack-basis";
 import { lineDisplayPack, lineOwnPack } from "@/lib/line-own-pack";
@@ -285,6 +286,24 @@ function isPriceOverridden(it: { unitPrice: number; basePrice: number }): boolea
 const sendsPrice = (it: EditItemState, priceEditAllowed: boolean) =>
   (priceEditAllowed && !!it.priceEdited) || isPriceOverridden(it);
 
+/** W-3683: what a row shows of the server's answer. */
+type RowFigures = {
+  productId?: string | null;
+  unitPrice?: number;
+  subtotal: number;
+  freeUnits: number;
+};
+
+/** W-3683: the price a row shows: its own when this edit sends one, else the answered one. Never written into the edit. */
+function shownPrice(it: EditItemState, line: RowFigures | undefined, priceEditAllowed: boolean) {
+  const sent =
+    it.isNew || it.substituteProductId
+      ? sendsPrice(it, priceEditAllowed)
+      : Math.abs(it.unitPrice - Number(it.originalUnitPrice ?? it.unitPrice)) > 0.0001;
+  const same = (line?.productId || null) === (it.productId || null); // an older answer names the replaced product
+  return sent || !same ? it.unitPrice : (line?.unitPrice ?? it.unitPrice);
+}
+
 type PriceMove = Pick<
   EditItemState,
   "reasonBaselinePrice" | "originalUnitPrice" | "overrideReason" | "originalOverrideReason"
@@ -457,6 +476,15 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
   };
 }
 
+/** W-3832: at the same count and price, a unit the server refuses on this delivered line: the rest is saved, and the row says so. `allLeft`: a delivered order off a route counts as delivered in full (`heldAtBookedFloor`). */
+function staysInItsUnit(it: EditItemState, orig?: OrderItem, allLeft = false): boolean {
+  if (!orig || !it.unitLabel || it.unitLabel === orig.unitLabel || it.priceEdited) return false;
+  if (it.substituteProductId || it.cancelled || it.qty !== it.originalQty) return false;
+  const delivered = Math.min(allLeft ? Infinity : Number(orig.deliveredQty ?? 0), Number(orig.qty));
+  const refused = isLineCorrectable(orig) || it.qty * Number(it.unitsPerBox) < delivered;
+  return refused && it.unitPrice === Number(orig.unitPrice);
+}
+
 /**
  * The line-item diff for the edit builder — the ONE payload builder both save paths use ("Save
  * Draft"/"Save Changes" and "Save & Publish"), so publishing can never bill differently from
@@ -476,6 +504,7 @@ export function buildItemUpdates(
   items: EditItemState[],
   original: OrderItem[],
   priceEditAllowed = true,
+  allLeft = false,
 ): ItemUpdate[] {
   const updates: ItemUpdate[] = [];
 
@@ -514,6 +543,7 @@ export function buildItemUpdates(
     }
     const origQty =
       orig.unitLabel != null ? (unitLineCount(orig) ?? edited.originalQty) : Number(orig.qty);
+    const sameUnit = edited.unitLabel === (orig.unitLabel ?? undefined);
     const qtyChanged =
       Math.abs(edited.qty - origQty) > 0.0001 ||
       // W-3175: 10 boxes made 10 loose pieces keep the number, not the goods
@@ -521,30 +551,32 @@ export function buildItemUpdates(
     const priceChanged =
       Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
       // the stored price was for another unit, so the same figure typed here is a new price
-      (priceEditAllowed && !!edited.priceEdited && edited.unitLabel !== edited.originalUnitLabel);
+      (priceEditAllowed && !!edited.priceEdited && !sameUnit);
+    const keepsUnit = sameUnit || staysInItsUnit(edited, orig, allLeft);
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
     // W-2854: a reason alone is an edit too ("" empties it)
     const reasonChanged =
+      (sameUnit || !keepsUnit || edited.overrideReason !== undefined) && // a pick that stays off empties no reason
       (edited.overrideReason ?? "").trim() !== (orig.overrideReason ?? "").trim();
     const notePatch = noteChanged ? { notes: (edited.notes ?? "").trim() } : {};
 
     if (edited.cancelled) {
       updates.push({ id: edited.id, action: "CANCEL", ...takeOffFields(orig) });
     } else if (edited.substituteProductId) {
-      updates.push(substituteDtoUpdate(edited, priceEditAllowed));
+      updates.push({ ...substituteDtoUpdate(edited, priceEditAllowed), ...notePatch });
     } else if (edited.isUnlisted && (qtyChanged || priceChanged || nameChanged || noteChanged)) {
-      // Rename / reprice an existing unlisted line: { id, name?, qty, unitPrice? }.
+      // Rename / reprice an existing unlisted line: { id, name?, qty?, unitPrice? }.
       updates.push({
         id: edited.id,
-        qty: edited.qty,
+        ...(qtyChanged || priceChanged ? { qty: edited.qty } : {}),
         ...correctedQtyFields(orig, qtyChanged),
         ...(nameChanged ? { name: edited.productName.trim() } : {}),
         ...(priceChanged ? { unitPrice: edited.unitPrice } : {}),
         ...notePatch,
       });
-    } else if (!edited.isUnlisted && reasonChanged && !qtyChanged && !priceChanged) {
+    } else if (!edited.isUnlisted && reasonChanged && !qtyChanged && !priceChanged && keepsUnit) {
       // W-2854: a reason alone names no quantity, so it saves on a count-locked line too.
       updates.push({
         id: edited.id,
@@ -552,10 +584,10 @@ export function buildItemUpdates(
         overrideReason: (edited.overrideReason ?? "").trim(),
         ...notePatch,
       });
-    } else if (edited.packLocked) {
-      // SA-1097 A-2: a pack-locked line takes a note only - no qty or split, so the server's note-only path writes it.
+    } else if (edited.packLocked || (!qtyChanged && !priceChanged && keepsUnit)) {
+      // SA-1097 A-2, W-3832: a note alone names no qty, split or unit: the server prices any line it gets a count for.
       if (noteChanged) updates.push({ id: edited.id, action: "UPDATE", ...notePatch });
-    } else if (qtyChanged || priceChanged || noteChanged) {
+    } else {
       // SA-1546 M2: a correctable line's price-only edit names no quantity (a price is never a delivered statement); a changed
       // quantity opts in to the server's correction with `correctDelivered`.
       // W-2841: "8 pcs" of a Case has no count to send: a new price sends the line's own split back, a note nothing.
@@ -851,15 +883,21 @@ export function EditableLineItems({
   orderId,
   lockedLineIds,
   orderStatus,
+  allLeft,
   focusFirstQty = false,
   savedLines,
   creditedLineIds,
   customerPrices,
+  figureOf = (it) => ({ subtotal: editLineSubtotal(it), freeUnits: editLineFreeUnits(it) }),
+  figuresPending = false,
 }: {
   /** W-3138: the stored lines this edit is judged against, those with a credit or a return, and the customer's own rows. */
   savedLines?: OrderItem[];
   creditedLineIds?: string[];
   customerPrices?: unknown;
+  /** W-3683: a row's money and free units; the order page passes the server's, and undefined shows a dash. */
+  figureOf?: (item: EditItemState) => RowFigures | undefined;
+  figuresPending?: boolean;
   /** F08: edit opened from the keyboard - focus the first quantity instead of the scan bar. */
   focusFirstQty?: boolean;
   items: EditItemState[];
@@ -895,6 +933,7 @@ export function EditableLineItems({
   lockedLineIds?: ReadonlySet<string>;
   /** SA-1086: a DRAFT holds no stock, so the live stock note counts its saved lines whole. */
   orderStatus?: string;
+  allLeft?: boolean;
 }) {
   const isLocked = (id: string) => lockedLineIds?.has(id) === true;
   // SA-1415: a delivered line is taken off only after "Take off" is confirmed (its stock and invoice move).
@@ -927,6 +966,7 @@ export function EditableLineItems({
   const [customPrice, setCustomPrice] = React.useState("");
   const [customQty, setCustomQty] = React.useState("1");
   const [customError, setCustomError] = React.useState("");
+  const savedLine = (id: string) => savedLines?.find((l) => l.id === id);
   const addRef = React.useRef<HTMLDivElement>(null);
   const addInputRef = React.useRef<HTMLInputElement>(null);
   const linesRef = React.useRef<HTMLDivElement>(null);
@@ -1143,6 +1183,8 @@ export function EditableLineItems({
       overrideReason: undefined,
       reasonBaselinePrice: option.price,
       priceEdited: false, // #2381: a unit change prices from the ladder
+      // W-3832: back on the line's own unit, it is at the line's own price
+      ...(!refresh && option.value === current.originalUnitLabel ? restoredPrice(current) : {}),
     });
   }
 
@@ -1356,16 +1398,16 @@ export function EditableLineItems({
               )}
 
             {/* BUY_N_GET_M: name the units the live total below nets off. */}
-            {!item.cancelled && editLineFreeUnits(item) > 0 && (
+            {!item.cancelled && !!figureOf(item)?.freeUnits && (
               <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">
-                {editLineFreeUnits(item)} free
+                {figureOf(item)?.freeUnits} free
               </span>
             )}
 
             {/* Live line total */}
             {!item.cancelled && (
               <span className="money w-20 shrink-0 text-right text-sm font-semibold text-navy">
-                {formatMoney(editLineSubtotal(item))}
+                <Figure value={figureOf(item)?.subtotal} pending={figuresPending} />
               </span>
             )}
 
@@ -1491,7 +1533,7 @@ export function EditableLineItems({
                 basePrice={item.basePrice}
                 ownPrice={item.reasonBaselinePrice}
                 listReference={lineFarFromListReference(item)}
-                unitPrice={item.unitPrice}
+                unitPrice={shownPrice(item, figureOf(item), canEditPrice)}
                 unitWord={priceFieldUnitWord(item)}
                 overrideReason={item.overrideReason}
                 showReason={offersReason(item)}
@@ -1535,6 +1577,11 @@ export function EditableLineItems({
               unit={
                 typeof item.deliveredNote === "string" ? null : (item.originalUnit ?? item.unit)
               }
+            />
+          )}
+          {staysInItsUnit(item, savedLine(item.id), allLeft) && (
+            <DeliveredLockedHint
+              text={`This line was delivered, so it can't change to ${item.unitLabel}. It stays in ${item.originalUnitLabel ?? "its own unit"}.`}
             />
           )}
           {takeOffId === item.id && (
