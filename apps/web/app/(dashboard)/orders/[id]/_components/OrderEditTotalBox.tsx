@@ -18,7 +18,8 @@ export const moneyOrDash = (v: number | null) => (v === null ? "—" : formatMon
 
 /** `orderEditTotals` over what the page holds, reading today's rate, and a product or category only when a line needs it. */
 export function useOrderEditTotals(
-  order: Order | undefined,
+  /** `taxRatePercent`: sent to a customer, who may not read /settings. */
+  order: (Order & { taxRatePercent?: number }) | undefined,
   o: {
     /** None while the page is not being edited. */
     items: EditItemState[];
@@ -43,7 +44,7 @@ export function useOrderEditTotals(
   });
   return orderEditTotals(o.items, stored, {
     ...{ products, categories, shipping: o.shipping, isTaxExempt: o.isTaxExempt },
-    taxPercent: settings && (Number(settings.taxRate) || 0),
+    taxPercent: settings ? Number(settings.taxRate) || 0 : order?.taxRatePercent,
     discount: Number(order?.discountAmount ?? 0),
     discountBase: wireDiscountBase(order?.discountTaxBase),
   });
@@ -103,6 +104,11 @@ export function OrderEditTotalBox({
         <span>New total</span>
         <span className="money text-[15px] text-navy">{moneyOrDash(totals.total)}</span>
       </div>
+      {totals.total === null && (
+        <p role="status" className="mt-1 text-xs text-navy/60">
+          The new total needs figures that haven&apos;t loaded. You can still save.
+        </p>
+      )}
     </div>
   );
 }

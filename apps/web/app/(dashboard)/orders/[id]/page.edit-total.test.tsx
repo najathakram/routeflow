@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { Providers } from "@/app/providers";
+import { apiClient } from "@/lib/api-client";
 import { seedSession } from "@/test-utils/session";
 import OrderDetailPage from "./page";
 
@@ -85,4 +86,78 @@ it("a tax rate that cannot be read: a dash, no balance guessed, and Save stays f
   expect(screen.getByTestId("edit-bar-total")).toHaveTextContent("—");
   expect(screen.queryByText("Estimated balance due")).toBeNull();
   expect(screen.getByRole("button", { name: /^save changes$/i })).toBeEnabled();
+});
+
+/** The same page over an order without a discount: 100.00 and 8.00 tax, stored when the rate was 8. */
+async function openPlain(replies: Record<string, () => Promise<unknown>>, over: object = {}) {
+  const plain = { ...order, discountAmount: 0, tax: 8, total: 108, orderCreditNotes: [], ...over };
+  get.mockImplementation((url: string) => {
+    if (url === "/orders/o1") return Promise.resolve({ data: plain });
+    return replies[url]?.() ?? Promise.resolve({ data: [] });
+  });
+  render(
+    <Providers>
+      <OrderDetailPage />
+    </Providers>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /edit items/i }));
+  await screen.findByTestId("edit-bar-total");
+}
+
+it("a return alone is saved at today's rate, and thrown away it is no change", async () => {
+  jest.mocked(apiClient.post).mockResolvedValue({
+    data: {
+      ...{ chunks: [], subtotal: 0, taxAmount: 0, categoryTax: 0, total: 0 },
+      productBreakdown: {},
+    },
+  });
+  await openPlain({
+    "/settings": () => Promise.resolve({ data: { taxRate: 9 } }),
+    "/tenants/me/addons": () => Promise.resolve({ data: { addons: ["orders_inline_returns"] } }),
+  });
+  expect(total()).toBe("New total$108.00");
+
+  const returns = await screen.findByRole("button", { name: /^returns$/i });
+  fireEvent.click(returns);
+  const pieces = await screen.findByLabelText(/^pieces$/i);
+  expect(total()).toBe("New total$108.00");
+  fireEvent.change(pieces, { target: { value: "3" } });
+  await waitFor(() => expect(total()).toBe("New total$109.00"));
+  expect(screen.getByTestId("edit-bar-total")).toHaveTextContent("$109.00");
+
+  fireEvent.click(returns);
+  fireEvent.click(await screen.findByRole("button", { name: /discard return/i }));
+  await waitFor(() => expect(total()).toBe("New total$108.00"));
+});
+
+it("a customer, whose /settings is refused, sees the total at the rate on the order", async () => {
+  seedSession("CUSTOMER");
+  const refused = () => Promise.reject({ response: { status: 403 } });
+  await openPlain(
+    { "/settings": refused, "/tracked-categories": refused, "/products": refused },
+    { tax: 8.25, total: 108.25, taxRatePercent: 8.25, discountTaxBase: undefined },
+  );
+  twenty();
+  await waitFor(() => expect(total()).toBe("New total$216.50"));
+  expect(screen.getByTestId("edit-bar-total")).toHaveTextContent("$216.50");
+});
+
+it("a customer's order discount is taxed as the save taxes it", async () => {
+  seedSession("CUSTOMER");
+  const refused = () => Promise.reject({ response: { status: 403 } });
+  await openPlain(
+    { "/settings": refused },
+    { ...{ discountAmount: 10, tax: 7.43, total: 97.43 }, taxRatePercent: 8.25 },
+  );
+  twenty();
+  await waitFor(() => expect(total()).toBe("New total$205.68"));
+});
+
+it("says why the new total is a dash, and only then", async () => {
+  await openPlain({ "/settings": () => Promise.reject(new Error("down")) });
+  const why = "The new total needs figures that haven't loaded. You can still save.";
+  expect(screen.queryByText(why)).toBeNull();
+  twenty();
+  expect(await screen.findByText(why)).toBeInTheDocument();
+  expect(total()).toBe("New total—");
 });

@@ -50,6 +50,12 @@ interface Case {
 const ten = { discount: 10 };
 const cat12 = { ...perPiece, qty: 10, unitPrice: 6, subtotal: 60, categoryTaxAmount: 12 };
 
+// 3 Cases + 8 pcs is 44, not 40
+const oddSplit = {
+  ...{ unitLabel: "Case", unitsPerBox: 12, qty: 40, boxes: 3, pieces: 8 },
+  ...{ unitPrice: 24, subtotal: 80 },
+};
+
 const cases: Record<string, Case> = {
   // order discount
   "no discount": { is: [100, 8.25, 0, 108.25] },
@@ -65,10 +71,57 @@ const cases: Record<string, Case> = {
     edit: { qty: 20 },
     is: [200, 16.5, 0, 206.5],
   },
+  "10.00 off the order over a line with its own 15.00 off": {
+    row: { subtotal: 85 },
+    add: added({ qty: 1 }),
+    o: ten,
+    is: [95, 7.01, 0, 92.01],
+  },
   // lines
   "6 at 10.00 with 1 free": {
     row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
     is: [50, 4.13, 0, 54.13],
+  },
+  "a price typed over 6 with 1 free: the save gives none free": {
+    row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
+    edit: { unitPrice: 9 },
+    is: [54, 4.46, 0, 58.46],
+  },
+  "7 of 6 with 1 free, the price left alone: still 1 free": {
+    row: { qty: 6, subtotal: 50, promoFreeUnits: 1 },
+    edit: { qty: 7 },
+    is: [60, 4.95, 0, 64.95],
+  },
+  // what Save sends no quantity or price for stays as stored
+  "one line billed 5 at 10.00 and 5 at 8.00, another line added": {
+    row: { unitPrice: 8, subtotal: 90 },
+    add: added({ qty: 1 }),
+    is: [100, 8.25, 0, 108.25],
+  },
+  "that line, its reason alone changed": {
+    row: { unitPrice: 8, subtotal: 90 },
+    edit: { overrideReason: "Acme" },
+    is: [90, 7.43, 0, 97.43],
+  },
+  "that line, its count changed": {
+    row: { unitPrice: 8, subtotal: 90 },
+    edit: { qty: 11 },
+    is: [88, 7.26, 0, 95.26],
+  },
+  "a percent tax on that line follows its stored money": {
+    row: { ...percent, unitPrice: 8, subtotal: 90, categoryTaxAmount: 9 },
+    add: added({ qty: 1 }),
+    is: [100, 8.25, 9, 117.25],
+  },
+  "a note on a delivered line whose split disagrees sends no count": {
+    row: { ...oddSplit, lineEditMode: "CORRECT" },
+    edit: { notes: "Acme" },
+    is: [80, 6.6, 0, 86.6],
+  },
+  "a note on that line before delivery sends 3 Cases, saved as 72.00": {
+    row: oddSplit,
+    edit: { notes: "Acme" },
+    is: [72, 5.94, 0, 77.94],
   },
   "a locked line keeps its stored money and pieces": {
     row: {

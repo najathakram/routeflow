@@ -10,7 +10,7 @@ import {
 import type { OrderItem } from "@/lib/api/orders";
 import type { TrackedCategory } from "@/lib/api/tracked-categories";
 import { lineOwnPack } from "@/lib/line-own-pack";
-import { editLineSubtotal, type EditItemState } from "./order-line-edit";
+import { buildItemUpdates, editLineSubtotal, type EditItemState } from "./order-line-edit";
 
 /** `GET /orders/:id` sends each line's stored category rate too. */
 type StoredLine = OrderItem &
@@ -35,6 +35,15 @@ export const rateSource = (
   const product = products.find((p) => p.id === it.productId);
   return product && { trackedCategoryId: product.trackedCategoryId };
 };
+
+/** The line's money after the save: as stored when Save sends neither its quantity nor its price. */
+function savedSubtotal(it: EditItemState, row: StoredLine | undefined): number {
+  if (row?.subtotal == null || it.countLocked) return editLineSubtotal(it);
+  const [sent] = buildItemUpdates([it], [row]);
+  return sent?.qty === undefined && sent?.unitPrice === undefined
+    ? Number(row.subtotal)
+    : editLineSubtotal(it);
+}
 
 /** The pieces a tax per piece counts, as the server reads the saved line (`linePieceQty`). */
 function linePieces(it: EditItemState, row: StoredLine | undefined): number {
@@ -77,7 +86,7 @@ export function orderEditTotals(
       const source = rateSource(it, stored, o.products);
       if (!o.isTaxExempt && (!source || (needsLiveCategory(source) && !o.categories)))
         known = false;
-      const subtotal = editLineSubtotal(it);
+      const subtotal = savedSubtotal(it, storedOf(it, stored));
       const levy = recomputeCategoryTax(
         {
           ...source,
@@ -89,6 +98,6 @@ export function orderEditTotals(
       );
       return { subtotal, taxRate: (o.taxPercent ?? 0) / 100, categoryTaxAmount: levy.amount };
     });
-  const totals = sumInvoiceTotals(lines, o);
+  const totals = sumInvoiceTotals(lines, { ...o, discountBase: o.discountBase });
   return known ? totals : { ...totals, regularTax: null, total: null };
 }

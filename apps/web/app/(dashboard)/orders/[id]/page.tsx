@@ -418,6 +418,7 @@ export default function OrderDetailPage() {
   const leaveGuard = useOrderEditLeaveGuard(editDirty, cancelEditMode, router);
   // #2406: an inline return started in edit mode, folded into the SAME updateOrderItems write.
   const returnsRef = React.useRef<OrderInlineReturnsSectionHandle>(null);
+  const [returnTyped, setReturnTyped] = React.useState(false);
   const returnSave = useOrderInlineReturnSave(returnsRef, (_why, message) =>
     toast({ title: message, variant: "error" }),
   );
@@ -976,9 +977,9 @@ export default function OrderDetailPage() {
     !refusedAmountOffTitle(editItems)
       ? pendingEdit()
       : null;
-  // W-3683: nothing to save shows the order as stored
+  // W-3683: nothing to save shows the order as stored; a return alone is saved too, at today's tax rate
   const editTotals =
-    edit?.changed === false
+    edit?.changed === false && !returnTyped
       ? { ...order, regularTax: order.tax, categoryTax: orderCategoryTax }
       : newTotals;
 
@@ -1526,6 +1527,7 @@ export default function OrderDetailPage() {
                   customerId={order.customerId}
                   entryOrderId={order.id}
                   edit={edit?.changed ? edit.body : undefined}
+                  onTypedChange={setReturnTyped}
                   refusalMessage={returnSave.refusalMessage}
                   refusalReturn={returnSave.refusalReturn}
                 />

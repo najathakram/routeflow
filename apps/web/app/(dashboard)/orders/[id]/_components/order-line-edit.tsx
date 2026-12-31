@@ -55,6 +55,7 @@ import {
   normalizeBoxesPieces,
   resolveAmountOff,
   storedUnitSplit,
+  withinStaffOverrideTolerance,
 } from "@routeflow/pricing";
 import { type SpecialLine } from "@/lib/useCustomerLinePricing";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
@@ -586,8 +587,11 @@ export function buildItemUpdates(
  * invoice edit form). Capped at units − 1 — the buyer always pays the N in every
  * (N + M). A pending SUBSTITUTION earns nothing: the snapshot belongs to the
  * product being replaced, and undoing the substitution restores it.
+ * A typed price earns nothing either, as in the save.
  */
 export function editLineFreeUnits(it: {
+  unitPrice?: number;
+  originalUnitPrice?: number | null;
   qty: number;
   unitsPerBox?: number | null;
   boxSplit?: boolean;
@@ -596,6 +600,8 @@ export function editLineFreeUnits(it: {
   promoBaseUnits?: number | null;
 }): number {
   if (it.substituteProductId) return 0;
+  const { unitPrice = 0, originalUnitPrice: was } = it;
+  if (was != null && !withinStaffOverrideTolerance(unitPrice, was)) return 0;
   const stored = Math.max(0, Math.trunc(Number(it.promoFreeUnits ?? 0) || 0));
   if (stored <= 0) return 0;
   const { boxes } = editBoxedSplit(it);
