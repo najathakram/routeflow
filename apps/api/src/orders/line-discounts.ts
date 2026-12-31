@@ -74,11 +74,9 @@ const billsWhole = (line: any, qty: number, mine?: string): boolean =>
 export const firstBilled = (line: any, qty: number): null | undefined =>
   Number(line.invoicedQty) > 0 || billsWhole(line, qty) ? undefined : null;
 
-/** What a rebuild writes on an order line: its new count, and no discount for one its draft now bills only in part. */
-export const billedLine = (rows: ReadonlyArray<any>, billed: Map<string, number>, id: string) => ({
-  invoicedQty: billed.get(id) ?? 0,
-  lineDiscount: rows.some((r) => r.orderItemId === id && r.lineDiscount == null) ? null : undefined,
-});
+/** The same after a rebuild, for a line its draft now bills only in part. */
+export const ended = (rows: ReadonlyArray<any>, id: string): null | undefined =>
+  rows.some((r) => r.orderItemId === id && r.lineDiscount == null) ? null : undefined;
 
 /** How one bill of an order line is copied. */
 export interface BillOpts {

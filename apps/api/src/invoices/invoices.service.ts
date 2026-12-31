@@ -9,7 +9,7 @@ import {
 import { sendAfterCommit } from "./send-after-commit";
 import * as share from "./line-discount-share";
 import type { LineDiscounts } from "./line-discount-share";
-import { billShare, billedLine, type BillOpts } from "../orders/line-discounts";
+import { billShare, ended, type BillOpts } from "../orders/line-discounts";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
@@ -1597,7 +1597,7 @@ export class InvoicesService {
     for (const ol of allLines) {
       await db.orderItem.update({
         where: { id: ol.id },
-        data: billedLine(itemsData, billMap, ol.id),
+        data: { invoicedQty: billMap.get(ol.id) ?? 0, lineDiscount: ended(itemsData, ol.id) },
       });
     }
 
@@ -2035,7 +2035,7 @@ export class InvoicesService {
       for (const li of pd.lines) {
         await db.orderItem.update({
           where: { id: li.id },
-          data: billedLine(pd.itemsData, billMap, li.id),
+          data: { invoicedQty: billMap.get(li.id) ?? 0, lineDiscount: ended(pd.itemsData, li.id) },
         });
       }
     }
