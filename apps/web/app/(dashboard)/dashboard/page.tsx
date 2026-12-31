@@ -28,6 +28,7 @@ import { DRIVER_LANDING } from "@/lib/portal-routing";
 import { GetTheAppStrip } from "./GetTheAppStrip";
 import { FirstRunCard } from "./FirstRunCard";
 import { useFirstRun } from "@/lib/api/first-run";
+import { CostEye } from "@/components/cost/CostDisplay";
 import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
 import { BRAND_MARK_SRC } from "@/components/brand";
 import { GettingStartedBanner } from "./GettingStartedBanner";
@@ -297,7 +298,10 @@ export default function DashboardPage() {
             </p>
           </div>
           {/* Quick-create shortcuts (REG-B1: staff only; New order also needs ORDERS, the same tile gate as GET /orders) */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {drawn.includes("ops-figures") && ctx.opsFigures["ops.stock-value"] && (
+              <CostEye className="max-sm:order-last" />
+            )}
             <WriteButton
               href="/invoices/new"
               size="sm"

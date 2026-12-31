@@ -7,7 +7,7 @@ import {
   summarizeByProduct,
   type ProductLine,
 } from "@routeflow/pricing";
-import { rateLimit } from "@/lib/api/product-family-links";
+import { rateLimit } from "@/lib/api/family-rename";
 import { ProductTotalsCard } from "./ProductTotalsCard";
 
 // W-2719: RouteFlow finds the product lines, the business adds them in one tap, on the Total by product card.

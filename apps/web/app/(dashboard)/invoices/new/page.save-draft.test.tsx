@@ -82,7 +82,6 @@ jest.mock("@routeflow/ui/web", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
 
-const REGULATED = "Invoices with regulated items are issued right away.";
 const PAST_DAY = "A draft can't keep a past delivery day. Issue it now, or set the day to today.";
 const WIDGET = { id: "prod-1", name: "Widget", pricePerUnit: "9.99" };
 const INVOICE_FIRST = { invoiceLed: true, invoiceStartMode: "sale" };
@@ -193,7 +192,7 @@ describe("W-2627: Save draft for an invoice-first business", () => {
     });
   });
 
-  it("is off for a known regulated line, with the reason on screen; Issue stays on", async () => {
+  it("W-3776: stays on for a line with a tax category, with no reason on screen", async () => {
     mockProduct = { ...WIDGET, trackedCategoryId: "cat-1" };
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
@@ -201,9 +200,9 @@ describe("W-2627: Save draft for an invoice-first business", () => {
     await user.click(await screen.findByText("Acme Co"));
     await act(async () => capturedOnScan!("012345678905"));
     await screen.findByDisplayValue("Widget");
-    const why = await screen.findByText(REGULATED);
-    expect(button("Save draft")).toBeDisabled();
-    expect(button("Save draft")).toHaveAttribute("aria-describedby", why.id);
+    await ready("Save draft");
+    expect(button("Save draft")).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(/regulated items/i)).toBeNull();
     expect(button("Issue invoice")).toBeEnabled();
   });
 
