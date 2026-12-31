@@ -148,7 +148,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                     {t.description}
                   </RadixToast.Description>
                 )}
-                {(t.action || t.secondaryAction || t.actions?.length) && (
+                {(t.action || t.secondaryAction || (t.actions?.length ?? 0) > 0) && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
                     {[t.action, t.secondaryAction, ...(t.actions ?? [])].map(
                       (a) =>
