@@ -306,6 +306,7 @@ import {
 } from "./order-status-invoicing";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import * as ld from "./line-discounts";
+import { editedFigures, plansTyped } from "../invoices/correction/typed-figures";
 import {
   assertNoSourceGoneRestore,
   assertNoUnspentSourcedCredits,
@@ -3275,23 +3276,19 @@ export class OrdersService implements OnApplicationBootstrap {
           await settleSplitFreeUnits(tx, orderId, [...heldById.values()], settlePromos);
         await this.syncCompositions(tx, orderId);
         // Recalculate order totals from all non-cancelled items
-        const activeItems = await ld.refit(tx, orderId, order, heldItems);
+        const figures = editedFigures(dto, user, opts?.sale);
+        const priced = { ...order, ...figures }; // W-3150: the order with the discount and shipping this edit leaves
+        const activeItems = await ld.refit(tx, orderId, priced, heldItems, order);
         const subtotal = roundMoney(activeItems.reduce((s, li) => s + Number(li.subtotal), 0));
         // RF-4: re-derive + persist each regulated line's category tax from the
         // edited set and fold Σ into the total (kept out of the `tax` column, which
         // stays regular tax only). `total` is reused by the credit guard + revision.
         const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
         await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
-        // Staff may set/change the fee on edit; everyone else keeps the stored fee.
-        // Reading the STORED fee here is what stops an ordinary item edit from
-        // silently zeroing shipping (the fee-wipe regression).
-        const isStaffFeeEdit =
-          (user?.role === UserRole.OPERATOR || user?.role === UserRole.TENANT_ADMIN) &&
-          dto.shippingFee != null;
-        const shippingFee = isStaffFeeEdit
-          ? roundMoney(Math.max(0, dto.shippingFee!))
-          : roundMoney(Number((order as any).shippingFee ?? 0));
-        const totals = editedOrderTotals(activeItems, order, {
+        // Staff may change the fee (editedFigures); everyone else keeps the STORED one, so an ordinary item edit
+        // never zeroes shipping (the fee-wipe regression).
+        const shippingFee = roundMoney(Number(priced.shippingFee ?? 0));
+        const totals = editedOrderTotals(activeItems, priced, {
           taxRate,
           isTaxExempt,
           shipping: shippingFee,
@@ -3356,7 +3353,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 written: !!opts?.sale, // W-3802
                 storedTotal: () => dl.totalBefore(tx, priorOrderTotal, total),
                 refusalTotal: () =>
-                  unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], order, {
+                  unitEdit.totalWithoutKeptPieces(tx, activeItems, [...heldById.values()], priced, {
                     taxRate,
                     isTaxExempt,
                     shipping: shippingFee,
@@ -3390,7 +3387,7 @@ export class OrdersService implements OnApplicationBootstrap {
             subtotal,
             tax,
             total,
-            ...(isStaffFeeEdit ? { shippingFee } : {}),
+            ...figures,
             hasRegulated: activeItems.some((li) => li.trackedCategoryId != null), // from the edited line set
             requestedDeliveryDate: opts?.requestedDeliveryDate, // W-3578: undefined leaves it
             ...(shouldRevert ? { status: "PENDING" } : {}),
@@ -3407,7 +3404,10 @@ export class OrdersService implements OnApplicationBootstrap {
         // SA-763r P-3 (M4/M5): an edit never creates an overpayment; judged at the TAIL of this tx
         // (edit-overpay-judge.ts), `skipInPlaceResync` from the in-tx HELD lines. A refusal rolls back all.
         skipInPlaceResync = await judgeEditTail(
-          { invoices: this.invoicesService, tenantId: this.prisma.getTenantId() },
+          {
+            invoices: plansTyped(this.invoicesService, opts?.sale),
+            tenantId: this.prisma.getTenantId(),
+          },
           tx,
           orderId,
           {

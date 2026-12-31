@@ -164,22 +164,24 @@ export function giveWay(
 
 /**
  * The order's live lines after an edit. Beside a discount of the order's own, its lines give way as far as their goods are
- * worth less than it, so no edit is refused over them; a line that had given way takes its discount back first.
+ * worth less than it, so no edit is refused over them; a line that had given way (to `was`) takes its discount back first.
  */
 export async function refit(
   tx: any,
   orderId: string,
   order: { discountAmount?: unknown },
   held: ReadonlyArray<any>,
+  was: { discountAmount?: unknown } = order,
 ): Promise<any[]> {
   const off = Number(order.discountAmount ?? 0);
+  const had = Number(was.discountAmount ?? 0);
   const lines: any[] = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     include: LINE_DISCOUNT_INCLUDE,
   });
-  if (!(off > 0)) return lines;
+  if (!(off > 0 || had > 0)) return lines;
   const before = held.filter((h) => h.status !== "CANCELLED");
-  const again = roundMoney(before.reduce((n, l) => n + Number(l.subtotal), 0)) <= off;
+  const again = roundMoney(before.reduce((n, l) => n + Number(l.subtotal), 0)) <= had;
   const all = lines.map((l) => {
     const full = orderLineDiscount(
       l.lineDiscount == null ? (held.find((h) => h.id === l.id) ?? l) : l,
